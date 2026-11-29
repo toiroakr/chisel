@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { runtimeChanged } from "../.github/scripts/runtime-lock-changed.mjs";
+import { type LockEntry, runtimeChanged } from "../.github/scripts/runtime-lock-changed.mjs";
 
-const lock = (packages: Record<string, unknown>) => ({ lockfileVersion: 3, packages });
+const lock = (packages: Record<string, LockEntry>) => ({ lockfileVersion: 3, packages });
 const base = {
   "": { name: "@toiroakr/chisel", dependencies: { "decimal.js": "^10.6.0" }, devDependencies: { vitest: "^5.0.1" } },
   "node_modules/decimal.js": { version: "10.6.0", resolved: "https://r/decimal.js-10.6.0.tgz", integrity: "sha512-a" },
@@ -22,5 +22,9 @@ describe("runtime-lock-changed", () => {
   it("tells a range the package declares changed, and a runtime package added", () => {
     expect(runtimeChanged(lock(base), lock({ ...base, "": { ...base[""], dependencies: { "decimal.js": "^10.7.0" } } }))).toBe(true);
     expect(runtimeChanged(lock(base), lock({ ...base, "node_modules/zod": { version: "4.6.7" } }))).toBe(true);
+  });
+
+  it("tells an optional dependency the package declares added", () => {
+    expect(runtimeChanged(lock(base), lock({ ...base, "": { ...base[""], optionalDependencies: { fsevents: "^2.3.3" } } }))).toBe(true);
   });
 });

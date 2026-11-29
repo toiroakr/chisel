@@ -65,7 +65,8 @@ jobs:
           git fetch --no-tags --quiet origin "$BASE_REF"
           BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
           git show "$BASE_SHA:package-lock.json" > /tmp/renovate-base-lock.json
-          echo "changed=$(node .github/scripts/runtime-lock-changed.mjs /tmp/renovate-base-lock.json package-lock.json)" >> "$GITHUB_OUTPUT"
+          CHANGED=$(node .github/scripts/runtime-lock-changed.mjs /tmp/renovate-base-lock.json package-lock.json)
+          echo "changed=${CHANGED}" >> "$GITHUB_OUTPUT"
 
       - name: Build changeset content
         if: steps.existing.outputs.found == 'false' && steps.runtime.outputs.changed == 'true'
