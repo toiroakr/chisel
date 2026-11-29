@@ -694,7 +694,7 @@ The [Souther comparison and design decisions](docs/souther-comparison.html) reco
 
 ## Publishing
 
-The `release.yml` workflow publishes `@toiroakr/chisel` when a `v*` tag is pushed. The tag must match the version in `package.json` (for example, `v0.2.0` for version `0.2.0`). Publishing runs the type check, tests, and build through `prepublishOnly`. The workflow can also be rerun manually by selecting the release tag.
+Versions are managed with [Changesets](https://github.com/changesets/changesets): a change that reaches the published package adds a changeset (`npm run changeset`). Before 1.0, a patch is any change that breaks nothing and a minor is a breaking change. On every push to `main`, the `release.yml` workflow opens or updates the `chore: release` pull request while changesets are pending; merging it publishes `@toiroakr/chisel` to npm, running the type check, tests and build through `prepublishOnly`, and creates the GitHub release.
 
 Configure an npm Trusted Publisher for `@toiroakr/chisel` with:
 
@@ -702,7 +702,7 @@ Configure an npm Trusted Publisher for `@toiroakr/chisel` with:
 - Organization or user: `toiroakr`
 - Repository: `chisel`
 - Workflow filename: `release.yml`
-- Environment name: leave empty
+- Environment name: `release`
 - Permission: allow publishing
 
 The workflow authenticates with OIDC and publishes provenance; no npm token secret is required.

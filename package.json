@@ -1,6 +1,6 @@
 {
   "name": "@toiroakr/chisel",
-  "version": "0.3.0",
+  "version": "0.2.0",
   "description": "Progressive executable specifications for TypeScript",
   "type": "module",
   "bin": {
@@ -45,7 +45,10 @@
     "example:strict": "tsx src/cli.ts check examples/order-cancellation.spec.ts --strict",
     "example:generate": "tsx src/cli.ts generate examples/order-cancellation.spec.ts",
     "example:verified": "tsx src/cli.ts check examples/verified.spec.ts --strict",
-    "prepublishOnly": "npm run check && npm run build"
+    "prepublishOnly": "npm run check && npm run build",
+    "changeset": "changeset",
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
+    "release": "changeset publish"
   },
   "engines": {
     "node": "^22.22.0 || ^24.15.0 || >=26.0.0"
@@ -60,6 +63,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@changesets/cli": "3.0.3",
     "@types/node": "26.6.6",
     "@vitest/coverage-v8": "^5.0.1",
     "esbuild": "0.28.2",

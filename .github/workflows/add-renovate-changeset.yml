@@ -1,0 +1,125 @@
+name: Add changeset for Renovate PR
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  detect:
+    name: Detect changeset requirement
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout the PR head; this job never has secrets
+
+    if: |
+      startsWith(github.event.pull_request.head.ref, 'renovate/') &&
+      github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.pull_request.user.type == 'Bot'
+
+    outputs:
+      changed: ${{ steps.runtime.outputs.changed }}
+      content: ${{ steps.content.outputs.content }}
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The default ref merges the PR into the current base, which pulls in unrelated base
+          # changes; the head sha keeps the diff to this PR's own changes.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check for existing changeset
+        id: existing
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eo pipefail
+          if [ -f ".changeset/renovate-${PR_NUMBER}.md" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.existing.outputs.found == 'false'
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+
+      - name: Determine changeset requirement
+        if: steps.existing.outputs.found == 'false'
+        id: runtime
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -eo pipefail
+          git fetch --no-tags --quiet origin "$BASE_REF"
+          BASE_SHA=$(git merge-base "origin/${BASE_REF}" HEAD)
+          git show "$BASE_SHA:package-lock.json" > /tmp/renovate-base-lock.json
+          CHANGED=$(node .github/scripts/runtime-lock-changed.mjs /tmp/renovate-base-lock.json package-lock.json)
+          echo "changed=${CHANGED}" >> "$GITHUB_OUTPUT"
+
+      - name: Build changeset content
+        if: steps.existing.outputs.found == 'false' && steps.runtime.outputs.changed == 'true'
+        id: content
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -eo pipefail
+          # PR_TITLE is renovate-generated from a package name, so a random delimiter keeps it from
+          # ending the heredoc early.
+          DELIM="ghadelim_${RANDOM}${RANDOM}${RANDOM}"
+          {
+            echo "content<<$DELIM"
+            echo "---"
+            echo '"@toiroakr/chisel": patch'
+            echo "---"
+            echo ""
+            printf '%s\n' "${PR_TITLE}"
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
+
+  commit:
+    name: Commit changeset
+    needs: detect
+    if: needs.detect.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout only; commit-action pushes with its own app credentials
+
+    steps:
+      # Nothing from this tree is executed: the detection that runs PR-supplied code is in `detect`,
+      # which has no secrets.
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Write changeset file
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CONTENT: ${{ needs.detect.outputs.content }}
+        run: |
+          set -eo pipefail
+          printf '%s\n' "$CONTENT" > ".changeset/renovate-${PR_NUMBER}.md"
+
+      - name: Commit changeset
+        uses: suzuki-shunsuke/commit-action@5eaa5ecce3ffe93d09a85b946dc5136e3713b1b7 # v1.1.0
+        with:
+          app_id: ${{ secrets.APP_ID }}
+          app_private_key: ${{ secrets.APP_PRIVATE_KEY }}
+          commit_message: "chore: add changeset for renovate"
+          files: |
+            .changeset/renovate-${{ github.event.pull_request.number }}.md
+          fail_on_self_push: false
