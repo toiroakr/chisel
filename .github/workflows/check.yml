@@ -26,12 +26,33 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+  changeset:
+    name: Changeset validity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "26.13.1"
+      - run: npm ci
+      - name: Apply changesets
+        run: |
+          if [ -z "$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md)" ]; then
+            echo "No changesets to validate"
+            exit 0
+          fi
+          npm run version-packages
+
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: test
+    needs: [test, changeset]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.test.result }}
-        run: test "$RESULT" = "success"
+          TEST: ${{ needs.test.result }}
+          CHANGESET: ${{ needs.changeset.result }}
+        run: test "$TEST" = "success" && test "$CHANGESET" = "success"
