@@ -22,7 +22,14 @@ interface Position {
   readonly measure: string;
 }
 type Compile = (rule: Rule) => (scope: unknown) => boolean;
+export interface Kind {
+  readonly name: string;
+  is(value: unknown): boolean;
+  order(left: unknown, right: unknown): number;
+  same(left: unknown, right: unknown): boolean;
+}
 interface Registry {
+  readonly kinds: Record<string, Kind>;
   readonly rules: Record<string, (rule: never, compile: Compile) => (scope: unknown) => boolean>;
   readonly measures: Record<string, (value: unknown) => unknown>;
   readonly operations: Record<string, (node: never, left: never, right: never) => unknown>;
@@ -30,7 +37,7 @@ interface Registry {
   readonly operators: Partial<Record<Operator, (left: unknown, right: unknown) => boolean>>;
   readonly nodes: Record<string, (node: never, compile: (template: unknown) => (scope: unknown) => unknown) => (scope: unknown) => unknown>;
 }
-export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { rules: {}, measures: {}, operators: {}, describers: {}, operations: {}, nodes: {} }) as Registry;
+export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { kinds: {}, rules: {}, measures: {}, operators: {}, describers: {}, operations: {}, nodes: {} }) as Registry;
 
 export function term(path: readonly string[] = [], measure = "value"): Ref<never> {
   const data: Position = { kind: "position", path, measure };
@@ -52,21 +59,30 @@ export function reader(operand: unknown): (scope: unknown) => unknown {
   };
 }
 
+export const registerKind = (kind: Kind): void => { registry.kinds[kind.name] = kind; };
+
+const nameOf = (value: unknown): string => value === null ? "null" : typeof value === "object" ? value.constructor?.name ?? "object" : typeof value;
+const kindOf = (left: unknown, right: unknown): Kind | undefined => Object.values(registry.kinds).find(kind => kind.is(left) || kind.is(right));
+const unknownType = (verb: string, left: unknown, right: unknown): never => {
+  throw new Error(`Cannot ${verb} ${nameOf(left)} against ${nameOf(right)}: register their type with registerKind, or import @toiroakr/chisel/decimal or @toiroakr/chisel/temporal`);
+};
+
 export function order(left: unknown, right: unknown): number {
   if (typeof left === "string" && typeof right === "string") return compareText(left, right);
-  const a = left as { comparedTo?(other: unknown): number; constructor?: { compare?(a: unknown, b: unknown): number } };
-  if (typeof a.comparedTo === "function") return a.comparedTo(right);
-  if (typeof a.constructor?.compare === "function") return a.constructor.compare(left, right);
-  return (left as number) < (right as number) ? -1 : (left as number) > (right as number) ? 1 : 0;
+  const [a, b] = [left, right].map(value => value instanceof Date ? value.getTime() : value) as [number, number];
+  const plain = (value: unknown) => typeof value === "number" || typeof value === "bigint";
+  if (plain(a) && plain(b) && (left instanceof Date) === (right instanceof Date)) return a < b ? -1 : a > b ? 1 : 0;
+  return (kindOf(left, right) ?? unknownType("order", left, right)).order(left, right);
 }
 
 export function same(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
   if (left instanceof Date || right instanceof Date) return left instanceof Date && right instanceof Date && left.getTime() === right.getTime();
+  const kind = kindOf(left, right);
+  if (kind !== undefined) return kind.same(left, right);
   const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
-  if (typeof a.comparedTo === "function") return a.comparedTo(right) === 0;
-  if (typeof a.equals === "function") return (a.equals as (other: unknown) => boolean)(right);
+  for (const value of [left, right]) if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) unknownType("compare", left, right);
   if (Array.isArray(a) !== Array.isArray(b) || Object.keys(a).length !== Object.keys(b).length) return false;
   return Object.keys(a).every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
 }

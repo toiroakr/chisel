@@ -1,4 +1,6 @@
-import "./decimal-js.js";
+import "./decimal.js";
+import "./kinds/temporal.js";
+import "./kinds/rational.js";
 import "./checks.js";
 export type {} from "temporal-spec/global";
 
