@@ -42,7 +42,7 @@ function convert(schema: AnySchema, value: unknown, direction: Direction, path: 
       return value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : refuse("Expected a valid Date");
     }
     const decoded = typeof value === "string" ? new Date(value) : undefined;
-    return decoded === undefined || Number.isNaN(decoded.getTime()) ? refuse("Invalid jsDate string") : decoded;
+    return decoded === undefined || Number.isNaN(decoded.getTime()) || decoded.toISOString() !== value ? refuse("Invalid jsDate string") : decoded;
   }
   if (["int64", "rational", "decimal", "instant", "date", "time", "datetime"].includes(schema.kind)) {
     if (direction === "encode") {

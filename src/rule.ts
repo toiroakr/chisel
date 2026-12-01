@@ -826,8 +826,11 @@ export function rewrite(current: unknown, measure: Measure, target: unknown, emp
   return measured(resized, measure) === target ? resized : resize("", target as number);
 }
 
+// A Date can be changed after it is written, so a rule keeps its own copy.
+const held = (value: unknown): unknown => (value instanceof Date ? new Date(value.getTime()) : value);
+
 function compare(operator: Operator, left: unknown, right: unknown): Rule & Condition {
-  return condition({ kind: "compare", operator, left, right });
+  return condition({ kind: "compare", operator, left: held(left), right: held(right) });
 }
 
 const OPERATORS: Readonly<Record<string, Operator>> = {
@@ -1093,13 +1096,19 @@ export function localLabel(name: string): string {
   return at === -1 ? `local${rest}` : rest.slice(at + 1);
 }
 
+// A Date is written as toISOString does: String(date) reads in the time zone of the machine.
+export function describeLiteral(value: unknown): string {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
 export function describeTerm(term: Term<unknown>, path = "$", elements: ElementLabels = {}): string {
   return describeOperand(term, path, elements);
 }
 
 function describeOperand(operand: unknown, path: string, elements: ElementLabels = {}): string {
   if (!isTerm(operand)) {
-    return typeof operand === "string" ? JSON.stringify(operand) : String(operand);
+    return describeLiteral(operand);
   }
   const data = termData(operand);
   if (data.kind === "linear") {

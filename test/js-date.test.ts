@@ -94,12 +94,15 @@ describe("the JSON boundary", () => {
     expect(c.decode(schema, { at: "2026-09-07T12:00:00.000Z" })).toStrictEqual({ success: true, value: { at: noon } });
   });
 
-  it("refuses a string that is no date", () => {
-    expect(c.decode(c.object({ at: c.jsDate() }), { at: "yesterday" })).toMatchObject({
-      success: false,
-      issues: [{ path: "$.at" }],
-    });
-  });
+  it.for(["yesterday", "1", "2026", "Sep 7 2026", "2026-09-07", "2026-09-07T12:00:00", "2026-09-07T12:00:00Z", "2026-09-07T21:00:00.000+09:00"])(
+    "refuses %s, which toISOString never writes",
+    ([text]) => {
+      expect(c.decode(c.object({ at: c.jsDate() }), { at: text })).toMatchObject({
+        success: false,
+        issues: [{ path: "$.at" }],
+      });
+    },
+  );
 });
 
 describe("a recorded answer holding a Date", () => {
@@ -152,6 +155,24 @@ describe("without a Temporal global", () => {
     holder.Temporal = saved;
   });
 
+  const window = c.behavior("window", {
+    input: c.variants("state", { given: c.object({ start: c.jsDate(), end: c.jsDate(), at: c.jsDate().min(noon) }) }),
+    result: c.variants("outcome", { inside: c.object({}), outside: c.object({}) }),
+    effects: c.variants("type", {}),
+  });
+  const implementation = c.implement(window, {
+    cases: {
+      given: c.action("inside", {
+        guards: input => [
+          input.start.$lt(input.end).$else(() => ({ result: { outcome: "outside" as const }, effects: [] })),
+          input.at.$lt(new Date("2026-12-31T00:00:00Z")).$else(() => ({ result: { outcome: "outside" as const }, effects: [] })),
+        ],
+        run: () => ({ result: { outcome: "inside" as const }, effects: [] }),
+      }),
+    },
+  });
+  const given = { state: "given" as const, start: new Date(0), end: new Date(1), at: noon };
+
   it("parses, bounds, encodes and decodes a Date", () => {
     const schema = c.jsDate().min(noon);
 
@@ -161,39 +182,68 @@ describe("without a Temporal global", () => {
     expect(c.decode(schema, "2026-09-07T12:00:00.000Z")).toStrictEqual({ success: true, value: noon });
     expect(c.encode(schema, noon)).toStrictEqual({ success: true, value: "2026-09-07T12:00:00.000Z" });
   });
+
+  it("performs, checks, generates and tests a behavior holding only Dates", async () => {
+    expect(await c.perform(implementation, given)).toStrictEqual({ result: { outcome: "inside" }, effects: [] });
+
+    const rows = c.examples(window, { inside: { given, expect: { result: { outcome: "inside" }, effects: [] } } });
+    const report = await c.check(c.spec("window", { examples: rows, implementation }));
+    expect(report.failures).toStrictEqual([]);
+    expect(report.borders.length).toBeGreaterThan(0);
+
+    expect(c.generate(rows, implementation).rows.length).toBeGreaterThan(0);
+    expect((await c.test(rows, () => ({ result: { outcome: "inside" as const }, effects: [] }))).failures).toStrictEqual([]);
+  });
 });
 
-describe("a guard comparing a jsDate with a constant", () => {
-  const cutoff = new Date("2026-09-07T12:00:00Z");
-  const deadline = c.behavior("deadline", {
-    input: c.variants("state", { given: c.object({ at: c.jsDate() }) }),
-    result: c.variants("outcome", { open: c.object({}), closed: c.object({}) }),
-    effects: c.variants("type", {}),
+describe("a Date written in a rule", () => {
+  const holder = process.env as { TZ?: string };
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = holder.TZ;
   });
-  const implementation = c.implement(deadline, {
-    cases: {
-      given: c.action("decide", {
-        guards: input => [input.at.$lt(cutoff).$else(() => ({ result: { outcome: "closed" as const }, effects: [] }))],
-        run: () => ({ result: { outcome: "open" as const }, effects: [] }),
-      }),
-    },
+  afterEach(() => {
+    if (saved === undefined) delete holder.TZ;
+    else holder.TZ = saved;
   });
 
-  it("owes a row on each side of the cutoff and at it", async () => {
-    const report = await c.check(c.spec("decide", { examples: c.examples(deadline, {}), implementation }));
+  it("reads the same in every time zone", () => {
+    const messages = ["UTC", "Asia/Tokyo"].map(zone => {
+      holder.TZ = zone;
+      const result = c.jsDate().refine(v => v.$lt(new Date(10))).parse(new Date(20));
+      return result.success ? "" : result.issues[0]!.message;
+    });
 
-    expect(report.borders[0]!.points.map(point => point.relation)).toStrictEqual([
-      "= 2026-09-07T11:59:59.999Z",
-      "= 2026-09-07T12:00:00.000Z",
-      "< 2026-09-07T11:59:59.999Z",
-      "> 2026-09-07T12:00:00.000Z",
+    expect(messages).toStrictEqual([
+      "Invariant violated: $ < 1970-01-01T00:00:00.010Z",
+      "Invariant violated: $ < 1970-01-01T00:00:00.010Z",
     ]);
   });
 
-  it("generates rows holding a Date written as the expression that builds it", () => {
-    const generated = c.generate(c.examples(deadline, {}), implementation);
+  it("keeps the bound it was given when the caller changes the Date later", () => {
+    const bound = new Date(5);
+    const since = c.jsDate().min(bound);
 
-    const rows = generated.rows.map(row => formatTypeScriptValue(row.given));
-    expect(rows).toContain('{\n  state: "given",\n  at: new Date("2026-09-07T11:59:59.999Z"),\n}');
+    bound.setTime(1e12);
+
+    expect(since.parse(new Date(6)).success).toBe(true);
+  });
+});
+
+describe("a model holding a Date constant", () => {
+  const stamp = c.behavior("stamp", {
+    input: c.variants("kind", { input: c.object({ at: c.jsDate() }) }),
+    result: c.object({ at: c.jsDate() }),
+    effects: c.variants("kind", {}),
+  });
+
+  it("answers it and a choice between it and the input", async () => {
+    const floor = new Date("2026-01-01T00:00:00Z");
+    const implementation = c.implement(stamp, {
+      cases: { input: c.model("floor", input => ({ result: { at: c.choose(input.at.$lt(floor), floor, input.at) }, effects: [] })) },
+    });
+
+    expect(await c.perform(implementation, { kind: "input", at: new Date("2025-06-01T00:00:00Z") })).toStrictEqual({ result: { at: floor }, effects: [] });
+    expect(await c.perform(implementation, { kind: "input", at: noon })).toStrictEqual({ result: { at: noon }, effects: [] });
   });
 });

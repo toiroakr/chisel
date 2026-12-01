@@ -320,10 +320,7 @@ function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), remaini
   if (isTerm(value)) return value;
   if (atom(value)) {
     if (isDecimal(value)) return snapshotValue(value);
-    if (typeof value === "string") {
-      if (!value.isWellFormed()) throw new Error("Model text must be well-formed Unicode");
-      return value.normalize("NFC");
-    }
+    if (value instanceof Date) return snapshotValue(value);
     if (value && typeof value === "object" && !isDecimal(value) && !isRational(value) && !String(value.constructor?.name).startsWith("Plain") && value.constructor?.name !== "Instant") throw new Error("Unsupported model constant");
     return value;
   }

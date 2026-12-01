@@ -211,7 +211,7 @@ function takes(answered: AnySchema, taken: AnySchema): boolean {
     const [from, into] = [(answered as DecimalSchema).scale, (taken as DecimalSchema).scale];
     return into === undefined || (from !== undefined && from <= into);
   }
-  return answered.kind === taken.kind || (answered.kind === "integer" && taken.kind === "number");
+  return answered.kind === taken.kind || (answered.kind === "integer" && taken.kind === "number") || (answered.kind === "string" && taken.kind === "rawString");
 }
 
 function kindOf(schema: AnySchema): string {

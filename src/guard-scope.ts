@@ -5,7 +5,7 @@ import { casesLeft, choiceFacts, factsOf } from "./absence.js";
 import type { Fact } from "./absence.js";
 import type { AnyBehavior, RulesDecision } from "./behavior.js";
 import type { CompareRule, ElementLabels, RelationRule, Rule, Term } from "./rule.js";
-import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule } from "./rule.js";
+import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule, describeLiteral } from "./rule.js";
 import { enumOf, holdsNoDecimal, isVariantsSchema, object, offGridEquality, schemaAtPath, tagOf, variants } from "./schema.js";
 import type { AnySchema, ArraySchema, DecimalSchema, AnyVariantsSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 
@@ -110,7 +110,7 @@ export function answeredEnsures(rule: Rule, cases: readonly string[] | undefined
 export function describeConstant(value: unknown): string {
   if (isRational(value)) return `the rational ${value.toString()}`;
   if (typeof value === "bigint") return `${value}n`;
-  return typeof value === "string" ? JSON.stringify(value) : String(value);
+  return describeLiteral(value);
 }
 
 export function offGridEqualityIn(
