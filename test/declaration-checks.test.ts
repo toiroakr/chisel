@@ -20,4 +20,11 @@ describe("declaration checks", () => {
     const c = await import("../src/index.js");
     expect(leftOutRead(c)).toThrow("which may be left out");
   });
+
+  it("leave a placeholder at its kind's value in the root, and make it keep the invariants once imported", async () => {
+    const root = await import("../src/runtime.js");
+    expect(root.int().min(5).placeholder()).toBe(0);
+    await import("../src/checks.js");
+    expect(root.int().min(5).placeholder()).toBe(5);
+  });
 });

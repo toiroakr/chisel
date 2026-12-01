@@ -7,10 +7,13 @@ import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
 import { childrenOf, modelDependencyIssue, nodeOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
-import { describeTerm, positionOf } from "./rule.js";
+import { conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
+import { deepEqual } from "./equal.js";
+import { Rational } from "./exact.js";
+import type { Decimal } from "decimal.js";
 import type { Rule } from "./rule.js";
 import { fieldOf, isVariantsSchema, schemaAtPath } from "./schema.js";
-import type { AnySchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema, Schema } from "./schema.js";
+import type { AnySchema, DecimalSchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema, Schema } from "./schema.js";
 
 // The roots an ensures clause reads, the answer narrowed to the cases it names.
 function ensuresScope(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): AnySchema {
@@ -164,3 +167,41 @@ declarationChecks.run = (decision, definition, tag) => {
   const rules = decision as ImplementationCases<AnyBehavior>[string];
   return rules.kind === "rules" && rules.expression !== undefined ? modelDependencyIssue(rules.runs ?? rules.expression, definition, [tag]) : undefined;
 };
+
+function satisfiedPlaceholder(schema: AnySchema, base: (name?: string) => unknown, invariants: readonly Rule[], name?: string): unknown {
+      // An enum has no value to step to, so a rule on one, its own or one an
+      // enclosing object or sum writes on it, takes the first value that rule keeps
+      // among those the enum's own invariants keep; a decimal steps by the unit of
+      // its last digit.
+      const stepAt = (path: readonly string[]) => {
+        const at = fieldOf(schema, path);
+        if (at?.kind === "enum") {
+          return { among: (at as EnumSchema<string>).values.filter(value => at.invariants.every(rule => holds(rule, value))) };
+        }
+        // A decimal of any scale steps exactly, one digit finer than any value the
+        // invariants write, so a step past one bound stays short of the next.
+        // The field's own invariants count too, so a step an enclosing rule takes
+        // stays short of a finer bound the field writes on itself.
+        const finer = at?.kind === "decimal" ? Math.max(finest, ...placesIn(at.invariants)) : finest;
+        return at?.kind === "decimal" ? ((at as DecimalSchema).scale === undefined ? (value: unknown, direction: 1 | -1) => decimalStep(Math.max((value as Decimal).decimalPlaces(), finer + 1))(value, direction) : decimalStep((at as DecimalSchema).scale!))
+          : at?.kind === "int64" ? (value: unknown, direction: 1 | -1) => (value as bigint) + BigInt(direction)
+          : at?.kind === "rational" ? (value: unknown, direction: 1 | -1) => (value as Rational).plus(new Rational(BigInt(direction))) : undefined;
+      };
+      const placesIn = (rules: readonly Rule[]) => constantsOf(rules).filter(isDecimal).map(value => value.decimalPlaces());
+      const finest = Math.max(0, ...placesIn(invariants));
+      // Stepping past one bound may break another written before it, so the
+      // rules are read again until they hold, a pass changes nothing, or a value
+      // comes round again (rules no value keeps).
+      const rules = invariants.flatMap(conjuncts);
+      let value = base(name);
+      const seen: unknown[] = [value];
+      for (let pass = 0; pass <= 2 * rules.length + 2; pass++) {
+        const next = rules.reduce<unknown>((current, rule) => satisfy(rule, current, stepAt), value);
+        if (rules.every(rule => holds(rule, next)) || seen.some(earlier => deepEqual(earlier, next))) return next;
+        seen.push(next);
+        value = next;
+      }
+      return value;
+}
+
+declarationChecks.placeholder = satisfiedPlaceholder;

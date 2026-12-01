@@ -3,6 +3,7 @@ import type { Rule } from "./rule.js";
 import type { AnySchema, Schema } from "./schema.js";
 
 export interface DeclarationChecks {
+  placeholder?(schema: AnySchema, base: (name?: string) => unknown, invariants: readonly Rule[], name?: string): unknown;
   run?(decision: unknown, definition: AnyBehavior, tag: string): string | undefined;
   refine?(rule: Rule, schema: AnySchema): string | undefined;
   ensures?(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): string | undefined;
