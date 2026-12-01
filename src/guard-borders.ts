@@ -1,3 +1,4 @@
+import { MAX_DATE_TIME } from "./rule.js";
 import { temporalNeighbor, timelineOf } from "./temporal.js";
 import { deepEqual } from "./equal.js";
 import type { AnyBehavior, AnyImplementation, ComparisonReached, RulesDecision } from "./behavior.js";
@@ -930,6 +931,13 @@ interface Temporalish {
 }
 
 const MOMENTS: Readonly<Record<string, Moment>> = {
+  jsDate: {
+    read: value => (value as Date).getTime(),
+    shift: (value, amount) => {
+      const moved = (value as Date).getTime() + amount;
+      return Math.abs(moved) <= MAX_DATE_TIME ? new Date(moved) : undefined;
+    },
+  },
   instant: {
     read: value => (value as Temporalish).epochNanoseconds!,
     shift: (value, amount) => temporalNeighbor(value, { nanoseconds: amount }),
@@ -988,7 +996,7 @@ function differenceCarrier({ kind: first, scale: firstScale }: Side, { kind: sec
   if (first !== second) {
     return undefined;
   }
-  return first === "date" ? integerCarrier : first === "instant" || first === "datetime" || first === "time" ? nanosecondCarrier : undefined;
+  return first === "date" || first === "jsDate" ? integerCarrier : first === "instant" || first === "datetime" || first === "time" ? nanosecondCarrier : undefined;
 }
 
 export function comparisonsNotReadOf(implementation: AnyImplementation): readonly string[] {

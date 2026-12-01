@@ -6,12 +6,16 @@ import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { Execution, Guard } from "./behavior.js";
 
 type Moment =
+  | Date
   | TemporalTypes.Instant
   | TemporalTypes.PlainDate
   | TemporalTypes.PlainTime
   | TemporalTypes.PlainDateTime;
 
 export type Comparable = number | bigint | Rational | string | Moment | Decimal;
+
+// The latest time, in milliseconds either side of 1970-01-01, that a Date holds.
+export const MAX_DATE_TIME = 8.64e15;
 
 // Symbol.for, not Symbol(): the CLI loads spec files through tsImport in a
 // separate module graph, and a per-module symbol would not recognise their terms.
@@ -668,6 +672,7 @@ export function isDecimal(value: unknown): value is Decimal {
 // place, so they are shared.
 export function copyOf<V>(value: V): V {
   if (isDecimal(value)) return new (value.constructor as new (from: unknown) => V)(value);
+  if (value instanceof Date) return new Date(value.getTime()) as V;
   if (Array.isArray(value)) return value.map(copyOf) as V;
   if (value !== null && typeof value === "object" && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
     return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, copyOf(child)])) as V;
@@ -708,6 +713,10 @@ export function decimalStep(scale: number): Step {
 function step(bound: unknown, direction: 1 | -1): unknown {
   if (typeof bound === "number") {
     return bound + direction;
+  }
+  if (bound instanceof Date) {
+    const moved = bound.getTime() + direction;
+    return Math.abs(moved) <= MAX_DATE_TIME ? new Date(moved) : bound;
   }
   const add = (bound as { readonly add?: (duration: object) => unknown } | null)?.add;
   if (typeof add === "function") {
@@ -1048,6 +1057,7 @@ function read(operand: unknown, value: unknown): unknown {
 }
 
 function ordering(left: unknown, right: unknown): number {
+  if (left instanceof Date && right instanceof Date) return left.getTime() - right.getTime();
   if (typeof left === "bigint" && typeof right === "bigint") return left < right ? -1 : left > right ? 1 : 0;
   if (isRational(left) && isRational(right)) return left.comparedTo(right);
   if (typeof left === "number" && typeof right === "number") {

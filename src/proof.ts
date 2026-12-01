@@ -466,7 +466,7 @@ function sameShape(target: AnySchema, source: AnySchema, limit: number): boolean
     const [from, into] = [(source as DecimalSchema).scale, (target as DecimalSchema).scale];
     return into === undefined || (from !== undefined && from <= into);
   }
-  if (["string", "number", "integer", "boolean", "instant", "date", "time", "datetime", "int64", "rational"].includes(target.kind)) return true;
+  if (["string", "number", "integer", "boolean", "instant", "date", "time", "datetime", "jsDate", "int64", "rational"].includes(target.kind)) return true;
   return false;
 }
 function mayBeAbsent(schema: AnySchema, path: readonly string[]): boolean {

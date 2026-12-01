@@ -17,6 +17,7 @@ import {
   dateCarrier,
   dateTimeCarrier,
   instantCarrier,
+  jsDateCarrier,
   timeCarrier,
   decimalCarrier,
   integerCarrier,
@@ -527,6 +528,8 @@ export function carrierOf(schema: AnySchema, measure: Border["measure"]): Carrie
       return decimalCarrier((schema as DecimalSchema).scale);
     case "instant":
       return instantCarrier;
+    case "jsDate":
+      return jsDateCarrier;
     case "date":
       return dateCarrier;
     case "datetime":

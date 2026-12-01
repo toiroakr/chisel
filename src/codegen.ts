@@ -11,6 +11,7 @@ function format(value: unknown, level: number): string {
   if (value === undefined) {
     return "undefined";
   }
+  if (value instanceof Date) return `new Date(${JSON.stringify(value.toISOString())})`;
   const type = temporalTypeOf(value);
   if (type !== undefined) {
     return `Temporal.${type}.from(${JSON.stringify(String(value))})`;

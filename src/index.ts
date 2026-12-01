@@ -14,6 +14,8 @@ export {
   number,
   object,
   record,
+  jsDate,
+  rawString,
   string,
   time,
   variants,

@@ -4,7 +4,7 @@ import { Rational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } fr
 import { compareText } from "./text.js";
 import type { Measure, Operator, Rule, Term } from "./rule.js";
 import { Decimal } from "decimal.js";
-import { decimalStep, describeRule, isDecimal, isTerm, normalize, termData, positionData } from "./rule.js";
+import { MAX_DATE_TIME, decimalStep, describeRule, isDecimal, isTerm, normalize, termData, positionData } from "./rule.js";
 export { normalize } from "./rule.js";
 
 export type PointRole = "ON" | "OFF" | "IN" | "OUT";
@@ -157,6 +157,17 @@ export const instantCarrier: Carrier = {
   get floor() { return { value: temporalValue("Instant", "-271821-04-20T00:00Z"), reason: "an instant lies within Temporal's range" }; },
   get ceiling() { return { value: temporalValue("Instant", "+275760-09-13T00:00Z"), reason: "an instant lies within Temporal's range" }; },
   format: String,
+};
+
+export const jsDateCarrier: Carrier = {
+  compare: (left, right) => Math.sign((left as Date).getTime() - (right as Date).getTime()),
+  step: (value, direction) => {
+    const moved = (value as Date).getTime() + direction;
+    return Math.abs(moved) <= MAX_DATE_TIME ? new Date(moved) : undefined;
+  },
+  get floor() { return { value: new Date(-MAX_DATE_TIME), reason: "a Date lies within 8.64e15 milliseconds of 1970-01-01" }; },
+  get ceiling() { return { value: new Date(MAX_DATE_TIME), reason: "a Date lies within 8.64e15 milliseconds of 1970-01-01" }; },
+  format: value => (value as Date).toISOString(),
 };
 
 interface Plain {

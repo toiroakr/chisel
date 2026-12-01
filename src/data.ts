@@ -43,6 +43,7 @@ export function snapshotValue<T>(value: T): T {
   }
   if (value !== null && typeof value === "object") {
     if (isRational(value)) return new Rational(value.numerator, value.denominator) as T;
+    if (value instanceof Date) return new Date(value.getTime()) as T;
     const temporal = (globalThis as unknown as { Temporal?: typeof TemporalTypes }).Temporal;
     if (temporal) {
       for (const Type of [temporal.Instant, temporal.PlainDate, temporal.PlainTime, temporal.PlainDateTime]) {

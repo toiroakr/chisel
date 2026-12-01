@@ -75,6 +75,14 @@ export interface StringSchema extends Schema<string>, LengthBounds {
   readonly kind: "string";
 }
 
+export interface RawStringSchema extends Schema<string> {
+  readonly kind: "rawString";
+}
+
+export interface JsDateSchema extends Schema<Date>, ValueBounds<Date> {
+  readonly kind: "jsDate";
+}
+
 export interface NumberSchema extends Schema<number>, ValueBounds<number> {
   readonly kind: "number";
 }
@@ -226,7 +234,7 @@ type SchemaCore<S extends AnySchema> = Omit<
   "invariants" | "refine" | "describe" | "optional" | "min" | "max" | "gt" | "lt" | "length"
 >;
 
-const ORDERED_KINDS = new Set(["int64", "rational", "number", "integer", "decimal", "instant", "date", "time", "datetime"]);
+const ORDERED_KINDS = new Set(["int64", "rational", "number", "integer", "decimal", "instant", "date", "time", "datetime", "jsDate"]);
 
 function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonly Rule[] = []): S {
   const schema = {
@@ -350,6 +358,24 @@ export function string(): StringSchema {
       ? valid(value.normalize("NFC"))
       : invalid(path, typeof value === "string" ? "Expected a well-formed Unicode string" : "Expected a string");
   }
+}
+
+export function jsDate(): JsDateSchema {
+  return refinable<JsDateSchema>({
+    kind: "jsDate",
+    parse: (value, path = "$") => value instanceof Date && !Number.isNaN(value.getTime())
+      ? valid(new Date(value.getTime()))
+      : invalid(path, "Expected a valid Date"),
+    placeholder: () => new Date("2000-01-01T00:00:00Z"),
+  });
+}
+
+export function rawString(): RawStringSchema {
+  return refinable<RawStringSchema>({
+    kind: "rawString",
+    parse: (value, path = "$") => typeof value === "string" ? valid(value) : invalid(path, "Expected a string"),
+    placeholder: (name = "string") => `<${name}>`,
+  });
 }
 
 export function int64(): Int64Schema {
