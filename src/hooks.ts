@@ -1,8 +1,9 @@
 import type { AnyBehavior, EnsuresClause, ImplementationCases } from "./behavior.js";
-import type { Rule } from "./rule.js";
-import type { AnySchema, Schema } from "./schema.js";
+import type { Rule, Term } from "./rule.js";
+import type { AnySchema, AnyVariantsSchema, Schema } from "./schema.js";
 
 export interface DeclarationChecks {
+  disregards?(name: string, input: AnyVariantsSchema, written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>): Readonly<Record<string, readonly (readonly string[])[]>>;
   analysis?(
     decision: ImplementationCases<AnyBehavior>[string],
     definition: AnyBehavior,

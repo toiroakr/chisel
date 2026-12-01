@@ -16,13 +16,13 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(61_500);
+    expect((await bundled("a")).size).toBeLessThan(59_500);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(125_500);
+    expect((await bundled("b")).size).toBeLessThan(123_500);
   });
   it("C: A with temporal schemas and arithmetic", async () => {
-    expect((await bundled("c")).size).toBeLessThan(66_000);
+    expect((await bundled("c")).size).toBeLessThan(64_000);
   });
   it("D: A with the declaration checks", async () => {
     expect((await bundled("d")).size).toBeLessThan(131_000);
@@ -35,7 +35,7 @@ describe("how large each usage profile bundles", () => {
 describe("what each usage profile leaves out", () => {
   it("A: carries no rewrite of a model for the analyses", async () => {
     const { text } = await bundled("a");
-    for (const name of ["inlineInputBindings", "translationOf", "independentParts", "satisfyComparison", "arithmeticOf", "roundOf", "roundedAt", "moveTemporal"]) expect(text, name).not.toContain(`function ${name}(`);
+    for (const name of ["inlineInputBindings", "translationOf", "independentParts", "satisfyComparison", "arithmeticOf", "roundOf", "roundedAt", "moveTemporal", "disregardedPaths"]) expect(text, name).not.toContain(`function ${name}(`);
   });
   it("A: carries no analysis, decimal.js or temporal code", async () => {
     const a = await bundled("a");

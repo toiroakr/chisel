@@ -321,6 +321,13 @@ export function behavior<
       throw new SpecificationError(`Ensures ${clause.name} ${found}`);
     }
   }
+  const written = options.disregards ?? {};
+  let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
+  const disregards = () => {
+    if (disregarded === undefined && declarationChecks.disregards !== undefined) disregarded = declarationChecks.disregards(name, options.input, written);
+    return disregarded ?? {};
+  };
+  disregards();
   return {
     kind: "behavior",
     name,
@@ -330,37 +337,10 @@ export function behavior<
     effects: options.effects,
     dependencies: options.dependencies ?? ({} as Requires),
     ensures: clauses,
-    disregards: disregardedPaths(name, options.input, options.disregards ?? {}),
+    get disregards() {
+      return disregards();
+    },
   };
-}
-
-function disregardedPaths(
-  name: string,
-  input: AnyVariantsSchema,
-  written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>,
-): Readonly<Record<string, readonly (readonly string[])[]>> {
-  const pathsOf = (builder: (input: never) => readonly Term<unknown>[]) =>
-    builder(selfTerm() as never).map(term => positionOf(term).path);
-  const byDefault = written.$default === undefined ? [] : pathsOf(written.$default);
-  const covered = input.variantTags.filter(tag => ownAt(written, tag) === undefined);
-  const declares = (tag: string, keys: readonly string[]) =>
-    reachesPath(input.variants[tag] as Schema<unknown>, keys);
-  const stray = byDefault.find(keys => !covered.some(tag => declares(tag, keys)));
-  if (stray !== undefined) {
-    throw new SpecificationError(
-      `${name} disregards ${stray.join(".")}, which no case $default covers declares`,
-    );
-  }
-  return Object.fromEntries(
-    input.variantTags.flatMap(tag => {
-      const builder = ownAt(written, tag);
-      if (builder !== undefined) {
-        return [[tag, pathsOf(builder)]];
-      }
-      const paths = byDefault.filter(keys => declares(tag, keys));
-      return paths.length === 0 ? [] : [[tag, paths]];
-    }),
-  );
 }
 
 function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(): EnsuresBuilder<
@@ -448,29 +428,6 @@ export function implement<B extends AnyBehavior>(
     cases,
     controls: options.controls ?? ({} as ControlTable<B["effects"]>),
   };
-}
-
-// Not schemaAtPath: that stops at a sum so a match selects its discriminant,
-// while a term reaches a field through a nested sum any of whose cases declares it.
-function reachesPath(schema: Schema<unknown>, keys: readonly string[]): boolean {
-  const unwrapped =
-    (schema as { readonly kind?: string }).kind === "optional"
-      ? (schema as OptionalSchema<unknown>).schema
-      : schema;
-  const [key, ...rest] = keys;
-  if (key === undefined) {
-    return true;
-  }
-  if (isVariantsSchema(unwrapped)) {
-    return Object.values(unwrapped.variants).some(variant =>
-      reachesPath(variant as Schema<unknown>, keys),
-    );
-  }
-  if ((unwrapped as { readonly kind?: string }).kind !== "object") {
-    return false;
-  }
-  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
-  return Object.hasOwn(shape, key) && reachesPath(shape[key]!, rest);
 }
 
 // A case may be named like an Object.prototype member, such as toString, so a

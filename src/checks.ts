@@ -7,13 +7,13 @@ import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
 import { childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
-import { conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
+import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
 import { Rational } from "./exact.js";
 import type { Decimal } from "decimal.js";
-import type { Rule } from "./rule.js";
+import type { Rule, Term } from "./rule.js";
 import { fieldOf, isVariantsSchema, schemaAtPath } from "./schema.js";
-import type { AnySchema, DecimalSchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema, Schema } from "./schema.js";
+import type { AnySchema, AnyVariantsSchema, DecimalSchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema, Schema } from "./schema.js";
 
 // The roots an ensures clause reads, the answer narrowed to the cases it names.
 function ensuresScope(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): AnySchema {
@@ -231,3 +231,62 @@ declarationChecks.analysis = (rules, definition, tags) => {
   return expression === decision.runs ? undefined : { expression, translate: translationOf(decision.runs, expression), guards: guardsOf(expression) as never };
 };
 declarationChecks.parts = runs => independentParts(runs) as readonly never[] | undefined;
+
+// Not schemaAtPath: that stops at a sum so a match selects its discriminant,
+// while a term reaches a field through a nested sum any of whose cases declares it.
+function reachesPath(schema: Schema<unknown>, keys: readonly string[]): boolean {
+  const unwrapped =
+    (schema as { readonly kind?: string }).kind === "optional"
+      ? (schema as OptionalSchema<unknown>).schema
+      : schema;
+  const [key, ...rest] = keys;
+  if (key === undefined) {
+    return true;
+  }
+  if (isVariantsSchema(unwrapped)) {
+    return Object.values(unwrapped.variants).some(variant =>
+      reachesPath(variant as Schema<unknown>, keys),
+    );
+  }
+  if ((unwrapped as { readonly kind?: string }).kind !== "object") {
+    return false;
+  }
+  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
+  return Object.hasOwn(shape, key) && reachesPath(shape[key]!, rest);
+}
+
+function disregardedPaths(
+  name: string,
+  input: AnyVariantsSchema,
+  written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>,
+): Readonly<Record<string, readonly (readonly string[])[]>> {
+  const pathsOf = (builder: (input: never) => readonly Term<unknown>[]) =>
+    builder(selfTerm() as never).map(term => positionOf(term).path);
+  const byDefault = written.$default === undefined ? [] : pathsOf(written.$default);
+  const covered = input.variantTags.filter(tag => ownKey(written, tag) === undefined);
+  const declares = (tag: string, keys: readonly string[]) =>
+    reachesPath(input.variants[tag] as Schema<unknown>, keys);
+  const stray = byDefault.find(keys => !covered.some(tag => declares(tag, keys)));
+  if (stray !== undefined) {
+    throw new SpecificationError(
+      `${name} disregards ${stray.join(".")}, which no case $default covers declares`,
+    );
+  }
+  return Object.fromEntries(
+    input.variantTags.flatMap(tag => {
+      const builder = ownKey(written, tag);
+      if (builder !== undefined) {
+        return [[tag, pathsOf(builder)]];
+      }
+      const paths = byDefault.filter(keys => declares(tag, keys));
+      return paths.length === 0 ? [] : [[tag, paths]];
+    }),
+  );
+}
+
+
+declarationChecks.disregards = disregardedPaths;
+
+function ownKey<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
