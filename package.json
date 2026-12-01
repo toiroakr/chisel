@@ -15,6 +15,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./decimal": {
+      "types": "./dist/decimal.d.ts",
+      "import": "./dist/decimal.js"
+    },
     "./isolated": {
       "types": "./dist/isolated.d.ts",
       "import": "./dist/isolated.js"

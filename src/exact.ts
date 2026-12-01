@@ -6,7 +6,7 @@ let registered: DecimalConstructor | undefined;
 export function registerDecimal(constructor: DecimalConstructor): void { registered = constructor; }
 
 export function decimalConstructor(): DecimalConstructor {
-  if (!registered) throw new Error('Decimals need decimal.js, which the runtime entry leaves out: import from "@toiroakr/chisel/full" first');
+  if (!registered) throw new Error('Decimals need decimal.js, which the runtime entry leaves out: import from "@toiroakr/chisel/full" or "@toiroakr/chisel/decimal" first');
   return registered;
 }
 

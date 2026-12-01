@@ -64,6 +64,20 @@ describe("production import graph", () => {
     expect(() => runtime.decode(runtime.object({ a: runtime.int() }), { a: 1 })).not.toThrow();
   });
 
+  it("lets the runtime entry hold decimals once the decimal entry is loaded", async () => {
+    vi.resetModules();
+    const runtime = await import("../src/runtime.js");
+    expect(() => runtime.decimal(2)).toThrow();
+    await import("../src/decimal.js");
+    const { Decimal } = await import("decimal.js");
+    expect(runtime.decimal(2).parse(new Decimal("1.25")).success).toBe(true);
+  });
+
+  it("publishes the decimal entry beside the others", () => {
+    const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"));
+    expect(manifest.exports["./decimal"].import).toBe("./dist/decimal.js");
+  });
+
   it("reads decimals once the full entry is loaded", async () => {
     vi.resetModules();
     const full = await import("../src/index.js");
