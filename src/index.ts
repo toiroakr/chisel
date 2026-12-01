@@ -1,3 +1,4 @@
+import "./decimal-js.js";
 export type {} from "temporal-spec/global";
 
 export {

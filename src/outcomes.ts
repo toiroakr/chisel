@@ -1,4 +1,4 @@
-import { Decimal } from "decimal.js";
+import { decimalConstructor, hasDecimal } from "./exact.js";
 import type { Rule } from "./rule.js";
 import { holds, isTerm, positionData } from "./rule.js";
 import type { Step } from "./ways.js";
@@ -23,7 +23,8 @@ export const NO_FACTS: Facts = { equal: new Map(), unequal: new Map() };
 
 // What the comparison itself does with the string, so a prefix like `"1abc"`, which no decimal reads, keeps its fact.
 function readsAsDecimal(value: string): boolean {
-  try { new Decimal(value); return true; } catch { return false; }
+  if (!hasDecimal()) return false;
+  try { new (decimalConstructor())(value); return true; } catch { return false; }
 }
 
 function constantKey(value: unknown): string | undefined {

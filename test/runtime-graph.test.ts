@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "esbuild";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 async function dependencies(entry: string): Promise<Set<string>> {
   const result = await build({ entryPoints: [entry], bundle: true, platform: "node", format: "esm",
@@ -44,6 +44,30 @@ describe("production import graph", () => {
     for (const name of ["int64", "rational", "Rational", "plus", "minus", "between", "quotient"]) {
       expect(typeof (runtime as Record<string, unknown>)[name], name).toBe("function");
     }
+  });
+
+  it("leaves decimal.js out of the runtime entry", async () => {
+    const imports = await dependencies(resolve(import.meta.dirname, "../src/runtime.ts"));
+    expect([...imports].some(path => path.replaceAll("\\", "/").includes("node_modules/decimal.js/"))).toBe(false);
+  });
+
+  it("keeps the runtime entry within its size budget", async () => {
+    const result = await build({ entryPoints: [resolve(import.meta.dirname, "../src/runtime.ts")], bundle: true, platform: "node", format: "esm",
+      write: false, external: ["temporal-spec", "tla-ts"] });
+    expect(result.outputFiles[0]!.text.length).toBeLessThan(165_000);
+  });
+
+  it("says where decimal comes from when the runtime entry is used alone", async () => {
+    vi.resetModules();
+    const runtime = await import("../src/runtime.js");
+    expect(() => runtime.decimal(2)).toThrow(/@toiroakr\/chisel\/full/);
+    expect(() => runtime.decode(runtime.object({ a: runtime.int() }), { a: 1 })).not.toThrow();
+  });
+
+  it("reads decimals once the full entry is loaded", async () => {
+    vi.resetModules();
+    const full = await import("../src/index.js");
+    expect(full.decimal(2).parse(new (await import("decimal.js")).Decimal("1.25")).success).toBe(true);
   });
 
   it("keeps the production example independent from its specification", async () => {

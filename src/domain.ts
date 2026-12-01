@@ -1,5 +1,5 @@
 import { Rational, isRational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } from "./exact.js";
-import { Decimal } from "decimal.js";
+import { Decimal } from "./decimal-js.js";
 import { deepEqual } from "./equal.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, DecimalSchema } from "./schema.js";
 import { bordersOf } from "./border.js";

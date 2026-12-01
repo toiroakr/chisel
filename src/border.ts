@@ -3,7 +3,7 @@ import { temporalNeighbor } from "./temporal.js";
 import { Rational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } from "./exact.js";
 import { compareText } from "./text.js";
 import type { Measure, Operator, Rule, Term } from "./rule.js";
-import { Decimal } from "decimal.js";
+import { Decimal } from "./decimal-js.js";
 import { MAX_DATE_TIME, decimalStep, describeRule, isDecimal, isTerm, normalize, termData, positionData } from "./rule.js";
 export { normalize } from "./rule.js";
 

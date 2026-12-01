@@ -1,5 +1,5 @@
-import { Decimal } from "decimal.js";
-import { isRational } from "./exact.js";
+import type { Decimal } from "decimal.js";
+import { decimalConstructor, isRational } from "./exact.js";
 import { isDecimal } from "./rule.js";
 import { onTimeline, temporalKindOf } from "./temporal.js";
 
@@ -11,7 +11,7 @@ export function compatibleBound(value: unknown, kind: string): boolean {
   if (kind === "rational") return isRational(value);
   if (kind === "decimal") {
     if (!isDecimal(value) && typeof value !== "number" && typeof value !== "string" && typeof value !== "bigint") return false;
-    try { return new Decimal(value as Decimal.Value).isFinite(); } catch { return false; }
+    try { return new (decimalConstructor())(value as Decimal.Value).isFinite(); } catch { return false; }
   }
   return true;
 }

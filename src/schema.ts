@@ -1,7 +1,7 @@
 import { TEMPORAL_UNAVAILABLE, temporalGlobal } from "./temporal-global.js";
 import { leftOutReadIn } from "./absence.js";
-import { Rational, isRational, INT64_MIN, INT64_MAX } from "./exact.js";
-import { Decimal } from "decimal.js";
+import { Rational, decimalConstructor, isRational, INT64_MIN, INT64_MAX } from "./exact.js";
+import type { Decimal } from "decimal.js";
 import { deepEqual } from "./equal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { ElementLabels, InvariantRule, Operator, Rule, Term, TermOf } from "./rule.js";
@@ -427,11 +427,12 @@ export function decimal(scale?: number): DecimalSchema {
   if (scale !== undefined && (!Number.isSafeInteger(scale) || scale < 0)) {
     throw new Error(`decimal takes a whole number of digits, not ${scale}`);
   }
+  const Constructor = decimalConstructor();
   return refinable<DecimalSchema>({
     kind: "decimal",
     scale,
     parse,
-    placeholder: () => new Decimal(0),
+    placeholder: () => new Constructor(0),
   });
 
   function parse(value: unknown, path = "$"): ValidationResult<Decimal> {
