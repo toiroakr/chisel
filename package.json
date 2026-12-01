@@ -19,6 +19,10 @@
       "types": "./dist/decimal.d.ts",
       "import": "./dist/decimal.js"
     },
+    "./checks": {
+      "types": "./dist/checks.d.ts",
+      "import": "./dist/checks.js"
+    },
     "./isolated": {
       "types": "./dist/isolated.d.ts",
       "import": "./dist/isolated.js"

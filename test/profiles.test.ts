@@ -15,16 +15,16 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(133_500);
+    expect((await bundled("a")).size).toBeLessThan(92_000);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(198_000);
+    expect((await bundled("b")).size).toBeLessThan(156_000);
   });
   it("C: A with temporal schemas", async () => {
-    expect((await bundled("c")).size).toBeLessThan(135_000);
+    expect((await bundled("c")).size).toBeLessThan(93_500);
   });
   it("D: A with the declaration checks", async () => {
-    expect((await bundled("d")).size).toBeLessThan(134_000);
+    expect((await bundled("d")).size).toBeLessThan(136_000);
   });
   it("E: the full entry", async () => {
     expect((await bundled("e")).size).toBeLessThan(570_000);
@@ -36,12 +36,12 @@ describe("what each usage profile leaves out", () => {
     const a = await bundled("a");
     for (const part of [...analyses, "src/temporal.ts", "node_modules/decimal.js/"]) expect(a.has(part), part).toBe(false);
   });
-  it.fails("B: adds decimal.js and nothing of the analyses", async () => {
+  it("B: adds decimal.js and nothing of the analyses", async () => {
     const b = await bundled("b");
     expect(b.has("node_modules/decimal.js/")).toBe(true);
     for (const part of analyses) expect(b.has(part), part).toBe(false);
   });
-  it.fails("C: adds temporal code and nothing of the analyses or decimal.js", async () => {
+  it("C: adds temporal code and nothing of the analyses or decimal.js", async () => {
     const c = await bundled("c");
     expect(c.has("src/temporal.ts")).toBe(true);
     for (const part of [...analyses, "node_modules/decimal.js/"]) expect(c.has(part), part).toBe(false);

@@ -1,4 +1,5 @@
 import "./decimal-js.js";
+import "./checks.js";
 export { specifyMachine, isMachineSpecification, checkMachine } from "./machine-check.js";
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";

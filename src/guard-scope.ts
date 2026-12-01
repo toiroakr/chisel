@@ -6,7 +6,8 @@ import type { Fact } from "./absence.js";
 import type { AnyBehavior, RulesDecision } from "./behavior.js";
 import type { CompareRule, ElementLabels, RelationRule, Rule, Term } from "./rule.js";
 import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule, describeLiteral } from "./rule.js";
-import { enumOf, holdsNoDecimal, isVariantsSchema, object, offGridEquality, schemaAtPath, tagOf, variants } from "./schema.js";
+import { enumOf, isVariantsSchema, object, schemaAtPath, tagOf, variants } from "./schema.js";
+import { holdsNoDecimal, offGridEquality } from "./off-grid.js";
 import type { AnySchema, ArraySchema, DecimalSchema, AnyVariantsSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 
 // The case a decision reads: its fields, the value dependencies under #deps, and

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import "./decimal-js.js";
+import "./checks.js";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { runIsolated } from "./isolated.js";
 

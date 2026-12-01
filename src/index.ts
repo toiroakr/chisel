@@ -1,4 +1,5 @@
 import "./decimal-js.js";
+import "./checks.js";
 export type {} from "temporal-spec/global";
 
 export {

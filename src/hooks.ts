@@ -1,0 +1,16 @@
+import type { AnyBehavior, EnsuresClause, ImplementationCases } from "./behavior.js";
+import type { Rule } from "./rule.js";
+import type { AnySchema, Schema } from "./schema.js";
+
+export interface DeclarationChecks {
+  run?(decision: unknown, definition: AnyBehavior, tag: string): string | undefined;
+  refine?(rule: Rule, schema: AnySchema): string | undefined;
+  ensures?(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): string | undefined;
+  implementation?(
+    definition: AnyBehavior,
+    decisions: ReadonlyMap<unknown, readonly string[]>,
+    constructs: readonly Schema<unknown>[] | undefined,
+  ): void;
+}
+
+export const declarationChecks: DeclarationChecks = {};
