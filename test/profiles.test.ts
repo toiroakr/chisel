@@ -7,7 +7,7 @@ const fixture = (name: string) => resolve(import.meta.dirname, "fixtures/profile
 async function bundled(name: string) {
   const result = await build({ entryPoints: [fixture(name)], bundle: true, platform: "node", format: "esm", write: false,
     metafile: true, external: ["temporal-spec", "tla-ts"] });
-  const inputs = Object.keys(result.metafile.inputs).map(path => path.replaceAll("\\", "/"));
+  const inputs = Object.entries(Object.values(result.metafile.outputs)[0]!.inputs).filter(([, used]) => used.bytesInOutput > 0).map(([path]) => path.replaceAll("\\", "/"));
   const text = result.outputFiles[0]!.text;
   return { text, size: text.length, has: (part: string) => inputs.some(path => path.includes(part)) };
 }
@@ -16,16 +16,16 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(67_000);
+    expect((await bundled("a")).size).toBeLessThan(61_500);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(131_000);
+    expect((await bundled("b")).size).toBeLessThan(125_500);
   });
-  it("C: A with temporal schemas", async () => {
-    expect((await bundled("c")).size).toBeLessThan(68_500);
+  it("C: A with temporal schemas and arithmetic", async () => {
+    expect((await bundled("c")).size).toBeLessThan(66_000);
   });
   it("D: A with the declaration checks", async () => {
-    expect((await bundled("d")).size).toBeLessThan(136_000);
+    expect((await bundled("d")).size).toBeLessThan(131_000);
   });
   it("E: the full entry", async () => {
     expect((await bundled("e")).size).toBeLessThan(570_000);
@@ -35,9 +35,9 @@ describe("how large each usage profile bundles", () => {
 describe("what each usage profile leaves out", () => {
   it("A: carries no rewrite of a model for the analyses", async () => {
     const { text } = await bundled("a");
-    for (const name of ["inlineInputBindings", "translationOf", "independentParts", "satisfyComparison"]) expect(text, name).not.toContain(`function ${name}(`);
+    for (const name of ["inlineInputBindings", "translationOf", "independentParts", "satisfyComparison", "arithmeticOf", "roundOf", "roundedAt", "moveTemporal"]) expect(text, name).not.toContain(`function ${name}(`);
   });
-  it.fails("A: carries no analysis, decimal.js or temporal code", async () => {
+  it("A: carries no analysis, decimal.js or temporal code", async () => {
     const a = await bundled("a");
     for (const part of [...analyses, "src/temporal.ts", "node_modules/decimal.js/"]) expect(a.has(part), part).toBe(false);
   });

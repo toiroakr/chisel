@@ -166,9 +166,11 @@ export function dependencyName(dependency: Term<unknown>): string {
   return position.path[1]!;
 }
 export function concat(left: Template<string>, right: Template<string>): Expression<string> {
+  evaluators.concat = concatOf as Evaluate;
   return expression({ kind: "operation", operator: "concat", left, right });
 }
 export function arithmetic<T extends number | bigint | Rational | Decimal>(operator: "add" | "subtract" | "multiply" | "divide", left: Template<T>, right: NoInfer<Template<T>>): Expression<T> {
+  for (const name of ["add", "subtract", "multiply", "divide"]) evaluators[name] = arithmeticOf as Evaluate;
   return expression({ kind: "operation", operator, left, right });
 }
 type PlainDate = TemporalTypes.PlainDate;
@@ -180,10 +182,14 @@ interface MoveOptions {
   // "constrain" (the default) moves to the month's last day, "reject" refuses.
   readonly overflow?: Overflow;
 }
+function temporalOf(node: Extract<Node, { kind: "temporal" }>, left: unknown, right: unknown): unknown {
+  return node.operator === "between" ? countBetween(left, right, node.unit) : moveTemporal(node.operator, left, right, node.unit, node.overflow);
+}
 function temporal<T>(operator: "plus" | "minus" | "between", left: unknown, right: unknown, unit: string, options: MoveOptions = {}): Expression<T> {
   const overflow = options.overflow ?? "constrain";
   // Refused here, as Temporal would refuse it on every run: the proof reads no overflow.
   if (overflow !== "constrain" && overflow !== "reject") throw new Error(`${operator} takes an overflow of "constrain" or "reject", not ${String(overflow)}`);
+  evaluators.temporal = temporalOf as Evaluate;
   return expression({ kind: "temporal", operator, left, right, unit, overflow });
 }
 // A date, time, date-time or instant moved later by a whole number of one unit.
@@ -212,6 +218,7 @@ export function between(start: unknown, end: unknown, unit: string): Expression<
   return temporal("between", start, end, unit);
 }
 export function quotient(left: Template<number | bigint | Decimal | Rational>, right: Template<number | bigint | Decimal | Rational>): Expression<Rational> {
+  evaluators.quotient = quotientOf as Evaluate;
   return expression({ kind: "operation", operator: "quotient", left, right });
 }
 const ROUNDINGS: readonly Rounding[] = ["half-up", "half-down", "half-even", "up", "down", "ceiling", "floor"];
@@ -221,6 +228,7 @@ const ROUNDINGS: readonly Rounding[] = ["half-up", "half-down", "half-even", "up
 export function round(value: Template<number | bigint | Decimal | Rational>, scale: number, mode: Rounding): Expression<Decimal> {
   if (!Number.isSafeInteger(scale) || scale < 0) throw new Error(`round takes a whole number of digits, not ${scale}`);
   if (!ROUNDINGS.includes(mode)) throw new Error(`round takes a rounding mode of ${ROUNDINGS.join(", ")}, not ${String(mode)}`);
+  evaluators.round = roundOf as Evaluate;
   return expression({ kind: "operation", operator: "round", left: value, right: scale, mode });
 }
 // The quotient of two numbers as a decimal of `scale` digits, rounded as
@@ -494,7 +502,7 @@ export function interpret(template: unknown, scope: unknown, options: {
     }
     if (node?.kind === "temporal") {
       const left = yield* read(node.left, current), right = yield* read(node.right, current);
-      return stopping(node, () => node.operator === "between" ? countBetween(left, right, node.unit) : moveTemporal(node.operator, left, right, node.unit, node.overflow));
+      return stopping(node, () => evaluate("temporal", node, left, right));
     }
     if (node?.kind === "operation") {
       const left = yield* read(node.left, current), right = yield* read(node.right, current);
@@ -521,25 +529,40 @@ export function interpret(template: unknown, scope: unknown, options: {
   return resume(evaluation, first.value);
 }
 
-function operate(node: Extract<Node, { kind: "operation" }>, left: unknown, right: unknown): unknown {
+type Operation = Extract<Node, { kind: "operation" }>;
+type Evaluate = (node: never, left: unknown, right: unknown) => unknown;
+// Each builder registers how its node is worked out, so a model that never builds
+// one leaves the arithmetic it needs out of the bundle.
+// Kept on the global object under a registered symbol, as the terms are, since the
+// CLI loads a specification in a module graph of its own.
+const EVALUATORS = Symbol.for("chisel.evaluators");
+const evaluators: Partial<Record<string, Evaluate>> = ((globalThis as Record<symbol, unknown>)[EVALUATORS] ??= {}) as Partial<Record<string, Evaluate>>;
+function evaluate(operator: string, node: Node, left: unknown, right: unknown): unknown {
+  const found = evaluators[operator];
+  if (found === undefined) throw new Error(`No way to work out ${operator}`);
+  return found(node as never, left, right);
+}
+function operate(node: Operation, left: unknown, right: unknown): unknown {
   try {
-    return operateExactly(node, left, right);
+    return evaluate(node.operator, node, left, right);
   } catch (error) {
     // A whole number larger than the platform builds is a run short of room.
     if (error instanceof RangeError) throw new OutOfRoom(`No room to work out ${node.operator}: ${error.message}`);
     throw error;
   }
 }
-function operateExactly(node: Extract<Node, { kind: "operation" }>, left: unknown, right: unknown): unknown {
-  if (node.operator === "round") {
-    if (typeof left === "number" && !Number.isSafeInteger(left)) throw new Error("round takes an exact number");
-    return decimalOf(roundedAt(fractionOf(left as number), right as number, node.mode ?? "half-even"));
-  }
-  if (node.operator === "concat") {
-    if (typeof left !== "string" || typeof right !== "string") throw new Error("concat expects strings");
-    return (left + right).normalize("NFC");
-  }
-  if (node.operator === "quotient") return fractionOf(left as number).dividedBy(fractionOf(right as number));
+function roundOf(node: Operation, left: unknown, right: unknown): unknown {
+  if (typeof left === "number" && !Number.isSafeInteger(left)) throw new Error("round takes an exact number");
+  return decimalOf(roundedAt(fractionOf(left as number), right as number, node.mode ?? "half-even"));
+}
+function concatOf(_node: Operation, left: unknown, right: unknown): unknown {
+  if (typeof left !== "string" || typeof right !== "string") throw new Error("concat expects strings");
+  return (left + right).normalize("NFC");
+}
+function quotientOf(_node: Operation, left: unknown, right: unknown): unknown {
+  return fractionOf(left as number).dividedBy(fractionOf(right as number));
+}
+function arithmeticOf(node: Operation, left: unknown, right: unknown): unknown {
   if (isDecimal(left) && isDecimal(right)) {
     const a = fractionOf(left), b = fractionOf(right);
     return decimalOf(node.operator === "add" ? a.plus(b) : node.operator === "subtract" ? a.minus(b) : node.operator === "multiply" ? a.times(b) : a.dividedBy(b));
