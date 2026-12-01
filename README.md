@@ -1,6 +1,6 @@
 # Chisel
 
-Chisel is an experimental TypeScript toolkit for defining executable state transitions and checking the same definitions against invariants. A machine runs in production through `@toiroakr/chisel`; its verification properties live separately in `@toiroakr/chisel/verification`, so they are not part of the runtime import graph. See [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking) for a complete example.
+Chisel is an experimental TypeScript toolkit for defining executable state transitions and checking the same definitions against invariants. A machine runs in production through `@toiroakr/chisel/runtime`; its verification properties live separately in `@toiroakr/chisel/verification`, so they are not part of the runtime import graph. See [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking) for a complete example.
 
 The machine workflow is:
 
@@ -14,7 +14,19 @@ define state and commands
 
 Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, or Bun).
 
-**0.2.0 migration:** The package root now exports the state-machine runtime. Existing 0.1.x imports of `behavior`, `spec`, `check`, and related APIs must change from `@toiroakr/chisel` to `@toiroakr/chisel/full`. Verification of machines uses `@toiroakr/chisel/verification`. This breaking export change is outside the `^0.1.0` version range.
+**Entry points.** The package root `@toiroakr/chisel` is a small runtime written with functions (`c.string()`, `c.lte(a, b)`, `c.model(...)`), kept small so a bundle holds only the functions it calls. Everything else is a sub-path:
+
+| Import | What it is | When to use it |
+| --- | --- | --- |
+| `@toiroakr/chisel` | the function-based runtime: schemas, rules, `model`, `behavior`, `implement`, `perform`, `performSync` | production code that decides and validates |
+| `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
+| `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
+| `@toiroakr/chisel/verification` | machine invariants, `checkMachine`, TLA+ translation | verification modules, outside the production graph |
+| `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js | production code holding decimals through the root or `/runtime` |
+| `@toiroakr/chisel/checks` | side-effect import that runs the declaration checks | a test setup file, so a bad declaration still throws where it is written |
+| `@toiroakr/chisel/isolated` | `runIsolated`, which needs Node | hosts running the CLI's worker boundary |
+
+**Migration to this version (breaking):** the root used to be the method-based runtime. Move code that used it to `@toiroakr/chisel/runtime` unchanged, or rewrite it with functions: `v.$gt(x)` becomes `c.gt(v, x)`, `c.string().min(1)` becomes `c.pipe(c.string(), c.minLength(1))`, `x.optional()` becomes `c.optional(x)` and `list.$all(f)` becomes `c.all(list, f)`. Imports of `check`, `generate`, `spec` and the other analyses stay at `@toiroakr/chisel/full`; machine verification stays at `@toiroakr/chisel/verification`. decimal.js and the declaration checks are no longer loaded by the root or `/runtime` until `/decimal`, `/checks`, `/full`, `/verification` or the CLI is loaded.
 
 The earlier behavior-and-example workflow remains available from `/full` and is documented below.
 
@@ -451,10 +463,10 @@ A disregarded field draws no classes of its type, no invariant borders and no bo
 
 ## One reducer for runtime and exhaustive checking
 
-For a finite command domain, `machine` uses one expression for both runtime state updates and exhaustive reachability checking. Commands emitted by a transition run through that same reducer in order. The returned state is yours to persist wherever you choose. Import the execution API from `@toiroakr/chisel`; put verification properties in a separate module importing `@toiroakr/chisel/verification`. This keeps invariant definitions, model checking, TLA+ translation, and `tla-ts` out of the production import graph. The optional `/runtime` subpath is an alias of the root, which also exports the behavior runtime described above; the previous combined API is available from `/full`.
+For a finite command domain, `machine` uses one expression for both runtime state updates and exhaustive reachability checking. Commands emitted by a transition run through that same reducer in order. The returned state is yours to persist wherever you choose. Import the execution API from `@toiroakr/chisel/runtime`; put verification properties in a separate module importing `@toiroakr/chisel/verification`. This keeps invariant definitions, model checking, TLA+ translation, and `tla-ts` out of the production import graph. `/runtime` is the method-based runtime (it also exports the behavior runtime described above, with the methods); the previous combined API is available from `/full`.
 
 ```ts
-import * as c from "@toiroakr/chisel";
+import * as c from "@toiroakr/chisel/runtime";
 
 const State = c.int().min(0).max(2);
 const Command = c.enum(["go", "finish"] as const);
@@ -506,7 +518,7 @@ update: (state, command) => ({
 A process can also die between two effects, and then no failure handling runs. `specifyMachine(machine, { crashes: true })` makes `checkMachine` explore a death before the first effect of each command and after each effect. The state the death leaves is a reachable state from which every command is explored, a death skips the failure handling (a `failure` state names what a failed effect leaves, not what a death leaves, so the writes of the effects already done stay), a death after the last effect loses the commands the command would have emitted, and the commands still queued behind it die with the process, so the state a death leaves is where the next command starts. Take a checkout that reserves stock and then charges the customer, each effect rolling the whole command back when it fails:
 
 ```ts
-import * as c from "@toiroakr/chisel";
+import * as c from "@toiroakr/chisel/runtime";
 import { invariant, specifyMachine, checkMachine } from "@toiroakr/chisel/verification";
 
 const checkout = c.machine("checkout", {
