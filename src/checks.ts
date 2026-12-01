@@ -1,11 +1,11 @@
 import { SpecificationError } from "./behavior.js";
-import type { AnyBehavior, EnsuresClause, ImplementationCases } from "./behavior.js";
+import type { AnyBehavior, EnsuresClause, ImplementationCases, RulesDecision } from "./behavior.js";
 import { DATA } from "./data.js";
 import { declarationChecks } from "./hooks.js";
 import { factsOf, leftOutReadIn, leftOutReadInModel } from "./absence.js";
 import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
-import { childrenOf, modelDependencyIssue, nodeOf } from "./model.js";
+import { childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
 import { conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
@@ -100,8 +100,8 @@ function checkGuards(
     const declared = new Set(Object.values(definition.input.variants).flatMap(variant => Object.keys((variant as { readonly shape: object }).shape)));
     declared.delete(definition.input.discriminant);
     const roots = { scope: guardScope(definition, tag), declared, input: { sum: definition.input, tag } };
-    if (decision.expression !== undefined) {
-      const found = leftOutReadInModel(decision.runs ?? decision.expression, roots);
+    if (decision.runs !== undefined) {
+      const found = leftOutReadInModel(decision.runs, roots);
       if (found !== undefined) throw new SpecificationError(`model ${decision.id} ${found}`);
       continue;
     }
@@ -143,15 +143,15 @@ function implementationIssues(
   constructs: readonly Schema<unknown>[] | undefined,
 ): void {
   for (const decision of tagsOf.keys() as IterableIterator<ImplementationCases<AnyBehavior>[string]>) {
-    if (decision.kind !== "rules" || decision.expression === undefined) continue;
-    const dependencyIssue = modelDependencyIssue(decision.runs ?? decision.expression, definition, tagsOf.get(decision)!);
+    if (decision.kind !== "rules" || decision.runs === undefined) continue;
+    const dependencyIssue = modelDependencyIssue(decision.runs, definition, tagsOf.get(decision)!);
     if (dependencyIssue) throw new SpecificationError(dependencyIssue);
     const inspect = (value: unknown): void => {
       const node = nodeOf(value);
       if (node?.kind === "construct" && DATA in node.schema && !constructs?.includes(node.schema)) throw new SpecificationError(`Construction of ${(node.schema as unknown as { name: string }).name} requires an explicit constructs declaration`);
       childrenOf(value).forEach(inspect);
     };
-    inspect(decision.runs ?? decision.expression);
+    inspect(decision.runs);
   }
   for (const [decision, tags] of tagsOf) {
     checkMatch(definition, tags, decision as ImplementationCases<AnyBehavior>[string]);
@@ -165,7 +165,7 @@ declarationChecks.ensures = ensuresIssue;
 declarationChecks.implementation = implementationIssues;
 declarationChecks.run = (decision, definition, tag) => {
   const rules = decision as ImplementationCases<AnyBehavior>[string];
-  return rules.kind === "rules" && rules.expression !== undefined ? modelDependencyIssue(rules.runs ?? rules.expression, definition, [tag]) : undefined;
+  return rules.kind === "rules" && rules.runs !== undefined ? modelDependencyIssue(rules.runs, definition, [tag]) : undefined;
 };
 
 function satisfiedPlaceholder(schema: AnySchema, base: (name?: string) => unknown, invariants: readonly Rule[], name?: string): unknown {
@@ -205,3 +205,29 @@ function satisfiedPlaceholder(schema: AnySchema, base: (name?: string) => unknow
 }
 
 declarationChecks.placeholder = satisfiedPlaceholder;
+
+// The schema a path reaches, through a sum where every case declaring the next
+// key declares it with one schema; undefined where it reaches none or several.
+function declaredAt(schema: Schema<unknown>, keys: readonly string[]): Schema<unknown> | undefined {
+  const unwrapped = (schema as { readonly kind?: string }).kind === "optional" ? (schema as OptionalSchema<unknown>).schema : schema;
+  const [key, ...rest] = keys;
+  if (key === undefined) return unwrapped;
+  if (isVariantsSchema(unwrapped)) {
+    const found = (Object.values(unwrapped.variants) as ObjectSchema<ObjectShape>[]).flatMap(variant => Object.hasOwn(variant.shape, key) ? [variant.shape[key]!] : []);
+    return found.length > 0 && found.every(field => field === found[0]) ? declaredAt(found[0]!, rest) : undefined;
+  }
+  if ((unwrapped as { readonly kind?: string }).kind !== "object") return undefined;
+  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
+  return Object.hasOwn(shape, key) ? declaredAt(shape[key]!, rest) : undefined;
+}
+
+declarationChecks.analysis = (rules, definition, tags) => {
+  const decision = rules as RulesDecision<unknown, unknown, unknown>;
+  const schemaAt = (path: readonly string[]) => {
+    const found = tags.map(tag => declaredAt(definition.input.variants[tag] as Schema<unknown>, path));
+    return found.every(schema => schema !== undefined && schema === found[0]) ? found[0] : undefined;
+  };
+  const expression = inlineInputBindings(decision.runs, schemaAt);
+  return expression === decision.runs ? undefined : { expression, translate: translationOf(decision.runs, expression), guards: guardsOf(expression) as never };
+};
+declarationChecks.parts = runs => independentParts(runs) as readonly never[] | undefined;

@@ -419,21 +419,23 @@ export function implement<B extends AnyBehavior>(
   for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
     writtenTags.set(decision, [...(writtenTags.get(decision) ?? []), tag]);
   }
-  const inlined = new Map<unknown, unknown>();
+  const analysed = new Map<unknown, unknown>();
   for (const [decision, tags] of writtenTags) {
     const rules = decision as ImplementationCases<AnyBehavior>[string];
-    if (rules.kind !== "rules" || rules.expression === undefined) continue;
-    const schemaAt = (path: readonly string[]) => {
-      const found = tags.map(tag => declaredAt(definition.input.variants[tag], path));
-      return found.every(schema => schema !== undefined && schema === found[0]) ? found[0] : undefined;
+    if (rules.kind !== "rules" || rules.runs === undefined) continue;
+    let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
+    const read = () => {
+      if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
+      return analysis ?? undefined;
     };
-    const expression = inlineInputBindings(rules.expression, schemaAt);
-    if (expression !== rules.expression) {
-      inlined.set(decision, Object.freeze({ ...rules, expression, runs: rules.expression, translate: translationOf(rules.expression, expression), guards: guardsOf(expression) }));
-    }
+    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id: rules.id, runs: rules.runs, otherwise: rules.otherwise }, {
+      expression: { enumerable: true, get: () => read()?.expression ?? rules.expression },
+      translate: { enumerable: true, get: () => read()?.translate },
+      guards: { enumerable: true, get: () => read()?.guards ?? rules.guards },
+    })));
   }
   const cases = Object.fromEntries(
-    Object.entries(written).map(([tag, decision]) => [tag, inlined.get(decision) ?? decision]),
+    Object.entries(written).map(([tag, decision]) => [tag, analysed.get(decision) ?? decision]),
   ) as typeof written;
   const tagsOf = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(cases) as [string, unknown][]) {
@@ -446,21 +448,6 @@ export function implement<B extends AnyBehavior>(
     cases,
     controls: options.controls ?? ({} as ControlTable<B["effects"]>),
   };
-}
-
-// The schema a path reaches, through a sum where every case declaring the next
-// key declares it with one schema; undefined where it reaches none or several.
-function declaredAt(schema: Schema<unknown>, keys: readonly string[]): Schema<unknown> | undefined {
-  const unwrapped = (schema as { readonly kind?: string }).kind === "optional" ? (schema as OptionalSchema<unknown>).schema : schema;
-  const [key, ...rest] = keys;
-  if (key === undefined) return unwrapped;
-  if (isVariantsSchema(unwrapped)) {
-    const found = (Object.values(unwrapped.variants) as ObjectSchema<ObjectShape>[]).flatMap(variant => Object.hasOwn(variant.shape, key) ? [variant.shape[key]!] : []);
-    return found.length > 0 && found.every(field => field === found[0]) ? declaredAt(found[0]!, rest) : undefined;
-  }
-  if ((unwrapped as { readonly kind?: string }).kind !== "object") return undefined;
-  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
-  return Object.hasOwn(shape, key) ? declaredAt(shape[key]!, rest) : undefined;
 }
 
 // Not schemaAtPath: that stops at a sum so a match selects its discriminant,
@@ -581,7 +568,7 @@ export async function runTraced<B extends AnyBehavior>(
   const arms: ArmTaken[] = [];
   const comparisons: ComparisonReached[] = [];
   const steps: { distinction: Branch; outcome: boolean | string }[] = [];
-  const decisionInput = selected.kind === "rules" && selected.expression !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
     selected.kind === "rules"
       ? await decide(
@@ -700,7 +687,7 @@ function executeSync(implementation: AnyImplementation, input: unknown, deps: un
     return validated(definition, parsedInput, { result: continued.result, effects: [...answered.effects, ...continued.effects] });
   }
   const selected = decisionFor(implementation, parsedInput);
-  const decisionInput = selected.kind === "rules" && selected.expression !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
     selected.kind === "rules"
       ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, pending => {
@@ -740,7 +727,7 @@ export function traceSync(
   try {
     const execution = decide(
       decision,
-      decision.expression !== undefined ? snapshotValue(parsed.value) : parsed.value,
+      decision.runs !== undefined ? snapshotValue(parsed.value) : parsed.value,
       deps,
       [],
       (rule, scope) => comparisons.push({ rule, scope }),
@@ -787,11 +774,11 @@ function decide<Result, Effect>(
   onPending?: (pending: PromiseLike<unknown>) => never,
 ): Execution<Result, Effect> | Promise<Execution<Result, Effect>> {
   let resolved = Object.keys(definition.dependencies).length === 0 ? undefined : deps;
-  if (decision.expression !== undefined) {
+  if (decision.runs !== undefined) {
     const issue = declarationChecks.run?.(decision, definition, tagOf(definition.input, input)!);
     if (issue) throw new SpecificationError(issue);
   }
-  if (decision.expression !== undefined && Object.keys(definition.dependencies).length > 0) {
+  if (decision.runs !== undefined && Object.keys(definition.dependencies).length > 0) {
     const values: Record<string, unknown> = Object.assign(Object.create(null), typeof deps === "object" && deps !== null ? deps : {});
     for (const [name, dependency] of Object.entries(definition.dependencies)) {
       if (dependency.takes !== "nothing") continue;
@@ -802,17 +789,17 @@ function decide<Result, Effect>(
     resolved = values;
   }
   const scope = withDeps(input, resolved);
-  if (decision.expression === undefined) deps = answeringValues(definition, deps);
-  if (decision.expression !== undefined) {
+  if (decision.runs === undefined) deps = answeringValues(definition, deps);
+  if (decision.runs !== undefined) {
     const rule = <R>(written: R): R => (decision.translate?.rules.get(written as object) as R | undefined) ?? written;
     const node = <N>(written: N): N => (decision.translate?.nodes.get(written as object) as N | undefined) ?? written;
-    return interpret(decision.runs ?? decision.expression, scope, {
+    return interpret(decision.runs, scope, {
       observe: (written, value) => observe(rule(written), value),
       distinguish: (distinction, outcome) => distinguish(rule(distinction), outcome),
       ...(onPending === undefined ? {} : { onPending }),
       ...(iterate === undefined ? {} : {
         iterate: (within, steps) => iterate(node(within), steps.map(step => ({ ...step, distinction: rule(step.distinction) }))),
-        parts: new Set(independentParts(decision.runs ?? decision.expression) ?? []),
+        parts: new Set<never>(declarationChecks.parts?.(decision.runs) ?? []),
       }),
       invoke: (name, argument) => invokeDependency(name, Object.hasOwn(definition.dependencies, name) ? definition.dependencies[name] : undefined, (resolved as Record<string, unknown> | undefined)?.[name], argument),
       arm: (guard, outcome) => arms.push({ decision: decision.id, guard, arm: outcome ? "holds" : "else" }),

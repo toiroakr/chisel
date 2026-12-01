@@ -343,7 +343,7 @@ export function model<Input, Result, Effect, Deps = unknown>(
 ): RulesDecision<Input, Result, Effect, Deps> {
   const template = checkedTemplate(build(selfTerm<NoInfer<Input>>(), depsTerm<NoInfer<Deps>>()));
   return Object.freeze({
-    kind: "rules", id, expression: template,
+    kind: "rules", id, expression: template, runs: template,
     guards: guardsOf(template) as RulesDecision<Input, Result, Effect, Deps>["guards"],
     otherwise: () => { throw new Error("Expression models are interpreted"); },
   });

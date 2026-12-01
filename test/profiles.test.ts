@@ -8,20 +8,21 @@ async function bundled(name: string) {
   const result = await build({ entryPoints: [fixture(name)], bundle: true, platform: "node", format: "esm", write: false,
     metafile: true, external: ["temporal-spec", "tla-ts"] });
   const inputs = Object.keys(result.metafile.inputs).map(path => path.replaceAll("\\", "/"));
-  return { size: result.outputFiles[0]!.text.length, has: (part: string) => inputs.some(path => path.includes(part)) };
+  const text = result.outputFiles[0]!.text;
+  return { text, size: text.length, has: (part: string) => inputs.some(path => path.includes(part)) };
 }
 
 const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(82_000);
+    expect((await bundled("a")).size).toBeLessThan(67_000);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(146_000);
+    expect((await bundled("b")).size).toBeLessThan(131_000);
   });
   it("C: A with temporal schemas", async () => {
-    expect((await bundled("c")).size).toBeLessThan(83_500);
+    expect((await bundled("c")).size).toBeLessThan(68_500);
   });
   it("D: A with the declaration checks", async () => {
     expect((await bundled("d")).size).toBeLessThan(136_000);
@@ -32,6 +33,10 @@ describe("how large each usage profile bundles", () => {
 });
 
 describe("what each usage profile leaves out", () => {
+  it("A: carries no rewrite of a model for the analyses", async () => {
+    const { text } = await bundled("a");
+    for (const name of ["inlineInputBindings", "translationOf", "independentParts", "satisfyComparison"]) expect(text, name).not.toContain(`function ${name}(`);
+  });
   it.fails("A: carries no analysis, decimal.js or temporal code", async () => {
     const a = await bundled("a");
     for (const part of [...analyses, "src/temporal.ts", "node_modules/decimal.js/"]) expect(a.has(part), part).toBe(false);
