@@ -47,4 +47,11 @@ describe("the function-based runtime", () => {
   it("is proved by verify, as the declaration the legacy builders write is", () => {
     expect(full.verify(decide).status).toBe("verified");
   });
+
+  it("types the example rows of the analyses by the declaration", () => {
+    expect(() => full.examples(expiry, {
+      // @ts-expect-error a verdict the result does not declare
+      bad: { given: given(1, 2), expect: { result: { verdict: "unknown" }, effects: [] } },
+    })).not.toThrow();
+  });
 });
