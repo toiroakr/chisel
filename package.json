@@ -8,8 +8,8 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/runtime.d.ts",
-      "import": "./dist/runtime.js"
+      "types": "./dist/lean/index.d.ts",
+      "import": "./dist/lean/index.js"
     },
     "./full": {
       "types": "./dist/index.d.ts",

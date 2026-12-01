@@ -24,10 +24,10 @@ type Compile = (rule: Rule) => (scope: unknown) => boolean;
 interface Registry {
   readonly rules: Record<string, (rule: never, compile: Compile) => (scope: unknown) => boolean>;
   readonly measures: Record<string, (value: unknown) => unknown>;
+  readonly operators: Partial<Record<Operator, (left: unknown, right: unknown) => boolean>>;
   readonly nodes: Record<string, (node: never, compile: (template: unknown) => (scope: unknown) => unknown) => (scope: unknown) => unknown>;
-  readonly children: Record<string, readonly string[]>;
 }
-export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { rules: {}, measures: {}, nodes: {}, children: {} }) as Registry;
+export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { rules: {}, measures: {}, operators: {}, nodes: {} }) as Registry;
 
 export function term(path: readonly string[] = [], measure = "value"): Ref<never> {
   const data: Position = { kind: "position", path, measure };
@@ -54,8 +54,7 @@ export function order(left: unknown, right: unknown): number {
   const a = left as { comparedTo?(other: unknown): number; constructor?: { compare?(a: unknown, b: unknown): number } };
   if (typeof a.comparedTo === "function") return a.comparedTo(right);
   if (typeof a.constructor?.compare === "function") return a.constructor.compare(left, right);
-  const [x, y] = left instanceof Date ? [left.getTime(), (right as Date).getTime()] : [left as number, right as number];
-  return x < y ? -1 : x > y ? 1 : 0;
+  return (left as number) < (right as number) ? -1 : (left as number) > (right as number) ? 1 : 0;
 }
 
 export function same(left: unknown, right: unknown): boolean {
@@ -69,32 +68,26 @@ export function same(left: unknown, right: unknown): boolean {
   return Object.keys(a).every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
 }
 
-const held: Record<Operator, (left: unknown, right: unknown) => boolean> = {
-  "<": (left, right) => order(left, right) < 0,
-  "<=": (left, right) => order(left, right) <= 0,
-  ">": (left, right) => order(left, right) > 0,
-  ">=": (left, right) => order(left, right) >= 0,
-  "==": same,
-  "!=": (left, right) => !same(left, right),
-};
+type Test = (left: unknown, right: unknown) => boolean;
 
-function compare(operator: Operator, left: unknown, right: unknown): Rule {
+function compare(operator: Operator, test: Test, left: unknown, right: unknown): Rule {
+  registry.operators[operator] = test;
   registry.rules.compare = (rule: Extract<Rule, { kind: "compare" }>) => {
-    const [read, other, test] = [reader(rule.left), reader(rule.right), held[rule.operator]];
+    const [read, other, held] = [reader(rule.left), reader(rule.right), registry.operators[rule.operator]!];
     return scope => {
       const [a, b] = [read(scope), other(scope)];
-      return a === undefined || b === undefined || test(a, b);
+      return a === undefined || b === undefined || held(a, b);
     };
   };
   return Object.freeze({ kind: "compare", operator, left, right }) as Rule;
 }
 
-export const lt = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("<", left, right);
-export const lte = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("<=", left, right);
-export const gt = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare(">", left, right);
-export const gte = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare(">=", left, right);
-export const eq = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("==", left, right);
-export const ne = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("!=", left, right);
+export const lt = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("<", (a, b) => order(a, b) < 0, left, right);
+export const lte = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("<=", (a, b) => order(a, b) <= 0, left, right);
+export const gt = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare(">", (a, b) => order(a, b) > 0, left, right);
+export const gte = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare(">=", (a, b) => order(a, b) >= 0, left, right);
+export const eq = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("==", same, left, right);
+export const ne = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("!=", (a, b) => !same(a, b), left, right);
 
 export const and = (...rules: readonly Rule[]): Rule => {
   registry.rules.and = (rule: { rules: readonly Rule[] }, build) => {

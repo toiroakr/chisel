@@ -5,7 +5,7 @@ import { declarationChecks } from "./hooks.js";
 import { factsOf, leftOutReadIn, leftOutReadInModel } from "./absence.js";
 import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
-import { childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
+import { checkedTemplate, childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
 import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
@@ -291,3 +291,14 @@ function ownKey<T>(record: Readonly<Record<string, T>>, key: string): T | undefi
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 declarationChecks.guards = template => guardsOf(template) as readonly never[];
+declarationChecks.template = template => void checkedTemplate(template);
+declarationChecks.behavior = (_name, ensures) => {
+  const names = ensures.map(item => item.name);
+  const repeated = names.find((item, index) => names.indexOf(item) !== index);
+  if (repeated !== undefined) throw new SpecificationError(`Ensures ${repeated} is declared more than once`);
+};
+declarationChecks.cases = (definition, cases, constructs) => {
+  const byDecision = new Map<unknown, string[]>();
+  for (const [tag, decision] of Object.entries(cases)) byDecision.set(decision, [...(byDecision.get(decision) ?? []), tag]);
+  implementationIssues(definition, byDecision, constructs);
+};

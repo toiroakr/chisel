@@ -27,4 +27,21 @@ describe("declaration checks", () => {
     await import("../src/checks.js");
     expect(root.int().min(5).placeholder()).toBe(5);
   });
+
+  it("are left out of the function-based runtime until the checks entry is imported", async () => {
+    const declare = (c: typeof import("../src/lean/index.js")) => () => c.behavior("twice", {
+      input: c.variants("kind", { a: c.object({}) }), result: c.object({}), effects: c.variants("kind", {}),
+      ensures: clause => [clause.always("same", () => c.gt(c.length(c.self), 0)), clause.always("same", () => c.gt(c.length(c.self), 1))],
+    });
+    expect(declare(await import("../src/lean/index.js"))).not.toThrow();
+    vi.resetModules();
+    await import("../src/checks.js");
+    expect(declare(await import("../src/lean/index.js"))).toThrow("Ensures same is declared more than once");
+  });
+
+  it("refuse a model holding a callback once the checks entry is imported", async () => {
+    await import("../src/checks.js");
+    const c = await import("../src/lean/index.js");
+    expect(() => c.model("callback", () => ({ result: (() => 1) as never, effects: [] }))).toThrow("Model expressions cannot contain callbacks or symbols");
+  });
 });

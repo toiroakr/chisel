@@ -20,7 +20,27 @@ The earlier behavior-and-example workflow remains available from `/full` and is 
 
 ## 1. Declare data and behavior
 
-The behavior and specification examples below use `import * as c from "@toiroakr/chisel/full"`. The package root `@toiroakr/chisel` provides the executable state-machine API described in [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking), together with what production code needs to run a behavior: the schemas, `behavior`, `implement`, `model` and its expressions, `dependency`, `perform`, `performSync`, `decode` and `encode`. It reaches neither the analysis (`check`, `generate`, `verify`) nor zod, tsx or `tla-ts`, so code that runs a verified model in place of its own imports only the root, and its specification imports `/full` alongside. The root does not load decimal.js, so `decimal()`, `round` and `divide` (and a `decimal` field in `decode`) throw `Decimals need decimal.js … import from "@toiroakr/chisel/full" or "@toiroakr/chisel/decimal"` until `/full` or `/decimal` has been imported once anywhere in the process; the rest of the root runs without it. Production code that uses decimals through the root alone writes `import "@toiroakr/chisel/decimal"` once, which loads decimal.js and registers it, and nothing else. The root does not run the checks made when a model is written either (a guard comparing a decimal with a value off its grid, a read of a field that may be left out, a `match` that misses a case, a dependency a model calls without declaring it, an `ensures` clause or a `refine` rule breaking the same laws), and `placeholder()` of a schema with invariants stays at the value of its kind: `/full`, `/verification`, the CLI and the new `@toiroakr/chisel/checks` entry register them, so a test suite imports `@toiroakr/chisel/checks` once (for example in a Vitest setup file) and keeps the errors it had, while a production bundle that does not import it leaves the checks out (a bundle running one model with `performSync` is about 80 KB unminified, 43 KB minified, 14 KB gzipped, against 130 KB, 68 KB and 22 KB with them).
+The behavior and specification examples below use `import * as c from "@toiroakr/chisel/full"`, the method-based library (`c.string().min(1)`, `input.next.$gt(input.current)`). The package root `@toiroakr/chisel` is a small runtime written with functions, so a bundle holds only the functions it calls:
+
+```ts
+import * as c from "@toiroakr/chisel";
+
+const expiry = c.behavior("expiry", {
+  input: c.variants("state", { recorded: c.object({ expiresAt: c.jsDate(), now: c.jsDate(), name: c.pipe(c.string(), c.minLength(1)) }) }),
+  result: c.variants("verdict", { candidate: c.object({ name: c.string() }), keep: c.object({}) }),
+  effects: c.variants("kind", {}),
+  ensures: clause => [clause.when("candidate only when expired", ["candidate"], input => c.lte(input.expiresAt, input.now))],
+});
+
+const decide = c.implement(expiry, { cases: { recorded: c.model("decide", input => ({
+  result: c.choose(c.lte(input.expiresAt, input.now), { verdict: "candidate" as const, name: input.name }, { verdict: "keep" as const }),
+  effects: [],
+})) } });
+
+c.performSync(decide, { state: "recorded", expiresAt: new Date(1), now: new Date(2), name: "a" });
+```
+
+The root has the schemas `string`, `rawString`, `jsDate`, `boolean`, `number`, `int`, `literal`, `enum`, `optional`, `object`, `variants`, `array`, `record` and `pipe` (with `check`, `min`, `max`, `minLength`, `maxLength`), the rules `lt`, `lte`, `gt`, `gte`, `eq`, `ne`, `and`, `or`, `not` and `length`, `model`, `choose`, `behavior`, `implement`, `performSync`, `perform` and `todo`. A declaration made with it carries what `check`, `verify` and `generate` read, so `@toiroakr/chisel/full` takes it as it takes one written with the methods; the same declaration is run in production and proved in a test. A bundle that runs one decision, with the validation of its input and answer and an `ensures` clause, is about 12.6 KB unminified, 6.9 KB minified and 3.0 KB gzipped (`test/lean-size.test.ts` holds it). Decimals, rationals, Temporal values, dependencies, `bind`/`map`/`fold`/`call`, arithmetic, `decode`/`encode` and the state-machine runtime are not in it yet: they stay in the method-based runtime of earlier versions, `@toiroakr/chisel/runtime` (see [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking)), which does not load decimal.js (`import "@toiroakr/chisel/decimal"` loads it) or run the declaration checks (`import "@toiroakr/chisel/checks"` runs them, and a test suite imports it once so a bad declaration still throws where it is written: a guard comparing a decimal with a value off its grid, a read of a field that may be left out, a `match` that misses a case, an `ensures` clause or a `refine` rule breaking the same laws, a callback in a model, an `ensures` clause named twice). `placeholder()` of a schema with invariants stays at the value of its kind until `/checks` is imported.
 
 `c.performSync(implementation, input, deps)` answers what `perform` answers, for a caller that cannot await: it parses and validates the same way and throws `SpecificationError` where a dependency or a decision answers a promise.
 

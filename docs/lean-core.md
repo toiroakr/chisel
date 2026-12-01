@@ -11,5 +11,7 @@ The package root is being rebuilt as a small runtime written with functions (`c.
 
 ## Progress
 
-- Vertical slice: `string`, `rawString`, `jsDate`, `optional`, `object`, `variants`, `pipe` with `check`/`min`/`max`/`minLength`/`maxLength`, `lt`…`ne`, `and`/`or`/`not`, `length`, `model`, `choose`, `behavior` with `ensures`, `implement`, `performSync`.
-- Size of the decision in `test/fixtures/lean/a.ts` (input and result validation, one `ensures` clause, `performSync`): 15,142 bytes unminified, 8,473 minified, 3,456 gzipped, against 54,737 / 29,227 / 10,031 for the same decision written with the method-based root.
+- The package root (`.`) is `src/lean/index.ts`: `string`, `rawString`, `jsDate`, `boolean`, `number`, `int`, `literal`, `enum`, `optional`, `object`, `variants`, `array`, `record`, `pipe` with `check`/`min`/`max`/`minLength`/`maxLength`, `lt`…`ne`, `and`/`or`/`not`, `length`, `model`, `choose`, `behavior` with `ensures`, `implement`, `perform`, `performSync`, `todo`. The earlier root is `@toiroakr/chisel/runtime`.
+- Declaration checks (a callback in a model, an `ensures` clause named twice, guards, matches) are left to the checks entry, as in the method-based runtime.
+- Size of the decision in `test/fixtures/lean/a.ts` (input and result validation, one `ensures` clause, `performSync`): 12,630 bytes unminified, 6,935 minified, 2,994 gzipped, against 54,737 / 29,227 / 10,031 for the same decision written with the method-based root. The target is 6,000 / 3,000 / 1,300.
+- Not yet: decimals, rationals, Temporal, dependencies, `bind`/`map`/`fold`/`call`, arithmetic, `all`/`any`, `decode`/`encode`, machines.

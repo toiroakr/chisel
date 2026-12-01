@@ -1,6 +1,6 @@
 import { compileRule, describe, gte, length, lte, term } from "./rule.js";
 import type { Ref } from "./rule.js";
-import type { InferShape, ObjectSchema, ObjectShape, OptionalSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
+import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
 
 const ok = <T>(value: T): ValidationResult<T> => ({ success: true, value });
@@ -79,6 +79,69 @@ export function variants<const Discriminant extends string, const Variants exten
     placeholder: () => placeholderFor(variantTags[0]!),
     placeholderFor,
   } as unknown as VariantsSchema<Discriminant, Variants>;
+}
+
+export const boolean = () => leaf("boolean", value => typeof value === "boolean", () => "Expected a boolean", (value: boolean) => value, () => false);
+export const number = () => leaf("number", value => typeof value === "number" && Number.isFinite(value), () => "Expected a finite number", (value: number) => value, () => 0);
+export const int = () => leaf("integer", value => Number.isSafeInteger(value), () => "Expected an integer", (value: number) => value, () => 0);
+
+const nfc = (value: string) => value.isWellFormed() && value === value.normalize("NFC");
+
+export function literal<const T extends string | number | boolean | null>(expected: T): LiteralSchema<T> {
+  if (typeof expected === "string" && !nfc(expected)) throw new Error("Literal declarations must use NFC Unicode text");
+  return { ...leaf("literal", value => (typeof value === "string" ? value.normalize("NFC") : value) === expected, () => `Expected ${JSON.stringify(expected)}`, () => expected, () => expected), value: expected } as unknown as LiteralSchema<T>;
+}
+
+export function enumOf<const T extends string>(values: readonly [T, ...T[]], options: { readonly labels?: { readonly [Value in T]?: string } } = {}): Schema<T> & { readonly kind: "enum"; readonly values: readonly T[]; readonly labels?: { readonly [Value in T]?: string } } {
+  if (values.some(value => !nfc(value))) throw new Error("Enum declarations must use NFC Unicode text");
+  const repeated = values.find((value, index) => values.indexOf(value) !== index);
+  if (repeated !== undefined) throw new Error(`enum names ${repeated} twice`);
+  const unknown = Object.keys(options.labels ?? {}).find(key => !(values as readonly string[]).includes(key));
+  if (unknown !== undefined) throw new Error(`enum labels ${unknown}, which it does not name`);
+  return {
+    ...leaf("enum", value => typeof value === "string" && (values as readonly string[]).includes(value.normalize("NFC")), () => `Expected one of ${values.map(value => JSON.stringify(value)).join(", ")}`, (value: string) => value.normalize("NFC") as T, () => values[0]),
+    values,
+    ...(options.labels === undefined ? {} : { labels: options.labels }),
+  };
+}
+
+function collect<T>(entries: Iterable<[string, unknown]>, element: Schema<T>, path: (key: string) => string): ValidationResult<[string, T][]> {
+  const output: [string, T][] = [];
+  const issues: ValidationIssue[] = [];
+  for (const [key, item] of entries) {
+    const result = element.parse(item, path(key));
+    if (result.success) output.push([key, result.value]);
+    else issues.push(...result.issues);
+  }
+  return issues.length > 0 ? { success: false, issues } : ok(output);
+}
+
+export function array<T>(element: Schema<T>): ArraySchema<T> {
+  return {
+    kind: "array",
+    element,
+    invariants: [],
+    parse(value: unknown, path = "$") {
+      if (!Array.isArray(value)) return fail(path, "Expected an array");
+      const result = collect(value.map((item, index) => [String(index), item] as [string, unknown]), element, key => `${path}[${key}]`);
+      return result.success ? ok(result.value.map(([, item]) => item)) : result;
+    },
+    placeholder: (name?: string) => [element.placeholder(name)],
+  } as ArraySchema<T>;
+}
+
+export function record<T>(value: Schema<T>): RecordSchema<T> {
+  return {
+    kind: "record",
+    value,
+    invariants: [],
+    parse(raw: unknown, path = "$") {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail(path, "Expected an object");
+      const result = collect(Object.entries(raw), value, key => `${path}.${key}`);
+      return result.success ? ok(Object.fromEntries(result.value)) : result;
+    },
+    placeholder: (name?: string) => ({ "<key>": value.placeholder(name) }),
+  } as RecordSchema<T>;
 }
 
 export const self = term() as Ref<never>;

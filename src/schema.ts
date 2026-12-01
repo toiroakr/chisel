@@ -143,7 +143,7 @@ export interface LiteralSchema<T extends string | number | boolean | null>
   readonly value: T;
 }
 
-export interface ArraySchema<T> extends Schema<readonly T[]>, LengthBounds {
+export interface ArraySchema<T> extends Schema<readonly T[]> {
   readonly kind: "array";
   readonly element: Schema<T>;
 }
@@ -153,7 +153,7 @@ export interface OptionalSchema<T> extends Schema<T | undefined> {
   readonly schema: Schema<T>;
 }
 
-export interface RecordSchema<T> extends Schema<Readonly<Record<string, T>>>, LengthBounds {
+export interface RecordSchema<T> extends Schema<Readonly<Record<string, T>>> {
   readonly kind: "record";
   readonly value: Schema<T>;
 }
@@ -578,8 +578,8 @@ export function object<const Shape extends ObjectShape>(
   }
 }
 
-export function array<T>(element: Schema<T>): Chained<ArraySchema<T>> {
-  return refinable<Chained<ArraySchema<T>>>({
+export function array<T>(element: Schema<T>): Chained<ArraySchema<T>> & LengthBounds {
+  return refinable<Chained<ArraySchema<T>> & LengthBounds>({
     kind: "array",
     element,
     parse,
@@ -622,8 +622,8 @@ export function optional<T>(schema: Schema<T>): Chained<OptionalSchema<T>> {
   }
 }
 
-export function record<T>(value: Schema<T>): Chained<RecordSchema<T>> {
-  return refinable<Chained<RecordSchema<T>>>({
+export function record<T>(value: Schema<T>): Chained<RecordSchema<T>> & LengthBounds {
+  return refinable<Chained<RecordSchema<T>> & LengthBounds>({
     kind: "record",
     value,
     parse,

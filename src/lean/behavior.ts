@@ -2,7 +2,6 @@ import { SpecificationError, TodoDecision, formatIssues, todo } from "../errors.
 import { declarationChecks } from "../hooks.js";
 import { compileRule, describe, term } from "./rule.js";
 import type { Terms } from "./rule.js";
-import { snapshot } from "./snapshot.js";
 import type {
   AnyBehavior, Behavior, BehaviorEffect, BehaviorInput, BehaviorResult, ControlTable, EnsuresClause, Execution, Implementation, ImplementationCases,
 } from "../behavior.js";
@@ -36,9 +35,7 @@ export function behavior<
   readonly disregards?: Readonly<Record<string, unknown>>;
 }): Behavior<InputSchema, ResultSchema, EffectSchema> {
   const ensures = options.ensures?.(clauses as never) ?? [];
-  const names = ensures.map(item => item.name);
-  const repeated = names.find((item, index) => names.indexOf(item) !== index);
-  if (repeated !== undefined) throw new SpecificationError(`Ensures ${repeated} is declared more than once`);
+  declarationChecks.behavior?.(name, ensures);
   const written = options.disregards ?? {};
   let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
   const disregards = () => {
@@ -71,11 +68,8 @@ export function implement<B extends AnyBehavior>(
     readonly constructs?: readonly Schema<unknown>[];
   }>,
 ): Implementation<NoInfer<B>> {
-  const cases = options.cases;
-  const byDecision = new Map<unknown, string[]>();
-  for (const [tag, decision] of Object.entries(cases)) byDecision.set(decision, [...(byDecision.get(decision) ?? []), tag]);
-  declarationChecks.implementation?.(definition, byDecision, options.constructs);
-  return { kind: "implementation", behavior: definition, cases, controls: options.controls ?? {} } as Implementation<NoInfer<B>>;
+  declarationChecks.cases?.(definition, options.cases, options.constructs);
+  return { kind: "implementation", behavior: definition, cases: options.cases, controls: options.controls ?? {} } as Implementation<NoInfer<B>>;
 }
 
 const clauseRules = new WeakMap<EnsuresClause, (scope: unknown) => boolean>();
@@ -91,7 +85,7 @@ export function performSync<B extends AnyBehavior>(
   deps?: unknown,
 ): Execution<BehaviorResult<B>, BehaviorEffect<B>> {
   const { behavior: definition } = implementation;
-  const scope = snapshot(must(definition.input.parse(input), "Invalid input")) as Record<string, unknown>;
+  const scope = structuredClone(must(definition.input.parse(input), "Invalid input")) as Record<string, unknown>;
   const tag = scope[definition.input.discriminant] as string;
   const decision = (implementation.cases as Record<string, { kind: string; reason?: string; run?: Run }>)[tag];
   if (decision === undefined) throw new SpecificationError(`No decision for input variant ${tag}`);
@@ -108,4 +102,8 @@ export function performSync<B extends AnyBehavior>(
     if (!test({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe(item.rule, "")}`);
   }
   return { result: value, effects: execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
+}
+
+export async function perform<B extends AnyBehavior>(implementation: Implementation<B>, input: BehaviorInput<B>, deps?: unknown): Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>> {
+  return performSync(implementation, input, deps);
 }

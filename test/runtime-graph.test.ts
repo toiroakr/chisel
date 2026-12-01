@@ -21,10 +21,19 @@ describe("production import graph", () => {
   }
   it("points the package root at the production entry", () => {
     const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"));
-    expect(manifest.exports["."].import).toBe("./dist/runtime.js");
-    expect(manifest.exports["."].types).toBe("./dist/runtime.d.ts");
+    expect(manifest.exports["."].import).toBe("./dist/lean/index.js");
+    expect(manifest.exports["."].types).toBe("./dist/lean/index.d.ts");
+    expect(manifest.exports["./runtime"].import).toBe("./dist/runtime.js");
     expect(manifest.exports["./full"].import).toBe("./dist/index.js");
   });
+  it("builds the package root from the function-based runtime alone", async () => {
+    const imports = [...await dependencies(resolve(import.meta.dirname, "../src/lean/index.ts"))].map(path => path.replaceAll("\\", "/"));
+    for (const name of [...excluded, "src/rule.ts", "src/model.ts", "src/schema.ts", "src/behavior.ts", "src/exact.ts", "src/equal.ts", "src/data.ts", "src/dependency.ts", "src/machine.ts"]) {
+      expect(imports.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
+    }
+    for (const name of ["decimal.js", "zod", "tla-ts", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
+  });
+
   it("excludes verification tools and TLA+ from the runtime entry", async () => {
     const entry = resolve(import.meta.dirname, "../src/runtime.ts");
     const imports = await dependencies(entry);

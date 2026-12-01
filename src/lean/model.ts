@@ -18,7 +18,6 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
 export function choose<Yes, No = Yes>(condition: Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No> {
-  registry.children.choose = ["yes", "no"];
   registry.nodes.choose = (node: { condition: Rule; yes: unknown; no: unknown }, compile) => {
     const [test, then, otherwise] = [compileRule(node.condition), compile(node.yes), compile(node.no)];
     return scope => test(scope) ? then(scope) : otherwise(scope);
@@ -26,40 +25,27 @@ export function choose<Yes, No = Yes>(condition: Rule, yes: NoInfer<Template<Yes
   return expression({ kind: "choose", condition, yes, no });
 }
 
-function frozen(value: unknown, ancestors: ReadonlySet<unknown> = new Set()): unknown {
-  if (typeof value === "function" || typeof value === "symbol") throw new Error("Model expressions cannot contain callbacks or symbols");
-  if (typeof value !== "object" || value === null || isTerm(value)) return value;
-  if (value instanceof Date) return new Date(value.getTime());
-  if (ancestors.has(value)) throw new Error("Model expressions cannot contain cycles");
-  const parents = new Set(ancestors).add(value);
-  const node = nodeOf(value);
-  if (node !== undefined) {
-    const copy = { ...node };
-    for (const key of registry.children[node.kind] ?? []) copy[key] = frozen(node[key], parents);
-    return expression(copy);
-  }
-  if (Array.isArray(value)) return Object.freeze(value.map(item => frozen(item, parents)));
-  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, frozen(item, parents)])));
-}
-
 function compile(template: unknown): (scope: unknown) => unknown {
+  if (typeof template !== "object" || template === null) return () => template;
   if (isTerm(template)) return reader(template);
+  if (template instanceof Date) {
+    const copy = new Date(template.getTime());
+    return () => copy;
+  }
+  const below = (child: unknown) => compile(child);
   const node = nodeOf(template);
   if (node !== undefined) {
     const build = registry.nodes[node.kind];
     if (build === undefined) throw new Error(`No way to read ${node.kind}`);
-    return build(node as never, compile);
+    return build(node as never, below);
   }
   if (Array.isArray(template)) {
-    const items = template.map(compile);
+    const items = Object.freeze(template).map(below);
     return scope => items.map(item => item(scope));
   }
-  if (typeof template === "object" && template !== null && Object.getPrototypeOf(template) === Object.prototype) {
-    const entries = Object.entries(template).map(([key, item]) => [key, compile(item)] as const);
-    return scope => Object.fromEntries(entries.map(([key, item]) => [key, item(scope)]));
-  }
-  return () => template;
+  if (Object.getPrototypeOf(template) !== Object.prototype) return () => template;
+  const entries = Object.entries(Object.freeze(template)).map(([key, item]) => [key, below(item)] as const);
+  return scope => Object.fromEntries(entries.map(([key, item]) => [key, item(scope)]));
 }
 
 export type ModelDecision<Input, Result, Effect, Deps> = RulesDecision<Input, Result, Effect, Deps> & {
@@ -70,7 +56,9 @@ export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
   build: (input: Terms<NoInfer<Input>>, deps: Terms<NoInfer<Deps>>) => Template<Execution<NoInfer<Result>, NoInfer<Effect>>>,
 ): ModelDecision<Input, Result, Effect, Deps> {
-  const template = frozen(build(term() as never, term([DEPS]) as never));
+  const template = build(term() as never, term([DEPS]) as never);
+  declarationChecks.template?.(template);
+  const run = compile(template);
   return Object.freeze({
     kind: "rules",
     id,
@@ -82,7 +70,7 @@ export function model<Input, Result, Effect, Deps = unknown>(
     otherwise: () => {
       throw new Error("Expression models are interpreted");
     },
-    run: compile(template),
+    run,
   }) as unknown as ModelDecision<Input, Result, Effect, Deps>;
 }
 

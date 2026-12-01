@@ -14,9 +14,9 @@ async function sizes(name: string) {
 describe("a decision run from the function-based runtime", () => {
   it("stays within today's size", async () => {
     const found = await sizes("a");
-    expect(found.plain).toBeLessThan(16_000);
-    expect(found.minified).toBeLessThan(9_000);
-    expect(found.gzip).toBeLessThan(3_700);
+    expect(found.plain).toBeLessThan(13_000);
+    expect(found.minified).toBeLessThan(7_200);
+    expect(found.gzip).toBeLessThan(3_050);
   });
 
   it.fails("reaches the size of the smallest state machine libraries", async () => {
