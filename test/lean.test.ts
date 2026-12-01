@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import * as lean from "../src/lean/index.js";
+import * as full from "../src/index.js";
+
+const input = lean.variants("state", { recorded: lean.object({ expiresAt: lean.jsDate(), now: lean.jsDate(), name: lean.string(), raw: lean.rawString() }) });
+const result = lean.variants("verdict", { candidate: lean.object({ name: lean.string() }), keep: lean.object({}) });
+const effects = lean.variants("kind", {});
+
+const expiry = lean.behavior("expiry", {
+  input, result, effects,
+  ensures: clause => [clause.when("candidate only when expired", ["candidate"], input => lean.lte(input.expiresAt, input.now))],
+});
+const decide = lean.implement(expiry, { cases: { recorded: lean.model("decide", input => ({
+  result: lean.choose(lean.lte(input.expiresAt, input.now), { verdict: "candidate" as const, name: input.name }, { verdict: "keep" as const }),
+  effects: [],
+})) } });
+
+const given = (expiresAt: number, now: number) => ({ state: "recorded" as const, expiresAt: new Date(expiresAt), now: new Date(now), name: "a", raw: "a" });
+
+describe("the function-based runtime", () => {
+  it("runs a decision from the declaration", () => {
+    expect(lean.performSync(decide, given(1, 2))).toStrictEqual({ result: { verdict: "candidate", name: "a" }, effects: [] });
+    expect(lean.performSync(decide, given(3, 2))).toStrictEqual({ result: { verdict: "keep" }, effects: [] });
+  });
+
+  it("refuses input that is not the declared shape, naming each fault", () => {
+    expect(() => lean.performSync(decide, { ...given(1, 2), expiresAt: "x" as never, extra: 1 } as never))
+      .toThrow("Invalid input: $.expiresAt: Expected a valid Date; $.extra: Unexpected key");
+  });
+
+  it("holds the answer to the ensures clauses", () => {
+    const wrong = lean.implement(expiry, { cases: { recorded: lean.model("wrong", input => ({ result: { verdict: "candidate" as const, name: input.name }, effects: [] })) } });
+    expect(() => lean.performSync(wrong, given(3, 2))).toThrow("Ensures candidate only when expired does not hold: input.expiresAt <= input.now");
+  });
+
+  it("gives the analyses the declaration it runs", async () => {
+    const report = await full.check(full.spec("expiry", {
+      examples: full.examples(expiry, {
+        expired: { given: given(1, 2), expect: { result: { verdict: "candidate", name: "a" }, effects: [] } },
+        fresh: { given: given(3, 2), expect: { result: { verdict: "keep" }, effects: [] } },
+      }),
+      implementation: decide,
+    }));
+    expect(report.failures).toStrictEqual([]);
+  });
+
+  it("is proved by verify, as the declaration the legacy builders write is", () => {
+    expect(full.verify(decide).status).toBe("verified");
+  });
+});

@@ -8,7 +8,7 @@ import { feasibilityScope } from "./guard-borders.js";
 import { childrenOf, choicesOf, independentParts, localRoots, dependencyName, interpret, modelDependencyIssue, modelPaths, nodeOf, partTemplate, replaceChildren } from "./model.js";
 import type { Rule } from "./rule.js";
 import { conjuncts, describeRule, holds, isDecimal, isTerm, positionData, positionOf, positionTerm, pathsRead, termPaths, rootsRead, withDeps, measured } from "./rule.js";
-import type { AnySchema, AnyVariantsSchema, DecimalSchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, EnumSchema, LiteralSchema } from "./schema.js";
+import type { Chain, AnySchema, AnyVariantsSchema, DecimalSchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, EnumSchema, LiteralSchema } from "./schema.js";
 import { isVariantsSchema, schemaAtPath, tagOf, object, literal, array } from "./schema.js";
 import type { Step } from "./ways.js";
 import { outcomesOf } from "./ways.js";
@@ -304,7 +304,7 @@ export function taggedCase(sum: AnyVariantsSchema, tag: string): ObjectSchema<Ob
   const own = Object.hasOwn(variant.shape, sum.discriminant) ? variant.shape[sum.discriminant] : undefined;
   // The sum always carries its tag, so a discriminant a case declares as optional is read as present.
   const declared = own?.kind === "optional" ? presentSchema(own as OptionalSchema<unknown>) : own;
-  const discriminant = declared ? declared.refine(value => ({ kind: "compare", left: value, operator: "==", right: tag })) : literal(tag);
+  const discriminant = declared ? (declared as Chain<unknown>).refine((value: never) => ({ kind: "compare", left: value, operator: "==", right: tag })) : literal(tag);
   const schema = object({ ...variant.shape, [sum.discriminant]: discriminant });
   const invariants = [...variant.invariants, ...sum.invariants];
   try {
@@ -445,7 +445,7 @@ function settledTag(sum: AnyVariantsSchema, read: AnySchema): string | undefined
     sum.variantTags.filter(other => discriminant.parse(other).success).length === 1);
 }
 function presentSchema(schema: OptionalSchema<unknown>): AnySchema {
-  return schema.invariants.reduce((present, rule) => present.refine(() => rule), schema.schema);
+  return schema.invariants.reduce((present, rule) => (present as Chain<unknown>).refine(() => rule), schema.schema);
 }
 function sameShape(target: AnySchema, source: AnySchema, limit: number): boolean {
   if (target === source) return true;

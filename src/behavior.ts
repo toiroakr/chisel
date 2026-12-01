@@ -36,6 +36,7 @@ import {
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
+import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
 
 export interface Execution<Result, Effect> {
@@ -194,23 +195,9 @@ export interface Implementation<B extends AnyBehavior> {
 
 export type AnyImplementation = Implementation<AnyBehavior>;
 
-export class SpecificationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SpecificationError";
-  }
-}
+export { SpecificationError };
 
-export class TodoDecision extends SpecificationError {
-  constructor(
-    readonly behavior: string,
-    readonly variant: string,
-    readonly reason: string,
-  ) {
-    super(`The decision for ${variant} of ${behavior} is still todo: ${reason}`);
-    this.name = "TodoDecision";
-  }
-}
+export { TodoDecision };
 
 export function match<Input, Result, Effect, Deps = unknown, Tag extends string = string>(
   select: (input: TermOf<Input>) => Term<Tag>,
@@ -810,11 +797,3 @@ function answeringValues(definition: AnyBehavior, deps: unknown): unknown {
   return wrapped;
 }
 
-function formatIssues(
-  prefix: string,
-  issues: readonly { readonly path: string; readonly message: string }[],
-): string {
-  return `${prefix}: ${issues
-    .map(issue => `${issue.path}: ${issue.message}`)
-    .join("; ")}`;
-}

@@ -290,3 +290,4 @@ declarationChecks.disregards = disregardedPaths;
 function ownKey<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
+declarationChecks.guards = template => guardsOf(template) as readonly never[];

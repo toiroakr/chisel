@@ -1,0 +1,28 @@
+import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+import { describe, expect, it } from "vitest";
+
+async function sizes(name: string) {
+  const entryPoints = [resolve(import.meta.dirname, "fixtures/lean", `${name}.ts`)];
+  const plain = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, external: ["temporal-spec", "tla-ts"] });
+  const minified = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, minify: true, external: ["temporal-spec", "tla-ts"] });
+  const code = minified.outputFiles[0]!.contents;
+  return { plain: plain.outputFiles[0]!.text.length, minified: code.length, gzip: gzipSync(code).length };
+}
+
+describe("a decision run from the function-based runtime", () => {
+  it("stays within today's size", async () => {
+    const found = await sizes("a");
+    expect(found.plain).toBeLessThan(16_000);
+    expect(found.minified).toBeLessThan(9_000);
+    expect(found.gzip).toBeLessThan(3_700);
+  });
+
+  it.fails("reaches the size of the smallest state machine libraries", async () => {
+    const found = await sizes("a");
+    expect(found.plain).toBeLessThan(6_000);
+    expect(found.minified).toBeLessThan(3_000);
+    expect(found.gzip).toBeLessThan(1_300);
+  });
+});

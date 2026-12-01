@@ -3,6 +3,7 @@ import type { Rule, Term } from "./rule.js";
 import type { AnySchema, AnyVariantsSchema, Schema } from "./schema.js";
 
 export interface DeclarationChecks {
+  guards?(template: unknown): readonly never[];
   disregards?(name: string, input: AnyVariantsSchema, written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>): Readonly<Record<string, readonly (readonly string[])[]>>;
   analysis?(
     decision: ImplementationCases<AnyBehavior>[string],

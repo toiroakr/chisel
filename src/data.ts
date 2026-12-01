@@ -3,7 +3,7 @@ import type { Decimal } from "decimal.js";
 import { Rational, isRational } from "./exact.js";
 import { isDecimal } from "./rule.js";
 import { optional } from "./schema.js";
-import type { Infer, ObjectSchema, ObjectShape, Schema, ValidationResult } from "./schema.js";
+import type { Chained, Infer, ObjectSchema, ObjectShape, Schema, ValidationResult } from "./schema.js";
 
 export const DATA = Symbol.for("chisel.data");
 declare const named: unique symbol;
@@ -15,7 +15,7 @@ export interface DataSchema<Name extends string, Shape extends ObjectShape> exte
   readonly [DATA]: ObjectSchema<Shape>;
   create(value: Infer<ObjectSchema<Shape>>): Named<Name, Infer<ObjectSchema<Shape>>>;
 }
-export function data<const Name extends string, const Shape extends ObjectShape>(name: Name, base: ObjectSchema<Shape>): DataSchema<Name, Shape> {
+export function data<const Name extends string, const Shape extends ObjectShape>(name: Name, base: Chained<ObjectSchema<Shape>>): DataSchema<Name, Shape> {
   type Value = Named<Name, Infer<ObjectSchema<Shape>>>;
   const finish = (result: ValidationResult<Infer<ObjectSchema<Shape>>>): ValidationResult<Value> => result.success ? { success: true, value: snapshotValue(result.value) as Value } : result;
   const schema = {

@@ -1,0 +1,25 @@
+export class SpecificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SpecificationError";
+  }
+}
+
+export function formatIssues(prefix: string, issues: readonly { readonly path: string; readonly message: string }[]): string {
+  return `${prefix}: ${issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`;
+}
+
+export class TodoDecision extends SpecificationError {
+  constructor(
+    readonly behavior: string,
+    readonly variant: string,
+    readonly reason: string,
+  ) {
+    super(`The decision for ${variant} of ${behavior} is still todo: ${reason}`);
+    this.name = "TodoDecision";
+  }
+}
+
+export function todo(reason = "まだ決めていません"): { readonly kind: "todo"; readonly reason: string } {
+  return { kind: "todo", reason };
+}

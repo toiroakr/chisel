@@ -37,13 +37,16 @@ export interface Schema<T> {
   readonly description?: string;
   parse(value: unknown, path?: string): ValidationResult<T>;
   placeholder(name?: string): unknown;
+}
+
+export interface Chain<T> extends Schema<T> {
   refine(rule: InvariantRule<T>): this;
   // A named invariant takes its name first, as every named construct does.
   refine(name: string, rule: InvariantRule<T>): this;
   describe(text: string): this;
   // Typed through `this` rather than T: naming T here would make Schema<T>
   // invariant in T, and StringSchema would stop being an AnySchema.
-  optional<Self extends AnySchema>(this: Self): OptionalSchema<Infer<Self>>;
+  optional<Self extends AnySchema>(this: Self): Chained<OptionalSchema<Infer<Self>>>;
 }
 
 // Shorthands for the bounds a rule most often states; each one desugars to the
@@ -69,32 +72,33 @@ interface LengthBounds {
 }
 
 export type AnySchema = Schema<unknown>;
+export type Chained<S extends AnySchema> = S & Chain<Infer<S>>;
 export type Infer<S> = S extends Schema<infer T> ? T : never;
 
-export interface StringSchema extends Schema<string>, LengthBounds {
+export interface StringSchema extends Chain<string>, LengthBounds {
   readonly kind: "string";
 }
 
-export interface RawStringSchema extends Schema<string> {
+export interface RawStringSchema extends Chain<string> {
   readonly kind: "rawString";
 }
 
-export interface JsDateSchema extends Schema<Date>, ValueBounds<Date> {
+export interface JsDateSchema extends Chain<Date>, ValueBounds<Date> {
   readonly kind: "jsDate";
 }
 
-export interface NumberSchema extends Schema<number>, ValueBounds<number> {
+export interface NumberSchema extends Chain<number>, ValueBounds<number> {
   readonly kind: "number";
 }
 
-export interface IntSchema extends Schema<number>, ValueBounds<number> {
+export interface IntSchema extends Chain<number>, ValueBounds<number> {
   readonly kind: "integer";
 }
 
-export interface Int64Schema extends Schema<bigint>, ValueBounds<bigint> { readonly kind: "int64"; }
-export interface RationalSchema extends Schema<Rational>, ValueBounds<Rational> { readonly kind: "rational"; }
+export interface Int64Schema extends Chain<bigint>, ValueBounds<bigint> { readonly kind: "int64"; }
+export interface RationalSchema extends Chain<Rational>, ValueBounds<Rational> { readonly kind: "rational"; }
 
-export interface DecimalSchema extends Schema<Decimal>, ValueBounds<Decimal> {
+export interface DecimalSchema extends Chain<Decimal>, ValueBounds<Decimal> {
   readonly kind: "decimal";
   // How many digits a value may have after the decimal point; undefined for
   // any finite decimal (ADR-0128), which has no value next to another.
@@ -106,27 +110,27 @@ export function decimalLabel(schema: DecimalSchema): string {
   return schema.scale === undefined ? "decimal()" : `decimal(${schema.scale})`;
 }
 
-export interface BooleanSchema extends Schema<boolean> {
+export interface BooleanSchema extends Chain<boolean> {
   readonly kind: "boolean";
 }
 
-export interface InstantSchema extends Schema<TemporalTypes.Instant>, ValueBounds<TemporalTypes.Instant> {
+export interface InstantSchema extends Chain<TemporalTypes.Instant>, ValueBounds<TemporalTypes.Instant> {
   readonly kind: "instant";
 }
 
-export interface DateSchema extends Schema<TemporalTypes.PlainDate>, ValueBounds<TemporalTypes.PlainDate> {
+export interface DateSchema extends Chain<TemporalTypes.PlainDate>, ValueBounds<TemporalTypes.PlainDate> {
   readonly kind: "date";
 }
 
-export interface TimeSchema extends Schema<TemporalTypes.PlainTime>, ValueBounds<TemporalTypes.PlainTime> {
+export interface TimeSchema extends Chain<TemporalTypes.PlainTime>, ValueBounds<TemporalTypes.PlainTime> {
   readonly kind: "time";
 }
 
-export interface DateTimeSchema extends Schema<TemporalTypes.PlainDateTime>, ValueBounds<TemporalTypes.PlainDateTime> {
+export interface DateTimeSchema extends Chain<TemporalTypes.PlainDateTime>, ValueBounds<TemporalTypes.PlainDateTime> {
   readonly kind: "datetime";
 }
 
-export interface EnumSchema<T extends string> extends Schema<T> {
+export interface EnumSchema<T extends string> extends Chain<T> {
   readonly kind: "enum";
   readonly values: readonly T[];
   // What each value means, where the specification says so.
@@ -505,9 +509,9 @@ export function enumOf<const T extends string>(
 
 export function literal<const T extends string | number | boolean | null>(
   expected: T,
-): LiteralSchema<T> {
+): Chained<LiteralSchema<T>> {
   if (typeof expected === "string" && (!expected.isWellFormed() || expected !== expected.normalize("NFC"))) throw new Error("Literal declarations must use NFC Unicode text");
-  return refinable<LiteralSchema<T>>({
+  return refinable<Chained<LiteralSchema<T>>>({
     kind: "literal",
     value: expected,
     parse,
@@ -524,8 +528,8 @@ export function literal<const T extends string | number | boolean | null>(
 
 export function object<const Shape extends ObjectShape>(
   shape: Shape,
-): ObjectSchema<Shape> {
-  return refinable<ObjectSchema<Shape>>({
+): Chained<ObjectSchema<Shape>> {
+  return refinable<Chained<ObjectSchema<Shape>>>({
     kind: "object",
     shape,
     parse,
@@ -574,8 +578,8 @@ export function object<const Shape extends ObjectShape>(
   }
 }
 
-export function array<T>(element: Schema<T>): ArraySchema<T> {
-  return refinable<ArraySchema<T>>({
+export function array<T>(element: Schema<T>): Chained<ArraySchema<T>> {
+  return refinable<Chained<ArraySchema<T>>>({
     kind: "array",
     element,
     parse,
@@ -603,8 +607,8 @@ export function array<T>(element: Schema<T>): ArraySchema<T> {
   }
 }
 
-export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
-  return refinable<OptionalSchema<T>>({
+export function optional<T>(schema: Schema<T>): Chained<OptionalSchema<T>> {
+  return refinable<Chained<OptionalSchema<T>>>({
     kind: "optional",
     schema,
     // A field reads the same whether it may be left out or not.
@@ -618,8 +622,8 @@ export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
   }
 }
 
-export function record<T>(value: Schema<T>): RecordSchema<T> {
-  return refinable<RecordSchema<T>>({
+export function record<T>(value: Schema<T>): Chained<RecordSchema<T>> {
+  return refinable<Chained<RecordSchema<T>>>({
     kind: "record",
     value,
     parse,
@@ -658,10 +662,10 @@ export function variants<
 >(
   discriminant: Discriminant,
   variants: Variants,
-): VariantsSchema<Discriminant, Variants> {
+): Chained<VariantsSchema<Discriminant, Variants>> {
   const variantTags = Object.keys(variants) as (keyof Variants & string)[];
 
-  return refinable<VariantsSchema<Discriminant, Variants>>({
+  return refinable<Chained<VariantsSchema<Discriminant, Variants>>>({
     kind: "variants",
     discriminant,
     variants,
