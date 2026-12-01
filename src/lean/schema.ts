@@ -3,6 +3,7 @@ import type { Ref } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const ok = <T>(value: T): ValidationResult<T> => ({ success: true, value });
 const fail = (path: string, message: string): ValidationResult<never> => ({ success: false, issues: [{ path, message }] });
 
@@ -11,17 +12,15 @@ function leaf<T, K extends string>(
   accept: (value: unknown) => boolean,
   refuse: (value: unknown) => string,
   copy: (value: never) => T,
-  placeholder: (name?: string) => unknown,
 ): Schema<T> & { readonly kind: K } {
-  return { kind, invariants: [], parse: (value, path = "$") => accept(value) ? ok(copy(value as never)) : fail(path, refuse(value)), placeholder };
+  return { kind, invariants: [], parse: (value, path = "$") => accept(value) ? ok(copy(value as never)) : fail(path, refuse(value)) };
 }
 
-const text = (name = "string") => `<${name}>`;
 const isText = (value: unknown): value is string => typeof value === "string";
 
-export const string = () => leaf("string", value => isText(value) && value.isWellFormed(), value => isText(value) ? "Expected a well-formed Unicode string" : "Expected a string", (value: string) => value.normalize("NFC"), text);
-export const rawString = () => leaf("rawString", isText, () => "Expected a string", (value: string) => value, text);
-export const jsDate = () => leaf("jsDate", value => value instanceof Date && !Number.isNaN(value.getTime()), () => "Expected a valid Date", (value: Date) => new Date(value.getTime()), () => new Date("2000-01-01T00:00:00Z"));
+export const string = () => leaf("string", value => isText(value) && value.isWellFormed(), value => isText(value) ? "Expected a well-formed Unicode string" : "Expected a string", (value: string) => value.normalize("NFC"));
+export const rawString = () => leaf("rawString", isText, () => "Expected a string", (value: string) => value);
+export const jsDate = () => leaf("jsDate", value => value instanceof Date && !Number.isNaN(value.getTime()), () => "Expected a valid Date", (value: Date) => new Date(value.getTime()));
 
 export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
   return {
@@ -30,7 +29,6 @@ export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
     invariants: [],
     ...(schema.description === undefined ? {} : { description: schema.description }),
     parse: (value, path = "$") => value === undefined ? ok(undefined) : schema.parse(value, path),
-    placeholder: () => undefined,
   } as OptionalSchema<T>;
 }
 
@@ -40,7 +38,7 @@ export function object<const Shape extends ObjectShape>(shape: Shape): ObjectSch
     shape,
     invariants: [],
     parse(value: unknown, path = "$") {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) return fail(path, "Expected an object");
+      if (!isRecord(value)) return fail(path, "Expected an object");
       const source = value as Readonly<Record<string, unknown>>;
       const output: Record<string, unknown> = {};
       const issues: ValidationIssue[] = [];
@@ -52,16 +50,11 @@ export function object<const Shape extends ObjectShape>(shape: Shape): ObjectSch
       for (const key of Object.keys(source)) if (!Object.hasOwn(shape, key)) issues.push({ path: `${path}.${key}`, message: "Unexpected key" });
       return issues.length > 0 ? { success: false, issues } : ok(output as InferShape<Shape>);
     },
-    placeholder: () => Object.fromEntries(Object.entries(shape).flatMap(([key, field]) => {
-      const value = field.placeholder(key);
-      return value === undefined ? [] : [[key, value]];
-    })),
   } as ObjectSchema<Shape>;
 }
 
 export function variants<const Discriminant extends string, const Variants extends VariantTable>(discriminant: Discriminant, variants: Variants): VariantsSchema<Discriminant, Variants> {
   const variantTags = Object.keys(variants);
-  const placeholderFor = (tag: string) => ({ [discriminant]: tag, ...(variants[tag]!.placeholder() as object) });
   return {
     kind: "variants",
     discriminant,
@@ -69,27 +62,25 @@ export function variants<const Discriminant extends string, const Variants exten
     variantTags,
     invariants: [],
     parse(value: unknown, path = "$") {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) return fail(path, "Expected an object");
+      if (!isRecord(value)) return fail(path, "Expected an object");
       const { [discriminant]: tag, ...fields } = value as Readonly<Record<string, unknown>>;
       if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) return fail(`${path}.${discriminant}`, `Expected one of ${variantTags.join(", ")}`);
       const variant = variants[tag]!;
       const result = variant.parse(Object.hasOwn(variant.shape, discriminant) ? value : fields, path);
       return result.success ? ok({ [discriminant]: tag, ...result.value }) : result;
     },
-    placeholder: () => placeholderFor(variantTags[0]!),
-    placeholderFor,
   } as unknown as VariantsSchema<Discriminant, Variants>;
 }
 
-export const boolean = () => leaf("boolean", value => typeof value === "boolean", () => "Expected a boolean", (value: boolean) => value, () => false);
-export const number = () => leaf("number", value => typeof value === "number" && Number.isFinite(value), () => "Expected a finite number", (value: number) => value, () => 0);
-export const int = () => leaf("integer", value => Number.isSafeInteger(value), () => "Expected an integer", (value: number) => value, () => 0);
+export const boolean = () => leaf("boolean", value => typeof value === "boolean", () => "Expected a boolean", (value: boolean) => value);
+export const number = () => leaf("number", value => typeof value === "number" && Number.isFinite(value), () => "Expected a finite number", (value: number) => value);
+export const int = () => leaf("integer", value => Number.isSafeInteger(value), () => "Expected an integer", (value: number) => value);
 
 const nfc = (value: string) => value.isWellFormed() && value === value.normalize("NFC");
 
 export function literal<const T extends string | number | boolean | null>(expected: T): LiteralSchema<T> {
   if (typeof expected === "string" && !nfc(expected)) throw new Error("Literal declarations must use NFC Unicode text");
-  return { ...leaf("literal", value => (typeof value === "string" ? value.normalize("NFC") : value) === expected, () => `Expected ${JSON.stringify(expected)}`, () => expected, () => expected), value: expected } as unknown as LiteralSchema<T>;
+  return { ...leaf("literal", value => (typeof value === "string" ? value.normalize("NFC") : value) === expected, () => `Expected ${JSON.stringify(expected)}`, () => expected), value: expected } as unknown as LiteralSchema<T>;
 }
 
 export function enumOf<const T extends string>(values: readonly [T, ...T[]], options: { readonly labels?: { readonly [Value in T]?: string } } = {}): Schema<T> & { readonly kind: "enum"; readonly values: readonly T[]; readonly labels?: { readonly [Value in T]?: string } } {
@@ -99,7 +90,7 @@ export function enumOf<const T extends string>(values: readonly [T, ...T[]], opt
   const unknown = Object.keys(options.labels ?? {}).find(key => !(values as readonly string[]).includes(key));
   if (unknown !== undefined) throw new Error(`enum labels ${unknown}, which it does not name`);
   return {
-    ...leaf("enum", value => typeof value === "string" && (values as readonly string[]).includes(value.normalize("NFC")), () => `Expected one of ${values.map(value => JSON.stringify(value)).join(", ")}`, (value: string) => value.normalize("NFC") as T, () => values[0]),
+    ...leaf("enum", value => typeof value === "string" && (values as readonly string[]).includes(value.normalize("NFC")), () => `Expected one of ${values.map(value => JSON.stringify(value)).join(", ")}`, (value: string) => value.normalize("NFC") as T),
     values,
     ...(options.labels === undefined ? {} : { labels: options.labels }),
   };
@@ -126,7 +117,6 @@ export function array<T>(element: Schema<T>): ArraySchema<T> {
       const result = collect(value.map((item, index) => [String(index), item] as [string, unknown]), element, key => `${path}[${key}]`);
       return result.success ? ok(result.value.map(([, item]) => item)) : result;
     },
-    placeholder: (name?: string) => [element.placeholder(name)],
   } as ArraySchema<T>;
 }
 
@@ -136,11 +126,10 @@ export function record<T>(value: Schema<T>): RecordSchema<T> {
     value,
     invariants: [],
     parse(raw: unknown, path = "$") {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail(path, "Expected an object");
+      if (!isRecord(raw)) return fail(path, "Expected an object");
       const result = collect(Object.entries(raw), value, key => `${path}.${key}`);
       return result.success ? ok(Object.fromEntries(result.value)) : result;
     },
-    placeholder: (name?: string) => ({ "<key>": value.placeholder(name) }),
   } as RecordSchema<T>;
 }
 

@@ -1,5 +1,6 @@
 import { TEMPORAL_UNAVAILABLE, temporalGlobal } from "./temporal-global.js";
 import { declarationChecks } from "./hooks.js";
+import { placeholderOf } from "./placeholders.js";
 import { Rational, decimalConstructor, isRational, INT64_MIN, INT64_MAX } from "./exact.js";
 import type { Decimal } from "decimal.js";
 import { deepEqual } from "./equal.js";
@@ -36,10 +37,11 @@ export interface Schema<T> {
   // What the value means, for the people reading the specification.
   readonly description?: string;
   parse(value: unknown, path?: string): ValidationResult<T>;
-  placeholder(name?: string): unknown;
+  placeholder?(name?: string): unknown;
 }
 
 export interface Chain<T> extends Schema<T> {
+  placeholder(name?: string): unknown;
   refine(rule: InvariantRule<T>): this;
   // A named invariant takes its name first, as every named construct does.
   refine(name: string, rule: InvariantRule<T>): this;
@@ -72,7 +74,7 @@ interface LengthBounds {
 }
 
 export type AnySchema = Schema<unknown>;
-export type Chained<S extends AnySchema> = S & Chain<Infer<S>>;
+export type Chained<S extends AnySchema> = S & Chain<Infer<S>> & (S extends { placeholderFor?: infer P } ? { placeholderFor: NonNullable<P> } : unknown);
 export type Infer<S> = S extends Schema<infer T> ? T : never;
 
 export interface StringSchema extends Chain<string>, LengthBounds {
@@ -207,7 +209,7 @@ export interface VariantsSchema<
   readonly discriminant: Discriminant;
   readonly variants: Variants;
   readonly variantTags: readonly (keyof Variants & string)[];
-  placeholderFor<Tag extends keyof Variants & string>(
+  placeholderFor?<Tag extends keyof Variants & string>(
     tag: Tag,
   ): VariantValue<Discriminant, Variants, Tag>;
 }
@@ -266,7 +268,7 @@ function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonl
           };
     },
     placeholder(name?: string) {
-      return declarationChecks.placeholder?.(schema as unknown as AnySchema, core.placeholder, invariants, name) ?? core.placeholder(name);
+      return declarationChecks.placeholder?.(schema as unknown as AnySchema, core.placeholder!, invariants, name) ?? core.placeholder!(name);
     },
     refine(...args: readonly [(self: TermOf<unknown>) => Rule] | readonly [string, (self: TermOf<unknown>) => Rule]) {
       const [name, rule] = args.length === 2 ? args : [undefined, args[0]];
@@ -569,7 +571,7 @@ export function object<const Shape extends ObjectShape>(
   function placeholder(): unknown {
     const output: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(shape)) {
-      const value = field.placeholder(key);
+      const value = placeholderOf(field, key);
       if (value !== undefined) {
         output[key] = value;
       }
@@ -583,7 +585,7 @@ export function array<T>(element: Schema<T>): Chained<ArraySchema<T>> & LengthBo
     kind: "array",
     element,
     parse,
-    placeholder: (name?: string) => [element.placeholder(name)],
+    placeholder: (name?: string) => [placeholderOf(element, name)],
   });
 
   function parse(value: unknown, path = "$"): ValidationResult<readonly T[]> {
@@ -627,7 +629,7 @@ export function record<T>(value: Schema<T>): Chained<RecordSchema<T>> & LengthBo
     kind: "record",
     value,
     parse,
-    placeholder: (name?: string) => ({ "<key>": value.placeholder(name) }),
+    placeholder: (name?: string) => ({ "<key>": placeholderOf(value, name) }),
   });
 
   function parse(
@@ -710,7 +712,7 @@ export function variants<
   function placeholderFor<Tag extends keyof Variants & string>(
     tag: Tag,
   ): VariantValue<Discriminant, Variants, Tag> {
-    const fields = variants[tag]!.placeholder() as Record<string, unknown>;
+    const fields = placeholderOf(variants[tag]!) as Record<string, unknown>;
     return { [discriminant]: tag, ...fields } as VariantValue<
       Discriminant,
       Variants,

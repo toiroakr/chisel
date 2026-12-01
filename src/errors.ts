@@ -20,6 +20,6 @@ export class TodoDecision extends SpecificationError {
   }
 }
 
-export function todo(reason = "まだ決めていません"): { readonly kind: "todo"; readonly reason: string } {
-  return { kind: "todo", reason };
+export function todo(reason = "まだ決めていません"): { readonly kind: "todo"; readonly reason: string; readonly refuse: (behavior: string, variant: string) => TodoDecision } {
+  return { kind: "todo", reason, refuse: (behavior, variant) => new TodoDecision(behavior, variant, reason) };
 }

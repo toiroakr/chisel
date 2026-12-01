@@ -1,4 +1,4 @@
-import { SpecificationError, TodoDecision, formatIssues, todo } from "../errors.js";
+import { SpecificationError, formatIssues, todo } from "../errors.js";
 import { declarationChecks } from "../hooks.js";
 import { compileRule, describe, term } from "./rule.js";
 import type { Terms } from "./rule.js";
@@ -8,15 +8,17 @@ import type {
 import type { Infer, Schema, AnyVariantsSchema, Tags, ValidationResult, VariantOf } from "../schema.js";
 import type { Rule } from "../rule.js";
 
-export { SpecificationError, TodoDecision, todo };
+export { SpecificationError, todo };
 
 interface Clauses<Input, ResultSchema extends Schema<unknown>> {
   when<Tag extends Tags<ResultSchema>>(name: string, cases: readonly Tag[], rule: (input: Terms<Input>, value: Terms<Infer<VariantOf<ResultSchema, Tag>>>) => Rule): EnsuresClause;
   always(name: string, rule: (input: Terms<Input>, value: Terms<Infer<ResultSchema>>) => Rule): EnsuresClause;
 }
 
-const clause = (name: string, cases: readonly string[] | undefined, rule: (input: never, value: never) => Rule): EnsuresClause =>
-  ({ name, cases, rule: rule(term(["input"]) as never, term(["value"]) as never) });
+const clause = (name: string, cases: readonly string[] | undefined, build: (input: never, value: never) => Rule): EnsuresClause => {
+  const rule = build(term(["input"]) as never, term(["value"]) as never);
+  return { name, cases, rule, holds: compileRule(rule) } as EnsuresClause;
+};
 const clauses: Clauses<never, never> = {
   when: (name, cases, rule) => clause(name, cases, rule as never),
   always: (name, rule) => clause(name, undefined, rule as never),
@@ -72,8 +74,6 @@ export function implement<B extends AnyBehavior>(
   return { kind: "implementation", behavior: definition, cases: options.cases, controls: options.controls ?? {} } as Implementation<NoInfer<B>>;
 }
 
-const clauseRules = new WeakMap<EnsuresClause, (scope: unknown) => boolean>();
-
 const must = <T>(result: ValidationResult<T>, title: string): T => {
   if (!result.success) throw new SpecificationError(formatIssues(title, result.issues));
   return result.value;
@@ -82,24 +82,21 @@ const must = <T>(result: ValidationResult<T>, title: string): T => {
 export function performSync<B extends AnyBehavior>(
   implementation: Implementation<B>,
   input: BehaviorInput<B>,
-  deps?: unknown,
+  _deps?: unknown,
 ): Execution<BehaviorResult<B>, BehaviorEffect<B>> {
   const { behavior: definition } = implementation;
   const scope = structuredClone(must(definition.input.parse(input), "Invalid input")) as Record<string, unknown>;
   const tag = scope[definition.input.discriminant] as string;
-  const decision = (implementation.cases as Record<string, { kind: string; reason?: string; run?: Run }>)[tag];
+  const decision = (implementation.cases as Record<string, { kind: string; reason?: string; refuse?: (behavior: string, variant: string) => Error; run?: Run }>)[tag];
   if (decision === undefined) throw new SpecificationError(`No decision for input variant ${tag}`);
-  if (decision.kind === "todo") throw new TodoDecision(definition.name, tag, decision.reason ?? "");
+  if (decision.kind === "todo") throw decision.refuse?.(definition.name, tag) ?? new SpecificationError(`The decision for ${tag} of ${definition.name} is still todo: ${decision.reason}`);
   if (decision.run === undefined) throw new SpecificationError(`${definition.name} decides ${tag} with code that only the full entry runs`);
-  void deps;
   const execution = decision.run(scope);
   const value = must(definition.result.parse(execution.result), "Invalid result");
   const outcome = (value as Record<string, unknown> | undefined)?.[(definition.result as { discriminant?: string }).discriminant ?? ""];
   for (const item of definition.ensures) {
     if (item.cases !== undefined && !item.cases.includes(outcome as string)) continue;
-    let test = clauseRules.get(item);
-    if (test === undefined) clauseRules.set(item, test = compileRule(item.rule));
-    if (!test({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe(item.rule, "")}`);
+    if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe(item.rule, "")}`);
   }
   return { result: value, effects: execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
 }

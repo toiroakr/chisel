@@ -1,3 +1,4 @@
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { deepEqual } from "./equal.js";
 import { int64Carrier, rationalCarrier } from "./border.js";
 import type {
@@ -161,7 +162,7 @@ function underCases(
     const narrowed: Step = {
       reach: value => (tagOf(schema, value) === tag ? [value] : []),
       update: (value, change) =>
-        change(tagOf(schema, value) === tag ? value : schema.placeholderFor(tag)),
+        change(tagOf(schema, value) === tag ? value : placeholderForOf(schema, tag)),
     };
     return fieldsOf(
       schema.variants[tag] as ObjectSchema<ObjectShape>,
@@ -240,7 +241,7 @@ function positionAt(
         ["なし", "あり"],
         focus,
         value => (value === undefined ? "なし" : "あり"),
-        className => (className === "なし" ? undefined : inner.placeholder(field)),
+        className => (className === "なし" ? undefined : placeholderOf(inner, field)),
         undefined,
         // A guard reads the field, not what the optional holds, so its points
         // are written here, kept to what the held string's invariants take.
@@ -279,7 +280,7 @@ function positionAt(
     const first: Step = {
       reach: value => (Array.isArray(value) ? value : []),
       update: (value, change) => {
-        const items = Array.isArray(value) && value.length > 0 ? value : [element.placeholder(field)];
+        const items = Array.isArray(value) && value.length > 0 ? value : [placeholderOf(element, field)];
         return items.map((item, index) => (index === 0 ? change(item) : item));
       },
     };
@@ -300,7 +301,7 @@ function positionAt(
       [],
       field,
     );
-    return withOwnBorders(path, borders, focus, elements, reading, () => element.placeholder(field));
+    return withOwnBorders(path, borders, focus, elements, reading, () => placeholderOf(element, field));
   }
   if (schema.kind === "record") {
     const every: Step = {
@@ -310,7 +311,7 @@ function positionAt(
         const present =
           entries.length > 0
             ? entries
-            : [["<key>", (schema as RecordSchema<unknown>).value.placeholder(field)] as const];
+            : [["<key>", placeholderOf((schema as RecordSchema<unknown>).value, field)] as const];
         return Object.fromEntries(present.map(([key, item]) => [key, change(item)]));
       },
     };
@@ -335,7 +336,7 @@ function positionAt(
       field,
     );
     return withOwnBorders(path, borders, focus, values, reading, () =>
-      (schema as RecordSchema<unknown>).value.placeholder(field),
+      placeholderOf((schema as RecordSchema<unknown>).value, field),
     );
   }
   if (schema.kind === "object") {
@@ -348,7 +349,7 @@ function positionAt(
         schema.variantTags,
         focus,
         value => tagOf(schema, value),
-        className => schema.placeholderFor(className),
+        className => placeholderForOf(schema, className),
         {
           rules: rules.filter(rule => {
             const termPath = boundTermPath(rule);
@@ -591,6 +592,6 @@ function divided(
 function present(inner: AnySchema, field: string | undefined): Step {
   return {
     reach: value => (value === undefined ? [] : [value]),
-    update: (value, change) => change(value === undefined ? inner.placeholder(field) : value),
+    update: (value, change) => change(value === undefined ? placeholderOf(inner, field) : value),
   };
 }

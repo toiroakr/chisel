@@ -2,7 +2,8 @@ import { compareText } from "../text.js";
 import type { Operator, Rule } from "../rule.js";
 
 export const TERM = Symbol.for("chisel.term");
-const REGISTRY = Symbol.for("chisel.lean");
+const REGISTRY = Symbol.for("chisel.lean.1");
+const INPUT = Symbol.for("chisel.input");
 
 export interface Ref<T> {
   readonly [TERM]: unknown;
@@ -24,10 +25,12 @@ type Compile = (rule: Rule) => (scope: unknown) => boolean;
 interface Registry {
   readonly rules: Record<string, (rule: never, compile: Compile) => (scope: unknown) => boolean>;
   readonly measures: Record<string, (value: unknown) => unknown>;
+  readonly operations: Record<string, (node: never, left: never, right: never) => unknown>;
+  readonly describers: Record<string, (rule: never, label: string) => string>;
   readonly operators: Partial<Record<Operator, (left: unknown, right: unknown) => boolean>>;
   readonly nodes: Record<string, (node: never, compile: (template: unknown) => (scope: unknown) => unknown) => (scope: unknown) => unknown>;
 }
-export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { rules: {}, measures: {}, operators: {}, nodes: {} }) as Registry;
+export const registry: Registry = ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= { rules: {}, measures: {}, operators: {}, describers: {}, operations: {}, nodes: {} }) as Registry;
 
 export function term(path: readonly string[] = [], measure = "value"): Ref<never> {
   const data: Position = { kind: "position", path, measure };
@@ -44,7 +47,7 @@ export function reader(operand: unknown): (scope: unknown) => unknown {
   const { path, measure } = operand[TERM] as Position;
   const measured = measure === "value" ? undefined : registry.measures[measure];
   return scope => {
-    const value = path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], scope);
+    const value = path.length === 0 ? (scope as Record<symbol, unknown> | undefined)?.[INPUT] ?? scope : path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], scope);
     return measured === undefined || value === undefined ? value : measured(value);
   };
 }
@@ -90,6 +93,7 @@ export const eq = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => com
 export const ne = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("!=", (a, b) => !same(a, b), left, right);
 
 export const and = (...rules: readonly Rule[]): Rule => {
+  registry.describers.and = (rule: { rules: readonly Rule[] }, label) => `and(${rule.rules.map(part => describe(part, label)).join(", ")})`;
   registry.rules.and = (rule: { rules: readonly Rule[] }, build) => {
     const parts = rule.rules.map(build);
     return scope => parts.every(part => part(scope));
@@ -97,6 +101,7 @@ export const and = (...rules: readonly Rule[]): Rule => {
   return Object.freeze({ kind: "and", rules }) as Rule;
 };
 export const or = (...rules: readonly Rule[]): Rule => {
+  registry.describers.or = (rule: { rules: readonly Rule[] }, label) => `or(${rule.rules.map(part => describe(part, label)).join(", ")})`;
   registry.rules.or = (rule: { rules: readonly Rule[] }, build) => {
     const parts = rule.rules.map(build);
     return scope => parts.some(part => part(scope));
@@ -104,6 +109,7 @@ export const or = (...rules: readonly Rule[]): Rule => {
   return Object.freeze({ kind: "or", rules }) as Rule;
 };
 export const not = (rule: Rule): Rule => {
+  registry.describers.not = (inner: { rule: Rule }, label) => `not(${describe(inner.rule, label)})`;
   registry.rules.not = (inner: { rule: Rule }, build) => {
     const part = build(inner.rule);
     return scope => !part(scope);
@@ -136,15 +142,30 @@ export function describeOperand(operand: unknown, label: string): string {
 }
 
 export function describe(rule: Rule, label = "$"): string {
-  switch (rule.kind) {
-    case "and":
-    case "or":
-      return `${rule.kind}(${rule.rules.map(part => describe(part, label)).join(", ")})`;
-    case "not":
-      return `not(${describe(rule.rule, label)})`;
-    case "compare":
-      return `${describeOperand(rule.left, label)} ${rule.operator} ${describeOperand(rule.right, label)}`;
-    default:
-      return rule.kind;
+  const own = registry.describers[rule.kind];
+  return own !== undefined ? own(rule as never, label) : rule.kind === "compare" ? `${describeOperand(rule.left, label)} ${rule.operator} ${describeOperand(rule.right, label)}` : rule.kind;
+}
+
+export function withLocal(scope: unknown, name: string, value: unknown): unknown {
+  const input = (scope as Record<symbol, unknown>)[INPUT] ?? scope;
+  return { ...(scope as object), [name]: value, [INPUT]: input };
+}
+
+let depth = 0;
+function quantified(kind: "all" | "any", of: Ref<readonly unknown[]>, each: (element: Ref<unknown>) => Rule): Rule {
+  registry.rules[kind] = (rule: { kind: "all" | "any"; of: Ref<unknown>; element: string; each: Rule }, build) => {
+    const [read, test] = [reader(rule.of), build(rule.each)];
+    return scope => {
+      const items = read(scope);
+      return !Array.isArray(items) ? rule.kind === "all" : items[rule.kind === "all" ? "every" : "some"](item => test({ ...(scope as object), [rule.element]: item }));
+    };
+  };
+  const element = `#each${depth++}`;
+  try {
+    return Object.freeze({ kind, of, element, each: each(term([element])) }) as unknown as Rule;
+  } finally {
+    depth--;
   }
 }
+export const all = <E>(of: Ref<readonly E[]>, each: (element: Terms<E>) => Rule): Rule => quantified("all", of, each as never);
+export const any = <E>(of: Ref<readonly E[]>, each: (element: Terms<E>) => Rule): Rule => quantified("any", of, each as never);

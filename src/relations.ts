@@ -5,6 +5,8 @@
 // for by a value the place's own schema takes, and anything else is said to be
 // neither. Strings are read as having no greatest length: the only length a
 // witness is held to is one the place's schema declares.
+import { placeholderOf } from "./placeholders.js";
+const placeholderOfMaybe = (schema: import("./schema.js").AnySchema | undefined) => schema === undefined ? undefined : placeholderOf(schema);
 import type { Relation, RelationRule, Term } from "./rule.js";
 import { conjuncts, holds, isTerm, positionData, relationHolds, sameElement } from "./rule.js";
 import type { Rule } from "./rule.js";
@@ -137,7 +139,7 @@ function witnessesOf(kind: string, group: readonly RelationStep[], schema: AnySc
   if (kind === "record") {
     const held = written(group, "hasKey", true).filter((key): key is string => typeof key === "string");
     const lacked = new Set(written(group, "hasKey", false));
-    const value = (schema as { readonly value?: AnySchema } | undefined)?.value?.placeholder();
+    const value = placeholderOfMaybe((schema as { readonly value?: AnySchema } | undefined)?.value);
     const base = Object.fromEntries(held.map(key => [key, value]));
     const padded = lengths.map(size => {
       const entries: Record<string, unknown> = { ...base };
@@ -153,7 +155,7 @@ function witnessesOf(kind: string, group: readonly RelationStep[], schema: AnySc
   }
   if (kind === "array") {
     const held = written(group, "includes", true);
-    const element = (schema as { readonly element?: AnySchema } | undefined)?.element?.placeholder();
+    const element = placeholderOfMaybe((schema as { readonly element?: AnySchema } | undefined)?.element);
     const padded = lengths.map(size => [...held, ...Array.from({ length: Math.max(0, size - held.length) }, () => element)]);
     return [held, [...held, ...held], ...padded];
   }

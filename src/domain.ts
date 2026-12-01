@@ -1,3 +1,4 @@
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { Rational, isRational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } from "./exact.js";
 import { Decimal } from "./decimal-js.js";
 import { deepEqual } from "./equal.js";
@@ -107,7 +108,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     }
     const local = [...constants, ...constantsOf(current.invariants)];
     const values: unknown[] = [];
-    try { values.push(current.placeholder()); } catch {}
+    try { values.push(placeholderOf(current)); } catch {}
     let exhaustive = false;
     if (current.kind === "integer") {
       const bounds = integralBounds(current, "value");

@@ -6,6 +6,7 @@
 // gets there and stops, `never stops` where every valid input was run, the
 // construction is proved, or the exact range of the operation leaves no room
 // to stop, and `not resolved` otherwise, which is read as neither.
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import type { AnyImplementation, RulesDecision } from "./behavior.js";
 import { performSync } from "./behavior.js";
 import { constantsOf, domainOf } from "./domain.js";
@@ -132,7 +133,7 @@ export function stopsOf(
     // placeholder, since sampling the domain seldom reaches an edge.
     const bases: StopRow[] = [
       ...candidates.slice(0, 4),
-      ...tags.map(tag => ({ given: { ...(definition.input.variants[tag]!.placeholder() as object), [definition.input.discriminant]: tag }, deps: candidates[0]?.deps })),
+      ...tags.map(tag => ({ given: { ...(placeholderOf(definition.input.variants[tag]!) as object), [definition.input.discriminant]: tag }, deps: candidates[0]?.deps })),
     ];
     for (const step of steps) candidates.push(...edgesFor(step, bases));
     const stopped = new Map<unknown, StopRow>();

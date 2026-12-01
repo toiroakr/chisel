@@ -1,3 +1,4 @@
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { deepEqual } from "./equal.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { isTodo } from "./behavior.js";
@@ -88,7 +89,7 @@ export function pairCoverage(
         if (given === undefined && !domain.exhaustive) {
           const tag = left.position.segments[0]!.slice(1);
           const scope = feasibilityScope(definition, tag);
-          const seeds = [...validRows.map(row => row.given), ...domain.values, definition.input.placeholderFor(tag)];
+          const seeds = [...validRows.map(row => row.given), ...domain.values, placeholderForOf(definition.input, tag)];
           for (const seed of seeds) {
             if (attempted++ >= limits.candidates) break;
             const placed = right.place(left.place(seed, first), second);
