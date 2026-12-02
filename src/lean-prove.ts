@@ -172,7 +172,10 @@ function fieldsRead(value: unknown, into: Set<string>, locals: ReadonlySet<strin
     return;
   }
   const node = nodeOf(value);
-  if (node === undefined) return;
+  if (node === undefined) {
+    for (const part of plainParts(value) ?? []) fieldsRead(part, into, locals);
+    return;
+  }
   const visitRule = (rule: Rule, inner: ReadonlySet<string>): void => ruleFields(rule, into, inner);
   switch (node.kind) {
     case "choose": visitRule(node.condition, locals); fieldsRead(node.yes, into, locals); fieldsRead(node.no, into, locals); break;
@@ -182,6 +185,24 @@ function fieldsRead(value: unknown, into: Set<string>, locals: ReadonlySet<strin
     case "fold": fieldsRead(node.values, into, locals); fieldsRead(node.initial, into, locals); fieldsRead(node.body, into, new Set([...locals, node.name, node.accumulator])); break;
     default: break;
   }
+}
+
+// The values of a plain object or array a model writes (an answer `{ result, effects: [] }`), or undefined where it is neither.
+function plainParts(value: unknown): readonly unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) return Object.values(value);
+  return undefined;
+}
+
+// What two answers of one shape are made of, pair by pair: an answer `{ result, effects: [] }` is equal to another when each part is.
+function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
+  const a = plainParts(left);
+  const b = plainParts(right);
+  if (isTerm(left) || isTerm(right) || nodeOf(left) !== undefined || nodeOf(right) !== undefined || a === undefined || b === undefined) return [[left, right]];
+  const keys = (value: unknown) => Array.isArray(value) ? a.map((_, index) => String(index)) : Object.keys(value as object);
+  const sameKeys = Array.isArray(left) === Array.isArray(right) && a.length === b.length && keys(left).every((key, index) => key === keys(right)[index]);
+  if (!sameKeys) return refuse("answers of different shapes");
+  return a.flatMap((part, index) => leafPairs(part, b[index]));
 }
 
 const TACTIC = "first | ((repeat' split) <;> omega) | (simp; done)";
@@ -204,6 +225,14 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
   const scope: Scope = { names: new Map(), kinds: new Map() };
   const { declarations, hypotheses, assumptions, elements } = declare(schema, read, scope);
   const header = (statement: string) => `theorem equivalent ${[...declarations, ...hypotheses].join(" ")} :\n    ${statement}`;
+  const pairs = leafPairs(left, right);
+  if (pairs.length !== 1) {
+    const parts = pairs.map(([x, y]) => `${expression(x, scope)} =\n    ${expression(y, scope)}`);
+    const statement = parts.length === 0 ? "True" : parts.map(part => `(${part})`).join(" ∧\n    ");
+    const split = parts.length > 1 ? `refine ⟨${parts.map(() => "?_").join(", ")}⟩ <;> ` : "";
+    return { source: `${header(statement)} := by\n  ${split}${TACTIC}\n#print axioms equivalent\n`, assumptions };
+  }
+  [left, right] = pairs[0]!;
   const l = nodeOf(left);
   const r = nodeOf(right);
   if (l?.kind === "fold" && r?.kind === "fold") {

@@ -29,6 +29,8 @@ import type { ModelChange } from "./changes.js";
 import { describeWalk } from "./rewrites.js";
 import type { EnsuresClassification, EnsuresReport } from "./ensures.js";
 import { verify } from "./proof.js";
+import { proveEquivalent } from "./lean-prove.js";
+import type { LeanProofResult } from "./lean-prove.js";
 import { isMachine, runMachine } from "./machine.js";
 import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
@@ -253,6 +255,61 @@ const verifyCommand = defineCommand({
   },
 });
 
+const equivalentCommand = defineCommand({
+  name: "equivalent",
+  description: "Prove with the optional external tool Lean 4 that two implementations answer alike for every input of each case they share (a case not proved fails)",
+  args: z.object({
+    file: fileArg,
+    left: arg(z.string({ error: "Missing required option --left" }), { description: "Export name of one implementation to compare" }),
+    right: arg(z.string({ error: "Missing required option --right" }), { description: "Export name of the other implementation to compare" }),
+    json: arg(z.boolean().default(false), { description: "Print the results as JSON" }),
+    timeout: arg(z.coerce.number().int().positive().default(120000), { description: "Time limit in milliseconds for the whole run, loading the module and Lean included" }),
+    lean: arg(z.string().optional(), { description: "The lean executable (default: $CHISEL_LEAN, else lean on the path)" }),
+    leanTimeout: arg(z.coerce.number().int().positive().optional(), { description: "The most milliseconds to wait for Lean on one case (default 60000)" }),
+    candidates: arg(z.coerce.number().int().positive().optional(), { description: "How many inputs chisel itself tries for a counterexample before asking Lean (default 256)" }),
+  }),
+  run: async args => {
+    const module = (await tsImport(pathToFileURL(resolve(args.file)).href, import.meta.url)) as Readonly<Record<string, unknown>>;
+    const pick = (name: string): AnyImplementation => {
+      const value = module[name] as { readonly kind?: unknown; readonly behavior?: unknown } | undefined;
+      if (typeof value !== "object" || value === null || value.kind !== "implementation" || !isBehavior(value.behavior)) {
+        throw new Error(`${args.file} exports no implementation named ${name}`);
+      }
+      return value as AnyImplementation;
+    };
+    const left = pick(args.left);
+    const right = pick(args.right);
+    const options = {
+      ...(args.lean === undefined ? {} : { lean: args.lean }),
+      ...(args.leanTimeout === undefined ? {} : { timeoutMs: args.leanTimeout }),
+      ...(args.candidates === undefined ? {} : { candidates: args.candidates }),
+    };
+    const undetermined = (reason: string): LeanProofResult => ({ status: "undetermined", reason });
+    const results: { readonly case: string; readonly result: LeanProofResult }[] = [];
+    for (const tag of [...new Set([...Object.keys(left.cases), ...Object.keys(right.cases)])]) {
+      const a = left.cases[tag], b = right.cases[tag];
+      const inspected = (decision: typeof a) => decision?.kind === "rules" ? (decision.runs ?? decision.expression) : undefined;
+      const sides = [left, right];
+      if (a === undefined || b === undefined) { results.push({ case: tag, result: undetermined(`${a === undefined ? args.left : args.right} has no such case`) }); continue; }
+      if (inspected(a) === undefined || inspected(b) === undefined) { results.push({ case: tag, result: undetermined("A case not written with model() cannot be compared") }); continue; }
+      if (sides.some(side => Object.keys(side.behavior.dependencies).length > 0)) { results.push({ case: tag, result: undetermined("A behavior with dependencies cannot be compared") }); continue; }
+      const variants = (left.behavior.input as { variants?: Record<string, never> }).variants;
+      const schema = variants?.[tag];
+      if (schema === undefined) { results.push({ case: tag, result: undetermined("The schema of the input case cannot be read") }); continue; }
+      results.push({ case: tag, result: await proveEquivalent(inspected(a), inspected(b), schema, options) });
+    }
+    if (results.length === 0) throw new Error("There is no case to compare");
+    if (args.json) console.log(JSON.stringify(results, jsonReplacer, 2));
+    else for (const { case: tag, result } of results) {
+      const detail = result.status === "proved" ? `proved by Lean (axioms: ${result.axioms.join(", ") || "none"}; signed zero ${result.signedZero})`
+        : result.status === "refuted" ? `refuted: input ${JSON.stringify(result.input, jsonReplacer)} answers ${JSON.stringify(result.left, jsonReplacer)} and ${JSON.stringify(result.right, jsonReplacer)}`
+        : `undetermined: ${result.reason}`;
+      console.log(`${resolve(args.file)}: ${result.status === "proved" ? "equivalent" : "error CHISEL002"}: ${args.left}/${args.right}/${tag}: ${detail}`);
+    }
+    if (results.some(item => item.result.status !== "proved")) throw new Error("Some case was not proved equivalent");
+  },
+});
+
 const modelCheckCommand = defineCommand({
   name: "model-check",
   description: "有限コマンド領域の全到達状態を検査する",
@@ -454,6 +511,7 @@ export const cli = defineCommand({
     generate: generateCommand,
     run: runCommand,
     verify: verifyCommand,
+    equivalent: equivalentCommand,
     "model-check": modelCheckCommand,
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,

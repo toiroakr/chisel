@@ -850,3 +850,38 @@ describe("static guarantees", () => {
     expect(stdoutOf(result)).toContain(": error CHISEL001:");
   });
 });
+
+describe("chisel equivalent", () => {
+  const spec = fixture("examples/equivalent.spec.ts");
+  const lean = process.env.CHISEL_LEAN ?? "lean";
+  const hasLean = spawnSync(lean, ["--version"]).status === 0;
+  const withLean = hasLean ? it : it.skip;
+
+  it("refutes two models that differ with an input chisel ran, without asking Lean", async () => {
+    const result = await run(["equivalent", spec, "--left", "maximum", "--right", "slipped", "--lean", "/nonexistent/lean", "--json"]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(stdoutOf(result))).toMatchObject([{ case: "request", result: { status: "refuted", engine: "chisel", input: { a: 0, b: 7 } } }]);
+  });
+
+  it("is undetermined, and fails, where there is no lean to ask", async () => {
+    const result = await run(["equivalent", spec, "--left", "maximum", "--right", "swapped", "--lean", "/nonexistent/lean"]);
+    expect(result.exitCode).toBe(1);
+    expect(stdoutOf(result)).toMatch(/error CHISEL002: maximum\/swapped\/request: undetermined: no lean executable was found/);
+  });
+
+  it("names an export that is not an implementation", async () => {
+    const result = await run(["equivalent", spec, "--left", "maximum", "--right", "nothing"]);
+    expect(result.exitCode).toBe(1);
+    expect(String(result.error)).toContain("exports no implementation named nothing");
+  });
+
+  it("requires both implementations", async () => {
+    expect((await run(["equivalent", spec, "--left", "maximum"])).exitCode).toBe(2);
+  });
+
+  withLean("proves two spellings equal and exits 0", async () => {
+    const result = await run(["equivalent", spec, "--left", "maximum", "--right", "swapped", "--lean", lean, "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(stdoutOf(result))).toMatchObject([{ case: "request", result: { status: "proved", engine: "lean", signedZero: "not told apart" } }]);
+  }, 60_000);
+});

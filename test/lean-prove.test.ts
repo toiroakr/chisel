@@ -48,6 +48,17 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
     expect(result).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation quotient" });
   });
 
+  it("states an answer written as an object part by part", () => {
+    const answered = (build: (input: any) => any) => model("answered", input => ({ result: build(input), effects: [] }));
+    const { source } = equivalenceSource(answered(input => c.choose(input.a.$gte(input.b), input.a, input.b)), answered(input => c.choose(input.b.$lte(input.a), input.a, input.b)), schema);
+    expect(source).toContain("(v_a ≥ v_b)");
+    expect(source).not.toContain("∧");
+  });
+
+  it("refuses answers of different shapes instead of calling them equal", () => {
+    expect(() => equivalenceSource(model("one", () => ({ result: 1 }) as never), model("two", () => ({ result: 1, effects: [] }) as never), schema)).toThrow("answers of different shapes");
+  });
+
   withLean("proves the two spellings of a maximum and of a sum over every input", async () => {
     expect(await proveEquivalent(maxOf, maxSwapped, schema, { lean })).toMatchObject({ status: "proved", engine: "lean", signedZero: "not told apart", axioms: expect.not.arrayContaining(["sorryAx"]) });
     const summed = await proveEquivalent(sum("acc-first"), sum("element-first"), schema, { lean });
