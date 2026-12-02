@@ -163,6 +163,9 @@ const exprAst = (value: unknown): Json => {
     default: throw new Error(`no expression form for ${node.kind}`);
   }
 };
+const holdsNegativeZero = (value: unknown): boolean =>
+  Object.is(value, -0) || (Array.isArray(value) && value.some(holdsNegativeZero)) ||
+  (value !== null && typeof value === "object" && Object.values(value).some(holdsNegativeZero));
 const exprs: unknown[] = [];
 const ints = [state.n, command.by, state.inner.x, 0, 1, -2, 7, 2147483647];
 for (const left of ints) for (const right of ints) for (const operator of ["add", "subtract", "multiply"] as const) exprs.push(c.arithmetic(operator, left as never, right as never));
@@ -181,9 +184,13 @@ exprs.push(c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmeti
   c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("multiply", x, state.n as never)),
   c.map(c.int(), c.int(), state.list as never, (x: Term) => c.choose(x.$gt(1), x, c.arithmetic("multiply", x, -1 as never))),
   c.map(c.int(), c.int(), state.none as never, (x: Term) => c.arithmetic("add", x, 1 as never)),
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("subtract", x, command.by as never)));
+  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("subtract", x, command.by as never)),
+  // the translator writes a map only whose body takes the element or a constant, so these reach tla-ts and the ones above stay with the model
+  c.map(c.int(), c.int(), state.list as never, (x: Term) => x as never),
+  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
+  c.map(c.int(), c.int(), state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
 const exprVectors: Json[] = [];
-let exprRefusedByTla = 0, exprUndefined = 0;
+let exprRefusedByTla = 0, exprUndefined = 0, exprPastTlc = 0, exprNegativeZero = 0;
 for (const template of exprs) {
   let ast: Json;
   try { ast = exprAst(template); } catch { skipped++; continue; }
@@ -192,11 +199,16 @@ for (const template of exprs) {
   for (const s of states) for (const cm of commands) {
     let expected: unknown, failed = false;
     try { expected = interpret(template, { state: s, command: cm }); } catch { failed = true; }
+    // The model's integers are whole numbers with no sign of zero, so an answer holding -0 (which chisel tells from 0) cannot be a vector.
+    if (!failed && holdsNegativeZero(expected)) { exprNegativeZero++; continue; }
     const vector: { [key: string]: Json } = { expr: ast, state: valAst(s), command: valAst(cm), failed };
     if (!failed) vector.expected = valAst(expected);
     // An answer past TLC's integers cannot be written as a TLA+ value, so the translated expression is not compared there.
     let expectedText: string | undefined;
-    try { expectedText = failed ? undefined : compiler.value(expected, new Map()); } catch { expectedText = undefined; }
+    try { expectedText = failed ? undefined : compiler.value(expected, new Map()); } catch (error) {
+      if (!/cannot represent the integer/.test(String(error))) throw error;
+      exprPastTlc++;
+    }
     if (formula !== undefined && expectedText !== undefined) {
       const value = await tlaValue(`(${formula}) = ${expectedText}`, compiler.value(s, new Map()), compiler.value(cm, new Map()));
       vector.tla = value;
@@ -209,5 +221,5 @@ vectors.push(...exprVectors);
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 const VECTOR_VERSION = 2;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

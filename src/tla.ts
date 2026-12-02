@@ -398,8 +398,8 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
   return false;
 }
 
-// Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
+// Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
   private next = 0;
   constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema) {}

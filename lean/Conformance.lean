@@ -12,7 +12,6 @@ the real `holds` gave, and evaluates the rule with `Rule.ts`.
 open Lean (Json)
 open ChiselTla
 
-/-- What the model says of a vector, and what chisel and (where the translator wrote the rule) tla-ts say. -/
 partial def valEq : Val → Val → Bool
   | .bool a, .bool b => a == b
   | .int a, .int b => a == b
@@ -22,6 +21,7 @@ partial def valEq : Val → Val → Bool
   | .obj fs, .obj gs => fs.length == gs.length && fs.all fun (k, v) => match lookup gs k with | some w => valEq v w | none => false
   | _, _ => false
 
+/-- What the model says of a vector, and what chisel and (where the translator wrote the rule) tla-ts say. -/
 structure Verdict where
   model : Bool
   chisel : Bool
@@ -43,12 +43,14 @@ def checkExprVector (j : Json) : Except String Verdict := do
     | _, _ => false
   let tla ← match j.getObjVal? "tla" with
     | .error _ => pure none
-    | .ok .null => pure (some (none, none))
     | .ok b => do
       let observed := match e.translate.eval env.enc, expected with
         | some v, some x => v.same x.enc
         | _, _ => none
-      pure (some (observed, some (← Json.bool b)))
+      let said ← match b with
+        | .null => pure none
+        | _ => some <$> Json.bool b
+      pure (some (observed, said))
   pure { model := model, chisel := true, tla := tla }
 
 def checkVector (j : Json) : Except String Verdict := do
