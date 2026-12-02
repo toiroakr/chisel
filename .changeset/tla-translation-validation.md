@@ -1,6 +1,8 @@
 ---
-"@toiroakr/chisel": patch
+"@toiroakr/chisel": minor
 ---
+
+Breaking (migration note): `==` and `!=` on objects, arrays and null now compare what they hold in TypeScript (`checkMachine`, `evaluateCommand`, `holds`), where two equal objects or arrays were never equal (`$eq` was false and `$ne` true). A machine with an invariant, guard or transition condition that compares two objects, two arrays or a value with null can therefore give a different result, so run `checkMachine` again on every machine that does, and read again a result that was `broken` or `held` only because two equal objects counted as different. `checkMachineTla` also reports a new status, `mismatch`, and refuses more of what TLA+ cannot take (listed below), so a machine it checked before may now be `undetermined` or `mismatch`.
 
 Check the TLA+ translation of a machine against the TypeScript it came from, and make the two agree where they did not.
 

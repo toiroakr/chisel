@@ -100,7 +100,7 @@ function compare(operator: Operator, test: Test, left: unknown, right: unknown):
       return a === undefined || b === undefined || held(a, b);
     };
   };
-  const own = (operand: unknown) => operand instanceof Date ? new Date(operand.getTime()) : operand;
+  const own = (operand: unknown) => operand instanceof Date ? new Date(+operand) : operand;
   return Object.freeze({ kind: "compare", operator, left: own(left), right: own(right) }) as Rule;
 }
 

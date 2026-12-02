@@ -25,7 +25,7 @@ describe("how large each usage profile bundles", () => {
     expect((await bundled("c")).size).toBeLessThan(65_500);
   });
   it("D: A with the declaration checks", async () => {
-    expect((await bundled("d")).size).toBeLessThan(132_500);
+    expect((await bundled("d")).size).toBeLessThan(134_500);
   });
   it("E: the full entry", async () => {
     expect((await bundled("e")).size).toBeLessThan(720_000);

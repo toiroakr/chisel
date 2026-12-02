@@ -1,5 +1,5 @@
 import type { ElementLabels, Rule } from "./rule.js";
-import { childrenOf, nodeOf } from "./model.js";
+import { childrenOf, dependencyName, nodeOf } from "./model.js";
 import { describeTerm, isTerm, localLabel, termData } from "./rule.js";
 import type { AnySchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, VariantTable } from "./schema.js";
 
@@ -14,6 +14,8 @@ export interface Fact {
 
 export interface Roots {
   readonly scope: AnySchema;
+  // What each dependency the behavior declares answers, so a call can be read as what it answers.
+  readonly outputs?: Readonly<Record<string, AnySchema>>;
   readonly locals?: ReadonlyMap<string, AnySchema>;
   // How an element of `all`/`any` is named to the author, `$.xs[]`, rather than
   // by the internal name its term is rooted at.
@@ -94,6 +96,10 @@ function carriedOnly(operand: unknown, roots: Roots, facts: readonly Fact[], lab
   if (!isTerm(operand)) {
     // What a choice hands on is read as what it chooses between.
     const node = nodeOf(operand);
+    if (node?.kind === "call") {
+      const name = dependencyName(node.dependency as never);
+      return roots.outputs?.[name]?.kind === "rawString" ? `calls ${name}, which answers a rawString, which is only carried: have it answer a string() instead` : undefined;
+    }
     return node?.kind === "choose" ? carriedOnly(node.yes, roots, facts, label) ?? carriedOnly(node.no, roots, facts, label) : undefined;
   }
   const data = termData(operand);

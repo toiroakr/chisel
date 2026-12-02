@@ -43,11 +43,7 @@ export function behavior<
 }): Behavior<InputSchema, ResultSchema, EffectSchema> {
   const ensures = (options.ensures?.(clauses as never) ?? []).map(item => (typeof item === "function" ? item(options.input.discriminant) : item)) as EnsuresClause[];
   const protocol = options.protocol?.(options.effects);
-  declarationChecks.behavior?.(name, ensures);
-  for (const item of ensures) {
-    const found = declarationChecks.ensures?.(item, options);
-    if (found !== undefined) throw new SpecificationError(`Ensures ${item.name} ${found}`);
-  }
+  declarationChecks.behavior?.(name, ensures, options);
   const written = options.disregards ?? {};
   let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
   const disregards = () => {
@@ -103,7 +99,6 @@ export function performSync<B extends AnyBehavior>(
   if (decision.kind === "todo") throw decision.refuse?.(definition.name, tag) ?? new SpecificationError(`The decision for ${tag} of ${definition.name} is still todo: ${decision.reason}`);
   if (decision.run === undefined) throw new SpecificationError(`${definition.name} decides ${tag} with code that only the full entry runs`);
   const execution = decision.run(scope);
-  if (typeof (execution as { then?: unknown } | undefined)?.then === "function") throw new SpecificationError(`${definition.name} answered a promise; the root runs a decision that answers its value`);
   const value = must(definition.result.parse(execution.result), "Invalid result");
   const outcome = (value as Record<string, unknown> | undefined)?.[(definition.result as { discriminant?: string }).discriminant ?? ""];
   for (const item of definition.ensures) {

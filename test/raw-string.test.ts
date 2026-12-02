@@ -99,6 +99,16 @@ describe("a rawString is carried, never read", () => {
       .toThrow("a rawString, which is only carried");
   });
 
+  it("refuses concat of what a dependency answers as a rawString", () => {
+    const behavior = c.behavior("fetched", {
+      input: c.variants("kind", { input: c.object({ key: c.string() }) }), result: c.string(), effects: c.variants("kind", {}),
+      dependencies: { fetch: c.dependency(c.string(), c.rawString()) },
+    });
+
+    expect(() => c.implement(behavior, { cases: { input: c.model("j", (i, deps) => ({ result: c.concat(c.call(deps.fetch, i.key), "!"), effects: [] })) } }))
+      .toThrow("a rawString, which is only carried");
+  });
+
   it("still lets a model pass it through unchanged", async () => {
     const behavior = c.behavior("echo", { input: input(c.rawString()), result: c.object({ label: c.rawString() }), effects: c.variants("kind", {}) });
     const echo = c.implement(behavior, { cases: { input: c.model("e", i => ({ result: { label: i.label }, effects: [] })) } });

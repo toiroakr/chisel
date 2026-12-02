@@ -1,4 +1,3 @@
-import { declarationChecks } from "../hooks.js";
 import { compileRule, describe, gte, length, lte, term } from "./rule.js";
 import type { Ref } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
@@ -149,10 +148,6 @@ export const minLength = (bound: number): Rule => gte(length(self), bound);
 export const maxLength = (bound: number): Rule => lte(length(self), bound);
 
 export function pipe<S extends Schema<any>>(schema: S, ...rules: readonly Rule[]): S {
-  for (const rule of rules) {
-    const refused = declarationChecks.refine?.(rule, schema as never);
-    if (refused !== undefined) throw new Error(`refine ${refused}`);
-  }
   return {
     ...schema,
     invariants: [...schema.invariants, ...rules],

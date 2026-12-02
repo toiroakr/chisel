@@ -99,7 +99,7 @@ function checkGuards(
     }
     const declared = new Set(Object.values(definition.input.variants).flatMap(variant => Object.keys((variant as { readonly shape: object }).shape)));
     declared.delete(definition.input.discriminant);
-    const roots = { scope: guardScope(definition, tag), declared, input: { sum: definition.input, tag } };
+    const roots = { scope: guardScope(definition, tag), declared, input: { sum: definition.input, tag }, outputs: Object.fromEntries(Object.entries(definition.dependencies).map(([name, dependency]) => [name, (dependency as { output: AnySchema }).output])) };
     if (decision.runs !== undefined) {
       const found = leftOutReadInModel(decision.runs, roots);
       if (found !== undefined) throw new SpecificationError(`model ${decision.id} ${found}`);
@@ -292,10 +292,35 @@ function ownKey<T>(record: Readonly<Record<string, T>>, key: string): T | undefi
 }
 declarationChecks.guards = template => guardsOf(template) as readonly never[];
 declarationChecks.template = template => void checkedTemplate(template);
-declarationChecks.behavior = (_name, ensures) => {
+// What `pipe` of the function-based root leaves to the checks: each rule of a schema a behavior reads is held to the laws `refine` of the method-based runtime holds a rule to.
+function invariantIssue(schema: AnySchema, seen: Set<AnySchema> = new Set()): string | undefined {
+  if (seen.has(schema)) return undefined;
+  seen.add(schema);
+  for (const rule of schema.invariants) {
+    const refused = declarationChecks.refine?.(rule, schema);
+    if (refused !== undefined) return `refine ${refused}`;
+  }
+  const { shape, variants, element, schema: inner, value } = schema as unknown as {
+    shape?: Record<string, AnySchema>; variants?: Record<string, AnySchema>; element?: AnySchema; schema?: AnySchema; value?: AnySchema;
+  };
+  for (const child of [...Object.values(shape ?? {}), ...Object.values(variants ?? {}), element, inner, value]) {
+    const found = child === undefined ? undefined : invariantIssue(child, seen);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+declarationChecks.behavior = (_name, ensures, options) => {
   const names = ensures.map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
   if (repeated !== undefined) throw new SpecificationError(`Ensures ${repeated} is declared more than once`);
+  for (const item of ensures) {
+    const found = ensuresIssue(item, options);
+    if (found !== undefined) throw new SpecificationError(`Ensures ${item.name} ${found}`);
+  }
+  for (const schema of [options.input, options.result, options.effects]) {
+    const found = invariantIssue(schema as AnySchema);
+    if (found !== undefined) throw new Error(found);
+  }
 };
 declarationChecks.cases = (definition, cases, constructs) => {
   const byDecision = new Map<unknown, string[]>();

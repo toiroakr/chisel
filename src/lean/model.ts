@@ -107,7 +107,7 @@ function compile(template: unknown): (scope: unknown) => unknown {
   if (typeof template !== "object" || template === null) return () => template;
   if (isTerm(template)) return reader(template);
   if (template instanceof Date) {
-    const time = template.getTime();
+    const time = +template;
     return () => new Date(time);
   }
   const below = (child: unknown) => compile(child);
