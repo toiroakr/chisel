@@ -13,6 +13,13 @@ states TypeScript reaches (`reach_iff`), and TLC finds every invariant kept at e
 TypeScript's machine keeps them at every state it reaches (`held_iff`). Writing null apart from every other value is what
 makes that hold (`Val.enc_inj`).
 
+`ChiselTla/Sound.lean` states what `checkMachineTla` can rely on, in the form it gets it. Soundness needs no typing: wherever
+the translated TLA+ is defined, TypeScript computes the value it writes (`Rule.sound`, `Expr.sound`), so a state TLC reaches
+is one TypeScript reaches (`reach_backward_sound`) and a violation TLC finds is one TypeScript has (`broken_sound`).
+Completeness is the statement the translation validation checks pair by pair (`Machine.Complete`); given it, "held" in TLA+
+is "held" for TypeScript (`held_sound`), and `Machine.complete_of_wf` shows the schemas' promise gives it without running
+the validation.
+
 Not covered yet: equality of records, sums, arrays, `bind`, `map`, `all`/`any`, effects, the exploration (`Next`), and printing the
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 
