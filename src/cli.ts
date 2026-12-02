@@ -304,7 +304,7 @@ const equivalentCommand = defineCommand({
     if (results.length === 0) throw new Error("There is no case to compare");
     if (args.json) console.log(JSON.stringify(results, jsonReplacer, 2));
     else for (const { case: tag, result } of results) {
-      const detail = result.status === "proved" ? `proved by Lean (axioms: ${result.axioms.join(", ") || "none"}; signed zero ${result.signedZero})`
+      const detail = result.status === "proved" ? `proved by Lean (axioms: ${result.axioms.join(", ") || "none"}; signed zero ${result.signedZero}; ${result.scope})`
         : result.status === "refuted" ? `refuted: input ${JSON.stringify(result.input, jsonReplacer)} answers ${JSON.stringify(result.left, jsonReplacer)} and ${JSON.stringify(result.right, jsonReplacer)}`
         : `undetermined: ${result.reason}`;
       console.log(`${resolve(args.file)}: ${result.status === "proved" ? "equivalent" : "error CHISEL002"}: ${args.left}/${args.right}/${tag}: ${detail}`);
