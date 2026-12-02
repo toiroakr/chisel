@@ -1,0 +1,5 @@
+name = "ChiselTla"
+defaultTargets = ["ChiselTla"]
+
+[[lean_lib]]
+name = "ChiselTla"
