@@ -80,10 +80,12 @@ for them, and the transitions paired by the keys of a record are not covered.
 
 Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over every record the schemas of the state and the command allow
 (`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants, that `Step` from a state that keeps them writes one that does,
-and that every command it emits is a `CommandOK` one. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans and enums), `FlatSchema.tok`
-what `Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`), **for schemas without refinements**: `Schema.parse` checks the invariants of a
-field and `Compiler.schema` adds them to its predicate, and `FlatSchema` has neither (for `{n: int().min(0)}` both Lean predicates accept `{n: -1}`). A machine whose schemas
-carry refinements is outside `prove_sound`: the obligations tla-ts proves are over the refined predicate, which `Obligations` over `FlatSchema` does not state.
+and that every command it emits is a `CommandOK` one. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans, enums and strings, each possibly with invariants), `FlatSchema.tok`
+what `Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`). `Schema.parse` checks the invariants of a field and `Compiler.schema` adds them to its
+predicate: a field with invariants is `FieldKind.refined`, whose rules read the value as the local `self`, and both predicates then refuse `-1` for `{n: int().min(0)}`
+(the examples after `FieldKind.ok_iff`). The agreement needs each rule of a field to be typed (`Rule.ok`) and within the range the typed fragment reads (`Rule.fits`) wherever the field
+holds a value of its type (`FlatSchema.Good`, a premise of every theorem here): a typed linear term may leave the range of TLC's integers while TypeScript still computes it.
+Invariants written on the object that is the state or the command itself, on a sum, an array or the other kinds, are not covered.
 `Obligations` states the theorems of the module over `tok` (`init`, `step`, `emit`), `prove_sound` shows the first two hold of every state of `PReach` (any command the
 command schema allows) and `prove_emit_sound` that a command emitted at such a state is one the command schema allows, so a run that queues it stays inside
 `PReach`. Both are for a machine without effects, take the typing of the invariants, the update and the emission (`Rule.ok`, `Expr.ty`), and carry the range
@@ -95,7 +97,7 @@ step to). Effects (`ChiselTla/ProveEffects.lean`): with effects `proveMachine` q
 precondition allows the change and, unless an effect failed or the process died, forces it); `touts_complete` shows that where TypeScript computes the outcomes so does TLA+ when
 the effects and the emission are typed (`EffDecl.typed`, `Expr.ty`) and within the range of TLC's integers (`EffDecl.fits`, `Expr.fits`, premises of every theorem here), `PReachE` is the states reached through the outcomes of any command of the schema, `prove_eff_sound` shows the invariants and the schema hold
 there, and `prove_eff_outcome` that the commands an outcome emits are commands of the schema and that TypeScript holds the step to `Machine.StepOk` with the `stopped` of the outcome.
-Not covered yet: optional state fields (the prover refuses them), the other schema kinds, schemas with refinements, and the paired (`each`) transitions `proveMachine` also compiles (`Machine` has no form for them, so `StepObligations` and `prove_step_sound` speak of the plain transitions only).
+Not covered yet: optional state fields (the prover and the translation of interleavings refuse them on purpose: TLA+ has no absent field to compare with, and an absence is written as a case of a sum), nested objects, arrays, sums, `int64` and literal fields, invariants on the state or the command as a whole, and the paired (`each`) transitions `proveMachine` also compiles (`Machine` has no form for them, so `StepObligations` and `prove_step_sound` speak of the plain transitions only).
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
 checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` throws a `MachineLimitError` when `maxCommands` steps have run and a command is still queued; `UReach`

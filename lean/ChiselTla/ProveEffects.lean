@@ -92,7 +92,7 @@ theorem touts_complete {m : Machine} {ds : List EffDecl} (hef : m.effects = some
       ∀ o, o ∈ tos ↔ o ∈ os.map (Outcome.map encFields) :=
   ⟨_, touts_complete_list hef htyped hd hf hemit hfit hos, fun _ => Iff.rfl⟩
 
-/-- The obligations `proveMachine` has tla-ts discharge for a machine with effects and with schemas without refinements: over every record
+/-- The obligations `proveMachine` has tla-ts discharge for a machine with effects: over every record
 the schemas allow and every outcome of a command there, the state it leaves keeps the schema and the invariants, the commands it emits are
 commands of the schema, the transitions hold of the change it makes, and the precondition of the command allows the change, and forces it
 unless an effect failed or the process died. -/
@@ -125,7 +125,7 @@ inductive PReachE (m : Machine) (C : FlatSchema) : Rec → Prop
 /-- What the prover shows of an outcome of a command at a state that keeps the schema and the invariants is true of that outcome:
 the state it leaves keeps them, the commands it emits are commands of the schema, and TypeScript holds the step to what `Machine.StepOk`
 says. -/
-theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C)
+theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hds : ∀ d ∈ ds, d.typed (gammaOf S C))
@@ -137,8 +137,8 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
     {os : List (Outcome Rec)} (hos : m.outcomes s c = some os) {o : Outcome Rec} (ho : o ∈ os) :
     (S.sok o.state ∧ ∀ r ∈ m.invariants, r.ts { state := o.state, command := [] } = true) ∧ (∀ e ∈ o.commands, C.sok e) ∧
       m.StepOk s o.state c o.stopped := by
-  have hs := (FlatSchema.sok_iff S s).mp hsok
-  have hc' := (FlatSchema.sok_iff C c).mp hc
+  have hs := (FlatSchema.sok_iff S hS s).mp hsok
+  have hc' := (FlatSchema.sok_iff C hC c).mp hc
   have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
@@ -146,10 +146,10 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
   obtain ⟨tos, htouts, hiff⟩ := touts_complete hef (gammaOf_typed hsok hc) hds (hfitEff s c hsok hc) hemit (hfitEmit s c hsok hc) hos
   have hmem : Outcome.map encFields o ∈ tos := (hiff _).mpr (List.mem_map_of_mem ho)
   obtain ⟨⟨hsT, hinvT⟩, hcmd⟩ := ob.out _ _ hs hc' hinvt _ htouts _ hmem
-  have hsok' := (FlatSchema.sok_iff S o.state).mpr hsT
+  have hsok' := (FlatSchema.sok_iff S hS o.state).mpr hsT
   refine ⟨⟨hsok', fun r0 hr0 => ?_⟩, fun e he => ?_, ?_⟩
   · exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinvT r0.translate (List.mem_map_of_mem hr0))
-  · exact (FlatSchema.sok_iff C e).mpr (hcmd (encFields e) (List.mem_map_of_mem he))
+  · exact (FlatSchema.sok_iff C hC e).mpr (hcmd (encFields e) (List.mem_map_of_mem he))
   · refine m.stepOk_of_tla s o.state c o.stopped
       (fun q hq => ob.trans _ _ hs hc' hinvt _ htouts _ hmem q hq) (fun q hq hl => ?_)
     obtain ⟨pre, b, hpre, hb, hallow, hforce⟩ := ob.requires _ _ hs hc' hinvt _ htouts _ hmem q hq hl
@@ -171,7 +171,7 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
 
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run of a machine with
 effects reaches. -/
-theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C)
+theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hds : ∀ d ∈ ds, d.typed (gammaOf S C))
@@ -184,11 +184,11 @@ theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob
   induction hs with
   | init hmem =>
     obtain ⟨hok, hinvs⟩ := ob.init (encFields _) (List.mem_map_of_mem hmem)
-    have hsok := (FlatSchema.sok_iff S _).mpr hok
+    have hsok := (FlatSchema.sok_iff S hS _).mpr hok
     refine ⟨hsok, fun r hr => ?_⟩
     exact (invariant_iff hsok (hinv r hr) (hfitInv _ hsok r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
   | step hprev hc hos ho ih =>
     obtain ⟨hsok, hholds⟩ := ih
-    exact (prove_eff_outcome ob hef hinv hds hemit hfitInv hfitEff hfitEmit hsok hholds hc hos ho).1
+    exact (prove_eff_outcome ob hS hC hef hinv hds hemit hfitInv hfitEff hfitEmit hsok hholds hc hos ho).1
 
 end ChiselTla

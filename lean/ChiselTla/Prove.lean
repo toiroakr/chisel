@@ -8,7 +8,7 @@ import ChiselTla.Run
 `proveMachine` of `src/tla.ts` has a prover show, for every value the schemas of the state and the command allow (`StateOK`,
 `CommandOK`, which `Compiler.schema` writes), that the initial states keep the invariants and that a step from a state that keeps
 them writes a state that keeps them, and that every command it emits is one the command schema allows. The schemas here are an object of
-integers, booleans and enums without refinements (the other kinds, and the invariants a field of a schema carries, are not modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
+integers, booleans, enums and strings, each possibly with invariants (the other kinds are not modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
 
 Design: `FlatSchema.sok` is what `Schema.parse` accepts of a record, `FlatSchema.tok` is what `Compiler.schema` writes, and
 they agree on a written value (`sok_iff_tok`), so that what the prover shows of every value of `tok` is true of every value
@@ -17,35 +17,112 @@ TypeScript can hold (`prove_sound`).
 
 namespace ChiselTla
 
-/-- One kind of field: `Number.isSafeInteger`, a boolean, or one of the strings of an enum. -/
+/-- One kind of field: `Number.isSafeInteger`, a boolean, one of the strings of an enum, any string, or one of these with invariants
+(`schema.refine(...)`: rules that read the value as the local `self`, as `Compiler.rule` reads it at the field). -/
 inductive FieldKind where
   | int
   | bool
   | enum (values : List String)
+  | str
+  | refined (base : FieldKind) (rules : List Rule)
 
 def FieldKind.ty : FieldKind → Ty
   | .int => .int
   | .bool => .bool
   | .enum _ => .tag
+  | .str => .tag
+  | .refined b _ => b.ty
+
+/-- The environment an invariant of a field reads: the value is the local `self`. -/
+def selfEnv (v : Val) : Env := { state := [], command := [], locals := [("self", v)] }
+
+def selfTEnv (w : TVal) : TEnv := { state := [], command := [], locals := [("self", w)] }
 
 /-- What `Schema.parse` accepts. -/
 def FieldKind.ok : FieldKind → Val → Prop
   | .int, .int n => safeInt n = true
   | .bool, .bool _ => True
   | .enum vs, .tag s => s ∈ vs
+  | .str, .tag _ => True
+  | .refined b rs, v => b.ok v ∧ ∀ r ∈ rs, r.ts (selfEnv v) = true
   | _, _ => False
 
-/-- What `Compiler.schema` writes: `value \in Int /\ value >= MIN /\ value <= MAX`, `value \in BOOLEAN`, `value \in {"a", "b"}`. -/
+/-- What `Compiler.schema` writes: `value \in Int /\ value >= MIN /\ value <= MAX`, `value \in BOOLEAN`, `value \in {"a", "b"}`,
+`value \in STRING`, and for a field with invariants the type and the invariants. -/
 def FieldKind.tok : FieldKind → TVal → Prop
   | .int, .int n => safeInt n = true
   | .bool, .bool _ => True
   | .enum vs, .str s => s ∈ vs
+  | .str, .str _ => True
+  | .refined b rs, w => b.tok w ∧ ∀ r ∈ rs, r.translate.eval (selfTEnv w) = some true
   | _, _ => False
 
-theorem FieldKind.ok_iff (sc : FieldKind) (v : Val) : sc.ok v ↔ sc.tok v.enc := by
-  cases v with
-  | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> cases sc <;> simp [FieldKind.ok, FieldKind.tok, h]
-  | _ => cases sc <;> simp [FieldKind.ok, FieldKind.tok, Val.enc]
+theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = sc.ty
+  | .refined b _, v, h => FieldKind.ty_of_ok b v h.1
+  | .int, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .bool, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .enum _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .str, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+
+/-- What an invariant of a field is typed by: the value is the local `self`, of the type of the field. -/
+def selfSchema (t : Ty) : Schema
+  | ⟨.local "self", []⟩ => some t
+  | _ => none
+
+/-- The invariants of a field are typed, and within the range the typed fragment reads (`Rule.ok`, `Rule.fits`), which the agreement of the two
+sides needs (a typed linear term may leave the range of TLC's integers while TypeScript computes it). -/
+def FieldKind.Good : FieldKind → Prop
+  | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b.ty) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
+  | _ => True
+
+theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSchema b.ty) (selfEnv v) := by
+  intro p t hp
+  obtain ⟨root, path⟩ := p
+  match root, path, hp with
+  | .local n, [], hp =>
+    by_cases hn : n = "self"
+    · subst hn
+      simp only [selfSchema, Option.some.injEq] at hp
+      subst hp
+      exact ⟨v, by simp [selfEnv, Env.read, lookup, Val.get], FieldKind.ty_of_ok _ _ h⟩
+    · simp [selfSchema, hn] at hp
+  | .local _, _ :: _, hp => simp [selfSchema] at hp
+  | .state, _, hp => simp [selfSchema] at hp
+  | .command, _, hp => simp [selfSchema] at hp
+
+theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.ok v ↔ sc.tok v.enc
+  | .refined b rs, hg, v => by
+    obtain ⟨hgb, hr⟩ := hg
+    have ih := FieldKind.ok_iff b hgb v
+    have key : b.ok v → ∀ r ∈ rs, (r.ts (selfEnv v) = true ↔ r.translate.eval (selfTEnv v.enc) = some true) := by
+      intro hb r hmem
+      obtain ⟨hok, hfit⟩ := hr r hmem
+      have h := Rule.agree (selfEnv_typed hb) r hok (hfit v hb)
+      have henc : (selfEnv v).enc = selfTEnv v.enc := rfl
+      rw [henc] at h
+      rw [h]; simp
+    simp only [FieldKind.ok, FieldKind.tok]
+    constructor
+    · rintro ⟨hb, h⟩; exact ⟨ih.mp hb, fun r hmem => (key hb r hmem).mp (h r hmem)⟩
+    · rintro ⟨hb, h⟩
+      have hb' := ih.mpr hb
+      exact ⟨hb', fun r hmem => (key hb' r hmem).mpr (h r hmem)⟩
+  | .int, _, v => by
+    cases v with
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .bool, _, v => by
+    cases v with
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .enum _, _, v => by
+    cases v with
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .str, _, v => by
+    cases v with
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
 
 abbrev FlatSchema := List (String × FieldKind)
 
@@ -57,7 +134,24 @@ def FlatSchema.sok (S : FlatSchema) (r : Rec) : Prop :=
 def FlatSchema.tok (S : FlatSchema) (t : TRec) : Prop :=
   (t.map Prod.fst).Nodup ∧ (∀ p ∈ t, p.1 ∈ S.map Prod.fst) ∧ ∀ p ∈ S, ∃ w, lookup t p.1 = some w ∧ p.2.tok w
 
-theorem FlatSchema.sok_iff (S : FlatSchema) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
+/-- `{n: int().min(0)}`: both sides refuse `-1` and accept `3`. -/
+def nonneg : FieldKind := .refined .int [Rule.cmp .ge (.pos ⟨.local "self", []⟩) (.lit (.int 0))]
+
+example : ¬ nonneg.ok (.int (-1)) := by
+  simp [nonneg, FieldKind.ok, selfEnv, Rule.ts]
+  decide +revert
+
+example : nonneg.ok (.int 3) := by
+  refine ⟨by simp [FieldKind.ok, safeInt], ?_⟩
+  intro r hr
+  simp at hr
+  subst hr
+  decide +kernel
+
+/-- Every field of the schema has its invariants typed and in range. -/
+def FlatSchema.Good (S : FlatSchema) : Prop := ∀ p ∈ S, p.2.Good
+
+theorem FlatSchema.sok_iff (S : FlatSchema) (hg : S.Good) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
   have hk : (encFields r).map Prod.fst = r.map Prod.fst := by
     rw [encFields_eq]; simp [List.map_map, Function.comp_def]
   have hl : ∀ k, lookup (encFields r) k = (lookup r k).map Val.enc := fun k => by
@@ -77,7 +171,7 @@ theorem FlatSchema.sok_iff (S : FlatSchema) (r : Rec) : S.sok r ↔ S.tok (encFi
       exact h2 q hq
     · intro p hp
       obtain ⟨v, hv, hok⟩ := h3 p hp
-      exact ⟨v.enc, by rw [hl, hv]; rfl, (p.2.ok_iff v).mp hok⟩
+      exact ⟨v.enc, by rw [hl, hv]; rfl, (p.2.ok_iff (hg p hp) v).mp hok⟩
   · rintro ⟨h1, h2, h3⟩
     refine ⟨h1, ?_, ?_⟩
     · intro q hq
@@ -91,16 +185,13 @@ theorem FlatSchema.sok_iff (S : FlatSchema) (r : Rec) : S.sok r ↔ S.tok (encFi
         rw [hv] at hw
         simp only [Option.map_some, Option.some.injEq] at hw
         subst hw
-        exact ⟨v, rfl, (p.2.ok_iff v).mpr hok⟩
+        exact ⟨v, rfl, (p.2.ok_iff (hg p hp) v).mpr hok⟩
 
 /-- The kind each field of the state (`S`) and of the command (`C`) has, as `Rule.ok` reads them. -/
 def gammaOf (S C : FlatSchema) : Schema
   | ⟨.state, [k]⟩ => (lookup S k).map FieldKind.ty
   | ⟨.command, [k]⟩ => (lookup C k).map FieldKind.ty
   | _ => none
-
-theorem FieldKind.ty_of_ok {sc : FieldKind} {v : Val} (h : sc.ok v) : v.ty = sc.ty := by
-  cases sc <;> cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
 
 theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} (h : lookup S k = some sc) :
     (k, sc) ∈ S := by
@@ -119,7 +210,7 @@ theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} 
 theorem FlatSchema.typed_field {S : FlatSchema} {r : Rec} (hr : S.sok r) {k : String} {sc : FieldKind}
     (h : lookup S k = some sc) : ∃ v, (Val.obj r).get [k] = some v ∧ v.ty = sc.ty := by
   obtain ⟨v, hv, hok⟩ := hr.2.2 (k, sc) (S.mem_of_lookup h)
-  exact ⟨v, by simp [Val.get, hv], FieldKind.ty_of_ok hok⟩
+  exact ⟨v, by simp [Val.get, hv], FieldKind.ty_of_ok _ _ hok⟩
 
 theorem gammaOf_typed {S C : FlatSchema} {s c : Rec} (hs : S.sok s) (hc : C.sok c) :
     Env.Typed (gammaOf S C) { state := s, command := c } := by
@@ -140,8 +231,7 @@ theorem gammaOf_typed {S C : FlatSchema} {s c : Rec} (hs : S.sok s) (hc : C.sok 
   | .command, _ :: _ :: _, hp => simp [gammaOf] at hp
   | .local _, _, hp => simp [gammaOf] at hp
 
-/-- The obligations `proveMachine` has tla-ts discharge for a machine without effects and with schemas without refinements (`FlatSchema` has no
-invariants of a field, which `Compiler.schema` adds to its predicate), written as the translated module
+/-- The obligations `proveMachine` has tla-ts discharge for a machine without effects, written as the translated module
 states them: over every record the schemas of the state (`S`) and the command (`C`) allow, not over the states a run reaches.
 `InitState(s) => StateOK(s) /\ Inv(s)` and `StateOK(s) /\ CommandOK(c) /\ Inv(s) => StateOK(Step(s, c)) /\ Inv(Step(s, c))`. -/
 structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
@@ -194,7 +284,7 @@ theorem invariant_iff {S : FlatSchema} {s : Rec} (hs : S.sok s) {r : Rule} (hr :
 
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run
 of the machine reaches. -/
-theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
+theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
@@ -204,7 +294,7 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
   induction hs with
   | init hmem =>
     obtain ⟨hok, hinvs⟩ := ob.init (encFields _) (List.mem_map_of_mem hmem)
-    have hsok := (FlatSchema.sok_iff S _).mpr hok
+    have hsok := (FlatSchema.sok_iff S hS _).mpr hok
     refine ⟨hsok, fun r hr => ?_⟩
     exact (invariant_iff hsok (hinv r hr) (hfitInv _ hsok r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
   | step hprev hc hev ih =>
@@ -215,28 +305,28 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
     rw [her] at hev
     simp only [Option.some.injEq] at hev
     subst hev
-    have hstep := ob.step (encFields s) (encFields c) ((FlatSchema.sok_iff S s).mp hsok)
-      ((FlatSchema.sok_iff C c).mp hc)
+    have hstep := ob.step (encFields s) (encFields c) ((FlatSchema.sok_iff S hS s).mp hsok)
+      ((FlatSchema.sok_iff C hC c).mp hc)
       (fun f hf => by
         obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
         exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0))
       (encFields r) htr
     obtain ⟨hok', hinv'⟩ := hstep
-    have hsok' := (FlatSchema.sok_iff S r).mpr hok'
+    have hsok' := (FlatSchema.sok_iff S hS r).mpr hok'
     refine ⟨hsok', fun r0 hr0 => ?_⟩
     exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinv' r0.translate (List.mem_map_of_mem hr0))
 
 /-- What TypeScript holds a step of a machine without effects to besides the invariants (`Machine.StepOk`: a transition unless the step left
 the state as it was, and the precondition of the command, which must agree with whether it changed the state) holds of every step
 from a state a run reaches, whatever command of the schema is given. -/
-theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (sob : StepObligations m S C)
+theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good) (sob : StepObligations m S C)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
     {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalFields { state := s, command := c } m.update = some s') :
     m.StepOk s s' c false := by
-  obtain ⟨hsok, hholds⟩ := prove_sound ob hinv hupdate hfitInv hfitUpd s hs
+  obtain ⟨hsok, hholds⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s hs
   have htyped := gammaOf_typed hsok hc
   obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
   rw [her] at hev
@@ -246,8 +336,8 @@ theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
       exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
-  have hs := (FlatSchema.sok_iff S s).mp hsok
-  have hc' := (FlatSchema.sok_iff C c).mp hc
+  have hs := (FlatSchema.sok_iff S hS s).mp hsok
+  have hc' := (FlatSchema.sok_iff C hC c).mp hc
   refine m.stepOk_of_tla s r c false
     (fun q hq => sob.trans (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq) (fun q hq hl => ?_)
   obtain ⟨pre, b, hpre, hb, hcase⟩ := sob.requires (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq hl
@@ -256,7 +346,7 @@ theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
 /-- The commands a step emits at a state a run reaches are commands the command schema allows, so a run that queues them stays
 inside what `PReach` covers (it lets any command of the schema be given). The emission is read as the typed fragment reads an
 expression (`Expr.ty`, `Expr.fits`), as the update is. -/
-theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
+theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
     (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
@@ -266,7 +356,7 @@ theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
     {s : Rec} (hs : PReach m C s) {c : Rec} (hc : C.sok c) {xs : List Val} {em : List Rec}
     (hts : m.emit.ts { state := s, command := c } = some (.arr xs)) (hem : emittedOf xs = some em) :
     ∀ e ∈ em, C.sok e := by
-  obtain ⟨hsok, hholds⟩ := prove_sound ob hinv hupdate hfitInv hfitUpd s hs
+  obtain ⟨hsok, hholds⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s hs
   obtain ⟨ty, hty⟩ := hemit
   obtain ⟨v, hv, -, hev⟩ := Expr.agree (gammaOf_typed hsok hc) m.emit hty (hfitEmit s c hsok hc)
   rw [hts] at hv
@@ -282,8 +372,8 @@ theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
       exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
   intro e he
-  have := ob.emit (encFields s) (encFields c) ((FlatSchema.sok_iff S s).mp hsok) ((FlatSchema.sok_iff C c).mp hc) hinvt
+  have := ob.emit (encFields s) (encFields c) ((FlatSchema.sok_iff S hS s).mp hsok) ((FlatSchema.sok_iff C hC c).mp hc) hinvt
     _ hev _ htem (encFields e) (List.mem_map_of_mem he)
-  exact (FlatSchema.sok_iff C e).mpr this
+  exact (FlatSchema.sok_iff C hC e).mpr this
 
 end ChiselTla
