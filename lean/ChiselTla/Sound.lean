@@ -16,32 +16,6 @@ Completeness (where TypeScript computes a value, TLA+ is defined) is what the tr
 -/
 namespace ChiselTla
 
-/-- A defined sum in TLA+ is the sum TypeScript computes. -/
-theorem tsumParts_sound {e : Env} :
-    ∀ (parts : List Part) {n : Int}, tsumParts e.enc parts = some n → sumParts e parts = some n := by
-  intro parts
-  induction parts with
-  | nil => intro n h; simpa [tsumParts, sumParts] using h
-  | cons p rest ih =>
-    intro n h
-    simp only [tsumParts, Env.enc_read] at h
-    cases hr : e.read p.pos with
-    | none => simp [hr] at h
-    | some v =>
-      cases v with
-      | int k =>
-        cases hs : tsumParts e.enc rest with
-        | none => simp [hr, hs, Val.enc] at h
-        | some m =>
-          simp only [hr, hs, Option.map, Val.enc] at h
-          simp only [Option.some.injEq] at h
-          simp [sumParts, hr, ih hs, h]
-      | bool _ => simp [hr, Val.enc] at h
-      | tag _ => simp [hr, Val.enc] at h
-      | null => simp [hr, Val.enc] at h
-      | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [hr, h'] at h
-      | arr _ => simp [hr, Val.enc] at h
-
 theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc = some w) :
     ∃ v, t.ts e = some v ∧ v.enc = w := by
   cases t with
@@ -57,11 +31,12 @@ theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc =
       exact ⟨v, hr, h⟩
   | linear parts c =>
     simp only [Term.translate, TTerm.eval] at h
-    cases hs : tsumParts e.enc parts with
+    cases hs : tlinear e.enc parts c with
     | none => simp [hs] at h
-    | some n =>
+    | some r =>
       simp only [hs, Option.map, Option.some.injEq] at h
-      exact ⟨.int (n + c), by simp [Term.ts, tsumParts_sound parts hs], by rw [← h]; rfl⟩
+      obtain ⟨n, hn, rfl⟩ := tlinear_sound hs
+      exact ⟨.int (n + c), by simp [Term.ts, hn], by rw [← h]; rfl⟩
   | length p =>
     simp only [Term.translate, TTerm.eval, Env.enc_read] at h
     cases hr : e.read p with
@@ -308,7 +283,7 @@ theorem Expr.sound :
             rw [enc_eq_int vr b har] at hvr
             simp only [hal, har] at h
             by_cases hz : tlcInt (op.apply a b) = true
-            · simp only [hz, if_true, Option.some.injEq] at h
+            · simp only [hz, ite_true, Option.some.injEq] at h
               have hs : safeInt (op.apply a b) = true := by
                 simp only [tlcInt, safeInt, Bool.and_eq_true, decide_eq_true_eq] at hz ⊢
                 omega
@@ -381,7 +356,7 @@ def Machine.Complete (m : Machine) : Prop :=
 /-- The schemas' promise gives it without running the validation. -/
 theorem Machine.complete_of_wf {m : Machine} {Γ : Schema} (wf : m.Wf Γ) : m.Complete := by
   intro s hs c hc r hr
-  obtain ⟨r', hr1, hr2⟩ := evalFields_agree (wf.typed s (hs.mem wf) c hc) m.update wf.update_typed
+  obtain ⟨r', hr1, hr2⟩ := evalFields_agree (wf.typed s (hs.mem wf) c hc) m.update wf.update_typed (wf.update_fits s (hs.mem wf) c hc)
   rw [hr] at hr1
   have : r' = r := (Option.some.inj hr1).symm
   subst this

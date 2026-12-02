@@ -392,18 +392,32 @@ inductive TExpr where
   /-- `(l + r)`, `(l - r)`, `(l * r)` -/
   | arith (op : Arith) (l r : TExpr)
 
-/-- `+` and `*` of TLA+ are defined on integers only. -/
-def tsumParts (e : TEnv) : List Part → Option Int
-  | [] => some 0
+/-- The terms of the sum `Compiler.term` writes, `(t1 + t2 + ... + k)`, in the order it writes them: a part weighed by 1 is its value, any
+other is `(coef * value)`, a product that TLC computes within 32 bits. `+` and `*` of TLA+ are defined on integers only. -/
+def tparts (e : TEnv) : List Part → Option (List Int)
+  | [] => some []
   | p :: rest =>
-    match e.read p.pos, tsumParts e rest with
-    | some (.int n), some m => some (p.coef * n + m)
+    match e.read p.pos, tparts e rest with
+    | some (.int n), some xs =>
+      if p.coef = 1 then some (n :: xs) else if tlcInt (p.coef * n) then some (p.coef * n :: xs) else none
     | _, _ => none
+
+/-- TLC adds left to right and refuses an integer past 32 bits, so every partial sum, the last one with the constant included, must
+fit: `(a + b + -1)` with `a = 2^31 - 1` and `b = 1` is refused though its value fits. -/
+def tchain : Int → List Int → Int → Option Int
+  | acc, [], k => if tlcInt (acc + k) then some (acc + k) else none
+  | acc, x :: xs, k => if tlcInt (acc + x) then tchain (acc + x) xs k else none
+
+def tlinear (e : TEnv) (parts : List Part) (k : Int) : Option Int :=
+  match tparts e parts with
+  | none => none
+  | some [] => if tlcInt k then some k else none
+  | some (x :: xs) => tchain x xs k
 
 def TTerm.eval (e : TEnv) : TTerm → Option TVal
   | .lit v => some v
   | .access p => e.read p
-  | .linear parts c => (tsumParts e parts).map (fun n => .int (n + c))
+  | .linear parts c => (tlinear e parts c).map (fun n => .int n)
   | .length p => match e.read p with
     | some (.seq xs) => some (.int xs.length)
     | _ => none
@@ -589,6 +603,27 @@ def Term.ty (Γ : Schema) : Term → Option Ty
   | .pos p => Γ p
   | .linear parts _ => if parts.all (fun p => Γ p.pos == some .int) then some .int else none
   | .length p => if Γ p == some .arr then some .int else none
+
+/-- What TypeScript and TLC both finish. A linear term is evaluated in TLA+ left to right in 32 bits, and `readLinear` in `src/rule.ts` throws
+on a total past the safe integers, so what the typing says is only a promise where the sum is also within range: `Term.fits` is that
+condition on one linear term (every partial sum within 32 bits, which keeps the total inside what a number holds exactly), and a state whose
+sum is out of range is a state TLC refuses (the report is `undetermined`) and TypeScript fails on, which no agreement is claimed of. -/
+def Term.fits (e : Env) : Term → Prop
+  | .linear parts c => (tlinear e.enc parts c).isSome = true
+  | _ => True
+
+def Rule.fits (e : Env) : Rule → Prop
+  | .cmp _ l r => l.fits e ∧ r.fits e
+  | .not r => r.fits e
+  | .and a b => a.fits e ∧ b.fits e
+  | .or a b => a.fits e ∧ b.fits e
+  | .all .. => True
+  | .any .. => True
+
+def Expr.fits (e : Env) : Expr → Prop
+  | .term t => t.fits e
+  | .choose c y n => c.fits e ∧ y.fits e ∧ n.fits e
+  | _ => True
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
 values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC

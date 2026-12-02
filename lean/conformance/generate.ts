@@ -57,6 +57,8 @@ const states = [
   { flag: true, n: 3, tag: "a", nothing: null, inner: { x: 1, y: "b" }, list: [1, 2, 3], words: ["a", "b"], objs: [{ id: "p", v: 1 }, { id: "q", v: 2 }], empty: {}, none: [] },
   { flag: false, n: -2, tag: "b", nothing: null, inner: { y: "b", x: 1 }, list: [], words: ["b"], objs: [], empty: {}, none: [] },
   { flag: true, n: 0, tag: "ab", nothing: null, inner: { x: 2, y: "c" }, list: [5], words: [], objs: [{ id: "q", v: 0 }], empty: {}, none: [] },
+  // the largest integer TLC reads, so that a partial sum of n + x - 2 leaves 32 bits though the total fits
+  { flag: true, n: 2147483647, tag: "a", nothing: null, inner: { x: 1, y: "b" }, list: [1], words: [], objs: [], empty: {}, none: [] },
 ];
 const commands = [{ type: "go", by: 2 }, { type: "stop", by: 0 }];
 
@@ -66,7 +68,7 @@ const operandsOf = (): unknown[] => [
   state.flag, state.n, state.tag, state.nothing, state.inner, state.inner.x, state.inner.y, state.list, state.words, state.objs, state.empty, state.none,
   state.missing, state.inner.missing, command.by, command.type,
   state.list.$length(), state.words.$length(), state.objs.$length(), state.none.$length(),
-  state.n.$plus(1), state.n.$minus(command.by), state.n.$plus(state.inner.x),
+  state.n.$plus(1), state.n.$minus(command.by), state.n.$plus(state.inner.x), state.n.$plus(state.inner.x).$minus(2),
   true, false, 0, 1, -2, 3, "a", "b", "ab", "go", null, [], [1, 2, 3], ["b"], {}, { x: 1, y: "b" }, { y: "b", x: 1 }, { x: 1 },
 ];
 const operators = ["$eq", "$ne", "$lt", "$lte", "$gt", "$gte"] as const;

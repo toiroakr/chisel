@@ -184,6 +184,9 @@ structure Machine.Wf (m : Machine) (Γ : Schema) : Prop where
   initial_in : ∀ s ∈ m.initial, s ∈ m.states
   typed : ∀ s ∈ m.states, ∀ c ∈ m.commands, Env.Typed Γ { state := s, command := c }
   update_typed : ∀ p ∈ m.update, ∃ t, p.2.ty Γ = some t
+  /-- No linear term of the update leaves the range TLC and a number both hold at a state and a command (`Term.fits`); where one does,
+  TLC refuses and the check is `undetermined`, which the correspondence does not speak of. -/
+  update_fits : ∀ s ∈ m.states, ∀ c ∈ m.commands, ∀ p ∈ m.update, p.2.fits { state := s, command := c }
 
 theorem Reach.mem {m : Machine} (wf : m.Wf Γ) {s : Rec} (h : Reach m s) : s ∈ m.states := by
   cases h with
@@ -192,18 +195,18 @@ theorem Reach.mem {m : Machine} (wf : m.Wf Γ) {s : Rec} (h : Reach m s) : s ∈
 
 /-- The fields of a step have the same values on both sides. -/
 theorem evalFields_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
-    ∀ u : List (String × Expr), (∀ p ∈ u, ∃ t, p.2.ty Γ = some t) →
+    ∀ u : List (String × Expr), (∀ p ∈ u, ∃ t, p.2.ty Γ = some t) → (∀ p ∈ u, p.2.fits e) →
       ∃ r, evalFields e u = some r ∧
         tevalFields e.enc (u.map (fun p => (p.1, p.2.translate))) = some (encFields r) := by
   intro u
   induction u with
-  | nil => intro _; exact ⟨[], rfl, rfl⟩
+  | nil => intro _ _; exact ⟨[], rfl, rfl⟩
   | cons p rest ih =>
-    intro hall
+    intro hall hfit
     obtain ⟨k, x⟩ := p
     obtain ⟨t, ht⟩ := hall (k, x) (List.mem_cons_self ..)
-    obtain ⟨v, hv, _, hv'⟩ := Expr.agree h x ht
-    obtain ⟨r, hr, hr'⟩ := ih (fun q hq => hall q (List.mem_cons_of_mem _ hq))
+    obtain ⟨v, hv, _, hv'⟩ := Expr.agree h x ht (hfit (k, x) (List.mem_cons_self ..))
+    obtain ⟨r, hr, hr'⟩ := ih (fun q hq => hall q (List.mem_cons_of_mem _ hq)) (fun q hq => hfit q (List.mem_cons_of_mem _ hq))
     exact ⟨(k, v) :: r, by simp [evalFields, hv, hr], by simp [tevalFields, hv', hr', encFields]⟩
 
 /-- Every state TypeScript reaches is written as a state TLC reaches. -/
@@ -212,7 +215,7 @@ theorem reach_forward {m : Machine} {Γ : Schema} (wf : m.Wf Γ) {s : Rec} (h : 
   induction h with
   | init hs => exact TReach.init (List.mem_map_of_mem hs)
   | @step s c s' hrs hc he hs' ih =>
-    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c hc) m.update wf.update_typed
+    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c hc) m.update wf.update_typed (wf.update_fits s (hrs.mem wf) c hc)
     have hrs' : r = s' := by rw [he] at hr1; exact (Option.some.inj hr1).symm
     subst hrs'
     exact TReach.step ih (List.mem_map_of_mem hc) hr2 (List.mem_map_of_mem hs')
@@ -229,7 +232,7 @@ theorem reach_backward {m : Machine} {Γ : Schema} (wf : m.Wf Γ) {t : TRec}
     obtain ⟨c0, hc0, hce⟩ := List.mem_map.mp hc
     subst hse
     subst hce
-    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c0 hc0) m.update wf.update_typed
+    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c0 hc0) m.update wf.update_typed (wf.update_fits s (hrs.mem wf) c0 hc0)
     have hmt : tevalFields { state := encFields s, command := encFields c0 } (m.translate).update = some (encFields r) := hr2
     rw [hmt] at he
     have htr : encFields r = t' := Option.some.inj he
@@ -253,13 +256,14 @@ theorem reach_iff {m : Machine} {Γ : Schema} (wf : m.Wf Γ) (s : Rec) :
 /-- The headline: TLC finds every invariant kept at every state it reaches exactly when the machine TypeScript runs keeps
 them at every state it reaches. -/
 theorem held_iff {m : Machine} {Γ Γs : Schema} (wf : m.Wf Γ)
-    (hs : ∀ s ∈ m.states, Env.Typed Γs { state := s, command := [] }) (hinv : ∀ r ∈ m.invariants, r.ok Γs = true) :
+    (hs : ∀ s ∈ m.states, Env.Typed Γs { state := s, command := [] }) (hinv : ∀ r ∈ m.invariants, r.ok Γs = true)
+    (hfit : ∀ s ∈ m.states, ∀ r ∈ m.invariants, r.fits { state := s, command := [] }) :
     (∀ t, TReach m.translate t → ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [] } = some true) ↔
     (∀ s, Reach m s → ∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true) := by
   constructor
   · intro h s hrs r hr
     have h1 := h _ (reach_forward wf hrs) r.translate (List.mem_map_of_mem hr)
-    have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr)
+    have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr) (hfit s (hrs.mem wf) r hr)
     have h3 : (r.translate.eval (Env.enc { state := s, command := [] })) = some true := h1
     rw [h2] at h3
     exact Option.some.inj h3
@@ -268,7 +272,7 @@ theorem held_iff {m : Machine} {Γ Γs : Schema} (wf : m.Wf Γ)
     subst hse
     obtain ⟨r, hr, hfr⟩ := List.mem_map.mp hf
     subst hfr
-    have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr)
+    have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr) (hfit s (hrs.mem wf) r hr)
     have : r.translate.eval { state := encFields s, command := [] } = some (r.ts { state := s, command := [] }) := h2
     rw [this, h s hrs r hr]
 

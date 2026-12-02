@@ -414,7 +414,15 @@ export class Compiler {
         throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
-      return `(LET ${local} == ${this.value(node.value, names)} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result)})`;
+      const bound = this.value(node.value, names);
+      // The body reads the local under the schema it was bound under, which is what makes arithmetic on an integer local a whole number.
+      const outer = this.locals.get(node.name);
+      this.locals.set(node.name, node.schema as AnySchema);
+      try {
+        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result)})`;
+      } finally {
+        if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer);
+      }
     }
     if (node?.kind === "map") {
       const data = isTerm(node.values) ? termData(node.values) : undefined;
@@ -446,9 +454,15 @@ export class Compiler {
         : `TLA+ translation cannot preserve ${node.operator} of anything but whole numbers: both sides must be integer fields, integers or the length of an array, since TLA+ has one kind of integer and TypeScript refuses a number with a bigint, a decimal or a rational`);
     }
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
-    if (typeof value === "string") return tlaString(value);
+    if (typeof value === "string") {
+      // TypeScript compares text as NFC (`compareText`), TLC compares what is written: a text not in NFC would be told apart by TLC and not by TypeScript.
+      if (value !== value.normalize("NFC")) throw new SpecificationError(`TLA+ translation compares text as written, and TypeScript compares it as NFC: write ${JSON.stringify(value)} in NFC (${JSON.stringify(value.normalize("NFC"))})`);
+      return tlaString(value);
+    }
     if (typeof value === "boolean") return String(value).toUpperCase();
     if (typeof value === "bigint") return tlaInteger(value);
+    // -0 and 0 are one integer to TLA+, and `deepEqual` tells them apart in an array or a record, so a translation could not keep both.
+    if (typeof value === "number" && Object.is(value, -0)) throw new SpecificationError("TLA+ translation cannot write negative zero: TLA+ has one zero, and TypeScript compares -0 with 0 as different inside an array or a record");
     if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
     if (Array.isArray(value)) return `<<${value.map(item => this.value(item, names)).join(", ")}>>`;
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
@@ -477,13 +491,19 @@ export class Compiler {
     if (typeof operand === "number") return Number.isSafeInteger(operand);
     if (isTerm(operand)) {
       const data = termData(operand);
-      if (data.kind === "linear") return data.parts.every(part => part.measure === "length" || this.schemaRead(part.path, names)?.kind === "integer");
-      return data.measure === "length" || this.schemaRead(data.path, names)?.kind === "integer";
+      if (data.kind === "linear") return data.parts.every(part => part.measure === "length" || this.wholeSchema(this.schemaRead(part.path, names)));
+      return data.measure === "length" || this.wholeSchema(this.schemaRead(data.path, names));
     }
     const node = nodeOf(operand);
     if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
     return false;
+  }
+
+  // An integer, or a literal that is a safe whole number.
+  private wholeSchema(schema: AnySchema | undefined): boolean {
+    if (schema?.kind === "integer") return true;
+    return schema?.kind === "literal" && Number.isSafeInteger((schema as unknown as { value: unknown }).value);
   }
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
@@ -499,12 +519,15 @@ export class Compiler {
   // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
   private schemaRead(path: readonly string[], names: Names): AnySchema | undefined {
     if (this.pairing) return undefined;
+    const local = path[0] === undefined ? undefined : this.locals.get(path[0]);
+    if (local !== undefined && names.has(path[0]!)) return schemaAtPath(local, path.slice(1));
     if ((path[0] === "state" || path[0] === "command") && names.has(path[0])) return this.schemaAt(path);
     if (path[0] !== undefined && names.has(path[0])) return path[0] === "before" || path[0] === "after" ? this.schemaAt(["state", ...path.slice(1)]) : undefined;
     // Only an invariant of the whole state reads its fields by their names; one of a nested schema reads them from that schema, which this does not know.
     return this.atState ? (path.length === 0 ? this.stateSchema : this.schemaAt(["state", ...path])) : undefined;
   }
 
+  private readonly locals = new Map<string, AnySchema>();
   private pairing = false;
   private atState = false;
 

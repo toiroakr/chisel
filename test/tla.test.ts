@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { Compiler } from "../src/tla.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
 describe("TLA+ translation of executable machines", () => {
@@ -136,6 +137,29 @@ describe("TLA+ translation of executable machines", () => {
       expect(c.checkMachine(broken)).toMatchObject({ status: "broken", counterexample: { start: 1, commands: ["go", "go"],
         steps: [{ command: "go", before: 1, after: 2 }, { command: "go", before: 2, after: 4 }] } });
       expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
+    });
+
+    it("takes an integer read through a bind, under the schema it was bound under", async () => {
+      const bound = c.machine("bound", { state: Count, command: c.enum(["go"] as const), initial: [1],
+        update: value => c.bind<number, any>(Count, value, (local: any) => ({ state: c.choose(local.$lt(3), c.arithmetic("add", local, 1), local) })) as never });
+      const kept = c.specifyMachine(bound, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(c.toTla(kept).source).toContain("LET local");
+      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+    });
+
+    it("reports a product past 32 bits as undetermined, where TypeScript throws", async () => {
+      const Wide = c.int().min(0).max(2147483647);
+      const wide = c.machine("wide", { state: Wide, command: c.enum(["go"] as const), initial: [2147483647],
+        update: value => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", value, value), c.arithmetic("multiply", value, value)) }) as never });
+      const specification = c.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined" });
+    });
+
+    it("refuses what TypeScript and TLA+ would read differently: negative zero and text not in NFC", () => {
+      const compiler = new Compiler(c.object({}) as never, c.object({}) as never);
+      expect(() => compiler.value([-0], new Map())).toThrow("negative zero");
+      expect(() => compiler.value("e\u0301", new Map())).toThrow("in NFC");
+      expect(compiler.value("\u00e9", new Map())).toBe('"\u00e9"');
     });
 
     it("takes the field of a command as an operand of a difference", async () => {
