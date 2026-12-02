@@ -4,3 +4,10 @@ import ChiselTla.Agree
 import ChiselTla.Machine
 import ChiselTla.Sound
 import ChiselTla.Run
+import ChiselTla.Interleave
+import ChiselTla.Paired
+import ChiselTla.PairedStep
+import ChiselTla.PairedMachine
+import ChiselTla.Prove
+import ChiselTla.Budget
+import ChiselTla.Records
