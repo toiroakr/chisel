@@ -84,6 +84,11 @@ describe("proveEquivalent over decimals and rationals", () => {
     const price = model("price", i => i.price);
     const holds = await proveProperty({ kind: "relation", left: price, operator: "<=", right: sum }, cents, { lean });
     expect(holds).toMatchObject({ status: "proved", engine: "lean" });
+    const capped = c.object({ price: c.decimal(2).min(new Decimal(0)).max(new Decimal("0.5")) }) as never;
+    const half = await proveProperty({ kind: "relation", left: price, operator: "<=", right: 0.5 } as never, capped, { lean });
+    expect(half).toMatchObject({ status: "proved", engine: "lean" });
+    const bound = await proveProperty({ kind: "relation", left: model("bound", i => c.bind(c.decimal(2) as never, i.price, (p: any) => c.arithmetic("add", p, p) as never)), operator: ">=", right: price }, cents, { lean });
+    expect(bound).toMatchObject({ status: "proved", engine: "lean" });
     const fails = await proveProperty({ kind: "relation", left: price, operator: ">", right: sum }, cents, { lean });
     expect(fails).toMatchObject({ status: "refuted", engine: "chisel" });
   });

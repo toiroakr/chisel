@@ -326,6 +326,9 @@ function exprKind(value: unknown, scope: Scope): Kind {
   if (isTerm(value)) return operand(value, scope).kind;
   const node = nodeOf(value);
   if (node?.kind === "choose") { const yes = exprKind(node.yes, scope); return yes === exprKind(node.no, scope) ? yes : "other"; }
+  if (node?.kind === "bind") return withLocal(node.name, { text: "_", schema: node.schema as AnySchema }, scope, () => exprKind(node.body, scope));
+  if (node?.kind === "fold") return kindOf(node.output as AnySchema);
+  if (node?.kind === "construct") return kindOf(node.schema as AnySchema);
   if (node?.kind === "operation") return node.operator === "quotient" ? "rational" : node.operator === "round" ? "decimal" : node.operator === "concat" ? "string" : exprKind(node.left, scope);
   return "other";
 }
@@ -730,7 +733,9 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
     if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
     const ordering = property.operator !== "==" && property.operator !== "!=";
     const rat = [property.left, property.right].some(value => { const kind = exprKind(value, scope); return kind === "decimal" || kind === "rational"; });
-    const side = (value: unknown) => ordering ? `(${expression(value, scope)} : ${rat ? "Rat" : "Int"})` : expression(value, scope);
+    // A plain number a decimal is compared with is the exact decimal it is written as, which may be no integer.
+    const text = (value: unknown) => rat && typeof value === "number" && Number.isFinite(value) ? fraction(value, scope) : expression(value, scope);
+    const side = (value: unknown) => ordering ? `(${text(value)} : ${rat ? "Rat" : "Int"})` : text(value);
     statement = `${side(property.left)} ${OPERATORS[property.operator]}\n    ${side(property.right)}`;
     proof = () => TACTIC;
   } else if (property.kind === "fold") {
