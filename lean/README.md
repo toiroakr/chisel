@@ -1,6 +1,6 @@
 # ChiselTla
 
-A Lean 4 development proving that `src/tla.ts` translates a chisel machine to TLA+ faithfully.
+A Lean 4 development proving that `src/tla.ts` translates a chisel machine to TLA+ faithfully. What it rests on (what is proved, what is checked by sampling or at run time, and what is trusted) is in [TRUSTED.md](TRUSTED.md).
 
 The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and `src/model.ts`, the TLA+ semantics, and the
 translation of `Compiler`). `ChiselTla/Agree.lean` proves that, for a rule or expression the translator accepts over a state and

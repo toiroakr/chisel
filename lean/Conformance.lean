@@ -31,15 +31,26 @@ def checkVector (j : Json) : Except String Verdict := do
     | .ok b => pure (some (r.translate.eval env.enc, some (← Json.bool b)))
   pure { model := r.ts env, chisel := expected, tla := tla }
 
+/-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
+def vectorVersion : Nat := 1
+
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
-    | .error e => do IO.eprintln s!"cannot read {path}: {e}"; pure Json.null
-  let vectors ← match json.getArr? with
+    | .error e => do IO.eprintln s!"cannot read {path}: {e}"; return 2
+  match json.getObjValAs? Nat "version" with
+  | .ok v =>
+    if v != vectorVersion then
+      IO.eprintln s!"{path} is version {v} of the vector format; this program reads version {vectorVersion}"
+      return 2
+  | .error e =>
+    IO.eprintln s!"{path} has no version that is a natural number ({e}): write it with conformance/generate.ts, which writes version {vectorVersion}"
+    return 2
+  let vectors ← match json.getObjVal? "vectors" >>= Json.getArr? with
     | .ok a => pure a
-    | .error e => do IO.eprintln s!"{path} is not an array: {e}"; pure #[]
+    | .error e => do IO.eprintln s!"{path} holds no array of vectors: {e}"; pure #[]
   let mut bad := 0
   let mut badTla := 0
   let mut compared := 0
