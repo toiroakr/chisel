@@ -149,11 +149,13 @@ describe("TLA+ translation of executable machines", () => {
     });
 
     it("reports a product past 32 bits as undetermined, where TypeScript throws", async () => {
-      const Wide = c.int().min(0).max(2147483647);
+      // a singleton schema, so that the domain is enumerable and the check reaches the arithmetic
+      const Wide = c.int().min(2147483647).max(2147483647);
       const wide = c.machine("wide", { state: Wide, command: c.enum(["go"] as const), initial: [2147483647],
         update: value => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", value, value), c.arithmetic("multiply", value, value)) }) as never });
       const specification = c.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined" });
+      const report = await c.checkMachineTla(specification);
+      expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
     });
 
     it("refuses what TypeScript and TLA+ would read differently: negative zero and text not in NFC", () => {

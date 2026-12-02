@@ -683,12 +683,13 @@ export class Compiler {
   term(data: TermData, names: Names): string {
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
+      const constant = tlaInteger(data.constant as number);
       const parts = data.parts.map(part => {
         if (!Number.isSafeInteger(part.coefficient)) throw new SpecificationError("TLA+ translation requires integer coefficients");
         const value = this.position(part.path, part.measure, names);
-        return part.coefficient === 1 ? value : `(${part.coefficient} * ${value})`;
+        return part.coefficient === 1 ? value : `(${tlaInteger(part.coefficient as number)} * ${value})`;
       });
-      return `(${[...parts, String(data.constant)].join(" + ")})`;
+      return `(${[...parts, constant].join(" + ")})`;
     }
     return this.position(data.path, data.measure, names);
   }

@@ -393,13 +393,13 @@ inductive TExpr where
   | arith (op : Arith) (l r : TExpr)
 
 /-- The terms of the sum `Compiler.term` writes, `(t1 + t2 + ... + k)`, in the order it writes them: a part weighed by 1 is its value, any
-other is `(coef * value)`, a product that TLC computes within 32 bits. `+` and `*` of TLA+ are defined on integers only. -/
+other is `(coef * value)`, a coefficient written as a literal and a product that TLC computes, both within 32 bits. `+` and `*` of TLA+ are defined on integers only. -/
 def tparts (e : TEnv) : List Part → Option (List Int)
   | [] => some []
   | p :: rest =>
     match e.read p.pos, tparts e rest with
     | some (.int n), some xs =>
-      if p.coef = 1 then some (n :: xs) else if tlcInt (p.coef * n) then some (p.coef * n :: xs) else none
+      if p.coef = 1 then some (n :: xs) else if tlcInt p.coef && tlcInt (p.coef * n) then some (p.coef * n :: xs) else none
     | _, _ => none
 
 /-- TLC adds left to right and refuses an integer past 32 bits, so every partial sum, the last one with the constant included, must
@@ -412,7 +412,7 @@ def tlinear (e : TEnv) (parts : List Part) (k : Int) : Option Int :=
   match tparts e parts with
   | none => none
   | some [] => if tlcInt k then some k else none
-  | some (x :: xs) => tchain x xs k
+  | some (x :: xs) => if tlcInt k then tchain x xs k else none
 
 def TTerm.eval (e : TEnv) : TTerm → Option TVal
   | .lit v => some v
@@ -606,8 +606,9 @@ def Term.ty (Γ : Schema) : Term → Option Ty
 
 /-- What TypeScript and TLC both finish. A linear term is evaluated in TLA+ left to right in 32 bits, and `readLinear` in `src/rule.ts` throws
 on a total past the safe integers, so what the typing says is only a promise where the sum is also within range: `Term.fits` is that
-condition on one linear term (every partial sum within 32 bits, which keeps the total inside what a number holds exactly), and a state whose
-sum is out of range is a state TLC refuses (the report is `undetermined`) and TypeScript fails on, which no agreement is claimed of. -/
+condition on one linear term (the constant and every coefficient and partial sum within 32 bits, which keeps an integer total inside what a
+number holds exactly). A state whose sum is out of that range is one TLC refuses (the report is `undetermined`); TypeScript computes the sum
+exactly up to the safe integers and throws only past them (`readLinear`), so no agreement is claimed there, since the model of TLA+ has no value. -/
 def Term.fits (e : Env) : Term → Prop
   | .linear parts c => (tlinear e.enc parts c).isSome = true
   | _ => True

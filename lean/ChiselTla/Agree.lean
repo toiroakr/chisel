@@ -93,7 +93,7 @@ theorem tparts_sound {e : Env} :
             subst h
             simp [sumParts, hr, ih hs, hc]
           · simp only [hc, ite_false] at h
-            by_cases ht : tlcInt (p.coef * k) = true
+            by_cases ht : (tlcInt p.coef && tlcInt (p.coef * k)) = true
             · simp only [ht, ite_true, Option.some.injEq] at h
               subst h
               simp [sumParts, hr, ih hs]
@@ -139,8 +139,10 @@ theorem tlinear_sound {e : Env} {parts : List Part} {k r : Int} (h : tlinear e.e
     | cons x xs =>
       simp only at h
       refine ⟨(x :: xs).sum, hs, ?_⟩
-      have := tchain_sum xs x k h
-      simp only [List.sum_cons]; omega
+      split at h
+      · have := tchain_sum xs x k h
+        simp only [List.sum_cons]; omega
+      · simp at h
 
 /-- A term has the same value on both sides. -/
 theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}

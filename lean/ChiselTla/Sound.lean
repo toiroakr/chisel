@@ -12,7 +12,7 @@ different kinds mean nothing in TLA+, so they are never a defined TLA+ value tha
 
 Completeness (where TypeScript computes a value, TLA+ is defined) is what the translation validation of
 `src/tla-validate.ts` checks, pair by pair, for the states a machine reaches; `Machine.Complete` is that statement.
-`Machine.complete_of_wf` shows the schemas' promise gives it without running the validation.
+`Machine.complete_of_wf` shows the schemas' promise, with the range premise (`Term.fits` of each update field, `Machine.Wf.update_fits`), gives it without running the validation.
 -/
 namespace ChiselTla
 
@@ -353,7 +353,7 @@ def Machine.Complete (m : Machine) : Prop :=
   ∀ s, Reach m s → ∀ c ∈ m.commands, ∀ r, evalFields { state := s, command := c } m.update = some r →
     tevalFields { state := encFields s, command := encFields c } (m.translate).update = some (encFields r)
 
-/-- The schemas' promise gives it without running the validation. -/
+/-- The schemas' promise, with the range premise `wf.update_fits` (no linear term of the update leaves 32 bits), gives it without running the validation. -/
 theorem Machine.complete_of_wf {m : Machine} {Γ : Schema} (wf : m.Wf Γ) : m.Complete := by
   intro s hs c hc r hr
   obtain ⟨r', hr1, hr2⟩ := evalFields_agree (wf.typed s (hs.mem wf) c hc) m.update wf.update_typed (wf.update_fits s (hs.mem wf) c hc)
