@@ -87,8 +87,10 @@ carry refinements is outside `prove_sound`: the obligations tla-ts proves are ov
 `Obligations` states the theorems of the module over `tok` (`init`, `step`, `emit`), `prove_sound` shows the first two hold of every state of `PReach` (any command the
 command schema allows) and `prove_emit_sound` that a command emitted at such a state is one the command schema allows, so a run that queues it stays inside
 `PReach`. Both are for a machine without effects, take the typing of the invariants, the update and the emission (`Rule.ok`, `Expr.ty`), and carry the range
-premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow. Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses
-them), the other schema kinds, schemas with refinements, and the transition and precondition theorems.
+premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow. `StepObligations` states the other two theorems `proveMachine` has tla-ts discharge
+(each transition `s = Step.state \/ Transition_i(s, Step.state)`, and for each command a precondition names, that it allows the change and forces it, `Req = ~(s = Step.state)`),
+and `prove_step_sound` shows that, with `Obligations`, every step from a state of `PReach` satisfies `Machine.StepOk` (the transitions and the preconditions TypeScript holds a
+step to). Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and schemas with refinements.
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
 checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` throws a `MachineLimitError` when `maxCommands` steps have run and a command is still queued; `UReach`
