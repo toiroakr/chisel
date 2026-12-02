@@ -1,0 +1,2 @@
+[tools]
+"github:leanprover/lean4" = { version = "4.36.0", bin_path = "lean-4.36.0-darwin_aarch64/bin" }

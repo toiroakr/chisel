@@ -1,0 +1,75 @@
+import ChiselTla.Json
+
+/-!
+# Does the model compute what chisel computes?
+
+The proofs of this development are about the semantics written in `ChiselTla/Core.lean`. This program checks that those semantics
+are the ones `src/rule.ts` has: it reads vectors made by `conformance/generate.ts`, each a rule, a state, a command and the answer
+the real `holds` gave, and evaluates the rule with `Rule.ts`.
+
+    lake exe conformance vectors.json
+-/
+open Lean (Json)
+open ChiselTla
+
+/-- What the model says of a vector, and what chisel and (where the translator wrote the rule) tla-ts say. -/
+structure Verdict where
+  model : Bool
+  chisel : Bool
+  /-- The model of TLA+ on the translated rule, and tla-ts on the text the translator wrote (`none` where TLC refuses). -/
+  tla : Option (Option Bool × Option Bool)
+
+def checkVector (j : Json) : Except String Verdict := do
+  let r ← Json.rule (← Json.field j "rule")
+  let st ← Json.fields (← Json.val (← Json.field j "state"))
+  let cmd ← Json.fields (← Json.val (← Json.field j "command"))
+  let expected ← Json.bool (← Json.field j "expected")
+  let env : Env := { state := st, command := cmd }
+  let tla ← match j.getObjVal? "tla" with
+    | .error _ => pure none
+    | .ok .null => pure (some (r.translate.eval env.enc, none))
+    | .ok b => pure (some (r.translate.eval env.enc, some (← Json.bool b)))
+  pure { model := r.ts env, chisel := expected, tla := tla }
+
+def main (args : List String) : IO UInt32 := do
+  let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2
+  let text ← IO.FS.readFile path
+  let json ← match Json.parse text with
+    | .ok j => pure j
+    | .error e => do IO.eprintln s!"cannot read {path}: {e}"; pure Json.null
+  let vectors ← match json.getArr? with
+    | .ok a => pure a
+    | .error e => do IO.eprintln s!"{path} is not an array: {e}"; pure #[]
+  let mut bad := 0
+  let mut badTla := 0
+  let mut compared := 0
+  let mut lenient := 0
+  let mut undecodable := 0
+  for (v, i) in vectors.toList.zipIdx do
+    match checkVector v with
+    | .ok verdict =>
+      if verdict.model != verdict.chisel then
+        bad := bad + 1
+        if bad ≤ 10 then
+          IO.println s!"vector {i}: the model says {verdict.model}, chisel says {verdict.chisel}: {v.compress}"
+      match verdict.tla with
+      | none => pure ()
+      | some (modelTla, tlaTs) =>
+        compared := compared + 1
+        -- Where the model defines the formula, tla-ts must answer it alike. Where the model leaves it undefined (TLC refuses to
+        -- compare values of two kinds), tla-ts may refuse or be lenient, but an answer it gives must be what chisel computes.
+        let agrees := match modelTla, tlaTs with
+          | some a, some b => a == b
+          | some _, none => false
+          | none, some b => b == verdict.chisel
+          | none, none => true
+        if !agrees then
+          badTla := badTla + 1
+          if badTla ≤ 10 then
+            IO.println s!"vector {i}: the model of TLA+ says {modelTla}, tla-ts says {tlaTs}: {v.compress}"
+        if agrees && modelTla.isNone && tlaTs.isSome then lenient := lenient + 1
+    | .error e =>
+      undecodable := undecodable + 1
+      if undecodable ≤ 5 then IO.println s!"vector {i} cannot be read: {e}"
+  IO.println s!"{vectors.size} vectors, {bad} differ from chisel; {compared} translated, {badTla} differ from tla-ts ({lenient} where the model leaves the formula undefined and tla-ts answers what chisel does); {undecodable} cannot be read"
+  pure (if bad == 0 && badTla == 0 && undecodable == 0 && vectors.size > 0 then 0 else 1)

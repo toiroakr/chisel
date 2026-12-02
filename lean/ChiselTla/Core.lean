@@ -1,0 +1,665 @@
+/-!
+# The core of the TLA+ translation of a chisel machine
+
+What is modelled, and what is not.
+
+* The source side is the part of chisel that `src/rule.ts` (`holds`, `compares`, `ordering`) and
+  `src/model.ts` (`interpret` of a `choose`) evaluate, written the way those functions are written,
+  including their quirks: a comparison with an absent side holds, and values of different kinds have no order.
+* The target side is TLA+ as mathematics: a record access of a field that is not there, an ordering of values
+  that are not integers, and `=` between values of different kinds mean nothing (TLC refuses them, and a refusal
+  is the safe side).
+* `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
+  Printing those trees as the text tla-ts reads is not covered.
+* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
+  in TLA+ (no value a machine holds is a set), so that it differs from every other value. effects are the next step.
+-/
+namespace ChiselTla
+
+/-- A value a machine holds. -/
+inductive Val where
+  | bool (b : Bool)
+  | int (n : Int)
+  | tag (s : String)
+  | null
+  | obj (fields : List (String × Val))
+  | arr (items : List Val)
+
+/-- The kinds a schema gives a field. -/
+inductive Ty where
+  | bool | int | tag | null | obj | arr
+  deriving DecidableEq, Repr
+
+def Val.ty : Val → Ty
+  | .bool _ => .bool
+  | .int _ => .int
+  | .tag _ => .tag
+  | .null => .null
+  | .obj _ => .obj
+  | .arr _ => .arr
+
+/-- A machine reads the state it updates and the command it is given. -/
+inductive Root where
+  | state | command
+  /-- A name bound inside a rule: the element of an `all` or `any`. -/
+  | local (name : String)
+  deriving DecidableEq, Repr
+
+/-- A field of the state or of the command, reached through nested records. -/
+structure Pos where
+  root : Root
+  path : List String
+  deriving DecidableEq, Repr
+
+/-- One part of a linear term: a field weighed by a whole number. -/
+structure Part where
+  coef : Int
+  pos : Pos
+  deriving Repr
+
+inductive Term where
+  | lit (v : Val)
+  | pos (p : Pos)
+  /-- `$.a.$plus($.b)`: the parts weighed by whole numbers plus a constant (`LinearTermData` in `src/rule.ts`). -/
+  | linear (parts : List Part) (const : Int)
+  /-- The length of an array field (`measure: "length"`). -/
+  | length (p : Pos)
+
+inductive Op where
+  | eq | ne | lt | le | gt | ge
+  deriving DecidableEq, Repr
+
+/-- The arithmetic of whole numbers `arithmeticOf` in `src/model.ts` does. -/
+inductive Arith where
+  | add | sub | mul
+  deriving DecidableEq, Repr
+
+def Arith.apply : Arith → Int → Int → Int
+  | .add, a, b => a + b
+  | .sub, a, b => a - b
+  | .mul, a, b => a * b
+
+/-- `Number.isSafeInteger`: the exact range of a JavaScript number. -/
+def safeInt (z : Int) : Bool := decide (-9007199254740991 ≤ z) && decide (z ≤ 9007199254740991)
+
+/-- What TLC reads: integers of 32 bits (`tlaInteger` in `src/tla.ts`). -/
+def tlcInt (z : Int) : Bool := decide (-2147483648 ≤ z) && decide (z ≤ 2147483647)
+
+-- `+`, `-` and `*` of `arithmeticOf` and of TLA+, and the two ranges, worked out by hand: a JavaScript number is exact up to
+-- 2^53 - 1, and TLC reads integers from -2^31 to 2^31 - 1 (`tlaInteger` in `src/tla.ts`).
+example : Arith.apply .add 2 3 = 5 := rfl
+example : Arith.apply .sub 2 3 = -1 := rfl
+example : Arith.apply .mul 2 3 = 6 := rfl
+example : tlcInt 2147483647 = true := by decide
+example : tlcInt 2147483648 = false := by decide
+example : tlcInt (-2147483648) = true := by decide
+example : tlcInt (-2147483649) = false := by decide
+example : safeInt 9007199254740991 = true := by decide
+example : safeInt 9007199254740992 = false := by decide
+example : safeInt (-9007199254740991) = true := by decide
+example : safeInt (-9007199254740992) = false := by decide
+
+inductive Rule where
+  | cmp (op : Op) (l r : Term)
+  | not (r : Rule)
+  | and (a b : Rule)
+  | or (a b : Rule)
+  /-- `of.$all(element => each)`: every element of an array (an absent or non-array `of` holds, as in `holds`). -/
+  | all (of : Term) (name : String) (each : Rule)
+  | any (of : Term) (name : String) (each : Rule)
+
+inductive Expr where
+  | term (t : Term)
+  | choose (c : Rule) (yes no : Expr)
+  /-- `bind(schema, value, name => body)`: the value of a field named for the body. -/
+  | bind (name : String) (value : Term) (body : Expr)
+  /-- `map(of, name => body)`: the body at each element of an array. -/
+  | map (of : Term) (name : String) (body : Expr)
+  /-- `arithmetic(op, l, r)` of two integers. -/
+  | arith (op : Arith) (l r : Expr)
+
+/-! ## Records -/
+
+def lookup {α : Type} : List (String × α) → String → Option α
+  | [], _ => none
+  | (k, v) :: rest, f => if k = f then some v else lookup rest f
+
+theorem lookup_map {α β : Type} (g : α → β) (r : List (String × α)) (f : String) :
+    lookup (r.map (fun p => (p.1, g p.2))) f = (lookup r f).map g := by
+  induction r with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨k, v⟩ := p
+    by_cases h : k = f <;> simp [lookup, h, ih]
+
+/-- The field a path names, reached through nested records. -/
+def Val.get : Val → List String → Option Val
+  | v, [] => some v
+  | .obj fs, k :: rest => (lookup fs k).bind (fun v => v.get rest)
+  | _, _ :: _ => none
+
+/-- A state and a command, as TypeScript holds them. -/
+structure Env where
+  state : List (String × Val)
+  command : List (String × Val)
+  locals : List (String × Val) := []
+
+def Env.read (e : Env) : Pos → Option Val
+  | ⟨.state, path⟩ => (Val.obj e.state).get path
+  | ⟨.command, path⟩ => (Val.obj e.command).get path
+  | ⟨.local n, path⟩ => (lookup e.locals n).bind (fun v => v.get path)
+
+/-- Bind a name to a value (`bindElement` in `src/rule.ts`). -/
+def Env.bind (e : Env) (n : String) (v : Val) : Env := { e with locals := (n, v) :: e.locals }
+
+/-! ## The source: what `src/rule.ts` and `src/model.ts` compute -/
+
+/-- The sum of the parts; absent where a part is absent, and where it is not an integer. -/
+def sumParts (e : Env) : List Part → Option Int
+  | [] => some 0
+  | p :: rest =>
+    match e.read p.pos, sumParts e rest with
+    | some (.int n), some m => some (p.coef * n + m)
+    | _, _ => none
+
+def Term.ts (e : Env) : Term → Option Val
+  | .lit v => some v
+  | .pos p => e.read p
+  | .linear parts c => (sumParts e parts).map (fun n => .int (n + c))
+  | .length p => match e.read p with
+    | some (.arr xs) => some (.int xs.length)
+    | _ => none
+
+/-- `ordering` in `src/rule.ts`: a number for two integers, the order of code points (`compareText`) for two strings, equal or `NaN` for
+two booleans, `NaN` between kinds. -/
+def ordering : Val → Val → Option Int
+  | .int a, .int b => some (a - b)
+  | .bool a, .bool b => if a = b then some 0 else none
+  | .tag a, .tag b => if a = b then some 0 else if a < b then some (-1) else some 1
+  | _, _ => none
+
+mutual
+  /-- `deepEqual` of `src/equal.ts`: equal scalars, two nulls, two records with the same keys
+  (in any order) and equal values, two arrays equal element by element. -/
+  def Val.deepEq : Val → Val → Bool
+    | .bool a, .bool b => a == b
+    | .int a, .int b => a == b
+    | .tag a, .tag b => a == b
+    | .null, .null => true
+    | .obj xs, .obj ys => xs.length == ys.length && fieldsIn xs ys
+    | .arr xs, .arr ys => listEq xs ys
+    | _, _ => false
+
+  /-- Every field of the first is a field of the second with an equal value. -/
+  def fieldsIn : List (String × Val) → List (String × Val) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.deepEq w
+        | none => false) && fieldsIn rest ys
+
+  def listEq : List Val → List Val → Bool
+    | [], [] => true
+    | x :: xs, y :: ys => x.deepEq y && listEq xs ys
+    | _, _ => false
+end
+
+/-- `alike` in `compares`: equal by `ordering`, or without an order (`NaN`) and `deepEqual`. -/
+def Val.alike (a b : Val) : Bool :=
+  decide (ordering a b = some 0) || a.deepEq b
+
+/-- `compares` once both sides are there; `none` is `NaN`, which no order operator holds of. -/
+def Op.ts : Op → Option Int → Bool → Bool
+  | .lt, o, _ => o.any (· < 0)
+  | .le, o, _ => o.any (· ≤ 0)
+  | .gt, o, _ => o.any (· > 0)
+  | .ge, o, _ => o.any (· ≥ 0)
+  | .eq, _, same => same
+  | .ne, _, same => !same
+
+def Rule.ts (e : Env) : Rule → Bool
+  | .cmp op l r =>
+    match l.ts e, r.ts e with
+    -- "where either side is absent it holds"
+    | some a, some b => op.ts (ordering a b) (a.alike b)
+    | _, _ => true
+  | .not r => !r.ts e
+  | .and a b => a.ts e && b.ts e
+  | .or a b => a.ts e || b.ts e
+  | .all of n each =>
+    match of.ts e with
+    | some (.arr xs) => xs.all (fun x => each.ts (e.bind n x))
+    | _ => true
+  | .any of n each =>
+    match of.ts e with
+    | some (.arr xs) => xs.any (fun x => each.ts (e.bind n x))
+    | _ => false
+
+/-- The values of a body at each element, defined when it is defined at every one. -/
+def sMap (f : Val → Option Val) : List Val → Option (List Val)
+  | [] => some []
+  | x :: xs =>
+    match f x, sMap f xs with
+    | some a, some r => some (a :: r)
+    | _, _ => none
+
+def Expr.ts (e : Env) : Expr → Option Val
+  | .term t => t.ts e
+  | .choose c y n => if c.ts e then y.ts e else n.ts e
+  | .bind n t b =>
+    match t.ts e with
+    | some v => b.ts (e.bind n v)
+    | none => none
+  | .map of n b =>
+    match of.ts e with
+    | some (.arr xs) => (sMap (fun x => b.ts (e.bind n x)) xs).map Val.arr
+    | _ => none
+  | .arith op l r =>
+    match l.ts e, r.ts e with
+    | some (.int a), some (.int b) => if safeInt (op.apply a b) then some (.int (op.apply a b)) else none
+    | _, _ => none
+
+/-! ## The target: TLA+ -/
+
+/-- A TLA+ value. `emptySet` is what `null` is written as. -/
+inductive TVal where
+  | bool (b : Bool)
+  | int (n : Int)
+  | str (s : String)
+  | emptySet
+  /-- `{{}}`: no TLA+ record has no field, so an object with none is a set holding the empty set. -/
+  | emptyObject
+  | record (fields : List (String × TVal))
+  /-- `<<…>>` -/
+  | seq (items : List TVal)
+
+/-- The kind of a TLA+ value, named as the kind of chisel value it stands for. -/
+def TVal.sort : TVal → Ty
+  | .bool _ => .bool
+  | .int _ => .int
+  | .str _ => .tag
+  | .emptySet => .null
+  | .emptyObject => .obj
+  | .record _ => .obj
+  | .seq _ => .arr
+
+/-- A record as `Compiler.value` writes it: a function on its field names, or `{{}}` when it has none. -/
+def TVal.ofRec : List (String × TVal) → TVal
+  | [] => .emptyObject
+  | f :: fs => .record (f :: fs)
+
+mutual
+  /-- `Compiler.value` on a value: null is `{}`, a record is a function on its field names. -/
+  def Val.enc : Val → TVal
+    | .bool b => .bool b
+    | .int n => .int n
+    | .tag s => .str s
+    | .null => .emptySet
+    | .obj fs => TVal.ofRec (encFields fs)
+    | .arr xs => .seq (encList xs)
+
+  def encFields : List (String × Val) → List (String × TVal)
+    | [] => []
+    | (k, v) :: rest => (k, v.enc) :: encFields rest
+
+  def encList : List Val → List TVal
+    | [] => []
+    | v :: rest => v.enc :: encList rest
+end
+
+/-- A record with a field is a record. -/
+theorem ofRec_encFields_cons (x : String × Val) (xs : List (String × Val)) :
+    TVal.ofRec (encFields (x :: xs)) = TVal.record (encFields (x :: xs)) := by
+  obtain ⟨k, v⟩ := x; rfl
+
+/-- An object is written as `{{}}` or as a record. -/
+theorem enc_obj_cases (fs : List (String × Val)) :
+    (Val.obj fs).enc = TVal.emptyObject ∨ ∃ l, (Val.obj fs).enc = TVal.record l := by
+  cases fs with
+  | nil => left; rfl
+  | cons f fs' => right; exact ⟨encFields (f :: fs'), by simp [Val.enc, ofRec_encFields_cons]⟩
+
+/-- What is written as an integer is that integer. -/
+theorem enc_eq_int (v : Val) (n : Int) (h : v.enc = TVal.int n) : v = Val.int n := by
+  cases v with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
+  | _ => simp_all [Val.enc]
+
+/-- What is written as a string is that string. -/
+theorem enc_eq_str (v : Val) (k : String) (h : v.enc = TVal.str k) : v = Val.tag k := by
+  cases v with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
+  | _ => simp_all [Val.enc]
+
+theorem encList_eq (xs : List Val) : encList xs = xs.map Val.enc := by
+  induction xs with
+  | nil => rfl
+  | cons v rest ih => simp [encList, ih]
+
+theorem encFields_eq (fs : List (String × Val)) :
+    encFields fs = fs.map (fun p => (p.1, p.2.enc)) := by
+  induction fs with
+  | nil => rfl
+  | cons p rest ih => obtain ⟨k, v⟩ := p; simp [encFields, ih]
+
+structure TEnv where
+  state : List (String × TVal)
+  command : List (String × TVal)
+  locals : List (String × TVal) := []
+
+def Env.enc (e : Env) : TEnv where
+  state := encFields e.state
+  command := encFields e.command
+  locals := encFields e.locals
+
+def TEnv.bind (e : TEnv) (n : String) (v : TVal) : TEnv := { e with locals := (n, v) :: e.locals }
+
+/-- The field a path names of a TLA+ record. -/
+def TVal.get : TVal → List String → Option TVal
+  | v, [] => some v
+  | .record fs, k :: rest => (lookup fs k).bind (fun v => v.get rest)
+  | _, _ :: _ => none
+
+def TEnv.read (e : TEnv) : Pos → Option TVal
+  | ⟨.state, path⟩ => (TVal.ofRec e.state).get path
+  | ⟨.command, path⟩ => (TVal.ofRec e.command).get path
+  | ⟨.local n, path⟩ => (lookup e.locals n).bind (fun v => v.get path)
+
+inductive TTerm where
+  | lit (v : TVal)
+  | access (p : Pos)
+  /-- `(2 * s.a + c.b + 3)`: `Compiler.term` in `src/tla.ts`. -/
+  | linear (parts : List Part) (const : Int)
+  /-- `Len(s.items)` -/
+  | length (p : Pos)
+
+inductive TForm where
+  | cmp (op : Op) (l r : TTerm)
+  | not (r : TForm)
+  | and (a b : TForm)
+  | or (a b : TForm)
+  /-- `\\A x \\in 1..Len(of): each` (and `\\E`) -/
+  | all (of : TTerm) (name : String) (each : TForm)
+  | any (of : TTerm) (name : String) (each : TForm)
+
+inductive TExpr where
+  | term (t : TTerm)
+  | ite (c : TForm) (yes no : TExpr)
+  /-- `LET name == value IN body` -/
+  | letIn (name : String) (value : TTerm) (body : TExpr)
+  /-- `[i \\in 1..Len(of) |-> body]` -/
+  | comprehension (of : TTerm) (name : String) (body : TExpr)
+  /-- `(l + r)`, `(l - r)`, `(l * r)` -/
+  | arith (op : Arith) (l r : TExpr)
+
+/-- The terms of the sum `Compiler.term` writes, `(t1 + t2 + ... + k)`, in the order it writes them: a part weighed by 1 is its value, any
+other is `(coef * value)`, a coefficient written as a literal and a product that TLC computes, both within 32 bits. `+` and `*` of TLA+ are defined on integers only. -/
+def tparts (e : TEnv) : List Part → Option (List Int)
+  | [] => some []
+  | p :: rest =>
+    match e.read p.pos, tparts e rest with
+    | some (.int n), some xs =>
+      if p.coef = 1 then some (n :: xs) else if tlcInt p.coef && tlcInt (p.coef * n) then some (p.coef * n :: xs) else none
+    | _, _ => none
+
+/-- TLC adds left to right and refuses an integer past 32 bits, so every partial sum, the last one with the constant included, must
+fit: `(a + b + -1)` with `a = 2^31 - 1` and `b = 1` is refused though its value fits. -/
+def tchain : Int → List Int → Int → Option Int
+  | acc, [], k => if tlcInt (acc + k) then some (acc + k) else none
+  | acc, x :: xs, k => if tlcInt (acc + x) then tchain (acc + x) xs k else none
+
+def tlinear (e : TEnv) (parts : List Part) (k : Int) : Option Int :=
+  match tparts e parts with
+  | none => none
+  | some [] => if tlcInt k then some k else none
+  | some (x :: xs) => if tlcInt k then tchain x xs k else none
+
+def TTerm.eval (e : TEnv) : TTerm → Option TVal
+  | .lit v => some v
+  | .access p => e.read p
+  | .linear parts c => (tlinear e parts c).map (fun n => .int n)
+  | .length p => match e.read p with
+    | some (.seq xs) => some (.int xs.length)
+    | _ => none
+
+mutual
+  /-- `=` of two TLA+ values of one kind: records are functions, equal when their domains and values are, and
+  sequences are equal element by element. -/
+  def TVal.deepEq : TVal → TVal → Bool
+    | .bool a, .bool b => a == b
+    | .int a, .int b => a == b
+    | .str a, .str b => a == b
+    | .emptySet, .emptySet => true
+    | .emptyObject, .emptyObject => true
+    | .record xs, .record ys => xs.length == ys.length && tfieldsIn xs ys
+    | .seq xs, .seq ys => tlistEq xs ys
+    | _, _ => false
+
+  def tfieldsIn : List (String × TVal) → List (String × TVal) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.deepEq w
+        | none => false) && tfieldsIn rest ys
+
+  def tlistEq : List TVal → List TVal → Bool
+    | [], [] => true
+    | x :: xs, y :: ys => x.deepEq y && tlistEq xs ys
+    | _, _ => false
+end
+
+/-- What TLA+ can compare: booleans, integers, strings, sets, functions (records) and sequences. `{}` and `{{}}` are
+both sets, so they compare; a set is never compared with a record. -/
+inductive TKind where
+  | bool | int | str | set | func | seq
+  deriving DecidableEq
+
+def TVal.tkind : TVal → TKind
+  | .bool _ => .bool
+  | .int _ => .int
+  | .str _ => .str
+  | .emptySet => .set
+  | .emptyObject => .set
+  | .record _ => .func
+  | .seq _ => .seq
+
+mutual
+  /-- Whether TLC can evaluate `=` of two values without refusing it, which it does where it must compare two elements of
+  different kinds. Sequences of different lengths are unequal without looking at an element, and equal lengths are compared
+  from the front until two elements differ (observed with tla-ts: `<<5>> = <<"b","c">>` is FALSE, `<<5>> = <<"b">>` is an
+  error, and `<<5, 6>> = <<6, "b">>` is FALSE, as the 5 and the 6 differ before 6 meets "b"). A record is read conservatively: its fields
+  must be comparable wherever both sides hold them. -/
+  def TVal.compat : TVal → TVal → Bool
+    | .seq xs, .seq ys => xs.length != ys.length || tlistCompat xs ys
+    | .record xs, .record ys => tfieldsCompat xs ys
+    | _, _ => true
+
+  def tlistCompat : List TVal → List TVal → Bool
+    | x :: xs, y :: ys => (x.tkind == y.tkind && x.compat y) && (!x.deepEq y || tlistCompat xs ys)
+    | _, _ => true
+
+  def tfieldsCompat : List (String × TVal) → List (String × TVal) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.tkind == w.tkind && v.compat w
+        | none => true) && tfieldsCompat rest ys
+end
+
+/-- `=` means something of two values of one kind of TLA+ that TLC can compare. -/
+def TVal.same (a b : TVal) : Option Bool :=
+  if a.tkind = b.tkind ∧ a.compat b = true then some (a.deepEq b) else none
+
+/-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
+def Op.tla : Op → TVal → TVal → Option Bool
+  | .eq, a, b => a.same b
+  | .ne, a, b => (a.same b).map (!·)
+  | .lt, .int a, .int b => some (decide (a < b))
+  | .le, .int a, .int b => some (decide (a ≤ b))
+  | .gt, .int a, .int b => some (decide (a > b))
+  | .ge, .int a, .int b => some (decide (a ≥ b))
+  | _, _, _ => none
+
+/-- `\\A` over the elements: defined when the body is defined at every element. -/
+def tAll (f : TVal → Option Bool) : List TVal → Option Bool
+  | [] => some true
+  | x :: xs =>
+    match f x, tAll f xs with
+    | some a, some b => some (a && b)
+    | _, _ => none
+
+def tAny (f : TVal → Option Bool) : List TVal → Option Bool
+  | [] => some false
+  | x :: xs =>
+    match f x, tAny f xs with
+    | some a, some b => some (a || b)
+    | _, _ => none
+
+def TForm.eval (e : TEnv) : TForm → Option Bool
+  | .cmp op l r => do
+    let a ← l.eval e
+    let b ← r.eval e
+    op.tla a b
+  | .not r => (r.eval e).map (!·)
+  | .and a b =>
+    -- `/\` is evaluated left to right and stops at FALSE, as TLC and tla-ts do: the right side is not read then.
+    match a.eval e with
+    | some false => some false
+    | some true => b.eval e
+    | none => none
+  | .or a b =>
+    match a.eval e with
+    | some true => some true
+    | some false => b.eval e
+    | none => none
+  | .all of n each =>
+    match of.eval e with
+    | some (.seq xs) => tAll (fun x => each.eval (e.bind n x)) xs
+    | _ => none
+  | .any of n each =>
+    match of.eval e with
+    | some (.seq xs) => tAny (fun x => each.eval (e.bind n x)) xs
+    | _ => none
+
+def tMap (f : TVal → Option TVal) : List TVal → Option (List TVal)
+  | [] => some []
+  | x :: xs =>
+    match f x, tMap f xs with
+    | some a, some r => some (a :: r)
+    | _, _ => none
+
+def TExpr.eval (e : TEnv) : TExpr → Option TVal
+  | .term t => t.eval e
+  | .ite c y n => do
+    let b ← c.eval e
+    if b then y.eval e else n.eval e
+  | .letIn n t b =>
+    match t.eval e with
+    | some w => b.eval (e.bind n w)
+    | none => none
+  | .comprehension of n b =>
+    match of.eval e with
+    | some (.seq xs) => (tMap (fun x => b.eval (e.bind n x)) xs).map TVal.seq
+    | _ => none
+  | .arith op l r =>
+    match l.eval e, r.eval e with
+    | some (.int a), some (.int b) => if tlcInt (op.apply a b) then some (.int (op.apply a b)) else none
+    | _, _ => none
+
+/-! ## The translation: `Compiler` in `src/tla.ts` -/
+
+def Term.translate : Term → TTerm
+  | .lit v => .lit v.enc
+  | .pos p => .access p
+  | .linear parts c => .linear parts c
+  | .length p => .length p
+
+def Rule.translate : Rule → TForm
+  | .cmp op l r => .cmp op l.translate r.translate
+  | .not r => .not r.translate
+  | .and a b => .and a.translate b.translate
+  | .or a b => .or a.translate b.translate
+  | .all of n each => .all of.translate n each.translate
+  | .any of n each => .any of.translate n each.translate
+
+def Expr.translate : Expr → TExpr
+  | .term t => .term t.translate
+  | .choose c y n => .ite c.translate y.translate n.translate
+  | .bind n t b => .letIn n t.translate b.translate
+  | .map of n b => .comprehension of.translate n b.translate
+  | .arith op l r => .arith op l.translate r.translate
+
+/-! ## What the schemas promise -/
+
+/-- The kind each field of the state and of the command has. -/
+abbrev Schema := Pos → Option Ty
+
+/-- Every field the schema names is there, with the kind it names. -/
+def Env.Typed (Γ : Schema) (e : Env) : Prop :=
+  ∀ p t, Γ p = some t → ∃ v, e.read p = some v ∧ v.ty = t
+
+def Term.ty (Γ : Schema) : Term → Option Ty
+  | .lit v => some v.ty
+  | .pos p => Γ p
+  | .linear parts _ => if parts.all (fun p => Γ p.pos == some .int) then some .int else none
+  | .length p => if Γ p == some .arr then some .int else none
+
+/-- What TypeScript and TLC both finish. A linear term is evaluated in TLA+ left to right in 32 bits, and `readLinear` in `src/rule.ts` throws
+on a total past the safe integers, so what the typing says is only a promise where the sum is also within range: `Term.fits` is that
+condition on one linear term (the constant and every coefficient and partial sum within 32 bits, which keeps an integer total inside what a
+number holds exactly). A state whose sum is out of that range is one TLC refuses (the report is `undetermined`); TypeScript computes the sum
+exactly up to the safe integers and throws only past them (`readLinear`), so no agreement is claimed there, since the model of TLA+ has no value. -/
+def Term.fits (e : Env) : Term → Prop
+  | .linear parts c => (tlinear e.enc parts c).isSome = true
+  | _ => True
+
+/-- `Term.fits` of every term the rule reads, including the right side of an `and` or `or` that a short circuit would not evaluate. This is
+conservative: it asks more than what is evaluated, so a result stated under it holds for fewer states than the model defines, and
+never claims anything where a term is out of range. -/
+def Rule.fits (e : Env) : Rule → Prop
+  | .cmp _ l r => l.fits e ∧ r.fits e
+  | .not r => r.fits e
+  | .and a b => a.fits e ∧ b.fits e
+  | .or a b => a.fits e ∧ b.fits e
+  | .all .. => True
+  | .any .. => True
+
+def Expr.fits (e : Env) : Expr → Prop
+  | .term t => t.fits e
+  | .choose c y n => c.fits e ∧ y.fits e ∧ n.fits e
+  | _ => True
+
+/-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
+values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
+refuses two sequences whose elements it must compare and the schema here does not say what the elements are), and every side is typed. -/
+def Rule.ok (Γ : Schema) : Rule → Bool
+  | .cmp op l r =>
+    match op with
+    | .eq | .ne =>
+      match l.ty Γ, r.ty Γ with
+      | some a, some b => a == b && a != .obj && a != .arr
+      | _, _ => false
+    | _ => l.ty Γ == some .int && r.ty Γ == some .int
+  | .not r => r.ok Γ
+  | .and a b => a.ok Γ && b.ok Γ
+  | .or a b => a.ok Γ && b.ok Γ
+  -- A quantifier needs the kind of the elements, which the schema here does not give: it is covered by soundness
+  -- (`Sound.lean`) and the translation validation, not by this typing.
+  | .all .. => false
+  | .any .. => false
+
+/-- Both branches of a choice have one kind. `bind`, `map` and arithmetic need the kind of what they work on, which the schema here
+does not give: they are covered by soundness (`Sound.lean`) and the translation validation, not by this typing. -/
+def Expr.ty (Γ : Schema) : Expr → Option Ty
+  | .term t => t.ty Γ
+  | .bind .. => none
+  | .map .. => none
+  | .arith .. => none
+  | .choose c y n =>
+    if c.ok Γ then
+      match y.ty Γ, n.ty Γ with
+      | some a, some b => if a = b then some a else none
+      | _, _ => none
+    else none
+
+end ChiselTla

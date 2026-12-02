@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { check } from "tla-ts";
+import { Compiler } from "../src/tla.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
 describe("TLA+ translation of executable machines", () => {
@@ -119,12 +121,99 @@ describe("TLA+ translation of executable machines", () => {
     expect(await c.checkMachineTla(c.specifyMachine(draining), { maxCommands: 3 })).toMatchObject({ status: "held" });
   });
 
-  it("refuses optional field reads rather than accepting an invalid TLA expression", async () => {
+  describe("arithmetic of whole numbers", () => {
+    const Count = c.int().min(0).max(6);
+    const doubling = c.machine("double", { state: Count, command: c.enum(["go"] as const), initial: [1],
+      update: value => ({ state: c.choose(value.$lt(3), c.arithmetic("multiply", value, 2), value) }) });
+
+    it("checks a product of an integer field, as TypeScript does", async () => {
+      const kept = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(c.checkMachine(kept)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      expect(c.toTla(kept).source).toContain("(s * 2)");
+    });
+
+    it("finds the same violation and the same run", async () => {
+      const broken = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most three", value => value.$lte(3))] });
+      expect(c.checkMachine(broken)).toMatchObject({ status: "broken", counterexample: { start: 1, commands: ["go", "go"],
+        steps: [{ command: "go", before: 1, after: 2 }, { command: "go", before: 2, after: 4 }] } });
+      expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
+    });
+
+    it("takes an integer read through a bind, under the schema it was bound under", async () => {
+      const bound = c.machine("bound", { state: Count, command: c.enum(["go"] as const), initial: [1],
+        update: value => c.bind<number, any>(Count, value, (local: any) => ({ state: c.choose(local.$lt(3), c.arithmetic("add", local, 1), local) })) as never });
+      const kept = c.specifyMachine(bound, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(c.toTla(kept).source).toContain("LET local");
+      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+    });
+
+    it("reports a product past 32 bits as undetermined, where TypeScript throws", async () => {
+      // a singleton schema, so that the domain is enumerable and the check reaches the arithmetic
+      const Wide = c.int().min(2147483647).max(2147483647);
+      const wide = c.machine("wide", { state: Wide, command: c.enum(["go"] as const), initial: [2147483647],
+        update: value => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", value, value), c.arithmetic("multiply", value, value)) }) as never });
+      const specification = c.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
+      const report = await c.checkMachineTla(specification);
+      expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
+    });
+
+    it("refuses what TypeScript and TLA+ would read differently: negative zero and text not in NFC", () => {
+      const compiler = new Compiler(c.object({}) as never, c.object({}) as never);
+      expect(() => compiler.value([-0], new Map())).toThrow("negative zero");
+      expect(() => compiler.value("e\u0301", new Map())).toThrow("in NFC");
+      expect(compiler.value("\u00e9", new Map())).toBe('"\u00e9"');
+    });
+
+    it("takes the field of a command as an operand of a difference", async () => {
+      const declaration = c.machine("subtract", { state: c.int().min(0).max(4), command: c.object({ by: c.int().min(0).max(2) }), initial: [4],
+        update: (value, command) => ({ state: c.choose(value.$gte(2), c.arithmetic("subtract", value, (command as never as { by: never }).by), value) }) as never });
+      const specification = c.specifyMachine(declaration, { invariants: [c.invariant<number>("not negative", value => value.$gte(0))] });
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 15 } });
+    });
+
+    it("refuses an operator it does not translate, and says which it does", () => {
+      const declaration = c.machine("halve", { state: Count, command: c.enum(["go"] as const), initial: [4],
+        update: value => ({ state: c.arithmetic("divide", value, 2) }) as never });
+      expect(() => c.toTla(c.specifyMachine(declaration))).toThrow("it translates add, subtract and multiply of whole numbers only");
+    });
+  });
+
+  it("explains an object whose fields may all be left out, which TLA+ cannot write as a record", async () => {
     const State = c.object({ flag: c.boolean().optional() });
     const declaration = c.machine("optional", { state: State, command: c.boolean(), initial: [{}], update: state => ({ state }) });
     expect(await c.checkMachineTla(c.specifyMachine(declaration, {
       invariants: [c.invariant<c.Infer<typeof State>>("flag", state => state.flag.$eq(false))],
-    }))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("TLA+ translation does not support optional state fields") });
+    }))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("fields may all be left out has the empty object") });
+  });
+
+  describe("a field that may be left out, in an object with a field that is always there", () => {
+    const State = c.object({ phase: c.enum(["open", "closed"] as const), note: c.enum(["a"] as const).optional() });
+    const initial = [{ phase: "open" as const, note: "a" as const }, { phase: "open" as const }];
+    const invariants = [c.invariant<c.Infer<typeof State>>("a phase", state => state.phase.$eq("open").$or(state.phase.$eq("closed")))];
+
+    it("checks a transition that leaves the field out, against every state with and without it", async () => {
+      const declaration = c.machine("optional dropped", { state: State, command: c.enum(["close"] as const), initial, update: () => ({ state: { phase: "closed" as const } }) });
+      const specification = c.specifyMachine(declaration, { invariants });
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 3 } });
+    });
+
+    it("checks a transition that carries the whole state, with the field or without it", async () => {
+      const declaration = c.machine("optional carried", { state: State, command: c.enum(["go"] as const), initial, update: state => ({ state }) });
+      const specification = c.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("open", state => state.phase.$eq("open"))] });
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
+    });
+
+    it("explains a read of the field where it is absent instead of answering", async () => {
+      const declaration = c.machine("optional read", { state: State, command: c.enum(["go"] as const), initial,
+        update: state => ({ state: { phase: state.phase, note: state.note } }) as never });
+      const specification = c.specifyMachine(declaration, { invariants });
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
+    });
   });
 
   it("does not erase invalid local bind and constructor schemas", async () => {
@@ -271,6 +360,46 @@ describe("TLA+ translation of executable machines", () => {
       });
     });
 
+    // `Outcomes` of the module is evaluated on its own and compared with the outcomes `outcomesOf` in lean/ChiselTla/Run.lean defines
+    // (its hand-worked cases): the Lean theorems share that definition between the two sides, so this is what ties it to the text.
+    const outcomesAre = async (specification: c.MachineSpecification<any, any>, state: string, command: string, expected: string[]) => {
+      const module = c.toTla(specification);
+      const source = module.source.replace(/\n====\s*$/, `\nOutcomesNow == Outcomes(${state}, ${command})\nOutcomesExpected == {${expected.join(", ")}}\nOutcomesAre == OutcomesNow = OutcomesExpected\n====\n`);
+      const result = await check({ source, config: `${module.config}\nINVARIANT OutcomesAre\n` });
+      return result.status;
+    };
+    const record = (state: string, stopped: boolean, died: boolean, commands = "<<>>") =>
+      `[state |-> ${state}, commands |-> ${commands}, stopped |-> ${stopped ? "TRUE" : "FALSE"}, died |-> ${died ? "TRUE" : "FALSE"}]`;
+    const zero = "[reserved |-> FALSE, charged |-> FALSE]";
+    const one = "[reserved |-> TRUE, charged |-> FALSE]";
+    const two = "[reserved |-> TRUE, charged |-> TRUE]";
+
+    it("lists the outcomes of the effects as the model of the proof defines them", async () => {
+      expect(await outcomesAre(c.specifyMachine(checkout, { crashes: true }), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false), record(zero, true, false), record(zero, true, true), record(one, true, true), record(two, true, true)]))
+        .toBe("success");
+      expect(await outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false)])).toBe("success");
+      // a set that is not the outcomes is refused, so the comparison is not vacuous
+      await expect(outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).rejects.toThrow("equal to FALSE");
+    });
+
+    it("leaves the state before an effect that declares no failure state, and indexes the failure of the effect that does", async () => {
+      const Pair = c.object({ reserved: c.boolean(), charged: c.boolean() });
+      type PairState = c.Infer<typeof Pair>;
+      const partial = c.machine("tla partial", {
+        state: Pair, command: c.enum(["checkout"] as const), initial: [{ reserved: false, charged: false }],
+        update: state => ({
+          effects: [
+            c.effect<PairState>("reserve", { reserved: true, charged: state.charged }),
+            c.effect<PairState>("charge", { reserved: true, charged: true }, { failure: { reserved: false, charged: true } }),
+          ],
+        }),
+      });
+      expect(await outcomesAre(c.specifyMachine(partial), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false), record("[reserved |-> FALSE, charged |-> TRUE]", true, false)])).toBe("success");
+    });
+
     it("makes no death point of a command whose effects list is empty", async () => {
       const Mixed = c.object({ n: c.int().min(0).max(1) });
       const mixed = c.machine("tla mixed", {
@@ -308,11 +437,11 @@ describe("TLA+ translation of executable machines", () => {
       expect((await c.proveMachine(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).status).toBe("undetermined");
     });
   });
-  it("refuses a command with a field that may be left out, before any bind of it, since TLA+ has no absent field", () => {
+  it("refuses a bind of a command field that may be left out, since its absence fails the bind and TLA+ has no absent field", () => {
     const B = c.boolean();
     const Command = c.object({ maybe: B.optional() });
     const machine = c.machine("optional command", { state: c.boolean(), command: Command, initial: [false],
       update: (_state, command) => c.bind(B, (command as never as { maybe: never }).maybe, () => ({ state: false })) as never });
-    expect(() => c.toTla(c.specifyMachine(machine))).toThrow("optional command fields");
+    expect(() => c.toTla(c.specifyMachine(machine))).toThrow("cannot preserve bind schema validation");
   });
 });

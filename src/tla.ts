@@ -48,8 +48,6 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const maxCommands = options.maxCommands ?? 1000;
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError("domainLimit must be a positive safe integer");
   if (!Number.isSafeInteger(maxCommands) || maxCommands < 1) throw new SpecificationError("maxCommands must be a positive safe integer");
-  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
-  if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   const states = domainOf(machine.state as never, limit);
   const commands = domainOf(machine.command as never, limit);
   if (!states.exhaustive || !commands.exhaustive) {
@@ -113,6 +111,8 @@ function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
   if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer: TLA+ orders integers only, so compare enums, booleans and strings with == or !=";
+  if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
+  if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
   if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (a sequence or a record with null, which is the empty set there, or values of different kinds); compare values of one kind";
   return message;
 }
@@ -144,7 +144,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   }
   const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
   const validated = await (options.validate ?? ((specification, built) => validateTranslation(specification, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(machine, module);
-  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: validated.reason, module };
+  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: explained(validated.reason), module };
   if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
     reason: `The TLA+ translation does not agree with the TypeScript evaluation: ${validated.mismatches.map(item => item.what === "step"
       ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
@@ -397,7 +397,8 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
   return false;
 }
 
-class Compiler {
+// Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
+export class Compiler {
   private next = 0;
   constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema) {}
 
@@ -413,7 +414,15 @@ class Compiler {
         throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
-      return `(LET ${local} == ${this.value(node.value, names)} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result)})`;
+      const bound = this.value(node.value, names);
+      // The body reads the local under the schema it was bound under, which is what makes arithmetic on an integer local a whole number.
+      const outer = this.locals.get(node.name);
+      this.locals.set(node.name, node.schema as AnySchema);
+      try {
+        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result)})`;
+      } finally {
+        if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer);
+      }
     }
     if (node?.kind === "map") {
       const data = isTerm(node.values) ? termData(node.values) : undefined;
@@ -433,11 +442,27 @@ class Compiler {
       if (!parsed.success) throw new SpecificationError("TLA+ translation cannot preserve invalid constructor");
       return this.value(parsed.value, names, result);
     }
-    if (node?.kind === "operation") throw new SpecificationError("TLA+ translation cannot preserve intermediate arithmetic validation");
+    if (node?.kind === "operation") {
+      // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
+      // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
+      const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
+      if (symbol !== undefined && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+        return `(${this.value(node.left, names)} ${symbol} ${this.value(node.right, names)})`;
+      }
+      throw new SpecificationError(symbol === undefined
+        ? `TLA+ translation cannot preserve ${node.operator}: it translates add, subtract and multiply of whole numbers only`
+        : `TLA+ translation cannot preserve ${node.operator} of anything but whole numbers: both sides must be integer fields, integers or the length of an array, since TLA+ has one kind of integer and TypeScript refuses a number with a bigint, a decimal or a rational`);
+    }
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
-    if (typeof value === "string") return tlaString(value);
+    if (typeof value === "string") {
+      // TypeScript compares text as NFC (`compareText`), TLC compares what is written: a text not in NFC would be told apart by TLC and not by TypeScript.
+      if (value !== value.normalize("NFC")) throw new SpecificationError(`TLA+ translation compares text as written, and TypeScript compares it as NFC: write ${JSON.stringify(value)} in NFC (${JSON.stringify(value.normalize("NFC"))})`);
+      return tlaString(value);
+    }
     if (typeof value === "boolean") return String(value).toUpperCase();
     if (typeof value === "bigint") return tlaInteger(value);
+    // -0 and 0 are one integer to TLA+, and `deepEqual` tells them apart in an array or a record, so a translation could not keep both.
+    if (typeof value === "number" && Object.is(value, -0)) throw new SpecificationError("TLA+ translation cannot write negative zero: TLA+ has one zero, and TypeScript compares -0 with 0 as different inside an array or a record");
     if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
     if (Array.isArray(value)) return `<<${value.map(item => this.value(item, names)).join(", ")}>>`;
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
@@ -460,6 +485,27 @@ class Compiler {
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
   }
 
+  // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
+  // integer fields, or arithmetic and a choice of such.
+  private wholeNumber(operand: unknown, names: Names): boolean {
+    if (typeof operand === "number") return Number.isSafeInteger(operand);
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      if (data.kind === "linear") return data.parts.every(part => part.measure === "length" || this.wholeSchema(this.schemaRead(part.path, names)));
+      return data.measure === "length" || this.wholeSchema(this.schemaRead(data.path, names));
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
+    if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
+    return false;
+  }
+
+  // An integer, or a literal that is a safe whole number.
+  private wholeSchema(schema: AnySchema | undefined): boolean {
+    if (schema?.kind === "integer") return true;
+    return schema?.kind === "literal" && Number.isSafeInteger((schema as unknown as { value: unknown }).value);
+  }
+
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
   private mayBeLeftOut(path: readonly string[]): boolean {
     let schema: AnySchema | undefined = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : undefined;
@@ -473,12 +519,15 @@ class Compiler {
   // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
   private schemaRead(path: readonly string[], names: Names): AnySchema | undefined {
     if (this.pairing) return undefined;
+    const local = path[0] === undefined ? undefined : this.locals.get(path[0]);
+    if (local !== undefined && names.has(path[0]!)) return schemaAtPath(local, path.slice(1));
     if ((path[0] === "state" || path[0] === "command") && names.has(path[0])) return this.schemaAt(path);
     if (path[0] !== undefined && names.has(path[0])) return path[0] === "before" || path[0] === "after" ? this.schemaAt(["state", ...path.slice(1)]) : undefined;
     // Only an invariant of the whole state reads its fields by their names; one of a nested schema reads them from that schema, which this does not know.
     return this.atState ? (path.length === 0 ? this.stateSchema : this.schemaAt(["state", ...path])) : undefined;
   }
 
+  private readonly locals = new Map<string, AnySchema>();
   private pairing = false;
   private atState = false;
 
@@ -634,12 +683,13 @@ class Compiler {
   term(data: TermData, names: Names): string {
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
+      const constant = tlaInteger(data.constant as number);
       const parts = data.parts.map(part => {
         if (!Number.isSafeInteger(part.coefficient)) throw new SpecificationError("TLA+ translation requires integer coefficients");
         const value = this.position(part.path, part.measure, names);
-        return part.coefficient === 1 ? value : `(${part.coefficient} * ${value})`;
+        return part.coefficient === 1 ? value : `(${tlaInteger(part.coefficient as number)} * ${value})`;
       });
-      return `(${[...parts, String(data.constant)].join(" + ")})`;
+      return `(${[...parts, constant].join(" + ")})`;
     }
     return this.position(data.path, data.measure, names);
   }

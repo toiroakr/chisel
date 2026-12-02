@@ -1,0 +1,85 @@
+# ChiselTla
+
+A Lean 4 development proving that `src/tla.ts` translates a chisel machine to TLA+ faithfully.
+
+The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and `src/model.ts`, the TLA+ semantics, and the
+translation of `Compiler`). `ChiselTla/Agree.lean` proves that, for a rule or expression the translator accepts over a state and
+a command that keep what the schemas promise, the translated TLA+ is defined and means what TypeScript computes.
+
+Covered so far: booleans, integers, enum tags, null (the empty set in TLA+, so that it differs from every other value), arrays (sequences) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of two values of one kind (records by their fields in any order, arrays element by element), and the four orders of integers; integer linear terms (`2 * a + b + 3`); add, subtract and multiply of whole numbers (`Arith`, with the range of an integer TLC holds); a field that may be left out (one record per presence); array lengths (`Len`); `and`, `or`, `not`; `bind` and `map` (soundness only, like the quantifiers); `all` and `any` over arrays (soundness only: the schema here does not give the kind of the elements, so the typing leaves them to the translation validation); `choose`.
+`ChiselTla/Run.lean` adds the commands a step emits, the queue they wait in and the budget on the length of a run, as `follow` in
+`src/machine.ts` and the `Next` of the translated module have them: the head of the queue is run and what it emits goes to the end.
+A state or an emitted command the schemas do not take is reported by TLC as `TypeOK` broken, so when TLC reports a run as held, `TypeOK` is part of what it found held. Given
+the validation (`Machine.CComplete`), what TLC reports as held keeps every invariant at every state of every run TypeScript makes
+and every transition and every command's precondition at every step (`cheld_sound`), and what it reports as broken by an invariant,
+a transition or a precondition is a violation of that machine (`cbroken_invariant_sound`, `cbroken_transition_sound`,
+`cbroken_requires_sound`). A transition is not held to a step that leaves the state as it was; the precondition of a command must
+agree with whether it changed the state, and a command that stopped (an effect failed or the process died) may have written nothing
+yet, so only the other direction holds of it.
+
+The machine-level result is in `ChiselTla/Machine.lean`: for a machine of that fragment (a finite list of states and commands,
+a step that writes each field of the next state as an expression) the states TLC reaches are exactly the writings of the
+states TypeScript reaches (`reach_iff`), and TLC finds every invariant kept at every state it reaches exactly when
+TypeScript's machine keeps them at every state it reaches (`held_iff`). Writing null apart from every other value (`{}`), and an object with no field as `{{}}` since no TLA+ record has no field, is what
+makes that hold (`Val.enc_inj`); TLA+ compares a set with a set and a record with a record, never one with the other, as TLC does.
+
+`ChiselTla/Sound.lean` states what `checkMachineTla` can rely on, in the form it gets it. Soundness needs no typing: wherever
+the translated TLA+ is defined, TypeScript computes the value it writes (`Rule.sound`, `Expr.sound`), so a state TLC reaches
+is one TypeScript reaches (`reach_backward_sound`) and a violation TLC finds is one TypeScript has (`broken_sound`).
+Completeness is the statement the translation validation checks pair by pair (`Machine.Complete`); given it, "held" in TLA+
+is "held" for TypeScript (`held_sound`), and `Machine.complete_of_wf` shows the schemas' promise and the range premise (`Term.fits`) give it without running
+the validation.
+
+Effects (`Run.lean`): a transition may declare effects instead of a next state, each with the state it leaves and, when it can fail,
+the state it leaves then. `outcomesOf` lists what a run of the command can come to (every effect succeeds, each effect fails, and
+with `crashes` the process dies before an effect or after the last one), as `Outcomes(s, c)` of the translated module does. One
+definition serves both sides, so the proof shows the two sides agree, and the cases worked out by hand from the TLA+ text in
+`Run.lean` pin the definition itself. A died process drops the queue and a failed effect emits nothing.
+
+What each claim holds for, so that none is read wider than it is:
+
+- **The typed fragment.** `Rule.agree` and `Expr.agree` (the translation is defined and means what TypeScript computes) hold for what `Rule.ok` and `Expr.ty` accept, which is narrower than what `Compiler` accepts: the compiler also writes the quantifiers `all` and `any`, `bind`, `map` (an identity map over an array of integers) and arithmetic, which have only the soundness results (`Rule.sound`, `Expr.sound`: where the translation is defined, it is what TypeScript computes) and the translation validation, not an agreement theorem. The result for a machine (`reach_iff`, `held_iff`) is about a machine of the fragment `Machine` describes.
+- **Range.** This is about integer linear terms (`a + b - 2`; a linear term with a decimal part is not translated). TLC reads integers of 32 bits and refuses any operation whose result, or any literal, is past them, so a term whose constant, a coefficient, a product or a partial sum (added left to right, in the order the translator writes them) leaves 32 bits is refused by TLC (the report is `undetermined`) and is no value of the model of TLA+ (`tlinear`). TypeScript (`readLinear` in `src/rule.ts`) computes the same sum exactly and throws only on a total past the safe integers, so between 2^31 and 2^53 TypeScript has a value where TLC has none. `Term.fits` says that no linear term of what is evaluated is out of range at a state and a command; the agreement theorems, `Machine.Wf.update_fits` and `Machine.complete_of_wf` carry it as a premise, and no correspondence is claimed where it fails.
+- **Text.** TypeScript compares text as NFC and TLC compares what is written; the model compares code points. The two agree for text in NFC: `string()` parses to NFC, and the translator refuses a string it is given that is not in NFC (`Compiler.value`), which covers a `rawString()` value that keeps non-NFC text and a literal of a rule written in another form.
+- **Negative zero.** TLA+ has one zero, and `deepEqual` tells `-0` from `0` inside an array or a record, so the translator refuses a `-0` it is given as a value or a literal (`Compiler.value`); `Val.int` has no negative zero. A `-0` that arithmetic computes at run time (`multiply(-1, 0)`) is not a value the translator is given: TLA+ writes it as `0`, and the effect shows only where a state holds it inside an array or a record, which the translation validation compares for the states and commands it lists.
+- **One answer shape.** `Machine.effects` is one list of effect declarations for every command: a machine whose transition chooses, by the command, between a direct state and a list of effects, or between lists of different length, is outside what `Run.lean` covers, though `chisel` translates it and the translation validation compares it pair by pair.
+- **Field order.** The model takes a state as one of the listed states as a list, so a field written in another order than the schema lists them is not taken, though TypeScript parses the answer in schema order and TLA+ compares records by field name. `Machine.Ordered` (held by `Machine.Wf`) is the restriction: the update, and each effect of `Run.lean`, writes the fields in the order the states list them. The same holds of a command a transition emits: it is taken as one of the listed commands by its field list. A machine that writes them in another order is translated and validated, and the theorems say nothing of it. `Rule.fits` is conservative in the same way: it asks every term of a rule to fit, the right side of an `and` or `or` a short circuit would not evaluate included.
+- **The plan is accepted whole.** TypeScript reads a transition that declares effects against the schemas before it performs the first (every state an effect leaves, every state it leaves on failure, every command emitted), and refuses all of it if one is outside the domain; `TypeOK` of the outcome TLC chose cannot say so. `Machine.PlanOk` is that acceptance, `CReach` takes a step only where it holds, and the backward results (`cbroken_*`) take `Machine.CAccepts` as a premise: where TLC defines the outcomes of a command, TypeScript accepts the plan. That is the translation validation's second direction (a pair TypeScript refuses must not be accepted by the translation, `accepts what TypeScript refuses`).
+- **The outcomes are tied to the TLA+ text by a test, not by the theorems.** `outcomesOf` is one definition for both sides, so `touts_sound` shows two copies of it agree; that it is what the `Outcomes` of `src/tla.ts` computes rests on the cases worked out by hand in `Run.lean` and on `test/tla.test.ts` (`lists the outcomes of the effects as the model of the proof defines them`), which evaluates `Outcomes` of a generated module in tla-ts and compares it with those cases (the failure state each effect declares or the state before it, the death points, the success state), and on the translation validation of the step's effect records (`hasFailure`, `failure`).
+- **The completeness premise.** `Machine.Complete` and `Machine.CComplete` are what the translation validation checks of every reachable pair. A report with `validation.status: "validated"` checked all of them; one with `"sampled"` (past `validationLimit`) checked a spread, which does not establish the premise, so the results that rest on it (`held_sound`, `cheld_sound`) are about a validated report only.
+
+Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
+exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
+The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
+
+## Does the model compute what chisel computes?
+
+The theorems are about the semantics in `ChiselTla/Core.lean`, which were written by hand from `src/rule.ts` and `src/model.ts`.
+`conformance/generate.ts` builds about 6,000 rules with the term API a user writes them with (comparisons of every pair of
+operands and operator, connectives, `all` and `any`, linear terms, lengths, absent fields, records with their keys in another order),
+evaluates them against several states and commands with the real `holds`, and writes the answers; `lake exe conformance` evaluates
+the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. Changing the model (an absent side,
+the order of strings, the equality of records, a quantifier of an empty array) makes it report differences.
+
+The TLA+ side is checked the same way. For every rule the translator accepts (`Compiler.rule`, exported only for this script), the
+script writes the formula the translator prints, puts the state and the command in as the translator writes values, and has tla-ts
+evaluate it (`TRUE` is a held invariant, `FALSE` a violated one, anything else is TLC refusing the formula). `lake exe conformance`
+then compares that with the model of TLA+ (`TForm.eval` of `Rule.translate`): where the model defines the formula, tla-ts must give
+the same answer; where the model leaves it undefined, tla-ts may refuse, or answer what chisel computes. This is what showed that TLC
+refuses `<<5>> = <<"b">>` while `<<5>> = <<"b", "c">>` is FALSE, which `TVal.compat` now models, and that an equality of two
+arrays is therefore left out of what `Rule.ok` types.
+
+```sh
+npx tsx lean/conformance/generate.ts lean/conformance/vectors.json   # from the repository root
+cd lean && mise exec -- lake build conformance && mise exec -- lake exe conformance conformance/vectors.json
+```
+
+The conformance vectors are rules (`holds` and the formula printed for it). Arithmetic and `choose` expressions are not among them: the
+model of `arith` rests on soundness (`Expr.sound`) and on the translation validation, which compares the translated `Step` with
+`evaluateCommand` for every reachable state.
+
+```sh
+cd lean
+mise install     # Lean 4.36.0, pinned in mise.toml for Apple Silicon macOS (elsewhere use elan: lean-toolchain pins the same version)
+mise exec -- lake build
+```

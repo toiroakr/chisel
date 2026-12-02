@@ -1,0 +1,170 @@
+import ChiselTla.Core
+
+/-!
+# Equality of records and arrays is written as equality in TLA+
+
+`deepEqual` in TypeScript (the keys of a record in any order, the elements of an array in order) and `=` in TLA+ (a
+record is a function, equal when the domains and the values are; a sequence is equal element by element) agree on the
+values a machine holds, written as TLA+ values. An object with no field is written `{{}}`, a set, since no record has no
+field; TLA+ compares a set with a set and a record with a record, never one with the other.
+-/
+namespace ChiselTla
+
+mutual
+  theorem deepEq_enc : ∀ (a b : Val), TVal.deepEq a.enc b.enc = Val.deepEq a b
+    | .obj xs, .obj ys => by
+      cases xs with
+      | nil =>
+        cases ys with
+        | nil => simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq, fieldsIn]
+        | cons y ys' => simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+      | cons x xs' =>
+        cases ys with
+        | nil => simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+        | cons y ys' =>
+          show TVal.deepEq (TVal.ofRec (encFields (x :: xs'))) (TVal.ofRec (encFields (y :: ys'))) =
+            Val.deepEq (.obj (x :: xs')) (.obj (y :: ys'))
+          rw [ofRec_encFields_cons, ofRec_encFields_cons]
+          simp only [TVal.deepEq, Val.deepEq, encFields_eq, List.length_map]
+          rw [← encFields_eq, ← encFields_eq, fieldsIn_enc (x :: xs') (y :: ys')]
+    | .arr xs, .arr ys => by
+      simp only [Val.enc, TVal.deepEq, Val.deepEq]
+      exact listEq_enc xs ys
+    | .bool _, .bool _ => rfl
+    | .int _, .int _ => rfl
+    | .tag _, .tag _ => rfl
+    | .null, .null => rfl
+    | .bool _, .int _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .bool _, .tag _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .bool _, .null => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .bool _, .obj os2 => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .bool _, .arr _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .int _, .bool _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .int _, .tag _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .int _, .null => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .int _, .obj os2 => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .int _, .arr _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .tag _, .bool _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .tag _, .int _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .tag _, .null => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .tag _, .obj os2 => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .tag _, .arr _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .null, .bool _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .null, .int _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .null, .tag _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .null, .obj os2 => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .null, .arr _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .obj os1, .bool _ => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .obj os1, .int _ => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .obj os1, .tag _ => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .obj os1, .null => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .obj os1, .arr _ => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+    | .arr _, .bool _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .arr _, .int _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .arr _, .tag _ => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .arr _, .null => by simp [Val.enc, TVal.deepEq, Val.deepEq]
+    | .arr _, .obj os2 => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields, TVal.deepEq, Val.deepEq]
+
+  theorem fieldsIn_enc : ∀ (xs ys : List (String × Val)),
+      tfieldsIn (encFields xs) (encFields ys) = fieldsIn xs ys
+    | [], _ => rfl
+    | (k, v) :: rest, ys => by
+      have h1 : lookup (encFields ys) k = (lookup ys k).map Val.enc := by
+        rw [encFields_eq]; exact lookup_map Val.enc ys k
+      simp only [encFields, tfieldsIn, fieldsIn, h1]
+      cases hl : lookup ys k with
+      | none => simp
+      | some w => simp [deepEq_enc v w, fieldsIn_enc rest ys]
+
+  theorem listEq_enc : ∀ (xs ys : List Val), tlistEq (encList xs) (encList ys) = listEq xs ys
+    | [], [] => rfl
+    | x :: xs, y :: ys => by
+      simp only [encList, tlistEq, listEq, deepEq_enc x y, listEq_enc xs ys]
+    | [], _ :: _ => by simp [encList, tlistEq, listEq]
+    | _ :: _, [] => by simp [encList, tlistEq, listEq]
+end
+
+/-- A value and what it is written as have one kind. -/
+theorem Val.enc_sort (v : Val) : v.enc.sort = v.ty := by
+  cases v with
+  | obj fs => cases fs <;> rfl
+  | _ => rfl
+
+/-- The kind of TLA+ value a value is written as. -/
+def Val.tkind : Val → TKind
+  | .bool _ => .bool
+  | .int _ => .int
+  | .tag _ => .str
+  | .null => .set
+  | .obj [] => .set
+  | .obj (_ :: _) => .func
+  | .arr _ => .seq
+
+theorem tkind_enc (v : Val) : v.enc.tkind = v.tkind := by
+  cases v with
+  | obj fs => cases fs <;> rfl
+  | _ => rfl
+
+/-- `=` of two written values is `deepEqual` of the values, defined only when they are written as one kind of TLA+ that TLC
+can compare. -/
+theorem same_enc (a b : Val) :
+    TVal.same a.enc b.enc = if a.tkind = b.tkind ∧ a.enc.compat b.enc = true then some (Val.deepEq a b) else none := by
+  simp [TVal.same, tkind_enc, deepEq_enc]
+
+/-- Two values with an order of zero are `deepEqual`. -/
+theorem ordering_zero (a b : Val) (h : ordering a b = some 0) : Val.deepEq a b = true := by
+  cases a <;> cases b <;> simp_all [ordering, Val.deepEq] <;>
+    first | omega | (split at h <;> simp_all) | (split at h <;> split at h <;> simp_all)
+
+/-- `compares` reads two values alike exactly when `deepEqual` does. -/
+theorem alike_eq (a b : Val) : a.alike b = Val.deepEq a b := by
+  unfold Val.alike
+  by_cases h : ordering a b = some 0
+  · simp [h, ordering_zero a b h]
+  · simp [h]
+
+/-- Where `=` is defined of two written values, it is `compares`' reading of the values. -/
+theorem same_sound (a b : Val) {r : Bool} (h : TVal.same a.enc b.enc = some r) : a.alike b = r := by
+  rw [same_enc] at h
+  split at h
+  · simp only [Option.some.injEq] at h
+    rw [alike_eq, h]
+  · simp at h
+
+/-- Two values of one kind of the typing that is not a record are written as one kind of TLA+. -/
+theorem tkind_of_ty (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) : a.tkind = b.tkind := by
+  cases a <;> cases b <;> simp_all [Val.ty, Val.tkind]
+
+/-- Two values of one kind of the typing that are neither records nor arrays are ones TLC can compare. -/
+theorem compat_of_ty (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) (hna : a.ty ≠ .arr) :
+    a.enc.compat b.enc = true := by
+  cases a <;> cases b <;> simp_all [Val.ty, Val.enc, TVal.compat]
+
+/-- Of two values of one kind of the typing that are neither records nor arrays, `=` is defined in TLA+ and is
+`compares`' reading. -/
+theorem same_complete (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) (hna : a.ty ≠ .arr) :
+    TVal.same a.enc b.enc = some (a.alike b) := by
+  have hc : a.tkind = b.tkind ∧ a.enc.compat b.enc = true :=
+    ⟨tkind_of_ty a b hab hne, compat_of_ty a b hab hne hna⟩
+  rw [same_enc, if_pos hc, alike_eq]
+
+/-! How values are written, worked out by hand from `Compiler.value` and the tests of `test/tla.test.ts` (which write an empty
+object as `{{}}`, null as `{}` and an empty array as `<<>>`). -/
+
+example : (Val.null).enc = TVal.emptySet := rfl
+example : (Val.obj []).enc = TVal.emptyObject := rfl
+example : (Val.arr []).enc = TVal.seq [] := rfl
+example : (Val.obj [("a", .int 1)]).enc = TVal.record [("a", .int 1)] := rfl
+-- null and the empty object are both sets, so TLA+ compares them (`{} = {{}}` is false); a set is never compared with a
+-- record or a sequence, which TLC refuses.
+example : TVal.same TVal.emptySet TVal.emptyObject = some false := rfl
+example : TVal.same TVal.emptyObject (TVal.record [("a", .int 1)]) = none := rfl
+example : TVal.same (TVal.seq []) (TVal.seq [.int 1]) = some false := rfl
+-- Observed with tla-ts: sequences of different lengths are unequal, the same length compares elements, and two elements of
+-- different kinds are refused only when the elements before them were equal.
+example : TVal.same (TVal.seq [.int 5]) (TVal.seq [.str "b", .str "c"]) = some false := by decide
+example : TVal.same (TVal.seq [.int 5]) (TVal.seq [.str "b"]) = none := by decide
+example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 6, .str "b"]) = some false := by decide
+example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 5, .str "b"]) = none := by decide
+
+end ChiselTla
