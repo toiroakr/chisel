@@ -43,7 +43,7 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
 
 These are outside what any theorem or the conformance run covers; the README states each as a limit:
 
-- Numbers: TLC reads integers of 32 bits, TypeScript up to 2^53 − 1, the largest safe integer (`Rule.fits`, `Term.fits`); decimals other than as an operand of a comparison, and rationals and temporal values in any form, are refused by the
+- Numbers: TLC reads integers of 32 bits, TypeScript up to 2^53 − 1, the largest safe integer (`Rule.fits`, `Term.fits`); division, rounding and `quotient` of decimals, and rationals and temporal values in any form, are refused by the
   translator.
 - Null is the model value `Null` (`CONSTANT Null` in every module, `CONSTANT Null = Null` in its configuration): that TLC finds it equal to itself and different from a value of any
   other kind rests on TLC's reading of a model value, which the conformance vectors observe (null against booleans, integers, tags, sequences and records) but no theorem proves.

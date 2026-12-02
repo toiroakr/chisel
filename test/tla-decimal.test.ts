@@ -66,4 +66,41 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
     expect(report.status).toBe("undetermined");
     expect(JSON.stringify(report)).toContain("TLC reads integers");
   });
+
+  describe("a decimal written in an update", () => {
+    const Money = c.decimal(2).min(D("0")).max(D("0.05"));
+    const Wallet = c.object({ balance: Money });
+    const moving = (label: string, step: (state: any) => any, initial = "0.02") => c.specifyMachine(c.machine(label, {
+      state: Wallet, command: c.boolean(), initial: [{ balance: D(initial) }],
+      update: (state: any) => ({ state: { balance: step(state) } }),
+    }), { invariants: [c.invariant<any>("within range", s => s.balance.$lte(D("0.05")))] });
+
+    it("writes a constant at the scale of the field", async () => {
+      await agree(moving("constant", () => D("0.03")), "held");
+    });
+
+    it("adds a decimal to a field and caps it with a choice", async () => {
+      await agree(moving("capped", state => c.choose(state.balance.$lt(D("0.05")), c.arithmetic("add", state.balance, D("0.01")), state.balance)), "held");
+    });
+
+    it("subtracts, and the field's own bound breaks below zero", async () => {
+      await agree(moving("below zero", state => c.arithmetic("subtract", state.balance, D("0.03"))), "broken");
+    });
+
+    it("multiplies by a decimal of another scale", async () => {
+      // 0.02 * 2.5 = 0.05, which a count of hundredths holds exactly: the product is worked out in thousandths.
+      await agree(moving("scaled", state => c.choose(state.balance.$lt(D("0.05")), c.arithmetic("multiply", state.balance, D("2.5")), state.balance)), "held");
+    });
+
+    it("keeps a product with trailing zeros past the places of the field, as TypeScript does", async () => {
+      await agree(moving("trailing zero", state => c.choose(state.balance.$eq(D("0.02")), c.arithmetic("multiply", state.balance, D("0.5")), state.balance), "0.02"), "held");
+    });
+
+    it("leaves the check undetermined where the product would have digits past the field's", async () => {
+      const spec = moving("too fine", state => c.arithmetic("multiply", state.balance, D("0.5")), "0.01");
+      // TypeScript refuses the next state (more places than the field keeps); TLC meets an evaluation error, so it reports no verdict at all.
+      expect(c.checkMachine(spec).status).toBe("broken");
+      expect((await c.checkMachineTla(spec)).status).toBe("undetermined");
+    });
+  });
 });
