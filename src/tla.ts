@@ -301,7 +301,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   const names = ["initial", "state contract", "emitted commands", ...machine.invariants.map(item => item.name), ...machine.transitions.map(item => item.name),
     ...requiredTags.flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
   try {
-    const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+    const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
     const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
     const stateOK = compiler.schema(machine.state as AnySchema, "s");
     const commandOK = compiler.schema(machine.command as AnySchema, "c");
