@@ -143,8 +143,9 @@ cd lean && mise exec -- lake build conformance && mise exec -- lake exe conforma
 
 The conformance vectors are rules (`holds` and the formula printed for it) and expressions (`choose`, `bind`, `map` and the arithmetic of
 whole numbers, run with `interpret` and compared with the model and, where the translator writes them, with tla-ts). `fold`, `call`, text and temporal
-expressions are not among them: the model of those rests on soundness (`Expr.sound`) and on the translation validation, which compares the
-translated `Step` with `evaluateCommand` for every reachable state.
+expressions are not among them, and are outside the Lean expression model altogether (`Expr` has no form for them); the translation validation
+compares the translated `Step` with `evaluateCommand` for every reachable state, and the soundness of the arithmetic (`Expr.sound`) is about
+the forms the model has.
 
 ```sh
 cd lean
