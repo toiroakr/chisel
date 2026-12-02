@@ -31,6 +31,14 @@ describe("TLA+ translation of executable machines", () => {
     expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
     expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
+  it("writes a negative literal operand of a product in parentheses, which TLA+ needs", async () => {
+    const State = c.object({ n: c.int().min(-3).max(3) });
+    const machine = c.machine("negative factor", { state: State, command: c.boolean(), initial: [{ n: 1 }],
+      update: state => ({ state: { n: c.arithmetic("multiply", state.n, -1) } }) });
+    const spec = c.specifyMachine(machine);
+    expect(c.toTla(spec).source).toContain("(-1)");
+    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "held" });
+  });
   it("keeps field names that are not TLA+ identifiers", async () => {
     const State = c.object({ "foo-bar": c.boolean() });
     const machine = c.machine("field names", { state: State, command: c.boolean(), initial: [{ "foo-bar": false }],

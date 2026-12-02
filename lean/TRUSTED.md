@@ -17,8 +17,8 @@ Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
 `ChiselTla/Core.lean` states the semantics of `src/rule.ts` and `src/model.ts` (what `holds` and the model expressions compute) as Lean definitions.
 Nothing proves that these are what the TypeScript computes: the TypeScript runtime interpreter is trusted, and the model is checked against it by
 `conformance/generate.ts` and `lake exe conformance`, which evaluate the same rules with the real `holds` and with the model and count every vector on
-which they differ (and print the details of the first ten) (version 1 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
-Arithmetic and `choose` expressions are not among the vectors.
+which they differ (and print the details of the first ten) (version 2 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
+Expressions are among them: `choose`, `bind`, `map` and the arithmetic of whole numbers, run with the real `interpret` (a run that throws is a vector the model must also leave without a value), and on the TLA+ side the translated expression is compared with the value chisel computed. `fold`, `call`, text and temporal expressions, and arithmetic past TLC's 32 bits (whose answer cannot be written in TLA+) are not in them.
 
 ## Written by hand, checked by sampling: the model of TLA+
 
@@ -54,5 +54,5 @@ These are outside what any theorem or the conformance run covers; the README sta
 
 ## The vector format
 
-`conformance/vectors.json` is `{ "version": 1, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
+`conformance/vectors.json` is `{ "version": 2, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
 Change `VECTOR_VERSION` in `conformance/generate.ts` and `vectorVersion` in `Conformance.lean` together when the format changes.
