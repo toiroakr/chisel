@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.3.4
+
+### Patch Changes
+
+- efabe34: `proveEquivalent` and `proveProperty` now translate fields of every kind with a Lean type of its own (booleans, enums, strings, nested objects, optionals, sums, arrays, any depth of place), `length`, `all`/`any`, string relations, `concat` and `construct`, hold integers to the safe range, and report what a proof covers in `scope`.
+- ef99f89: Write a negative literal operand of a product in parentheses in the TLA+ translation: `x * -2` is a precedence conflict that tla-ts and TLC refuse, so a model multiplying by a negative constant was reported `undetermined`.
+- afb2cd6: The TLA+ translation writes null as a TLC model value (`CONSTANT Null`), so a sequence or a record can be compared with null as in TypeScript. The Lean model and its agreement theorems cover it. `prove-machine` has no model value and still refuses that comparison.
+- 5335897: The TLA+ translation takes decimals in comparisons: a `decimal(scale)` state or command field is written as the integer count of units of its last digit, and a comparison is written in units of the finest scale on its two sides. Lean proves that this comparison agrees with the exact decimal comparison (`dec_cmp_agree`), and translation validation checks the encoding of each state.
+
 ## 0.3.3
 
 ### Patch Changes
