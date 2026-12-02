@@ -220,15 +220,16 @@ def tevalUpd (e : TEnv) (u : List (String × TExpr)) (ks : List String) : Option
 
 /-- The model reads a record by its fields in the order they are written, and a state is taken when it is one of the listed states as a
 list. TypeScript parses an answer in the order of the schema and TLA+ compares records by field name, so the two agree with the model
-only where the update (and each effect of `Run.lean`) writes the fields in the order the states list them: an update that writes
+only where the update (and each effect of `Run.lean`) writes the fields in the order some listed state lists them (a state that holds a field that may be left out and one that does not are two layouts, and the update may write either): an update that writes
 `{b, a}` for states listed `{a, b}` is a state both reach, which the model does not take. `Machine.Ordered` is the restriction, held
 by `Machine.Wf`, so the results below are about machines that write their fields in the order of their schema. A command a transition
 emits is read the same way (`Machine.PlanOk` takes it as one of the listed commands by its field list), so an emitted command written in
 another order than `m.commands` lists is outside this restriction too: translated and validated, but not covered by the theorems. -/
 def Machine.Ordered (m : Machine) : Prop :=
-  (∀ s ∈ m.states, m.update.map Prod.fst ++ m.carry.filter (fun k => k ∈ s.map Prod.fst) = s.map Prod.fst) ∧
-  (∀ ds, m.effects = some ds → ∀ d ∈ ds, ∀ s ∈ m.states,
-    d.after.map Prod.fst = s.map Prod.fst ∧ ∀ fl, d.failure = some fl → fl.map Prod.fst = s.map Prod.fst)
+  (∀ s ∈ m.states, ∃ s' ∈ m.states, m.update.map Prod.fst ++ m.carry.filter (fun k => k ∈ s.map Prod.fst) = s'.map Prod.fst) ∧
+  (∀ ds, m.effects = some ds → ∀ d ∈ ds,
+    (∃ s' ∈ m.states, d.after.map Prod.fst = s'.map Prod.fst) ∧
+    ∀ fl, d.failure = some fl → ∃ s' ∈ m.states, fl.map Prod.fst = s'.map Prod.fst)
 
 /-- The states TypeScript reaches. -/
 inductive Reach (m : Machine) : Rec → Prop
