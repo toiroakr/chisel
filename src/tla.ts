@@ -87,6 +87,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const source = [
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
+    "CONSTANT Null",
     `VARIABLES state, pending, previous, depth${effectful ? ", stopped" : ""}${preconditions.length > 0 ? ", last" : ""}`,
     `MaxCommands == ${maxCommands}`,
     `StateDomain == ${stateSet}`,
@@ -102,7 +103,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
     "====",
   ].join("\n");
-  const config = `INIT Init NEXT Next INVARIANT TypeOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} ${preconditions.map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget CHECK_DEADLOCK FALSE`;
+  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} ${preconditions.map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget CHECK_DEADLOCK FALSE`;
   return { name, source, config, states: states.values.length, commands: commands.values.length };
 }
 
@@ -113,7 +114,7 @@ function explained(message: string): string {
   if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer: TLA+ orders integers only, so compare enums, booleans and strings with == or !=";
   if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
   if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
-  if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (a sequence or a record with null, which is the empty set there, or values of different kinds); compare values of one kind";
+  if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (values of different kinds); compare values of one kind";
   return message;
 }
 
@@ -247,6 +248,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const source = [
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
+    "CONSTANT Null",
     `VARIABLES ${variables.join(", ")}`,
     `Copies == <<${options.copies.map(command => compiler.value(command, new Map())).join(", ")}>>`,
     `Step(s, c) == ${step}`,
@@ -279,7 +281,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     "====",
   ].join("\n");
-  const config = `INIT Init NEXT Next INVARIANT NoEmission INVARIANT WritesKnown INVARIANT StateOK INVARIANT PlanOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} CHECK_DEADLOCK FALSE`;
+  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT NoEmission INVARIANT WritesKnown INVARIANT StateOK INVARIANT PlanOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} CHECK_DEADLOCK FALSE`;
   return { name, source, config, states: 0, commands: options.copies.length };
 }
 
@@ -401,11 +403,12 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
   private next = 0;
-  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema) {}
+  // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
+  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {}
 
   value(value: unknown, names: Names, result = false): string {
-    // No value a machine holds is a TLA+ set, so the empty set stands for null apart from every other value.
-    if (value === null) return "{}";
+    // Null is a model value (CONSTANT Null in the module), which TLC compares with every kind and finds equal only to itself; the proof engine has none, so there the empty set stands for it, as no value a machine holds is a set.
+    if (value === null) return this.proving ? "{}" : "Null";
     if (isTerm(value)) return this.term(termData(value), names);
     const node = nodeOf(value);
     if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result)} ELSE ${this.value(node.no, names, result)})`;
@@ -669,7 +672,7 @@ export class Compiler {
     return `(\\${rule.kind === "all" ? "A" : "E"} ${variable} \\in ${collection}: ${this.rule(rule.each, elements, self)})`;
   }
 
-  // What TLC can compare: integers order, and a sequence or a record is never compared with null, which is the empty set there.
+  // What TLC can compare: integers order, and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
   private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): void {
     const kindOf = (operand: unknown): string | undefined => {
       if (operand === null) return "null";
@@ -691,7 +694,7 @@ export class Compiler {
       if (other !== undefined) throw new SpecificationError(`TLA+ translation cannot order ${other === "enum" ? "an enum" : `a ${other}`} with ${rule.operator}: TLA+ orders integers only. Compare with == or !=, or check the machine with checkMachine`);
     }
     const sequenceOrRecord = (kind: string | undefined) => kind === "array" || kind === "object" || kind === "variants";
-    if ((left === "null" && sequenceOrRecord(right)) || (right === "null" && sequenceOrRecord(left))) {
+    if (this.proving && ((left === "null" && sequenceOrRecord(right)) || (right === "null" && sequenceOrRecord(left)))) {
       throw new SpecificationError("TLA+ translation cannot compare a sequence or a record with null: null is the empty set there, and TLC refuses to compare a set with them. Compare with a case of a sum instead");
     }
   }

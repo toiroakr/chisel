@@ -33,9 +33,9 @@ export type ValidationOutcome =
   | { readonly kind: "mismatch"; readonly mismatches: readonly TranslationMismatch[]; readonly validation: TranslationValidation }
   | { readonly kind: "unvalidated"; readonly reason: string };
 
-// A value as TLA+ writes it: a record by its field names, a sequence for an array, `{}` for null, which no value a machine holds is.
+// A value as TLA+ writes it: a record by its field names, a sequence for an array, the model value `Null` for null.
 function render(value: unknown, depth = 0): string {
-  if (value === null) return "{}";
+  if (value === null) return "Null";
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
@@ -125,7 +125,7 @@ export async function validateTranslation<State, Command>(
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state)}, ${render(pair.command)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
-  const header = ["EXTENDS Naturals, Integers, Sequences", "VARIABLE bad", lineOf(translated, "Step(s, c)")];
+  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Step(s, c)")];
   const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
     `StateDomain == {${states.map(render).join(", ")}}`,
@@ -139,7 +139,7 @@ export async function validateTranslation<State, Command>(
     "Init == bad = Bad", "Next == bad' = bad", "Clean == bad = {}",
   ];
   const run = async (source: string, config: string) => { try { return await check({ source, config }); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
-  const result = await run(["---- MODULE Validate ----", ...header, ...body, "===="].join("\n"), "INIT Init NEXT Next INVARIANT Clean CHECK_DEADLOCK FALSE");
+  const result = await run(["---- MODULE Validate ----", ...header, ...body, "===="].join("\n"), "CONSTANT Null = Null INIT Init NEXT Next INVARIANT Clean CHECK_DEADLOCK FALSE");
   if (result instanceof Error) return { kind: "unvalidated", reason: `the translation could not be validated: ${result.message}` };
   if (result.status === "success") return { kind: "agrees", validation };
   if (result.status !== "invariant-violation" || result.violation === undefined) {
@@ -154,7 +154,7 @@ export async function validateTranslation<State, Command>(
     const pair = chosen[index]!;
     const probe = await run(["---- MODULE Probe ----", ...header, `StateDomain == {${states.map(render).join(", ")}}`, "VARIABLE probe", `Proj(r) == ${body.find(line => line.startsWith("Proj"))!.slice("Proj(r) == ".length)}`,
       `PInit == probe = Proj(Step(${render(pair.state)}, ${render(pair.command)}))`, "PNext == probe' = probe", "Never == probe # probe", "===="].join("\n").replace("VARIABLE bad\n", "").replace("VARIABLE probe", "VARIABLE probe"),
-      "INIT PInit NEXT PNext INVARIANT Never CHECK_DEADLOCK FALSE");
+      "CONSTANT Null = Null INIT PInit NEXT PNext INVARIANT Never CHECK_DEADLOCK FALSE");
     const translatedText = !(probe instanceof Error) && probe.status === "invariant-violation" && probe.violation !== undefined ? formatValue(probe.violation.trace[0]!.state.probe!) : undefined;
     mismatches.push({ what: expected[index]!.refused ? "accepts what TypeScript refuses" : "step", state: pair.state, command: pair.command, expected: expected[index]!.refused ? "TypeScript refuses it" : expected[index]!.text, ...(translatedText === undefined ? {} : { translated: translatedText }) });
   }

@@ -150,7 +150,7 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
         | bool _ => simp [hu, he] at h
         | int _ => simp [hu, he] at h
         | str _ => simp [hu, he] at h
-        | emptySet => simp [hu, he] at h
+        | null => simp [hu, he] at h
         | emptyObject => simp [hu, he] at h
         | record _ => simp [hu, he] at h
   | some ds =>
@@ -173,7 +173,7 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
         | bool _ => simp [hf, he] at h
         | int _ => simp [hf, he] at h
         | str _ => simp [hf, he] at h
-        | emptySet => simp [hf, he] at h
+        | null => simp [hf, he] at h
         | emptyObject => simp [hf, he] at h
         | record _ => simp [hf, he] at h
 
@@ -691,8 +691,14 @@ theorem tfieldsCompat_enc (r : Rec) : ∀ r' : Rec, (r'.map Prod.fst).Nodup → 
       simp only [TVal.same] at hs
       split at hs
       · rename_i hcond
-        simp [hcond.1, hcond.2, ih hn.2 hrest]
-      · simp at hs
+        simp [TVal.kindOk, hcond.1, hcond.2, ih hn.2 hrest]
+      · split at hs
+        · rename_i hnul
+          have hok : (TVal.kindOk v.enc a.enc && TVal.compat v.enc a.enc) = true := by
+            rcases hnul with h | h <;> cases ha' : a.enc <;> cases hv' : v.enc <;>
+              simp_all [TVal.kindOk, TVal.compat, TVal.tkind]
+          simp [hok, ih hn.2 hrest]
+        · simp at hs
 
 /-- Of two states of the machine, `=` in TLA+ is defined and is `deepEqual`. -/
 theorem same_states {m : Machine} (hreg : m.Regular) {s s' : Rec} (hs : s ∈ m.states) (hs' : s' ∈ m.states) :
