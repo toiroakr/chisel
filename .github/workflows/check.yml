@@ -46,13 +46,18 @@ jobs:
           fi
           npm run version-packages
 
+  lean:
+    name: Lean
+    uses: ./.github/workflows/lean.yml
+
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [test, changeset]
+    needs: [test, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           TEST: ${{ needs.test.result }}
           CHANGESET: ${{ needs.changeset.result }}
-        run: test "$TEST" = "success" && test "$CHANGESET" = "success"
+          LEAN: ${{ needs.lean.result }}
+        run: test "$TEST" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
