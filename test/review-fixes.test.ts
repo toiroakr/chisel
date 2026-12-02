@@ -15,7 +15,7 @@ describe("things the function-based root keeps to itself", () => {
     const template = { result: { at: new Date(1000), nested: { n: 1 } }, effects: [] as never[] };
     const Out = c.variants("t", { ok: c.object({ at: c.jsDate(), nested: c.object({ n: c.int() }) }) });
     const behavior = c.behavior("fresh", { input: c.variants("k", { r: c.object({}) }), result: Out, effects: c.variants("e", { none: c.object({}) }) });
-    const implementation = c.implement(behavior, { cases: { r: c.model("r", () => ({ ...template, result: { t: "ok" as const, at: new Date(1000), nested: { n: 1 } } })) } as never, controls: {} });
+    const implementation = c.implement(behavior, { cases: { r: c.model("r", () => ({ ...template, result: { t: "ok" as const, ...template.result } })) } as never, controls: {} });
     const first = c.performSync(implementation, { k: "r" } as never) as { result: { at: Date } };
     first.result.at.setTime(0);
     const second = c.performSync(implementation, { k: "r" } as never) as { result: { at: Date } };
