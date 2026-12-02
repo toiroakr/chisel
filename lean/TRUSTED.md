@@ -36,7 +36,7 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
 - **The outcomes of effects** are one definition (`outcomesOf`) for both sides; that it is what the `Outcomes` of `src/tla.ts` computes rests on
   `test/tla.test.ts` and on the validation of the step's effect records.
 - **Schema validation** (`Schema.parse`, NFC normalisation, invariants of a field) is the TypeScript the model assumes: the theorems take a state and a
-  command that keep what the schemas promise. `proveMachine` is proved for schemas without refinements only.
+  command that keep what the schemas promise. `proveMachine` is proved for state and command schemas that are objects of integer, boolean, enum and string fields, each possibly with invariants (premises `FlatSchema.Good`); nested objects, arrays, sums and invariants on a whole object are not covered.
 - **The budget** is held by `Budget` of the module; `budget_exhaustive` and `budget_exceeded` relate it to the unbounded run.
 
 ## The boundary of the correspondence
