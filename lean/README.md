@@ -48,6 +48,18 @@ What each claim holds for, so that none is read wider than it is:
 - **The outcomes are tied to the TLA+ text by a test, not by the theorems.** `outcomesOf` is one definition for both sides, so `touts_sound` shows two copies of it agree; that it is what the `Outcomes` of `src/tla.ts` computes rests on the cases worked out by hand in `Run.lean` and on `test/tla.test.ts` (`lists the outcomes of the effects as the model of the proof defines them`), which evaluates `Outcomes` of a generated module in tla-ts and compares it with those cases (the failure state each effect declares or the state before it, the death points, the success state), and on the translation validation of the step's effect records (`hasFailure`, `failure`).
 - **The completeness premise.** `Machine.Complete` and `Machine.CComplete` are what the translation validation checks of every reachable pair. A report with `validation.status: "validated"` checked all of them; one with `"sampled"` (past `validationLimit`) checked a spread, which does not establish the premise, so the results that rest on it (`held_sound`, `cheld_sound`) are about a validated report only.
 
+Interleavings (`ChiselTla/Interleave.lean`): `interleavingsToTla` runs each copy of a command as `Begin(p)` and `Run(p)` over
+one shared state, with a version counter that an effect declaring `ifUnchanged` is refused on. `IReach` is the writing
+`checkInterleavings` makes (a copy is `idle`, `running`, `finished` or `refused`), `TIReach` the configurations TLC reaches, and
+the two simulate each other (`ireach_forward`, `ireach_backward`; the TLA+ side keeps one record per copy where the module keeps
+one function per variable, which is a packaging difference only). Two hypotheses carry what the translation validation checks:
+`Machine.Regular` (the states list the same fields, and where two states hold a field a `deepEqual` pair is one TLA+ can compare)
+and `Machine.IComplete` (wherever TypeScript answers a command at a reachable configuration, the module answers its encoding).
+Given them, what TLC reports as held keeps every invariant at every state of every interleaving and every transition at every
+write that changed the state (`iheld_sound`), and a violation it reports is one of that machine (`ibroken_invariant_sound`,
+`ibroken_transition_sound`). A configuration where a command emitted a command is left out (`unsupported`, which only grows), and
+an effect that writes a key the state does not have is left out too, since TypeScript throws on it.
+
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.

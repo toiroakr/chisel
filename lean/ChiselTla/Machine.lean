@@ -96,14 +96,22 @@ abbrev TRec := List (String × TVal)
 structure EffDecl where
   after : List (String × Expr)
   failure : Option (List (String × Expr))
+  /-- The fields the effect declares it writes (`writes`), where it does. -/
+  writes : Option (List String) := none
+  /-- Whether the effect is refused when the state changed since the command read it (`ifUnchanged`). -/
+  ifUnchanged : Bool := false
 
 structure TEffDecl where
   after : List (String × TExpr)
   failure : Option (List (String × TExpr))
+  writes : Option (List String) := none
+  ifUnchanged : Bool := false
 
 def EffDecl.translate (d : EffDecl) : TEffDecl where
   after := d.after.map (fun p => (p.1, p.2.translate))
   failure := d.failure.map (fun fl => fl.map (fun p => (p.1, p.2.translate)))
+  writes := d.writes
+  ifUnchanged := d.ifUnchanged
 
 /-- A machine: its states and commands are finite and listed, and a step writes each field of the next state. -/
 structure Machine where
