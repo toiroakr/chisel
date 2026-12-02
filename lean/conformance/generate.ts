@@ -117,7 +117,7 @@ const names = new Map([["state", "S"], ["command", "C"]]);
 // The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
 const tlaErrors: string[] = [];
-const tlaValue = async (formula: string, stateText: string, commandText: string, table: string[]): Promise<boolean | null> => {
+const tlaValue = async (formula: string, stateText: string, commandText: string, table: string[] = []): Promise<boolean | null> => {
   const rank = table.length === 0 ? [] : [`Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`, "RankOf(x) == CHOOSE i \\in 1..Len(Rank): Rank[i] = x"];
   const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", ...rank, "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
     "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
