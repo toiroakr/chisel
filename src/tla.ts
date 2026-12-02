@@ -433,7 +433,17 @@ class Compiler {
       if (!parsed.success) throw new SpecificationError("TLA+ translation cannot preserve invalid constructor");
       return this.value(parsed.value, names, result);
     }
-    if (node?.kind === "operation") throw new SpecificationError("TLA+ translation cannot preserve intermediate arithmetic validation");
+    if (node?.kind === "operation") {
+      // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
+      // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
+      const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
+      if (symbol !== undefined && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+        return `(${this.value(node.left, names)} ${symbol} ${this.value(node.right, names)})`;
+      }
+      throw new SpecificationError(symbol === undefined
+        ? `TLA+ translation cannot preserve ${node.operator}: it translates add, subtract and multiply of whole numbers only`
+        : `TLA+ translation cannot preserve ${node.operator} of anything but whole numbers: both sides must be integer fields, integers or the length of an array, since TLA+ has one kind of integer and TypeScript refuses a number with a bigint, a decimal or a rational`);
+    }
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
     if (typeof value === "string") return tlaString(value);
     if (typeof value === "boolean") return String(value).toUpperCase();
@@ -458,6 +468,21 @@ class Compiler {
       return `[${key} \\in ${set(fields.map(([field]) => JSON.stringify(field)))} |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.value(child, names)}`).join(" [] ")}]`;
     }
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
+  }
+
+  // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
+  // integer fields, or arithmetic and a choice of such.
+  private wholeNumber(operand: unknown, names: Names): boolean {
+    if (typeof operand === "number") return Number.isSafeInteger(operand);
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      if (data.kind === "linear") return data.parts.every(part => part.measure === "length" || this.schemaRead(part.path, names)?.kind === "integer");
+      return data.measure === "length" || this.schemaRead(data.path, names)?.kind === "integer";
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
+    if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
+    return false;
   }
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.

@@ -173,6 +173,7 @@ theorem Expr.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
   | term t => intro ty hty; exact Term.agree h hty
   | bind n t b ih => intro ty hty; simp [Expr.ty] at hty
   | map of n b ih => intro ty hty; simp [Expr.ty] at hty
+  | arith op l r ihl ihr => intro ty hty; simp [Expr.ty] at hty
   | choose c y n ihy ihn =>
     intro ty hty
     simp only [Expr.ty] at hty

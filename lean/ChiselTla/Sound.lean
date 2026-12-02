@@ -288,6 +288,46 @@ theorem Expr.sound :
       rw [← Env.enc_bind] at h
       obtain ⟨v', hv', hw⟩ := ih (e.bind n v) h
       exact ⟨v', by simp [Expr.ts, hv, hv'], hw⟩
+  | arith op l r ihl ihr =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval] at h
+    cases hl : l.translate.eval e.enc with
+    | none => simp [hl] at h
+    | some wl =>
+      cases hr : r.translate.eval e.enc with
+      | none => simp [hl, hr] at h
+      | some wr =>
+        simp only [hl, hr] at h
+        obtain ⟨vl, hvl, hwl⟩ := ihl e hl
+        obtain ⟨vr, hvr, hwr⟩ := ihr e hr
+        subst hwl
+        subst hwr
+        cases hal : vl.enc with
+        | int a =>
+          cases har : vr.enc with
+          | int b =>
+            rw [enc_eq_int vl a hal] at hvl
+            rw [enc_eq_int vr b har] at hvr
+            simp only [hal, har] at h
+            by_cases hz : tlcInt (op.apply a b) = true
+            · simp only [hz, if_true, Option.some.injEq] at h
+              have hs : safeInt (op.apply a b) = true := by
+                simp only [tlcInt, safeInt, Bool.and_eq_true, decide_eq_true_eq] at hz ⊢
+                omega
+              exact ⟨.int (op.apply a b), by simp [Expr.ts, hvl, hvr, hs], by rw [← h]; rfl⟩
+            · simp [hz] at h
+          | bool _ => simp [hal, har] at h
+          | str _ => simp [hal, har] at h
+          | emptySet => simp [hal, har] at h
+          | emptyObject => simp [hal, har] at h
+          | record _ => simp [hal, har] at h
+          | seq _ => simp [hal, har] at h
+        | bool _ => simp [hal] at h
+        | str _ => simp [hal] at h
+        | emptySet => simp [hal] at h
+        | emptyObject => simp [hal] at h
+        | record _ => simp [hal] at h
+        | seq _ => simp [hal] at h
   | map of n b ih =>
     intro e w h
     simp only [Expr.translate, TExpr.eval] at h

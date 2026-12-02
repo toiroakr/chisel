@@ -69,6 +69,36 @@ inductive Op where
   | eq | ne | lt | le | gt | ge
   deriving DecidableEq, Repr
 
+/-- The arithmetic of whole numbers `arithmeticOf` in `src/model.ts` does. -/
+inductive Arith where
+  | add | sub | mul
+  deriving DecidableEq, Repr
+
+def Arith.apply : Arith → Int → Int → Int
+  | .add, a, b => a + b
+  | .sub, a, b => a - b
+  | .mul, a, b => a * b
+
+/-- `Number.isSafeInteger`: the exact range of a JavaScript number. -/
+def safeInt (z : Int) : Bool := decide (-9007199254740991 ≤ z) && decide (z ≤ 9007199254740991)
+
+/-- What TLC reads: integers of 32 bits (`tlaInteger` in `src/tla.ts`). -/
+def tlcInt (z : Int) : Bool := decide (-2147483648 ≤ z) && decide (z ≤ 2147483647)
+
+-- `+`, `-` and `*` of `arithmeticOf` and of TLA+, and the two ranges, worked out by hand: a JavaScript number is exact up to
+-- 2^53 - 1, and TLC reads integers from -2^31 to 2^31 - 1 (`tlaInteger` in `src/tla.ts`).
+example : Arith.apply .add 2 3 = 5 := rfl
+example : Arith.apply .sub 2 3 = -1 := rfl
+example : Arith.apply .mul 2 3 = 6 := rfl
+example : tlcInt 2147483647 = true := by decide
+example : tlcInt 2147483648 = false := by decide
+example : tlcInt (-2147483648) = true := by decide
+example : tlcInt (-2147483649) = false := by decide
+example : safeInt 9007199254740991 = true := by decide
+example : safeInt 9007199254740992 = false := by decide
+example : safeInt (-9007199254740991) = true := by decide
+example : safeInt (-9007199254740992) = false := by decide
+
 inductive Rule where
   | cmp (op : Op) (l r : Term)
   | not (r : Rule)
@@ -85,6 +115,8 @@ inductive Expr where
   | bind (name : String) (value : Term) (body : Expr)
   /-- `map(of, name => body)`: the body at each element of an array. -/
   | map (of : Term) (name : String) (body : Expr)
+  /-- `arithmetic(op, l, r)` of two integers. -/
+  | arith (op : Arith) (l r : Expr)
 
 /-! ## Records -/
 
@@ -221,6 +253,10 @@ def Expr.ts (e : Env) : Expr → Option Val
     match of.ts e with
     | some (.arr xs) => (sMap (fun x => b.ts (e.bind n x)) xs).map Val.arr
     | _ => none
+  | .arith op l r =>
+    match l.ts e, r.ts e with
+    | some (.int a), some (.int b) => if safeInt (op.apply a b) then some (.int (op.apply a b)) else none
+    | _, _ => none
 
 /-! ## The target: TLA+ -/
 
@@ -346,6 +382,8 @@ inductive TExpr where
   | letIn (name : String) (value : TTerm) (body : TExpr)
   /-- `[i \\in 1..Len(of) |-> body]` -/
   | comprehension (of : TTerm) (name : String) (body : TExpr)
+  /-- `(l + r)`, `(l - r)`, `(l * r)` -/
+  | arith (op : Arith) (l r : TExpr)
 
 /-- `+` and `*` of TLA+ are defined on integers only. -/
 def tsumParts (e : TEnv) : List Part → Option Int
@@ -476,6 +514,10 @@ def TExpr.eval (e : TEnv) : TExpr → Option TVal
     match of.eval e with
     | some (.seq xs) => (tMap (fun x => b.eval (e.bind n x)) xs).map TVal.seq
     | _ => none
+  | .arith op l r =>
+    match l.eval e, r.eval e with
+    | some (.int a), some (.int b) => if tlcInt (op.apply a b) then some (.int (op.apply a b)) else none
+    | _, _ => none
 
 /-! ## The translation: `Compiler` in `src/tla.ts` -/
 
@@ -498,6 +540,7 @@ def Expr.translate : Expr → TExpr
   | .choose c y n => .ite c.translate y.translate n.translate
   | .bind n t b => .letIn n t.translate b.translate
   | .map of n b => .comprehension of.translate n b.translate
+  | .arith op l r => .arith op l.translate r.translate
 
 /-! ## What the schemas promise -/
 
@@ -532,12 +575,13 @@ def Rule.ok (Γ : Schema) : Rule → Bool
   | .all .. => false
   | .any .. => false
 
-/-- Both branches of a choice have one kind. `bind` and `map` need the kind of what they bind, which the schema here does
-not give: they are covered by soundness (`Sound.lean`) and the translation validation, not by this typing. -/
+/-- Both branches of a choice have one kind. `bind`, `map` and arithmetic need the kind of what they work on, which the schema here
+does not give: they are covered by soundness (`Sound.lean`) and the translation validation, not by this typing. -/
 def Expr.ty (Γ : Schema) : Expr → Option Ty
   | .term t => t.ty Γ
   | .bind .. => none
   | .map .. => none
+  | .arith .. => none
   | .choose c y n =>
     if c.ok Γ then
       match y.ty Γ, n.ty Γ with

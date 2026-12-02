@@ -119,6 +119,39 @@ describe("TLA+ translation of executable machines", () => {
     expect(await c.checkMachineTla(c.specifyMachine(draining), { maxCommands: 3 })).toMatchObject({ status: "held" });
   });
 
+  describe("arithmetic of whole numbers", () => {
+    const Count = c.int().min(0).max(6);
+    const doubling = c.machine("double", { state: Count, command: c.enum(["go"] as const), initial: [1],
+      update: value => ({ state: c.choose(value.$lt(3), c.arithmetic("multiply", value, 2), value) }) });
+
+    it("checks a product of an integer field, as TypeScript does", async () => {
+      const kept = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(c.checkMachine(kept)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      expect(c.toTla(kept).source).toContain("(s * 2)");
+    });
+
+    it("finds the same violation and the same run", async () => {
+      const broken = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most three", value => value.$lte(3))] });
+      expect(c.checkMachine(broken)).toMatchObject({ status: "broken" });
+      expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
+    });
+
+    it("takes the field of a command as an operand of a difference", async () => {
+      const declaration = c.machine("subtract", { state: c.int().min(0).max(4), command: c.object({ by: c.int().min(0).max(2) }), initial: [4],
+        update: (value, command) => ({ state: c.choose(value.$gte(2), c.arithmetic("subtract", value, (command as never as { by: never }).by), value) }) as never });
+      const specification = c.specifyMachine(declaration, { invariants: [c.invariant<number>("not negative", value => value.$gte(0))] });
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 15 } });
+    });
+
+    it("refuses an operator it does not translate, and says which it does", () => {
+      const declaration = c.machine("halve", { state: Count, command: c.enum(["go"] as const), initial: [4],
+        update: value => ({ state: c.arithmetic("divide", value, 2) }) as never });
+      expect(() => c.toTla(c.specifyMachine(declaration))).toThrow("it translates add, subtract and multiply of whole numbers only");
+    });
+  });
+
   it("explains an object whose fields may all be left out, which TLA+ cannot write as a record", async () => {
     const State = c.object({ flag: c.boolean().optional() });
     const declaration = c.machine("optional", { state: State, command: c.boolean(), initial: [{}], update: state => ({ state }) });
