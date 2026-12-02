@@ -1,0 +1,52 @@
+import ChiselTla.Prove
+import ChiselTla.PairedStep
+
+/-!
+# Paired transitions in the inductive proof
+
+`proveMachine` compiles a transition that pairs the elements of an array by a key (`each`/`by`) into the same obligation as a plain one:
+`\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ formula)`. `Machine` has no form for them, so they are kept as
+a list beside it (`PairedMachine.lean`), and `PairedStepObligations` is the obligation over that list.
+
+A `FlatSchema` state holds integers, booleans and enums only, so no state of it holds an array at a path and `PairedRegular` (which says the
+two states hold an array there) cannot hold of one: `prove_paired_sound` is true of every flat machine, vacuously. It is stated for the
+schemas `proveMachine` will take once `FlatSchema` has arrays, and `PairedRegular` stays a hypothesis over the states the schema allows.
+-/
+
+namespace ChiselTla
+
+/-- `\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ Transition_i(s, Step(s, c).state))` for each paired transition. -/
+structure PairedStepObligations (m : Machine) (ps : List PairedRule) (S C : FlatSchema) : Prop where
+  trans : ∀ t c, S.tok t → C.tok c →
+    (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
+    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+      ∀ q ∈ ps, q.translate.clause t t'
+
+/-- What the prover shows of a paired transition is true of every step from a state a run reaches: `refusedBy` accepts it. -/
+theorem prove_paired_sound {m : Machine} {S C : FlatSchema} {ps : List PairedRule} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
+    (pob : PairedStepObligations m ps S C)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
+    (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
+    (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
+    (hreg : ∀ q ∈ ps, ∀ p s, S.sok p → S.sok s → ∃ bs as, PairedRegular q p s bs as)
+    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalFields { state := s, command := c } m.update = some s') :
+    ∀ q ∈ ps, q.ok s s' = true := by
+  intro q hq
+  obtain ⟨hsok, hholds⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s hs
+  obtain ⟨hsok', -⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s' (PReach.step hs hc hev)
+  have htyped := gammaOf_typed hsok hc
+  obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
+  rw [her] at hev
+  simp only [Option.some.injEq] at hev
+  subst hev
+  have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
+    fun f hf => by
+      obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
+      exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
+  obtain ⟨bs, as, hreg'⟩ := hreg q hq s r hsok hsok'
+  exact (paired_clause_iff hreg').mp
+    (pob.trans (encFields s) (encFields c) ((FlatSchema.sok_iff S hS s).mp hsok) ((FlatSchema.sok_iff C hC c).mp hc) hinvt
+      (encFields r) htr q hq)
+
+end ChiselTla

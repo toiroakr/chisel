@@ -8,6 +8,8 @@ import ChiselTla.Interleave
 import ChiselTla.Paired
 import ChiselTla.PairedStep
 import ChiselTla.PairedMachine
+import ChiselTla.PairedInterleave
+import ChiselTla.PairedProve
 import ChiselTla.Prove
 import ChiselTla.ProveEffects
 import ChiselTla.Budget
