@@ -303,8 +303,9 @@ function invariantIssue(schema: AnySchema, seen: Set<AnySchema> = new Set()): st
   const { shape, variants, element, schema: inner, value } = schema as unknown as {
     shape?: Record<string, AnySchema>; variants?: Record<string, AnySchema>; element?: AnySchema; schema?: AnySchema; value?: AnySchema;
   };
+  // A literal's `value` is the value it holds, not a schema, so only what carries invariants is read.
   for (const child of [...Object.values(shape ?? {}), ...Object.values(variants ?? {}), element, inner, value]) {
-    const found = child === undefined ? undefined : invariantIssue(child, seen);
+    const found = Array.isArray((child as AnySchema | undefined)?.invariants) ? invariantIssue(child!, seen) : undefined;
     if (found !== undefined) return found;
   }
   return undefined;

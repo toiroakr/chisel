@@ -107,8 +107,8 @@ function compile(template: unknown): (scope: unknown) => unknown {
   if (typeof template !== "object" || template === null) return () => template;
   if (isTerm(template)) return reader(template);
   if (template instanceof Date) {
-    const time = +template;
-    return () => new Date(time);
+    const copy = new Date(template);
+    return () => new Date(copy);
   }
   const below = (child: unknown) => compile(child);
   const node = nodeOf(template);
