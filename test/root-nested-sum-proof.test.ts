@@ -7,5 +7,7 @@ it("verifies a root-built model branching on a nested sum whose case declares it
   const Out = c.variants("t", { ok: c.object({ n: c.int() }) });
   const b = c.behavior("nested", { input: In, result: Out, effects: c.variants("e", { none: c.object({}) }) });
   const impl = c.implement(b, { cases: { r: c.model("r", (i: any) => ({ result: c.choose(c.eq(i.sub.kind, "a"), { t: "ok", n: i.sub.x }, { t: "ok", n: i.sub.y }), effects: [] })) } as never, controls: {} });
-  expect(() => verify(impl)).not.toThrow();
+  const report = verify(impl);
+  expect(report.decisions[0]!.reason).not.toMatch(/TypeError|refine/);
+  expect(report.status).toBe("verified");
 });

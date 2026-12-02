@@ -137,7 +137,7 @@ export function model<Input, Result, Effect, Deps = unknown>(
   const written = build(term() as never, term([DEPS]) as never);
   // The analyses read the copy the checks make, taken now as what runs is, so the two cannot come apart when the caller changes the template later.
   const template = declarationChecks.template?.(written) ?? written;
-  const run = compile(written);
+  const run = compile(template);
   return Object.freeze({
     kind: "rules",
     id,
