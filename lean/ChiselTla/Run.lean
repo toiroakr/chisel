@@ -106,7 +106,7 @@ theorem tstep_sound {m : Machine} {s c : Rec} {t' : TRec} {tq : List TRec}
           simp only [hq, Option.map, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := { state := s, command := c }) m.update hu
-          obtain ⟨v, hv, hvw⟩ := Expr.sound m.emit (e := { state := s, command := c }) he
+          obtain ⟨v, hv, hvw⟩ := Expr.sound m.emit { state := s, command := c } he
           cases v with
           | arr xs =>
             simp only [Val.enc, TVal.seq.injEq] at hvw

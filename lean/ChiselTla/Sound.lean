@@ -227,13 +227,34 @@ theorem Rule.sound :
       | null => subst hw; simp [ho, Val.enc] at h
       | obj _ => subst hw; simp [ho, Val.enc] at h
 
-theorem Expr.sound {e : Env} :
-    ∀ (x : Expr) {w : TVal}, x.translate.eval e.enc = some w → ∃ v, x.ts e = some v ∧ v.enc = w := by
+theorem tMap_sound (f : TVal → Option TVal) (g : Val → Option Val)
+    (hfg : ∀ x w, f x.enc = some w → ∃ v, g x = some v ∧ v.enc = w) :
+    ∀ (xs : List Val) {ys : List TVal}, tMap f (encList xs) = some ys →
+      ∃ zs, sMap g xs = some zs ∧ encList zs = ys := by
+  intro xs
+  induction xs with
+  | nil => intro ys h; simp only [encList, tMap, Option.some.injEq] at h; exact ⟨[], rfl, h⟩
+  | cons x rest ih =>
+    intro ys h
+    simp only [encList, tMap] at h
+    cases hx : f x.enc with
+    | none => simp [hx] at h
+    | some a =>
+      cases hr : tMap f (encList rest) with
+      | none => simp [hx, hr] at h
+      | some r =>
+        simp only [hx, hr, Option.some.injEq] at h
+        obtain ⟨v, hv, hva⟩ := hfg x a hx
+        obtain ⟨zs, hzs, hzs'⟩ := ih hr
+        exact ⟨v :: zs, by simp [sMap, hv, hzs], by rw [← h, ← hva, ← hzs']; simp [encList]⟩
+
+theorem Expr.sound :
+    ∀ (x : Expr) (e : Env) {w : TVal}, x.translate.eval e.enc = some w → ∃ v, x.ts e = some v ∧ v.enc = w := by
   intro x
   induction x with
-  | term t => intro w h; exact Term.sound h
+  | term t => intro e w h; exact Term.sound h
   | choose c y n ihy ihn =>
-    intro w h
+    intro e w h
     simp only [Expr.translate, TExpr.eval] at h
     cases hc : c.translate.eval e.enc with
     | none => simp [hc] at h
@@ -241,11 +262,46 @@ theorem Expr.sound {e : Env} :
       have hts := Rule.sound c e hc
       cases b
       · simp only [hc] at h
-        obtain ⟨v, hv, hw⟩ := ihn h
+        obtain ⟨v, hv, hw⟩ := ihn e h
         exact ⟨v, by simp [Expr.ts, hts, hv], hw⟩
       · simp only [hc] at h
-        obtain ⟨v, hv, hw⟩ := ihy h
+        obtain ⟨v, hv, hw⟩ := ihy e h
         exact ⟨v, by simp [Expr.ts, hts, hv], hw⟩
+  | bind n t b ih =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval] at h
+    cases ht : t.translate.eval e.enc with
+    | none => simp [ht] at h
+    | some u =>
+      obtain ⟨v, hv, hvu⟩ := Term.sound ht
+      subst hvu
+      simp only [ht] at h
+      rw [← Env.enc_bind] at h
+      obtain ⟨v', hv', hw⟩ := ih (e.bind n v) h
+      exact ⟨v', by simp [Expr.ts, hv, hv'], hw⟩
+  | map of n b ih =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval] at h
+    cases ho : of.translate.eval e.enc with
+    | none => simp [ho] at h
+    | some u =>
+      obtain ⟨v, hv, hvu⟩ := Term.sound ho
+      subst hvu
+      cases v with
+      | arr xs =>
+        simp only [ho, Val.enc] at h
+        cases hm : tMap (fun x => b.translate.eval (e.enc.bind n x)) (encList xs) with
+        | none => simp [hm] at h
+        | some ys =>
+          simp only [hm, Option.map, Option.some.injEq] at h
+          obtain ⟨zs, hzs, hzs'⟩ := tMap_sound _ (fun x => b.ts (e.bind n x))
+            (fun x w' hx => by rw [← Env.enc_bind] at hx; exact ih (e.bind n x) hx) xs hm
+          exact ⟨.arr zs, by simp [Expr.ts, hv, hzs], by rw [← h, ← hzs']; simp [Val.enc]⟩
+      | bool _ => simp [ho, Val.enc] at h
+      | int _ => simp [ho, Val.enc] at h
+      | tag _ => simp [ho, Val.enc] at h
+      | null => simp [ho, Val.enc] at h
+      | obj _ => simp [ho, Val.enc] at h
 
 theorem tevalFields_sound {e : Env} :
     ∀ (u : List (String × Expr)) {t : TRec},
@@ -265,7 +321,7 @@ theorem tevalFields_sound {e : Env} :
       | none => simp [hx, hr] at h
       | some t' =>
         simp only [hx, hr, Option.some.injEq] at h
-        obtain ⟨v, hv, hw⟩ := Expr.sound x hx
+        obtain ⟨v, hv, hw⟩ := Expr.sound x e hx
         obtain ⟨r, hr1, hr2⟩ := ih hr
         exact ⟨(k, v) :: r, by simp [evalFields, hv, hr1], by rw [← h, ← hw, ← hr2]; rfl⟩
 

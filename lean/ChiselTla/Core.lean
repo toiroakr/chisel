@@ -12,8 +12,7 @@ What is modelled, and what is not.
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
 * Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
-  in TLA+ (no value a machine holds is a set), so that it differs from every other value. `bind`, `map`, emitted commands
-  and effects are the next steps.
+  in TLA+ (no value a machine holds is a set), so that it differs from every other value. effects are the next step.
 -/
 namespace ChiselTla
 
@@ -82,6 +81,10 @@ inductive Rule where
 inductive Expr where
   | term (t : Term)
   | choose (c : Rule) (yes no : Expr)
+  /-- `bind(schema, value, name => body)`: the value of a field named for the body. -/
+  | bind (name : String) (value : Term) (body : Expr)
+  /-- `map(of, name => body)`: the body at each element of an array. -/
+  | map (of : Term) (name : String) (body : Expr)
 
 /-! ## Records -/
 
@@ -199,9 +202,25 @@ def Rule.ts (e : Env) : Rule → Bool
     | some (.arr xs) => xs.any (fun x => each.ts (e.bind n x))
     | _ => false
 
+/-- The values of a body at each element, defined when it is defined at every one. -/
+def sMap (f : Val → Option Val) : List Val → Option (List Val)
+  | [] => some []
+  | x :: xs =>
+    match f x, sMap f xs with
+    | some a, some r => some (a :: r)
+    | _, _ => none
+
 def Expr.ts (e : Env) : Expr → Option Val
   | .term t => t.ts e
   | .choose c y n => if c.ts e then y.ts e else n.ts e
+  | .bind n t b =>
+    match t.ts e with
+    | some v => b.ts (e.bind n v)
+    | none => none
+  | .map of n b =>
+    match of.ts e with
+    | some (.arr xs) => (sMap (fun x => b.ts (e.bind n x)) xs).map Val.arr
+    | _ => none
 
 /-! ## The target: TLA+ -/
 
@@ -297,6 +316,10 @@ inductive TForm where
 inductive TExpr where
   | term (t : TTerm)
   | ite (c : TForm) (yes no : TExpr)
+  /-- `LET name == value IN body` -/
+  | letIn (name : String) (value : TTerm) (body : TExpr)
+  /-- `[i \\in 1..Len(of) |-> body]` -/
+  | comprehension (of : TTerm) (name : String) (body : TExpr)
 
 /-- `+` and `*` of TLA+ are defined on integers only. -/
 def tsumParts (e : TEnv) : List Part → Option Int
@@ -391,11 +414,26 @@ def TForm.eval (e : TEnv) : TForm → Option Bool
     | some (.seq xs) => tAny (fun x => each.eval (e.bind n x)) xs
     | _ => none
 
+def tMap (f : TVal → Option TVal) : List TVal → Option (List TVal)
+  | [] => some []
+  | x :: xs =>
+    match f x, tMap f xs with
+    | some a, some r => some (a :: r)
+    | _, _ => none
+
 def TExpr.eval (e : TEnv) : TExpr → Option TVal
   | .term t => t.eval e
   | .ite c y n => do
     let b ← c.eval e
     if b then y.eval e else n.eval e
+  | .letIn n t b =>
+    match t.eval e with
+    | some w => b.eval (e.bind n w)
+    | none => none
+  | .comprehension of n b =>
+    match of.eval e with
+    | some (.seq xs) => (tMap (fun x => b.eval (e.bind n x)) xs).map TVal.seq
+    | _ => none
 
 /-! ## The translation: `Compiler` in `src/tla.ts` -/
 
@@ -416,6 +454,8 @@ def Rule.translate : Rule → TForm
 def Expr.translate : Expr → TExpr
   | .term t => .term t.translate
   | .choose c y n => .ite c.translate y.translate n.translate
+  | .bind n t b => .letIn n t.translate b.translate
+  | .map of n b => .comprehension of.translate n b.translate
 
 /-! ## What the schemas promise -/
 
@@ -450,9 +490,12 @@ def Rule.ok (Γ : Schema) : Rule → Bool
   | .all .. => false
   | .any .. => false
 
-/-- Both branches of a choice have one kind. -/
+/-- Both branches of a choice have one kind. `bind` and `map` need the kind of what they bind, which the schema here does
+not give: they are covered by soundness (`Sound.lean`) and the translation validation, not by this typing. -/
 def Expr.ty (Γ : Schema) : Expr → Option Ty
   | .term t => t.ty Γ
+  | .bind .. => none
+  | .map .. => none
   | .choose c y n =>
     if c.ok Γ then
       match y.ty Γ, n.ty Γ with
