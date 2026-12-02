@@ -14,7 +14,7 @@ CHISEL_LEAN=$(which lean) npx tsx bench/engines.ts > bench/results.json
 | `verify` (native) | the constructions and postconditions of one implementation | `verified`, `refuted` or `undetermined`, by exhaustive finite domains and symbolic proofs | one implementation against its own contract, not two models against each other |
 | `checkMachine` / `checkMachineTla` (tla-ts) | invariants of a machine over its reachable states | `held`, `broken` with a trace, `undetermined` | the state space must be finite and enumerated; `checkMachineTla` also compares the translation with TypeScript first |
 | `proveMachine` (tla-ts) | invariants of a machine by induction over any state of the schema | `proved` or `undetermined` | what the translation covers |
-| `proveEquivalent`, `proveProperty` (Lean) | two models equal, an algebraic law, a fold or map invariant, for every input of the schema | `proved` (kernel-checked, no `sorryAx`), `refuted` (only by an input chisel ran), `undetermined` | integer fields and integer lists, `choose`, `add`/`subtract`/`multiply`, `bind`, `map`, `fold`; needs a `lean` the caller has |
+| `proveEquivalent`, `proveProperty` (Lean) | two models equal, an algebraic law, a fold or map invariant, for every input of the schema | what the translation covers (see [Proving laws and inductions with Lean](../README.md#proving-laws-and-inductions-with-lean)); anything else is `undetermined` naming the construct, and it needs a `lean` the caller has |
 
 Lean is not an engine for machine invariants. For machines it is what justifies the TLA+ translation: `lean/` proves that, given the translation validation, what tla-ts reports as held or broken is true of the TypeScript machine (`lean/TRUSTED.md` says what that rests on). tla-ts has no way to say "these two models are equal", and the native side has no equivalence API, so equivalence is compared with native enumeration, which is what chisel does without Lean.
 
@@ -93,7 +93,10 @@ This is the cost of keeping the proof of the TLA+ translation (`lean/`), not of 
 
 ## Choosing
 
-- A finite domain of up to a few thousand values: the native enumeration is a proof and the cheapest one; there is nothing to install.
-- A domain that is large or has no bound, a law that must hold for lists of every length, or a claim that has to be kernel-checked: Lean, if a `lean` is available; the answer is the same `proved` the native engine gives for a finite domain, for a cost that does not depend on the domain.
-- Machine invariants: `checkMachine` for a finite machine; `proveMachine` for a state space that is not finite; `checkMachineTla` when a second checker is wanted.
+The recommendation that follows from these numbers, and how chisel routes by default:
+
+- **Default: the native verifier and `proveMachine`.** `verify` and the native enumeration need nothing installed and are the cheapest proof for a finite domain (milliseconds up to a few thousand inputs). `proveMachine` is the proof of machine invariants that does not depend on the number of states and answers where the state space is not finite, and it needs no Lean either. Neither of them asks the caller for anything.
+- **Lean is opt-in.** Reach for `proveEquivalent` or `proveProperty` when the domain is large or has no bound (a claim about every integer, or a list of every length), or when a kernel-checked answer is wanted. It costs about 0.3 to 0.5 s of CPU a call whatever the claim, nearly all of it starting `lean`, so it is not worth it for a small finite domain, and a `lean` has to be available (`options.lean` or `CHISEL_LEAN`); without one the answer is `undetermined`, never a proof.
+- **No Mathlib.** The statements `proveEquivalent` and `proveProperty` write are closed by tactics of the Lean core (`omega`, `split`, `simp`, `grind`, and the induction the translation writes; the generated source has no `import Mathlib`), and the proof of the TLA+ translation (`lean/`, 19 s to build from nothing) does not depend on a library either, so a Lean installation is all that is needed.
+- A machine invariant over a finite machine: `checkMachine`; over a state space that is not finite: `proveMachine`; `checkMachineTla` when a second checker (tla-ts, behind the Lean-proved translation) is wanted.
 - Whatever the engine, an `undetermined` names what it could not read, and none of them reports a proof from a failed search.
