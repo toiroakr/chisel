@@ -26,7 +26,14 @@ Completeness is the statement the translation validation checks pair by pair (`M
 is "held" for TypeScript (`held_sound`), and `Machine.complete_of_wf` shows the schemas' promise gives it without running
 the validation.
 
-Not covered yet: effects (the outcomes of a step that may fail or die), the exploration (`Next`), and printing the
+Effects (`Run.lean`): a transition may declare effects instead of a next state, each with the state it leaves and, when it can fail,
+the state it leaves then. `outcomesOf` lists what a run of the command can come to (every effect succeeds, each effect fails, and
+with `crashes` the process dies before an effect or after the last one), as `Outcomes(s, c)` of the translated module does. One
+definition serves both sides, so the proof shows the two sides agree, and the cases worked out by hand from the TLA+ text in
+`Run.lean` pin the definition itself. A died process drops the queue and a failed effect emits nothing.
+
+Not covered yet: the typing of quantifiers, `bind` and `map` (they rest on soundness and the translation validation), and the
+exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 
 ```sh

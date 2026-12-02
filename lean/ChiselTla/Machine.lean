@@ -83,6 +83,19 @@ end
 abbrev Rec := List (String × Val)
 abbrev TRec := List (String × TVal)
 
+/-- An effect a transition declares: the state it leaves when it succeeds and, when it can fail, the state it leaves then. -/
+structure EffDecl where
+  after : List (String × Expr)
+  failure : Option (List (String × Expr))
+
+structure TEffDecl where
+  after : List (String × TExpr)
+  failure : Option (List (String × TExpr))
+
+def EffDecl.translate (d : EffDecl) : TEffDecl where
+  after := d.after.map (fun p => (p.1, p.2.translate))
+  failure := d.failure.map (fun fl => fl.map (fun p => (p.1, p.2.translate)))
+
 /-- A machine: its states and commands are finite and listed, and a step writes each field of the next state. -/
 structure Machine where
   states : List Rec
@@ -91,6 +104,10 @@ structure Machine where
   update : List (String × Expr)
   /-- The commands a step emits: an array of commands (`commands` in the answer of a transition). -/
   emit : Expr := .term (.lit (.arr []))
+  /-- The effects of a transition that declares them instead of a next state (`effects` in its answer). -/
+  effects : Option (List EffDecl) := none
+  /-- Whether the process may die before an effect and after it (`crashes` of the specification). -/
+  crashes : Bool := false
   invariants : List Rule
 
 structure TMachine where
@@ -99,6 +116,8 @@ structure TMachine where
   initial : List TRec
   update : List (String × TExpr)
   emit : TExpr
+  effects : Option (List TEffDecl)
+  crashes : Bool
   invariants : List TForm
 
 /-- `toTla`: the sets of states and commands are listed, and each field of `Step` is the translated expression. -/
@@ -108,6 +127,8 @@ def Machine.translate (m : Machine) : TMachine where
   initial := m.initial.map encFields
   update := m.update.map (fun p => (p.1, p.2.translate))
   emit := m.emit.translate
+  effects := m.effects.map (fun ds => ds.map EffDecl.translate)
+  crashes := m.crashes
   invariants := m.invariants.map Rule.translate
 
 def evalFields (e : Env) : List (String × Expr) → Option Rec
