@@ -11,7 +11,11 @@ Covered so far: booleans, integers, enum tags, null, arrays (the empty set in TL
 `src/machine.ts` and the `Next` of the translated module have them: the head of the queue is run and what it emits goes to the end.
 TLC reports a state or an emitted command the schemas do not take as `TypeOK` broken, so it is part of what TLC found held. Given
 the validation (`Machine.CComplete`), what TLC reports as held keeps every invariant at every state of every run TypeScript makes
-(`cheld_sound`), and what it reports as broken is a violation of that machine (`cbroken_sound`).
+and every transition and every command's precondition at every step (`cheld_sound`), and what it reports as broken by an invariant,
+a transition or a precondition is a violation of that machine (`cbroken_invariant_sound`, `cbroken_transition_sound`,
+`cbroken_requires_sound`). A transition is not held to a step that leaves the state as it was; the precondition of a command must
+agree with whether it changed the state, and a command that stopped (an effect failed or the process died) may have written nothing
+yet, so only the other direction holds of it.
 
 The machine-level result is in `ChiselTla/Machine.lean`: for a machine of that fragment (a finite list of states and commands,
 a step that writes each field of the next state as an expression) the states TLC reaches are exactly the writings of the
@@ -32,7 +36,7 @@ with `crashes` the process dies before an effect or after the last one), as `Out
 definition serves both sides, so the proof shows the two sides agree, and the cases worked out by hand from the TLA+ text in
 `Run.lean` pin the definition itself. A died process drops the queue and a failed effect emits nothing.
 
-Not covered yet: the typing of quantifiers, `bind` and `map` (they rest on soundness and the translation validation), and the
+Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 

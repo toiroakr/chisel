@@ -118,6 +118,12 @@ structure Machine where
   /-- Whether the process may die before an effect and after it (`crashes` of the specification). -/
   crashes : Bool := false
   invariants : List Rule
+  /-- A property of a step, read of the state before (`before`) and after (`after`); a step that leaves the state as it was
+  is not held to it. -/
+  transitions : List Rule := []
+  /-- The field of a command that names it, and the precondition of each command by that name. -/
+  discriminant : String := "type"
+  requires : List (String × Rule) := []
 
 structure TMachine where
   states : List TRec
@@ -128,6 +134,9 @@ structure TMachine where
   effects : Option (List TEffDecl)
   crashes : Bool
   invariants : List TForm
+  transitions : List TForm
+  discriminant : String
+  requires : List (String × TForm)
 
 /-- `toTla`: the sets of states and commands are listed, and each field of `Step` is the translated expression. -/
 def Machine.translate (m : Machine) : TMachine where
@@ -139,6 +148,9 @@ def Machine.translate (m : Machine) : TMachine where
   effects := m.effects.map (fun ds => ds.map EffDecl.translate)
   crashes := m.crashes
   invariants := m.invariants.map Rule.translate
+  transitions := m.transitions.map Rule.translate
+  discriminant := m.discriminant
+  requires := m.requires.map (fun p => (p.1, p.2.translate))
 
 def evalFields (e : Env) : List (String × Expr) → Option Rec
   | [] => some []

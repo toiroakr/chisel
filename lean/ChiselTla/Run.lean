@@ -359,27 +359,29 @@ theorem touts_sound {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
 
 /-! ## Configurations -/
 
-/-- The configurations TypeScript reaches: a state, the queue of commands still to run and the number run so far. A died
-process drops the queue; a failed effect leaves it and emits nothing. -/
-inductive CReach (m : Machine) (maxc : Nat) : Rec → List Rec → Nat → Prop
-  | init {s : Rec} : s ∈ m.initial → CReach m maxc s [] 0
-  | start {s c : Rec} {os : List (Outcome Rec)} {o : Outcome Rec} {d : Nat} :
-      CReach m maxc s [] d → c ∈ m.commands → m.outcomes s c = some os → o ∈ os → o.state ∈ m.states →
-      (∀ e ∈ o.commands, e ∈ m.commands) → CReach m maxc o.state o.commands 1
-  | next {s c : Rec} {rest : List Rec} {os : List (Outcome Rec)} {o : Outcome Rec} {d : Nat} :
-      CReach m maxc s (c :: rest) d → d < maxc → m.outcomes s c = some os → o ∈ os → o.state ∈ m.states →
+/-- The configurations TypeScript reaches: the state, the state before the last step, the queue of commands still to run, the
+number run so far, whether the last command stopped (an effect failed or the process died) and the last command. These are
+`state`, `previous`, `pending`, `depth`, `stopped` and `last` of the translated module. A died process drops the queue; a
+failed effect leaves it and emits nothing. -/
+inductive CReach (m : Machine) (maxc : Nat) : Rec → Rec → List Rec → Nat → Bool → Rec → Prop
+  | init {s : Rec} : s ∈ m.initial → CReach m maxc s s [] 0 false []
+  | start {s p c : Rec} {os : List (Outcome Rec)} {o : Outcome Rec} {d : Nat} {st : Bool} {l : Rec} :
+      CReach m maxc s p [] d st l → c ∈ m.commands → m.outcomes s c = some os → o ∈ os → o.state ∈ m.states →
+      (∀ e ∈ o.commands, e ∈ m.commands) → CReach m maxc o.state s o.commands 1 o.stopped c
+  | next {s p c : Rec} {rest : List Rec} {os : List (Outcome Rec)} {o : Outcome Rec} {d : Nat} {st : Bool} {l : Rec} :
+      CReach m maxc s p (c :: rest) d st l → d < maxc → m.outcomes s c = some os → o ∈ os → o.state ∈ m.states →
       (∀ e ∈ o.commands, e ∈ m.commands) →
-      CReach m maxc o.state ((if o.died then [] else rest) ++ o.commands) (d + 1)
+      CReach m maxc o.state s ((if o.died then [] else rest) ++ o.commands) (d + 1) o.stopped c
 
 /-- The configurations TLC reaches: `Next` of the translated module. -/
-inductive TCReach (tm : TMachine) (maxc : Nat) : TRec → List TRec → Nat → Prop
-  | init {t : TRec} : t ∈ tm.initial → TCReach tm maxc t [] 0
-  | start {t c : TRec} {os : List (Outcome TRec)} {o : Outcome TRec} {d : Nat} :
-      TCReach tm maxc t [] d → c ∈ tm.commands → tm.touts t c = some os → o ∈ os →
-      TCReach tm maxc o.state o.commands 1
-  | next {t c : TRec} {rest : List TRec} {os : List (Outcome TRec)} {o : Outcome TRec} {d : Nat} :
-      TCReach tm maxc t (c :: rest) d → d < maxc → tm.touts t c = some os → o ∈ os →
-      TCReach tm maxc o.state ((if o.died then [] else rest) ++ o.commands) (d + 1)
+inductive TCReach (tm : TMachine) (maxc : Nat) : TRec → TRec → List TRec → Nat → Bool → TRec → Prop
+  | init {t : TRec} : t ∈ tm.initial → TCReach tm maxc t t [] 0 false []
+  | start {t tp c : TRec} {os : List (Outcome TRec)} {o : Outcome TRec} {d : Nat} {st : Bool} {tl : TRec} :
+      TCReach tm maxc t tp [] d st tl → c ∈ tm.commands → tm.touts t c = some os → o ∈ os →
+      TCReach tm maxc o.state t o.commands 1 o.stopped c
+  | next {t tp c : TRec} {rest : List TRec} {os : List (Outcome TRec)} {o : Outcome TRec} {d : Nat} {st : Bool} {tl : TRec} :
+      TCReach tm maxc t tp (c :: rest) d st tl → d < maxc → tm.touts t c = some os → o ∈ os →
+      TCReach tm maxc o.state t ((if o.died then [] else rest) ++ o.commands) (d + 1) o.stopped c
 
 /-- `TypeOK`: the state is a state of the domain and every command in the queue is a command of the domain. -/
 def TypeOK (tm : TMachine) (t : TRec) (q : List TRec) : Prop :=
@@ -388,7 +390,7 @@ def TypeOK (tm : TMachine) (t : TRec) (q : List TRec) : Prop :=
 /-- Where TypeScript computes the outcomes of a command in a configuration it reaches, so does TLA+: what the translation
 validation checks of every pair of a reachable state and a command. -/
 def Machine.CComplete (m : Machine) (maxc : Nat) : Prop :=
-  ∀ s qs d, CReach m maxc s qs d → ∀ c os, m.outcomes s c = some os →
+  ∀ s p qs d st l, CReach m maxc s p qs d st l → ∀ c os, m.outcomes s c = some os →
     m.translate.touts (encFields s) (encFields c) = some (os.map (Outcome.map encFields))
 
 /-- The outcome TLC chooses is the writing of an outcome TypeScript has. -/
@@ -402,15 +404,15 @@ theorem outcome_of_touts {m : Machine} {s c : Rec} {tos : List (Outcome TRec)} {
 
 /-- Every configuration TLC reaches, once `TypeOK` holds of all of them, is the writing of one TypeScript reaches. -/
 theorem creach_backward {m : Machine} {maxc : Nat}
-    (hok : ∀ t q d, TCReach m.translate maxc t q d → TypeOK m.translate t q)
-    {t : TRec} {q : List TRec} {d : Nat} (h : TCReach m.translate maxc t q d) :
-    ∃ s qs, CReach m maxc s qs d ∧ encFields s = t ∧ qs.map encFields = q := by
+    (hok : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TypeOK m.translate t q)
+    {t tp : TRec} {q : List TRec} {d : Nat} {st : Bool} {tl : TRec} (h : TCReach m.translate maxc t tp q d st tl) :
+    ∃ s p qs l, CReach m maxc s p qs d st l ∧ encFields s = t ∧ encFields p = tp ∧ qs.map encFields = q ∧ encFields l = tl := by
   induction h with
   | init ht =>
     obtain ⟨s, hs, hse⟩ := List.mem_map.mp ht
-    exact ⟨s, [], CReach.init hs, hse, rfl⟩
-  | @start t c os to d hr hc he hto ih =>
-    obtain ⟨s, qs, hrs, hse, hqe⟩ := ih
+    exact ⟨s, s, [], [], CReach.init hs, hse, hse, rfl, rfl⟩
+  | @start t tp c os to d st tl hr hc he hto ih =>
+    obtain ⟨s, p, qs, l, hrs, hse, hpe, hqe, hle⟩ := ih
     obtain ⟨c0, hc0, hce⟩ := List.mem_map.mp hc
     have hq0 : qs = [] := by simpa using hqe
     subst hq0
@@ -418,7 +420,7 @@ theorem creach_backward {m : Machine} {maxc : Nat}
     subst hce
     obtain ⟨os', o, hos, ho, hoe⟩ := outcome_of_touts he hto
     subst hoe
-    have hty := hok _ _ _ (TCReach.start hr hc he hto)
+    have hty := hok _ _ _ _ _ _ (TCReach.start hr hc he hto)
     obtain ⟨s3, hs3, hs3e⟩ := List.mem_map.mp hty.1
     have : s3 = o.state := encFields_inj s3 o.state hs3e
     subst this
@@ -428,9 +430,9 @@ theorem creach_backward {m : Machine} {maxc : Nat}
       have : e0 = e := encFields_inj e0 e he0e
       subst this
       exact he0
-    exact ⟨o.state, o.commands, CReach.start hrs hc0 hos ho hs3 hcs, rfl, rfl⟩
-  | @next t c rest os to d hr hlt he hto ih =>
-    obtain ⟨s, qs, hrs, hse, hqe⟩ := ih
+    exact ⟨o.state, s, o.commands, c0, CReach.start hrs hc0 hos ho hs3 hcs, rfl, rfl, rfl, rfl⟩
+  | @next t tp c rest os to d st tl hr hlt he hto ih =>
+    obtain ⟨s, p, qs, l, hrs, hse, hpe, hqe, hle⟩ := ih
     subst hse
     cases qs with
     | nil => simp at hqe
@@ -441,7 +443,7 @@ theorem creach_backward {m : Machine} {maxc : Nat}
       subst hqe'
       obtain ⟨os', o, hos, ho, hoe⟩ := outcome_of_touts he hto
       subst hoe
-      have hty := hok _ _ _ (TCReach.next hr hlt he hto)
+      have hty := hok _ _ _ _ _ _ (TCReach.next hr hlt he hto)
       obtain ⟨s3, hs3, hs3e⟩ := List.mem_map.mp hty.1
       have : s3 = o.state := encFields_inj s3 o.state hs3e
       subst this
@@ -454,43 +456,223 @@ theorem creach_backward {m : Machine} {maxc : Nat}
         have : e0 = e := encFields_inj e0 e he0e
         subst this
         exact he0
-      refine ⟨o.state, (if o.died then [] else qs') ++ o.commands, CReach.next hrs hlt hos ho hs3 hcs, rfl, ?_⟩
+      refine ⟨o.state, s, (if o.died then [] else qs') ++ o.commands, c0,
+        CReach.next hrs hlt hos ho hs3 hcs, rfl, rfl, ?_, rfl⟩
       cases hd : o.died <;> simp [Outcome.map, hd, List.map_append]
 
 /-- Every configuration TypeScript reaches is the writing of one TLC reaches, once the validation passes. -/
 theorem creach_forward {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
-    {s : Rec} {qs : List Rec} {d : Nat} (h : CReach m maxc s qs d) :
-    TCReach m.translate maxc (encFields s) (qs.map encFields) d := by
+    {s p : Rec} {qs : List Rec} {d : Nat} {st : Bool} {l : Rec} (h : CReach m maxc s p qs d st l) :
+    TCReach m.translate maxc (encFields s) (encFields p) (qs.map encFields) d st (encFields l) := by
   induction h with
   | init hs => exact TCReach.init (List.mem_map_of_mem hs)
-  | @start s c os o d hr hcm he ho hs' hcs ih =>
-    have := TCReach.start ih (List.mem_map_of_mem hcm) (hc _ _ _ hr c os he) (List.mem_map_of_mem ho)
+  | @start s p c os o d st l hr hcm he ho hs' hcs ih =>
+    have := TCReach.start ih (List.mem_map_of_mem hcm) (hc _ _ _ _ _ _ hr c os he) (List.mem_map_of_mem ho)
     simpa [Outcome.map] using this
-  | @next s c rest os o d hr hlt he ho hs' hcs ih =>
-    have := TCReach.next ih hlt (hc _ _ _ hr c os he) (List.mem_map_of_mem ho)
+  | @next s p c rest os o d st l hr hlt he ho hs' hcs ih =>
+    have := TCReach.next ih hlt (hc _ _ _ _ _ _ hr c os he) (List.mem_map_of_mem ho)
     cases hd : o.died <;> simpa [Outcome.map, hd, List.map_append] using this
 
-/-- What `checkMachineTla` reports as held (`TypeOK` and every invariant at every configuration it reaches) is true of
-the machine TypeScript runs: every state of every run keeps the invariants. -/
-theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
-    (h : ∀ t q d, TCReach m.translate maxc t q d →
-      TypeOK m.translate t q ∧ ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [] } = some true) :
-    ∀ s qs d, CReach m maxc s qs d → ∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true := by
-  intro s qs d hs r hr
-  have h1 := (h _ _ _ (creach_forward hc hs)).2 r.translate (List.mem_map_of_mem hr)
-  exact Rule.sound r { state := s, command := [] } h1
+/-! ## What TLC and TypeScript hold a step to -/
 
-/-- What `checkMachineTla` reports as broken is true of the machine TypeScript runs, when `TypeOK` holds of every
-configuration TLC reaches. -/
-theorem cbroken_sound {m : Machine} {maxc : Nat}
-    (hok : ∀ t q d, TCReach m.translate maxc t q d → TypeOK m.translate t q)
-    {t : TRec} {q : List TRec} {d : Nat} (ht : TCReach m.translate maxc t q d) {f : TForm}
-    (hf : f ∈ m.translate.invariants) (hb : f.eval { state := t, command := [] } = some false) :
-    ∃ s qs d', CReach m maxc s qs d' ∧ ∃ r ∈ m.invariants, r.ts { state := s, command := [] } = false := by
-  obtain ⟨s, qs, hs, hse, _⟩ := creach_backward hok ht
+/-- The scope a transition reads: the state before as `before` and the state after as `after`. -/
+def transEnv (p s : Rec) : Env := { state := [], command := [], locals := [("before", .obj p), ("after", .obj s)] }
+
+/-- What TypeScript holds a step to besides the invariants (`violation` in `src/machine-check.ts`): a transition, unless the
+step left the state as it was, and the precondition of the command, which must agree with whether it changed the state (a
+command that stopped may have written nothing yet, so only the other direction holds of it). -/
+def Machine.StepOk (m : Machine) (p s l : Rec) (stopped : Bool) : Prop :=
+  (Val.deepEq (.obj p) (.obj s) = true ∨ ∀ r ∈ m.transitions, r.ts (transEnv p s) = true) ∧
+  (∀ q ∈ m.requires, lookup l m.discriminant = some (.tag q.1) →
+    (q.2.ts { state := p, command := l } = false → Val.deepEq (.obj p) (.obj s) = true) ∧
+    (q.2.ts { state := p, command := l } = true → Val.deepEq (.obj p) (.obj s) = true → stopped = true))
+
+/-- What TLC holds a configuration to: `TypeOK`, the invariants, `Transition` (`previous = state \/ …`) and `Req` of each
+command. The budget is not part of it; TLC reports exceeding it as undetermined. -/
+def TLAOk (tm : TMachine) (t tp : TRec) (q : List TRec) (d : Nat) (stopped : Bool) (tl : TRec) : Prop :=
+  TypeOK tm t q ∧
+  (∀ f ∈ tm.invariants, f.eval { state := t, command := [] } = some true) ∧
+  (∀ f ∈ tm.transitions, ∃ b, TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b ∧
+    (b = true ∨ f.eval { state := [], command := [], locals := [("before", TVal.ofRec tp), ("after", TVal.ofRec t)] } = some true)) ∧
+  (∀ r ∈ tm.requires, d = 0 ∨ lookup tl tm.discriminant ≠ some (TVal.str r.1) ∨
+    ∃ pre b, r.2.eval { state := tp, command := tl } = some pre ∧ TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b ∧
+      (if tm.effects.isSome && stopped then (pre = false → b = true) else pre = !b))
+
+/-- What `checkMachineTla` reports as held (`TypeOK`, the invariants, the transitions and the preconditions at every configuration
+it reaches) is true of the machine TypeScript runs: every state of every run keeps the invariants, and every step keeps the
+transitions and the preconditions. -/
+theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
+    (h : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TLAOk m.translate t tp q d st tl) :
+    ∀ s p qs d st l, CReach m maxc s p qs d st l →
+      (∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true) ∧ (0 < d → m.StepOk p s l st) := by
+  intro s p qs d st l hs
+  obtain ⟨_, hinv, htr, hreq⟩ := h _ _ _ _ _ _ (creach_forward hc hs)
+  refine ⟨fun r hr => Rule.sound r { state := s, command := [] } (hinv r.translate (List.mem_map_of_mem hr)), fun hd => ?_⟩
+  have hsame : TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = TVal.same (Val.obj p).enc (Val.obj s).enc := rfl
+  refine ⟨?_, ?_⟩
+  · by_cases hdeep : Val.deepEq (.obj p) (.obj s) = true
+    · exact Or.inl hdeep
+    · right
+      intro r hr
+      obtain ⟨b, hb, hf⟩ := htr r.translate (List.mem_map_of_mem hr)
+      rw [hsame] at hb
+      have hb' := same_sound _ _ hb
+      rw [alike_eq] at hb'
+      rcases hf with hf | hf
+      · exact absurd (hb'.trans hf) hdeep
+      · exact Rule.sound r (transEnv p s) hf
+  · intro q hq hl
+    have hqt : (q.1, q.2.translate) ∈ m.translate.requires := List.mem_map_of_mem (f := fun p => (p.1, p.2.translate)) hq
+    have hl' : lookup (encFields l) m.translate.discriminant = some (TVal.str q.1) := by
+      have h1 : lookup (encFields l) m.discriminant = (lookup l m.discriminant).map Val.enc := by
+        rw [encFields_eq]; exact lookup_map Val.enc l m.discriminant
+      show lookup (encFields l) m.discriminant = _
+      rw [h1, hl]; rfl
+    rcases hreq _ hqt with h0 | h1 | ⟨pre, b, hpre, hb, hcase⟩
+    · omega
+    · exact absurd hl' h1
+    · have hpre' := Rule.sound q.2 { state := p, command := l } hpre
+      rw [hsame] at hb
+      have hb' := same_sound _ _ hb
+      rw [alike_eq] at hb'
+      have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
+        simp [Machine.translate, Option.isSome_map]
+      by_cases hcase' : (m.effects.isSome && st) = true
+      · rw [hst, if_pos hcase'] at hcase
+        simp only [Bool.and_eq_true] at hcase'
+        refine ⟨fun hf => ?_, fun _ _ => hcase'.2⟩
+        have hpre0 : pre = false := hpre'.symm.trans hf
+        exact hb'.trans (hcase hpre0)
+      · rw [hst, if_neg hcase'] at hcase
+        refine ⟨fun hf => ?_, fun hp hs' => ?_⟩
+        · have hpre0 : pre = false := hpre'.symm.trans hf
+          rw [hpre0] at hcase
+          have : b = true := by
+            cases b with
+            | true => rfl
+            | false => simp at hcase
+          exact hb'.trans this
+        · have hpre1 : pre = true := hpre'.symm.trans hp
+          rw [hpre1] at hcase
+          rw [hb'] at hs'
+          rw [hs'] at hcase
+          simp at hcase
+
+/-- A machine without effects never stops. -/
+theorem creach_not_stopped {m : Machine} {maxc : Nat} (hne : m.effects = none)
+    {s p : Rec} {qs : List Rec} {d : Nat} {st : Bool} {l : Rec} (h : CReach m maxc s p qs d st l) : st = false := by
+  have key : ∀ s c os o, m.outcomes s c = some os → o ∈ os → o.stopped = false := by
+    intro s c os o hos ho
+    simp only [Machine.outcomes, hne] at hos
+    cases hst : m.step s c with
+    | none => simp [hst] at hos
+    | some ps =>
+      simp only [hst, Option.map, Option.some.injEq] at hos
+      subst hos
+      simp at ho
+      subst ho
+      rfl
+  induction h with
+  | init => rfl
+  | start _ _ he ho _ _ _ => exact key _ _ _ _ he ho
+  | next _ _ he ho _ _ _ => exact key _ _ _ _ he ho
+
+/-- What `checkMachineTla` reports as broken by an invariant is true of the machine TypeScript runs, when `TypeOK` holds of
+every configuration TLC reaches. -/
+theorem cbroken_invariant_sound {m : Machine} {maxc : Nat}
+    (hok : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TypeOK m.translate t q)
+    {t tp : TRec} {q : List TRec} {d : Nat} {st : Bool} {tl : TRec} (ht : TCReach m.translate maxc t tp q d st tl)
+    {f : TForm} (hf : f ∈ m.translate.invariants) (hb : f.eval { state := t, command := [] } = some false) :
+    ∃ s p qs d' st' l, CReach m maxc s p qs d' st' l ∧ ∃ r ∈ m.invariants, r.ts { state := s, command := [] } = false := by
+  obtain ⟨s, p, qs, l, hs, hse, _⟩ := creach_backward hok ht
   subst hse
   obtain ⟨r, hr, hfr⟩ := List.mem_map.mp hf
   subst hfr
-  exact ⟨s, qs, d, hs, r, hr, Rule.sound r { state := s, command := [] } hb⟩
+  exact ⟨s, p, qs, d, st, l, hs, r, hr, Rule.sound r { state := s, command := [] } hb⟩
+
+/-- What `checkMachineTla` reports as broken by a transition is true of the machine TypeScript runs: a step that changed the
+state and does not keep the transition. -/
+theorem cbroken_transition_sound {m : Machine} {maxc : Nat}
+    (hok : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TypeOK m.translate t q)
+    {t tp : TRec} {q : List TRec} {d : Nat} {st : Bool} {tl : TRec} (ht : TCReach m.translate maxc t tp q d st tl)
+    {f : TForm} (hf : f ∈ m.translate.transitions)
+    (hchanged : TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some false)
+    (hb : f.eval { state := [], command := [], locals := [("before", TVal.ofRec tp), ("after", TVal.ofRec t)] } = some false) :
+    ∃ s p qs d' st' l, CReach m maxc s p qs d' st' l ∧ Val.deepEq (.obj p) (.obj s) = false ∧
+      ∃ r ∈ m.transitions, r.ts (transEnv p s) = false := by
+  obtain ⟨s, p, qs, l, hs, hse, hpe, _⟩ := creach_backward hok ht
+  subst hse
+  subst hpe
+  obtain ⟨r, hr, hfr⟩ := List.mem_map.mp hf
+  subst hfr
+  have hsame : TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = TVal.same (Val.obj p).enc (Val.obj s).enc := rfl
+  rw [hsame] at hchanged
+  have h1 := same_sound _ _ hchanged
+  rw [alike_eq] at h1
+  exact ⟨s, p, qs, d, st, l, hs, h1, r, hr, Rule.sound r (transEnv p s) hb⟩
+
+/-- What `checkMachineTla` reports as broken by the precondition of a command is true of the machine TypeScript runs: a step of
+a command whose precondition disagrees with whether it changed the state. -/
+theorem cbroken_requires_sound {m : Machine} {maxc : Nat}
+    (hok : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TypeOK m.translate t q)
+    {t tp : TRec} {q : List TRec} {d : Nat} {st : Bool} {tl : TRec} (ht : TCReach m.translate maxc t tp q d st tl)
+    {r : String × TForm} (hr : r ∈ m.translate.requires) (hd : d ≠ 0)
+    (hl : lookup tl m.translate.discriminant = some (TVal.str r.1))
+    {pre b : Bool} (hpre : r.2.eval { state := tp, command := tl } = some pre)
+    (hb : TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b)
+    (hbad : ¬ (if m.translate.effects.isSome && st then (pre = false → b = true) else pre = !b)) :
+    ∃ s p qs d' st' l, CReach m maxc s p qs d' st' l ∧ 0 < d' ∧ ¬ m.StepOk p s l st' := by
+  obtain ⟨s, p, qs, l, hs, hse, hpe, _, hle⟩ := creach_backward hok ht
+  subst hse
+  subst hpe
+  subst hle
+  obtain ⟨⟨k, rule⟩, hq, hqe⟩ := List.mem_map.mp hr
+  simp only [Prod.mk.injEq] at hqe
+  obtain ⟨rfl, rfl⟩ := hqe
+  have hl' : lookup l m.discriminant = some (.tag k) := by
+    have h1 : lookup (encFields l) m.discriminant = (lookup l m.discriminant).map Val.enc := by
+      rw [encFields_eq]; exact lookup_map Val.enc l m.discriminant
+    have h2 : lookup (encFields l) m.discriminant = some (TVal.str k) := hl
+    rw [h1] at h2
+    cases hv : lookup l m.discriminant with
+    | none => simp [hv] at h2
+    | some v =>
+      rw [hv] at h2
+      simp only [Option.map, Option.some.injEq] at h2
+      rw [enc_eq_str v k h2]
+  have hpre' := Rule.sound rule { state := p, command := l } hpre
+  have hsame : TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = TVal.same (Val.obj p).enc (Val.obj s).enc := rfl
+  rw [hsame] at hb
+  have hb' := same_sound _ _ hb
+  rw [alike_eq] at hb'
+  refine ⟨s, p, qs, d, st, l, hs, Nat.pos_of_ne_zero hd, fun hok' => ?_⟩
+  have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
+    simp [Machine.translate, Option.isSome_map]
+  obtain ⟨_, hreq⟩ := hok'
+  obtain ⟨hr1, hr2⟩ := hreq (k, rule) hq hl'
+  have hts : rule.ts { state := p, command := l } = pre := hpre'
+  by_cases hcase : (m.effects.isSome && st) = true
+  · rw [hst, if_pos hcase] at hbad
+    cases pre with
+    | true => exact hbad (fun h => absurd h (by simp))
+    | false =>
+      cases b with
+      | true => exact hbad (fun _ => rfl)
+      | false => exact absurd (hr1 hts) (by rw [hb']; simp)
+  · rw [hst, if_neg hcase] at hbad
+    cases pre <;> cases b
+    · exact absurd (hr1 hts) (by rw [hb']; simp)
+    · exact hbad (by simp)
+    · exact hbad (by simp)
+    · have hst1 : st = true := hr2 hts (hb'.trans rfl)
+      subst hst1
+      by_cases hef : m.effects = none
+      · have := creach_not_stopped hef hs
+        simp at this
+      · have hsome : m.effects.isSome = true := by
+          cases hm : m.effects with
+          | none => exact absurd hm hef
+          | some _ => rfl
+        exact hcase (by simp [hsome])
 
 end ChiselTla

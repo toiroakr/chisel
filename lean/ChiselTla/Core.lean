@@ -324,6 +324,12 @@ theorem enc_eq_int (v : Val) (n : Int) (h : v.enc = TVal.int n) : v = Val.int n 
   | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
   | _ => simp_all [Val.enc]
 
+/-- What is written as a string is that string. -/
+theorem enc_eq_str (v : Val) (k : String) (h : v.enc = TVal.str k) : v = Val.tag k := by
+  cases v with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
+  | _ => simp_all [Val.enc]
+
 theorem encList_eq (xs : List Val) : encList xs = xs.map Val.enc := by
   induction xs with
   | nil => rfl
