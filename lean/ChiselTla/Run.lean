@@ -26,10 +26,18 @@ def emittedOf : List Val → Option (List Rec)
   | .obj r :: rest => (emittedOf rest).map (r :: ·)
   | _ => none
 
+/-- The commands of a sequence: a command is a record, or `{{}}` when it has no field. -/
 def temittedOf : List TVal → Option (List TRec)
   | [] => some []
   | .record r :: rest => (temittedOf rest).map (r :: ·)
+  | .emptyObject :: rest => (temittedOf rest).map ([] :: ·)
   | _ => none
+
+theorem temittedOf_cons_obj (r : List (String × Val)) (rest : List TVal) :
+    temittedOf (TVal.ofRec (encFields r) :: rest) = (temittedOf rest).map (encFields r :: ·) := by
+  cases r with
+  | nil => simp [TVal.ofRec, encFields, temittedOf]
+  | cons f fs => rw [ofRec_encFields_cons]; simp [temittedOf]
 
 /-- What a command does in a state: the next state and the commands emitted. -/
 def Machine.step (m : Machine) (s c : Rec) : Option (Rec × List Rec) :=
@@ -51,7 +59,7 @@ theorem emittedOf_sound : ∀ (xs : List Val) {tem : List TRec},
     intro tem h
     cases x with
     | obj r =>
-      simp only [encList, Val.enc, temittedOf] at h
+      simp only [encList, Val.enc, temittedOf_cons_obj] at h
       cases hr : temittedOf (encList rest) with
       | none => simp [hr] at h
       | some t' =>
@@ -79,7 +87,7 @@ theorem emittedOf_complete : ∀ (xs : List Val) {em : List Rec},
       | some em' =>
         simp only [hr, Option.map, Option.some.injEq] at h
         subst h
-        simp [encList, Val.enc, temittedOf, ih hr]
+        simp [encList, Val.enc, temittedOf_cons_obj, ih hr]
     | bool _ => simp [emittedOf] at h
     | int _ => simp [emittedOf] at h
     | tag _ => simp [emittedOf] at h
@@ -117,11 +125,12 @@ theorem tstep_sound {m : Machine} {s c : Rec} {t' : TRec} {tq : List TRec}
           | int _ => simp [Val.enc] at hvw
           | tag _ => simp [Val.enc] at hvw
           | null => simp [Val.enc] at hvw
-          | obj _ => simp [Val.enc] at hvw
+          | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at hvw
       | bool _ => simp [hu, he] at h
       | int _ => simp [hu, he] at h
       | str _ => simp [hu, he] at h
       | emptySet => simp [hu, he] at h
+      | emptyObject => simp [hu, he] at h
       | record _ => simp [hu, he] at h
 
 /-! ## What a command can do: the outcomes of its effects -/
@@ -340,11 +349,12 @@ theorem touts_sound {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
             | int _ => simp [Val.enc] at hvw
             | tag _ => simp [Val.enc] at hvw
             | null => simp [Val.enc] at hvw
-            | obj _ => simp [Val.enc] at hvw
+            | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at hvw
         | bool _ => simp [hf, he] at h
         | int _ => simp [hf, he] at h
         | str _ => simp [hf, he] at h
         | emptySet => simp [hf, he] at h
+        | emptyObject => simp [hf, he] at h
         | record _ => simp [hf, he] at h
 
 /-! ## Configurations -/

@@ -19,8 +19,17 @@ namespace ChiselTla
 mutual
   theorem Val.enc_inj : ∀ (a b : Val), a.enc = b.enc → a = b
     | .obj xs, .obj ys, h => by
-      simp only [Val.enc, TVal.record.injEq] at h
-      exact congrArg Val.obj (encFields_inj xs ys h)
+      cases xs with
+      | nil =>
+        cases ys with
+        | nil => rfl
+        | cons y ys' => simp [Val.enc, TVal.ofRec, encFields] at h
+      | cons x xs' =>
+        cases ys with
+        | nil => simp [Val.enc, TVal.ofRec, encFields] at h
+        | cons y ys' =>
+          simp only [Val.enc, TVal.ofRec, encFields, TVal.record.injEq] at h
+          exact congrArg Val.obj (encFields_inj (x :: xs') (y :: ys') h)
     | .arr xs, .arr ys, h => by
       simp only [Val.enc, TVal.seq.injEq] at h
       exact congrArg Val.arr (encList_inj xs ys h)
@@ -28,36 +37,36 @@ mutual
     | .int x, .int y, h => by simp only [Val.enc, TVal.int.injEq] at h; rw [h]
     | .tag x, .tag y, h => by simp only [Val.enc, TVal.str.injEq] at h; rw [h]
     | .null, .null, _ => rfl
-    | .bool _, .int _, h
-    | .bool _, .tag _, h
-    | .bool _, .null, h
-    | .bool _, .obj _, h
-    | .bool _, .arr _, h
-    | .int _, .bool _, h
-    | .int _, .tag _, h
-    | .int _, .null, h
-    | .int _, .obj _, h
-    | .int _, .arr _, h
-    | .tag _, .bool _, h
-    | .tag _, .int _, h
-    | .tag _, .null, h
-    | .tag _, .obj _, h
-    | .tag _, .arr _, h
-    | .null, .bool _, h
-    | .null, .int _, h
-    | .null, .tag _, h
-    | .null, .obj _, h
-    | .null, .arr _, h
-    | .obj _, .bool _, h
-    | .obj _, .int _, h
-    | .obj _, .tag _, h
-    | .obj _, .null, h
-    | .obj _, .arr _, h
-    | .arr _, .bool _, h
-    | .arr _, .int _, h
-    | .arr _, .tag _, h
-    | .arr _, .null, h
-    | .arr _, .obj _, h => by simp [Val.enc] at h
+    | .bool _, .int _, h => by simp [Val.enc] at h
+    | .bool _, .tag _, h => by simp [Val.enc] at h
+    | .bool _, .null, h => by simp [Val.enc] at h
+    | .bool _, .obj os2, h => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .bool _, .arr _, h => by simp [Val.enc] at h
+    | .int _, .bool _, h => by simp [Val.enc] at h
+    | .int _, .tag _, h => by simp [Val.enc] at h
+    | .int _, .null, h => by simp [Val.enc] at h
+    | .int _, .obj os2, h => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .int _, .arr _, h => by simp [Val.enc] at h
+    | .tag _, .bool _, h => by simp [Val.enc] at h
+    | .tag _, .int _, h => by simp [Val.enc] at h
+    | .tag _, .null, h => by simp [Val.enc] at h
+    | .tag _, .obj os2, h => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .tag _, .arr _, h => by simp [Val.enc] at h
+    | .null, .bool _, h => by simp [Val.enc] at h
+    | .null, .int _, h => by simp [Val.enc] at h
+    | .null, .tag _, h => by simp [Val.enc] at h
+    | .null, .obj os2, h => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .null, .arr _, h => by simp [Val.enc] at h
+    | .obj os1, .bool _, h => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .obj os1, .int _, h => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .obj os1, .tag _, h => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .obj os1, .null, h => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .obj os1, .arr _, h => by cases os1 <;> simp [Val.enc, TVal.ofRec, encFields] at h
+    | .arr _, .bool _, h => by simp [Val.enc] at h
+    | .arr _, .int _, h => by simp [Val.enc] at h
+    | .arr _, .tag _, h => by simp [Val.enc] at h
+    | .arr _, .null, h => by simp [Val.enc] at h
+    | .arr _, .obj os2, h => by cases os2 <;> simp [Val.enc, TVal.ofRec, encFields] at h
 
   theorem encFields_inj : ∀ (xs ys : List (String × Val)), encFields xs = encFields ys → xs = ys
     | [], [], _ => rfl

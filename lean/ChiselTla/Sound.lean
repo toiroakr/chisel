@@ -39,7 +39,7 @@ theorem tsumParts_sound {e : Env} :
       | bool _ => simp [hr, Val.enc] at h
       | tag _ => simp [hr, Val.enc] at h
       | null => simp [hr, Val.enc] at h
-      | obj _ => simp [hr, Val.enc] at h
+      | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [hr, h'] at h
       | arr _ => simp [hr, Val.enc] at h
 
 theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc = some w) :
@@ -75,28 +75,37 @@ theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc =
       | int _ => simp [hr, Val.enc] at h
       | tag _ => simp [hr, Val.enc] at h
       | null => simp [hr, Val.enc] at h
-      | obj _ => simp [hr, Val.enc] at h
+      | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [hr, h'] at h
+
+/-- A defined order in TLA+ is between integers. -/
+theorem tla_order (op : Op) (hop : op ≠ .eq ∧ op ≠ .ne) (a b : Val) {r : Bool}
+    (h : op.tla a.enc b.enc = some r) : ∃ x y, a = .int x ∧ b = .int y := by
+  cases op
+  · exact absurd rfl hop.1
+  · exact absurd rfl hop.2
+  all_goals
+    cases ha : a.enc <;> cases hb : b.enc <;> first
+      | exact ⟨_, _, enc_eq_int a _ ha, enc_eq_int b _ hb⟩
+      | (simp [Op.tla, ha, hb] at h)
 
 /-- A defined comparison in TLA+ has the outcome TypeScript computes. -/
 theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some r) :
     op.ts (ordering a b) (a.alike b) = r := by
   cases op
-  · simp only [Op.tla, same_enc] at h
-    split at h
-    · rename_i hab
-      simp only [Option.some.injEq] at h
-      simp [Op.ts, alike_eq a b hab, h]
-    · simp at h
-  · simp only [Op.tla, same_enc] at h
-    split at h
-    · rename_i hab
-      simp only [Option.map, Option.some.injEq] at h
-      simp [Op.ts, alike_eq a b hab, ← h]
-    · simp at h
+  · simp only [Op.tla] at h
+    simp [Op.ts, same_sound a b h]
+  · simp only [Op.tla] at h
+    cases hs : TVal.same a.enc b.enc with
+    | none => simp [hs] at h
+    | some x =>
+      simp only [hs, Option.map, Option.some.injEq] at h
+      simp [Op.ts, same_sound a b hs, ← h]
   all_goals
-    cases a <;> cases b <;>
-      simp_all [Val.enc, Op.tla, Op.ts, ordering] <;>
-      first | (cases r <;> simp_all <;> omega) | (split <;> simp_all)
+    obtain ⟨x, y, rfl, rfl⟩ := tla_order _ ⟨(by intro hh; cases hh), (by intro hh; cases hh)⟩ a b h
+    simp only [Val.enc, Op.tla, Option.some.injEq] at h
+    subst h
+    simp [Op.ts, ordering]
+    try omega
 
 theorem Env.enc_bind (e : Env) (n : String) (x : Val) : (e.bind n x).enc = e.enc.bind n x.enc := by
   simp [Env.enc, Env.bind, TEnv.bind, encFields]
@@ -205,7 +214,7 @@ theorem Rule.sound :
       | int _ => subst hw; simp [ho, Val.enc] at h
       | tag _ => subst hw; simp [ho, Val.enc] at h
       | null => subst hw; simp [ho, Val.enc] at h
-      | obj _ => subst hw; simp [ho, Val.enc] at h
+      | obj fs => subst hw; rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [ho, h'] at h
   | any of n each ih =>
     intro e b h
     simp only [Rule.translate, TForm.eval] at h
@@ -225,7 +234,7 @@ theorem Rule.sound :
       | int _ => subst hw; simp [ho, Val.enc] at h
       | tag _ => subst hw; simp [ho, Val.enc] at h
       | null => subst hw; simp [ho, Val.enc] at h
-      | obj _ => subst hw; simp [ho, Val.enc] at h
+      | obj fs => subst hw; rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [ho, h'] at h
 
 theorem tMap_sound (f : TVal → Option TVal) (g : Val → Option Val)
     (hfg : ∀ x w, f x.enc = some w → ∃ v, g x = some v ∧ v.enc = w) :
@@ -301,7 +310,7 @@ theorem Expr.sound :
       | int _ => simp [ho, Val.enc] at h
       | tag _ => simp [ho, Val.enc] at h
       | null => simp [ho, Val.enc] at h
-      | obj _ => simp [ho, Val.enc] at h
+      | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [ho, h'] at h
 
 theorem tevalFields_sound {e : Env} :
     ∀ (u : List (String × Expr)) {t : TRec},

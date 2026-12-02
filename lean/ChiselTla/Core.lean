@@ -230,6 +230,8 @@ inductive TVal where
   | int (n : Int)
   | str (s : String)
   | emptySet
+  /-- `{{}}`: no TLA+ record has no field, so an object with none is a set holding the empty set. -/
+  | emptyObject
   | record (fields : List (String × TVal))
   /-- `<<…>>` -/
   | seq (items : List TVal)
@@ -240,8 +242,14 @@ def TVal.sort : TVal → Ty
   | .int _ => .int
   | .str _ => .tag
   | .emptySet => .null
+  | .emptyObject => .obj
   | .record _ => .obj
   | .seq _ => .arr
+
+/-- A record as `Compiler.value` writes it: a function on its field names, or `{{}}` when it has none. -/
+def TVal.ofRec : List (String × TVal) → TVal
+  | [] => .emptyObject
+  | f :: fs => .record (f :: fs)
 
 mutual
   /-- `Compiler.value` on a value: null is `{}`, a record is a function on its field names. -/
@@ -250,7 +258,7 @@ mutual
     | .int n => .int n
     | .tag s => .str s
     | .null => .emptySet
-    | .obj fs => .record (encFields fs)
+    | .obj fs => TVal.ofRec (encFields fs)
     | .arr xs => .seq (encList xs)
 
   def encFields : List (String × Val) → List (String × TVal)
@@ -261,6 +269,24 @@ mutual
     | [] => []
     | v :: rest => v.enc :: encList rest
 end
+
+/-- A record with a field is a record. -/
+theorem ofRec_encFields_cons (x : String × Val) (xs : List (String × Val)) :
+    TVal.ofRec (encFields (x :: xs)) = TVal.record (encFields (x :: xs)) := by
+  obtain ⟨k, v⟩ := x; rfl
+
+/-- An object is written as `{{}}` or as a record. -/
+theorem enc_obj_cases (fs : List (String × Val)) :
+    (Val.obj fs).enc = TVal.emptyObject ∨ ∃ l, (Val.obj fs).enc = TVal.record l := by
+  cases fs with
+  | nil => left; rfl
+  | cons f fs' => right; exact ⟨encFields (f :: fs'), by simp [Val.enc, ofRec_encFields_cons]⟩
+
+/-- What is written as an integer is that integer. -/
+theorem enc_eq_int (v : Val) (n : Int) (h : v.enc = TVal.int n) : v = Val.int n := by
+  cases v with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
+  | _ => simp_all [Val.enc]
 
 theorem encList_eq (xs : List Val) : encList xs = xs.map Val.enc := by
   induction xs with
@@ -292,8 +318,8 @@ def TVal.get : TVal → List String → Option TVal
   | _, _ :: _ => none
 
 def TEnv.read (e : TEnv) : Pos → Option TVal
-  | ⟨.state, path⟩ => (TVal.record e.state).get path
-  | ⟨.command, path⟩ => (TVal.record e.command).get path
+  | ⟨.state, path⟩ => (TVal.ofRec e.state).get path
+  | ⟨.command, path⟩ => (TVal.ofRec e.command).get path
   | ⟨.local n, path⟩ => (lookup e.locals n).bind (fun v => v.get path)
 
 inductive TTerm where
@@ -345,6 +371,7 @@ mutual
     | .int a, .int b => a == b
     | .str a, .str b => a == b
     | .emptySet, .emptySet => true
+    | .emptyObject, .emptyObject => true
     | .record xs, .record ys => xs.length == ys.length && tfieldsIn xs ys
     | .seq xs, .seq ys => tlistEq xs ys
     | _, _ => false
@@ -362,9 +389,24 @@ mutual
     | _, _ => false
 end
 
-/-- `=` means something of two values of one kind. -/
+/-- What TLA+ can compare: booleans, integers, strings, sets, functions (records) and sequences. `{}` and `{{}}` are
+both sets, so they compare; a set is never compared with a record. -/
+inductive TKind where
+  | bool | int | str | set | func | seq
+  deriving DecidableEq
+
+def TVal.tkind : TVal → TKind
+  | .bool _ => .bool
+  | .int _ => .int
+  | .str _ => .str
+  | .emptySet => .set
+  | .emptyObject => .set
+  | .record _ => .func
+  | .seq _ => .seq
+
+/-- `=` means something of two values of one kind of TLA+. -/
 def TVal.same (a b : TVal) : Option Bool :=
-  if a.sort = b.sort then some (a.deepEq b) else none
+  if a.tkind = b.tkind then some (a.deepEq b) else none
 
 /-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
 def Op.tla : Op → TVal → TVal → Option Bool
@@ -473,13 +515,13 @@ def Term.ty (Γ : Schema) : Term → Option Ty
   | .length p => if Γ p == some .arr then some .int else none
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
-values of one kind, and every side is typed. -/
+values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+), and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
-      | some a, some b => a == b
+      | some a, some b => a == b && a != .obj
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ

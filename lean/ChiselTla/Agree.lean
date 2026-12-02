@@ -19,12 +19,15 @@ theorem get_enc : ∀ (path : List String) (v : Val), (v.get path).map Val.enc =
     intro v
     cases v with
     | obj fs =>
-      have h1 : lookup (encFields fs) k = (lookup fs k).map Val.enc := by
-        rw [encFields_eq]; exact lookup_map Val.enc fs k
-      simp only [Val.get, Val.enc, TVal.get, h1]
-      cases hl : lookup fs k with
-      | none => simp
-      | some w => simp [ih w]
+      cases fs with
+      | nil => simp [Val.get, Val.enc, TVal.ofRec, encFields, TVal.get, lookup]
+      | cons f fs' =>
+        have h1 : lookup (encFields (f :: fs')) k = (lookup (f :: fs') k).map Val.enc := by
+          rw [encFields_eq]; exact lookup_map Val.enc (f :: fs') k
+        simp only [Val.get, Val.enc, ofRec_encFields_cons, TVal.get, h1]
+        cases hl : lookup (f :: fs') k with
+        | none => simp
+        | some w => simp [ih w]
     | bool _ => simp [Val.get, Val.enc, TVal.get]
     | int _ => simp [Val.get, Val.enc, TVal.get]
     | tag _ => simp [Val.get, Val.enc, TVal.get]
@@ -110,15 +113,15 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
 
 /-- A comparison has the same outcome on both sides. -/
 theorem Op.agree (op : Op) (a b : Val)
-    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty) ∨ (a.ty = .int ∧ b.ty = .int)) :
+    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj) ∨ (a.ty = .int ∧ b.ty = .int)) :
     op.tla a.enc b.enc = some (op.ts (ordering a b) (a.alike b)) := by
-  rcases h with ⟨hop, hab⟩ | ⟨ha, hb⟩
+  rcases h with ⟨hop, hab, hne⟩ | ⟨ha, hb⟩
   · rcases hop with rfl | rfl
-    · simp [Op.tla, Op.ts, same_enc, hab, alike_eq a b hab]
-    · simp [Op.tla, Op.ts, same_enc, hab, alike_eq a b hab]
+    · simp [Op.tla, Op.ts, same_complete a b hab hne]
+    · simp [Op.tla, Op.ts, same_complete a b hab hne]
   · cases a <;> simp [Val.ty] at ha
     cases b <;> simp [Val.ty] at hb
-    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.sort, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
+    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.tkind, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
 
 /-- A rule has the same outcome on both sides. -/
 theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -130,20 +133,20 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
     -- and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
-        (((op = .eq ∨ op = .ne) ∧ tl = tr) ∨ (tl = .int ∧ tr = .int)) := by
+        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj) ∨ (tl = .int ∧ tr = .int)) := by
       cases op
       all_goals first
         | (cases hl : l.ty Γ <;> cases hr : r.ty Γ <;> simp [Rule.ok, hl, hr] at hok
            rename_i a b
-           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok⟩⟩)
+           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1, hok.2⟩⟩)
         | (simp only [Rule.ok, Bool.and_eq_true, beq_iff_eq] at hok
            exact ⟨.int, .int, hok.1, hok.2, Or.inr ⟨rfl, rfl⟩⟩)
     obtain ⟨tl, tr, hl, hr, hop⟩ := key
     obtain ⟨a, ha, hat, hae⟩ := Term.agree h hl
     obtain ⟨b, hb, hbt, hbe⟩ := Term.agree h hr
     have hcmp := Op.agree op a b (by
-      rcases hop with ⟨k, k1⟩ | ⟨k1, k2⟩
-      · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm)⟩
+      rcases hop with ⟨k, k1, k2⟩ | ⟨k1, k2⟩
+      · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm), by rw [hat]; exact k2⟩
       · exact Or.inr ⟨hat.trans k1, hbt.trans k2⟩)
     simp [Rule.translate, TForm.eval, Rule.ts, hae, hbe, ha, hb, hcmp]
   | not r ih =>
