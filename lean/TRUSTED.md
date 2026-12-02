@@ -8,16 +8,16 @@ The details of every theorem are in [README.md](README.md).
 
 The theorems of `ChiselTla/*.lean` are checked by the Lean kernel (`lake build`). The Lean job (`.github/workflows/lean.yml`) fails on a `sorry` in
 `ChiselTla` and on a dependence on `sorryAx` of five theorems (`cheld_sound`, `cbroken_invariant_sound`, `cbroken_transition_sound`,
-`cbroken_requires_sound`, `Expr.sound`); it does not list the axioms of the others or reject a new `axiom` declaration, so that the main theorems use only
-`propext`, `Classical.choice` and `Quot.sound` is what `#print axioms` shows when run, not what CI holds. Trusted here: the Lean 4 kernel and the toolchain
-pinned in `lean-toolchain`.
+`cbroken_requires_sound`, `Expr.sound`). That is all it checks: it does not list the axioms of the other theorems and does not reject a new `axiom`
+declaration. That the main theorems use only `propext`, `Classical.choice` and `Quot.sound` is what `#print axioms` shows when it is run, not what CI holds.
+Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
 
 ## Written by hand, checked by sampling: the model of chisel
 
 `ChiselTla/Core.lean` states the semantics of `src/rule.ts` and `src/model.ts` (what `holds` and the model expressions compute) as Lean definitions.
 Nothing proves that these are what the TypeScript computes: the TypeScript runtime interpreter is trusted, and the model is checked against it by
-`conformance/generate.ts` and `lake exe conformance`, which evaluate the same rules with the real `holds` and with the model and report every vector on
-which they differ (version 1 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
+`conformance/generate.ts` and `lake exe conformance`, which evaluate the same rules with the real `holds` and with the model and count every vector on
+which they differ (and print the details of the first ten) (version 1 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
 Arithmetic and `choose` expressions are not among the vectors.
 
 ## Written by hand, checked by sampling: the model of TLA+
@@ -43,7 +43,7 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
 
 These are outside what any theorem or the conformance run covers; the README states each as a limit:
 
-- Numbers: TLC reads integers of 32 bits, TypeScript up to 2^53 (`Rule.fits`, `Term.fits`); decimals, rationals and temporal values are refused by the
+- Numbers: TLC reads integers of 32 bits, TypeScript up to 2^53 − 1, the largest safe integer (`Rule.fits`, `Term.fits`); decimals, rationals and temporal values are refused by the
   translator.
 - Text is compared as NFC by TypeScript and as written by TLC, so a string not in NFC and `-0` are refused; field order is restricted by `Machine.Ordered`.
 - A machine whose transition answers with different shapes by command, a command that emits a command in an interleaving, and an effect that writes a

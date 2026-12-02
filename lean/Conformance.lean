@@ -39,14 +39,14 @@ def main (args : List String) : IO UInt32 := do
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
-    | .error e => do IO.eprintln s!"cannot read {path}: {e}"; pure Json.null
+    | .error e => do IO.eprintln s!"cannot read {path}: {e}"; return 2
   match json.getObjValAs? Nat "version" with
   | .ok v =>
     if v != vectorVersion then
       IO.eprintln s!"{path} is version {v} of the vector format; this program reads version {vectorVersion}"
       return 2
-  | .error _ =>
-    IO.eprintln s!"{path} has no version: write it with conformance/generate.ts, which writes version {vectorVersion}"
+  | .error e =>
+    IO.eprintln s!"{path} has no version that is a natural number ({e}): write it with conformance/generate.ts, which writes version {vectorVersion}"
     return 2
   let vectors ← match json.getObjVal? "vectors" >>= Json.getArr? with
     | .ok a => pure a
