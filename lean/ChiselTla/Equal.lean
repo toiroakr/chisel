@@ -203,4 +203,134 @@ example : TVal.same (TVal.seq [.int 5]) (TVal.seq [.str "b"]) = none := by decid
 example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 6, .str "b"]) = some false := by decide
 example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 5, .str "b"]) = none := by decide
 
+
+/-! ## The order of strings through the table `Rank` -/
+
+/-- `Rank[s]` is the position of a string in the table; `tagRank` is `List.findIdx?`, written out for the induction below. -/
+theorem tagRank_cons (x : String) (xs : List String) (s : String) :
+    tagRank (x :: xs) s = if x = s then some 0 else (tagRank xs s).map (· + 1) := by
+  simp only [tagRank, List.findIdx?_cons, beq_iff_eq]
+
+theorem mem_of_tagRank : ∀ (U : List String) (s : String) {i : Nat}, tagRank U s = some i → s ∈ U
+  | [], s, i, h => by simp [tagRank] at h
+  | x :: xs, s, i, h => by
+    rw [tagRank_cons] at h
+    by_cases hx : x = s
+    · simp [hx]
+    · rw [if_neg hx] at h
+      cases hr : tagRank xs s with
+      | none => simp [hr] at h
+      | some j => exact List.mem_cons_of_mem _ (mem_of_tagRank xs s hr)
+
+theorem tagRank_of_mem : ∀ (U : List String) (s : String), s ∈ U → ∃ i, tagRank U s = some i
+  | [], s, h => by simp at h
+  | x :: xs, s, h => by
+    rw [tagRank_cons]
+    by_cases hx : x = s
+    · exact ⟨0, by simp [hx]⟩
+    · have hs : s ∈ xs := by simpa [Ne.symm hx] using h
+      obtain ⟨j, hj⟩ := tagRank_of_mem xs s hs
+      exact ⟨j + 1, by simp [hx, hj]⟩
+
+/-- Two strings with one position are one string. -/
+theorem tagRank_inj : ∀ (U : List String) (a b : String) {i : Nat}, tagRank U a = some i → tagRank U b = some i → a = b
+  | [], a, b, i, h, _ => by simp [tagRank] at h
+  | x :: xs, a, b, i, ha, hb => by
+    rw [tagRank_cons] at ha hb
+    by_cases hxa : x = a <;> by_cases hxb : x = b
+    · exact hxa.symm.trans hxb
+    · rw [if_pos hxa] at ha
+      rw [if_neg hxb] at hb
+      cases hr : tagRank xs b with
+      | none => simp [hr] at hb
+      | some j => simp [hr] at hb; simp at ha; omega
+    · rw [if_neg hxa] at ha
+      rw [if_pos hxb] at hb
+      cases hr : tagRank xs a with
+      | none => simp [hr] at ha
+      | some j => simp [hr] at ha; simp at hb; omega
+    · rw [if_neg hxa] at ha
+      rw [if_neg hxb] at hb
+      cases hra : tagRank xs a with
+      | none => simp [hra] at ha
+      | some j =>
+        cases hrb : tagRank xs b with
+        | none => simp [hrb] at hb
+        | some k =>
+          simp [hra] at ha
+          simp [hrb] at hb
+          exact tagRank_inj xs a b hra (by rw [hrb]; congr; omega)
+
+/-- In a table in code point order a smaller position is a smaller string. -/
+theorem tagRank_lt : ∀ (U : List String), U.Pairwise (· < ·) → ∀ (a b : String) {i j : Nat},
+    tagRank U a = some i → tagRank U b = some j → i < j → a < b
+  | [], _, a, b, i, j, h, _, _ => by simp [tagRank] at h
+  | x :: xs, hU, a, b, i, j, ha, hb, hij => by
+    rw [List.pairwise_cons] at hU
+    rw [tagRank_cons] at ha hb
+    by_cases hxa : x = a <;> by_cases hxb : x = b
+    · rw [if_pos hxa] at ha; rw [if_pos hxb] at hb
+      simp at ha hb; omega
+    · rw [if_pos hxa] at ha
+      rw [if_neg hxb] at hb
+      cases hr : tagRank xs b with
+      | none => simp [hr] at hb
+      | some k => subst hxa; exact hU.1 b (mem_of_tagRank xs b hr)
+    · rw [if_neg hxa] at ha
+      rw [if_pos hxb] at hb
+      cases hr : tagRank xs a with
+      | none => simp [hr] at ha
+      | some k => simp [hr] at ha; simp at hb; omega
+    · rw [if_neg hxa] at ha; rw [if_neg hxb] at hb
+      cases hra : tagRank xs a with
+      | none => simp [hra] at ha
+      | some k =>
+        cases hrb : tagRank xs b with
+        | none => simp [hrb] at hb
+        | some l =>
+          simp [hra] at ha; simp [hrb] at hb
+          exact tagRank_lt xs hU.2 a b hra hrb (by omega)
+
+/-- The positions in a table in code point order are ordered as the strings are. -/
+theorem tagRank_cmp {U : List String} (hU : U.Pairwise (· < ·)) {a b : String} {i j : Nat}
+    (ha : tagRank U a = some i) (hb : tagRank U b = some j) :
+    (i < j ↔ a < b) ∧ (i = j ↔ a = b) := by
+  have hlt := tagRank_lt U hU a b ha hb
+  have hgt := tagRank_lt U hU b a hb ha
+  have hinj := tagRank_inj U a b (i := i) ha
+  refine ⟨⟨hlt, fun hab => ?_⟩, ⟨fun hij => hinj (hij ▸ hb), fun hab => ?_⟩⟩
+  · rcases Nat.lt_trichotomy i j with h | h | h
+    · exact h
+    · have := hinj (h ▸ hb); subst this; exact absurd hab (String.lt_irrefl _)
+    · exact absurd (hgt h) (String.lt_asymm hab)
+  · subst hab
+    rw [ha] at hb
+    exact Option.some.inj hb
+
+/-- An order of two strings, read through the table: what TLA+ computes is what TypeScript computes. -/
+theorem Op.tag_order (U : List String) (hU : U.Pairwise (· < ·)) (op : Op) (hop : op ≠ .eq ∧ op ≠ .ne) (a b : String)
+    {i j : Nat} (ha : tagRank U a = some i) (hb : tagRank U b = some j) :
+    op.tla U (.str a) (.str b) = some (op.ts (ordering (.tag a) (.tag b)) ((Val.tag a).alike (.tag b))) := by
+  obtain ⟨hlt, heq⟩ := tagRank_cmp hU ha hb
+  have hgt : j < i ↔ b < a := (tagRank_cmp hU hb ha).1
+  have hnlt : ¬(a < b ∧ b < a) := fun h => String.lt_asymm h.1 h.2
+  cases op
+  · exact absurd rfl hop.1
+  · exact absurd rfl hop.2
+  all_goals
+    by_cases hab : a = b
+    · subst hab
+      rw [ha] at hb
+      have : i = j := (Option.some.inj hb)
+      subst this
+      simp [Op.tla, Op.ts, ordering, Val.alike, Val.deepEq, ha]
+    · have hij : i ≠ j := fun h => hab (heq.1 h)
+      by_cases hl : a < b
+      · have hi : i < j := hlt.2 hl
+        simp [Op.tla, Op.ts, ordering, Val.alike, Val.deepEq, ha, hb, hab, hl, hi] <;> omega
+      · have hi : ¬ i < j := fun h => hl (hlt.1 h)
+        have hj : j < i := by omega
+        have hl' : b < a := hgt.1 hj
+        simp [Op.tla, Op.ts, ordering, Val.alike, Val.deepEq, ha, hb, hab, hl, hi] <;> omega
+
 end ChiselTla

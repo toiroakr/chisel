@@ -117,13 +117,29 @@ const names = new Map([["state", "S"], ["command", "C"]]);
 // The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
 const tlaErrors: string[] = [];
-const tlaValue = async (formula: string, stateText: string, commandText: string): Promise<boolean | null> => {
-  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
+const tlaValue = async (formula: string, stateText: string, commandText: string, table: string[]): Promise<boolean | null> => {
+  const rank = table.length === 0 ? [] : [`Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`, "RankOf(x) == CHOOSE i \\in 1..Len(Rank): Rank[i] = x"];
+  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", ...rank, "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
     "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
   try {
     const result = await check({ source, config: "CONSTANT Null = Null INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
     return result.status === "success" ? true : result.status === "invariant-violation" ? false : null;
   } catch (error) { tlaErrors.push(String(error)); return null; }
+};
+
+// The strings a vector holds, in code point order: what an ordering of text reads its place in.
+const tagsOf = (json: Json, found: Set<string>): void => {
+  if (Array.isArray(json)) json.forEach(item => tagsOf(item, found));
+  else if (json !== null && typeof json === "object") {
+    if (json.t === "tag" && typeof json.v === "string") found.add(json.v);
+    Object.values(json).forEach(item => tagsOf(item, found));
+  }
+};
+const codePoints = (text: string): number[] => [...text].map(char => char.codePointAt(0)!);
+const byCodePoint = (a: string, b: string): number => {
+  const x = codePoints(a), y = codePoints(b);
+  for (let index = 0; index < Math.min(x.length, y.length); index++) if (x[index] !== y[index]) return x[index]! - y[index]!;
+  return x.length - y.length;
 };
 
 const vectors: Json[] = [];
@@ -134,9 +150,12 @@ for (const rule of rules) {
   let formula: string | undefined;
   try { formula = compiler.rule(rule, names, "S"); } catch { formula = undefined; refused++; }
   for (const s of states) for (const cm of commands) {
-    const vector: { [key: string]: Json } = { rule: ast, state: valAst(s), command: valAst(cm), expected: holds(rule, { state: s, command: cm }) };
+    const found = new Set<string>();
+    tagsOf(ast, found); tagsOf(valAst(s), found); tagsOf(valAst(cm), found);
+    const table = [...found].sort(byCodePoint);
+    const vector: { [key: string]: Json } = { rule: ast, state: valAst(s), command: valAst(cm), table, expected: holds(rule, { state: s, command: cm }) };
     if (formula !== undefined) {
-      const value = await tlaValue(formula, compiler.value(s, new Map()), compiler.value(cm, new Map()));
+      const value = await tlaValue(formula, compiler.value(s, new Map()), compiler.value(cm, new Map()), table);
       vector.tla = value;
       if (value === null) undefinedInTla++;
     }

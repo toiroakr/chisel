@@ -29,6 +29,32 @@ describe("TLA+ translation of executable machines", () => {
     expect(c.checkMachine(broken)).toMatchObject({ status: "broken" });
     expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken" });
   });
+  describe("an ordering of enums, strings and booleans", () => {
+    type Term = { $lt(other: unknown): never; $lte(other: unknown): never; $gt(other: unknown): never; $gte(other: unknown): never };
+    // Code point order is not UTF-16 order: U+FFFF comes before U+10000, which is the pair D800 DC00 in UTF-16.
+    const Level = c.enum(["High", "low", "mid", "\uffff", "\u{10000}"] as const);
+    const State = c.object({ level: Level, flag: c.boolean() });
+    const machine = c.machine("ordered", { state: State, command: c.boolean(),
+      initial: (Level.values as readonly string[]).flatMap(level => [false, true].map(flag => ({ level, flag }))) as never,
+      update: (state, command) => ({ state: { level: c.choose((command as never as { $eq(v: boolean): never }).$eq(true), "mid" as const, "High" as const), flag: command } }) as never });
+    const holding = (name: string, rule: (state: { level: Term; flag: Term }) => unknown) =>
+      c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>(name, state => rule(state as never) as never)] });
+    const agree = async (spec: ReturnType<typeof holding>, status: "held" | "broken") => {
+      expect(c.checkMachine(spec)).toMatchObject({ status });
+      expect(await c.checkMachineTla(spec)).toMatchObject({ status });
+    };
+    it("holds what code point order holds", async () => {
+      await agree(holding("upper case before lower case", state => state.level.$gte("High")), "held");
+      await agree(holding("a character past the plane 0 is above U+FFFF", state => state.level.$lte("\u{10000}")), "held");
+      await agree(holding("booleans: <= holds of equals", state => state.flag.$lte(state.flag)), "held");
+      await agree(holding("booleans: < never holds", state => (state.flag as unknown as { $lt(other: unknown): { $not(): never } }).$lt(true).$not()), "held");
+    });
+    it("finds what code point order breaks", async () => {
+      await agree(holding("a value is not below itself", state => state.level.$lt("low")), "broken");
+      await agree(holding("lower case before upper case", state => state.level.$lt("High")), "broken");
+      await agree(holding("booleans: > never holds", state => state.flag.$gt(false)), "broken");
+    });
+  });
   it("represents null apart from an empty object", async () => {
     const State = c.object({ nothing: c.literal(null), empty: c.object({}) });
     const machine = c.machine("null", { state: State, command: c.boolean(), initial: [{ nothing: null, empty: {} }], update: state => ({ state }) });

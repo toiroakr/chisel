@@ -52,20 +52,9 @@ theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc =
       | null => simp [hr, Val.enc] at h
       | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [hr, h'] at h
 
-/-- A defined order in TLA+ is between integers. -/
-theorem tla_order (op : Op) (hop : op ≠ .eq ∧ op ≠ .ne) (a b : Val) {r : Bool}
-    (h : op.tla a.enc b.enc = some r) : ∃ x y, a = .int x ∧ b = .int y := by
-  cases op
-  · exact absurd rfl hop.1
-  · exact absurd rfl hop.2
-  all_goals
-    cases ha : a.enc <;> cases hb : b.enc <;> first
-      | exact ⟨_, _, enc_eq_int a _ ha, enc_eq_int b _ hb⟩
-      | (simp [Op.tla, ha, hb] at h)
-
-/-- A defined comparison in TLA+ has the outcome TypeScript computes. -/
-theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some r) :
-    op.ts (ordering a b) (a.alike b) = r := by
+/-- A defined comparison in TLA+ has the outcome TypeScript computes, in a table of strings in code point order. -/
+theorem Op.sound (U : List String) (hU : U.Pairwise (· < ·)) (op : Op) (a b : Val) {r : Bool}
+    (h : op.tla U a.enc b.enc = some r) : op.ts (ordering a b) (a.alike b) = r := by
   cases op
   · simp only [Op.tla] at h
     simp [Op.ts, same_sound a b h]
@@ -76,11 +65,34 @@ theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some
       simp only [hs, Option.map, Option.some.injEq] at h
       simp [Op.ts, same_sound a b hs, ← h]
   all_goals
-    obtain ⟨x, y, rfl, rfl⟩ := tla_order _ ⟨(by intro hh; cases hh), (by intro hh; cases hh)⟩ a b h
-    simp only [Val.enc, Op.tla, Option.some.injEq] at h
-    subst h
-    simp [Op.ts, ordering]
-    try omega
+    revert h
+    cases ha : a.enc <;> cases hb : b.enc <;> intro h
+    all_goals try (simp [Op.tla] at h; done)
+    all_goals first
+      | (obtain rfl := enc_eq_int _ _ ha
+         obtain rfl := enc_eq_int _ _ hb
+         simp only [Op.tla, Option.some.injEq] at h
+         subst h
+         simp [Op.ts, ordering, Val.alike, Val.deepEq]
+         try omega)
+      | (obtain rfl := enc_eq_bool _ _ ha
+         obtain rfl := enc_eq_bool _ _ hb
+         simp only [Op.tla, Option.some.injEq] at h
+         subst h
+         simp [Op.ts, ordering, Val.alike, Val.deepEq]
+         try (split <;> simp_all))
+      | (obtain rfl := enc_eq_str _ _ ha
+         obtain rfl := enc_eq_str _ _ hb
+         rename_i s t
+         cases hi : tagRank U s with
+         | none => simp [Op.tla, hi] at h
+         | some i =>
+           cases hj : tagRank U t with
+           | none => simp [Op.tla, hi, hj] at h
+           | some j =>
+             rw [Op.tag_order U hU _ ?_ s t hi hj] at h
+             · exact Option.some.inj h
+             · decide)
 
 theorem tAll_sound (f : TVal → Option Bool) (g : Val → Bool)
     (hfg : ∀ x b, f x.enc = some b → g x = b) :
@@ -136,7 +148,7 @@ theorem Rule.sound :
         simp only [hl, hr] at h
         obtain ⟨a, ha, rfl⟩ := Term.sound hl
         obtain ⟨c, hc, rfl⟩ := Term.sound hr
-        simp [Rule.ts, ha, hc, Op.sound op a c h]
+        simp [Rule.ts, ha, hc, Op.sound e.table e.table_sorted op a c h]
   | not r ih =>
     intro e b h
     simp only [Rule.translate, TForm.eval] at h
