@@ -347,7 +347,7 @@ describe("TLA+ translation of executable machines", () => {
       expect(c.toTla(c.specifyMachine(plan(1))).config).toContain("INVARIANT Plans");
       expect(await c.checkMachineTla(c.specifyMachine(plan(1)), sampled)).toMatchObject({ status: "held" });
       expect(await c.checkMachineTla(c.specifyMachine(plan(7)), sampled)).toMatchObject({
-        status: "broken", reason: expect.stringContaining("the plan of a command leaves the domain"),
+        status: "broken", reason: "Plans",
       });
     });
 
