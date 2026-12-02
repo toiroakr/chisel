@@ -133,7 +133,8 @@ describe("TLA+ translation of executable machines", () => {
 
     it("finds the same violation and the same run", async () => {
       const broken = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most three", value => value.$lte(3))] });
-      expect(c.checkMachine(broken)).toMatchObject({ status: "broken" });
+      expect(c.checkMachine(broken)).toMatchObject({ status: "broken", counterexample: { start: 1, commands: ["go", "go"],
+        steps: [{ command: "go", before: 1, after: 2 }, { command: "go", before: 2, after: 4 }] } });
       expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
     });
 

@@ -56,7 +56,7 @@ const ruleAst = (rule: Rule): Json => {
 const states = [
   { flag: true, n: 3, tag: "a", nothing: null, inner: { x: 1, y: "b" }, list: [1, 2, 3], words: ["a", "b"], objs: [{ id: "p", v: 1 }, { id: "q", v: 2 }], empty: {}, none: [] },
   { flag: false, n: -2, tag: "b", nothing: null, inner: { y: "b", x: 1 }, list: [], words: ["b"], objs: [], empty: {}, none: [] },
-  { flag: true, n: 0, tag: "ab", inner: { x: 2, y: "c" }, list: [5], words: [], objs: [{ id: "q", v: 0 }], none: [] },
+  { flag: true, n: 0, tag: "ab", nothing: null, inner: { x: 2, y: "c" }, list: [5], words: [], objs: [{ id: "q", v: 0 }], empty: {}, none: [] },
 ];
 const commands = [{ type: "go", by: 2 }, { type: "stop", by: 0 }];
 
@@ -72,11 +72,12 @@ const operandsOf = (): unknown[] => [
 const operators = ["$eq", "$ne", "$lt", "$lte", "$gt", "$gte"] as const;
 
 const rules: Rule[] = [];
+let refusedByApi = 0;
 const operands = operandsOf();
 for (const left of operands) {
   if (!isTerm(left)) continue;
   for (const right of operands) for (const operator of operators) {
-    try { rules.push((left as Term)[operator](right) as Rule); } catch { /* a combination the term API refuses */ }
+    try { rules.push((left as Term)[operator](right) as Rule); } catch { refusedByApi++; }
   }
 }
 const compares = [...rules];
@@ -106,13 +107,14 @@ const names = new Map([["state", "S"], ["command", "C"]]);
 
 // The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
+const tlaErrors: string[] = [];
 const tlaValue = async (formula: string, stateText: string, commandText: string): Promise<boolean | null> => {
   const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
     "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
   try {
     const result = await check({ source, config: "INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
     return result.status === "success" ? true : result.status === "invariant-violation" ? false : null;
-  } catch { return null; }
+  } catch (error) { tlaErrors.push(String(error)); return null; }
 };
 
 const vectors: Json[] = [];
@@ -133,4 +135,5 @@ for (const rule of rules) {
   }
 }
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify(vectors));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

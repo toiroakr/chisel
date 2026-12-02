@@ -67,7 +67,7 @@ def main (args : List String) : IO UInt32 := do
           badTla := badTla + 1
           if badTla ≤ 10 then
             IO.println s!"vector {i}: the model of TLA+ says {modelTla}, tla-ts says {tlaTs}: {v.compress}"
-        if modelTla.isNone && tlaTs.isSome then lenient := lenient + 1
+        if agrees && modelTla.isNone && tlaTs.isSome then lenient := lenient + 1
     | .error e =>
       undecodable := undecodable + 1
       if undecodable ≤ 5 then IO.println s!"vector {i} cannot be read: {e}"
