@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
-import { equivalenceSource, proveEquivalent } from "../src/lean-prove.js";
+import { equivalenceSource, proveEquivalent, proveProperty } from "../src/lean-prove.js";
+import { selfTerm } from "../src/rule.js";
 
 const lean = process.env.CHISEL_LEAN ?? "lean";
 const hasLean = spawnSync(lean, ["--version"]).status === 0;
@@ -36,7 +37,10 @@ describe("proveEquivalent over fields of every kind", () => {
     const other = model("other", i => c.choose(i.name.$length().$lt(1), "empty", "ok"));
     expect(await proved(one, other, texts)).toMatchObject({ status: "proved", engine: "lean" });
     const joined = model("joined", i => c.concat(i.name, i.tag));
-    expect(await proved(joined, joined, texts)).toMatchObject({ status: "proved", engine: "lean" });
+    const joinedAgain = model("joined again", i => c.concat(i.name, i.tag));
+    expect(await proved(joined, joinedAgain, texts)).toMatchObject({ status: "proved", engine: "lean" });
+    const swapped = model("swapped", i => c.concat(i.tag, i.name));
+    expect(await proved(joined, swapped, texts)).toMatchObject({ status: "refuted", engine: "chisel" });
   });
 
   withLean("proves a relation on text", async () => {
@@ -44,7 +48,16 @@ describe("proveEquivalent over fields of every kind", () => {
     const same = model("same", i => c.choose(i.name.$startsWith("a").$not().$not(), 1, 0));
     expect(await proved(one, same, texts)).toMatchObject({ status: "proved", engine: "lean" });
     const contains = model("contains", i => c.choose(i.name.$contains("é"), 1, 0));
-    expect(await proved(contains, contains, texts)).toMatchObject({ status: "proved", engine: "lean" });
+    const containsAgain = model("contains again", i => c.choose(i.name.$contains("é").$not().$not(), 1, 0));
+    expect(await proved(contains, containsAgain, texts)).toMatchObject({ status: "proved", engine: "lean" });
+    const other = model("other", i => c.choose(i.name.$contains("e"), 1, 0));
+    expect((await proved(contains, other, c.object({ name: c.string().min(1), tag: c.string() }))).status).not.toBe("proved");
+  });
+
+  withLean("takes the text of a relation as written, so a composed and a decomposed letter are not the same", async () => {
+    const composed = model("composed", i => c.choose(i.name.$startsWith("\u00e9"), 1, 0));
+    const decomposed = model("decomposed", i => c.choose(i.name.$startsWith("e\u0301"), 1, 0));
+    expect((await proved(composed, decomposed, texts)).status).not.toBe("proved");
   });
 
   const nested = c.object({ order: c.object({ total: c.int().min(0), lines: c.array(c.int().min(1)) }), note: c.string() }) as never;
@@ -72,6 +85,18 @@ describe("proveEquivalent over fields of every kind", () => {
     const one = model("one", i => c.construct(point as never, { x: i.n, y: c.arithmetic("add", i.n, 1) } as never));
     const other = model("other", i => c.construct(point as never, { x: i.n, y: c.arithmetic("add", 1, i.n) } as never));
     expect(await proved(one, other, flags)).toMatchObject({ status: "proved", engine: "lean" });
+  });
+
+  const sums = c.object({
+    shape: c.variants("kind", {
+      bag: c.object({ items: c.array(c.int().min(0)) }),
+    }),
+  }) as never;
+
+  withLean("uses what a schema promises of the elements of an array inside a case of a sum", async () => {
+    const total = model("total", i => c.fold(c.int(), c.int(), i.shape.items, 0, (acc: any, x: any) => c.arithmetic("add", acc, x)));
+    const result = await proveProperty({ kind: "fold", fold: total, invariant: selfTerm<number>().$gte(0) }, sums, { lean });
+    expect(result).toMatchObject({ status: "proved", engine: "lean" });
   });
 
   it("names a field Lean cannot read instead of writing it", () => {

@@ -24,7 +24,7 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
     expect(source).toContain("(h3 : («v_b» ≥ 0))");
     expect(source).toContain("(if («v_a» ≥ «v_b») then «v_a» else «v_b») =\n    (if («v_b» ≤ «v_a») then «v_a» else «v_b»)");
     expect(source).toContain("#print axioms equivalent");
-    expect(assumptions).toContain("a: safe integer");
+    expect(assumptions).toStrictEqual(["a: invariant", "a: invariant", "a: safe integer", "b: invariant", "b: safe integer"]);
   });
 
   it("refutes models that differ with an input chisel ran them on, never by Lean", async () => {

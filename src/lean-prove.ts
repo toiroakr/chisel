@@ -158,10 +158,11 @@ function place(path: readonly string[], measure: string, scope: Scope): Operand 
   return { text: at.text, kind: kindOf(at.schema), schema: at.schema };
 }
 
-function operand(value: unknown, scope: Scope): Operand {
+// `exact`: text a relation compares is the literal as written, where a comparison reads it as NFC (`startsWith` in `relationHolds` does not normalise).
+function operand(value: unknown, scope: Scope, exact = false): Operand {
   if (typeof value === "number" || typeof value === "bigint") return { text: integer(value), kind: "int" };
   if (typeof value === "boolean") return { text: String(value), kind: "bool" };
-  if (typeof value === "string") return { text: text(value.normalize("NFC")), kind: "string" };
+  if (typeof value === "string") return { text: text(exact ? value : value.normalize("NFC")), kind: "string" };
   if (isTerm(value)) {
     const data = termData(value);
     if (data.kind === "position") return place(data.path, data.measure, scope);
@@ -204,8 +205,8 @@ function proposition(rule: Rule, scope: Scope): string {
       return rule.kind === "all" ? `(∀ ${name}, ${name} ∈ ${list.text} → ${body})` : `(∃ ${name}, ${name} ∈ ${list.text} ∧ ${body})`;
     }
     case "relation": {
-      const subject = operand(rule.subject, scope);
-      const other = operand(rule.other, scope);
+      const subject = operand(rule.subject, scope, true);
+      const other = operand(rule.other, scope, true);
       switch (rule.relation) {
         case "startsWith": case "endsWith": case "contains":
           if (subject.kind !== "string" || other.kind !== "string") return refuse(`${rule.relation} of something that is not text`);
@@ -321,7 +322,8 @@ function expression(value: unknown, scope: Scope): string {
   }
 }
 
-interface Hypothesis { readonly prop: string; readonly label: string; readonly nfc?: true; readonly over?: string }
+// `over`: the list whose every element the fact speaks of; `guards`: how many case conditions it is conditional on (it is then an implication to apply to proofs of them).
+interface Hypothesis { readonly prop: string; readonly label: string; readonly nfc?: true; readonly over?: string; readonly guards?: number }
 
 function rangeOf(value: string, low: string, high: string): string { return `(${low} ≤ ${value} ∧ ${value} ≤ ${high})`; }
 
@@ -375,7 +377,7 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
         for (const [name, field] of Object.entries(among.shape as Record<string, AnySchema>)) {
           const index = fields.findIndex(entry => entry.name === name);
           if (index < 0 || name === schema.discriminant) continue;
-          for (const inner of promises(field, project(value, index, fields.length), `${label}@${item}.${name}`, scope)) add(`(${guard} → ${inner.prop})`, inner.nfc === undefined ? {} : { nfc: inner.nfc }, inner.label);
+          for (const inner of promises(field, project(value, index, fields.length), `${label}@${item}.${name}`, scope)) add(`(${guard} → ${inner.prop})`, { ...(inner.nfc === undefined ? {} : { nfc: inner.nfc }), ...(inner.over === undefined ? {} : { over: inner.over, guards: (inner.guards ?? 0) + 1 }) }, inner.label);
         }
       }
       break;
@@ -485,6 +487,14 @@ function assemble(schema: ObjectSchema<ObjectShape>, scope: Scope, extra: readon
   return { binders, named, preamble: [...scope.helpers].map(name => HELPERS[name]).join(""), assumptions: named.map(item => item.label) };
 }
 
+// What the hypotheses about the elements of `list` say of one element `x` of it, for the step of an induction.
+function factsOver(named: readonly (Hypothesis & { readonly name: string })[], list: string): string {
+  return named.filter(item => item.over === list).map(item => {
+    const guards = Array.from({ length: item.guards ?? 0 }, (_, index) => `hg${index}`);
+    return guards.length === 0 ? `have _ := ${item.name} x hx;` : `have _ := fun ${guards.join(" ")} => ${item.name} ${guards.join(" ")} x hx;`;
+  }).join(" ");
+}
+
 interface Goal { readonly statement: string; readonly proof: (facts: (list: string) => string) => string; readonly folded: boolean }
 
 // One equality of two answers and how to prove it: two folds over one list from one start by what their steps do to each element, anything else by cases.
@@ -510,7 +520,7 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
   const scope = newScope(schema);
   const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope));
   const { binders, named, preamble, assumptions } = assemble(schema, scope);
-  const facts = (list: string) => named.filter(item => item.over === list).map(item => `have _ := ${item.name} x hx;`).join(" ");
+  const facts = (list: string) => factsOver(named, list);
   const statement = goals.length === 0 ? "True" : goals.map(goal => goals.length === 1 ? goal.statement : `(${goal.statement})`).join(" ∧\n    ");
   const proof = goals.length === 0 ? "trivial"
     : goals.length === 1 ? goals[0]!.proof(facts)
@@ -652,7 +662,7 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
     proof = facts => `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); ${TACTIC}`;
   }
   const { binders, named, preamble, assumptions } = assemble(schema, scope, extra);
-  const facts = (list: string) => named.filter(item => item.over === list).map(item => `have _ := ${item.name} x hx;`).join(" ");
+  const facts = (list: string) => factsOver(named, list);
   return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${proof(facts)}\n#print axioms property\n`, assumptions };
 }
 
