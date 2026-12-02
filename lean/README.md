@@ -59,11 +59,11 @@ and `Machine.IComplete` (wherever TypeScript answers a command at a reachable co
 `checkInterleavingsTla` renders the module and runs tla-ts on it; it attaches no `validation` record, so `Machine.IComplete` is not established by an
 interleaving report and has to be established separately (for instance by `checkMachineTla` on the same machine).
 Given the two, what TLC reports as held keeps every invariant at every state of every interleaving and every transition at every
-write that changed the state (`iheld_sound`; it also takes that no configuration reached emitted a command). A violation it reports by an invariant
+write that changed the state (`iheld_sound`). A copy keeps a queue of commands, the commands a command emits go to its end when the command is done, and a copy runs at most `maxCommands` commands, as `checkInterleavings` does (`IReach` takes `maxc` and that every emitted command is a command of the machine). A violation it reports by an invariant
 or a transition is one of that machine (`ibroken_invariant_sound`, `ibroken_transition_sound`); these two take, besides the two hypotheses, `TOk` of every
-configuration TLC reaches (`StateOK`, `PlanOK` and `WritesKnown` held) and a false result of the translated invariant or transition. A report of `broken` by
+configuration TLC reaches (`StateOK`, `PlanOK`, `WritesKnown`, `QueueOK` and `Budget` held) and a false result of the translated invariant or transition. A report of `broken` by
 `StateOK` or `PlanOK` (a write left a value that is not a state, an effect declares a state the schema does not allow) is not covered by either theorem.
-A configuration where a command emitted a command is left out (`unsupported`, which only grows). An effect whose `writes` names a field the state does not
+An emitted value that is not a record leaves the answer of the command undefined in the model (`temittedOf`, as in `Run.lean`). An effect whose `writes` names a field the state does not
 have is outside the correspondence: `checkInterleavings` throws at the command's entry (no configuration follows, `WritesKnown s` is a premise of `IReach.start`),
 the module's `WritesKnown` invariant is violated and `checkInterleavingsTla` reports `undetermined`. A declared `writes` counts as a write of each field it names
 even when the value it writes is the one the field holds, so such an effect advances the version and a copy that read the earlier version and declares
