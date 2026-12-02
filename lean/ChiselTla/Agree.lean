@@ -229,8 +229,8 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
   induction r with
   | cmp op l r =>
     intro hok hfit
-    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
-    -- and an order is between integers.
+    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record
+    -- or an array (or has null on a side, which TLC compares with every kind), and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
         (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ ((op = .eq ∨ op = .ne) ∧ (tl = .null ∨ tr = .null)) ∨
           (tl = .int ∧ tr = .int)) := by

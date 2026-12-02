@@ -191,8 +191,8 @@ example : (Val.null).enc = TVal.null := rfl
 example : (Val.obj []).enc = TVal.emptyObject := rfl
 example : (Val.arr []).enc = TVal.seq [] := rfl
 example : (Val.obj [("a", .int 1)]).enc = TVal.record [("a", .int 1)] := rfl
--- null and the empty object are both sets, so TLA+ compares them (`{} = {{}}` is false); a set is never compared with a
--- record or a sequence, which TLC refuses.
+-- null is the model value `Null`, which TLC compares with every kind and finds different from all but itself, the empty
+-- object included; the empty object is a set, which TLC never compares with a record or a sequence.
 example : TVal.same TVal.null TVal.emptyObject = some false := rfl
 example : TVal.same TVal.emptyObject (TVal.record [("a", .int 1)]) = none := rfl
 example : TVal.same (TVal.seq []) (TVal.seq [.int 1]) = some false := rfl

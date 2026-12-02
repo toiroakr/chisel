@@ -11,8 +11,9 @@ What is modelled, and what is not.
   is the safe side).
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
-* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
-  in TLA+ (no value a machine holds is a set), so that it differs from every other value. effects are the next step.
+* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the model value
+  `Null` of the module (`CONSTANT Null`, set to itself in the configuration), which TLC finds equal only to itself and
+  different from a value of any other kind (`TVal.same`). effects are the next step.
 -/
 namespace ChiselTla
 
@@ -450,7 +451,7 @@ mutual
 end
 
 /-- What TLA+ can compare: booleans, integers, strings, sets, functions (records) and sequences, and the model value `Null`, which
-TLC compares with every value. A set is never compared with a record. -/
+TLC compares with every value (equal only to itself). A set is never compared with a record. -/
 inductive TKind where
   | bool | int | str | set | func | seq | nul
   deriving DecidableEq
