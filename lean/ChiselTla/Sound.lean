@@ -1,4 +1,5 @@
 import ChiselTla.Core
+import ChiselTla.Equal
 import ChiselTla.Agree
 import ChiselTla.Machine
 
@@ -79,9 +80,23 @@ theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc =
 /-- A defined comparison in TLA+ has the outcome TypeScript computes. -/
 theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some r) :
     op.ts (ordering a b) (a.alike b) = r := by
-  cases op <;> cases a <;> cases b <;>
-    simp_all [Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;>
-    first | (cases r <;> simp_all <;> omega) | (split <;> simp_all)
+  cases op
+  · simp only [Op.tla, same_enc] at h
+    split at h
+    · rename_i hab
+      simp only [Option.some.injEq] at h
+      simp [Op.ts, alike_eq a b hab, h]
+    · simp at h
+  · simp only [Op.tla, same_enc] at h
+    split at h
+    · rename_i hab
+      simp only [Option.map, Option.some.injEq] at h
+      simp [Op.ts, alike_eq a b hab, ← h]
+    · simp at h
+  all_goals
+    cases a <;> cases b <;>
+      simp_all [Val.enc, Op.tla, Op.ts, ordering] <;>
+      first | (cases r <;> simp_all <;> omega) | (split <;> simp_all)
 
 theorem Env.enc_bind (e : Env) (n : String) (x : Val) : (e.bind n x).enc = e.enc.bind n x.enc := by
   simp [Env.enc, Env.bind, TEnv.bind, encFields]

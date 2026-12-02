@@ -12,8 +12,8 @@ What is modelled, and what is not.
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
 * Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
-  in TLA+ (no value a machine holds is a set), so that it differs from every other value. Equality of records and
-  arrays, `bind`, `map` and effects are the next steps.
+  in TLA+ (no value a machine holds is a set), so that it differs from every other value. `bind`, `map`, emitted commands
+  and effects are the next steps.
 -/
 namespace ChiselTla
 
@@ -142,12 +142,35 @@ def ordering : Val → Val → Option Int
   | .tag a, .tag b => if a = b then some 0 else some 1
   | _, _ => none
 
-/-- `alike` in `compares`: equal by `ordering`, or two nulls (`deepEqual`; records and arrays are the next step). -/
-def Val.alike (a b : Val) : Bool :=
-  decide (ordering a b = some 0) ||
-    match a, b with
+mutual
+  /-- `deepEqual` of `src/equal.ts`: equal scalars, two nulls, two records with the same keys
+  (in any order) and equal values, two arrays equal element by element. -/
+  def Val.deepEq : Val → Val → Bool
+    | .bool a, .bool b => a == b
+    | .int a, .int b => a == b
+    | .tag a, .tag b => a == b
     | .null, .null => true
+    | .obj xs, .obj ys => xs.length == ys.length && fieldsIn xs ys
+    | .arr xs, .arr ys => listEq xs ys
     | _, _ => false
+
+  /-- Every field of the first is a field of the second with an equal value. -/
+  def fieldsIn : List (String × Val) → List (String × Val) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.deepEq w
+        | none => false) && fieldsIn rest ys
+
+  def listEq : List Val → List Val → Bool
+    | [], [] => true
+    | x :: xs, y :: ys => x.deepEq y && listEq xs ys
+    | _, _ => false
+end
+
+/-- `alike` in `compares`: equal by `ordering`, or without an order (`NaN`) and `deepEqual`. -/
+def Val.alike (a b : Val) : Bool :=
+  decide (ordering a b = some 0) || a.deepEq b
 
 /-- `compares` once both sides are there; `none` is `NaN`, which no order operator holds of. -/
 def Op.ts : Op → Option Int → Bool → Bool
@@ -291,15 +314,36 @@ def TTerm.eval (e : TEnv) : TTerm → Option TVal
     | some (.seq xs) => some (.int xs.length)
     | _ => none
 
-/-- `=` of two values that are not records, when they are of one kind. -/
-def TVal.same : TVal → TVal → Option Bool
-  | .bool a, .bool b => some (decide (a = b))
-  | .int a, .int b => some (decide (a = b))
-  | .str a, .str b => some (decide (a = b))
-  | .emptySet, .emptySet => some true
-  | _, _ => none
+mutual
+  /-- `=` of two TLA+ values of one kind: records are functions, equal when their domains and values are, and
+  sequences are equal element by element. -/
+  def TVal.deepEq : TVal → TVal → Bool
+    | .bool a, .bool b => a == b
+    | .int a, .int b => a == b
+    | .str a, .str b => a == b
+    | .emptySet, .emptySet => true
+    | .record xs, .record ys => xs.length == ys.length && tfieldsIn xs ys
+    | .seq xs, .seq ys => tlistEq xs ys
+    | _, _ => false
 
-/-- `=` and `#` mean something of two values of one kind (records are the next step); an order of two integers. -/
+  def tfieldsIn : List (String × TVal) → List (String × TVal) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.deepEq w
+        | none => false) && tfieldsIn rest ys
+
+  def tlistEq : List TVal → List TVal → Bool
+    | [], [] => true
+    | x :: xs, y :: ys => x.deepEq y && tlistEq xs ys
+    | _, _ => false
+end
+
+/-- `=` means something of two values of one kind. -/
+def TVal.same (a b : TVal) : Option Bool :=
+  if a.sort = b.sort then some (a.deepEq b) else none
+
+/-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
 def Op.tla : Op → TVal → TVal → Option Bool
   | .eq, a, b => a.same b
   | .ne, a, b => (a.same b).map (!·)
@@ -389,13 +433,13 @@ def Term.ty (Γ : Schema) : Term → Option Ty
   | .length p => if Γ p == some .arr then some .int else none
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
-values of one kind that is not a record or an array, and every side is typed. -/
+values of one kind, and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
-      | some a, some b => a == b && a != .obj && a != .arr
+      | some a, some b => a == b
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ

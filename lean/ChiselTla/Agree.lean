@@ -1,4 +1,5 @@
 import ChiselTla.Core
+import ChiselTla.Equal
 
 /-!
 # The translation agrees with what TypeScript computes
@@ -42,10 +43,6 @@ theorem Env.enc_read (e : Env) (p : Pos) : e.enc.read p = (e.read p).map Val.enc
     cases hl : lookup e.locals n with
     | none => simp
     | some w => simpa using (get_enc path w).symm
-
-/-- A value and what it is written as have one kind. -/
-theorem Val.enc_sort (v : Val) : v.enc.sort = v.ty := by
-  cases v <;> rfl
 
 /-- The sum of the parts is the same on both sides, and defined, when every part is an integer field. -/
 theorem sumParts_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -113,17 +110,15 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
 
 /-- A comparison has the same outcome on both sides. -/
 theorem Op.agree (op : Op) (a b : Val)
-    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj ∧ a.ty ≠ .arr) ∨ (a.ty = .int ∧ b.ty = .int)) :
+    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty) ∨ (a.ty = .int ∧ b.ty = .int)) :
     op.tla a.enc b.enc = some (op.ts (ordering a b) (a.alike b)) := by
-  rcases h with ⟨hop, hab, hne, hne'⟩ | ⟨ha, hb⟩
+  rcases h with ⟨hop, hab⟩ | ⟨ha, hb⟩
   · rcases hop with rfl | rfl
-    all_goals
-      cases a <;> cases b <;>
-        simp_all [Val.ty, Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;>
-        (first | omega | (split <;> simp_all))
+    · simp [Op.tla, Op.ts, same_enc, hab, alike_eq a b hab]
+    · simp [Op.tla, Op.ts, same_enc, hab, alike_eq a b hab]
   · cases a <;> simp [Val.ty] at ha
     cases b <;> simp [Val.ty] at hb
-    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;> omega
+    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.sort, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
 
 /-- A rule has the same outcome on both sides. -/
 theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -135,20 +130,20 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
     -- and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
-        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ (tl = .int ∧ tr = .int)) := by
+        (((op = .eq ∨ op = .ne) ∧ tl = tr) ∨ (tl = .int ∧ tr = .int)) := by
       cases op
       all_goals first
         | (cases hl : l.ty Γ <;> cases hr : r.ty Γ <;> simp [Rule.ok, hl, hr] at hok
            rename_i a b
-           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1.1, hok.1.2, hok.2⟩⟩)
+           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok⟩⟩)
         | (simp only [Rule.ok, Bool.and_eq_true, beq_iff_eq] at hok
            exact ⟨.int, .int, hok.1, hok.2, Or.inr ⟨rfl, rfl⟩⟩)
     obtain ⟨tl, tr, hl, hr, hop⟩ := key
     obtain ⟨a, ha, hat, hae⟩ := Term.agree h hl
     obtain ⟨b, hb, hbt, hbe⟩ := Term.agree h hr
     have hcmp := Op.agree op a b (by
-      rcases hop with ⟨k, k1, k2, k3⟩ | ⟨k1, k2⟩
-      · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm), by rw [hat]; exact k2, by rw [hat]; exact k3⟩
+      rcases hop with ⟨k, k1⟩ | ⟨k1, k2⟩
+      · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm)⟩
       · exact Or.inr ⟨hat.trans k1, hbt.trans k2⟩)
     simp [Rule.translate, TForm.eval, Rule.ts, hae, hbe, ha, hb, hcmp]
   | not r ih =>
