@@ -90,7 +90,7 @@ command schema allows) and `prove_emit_sound` that a command emitted at such a s
 premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow. `StepObligations` states the other two theorems `proveMachine` has tla-ts discharge
 (each transition `s = Step.state \/ Transition_i(s, Step.state)`, and for each command a precondition names, that it allows the change and forces it, `Req = ~(s = Step.state)`),
 and `prove_step_sound` shows that, with `Obligations`, every step from a state of `PReach` satisfies `Machine.StepOk` (the transitions and the preconditions TypeScript holds a
-step to). Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and schemas with refinements.
+step to). Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, schemas with refinements, and the paired (`each`) transitions `proveMachine` also compiles (`Machine` has no form for them, so `StepObligations` and `prove_step_sound` speak of the plain transitions only).
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
 checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` throws a `MachineLimitError` when `maxCommands` steps have run and a command is still queued; `UReach`

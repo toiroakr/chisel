@@ -161,7 +161,7 @@ structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
 /-- What `proveMachine` has tla-ts discharge of the transitions and the preconditions of a machine without effects, over every record
 the schemas allow: `\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ Transition_i(s, Step(s, c).state))` for each
 transition, and, for each command a precondition names, `Req(s, c) = ~(s = Step(s, c).state)` (the two theorems `proveMachine` states, that the
-precondition allows the change and that it forces it, together). -/
+precondition allows the change and that it forces it, together). Paired (`each`) transitions are not part of it: `Machine` has no form for them. -/
 structure StepObligations (m : Machine) (S C : FlatSchema) : Prop where
   trans : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
@@ -246,46 +246,12 @@ theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
       exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
-  have hsame : TVal.same (TVal.ofRec (encFields s)) (TVal.ofRec (encFields r)) = TVal.same (Val.obj s).enc (Val.obj r).enc := rfl
-  refine ⟨?_, ?_⟩
-  · by_cases hdeep : Val.deepEq (.obj s) (.obj r) = true
-    · exact Or.inl hdeep
-    · right
-      intro q hq
-      obtain ⟨b, hb, hf⟩ := sob.trans (encFields s) (encFields c) ((FlatSchema.sok_iff S s).mp hsok)
-        ((FlatSchema.sok_iff C c).mp hc) hinvt (encFields r) htr q.translate (List.mem_map_of_mem hq)
-      rw [hsame] at hb
-      have hb' := same_sound _ _ hb
-      rw [alike_eq] at hb'
-      rcases hf with hf | hf
-      · exact absurd (hb'.trans hf) hdeep
-      · exact Rule.sound q (transEnv s r) hf
-  · intro q hq hl
-    have hqt : (q.1, q.2.translate) ∈ m.translate.requires := List.mem_map_of_mem (f := fun p => (p.1, p.2.translate)) hq
-    have hl' : lookup (encFields c) m.translate.discriminant = some (TVal.str q.1) := by
-      have h1 : lookup (encFields c) m.discriminant = (lookup c m.discriminant).map Val.enc := by
-        rw [encFields_eq]; exact lookup_map Val.enc c m.discriminant
-      show lookup (encFields c) m.discriminant = _
-      rw [h1, hl]; rfl
-    obtain ⟨pre, b, hpre, hb, hcase⟩ := sob.requires (encFields s) (encFields c) ((FlatSchema.sok_iff S s).mp hsok)
-      ((FlatSchema.sok_iff C c).mp hc) hinvt (encFields r) htr _ hqt hl'
-    have hpre' := Rule.sound q.2 { state := s, command := c } hpre
-    rw [hsame] at hb
-    have hb' := same_sound _ _ hb
-    rw [alike_eq] at hb'
-    refine ⟨fun hf => ?_, fun hp hs' => ?_⟩
-    · have hpre0 : pre = false := hpre'.symm.trans hf
-      rw [hpre0] at hcase
-      have : b = true := by
-        cases b with
-        | true => rfl
-        | false => simp at hcase
-      exact hb'.trans this
-    · have hpre1 : pre = true := hpre'.symm.trans hp
-      rw [hpre1] at hcase
-      rw [hb'] at hs'
-      rw [hs'] at hcase
-      simp at hcase
+  have hs := (FlatSchema.sok_iff S s).mp hsok
+  have hc' := (FlatSchema.sok_iff C c).mp hc
+  refine m.stepOk_of_tla s r c false
+    (fun q hq => sob.trans (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq) (fun q hq hl => ?_)
+  obtain ⟨pre, b, hpre, hb, hcase⟩ := sob.requires (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq hl
+  exact ⟨pre, b, hpre, hb, by simpa using hcase⟩
 
 /-- The commands a step emits at a state a run reaches are commands the command schema allows, so a run that queues them stays
 inside what `PReach` covers (it lets any command of the schema be given). The emission is read as the typed fragment reads an
