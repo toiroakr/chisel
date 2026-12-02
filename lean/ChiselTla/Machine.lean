@@ -21,6 +21,9 @@ mutual
     | .obj xs, .obj ys, h => by
       simp only [Val.enc, TVal.record.injEq] at h
       exact congrArg Val.obj (encFields_inj xs ys h)
+    | .arr xs, .arr ys, h => by
+      simp only [Val.enc, TVal.seq.injEq] at h
+      exact congrArg Val.arr (encList_inj xs ys h)
     | .bool x, .bool y, h => by simp only [Val.enc, TVal.bool.injEq] at h; rw [h]
     | .int x, .int y, h => by simp only [Val.enc, TVal.int.injEq] at h; rw [h]
     | .tag x, .tag y, h => by simp only [Val.enc, TVal.str.injEq] at h; rw [h]
@@ -29,22 +32,32 @@ mutual
     | .bool _, .tag _, h
     | .bool _, .null, h
     | .bool _, .obj _, h
+    | .bool _, .arr _, h
     | .int _, .bool _, h
     | .int _, .tag _, h
     | .int _, .null, h
     | .int _, .obj _, h
+    | .int _, .arr _, h
     | .tag _, .bool _, h
     | .tag _, .int _, h
     | .tag _, .null, h
     | .tag _, .obj _, h
+    | .tag _, .arr _, h
     | .null, .bool _, h
     | .null, .int _, h
     | .null, .tag _, h
     | .null, .obj _, h
+    | .null, .arr _, h
     | .obj _, .bool _, h
     | .obj _, .int _, h
     | .obj _, .tag _, h
-    | .obj _, .null, h => by simp [Val.enc] at h
+    | .obj _, .null, h
+    | .obj _, .arr _, h
+    | .arr _, .bool _, h
+    | .arr _, .int _, h
+    | .arr _, .tag _, h
+    | .arr _, .null, h
+    | .arr _, .obj _, h => by simp [Val.enc] at h
 
   theorem encFields_inj : ∀ (xs ys : List (String × Val)), encFields xs = encFields ys → xs = ys
     | [], [], _ => rfl
@@ -54,6 +67,15 @@ mutual
       rw [hk, Val.enc_inj v v' hv, encFields_inj xs ys hr]
     | [], _ :: _, h => by simp [encFields] at h
     | _ :: _, [], h => by simp [encFields] at h
+
+  theorem encList_inj : ∀ (xs ys : List Val), encList xs = encList ys → xs = ys
+    | [], [], _ => rfl
+    | v :: xs, v' :: ys, h => by
+      simp only [encList, List.cons.injEq] at h
+      obtain ⟨hv, hr⟩ := h
+      rw [Val.enc_inj v v' hv, encList_inj xs ys hr]
+    | [], _ :: _, h => by simp [encList] at h
+    | _ :: _, [], h => by simp [encList] at h
 end
 
 /-! ## Machines -/
@@ -101,20 +123,20 @@ def tevalFields (e : TEnv) : List (String × TExpr) → Option TRec
 /-- The states TypeScript reaches. -/
 inductive Reach (m : Machine) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → Reach m s
-  | step {s c s' : Rec} : Reach m s → c ∈ m.commands → evalFields ⟨s, c⟩ m.update = some s' →
+  | step {s c s' : Rec} : Reach m s → c ∈ m.commands → evalFields { state := s, command := c } m.update = some s' →
       s' ∈ m.states → Reach m s'
 
 /-- The states TLC reaches. -/
 inductive TReach (m : TMachine) : TRec → Prop
   | init {t : TRec} : t ∈ m.initial → TReach m t
-  | step {t c t' : TRec} : TReach m t → c ∈ m.commands → tevalFields ⟨t, c⟩ m.update = some t' →
+  | step {t c t' : TRec} : TReach m t → c ∈ m.commands → tevalFields { state := t, command := c } m.update = some t' →
       t' ∈ m.states → TReach m t'
 
 /-- What the schemas promise of a machine: every state and command keeps the kinds the schema names, every field of
 the update has a kind, and the initial states are states. -/
 structure Machine.Wf (m : Machine) (Γ : Schema) : Prop where
   initial_in : ∀ s ∈ m.initial, s ∈ m.states
-  typed : ∀ s ∈ m.states, ∀ c ∈ m.commands, Env.Typed Γ ⟨s, c⟩
+  typed : ∀ s ∈ m.states, ∀ c ∈ m.commands, Env.Typed Γ { state := s, command := c }
   update_typed : ∀ p ∈ m.update, ∃ t, p.2.ty Γ = some t
 
 theorem Reach.mem {m : Machine} (wf : m.Wf Γ) {s : Rec} (h : Reach m s) : s ∈ m.states := by
@@ -162,7 +184,7 @@ theorem reach_backward {m : Machine} {Γ : Schema} (wf : m.Wf Γ) {t : TRec}
     subst hse
     subst hce
     obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c0 hc0) m.update wf.update_typed
-    have hmt : tevalFields ⟨encFields s, encFields c0⟩ (m.translate).update = some (encFields r) := hr2
+    have hmt : tevalFields { state := encFields s, command := encFields c0 } (m.translate).update = some (encFields r) := hr2
     rw [hmt] at he
     have htr : encFields r = t' := Option.some.inj he
     subst htr
@@ -185,14 +207,14 @@ theorem reach_iff {m : Machine} {Γ : Schema} (wf : m.Wf Γ) (s : Rec) :
 /-- The headline: TLC finds every invariant kept at every state it reaches exactly when the machine TypeScript runs keeps
 them at every state it reaches. -/
 theorem held_iff {m : Machine} {Γ Γs : Schema} (wf : m.Wf Γ)
-    (hs : ∀ s ∈ m.states, Env.Typed Γs ⟨s, []⟩) (hinv : ∀ r ∈ m.invariants, r.ok Γs = true) :
-    (∀ t, TReach m.translate t → ∀ f ∈ m.translate.invariants, f.eval ⟨t, []⟩ = some true) ↔
-    (∀ s, Reach m s → ∀ r ∈ m.invariants, r.ts ⟨s, []⟩ = true) := by
+    (hs : ∀ s ∈ m.states, Env.Typed Γs { state := s, command := [] }) (hinv : ∀ r ∈ m.invariants, r.ok Γs = true) :
+    (∀ t, TReach m.translate t → ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [] } = some true) ↔
+    (∀ s, Reach m s → ∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true) := by
   constructor
   · intro h s hrs r hr
     have h1 := h _ (reach_forward wf hrs) r.translate (List.mem_map_of_mem hr)
     have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr)
-    have h3 : (r.translate.eval (Env.enc ⟨s, []⟩)) = some true := h1
+    have h3 : (r.translate.eval (Env.enc { state := s, command := [] })) = some true := h1
     rw [h2] at h3
     exact Option.some.inj h3
   · intro h t ht f hf
@@ -201,7 +223,7 @@ theorem held_iff {m : Machine} {Γ Γs : Schema} (wf : m.Wf Γ)
     obtain ⟨r, hr, hfr⟩ := List.mem_map.mp hf
     subst hfr
     have h2 := Rule.agree (hs s (hrs.mem wf)) r (hinv r hr)
-    have : r.translate.eval ⟨encFields s, []⟩ = some (r.ts ⟨s, []⟩) := h2
+    have : r.translate.eval { state := encFields s, command := [] } = some (r.ts { state := s, command := [] }) := h2
     rw [this, h s hrs r hr]
 
 end ChiselTla

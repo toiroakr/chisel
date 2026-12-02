@@ -11,9 +11,9 @@ What is modelled, and what is not.
   is the safe side).
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
-* Values are booleans, integers, enum tags, null and records nested to any depth. `null` is the empty set
-  in TLA+ (no value a machine holds is a set), so that it differs from every other value. Equality of records,
-  arrays, sums, `bind`, `map`, `all`/`any` and effects are the next steps.
+* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
+  in TLA+ (no value a machine holds is a set), so that it differs from every other value. Equality of records and
+  arrays, `bind`, `map` and effects are the next steps.
 -/
 namespace ChiselTla
 
@@ -24,10 +24,11 @@ inductive Val where
   | tag (s : String)
   | null
   | obj (fields : List (String × Val))
+  | arr (items : List Val)
 
 /-- The kinds a schema gives a field. -/
 inductive Ty where
-  | bool | int | tag | null | obj
+  | bool | int | tag | null | obj | arr
   deriving DecidableEq, Repr
 
 def Val.ty : Val → Ty
@@ -36,10 +37,13 @@ def Val.ty : Val → Ty
   | .tag _ => .tag
   | .null => .null
   | .obj _ => .obj
+  | .arr _ => .arr
 
 /-- A machine reads the state it updates and the command it is given. -/
 inductive Root where
   | state | command
+  /-- A name bound inside a rule: the element of an `all` or `any`. -/
+  | local (name : String)
   deriving DecidableEq, Repr
 
 /-- A field of the state or of the command, reached through nested records. -/
@@ -59,6 +63,8 @@ inductive Term where
   | pos (p : Pos)
   /-- `$.a.$plus($.b)`: the parts weighed by whole numbers plus a constant (`LinearTermData` in `src/rule.ts`). -/
   | linear (parts : List Part) (const : Int)
+  /-- The length of an array field (`measure: "length"`). -/
+  | length (p : Pos)
 
 inductive Op where
   | eq | ne | lt | le | gt | ge
@@ -69,6 +75,9 @@ inductive Rule where
   | not (r : Rule)
   | and (a b : Rule)
   | or (a b : Rule)
+  /-- `of.$all(element => each)`: every element of an array (an absent or non-array `of` holds, as in `holds`). -/
+  | all (of : Term) (name : String) (each : Rule)
+  | any (of : Term) (name : String) (each : Rule)
 
 inductive Expr where
   | term (t : Term)
@@ -98,10 +107,15 @@ def Val.get : Val → List String → Option Val
 structure Env where
   state : List (String × Val)
   command : List (String × Val)
+  locals : List (String × Val) := []
 
 def Env.read (e : Env) : Pos → Option Val
   | ⟨.state, path⟩ => (Val.obj e.state).get path
   | ⟨.command, path⟩ => (Val.obj e.command).get path
+  | ⟨.local n, path⟩ => (lookup e.locals n).bind (fun v => v.get path)
+
+/-- Bind a name to a value (`bindElement` in `src/rule.ts`). -/
+def Env.bind (e : Env) (n : String) (v : Val) : Env := { e with locals := (n, v) :: e.locals }
 
 /-! ## The source: what `src/rule.ts` and `src/model.ts` compute -/
 
@@ -117,6 +131,9 @@ def Term.ts (e : Env) : Term → Option Val
   | .lit v => some v
   | .pos p => e.read p
   | .linear parts c => (sumParts e parts).map (fun n => .int (n + c))
+  | .length p => match e.read p with
+    | some (.arr xs) => some (.int xs.length)
+    | _ => none
 
 /-- `ordering` in `src/rule.ts`: a number for two integers, equal or `NaN` for two booleans, `NaN` between kinds. -/
 def ordering : Val → Val → Option Int
@@ -150,6 +167,14 @@ def Rule.ts (e : Env) : Rule → Bool
   | .not r => !r.ts e
   | .and a b => a.ts e && b.ts e
   | .or a b => a.ts e || b.ts e
+  | .all of n each =>
+    match of.ts e with
+    | some (.arr xs) => xs.all (fun x => each.ts (e.bind n x))
+    | _ => true
+  | .any of n each =>
+    match of.ts e with
+    | some (.arr xs) => xs.any (fun x => each.ts (e.bind n x))
+    | _ => false
 
 def Expr.ts (e : Env) : Expr → Option Val
   | .term t => t.ts e
@@ -164,6 +189,8 @@ inductive TVal where
   | str (s : String)
   | emptySet
   | record (fields : List (String × TVal))
+  /-- `<<…>>` -/
+  | seq (items : List TVal)
 
 /-- The kind of a TLA+ value, named as the kind of chisel value it stands for. -/
 def TVal.sort : TVal → Ty
@@ -172,6 +199,7 @@ def TVal.sort : TVal → Ty
   | .str _ => .tag
   | .emptySet => .null
   | .record _ => .obj
+  | .seq _ => .arr
 
 mutual
   /-- `Compiler.value` on a value: null is `{}`, a record is a function on its field names. -/
@@ -181,11 +209,21 @@ mutual
     | .tag s => .str s
     | .null => .emptySet
     | .obj fs => .record (encFields fs)
+    | .arr xs => .seq (encList xs)
 
   def encFields : List (String × Val) → List (String × TVal)
     | [] => []
     | (k, v) :: rest => (k, v.enc) :: encFields rest
+
+  def encList : List Val → List TVal
+    | [] => []
+    | v :: rest => v.enc :: encList rest
 end
+
+theorem encList_eq (xs : List Val) : encList xs = xs.map Val.enc := by
+  induction xs with
+  | nil => rfl
+  | cons v rest ih => simp [encList, ih]
 
 theorem encFields_eq (fs : List (String × Val)) :
     encFields fs = fs.map (fun p => (p.1, p.2.enc)) := by
@@ -196,10 +234,14 @@ theorem encFields_eq (fs : List (String × Val)) :
 structure TEnv where
   state : List (String × TVal)
   command : List (String × TVal)
+  locals : List (String × TVal) := []
 
 def Env.enc (e : Env) : TEnv where
   state := encFields e.state
   command := encFields e.command
+  locals := encFields e.locals
+
+def TEnv.bind (e : TEnv) (n : String) (v : TVal) : TEnv := { e with locals := (n, v) :: e.locals }
 
 /-- The field a path names of a TLA+ record. -/
 def TVal.get : TVal → List String → Option TVal
@@ -210,18 +252,24 @@ def TVal.get : TVal → List String → Option TVal
 def TEnv.read (e : TEnv) : Pos → Option TVal
   | ⟨.state, path⟩ => (TVal.record e.state).get path
   | ⟨.command, path⟩ => (TVal.record e.command).get path
+  | ⟨.local n, path⟩ => (lookup e.locals n).bind (fun v => v.get path)
 
 inductive TTerm where
   | lit (v : TVal)
   | access (p : Pos)
   /-- `(2 * s.a + c.b + 3)`: `Compiler.term` in `src/tla.ts`. -/
   | linear (parts : List Part) (const : Int)
+  /-- `Len(s.items)` -/
+  | length (p : Pos)
 
 inductive TForm where
   | cmp (op : Op) (l r : TTerm)
   | not (r : TForm)
   | and (a b : TForm)
   | or (a b : TForm)
+  /-- `\\A x \\in 1..Len(of): each` (and `\\E`) -/
+  | all (of : TTerm) (name : String) (each : TForm)
+  | any (of : TTerm) (name : String) (each : TForm)
 
 inductive TExpr where
   | term (t : TTerm)
@@ -239,6 +287,9 @@ def TTerm.eval (e : TEnv) : TTerm → Option TVal
   | .lit v => some v
   | .access p => e.read p
   | .linear parts c => (tsumParts e parts).map (fun n => .int (n + c))
+  | .length p => match e.read p with
+    | some (.seq xs) => some (.int xs.length)
+    | _ => none
 
 /-- `=` of two values that are not records, when they are of one kind. -/
 def TVal.same : TVal → TVal → Option Bool
@@ -258,6 +309,21 @@ def Op.tla : Op → TVal → TVal → Option Bool
   | .ge, .int a, .int b => some (decide (a ≥ b))
   | _, _, _ => none
 
+/-- `\\A` over the elements: defined when the body is defined at every element. -/
+def tAll (f : TVal → Option Bool) : List TVal → Option Bool
+  | [] => some true
+  | x :: xs =>
+    match f x, tAll f xs with
+    | some a, some b => some (a && b)
+    | _, _ => none
+
+def tAny (f : TVal → Option Bool) : List TVal → Option Bool
+  | [] => some false
+  | x :: xs =>
+    match f x, tAny f xs with
+    | some a, some b => some (a || b)
+    | _, _ => none
+
 def TForm.eval (e : TEnv) : TForm → Option Bool
   | .cmp op l r => do
     let a ← l.eval e
@@ -272,6 +338,14 @@ def TForm.eval (e : TEnv) : TForm → Option Bool
     let x ← a.eval e
     let y ← b.eval e
     pure (x || y)
+  | .all of n each =>
+    match of.eval e with
+    | some (.seq xs) => tAll (fun x => each.eval (e.bind n x)) xs
+    | _ => none
+  | .any of n each =>
+    match of.eval e with
+    | some (.seq xs) => tAny (fun x => each.eval (e.bind n x)) xs
+    | _ => none
 
 def TExpr.eval (e : TEnv) : TExpr → Option TVal
   | .term t => t.eval e
@@ -285,12 +359,15 @@ def Term.translate : Term → TTerm
   | .lit v => .lit v.enc
   | .pos p => .access p
   | .linear parts c => .linear parts c
+  | .length p => .length p
 
 def Rule.translate : Rule → TForm
   | .cmp op l r => .cmp op l.translate r.translate
   | .not r => .not r.translate
   | .and a b => .and a.translate b.translate
   | .or a b => .or a.translate b.translate
+  | .all of n each => .all of.translate n each.translate
+  | .any of n each => .any of.translate n each.translate
 
 def Expr.translate : Expr → TExpr
   | .term t => .term t.translate
@@ -309,20 +386,25 @@ def Term.ty (Γ : Schema) : Term → Option Ty
   | .lit v => some v.ty
   | .pos p => Γ p
   | .linear parts _ => if parts.all (fun p => Γ p.pos == some .int) then some .int else none
+  | .length p => if Γ p == some .arr then some .int else none
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
-values of one kind that is not a record, and every side is typed. -/
+values of one kind that is not a record or an array, and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
-      | some a, some b => a == b && a != .obj
+      | some a, some b => a == b && a != .obj && a != .arr
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ
   | .and a b => a.ok Γ && b.ok Γ
   | .or a b => a.ok Γ && b.ok Γ
+  -- A quantifier needs the kind of the elements, which the schema here does not give: it is covered by soundness
+  -- (`Sound.lean`) and the translation validation, not by this typing.
+  | .all .. => false
+  | .any .. => false
 
 /-- Both branches of a choice have one kind. -/
 def Expr.ty (Γ : Schema) : Expr → Option Ty

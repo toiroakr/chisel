@@ -39,6 +39,7 @@ theorem tsumParts_sound {e : Env} :
       | tag _ => simp [hr, Val.enc] at h
       | null => simp [hr, Val.enc] at h
       | obj _ => simp [hr, Val.enc] at h
+      | arr _ => simp [hr, Val.enc] at h
 
 theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc = some w) :
     ∃ v, t.ts e = some v ∧ v.enc = w := by
@@ -60,6 +61,20 @@ theorem Term.sound {e : Env} {t : Term} {w : TVal} (h : t.translate.eval e.enc =
     | some n =>
       simp only [hs, Option.map, Option.some.injEq] at h
       exact ⟨.int (n + c), by simp [Term.ts, tsumParts_sound parts hs], by rw [← h]; rfl⟩
+  | length p =>
+    simp only [Term.translate, TTerm.eval, Env.enc_read] at h
+    cases hr : e.read p with
+    | none => simp [hr] at h
+    | some v =>
+      cases v with
+      | arr xs =>
+        simp only [hr, Option.map, Val.enc, encList_eq, Option.some.injEq] at h
+        exact ⟨.int xs.length, by simp [Term.ts, hr], by rw [← h]; simp [Val.enc]⟩
+      | bool _ => simp [hr, Val.enc] at h
+      | int _ => simp [hr, Val.enc] at h
+      | tag _ => simp [hr, Val.enc] at h
+      | null => simp [hr, Val.enc] at h
+      | obj _ => simp [hr, Val.enc] at h
 
 /-- A defined comparison in TLA+ has the outcome TypeScript computes. -/
 theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some r) :
@@ -68,12 +83,53 @@ theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some
     simp_all [Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;>
     first | (cases r <;> simp_all <;> omega) | (split <;> simp_all)
 
-theorem Rule.sound {e : Env} :
-    ∀ (r : Rule) {b : Bool}, r.translate.eval e.enc = some b → r.ts e = b := by
+theorem Env.enc_bind (e : Env) (n : String) (x : Val) : (e.bind n x).enc = e.enc.bind n x.enc := by
+  simp [Env.enc, Env.bind, TEnv.bind, encFields]
+
+theorem tAll_sound (f : TVal → Option Bool) (g : Val → Bool)
+    (hfg : ∀ x b, f x.enc = some b → g x = b) :
+    ∀ (xs : List Val) (b : Bool), tAll f (encList xs) = some b → xs.all g = b := by
+  intro xs
+  induction xs with
+  | nil => intro b h; simp [encList, tAll] at h; simp [h]
+  | cons x rest ih =>
+    intro b h
+    simp only [encList, tAll] at h
+    cases hx : f x.enc with
+    | none => simp [hx] at h
+    | some a =>
+      cases hr : tAll f (encList rest) with
+      | none => simp [hx, hr] at h
+      | some r =>
+        simp only [hx, hr, Option.some.injEq] at h
+        subst h
+        simp [List.all_cons, hfg x a hx, ih r hr]
+
+theorem tAny_sound (f : TVal → Option Bool) (g : Val → Bool)
+    (hfg : ∀ x b, f x.enc = some b → g x = b) :
+    ∀ (xs : List Val) (b : Bool), tAny f (encList xs) = some b → xs.any g = b := by
+  intro xs
+  induction xs with
+  | nil => intro b h; simp [encList, tAny] at h; simp [h]
+  | cons x rest ih =>
+    intro b h
+    simp only [encList, tAny] at h
+    cases hx : f x.enc with
+    | none => simp [hx] at h
+    | some a =>
+      cases hr : tAny f (encList rest) with
+      | none => simp [hx, hr] at h
+      | some r =>
+        simp only [hx, hr, Option.some.injEq] at h
+        subst h
+        simp [List.any_cons, hfg x a hx, ih r hr]
+
+theorem Rule.sound :
+    ∀ (r : Rule) (e : Env) {b : Bool}, r.translate.eval e.enc = some b → r.ts e = b := by
   intro r
   induction r with
   | cmp op l r =>
-    intro b h
+    intro e b h
     simp only [Rule.translate, TForm.eval] at h
     cases hl : (l.translate.eval e.enc) with
     | none => simp [hl] at h
@@ -86,13 +142,13 @@ theorem Rule.sound {e : Env} :
         obtain ⟨c, hc, rfl⟩ := Term.sound hr
         simp [Rule.ts, ha, hc, Op.sound op a c h]
   | not r ih =>
-    intro b h
+    intro e b h
     simp only [Rule.translate, TForm.eval] at h
     cases hx : r.translate.eval e.enc with
     | none => simp [hx] at h
-    | some x => simp only [hx, Option.map, Option.some.injEq] at h; simp [Rule.ts, ih hx, ← h]
+    | some x => simp only [hx, Option.map, Option.some.injEq] at h; simp [Rule.ts, ih e hx, ← h]
   | and a b iha ihb =>
-    intro z h
+    intro e z h
     simp only [Rule.translate, TForm.eval] at h
     cases hx : a.translate.eval e.enc with
     | none => simp [hx] at h
@@ -102,9 +158,9 @@ theorem Rule.sound {e : Env} :
       | some y =>
         simp [hx, hy] at h
         subst h
-        simp [Rule.ts, iha hx, ihb hy]
+        simp [Rule.ts, iha e hx, ihb e hy]
   | or a b iha ihb =>
-    intro z h
+    intro e z h
     simp only [Rule.translate, TForm.eval] at h
     cases hx : a.translate.eval e.enc with
     | none => simp [hx] at h
@@ -114,7 +170,47 @@ theorem Rule.sound {e : Env} :
       | some y =>
         simp [hx, hy] at h
         subst h
-        simp [Rule.ts, iha hx, ihb hy]
+        simp [Rule.ts, iha e hx, ihb e hy]
+  | all of n each ih =>
+    intro e b h
+    simp only [Rule.translate, TForm.eval] at h
+    cases ho : of.translate.eval e.enc with
+    | none => simp [ho] at h
+    | some w =>
+      obtain ⟨v, hv, hw⟩ := Term.sound ho
+      cases v with
+      | arr xs =>
+        subst hw
+        simp only [ho, Val.enc] at h
+        simp only [Rule.ts, hv]
+        exact tAll_sound _ _ (fun x b' hb => by
+          rw [← Env.enc_bind] at hb
+          exact ih (e.bind n x) hb) xs b h
+      | bool _ => subst hw; simp [ho, Val.enc] at h
+      | int _ => subst hw; simp [ho, Val.enc] at h
+      | tag _ => subst hw; simp [ho, Val.enc] at h
+      | null => subst hw; simp [ho, Val.enc] at h
+      | obj _ => subst hw; simp [ho, Val.enc] at h
+  | any of n each ih =>
+    intro e b h
+    simp only [Rule.translate, TForm.eval] at h
+    cases ho : of.translate.eval e.enc with
+    | none => simp [ho] at h
+    | some w =>
+      obtain ⟨v, hv, hw⟩ := Term.sound ho
+      cases v with
+      | arr xs =>
+        subst hw
+        simp only [ho, Val.enc] at h
+        simp only [Rule.ts, hv]
+        exact tAny_sound _ _ (fun x b' hb => by
+          rw [← Env.enc_bind] at hb
+          exact ih (e.bind n x) hb) xs b h
+      | bool _ => subst hw; simp [ho, Val.enc] at h
+      | int _ => subst hw; simp [ho, Val.enc] at h
+      | tag _ => subst hw; simp [ho, Val.enc] at h
+      | null => subst hw; simp [ho, Val.enc] at h
+      | obj _ => subst hw; simp [ho, Val.enc] at h
 
 theorem Expr.sound {e : Env} :
     ∀ (x : Expr) {w : TVal}, x.translate.eval e.enc = some w → ∃ v, x.ts e = some v ∧ v.enc = w := by
@@ -127,7 +223,7 @@ theorem Expr.sound {e : Env} :
     cases hc : c.translate.eval e.enc with
     | none => simp [hc] at h
     | some b =>
-      have hts := Rule.sound c hc
+      have hts := Rule.sound c e hc
       cases b
       · simp only [hc] at h
         obtain ⟨v, hv, hw⟩ := ihn h
@@ -161,8 +257,8 @@ theorem tevalFields_sound {e : Env} :
 /-- Where TypeScript computes the next state of a reachable state, so does TLA+: what the translation validation checks of
 every pair of a reachable state and a command. -/
 def Machine.Complete (m : Machine) : Prop :=
-  ∀ s, Reach m s → ∀ c ∈ m.commands, ∀ r, evalFields ⟨s, c⟩ m.update = some r →
-    tevalFields ⟨encFields s, encFields c⟩ (m.translate).update = some (encFields r)
+  ∀ s, Reach m s → ∀ c ∈ m.commands, ∀ r, evalFields { state := s, command := c } m.update = some r →
+    tevalFields { state := encFields s, command := encFields c } (m.translate).update = some (encFields r)
 
 /-- The schemas' promise gives it without running the validation. -/
 theorem Machine.complete_of_wf {m : Machine} {Γ : Schema} (wf : m.Wf Γ) : m.Complete := by
@@ -185,7 +281,7 @@ theorem reach_backward_sound {m : Machine} {t : TRec} (h : TReach m.translate t)
     obtain ⟨c0, hc0, hce⟩ := List.mem_map.mp hc
     subst hse
     subst hce
-    obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := ⟨s, c0⟩) m.update he
+    obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := { state := s, command := c0 }) m.update he
     subst hr2
     obtain ⟨s3, hs3, hs3e⟩ := List.mem_map.mp ht'
     have : s3 = r := encFields_inj s3 r hs3e
@@ -202,20 +298,20 @@ theorem reach_forward_complete {m : Machine} (hc : m.Complete) {s : Rec} (h : Re
 
 /-- What `checkMachineTla` reports as held is true of the machine TypeScript runs. -/
 theorem held_sound {m : Machine} (hc : m.Complete)
-    (h : ∀ t, TReach m.translate t → ∀ f ∈ m.translate.invariants, f.eval ⟨t, []⟩ = some true) :
-    ∀ s, Reach m s → ∀ r ∈ m.invariants, r.ts ⟨s, []⟩ = true := by
+    (h : ∀ t, TReach m.translate t → ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [] } = some true) :
+    ∀ s, Reach m s → ∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true := by
   intro s hs r hr
   have h1 := h _ (reach_forward_complete hc hs) r.translate (List.mem_map_of_mem hr)
-  exact Rule.sound r (e := ⟨s, []⟩) h1
+  exact Rule.sound r { state := s, command := [] } h1
 
 /-- What `checkMachineTla` reports as broken is true of the machine TypeScript runs: no completeness is needed. -/
 theorem broken_sound {m : Machine} {t : TRec} (ht : TReach m.translate t) {f : TForm}
-    (hf : f ∈ m.translate.invariants) (hb : f.eval ⟨t, []⟩ = some false) :
-    ∃ s, Reach m s ∧ ∃ r ∈ m.invariants, r.ts ⟨s, []⟩ = false := by
+    (hf : f ∈ m.translate.invariants) (hb : f.eval { state := t, command := [] } = some false) :
+    ∃ s, Reach m s ∧ ∃ r ∈ m.invariants, r.ts { state := s, command := [] } = false := by
   obtain ⟨s, hs, hse⟩ := reach_backward_sound ht
   subst hse
   obtain ⟨r, hr, hfr⟩ := List.mem_map.mp hf
   subst hfr
-  exact ⟨s, hs, r, hr, Rule.sound r (e := ⟨s, []⟩) hb⟩
+  exact ⟨s, hs, r, hr, Rule.sound r { state := s, command := [] } hb⟩
 
 end ChiselTla

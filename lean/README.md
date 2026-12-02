@@ -6,7 +6,7 @@ The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and
 translation of `Compiler`). `ChiselTla/Agree.lean` proves that, for a rule or expression the translator accepts over a state and
 a command that keep what the schemas promise, the translated TLA+ is defined and means what TypeScript computes.
 
-Covered so far: booleans, integers, enum tags, null (the empty set in TLA+, so that it differs from every other value) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of values of one kind that is not a record, and the four orders of integers; integer linear terms (`2 * a + b + 3`); `and`, `or`, `not`; `choose`.
+Covered so far: booleans, integers, enum tags, null, arrays (the empty set in TLA+, so that it differs from every other value) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of values of one kind that is not a record, and the four orders of integers; integer linear terms (`2 * a + b + 3`); array lengths (`Len`); `and`, `or`, `not`; `all` and `any` over arrays (soundness only: the schema here does not give the kind of the elements, so the typing leaves them to the translation validation); `choose`.
 The machine-level result is in `ChiselTla/Machine.lean`: for a machine of that fragment (a finite list of states and commands,
 a step that writes each field of the next state as an expression) the states TLC reaches are exactly the writings of the
 states TypeScript reaches (`reach_iff`), and TLC finds every invariant kept at every state it reaches exactly when
@@ -20,7 +20,7 @@ Completeness is the statement the translation validation checks pair by pair (`M
 is "held" for TypeScript (`held_sound`), and `Machine.complete_of_wf` shows the schemas' promise gives it without running
 the validation.
 
-Not covered yet: equality of records, sums, arrays, `bind`, `map`, `all`/`any`, effects, the exploration (`Next`), and printing the
+Not covered yet: equality of records and arrays, `bind`, `map`, effects, emitted commands, the exploration (`Next`), and printing the
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 
 ```sh
