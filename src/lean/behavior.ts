@@ -44,6 +44,10 @@ export function behavior<
   const ensures = (options.ensures?.(clauses as never) ?? []).map(item => (typeof item === "function" ? item(options.input.discriminant) : item)) as EnsuresClause[];
   const protocol = options.protocol?.(options.effects);
   declarationChecks.behavior?.(name, ensures);
+  for (const item of ensures) {
+    const found = declarationChecks.ensures?.(item, options);
+    if (found !== undefined) throw new SpecificationError(`Ensures ${item.name} ${found}`);
+  }
   const written = options.disregards ?? {};
   let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
   const disregards = () => {

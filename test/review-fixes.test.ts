@@ -37,3 +37,11 @@ describe("what the method-based runtime and the analyses accept", () => {
     expect(full.verify(implementation).status).toBe("verified");
   });
 });
+
+describe("a quantifier in a rule on the whole value", () => {
+  it("keeps the root input, so length of it still measures the array", () => {
+    const schema = c.pipe(c.array(c.int()), c.check(xs => c.all(xs as never, (x: any) => c.lte(x, c.length(xs as never) as never))));
+    expect(schema.parse([1]).success).toBe(true);
+    expect(schema.parse([2]).success).toBe(false);
+  });
+});

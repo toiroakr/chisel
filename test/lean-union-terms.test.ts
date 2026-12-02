@@ -58,20 +58,11 @@ describe("terms of a union", () => {
     expect(() => c.performSync(wrong, { state: "recorded", expiresAt: days(5), now: days(2) })).toThrow(/Ensures only a passed expiry is a candidate does not hold/);
   });
 
-  it("read an unnarrowed field of one case as absent in the others, so the comparison holds there", () => {
-    const decide = c.behavior("unnarrowed", {
+  it("refuses a comparison of a field only one case declares when no case is named, once the checks are loaded", () => {
+    expect(() => c.behavior("unnarrowed", {
       input: Read, result: Verdict, effects: None,
       ensures: clause => [clause.always("a comparison with no case named", (read, answer) => c.or(c.eq(answer.verdict, "keep"), c.lte(read.expiresAt, read.now)))],
-    });
-    const answersCandidate = c.implement(decide, {
-      cases: {
-        readFailed: c.model("failed", () => ({ result: { verdict: "candidate" }, effects: [] })),
-        invalid: c.model("invalid", () => ({ result: { verdict: "candidate" }, effects: [] })),
-        recorded: c.model("recorded", () => ({ result: { verdict: "candidate" }, effects: [] })),
-      },
-      controls: {},
-    });
-    expect(c.performSync(answersCandidate, { state: "readFailed" }).result).toStrictEqual({ verdict: "candidate" });
+    })).toThrow(/may be left out/);
   });
 });
 

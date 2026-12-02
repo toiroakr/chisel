@@ -92,6 +92,13 @@ describe("a rawString is carried, never read", () => {
       .toThrow("reads $.label, a rawString, which is only carried");
   });
 
+  it("refuses concat of a rawString that a choice hands on", () => {
+    const behavior = c.behavior("chosen", { input: c.variants("kind", { input: c.object({ label: c.rawString(), on: c.boolean() }) }), result: c.string(), effects: c.variants("kind", {}) });
+
+    expect(() => c.implement(behavior, { cases: { input: c.model("j", i => ({ result: c.concat(c.choose(i.on.$eq(true), i.label, ""), ""), effects: [] })) } }))
+      .toThrow("a rawString, which is only carried");
+  });
+
   it("still lets a model pass it through unchanged", async () => {
     const behavior = c.behavior("echo", { input: input(c.rawString()), result: c.object({ label: c.rawString() }), effects: c.variants("kind", {}) });
     const echo = c.implement(behavior, { cases: { input: c.model("e", i => ({ result: { label: i.label }, effects: [] })) } });

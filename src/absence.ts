@@ -91,7 +91,11 @@ export function leftOutReadIn(rule: Rule, roots: Roots, facts: readonly Fact[] =
 // Rules and models compare text as NFC, so a value that is only carried as
 // written must not be read by one: it would answer as if it were normalized.
 function carriedOnly(operand: unknown, roots: Roots, facts: readonly Fact[], label: string): string | undefined {
-  if (!isTerm(operand)) return undefined;
+  if (!isTerm(operand)) {
+    // What a choice hands on is read as what it chooses between.
+    const node = nodeOf(operand);
+    return node?.kind === "choose" ? carriedOnly(node.yes, roots, facts, label) ?? carriedOnly(node.no, roots, facts, label) : undefined;
+  }
   const data = termData(operand);
   const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
   const path = paths.find(found => resolve(found, roots, facts).some(schema => schema.kind === "rawString"));

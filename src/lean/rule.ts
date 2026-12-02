@@ -176,7 +176,7 @@ function quantified(kind: "all" | "any", of: Ref<readonly unknown[]>, each: (ele
     const [read, test] = [reader(rule.of), build(rule.each)];
     return scope => {
       const items = read(scope);
-      return !Array.isArray(items) ? rule.kind === "all" : items[rule.kind === "all" ? "every" : "some"](item => test({ ...(scope as object), [rule.element]: item }));
+      return !Array.isArray(items) ? rule.kind === "all" : items[rule.kind === "all" ? "every" : "some"](item => test(withLocal(scope, rule.element, item)));
     };
   };
   const element = `#each${depth++}`;
