@@ -125,7 +125,7 @@ The theorems are about the semantics in `ChiselTla/Core.lean`, which were writte
 `conformance/generate.ts` builds about 6,000 rules with the term API a user writes them with (comparisons of every pair of
 operands and operator, connectives, `all` and `any`, linear terms, lengths, absent fields, records with their keys in another order),
 evaluates them against several states and commands with the real `holds`, and writes the answers; `lake exe conformance` evaluates
-the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. Changing the model (an absent side,
+the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. It also builds about 1,800 vectors of model expressions (`choose`, `bind`, `map` and the add, subtract and multiply of whole numbers, including products past the safe integers) and runs them with the real `interpret`: `Expr.ts` must give the value chisel computed, or none where `interpret` throws, and `TExpr.eval` of the translation must agree with tla-ts evaluating the translated text against that value (not compared where the answer is past TLC's 32 bits or the translator refuses the expression; `fold`, `call`, text and temporal expressions are not among them, and a run answering `-0` is left out). Writing these vectors showed that the translator wrote `x * -2`, a precedence conflict in TLA+, which it now writes `x * (-2)`. Changing the model (an absent side,
 the order of strings, the equality of records, a quantifier of an empty array) makes it report differences.
 
 The TLA+ side is checked the same way. For every rule the translator accepts (`Compiler.rule`, exported only for this script), the
@@ -141,9 +141,11 @@ npx tsx lean/conformance/generate.ts lean/conformance/vectors.json   # from the 
 cd lean && mise exec -- lake build conformance && mise exec -- lake exe conformance conformance/vectors.json
 ```
 
-The conformance vectors are rules (`holds` and the formula printed for it). Arithmetic and `choose` expressions are not among them: the
-model of `arith` rests on soundness (`Expr.sound`) and on the translation validation, which compares the translated `Step` with
-`evaluateCommand` for every reachable state.
+The conformance vectors are rules (`holds` and the formula printed for it) and expressions (`choose`, `bind`, `map` and the arithmetic of
+whole numbers, run with `interpret` and compared with the model and, where the translator writes them, with tla-ts). `fold`, `call`, text and temporal
+expressions are not among them, and are outside the Lean expression model altogether (`Expr` has no form for them); the translation validation
+compares the translated `Step` with `evaluateCommand` for every reachable state, and the soundness of the arithmetic (`Expr.sound`) is about
+the forms the model has.
 
 ```sh
 cd lean

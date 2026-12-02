@@ -12,6 +12,15 @@ the real `holds` gave, and evaluates the rule with `Rule.ts`.
 open Lean (Json)
 open ChiselTla
 
+partial def valEq : Val → Val → Bool
+  | .bool a, .bool b => a == b
+  | .int a, .int b => a == b
+  | .tag a, .tag b => a == b
+  | .null, .null => true
+  | .arr xs, .arr ys => xs.length == ys.length && (xs.zip ys).all fun (x, y) => valEq x y
+  | .obj fs, .obj gs => fs.length == gs.length && fs.all fun (k, v) => match lookup gs k with | some w => valEq v w | none => false
+  | _, _ => false
+
 /-- What the model says of a vector, and what chisel and (where the translator wrote the rule) tla-ts say. -/
 structure Verdict where
   model : Bool
@@ -19,7 +28,33 @@ structure Verdict where
   /-- The model of TLA+ on the translated rule, and tla-ts on the text the translator wrote (`none` where TLC refuses). -/
   tla : Option (Option Bool × Option Bool)
 
+/-- A vector of an expression: chisel's `interpret` gave a value or threw (`failed`), and the model gives `some` value or `none`. -/
+def checkExprVector (j : Json) : Except String Verdict := do
+  let e ← Json.expr (← Json.field j "expr")
+  let st ← Json.fields (← Json.val (← Json.field j "state"))
+  let cmd ← Json.fields (← Json.val (← Json.field j "command"))
+  let failed ← Json.bool (← Json.field j "failed")
+  let env : Env := { state := st, command := cmd }
+  let result := e.ts env
+  let expected ← if failed then pure none else some <$> Json.val (← Json.field j "expected")
+  let model := match result, expected with
+    | some a, some b => valEq a b
+    | none, none => true
+    | _, _ => false
+  let tla ← match j.getObjVal? "tla" with
+    | .error _ => pure none
+    | .ok b => do
+      let observed := match e.translate.eval env.enc, expected with
+        | some v, some x => v.same x.enc
+        | _, _ => none
+      let said ← match b with
+        | .null => pure none
+        | _ => some <$> Json.bool b
+      pure (some (observed, said))
+  pure { model := model, chisel := true, tla := tla }
+
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjVal? "expr").isOk then return ← checkExprVector j
   let r ← Json.rule (← Json.field j "rule")
   let st ← Json.fields (← Json.val (← Json.field j "state"))
   let cmd ← Json.fields (← Json.val (← Json.field j "command"))
@@ -32,7 +67,7 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 1
+def vectorVersion : Nat := 2
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2

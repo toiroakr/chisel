@@ -79,6 +79,22 @@ partial def rule (j : Json) : Dec Rule := do
   | "any" => pure (.any (← term (← field j "of")) (← str (← field j "name")) (← rule (← field j "each")))
   | t => throw s!"unknown rule {t}"
 
+def arith (s : String) : Dec Arith :=
+  match s with
+  | "add" => pure .add
+  | "sub" => pure .sub
+  | "mul" => pure .mul
+  | o => throw s!"unknown arithmetic {o}"
+
+partial def expr (j : Json) : Dec Expr := do
+  match ← str (← field j "t") with
+  | "term" => pure (.term (← term (← field j "term")))
+  | "choose" => pure (.choose (← rule (← field j "c")) (← expr (← field j "yes")) (← expr (← field j "no")))
+  | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← expr (← field j "body")))
+  | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← expr (← field j "body")))
+  | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← expr (← field j "l")) (← expr (← field j "r")))
+  | t => throw s!"unknown expression {t}"
+
 /-- The fields of a value that is a record. -/
 def fields (v : Val) : Dec (List (String × Val)) :=
   match v with

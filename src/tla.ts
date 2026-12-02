@@ -400,6 +400,7 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
   return false;
 }
 
+const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
   private next = 0;
@@ -451,7 +452,8 @@ export class Compiler {
       // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       if (symbol !== undefined && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
-        return `(${this.value(node.left, names)} ${symbol} ${this.value(node.right, names)})`;
+        // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
+        return `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
       }
       throw new SpecificationError(symbol === undefined
         ? `TLA+ translation cannot preserve ${node.operator}: it translates add, subtract and multiply of whole numbers only`
