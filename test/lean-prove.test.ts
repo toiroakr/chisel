@@ -20,10 +20,11 @@ const notMax = model("not max", input => c.choose(input.a.$gt(input.b), input.a,
 describe("proveEquivalent: two models answering alike, proved in Lean", () => {
   it("writes the statement with the invariants of the schema as hypotheses", () => {
     const { source, assumptions } = equivalenceSource(maxOf, maxSwapped, schema);
-    expect(source).toContain("theorem equivalent (v_a : Int) (v_b : Int) (h0 : (v_a ≥ 0)) (h1 : (v_a ≤ 1000)) (h2 : (v_b ≥ 0)) :");
-    expect(source).toContain("(if (v_a ≥ v_b) then v_a else v_b) =\n    (if (v_b ≤ v_a) then v_a else v_b)");
+    expect(source).toContain("theorem equivalent («v_a» : Int) («v_b» : Int) (h0 : («v_a» ≥ 0)) (h1 : («v_a» ≤ 1000))");
+    expect(source).toContain("(h3 : («v_b» ≥ 0))");
+    expect(source).toContain("(if («v_a» ≥ «v_b») then «v_a» else «v_b») =\n    (if («v_b» ≤ «v_a») then «v_a» else «v_b»)");
     expect(source).toContain("#print axioms equivalent");
-    expect(assumptions).toHaveLength(3);
+    expect(assumptions).toStrictEqual(["a: invariant", "a: invariant", "a: safe integer", "b: invariant", "b: safe integer"]);
   });
 
   it("refutes models that differ with an input chisel ran them on, never by Lean", async () => {
@@ -53,14 +54,14 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
   it("states an answer written as an object part by part", () => {
     const answered = (build: (input: any) => any) => model("answered", input => ({ result: build(input), effects: [input.b] }));
     const { source } = equivalenceSource(answered(input => c.choose(input.a.$gte(input.b), input.a, input.b)), answered(input => c.choose(input.b.$lte(input.a), input.a, input.b)), schema);
-    expect(source).toContain("(v_a ≥ v_b)");
+    expect(source).toContain("(«v_a» ≥ «v_b»)");
     expect(source).toContain("∧");
     expect(source).toContain("refine ⟨?_, ?_⟩");
   });
 
   it("matches the keys of an answer by name, not by the order they were written in", () => {
     const { source } = equivalenceSource(model("one", input => ({ result: input.a, effects: [] }) as never), model("two", input => ({ effects: [], result: input.a }) as never), schema);
-    expect(source).toContain("v_a =\n    v_a");
+    expect(source).toContain("«v_a» =\n    «v_a»");
   });
 
   withLean("proves a fold inside an answer that has other parts", async () => {

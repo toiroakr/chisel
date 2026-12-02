@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { interpret, nodeOf } from "./model.js";
-import type { AnySchema, ObjectSchema, ObjectShape } from "./schema.js";
+import type { ObjectSchema, ObjectShape } from "./schema.js";
 import { holds, isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 
@@ -19,153 +19,386 @@ export interface LeanOptions {
 }
 
 export type LeanProofResult =
-  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly signedZero: "not told apart"; readonly source: string }
+  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly signedZero: "not told apart"; readonly scope: string; readonly source: string }
   | { readonly status: "refuted"; readonly engine: "chisel"; readonly input: unknown; readonly left: unknown; readonly right: unknown }
   | { readonly status: "undetermined"; readonly reason: string; readonly source?: string };
+
+// The schemas are read by their `kind`, as the analyses do, so they are typed loosely here.
+interface AnySchema { readonly kind: string; readonly [key: string]: any }
 
 class Refusal extends Error {}
 
 const refuse = (what: string): never => { throw new Refusal(what); };
 
+type Kind = "int" | "bool" | "string" | "unit" | "other";
+interface Binding { readonly text: string; readonly schema: AnySchema }
+interface Operand { readonly text: string; readonly kind: Kind }
 interface Scope {
-  readonly names: Map<string, string>;
-  readonly kinds: Map<string, "int" | "list">;
+  readonly input: ObjectSchema<ObjectShape>;
+  // The fields of the input the models and the invariants read: each one is a variable of the theorem.
+  readonly used: Set<string>;
+  // The names a rule or a model gives what it binds (an element, an accumulator, a bound value), with what each stands for.
+  readonly locals: Map<string, Binding>;
+  // The value an invariant is written on, whose fields its terms read by name; absent in a model, whose terms read the input.
+  self?: Binding | undefined;
+  counter: number;
+  // The models normalise text (`concat`, a string they bind or construct), so `nfc` is a function of the theorem that stands for it.
+  nfc: boolean;
+  helpers: Set<string>;
 }
 
 const OPERATORS: Readonly<Record<string, string>> = { "<": "<", "<=": "≤", ">": ">", ">=": "≥", "==": "=", "!=": "≠" };
+const SAFE = 9007199254740991;
+const INT64 = ["-9223372036854775808", "9223372036854775807"] as const;
 
-function leanName(raw: string, scope: Scope): string {
-  const known = scope.names.get(raw);
-  if (known !== undefined) return known;
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(raw)) return refuse(`the name ${JSON.stringify(raw)} is not one Lean can read`);
-  const name = `v_${raw}`;
-  scope.names.set(raw, name);
-  return name;
+const HELPERS: Readonly<Record<string, string>> = {
+  strContains: "def listInfix (p : List Char) : List Char → Bool\n  | [] => p.isPrefixOf []\n  | c :: cs => p.isPrefixOf (c :: cs) || listInfix p cs\ndef strContains (p s : String) : Bool := listInfix p.toList s.toList\n",
+};
+
+function fresh(prefix: string, scope: Scope): string { return `${prefix}${scope.counter++}`; }
+
+function variable(field: string): string {
+  if (/[»\u0000-\u001f\u007f]/.test(field)) return refuse(`the name ${JSON.stringify(field)} is not one Lean can read`);
+  return `«v_${field}»`;
 }
 
-function literal(value: number | bigint): string {
+function text(value: string): string {
+  if (!value.isWellFormed()) return refuse("a string with an unpaired surrogate");
+  const escaped = [...value].map(char => {
+    const code = char.codePointAt(0)!;
+    if (char === "\\") return "\\\\";
+    if (char === "\"") return "\\\"";
+    if (code < 0x20 || code === 0x7f) return `\\x${code.toString(16).padStart(2, "0")}`;
+    return char;
+  }).join("");
+  return `"${escaped}"`;
+}
+
+function integer(value: number | bigint): string {
   if (typeof value === "number" && !Number.isSafeInteger(value)) return refuse(`the number ${value} is not a whole number`);
   return value < 0 ? `(${value})` : `${value}`;
 }
 
-function operand(value: unknown, scope: Scope): string {
-  if (typeof value === "number" || typeof value === "bigint") return literal(value);
+function kindOf(schema: AnySchema): Kind {
+  switch (schema.kind) {
+    case "integer": case "int64": return "int";
+    case "boolean": return "bool";
+    case "string": case "rawString": case "enum": return "string";
+    case "literal": return schema.value === null ? "unit" : typeof schema.value === "string" ? "string" : typeof schema.value === "number" ? "int" : "bool";
+    default: return "other";
+  }
+}
+
+function fieldsOf(schema: AnySchema): readonly { readonly name: string; readonly schema: AnySchema }[] | undefined {
+  if (schema.kind === "object") return Object.entries(schema.shape as Record<string, AnySchema>).map(([name, field]) => ({ name, schema: field }));
+  if (schema.kind !== "variants") return undefined;
+  const fields: { name: string; schema: AnySchema }[] = [{ name: schema.discriminant, schema: { kind: "enum", values: schema.variantTags } as AnySchema }];
+  for (const tag of schema.variantTags as readonly string[]) for (const [name, field] of Object.entries(schema.variants[tag]!.shape as Record<string, AnySchema>)) {
+    if (name === schema.discriminant) continue;
+    const known = fields.find(item => item.name === name);
+    if (known === undefined) fields.push({ name, schema: field });
+    else if (tyText(known.schema) !== tyText(field)) return refuse(`the field ${name}, which the cases of a sum declare as different types`);
+  }
+  return fields;
+}
+
+// An object, and a sum as its tag with the fields of every case, is a right-nested pair of its fields in the order the schema lists them.
+function tyText(schema: AnySchema): string {
+  switch (schema.kind) {
+    case "integer": case "int64": return "Int";
+    case "boolean": return "Bool";
+    case "string": case "rawString": case "enum": return "String";
+    case "literal": return schema.value === null ? "Unit" : kindOf(schema) === "string" ? "String" : kindOf(schema) === "int" ? "Int" : "Bool";
+    case "array": return `(List ${tyText(schema.element)})`;
+    case "optional": return `(Option ${tyText(schema.schema)})`;
+    case "object": case "variants": {
+      const fields = fieldsOf(schema)!;
+      return fields.length === 0 ? "Unit" : fields.length === 1 ? tyText(fields[0]!.schema) : `(${fields.map(field => tyText(field.schema)).join(" × ")})`;
+    }
+    default: return refuse(`a field of kind ${schema.kind}`);
+  }
+}
+
+function project(expression: string, index: number, count: number): string {
+  if (count === 1) return expression;
+  return `(${expression})${".2".repeat(index)}${index < count - 1 ? ".1" : ""}`;
+}
+
+function bindingAt(path: readonly string[], scope: Scope): Binding {
+  const first = path[0];
+  let current: Binding;
+  let rest = path;
+  if (first !== undefined && scope.locals.has(first)) { current = scope.locals.get(first)!; rest = path.slice(1); }
+  else if (scope.self !== undefined) current = scope.self;
+  else {
+    if (first === undefined) return refuse("a place of the input itself");
+    const field = scope.input.shape[first] as AnySchema | undefined;
+    if (field === undefined) return refuse(`the models read ${first}, which the schema does not have`);
+    scope.used.add(first);
+    current = { text: variable(first), schema: field };
+    rest = path.slice(1);
+  }
+  for (const key of rest) {
+    const fields = fieldsOf(current.schema);
+    if (fields === undefined) return refuse(`the place ${path.join(".")}`);
+    const index = fields.findIndex(field => field.name === key);
+    if (index < 0) return refuse(`the field ${key}, which the schema does not have`);
+    current = { text: project(current.text, index, fields.length), schema: fields[index]!.schema };
+  }
+  return current;
+}
+
+function place(path: readonly string[], measure: string, scope: Scope): Operand & { readonly schema: AnySchema } {
+  const at = bindingAt(path, scope);
+  if (measure === "length") {
+    if (at.schema.kind !== "string" && at.schema.kind !== "rawString" && at.schema.kind !== "array") return refuse(`the length of a ${at.schema.kind}`);
+    return { text: `(${at.text}.length : Int)`, kind: "int", schema: at.schema };
+  }
+  if (measure !== "value") return refuse(`the measure ${measure}`);
+  return { text: at.text, kind: kindOf(at.schema), schema: at.schema };
+}
+
+// `exact`: text a relation compares is the literal as written, where a comparison reads it as NFC (`startsWith` in `relationHolds` does not normalise).
+function operand(value: unknown, scope: Scope, exact = false): Operand {
+  if (typeof value === "number" || typeof value === "bigint") return { text: integer(value), kind: "int" };
+  if (typeof value === "boolean") return { text: String(value), kind: "bool" };
+  if (typeof value === "string") return { text: text(exact ? value : value.normalize("NFC")), kind: "string" };
   if (isTerm(value)) {
     const data = termData(value);
-    if (data.kind === "position") return position(data.path, data.measure, scope);
-    const parts = data.parts.map(part => `${literal(part.coefficient)} * ${position(part.path, part.measure, scope)}`);
+    if (data.kind === "position") return place(data.path, data.measure, scope);
+    const parts = data.parts.map(part => {
+      const at = place(part.path, part.measure, scope);
+      if (at.kind !== "int") return refuse(`a sum of ${at.schema.kind} values`);
+      return `${integer(part.coefficient)} * ${at.text}`;
+    });
     const constant = typeof data.constant === "number" ? data.constant : refuse("a decimal constant");
-    return `(${[...parts, literal(constant)].join(" + ")})`;
+    return { text: `(${[...parts, integer(constant)].join(" + ")})`, kind: "int" };
   }
   return refuse(`the operand ${typeof value}`);
 }
 
-function position(path: readonly string[], measure: string, scope: Scope): string {
-  if (path.length > 1) return refuse(`the place ${path.join(".")}`);
-  const name = path.length === 0 ? scope.names.get("") ?? refuse("a place of the value itself outside a field's invariant") : leanName(path[0]!, scope);
-  if (measure === "length") return `(${name}.length : Int)`;
-  if (measure !== "value") return refuse(`the measure ${measure}`);
-  return name;
+function withLocal<T>(name: string, binding: Binding, scope: Scope, run: () => T): T {
+  const before = scope.locals.get(name);
+  scope.locals.set(name, binding);
+  try { return run(); } finally { if (before === undefined) scope.locals.delete(name); else scope.locals.set(name, before); }
 }
 
 function proposition(rule: Rule, scope: Scope): string {
   switch (rule.kind) {
-    case "compare": return `(${operand(rule.left, scope)} ${OPERATORS[rule.operator]} ${operand(rule.right, scope)})`;
+    case "compare": {
+      const left = operand(rule.left, scope);
+      const right = operand(rule.right, scope);
+      if (left.kind !== "other" && right.kind !== "other" && left.kind !== right.kind) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
+      if (rule.operator !== "==" && rule.operator !== "!=" && (left.kind !== "int" || right.kind !== "int")) {
+        return refuse(`the order of ${left.kind === "int" ? right.kind : left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
+      }
+      return `(${left.text} ${OPERATORS[rule.operator]} ${right.text})`;
+    }
     case "and": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∧ ")})`;
     case "or": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∨ ")})`;
     case "not": return `(¬ ${proposition(rule.rule, scope)})`;
-    default: return refuse(`a ${rule.kind} condition`);
+    case "all": case "any": {
+      const list = place(termData(rule.of).kind === "position" ? (termData(rule.of) as { path: readonly string[] }).path : refuse("a quantifier over an expression"), "value", scope);
+      if (list.schema.kind !== "array") return refuse("a quantifier over something that is not an array");
+      const name = fresh("e", scope);
+      const body = withLocal(rule.element, { text: name, schema: list.schema.element }, scope, () => proposition(rule.each, scope));
+      return rule.kind === "all" ? `(∀ ${name}, ${name} ∈ ${list.text} → ${body})` : `(∃ ${name}, ${name} ∈ ${list.text} ∧ ${body})`;
+    }
+    case "relation": {
+      const subject = operand(rule.subject, scope, true);
+      const other = operand(rule.other, scope, true);
+      switch (rule.relation) {
+        case "startsWith": case "endsWith": case "contains":
+          if (subject.kind !== "string" || other.kind !== "string") return refuse(`${rule.relation} of something that is not text`);
+          if (rule.relation === "contains") { scope.helpers.add("strContains"); return `(strContains ${other.text} ${subject.text} = true)`; }
+          return rule.relation === "startsWith" ? `(String.isPrefixOf ${other.text} ${subject.text} = true)` : `(String.endsWith ${subject.text} ${other.text} = true)`;
+        case "includes": {
+          const list = place(termData(rule.subject).kind === "position" ? (termData(rule.subject) as { path: readonly string[] }).path : refuse("includes on an expression"), "value", scope);
+          if (list.schema.kind !== "array") return refuse("includes on something that is not an array");
+          return `(${other.text} ∈ ${list.text})`;
+        }
+        default: return refuse(`the relation ${rule.relation} (a record has no translation)`);
+      }
+    }
   }
-}
-
-function withName<T>(name: string, scope: Scope, run: () => T): T {
-  const before = scope.names.get(name);
-  scope.names.set(name, `l${scope.names.size}`);
-  try { return run(); } finally { if (before === undefined) scope.names.delete(name); else scope.names.set(name, before); }
 }
 
 type FoldNode = Extract<NonNullable<ReturnType<typeof nodeOf>>, { kind: "fold" }>;
 
-// The step of a fold as a Lean function (its accumulator and element named l0, l1 inside it), its first value and its list.
+function containsText(schema: AnySchema): boolean {
+  switch (schema.kind) {
+    case "string": case "rawString": return true;
+    case "array": return containsText(schema.element);
+    case "optional": return containsText(schema.schema);
+    case "object": case "variants": return (fieldsOf(schema) ?? []).some(field => containsText(field.schema));
+    default: return false;
+  }
+}
+
+// What `parse` makes of a value a model binds, maps, folds or constructs: text is normalised to NFC, so a bound text is `nfc` of what is computed.
+function parsed(schema: AnySchema, value: string, scope: Scope): string {
+  tyText(schema);
+  if (schema.kind === "string") { scope.nfc = true; return `(nfc ${value})`; }
+  if (schema.kind === "rawString") return value;
+  if (containsText(schema)) return refuse("text inside a bound or mapped value, which chisel parses to NFC");
+  return value;
+}
+
+// The step of a fold as a Lean function (its accumulator and element named by the binders inside it), its first value and its list.
 function foldParts(node: FoldNode, scope: Scope): { step: string; initial: string; list: string } {
   const list = expression(node.values, scope);
-  const initial = expression(node.initial, scope);
-  const step = withName(node.accumulator, scope, () => withName(node.name, scope, () =>
-    `(fun ${scope.names.get(node.accumulator)} ${scope.names.get(node.name)} => ${expression(node.body, scope)})`));
-  return { step, initial, list };
+  const initial = parsed(node.output as AnySchema, expression(node.initial, scope), scope);
+  const accumulator = fresh("l", scope);
+  const element = fresh("l", scope);
+  tyText(node.element as AnySchema);
+  const body = withLocal(node.accumulator, { text: accumulator, schema: node.output as AnySchema }, scope, () =>
+    withLocal(node.name, { text: element, schema: node.element as AnySchema }, scope, () => parsed(node.output as AnySchema, expression(node.body, scope), scope)));
+  return { step: `(fun ${accumulator} ${element} => ${body})`, initial, list };
+}
+
+function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
+  if (schema.kind === "optional") return value === undefined ? "none" : `(some ${constructed(schema.schema, value, scope)})`;
+  if (isTerm(value) || nodeOf(value) !== undefined) return parsed(schema, expression(value, scope), scope);
+  switch (schema.kind) {
+    case "object": case "variants": {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("a constructed value that is not a record");
+      const fields = fieldsOf(schema)!;
+      if (fields.length === 0) return "()";
+      const record = value as Record<string, unknown>;
+      const tag = schema.kind === "variants" ? record[schema.discriminant] : undefined;
+      const among = schema.kind === "variants" ? schema.variants[tag as string]?.shape : undefined;
+      if (schema.kind === "variants" && (typeof tag !== "string" || among === undefined)) return refuse("a constructed sum whose case is not written out");
+      const parts = fields.map(field => {
+        if (schema.kind === "variants" && field.name === schema.discriminant) return text(tag as string);
+        if (among !== undefined && !(field.name in among)) return "default";
+        return constructed(among?.[field.name] ?? field.schema, record[field.name], scope);
+      });
+      return parts.length === 1 ? parts[0]! : `(${parts.join(", ")})`;
+    }
+    case "array":
+      if (!Array.isArray(value)) return refuse("a constructed array that is not a list");
+      return `([${value.map(item => constructed(schema.element, item, scope)).join(", ")}] : ${tyText(schema)})`;
+    case "string": return typeof value === "string" ? text(value.normalize("NFC")) : refuse("a constructed text that is not a string");
+    case "rawString": return typeof value === "string" ? text(value) : refuse("a constructed text that is not a string");
+    case "enum": return typeof value === "string" ? text(value) : refuse("a constructed enum that is not a string");
+    case "integer": case "int64": return typeof value === "number" || typeof value === "bigint" ? integer(value) : refuse("a constructed integer that is not a number");
+    case "boolean": return typeof value === "boolean" ? String(value) : refuse("a constructed boolean that is not a boolean");
+    case "literal": return value === null ? "()" : operand(value, scope).text;
+    default: return refuse(`a constructed ${schema.kind}`);
+  }
 }
 
 function expression(value: unknown, scope: Scope): string {
-  if (typeof value === "number" || typeof value === "bigint" || isTerm(value)) return operand(value, scope);
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isTerm(value)) return operand(value, scope).text;
+  if (Array.isArray(value)) return `[${value.map(item => expression(item, scope)).join(", ")}]`;
   const node = nodeOf(value);
   if (node === undefined) return refuse("a value that is not a number, a place or a model node");
-  const bound = <T>(name: string, run: () => T): T => withName(name, scope, run);
   switch (node.kind) {
     case "choose": return `(if ${proposition(node.condition, scope)} then ${expression(node.yes, scope)} else ${expression(node.no, scope)})`;
     case "operation": {
+      if (node.operator === "concat") { scope.nfc = true; return `(nfc (${expression(node.left, scope)} ++ ${expression(node.right, scope)}))`; }
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       if (symbol === undefined) return refuse(`the operation ${node.operator}`);
       return `(${expression(node.left, scope)} ${symbol} ${expression(node.right, scope)})`;
     }
     case "bind": {
-      const text = expression(node.value, scope);
-      return bound(node.name, () => `(let ${scope.names.get(node.name)} := ${text}; ${expression(node.body, scope)})`);
+      const bound = parsed(node.schema as AnySchema, expression(node.value, scope), scope);
+      const name = fresh("l", scope);
+      return withLocal(node.name, { text: name, schema: node.schema as AnySchema }, scope, () => `(let ${name} := ${bound}; ${expression(node.body, scope)})`);
     }
     case "map": {
       const list = expression(node.values, scope);
-      return bound(node.name, () => `(List.map (fun ${scope.names.get(node.name)} => ${expression(node.body, scope)}) ${list})`);
+      const name = fresh("l", scope);
+      tyText(node.element as AnySchema);
+      return withLocal(node.name, { text: name, schema: node.element as AnySchema }, scope, () =>
+        `(List.map (fun ${name} => ${parsed(node.output as AnySchema, expression(node.body, scope), scope)}) ${list})`);
     }
     case "fold": {
       const { step, initial, list } = foldParts(node, scope);
       return `(List.foldl ${step} ${initial} ${list})`;
     }
+    case "construct": return constructed(node.schema as AnySchema, node.value, scope);
     default: return refuse(`the node ${node.kind}`);
   }
 }
 
-interface Declared { readonly declarations: string[]; readonly hypotheses: string[]; readonly assumptions: string[]; readonly elements: Map<string, string[]> }
+// `over`: the list whose every element the fact speaks of; `guards`: how many case conditions it is conditional on (it is then an implication to apply to proofs of them).
+interface Hypothesis { readonly prop: string; readonly label: string; readonly nfc?: true; readonly over?: string; readonly guards?: number }
 
-// The fields the models read become the variables of the theorem, and the invariants of the schema their hypotheses. An invariant that
-// reads a field the models do not is left out, which only makes the theorem stronger.
-function declare(schema: ObjectSchema<ObjectShape>, read: ReadonlySet<string>, scope: Scope): Declared {
-  const declared: Declared = { declarations: [], hypotheses: [], assumptions: [], elements: new Map() };
-  const assume = (text: string, name: string) => { declared.hypotheses.push(`(h${declared.hypotheses.length} : ${text})`); declared.assumptions.push(name); };
-  for (const field of read) {
-    const fieldSchema = schema.shape[field] as AnySchema | undefined;
-    if (fieldSchema === undefined) return refuse(`the models read ${field}, which the schema does not have`);
-    const name = leanName(field, scope);
-    const rules = (fieldSchema as { invariants?: readonly Rule[] }).invariants ?? [];
-    if (fieldSchema.kind === "integer") {
-      declared.declarations.push(`(${name} : Int)`);
-      scope.kinds.set(name, "int");
-      for (const rule of rules) assume(proposition(rule, { names: new Map([["", name]]), kinds: scope.kinds }), `${field}: invariant`);
-    } else if (fieldSchema.kind === "array" && (fieldSchema as unknown as { element: AnySchema }).element.kind === "integer") {
-      declared.declarations.push(`(${name} : List Int)`);
-      scope.kinds.set(name, "list");
-      const element = (fieldSchema as unknown as { element: { invariants?: readonly Rule[] } }).element;
-      for (const rule of element.invariants ?? []) {
-        assume(`∀ x, x ∈ ${name} → ${proposition(rule, { names: new Map([["", "x"]]), kinds: scope.kinds })}`, `${field}[]: invariant`);
-        declared.elements.set(name, [...declared.elements.get(name) ?? [], `h${declared.hypotheses.length - 1}`]);
+function rangeOf(value: string, low: string, high: string): string { return `(${low} ≤ ${value} ∧ ${value} ≤ ${high})`; }
+
+// What the schema promises of a value, written for the Lean term `value`. An invariant the translation cannot read is left out, which
+// only makes the theorem stronger.
+function promises(schema: AnySchema, value: string, label: string, scope: Scope): Hypothesis[] {
+  const out: Hypothesis[] = [];
+  const add = (prop: string, extra: Partial<Hypothesis> = {}, as = label) => out.push({ prop, label: as, ...extra });
+  const before = scope.self;
+  scope.self = { text: value, schema };
+  try {
+    for (const rule of (schema as { invariants?: readonly Rule[] }).invariants ?? []) {
+      try { add(proposition(rule, scope), {}, `${label}: invariant`); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    }
+  } finally { scope.self = before; }
+  switch (schema.kind) {
+    case "integer": add(rangeOf(value, `(-${SAFE})`, `${SAFE}`), {}, `${label}: safe integer`); break;
+    case "int64": add(rangeOf(value, `(${INT64[0]})`, INT64[1]), {}, `${label}: int64`); break;
+    case "string": add(`(nfc ${value} = ${value})`, { nfc: true }, `${label}: NFC text`); break;
+    case "enum": add(`(${(schema.values as readonly string[]).map(item => `${value} = ${text(item)}`).join(" ∨ ")})`, {}, `${label}: enum`); break;
+    case "literal": add(`(${value} = ${schema.value === null ? "()" : operand(schema.value, scope).text})`, {}, `${label}: literal`); break;
+    case "array": {
+      const name = fresh("e", scope);
+      for (const inner of promises(schema.element, name, `${label}[]`, scope)) out.push({ ...inner, prop: `(∀ ${name}, ${name} ∈ ${value} → ${inner.prop})`, over: value });
+      break;
+    }
+    case "optional": {
+      const name = fresh("e", scope);
+      for (const inner of promises(schema.schema, name, label, scope)) out.push({ ...inner, prop: `(∀ ${name}, ${value} = some ${name} → ${inner.prop})` });
+      break;
+    }
+    case "object": {
+      const fields = fieldsOf(schema)!;
+      fields.forEach((field, index) => out.push(...promises(field.schema, project(value, index, fields.length), `${label}.${field.name}`, scope)));
+      break;
+    }
+    case "variants": {
+      const fields = fieldsOf(schema)!;
+      const tag = project(value, 0, fields.length);
+      add(`(${(schema.variantTags as readonly string[]).map(item => `${tag} = ${text(item)}`).join(" ∨ ")})`, {}, `${label}: case`);
+      for (const item of schema.variantTags as readonly string[]) {
+        const guard = `${tag} = ${text(item)}`;
+        const among = schema.variants[item]!;
+        const viewed = scope.self;
+        scope.self = { text: value, schema };
+        try {
+          for (const rule of (among as { invariants?: readonly Rule[] }).invariants ?? []) {
+            try { add(`(${guard} → ${proposition(rule, scope)})`, {}, `${label}@${item}: invariant`); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+          }
+        } finally { scope.self = viewed; }
+        for (const [name, field] of Object.entries(among.shape as Record<string, AnySchema>)) {
+          const index = fields.findIndex(entry => entry.name === name);
+          if (index < 0 || name === schema.discriminant) continue;
+          for (const inner of promises(field, project(value, index, fields.length), `${label}@${item}.${name}`, scope)) add(`(${guard} → ${inner.prop})`, { ...(inner.nfc === undefined ? {} : { nfc: inner.nfc }), ...(inner.over === undefined ? {} : { over: inner.over, guards: (inner.guards ?? 0) + 1 }) }, inner.label);
+        }
       }
-      for (const rule of rules) assume(proposition(rule, { names: new Map([["", name]]), kinds: scope.kinds }), `${field}: length invariant`);
-    } else return refuse(`the field ${field} of kind ${fieldSchema.kind}`);
+      break;
+    }
+    default: break;
   }
-  for (const rule of schema.invariants ?? []) {
-    const fields = new Set<string>();
-    ruleFields(rule, fields, new Set());
-    if ([...fields].every(field => read.has(field))) assume(proposition(rule, scope), "the invariants of the input");
-  }
-  return declared;
+  return out;
 }
 
-function ruleFields(rule: Rule, into: Set<string>, inner: ReadonlySet<string>): void {
-  if (rule.kind === "compare") { fieldsRead(rule.left, into, inner); fieldsRead(rule.right, into, inner); }
-  else if (rule.kind === "and" || rule.kind === "or") for (const item of rule.rules) ruleFields(item, into, inner);
-  else if (rule.kind === "not") ruleFields(rule.rule, into, inner);
-  else into.add("");
+// The top-level fields a value reads: the first step of every place that is not a name the value itself binds.
+function ruleRoots(rule: Rule, into: Set<string>, locals: ReadonlySet<string>): void {
+  switch (rule.kind) {
+    case "compare": rootsRead(rule.left, into, locals); rootsRead(rule.right, into, locals); break;
+    case "and": case "or": for (const item of rule.rules) ruleRoots(item, into, locals); break;
+    case "not": ruleRoots(rule.rule, into, locals); break;
+    case "all": case "any": rootsRead(rule.of, into, locals); ruleRoots(rule.each, into, new Set([...locals, rule.element])); break;
+    case "relation": rootsRead(rule.subject, into, locals); rootsRead(rule.other, into, locals); break;
+  }
 }
 
-function fieldsRead(value: unknown, into: Set<string>, locals: ReadonlySet<string> = new Set()): void {
+function rootsRead(value: unknown, into: Set<string>, locals: ReadonlySet<string> = new Set()): void {
   if (isTerm(value)) {
     const data = termData(value);
     for (const path of data.kind === "position" ? [data.path] : data.parts.map(part => part.path)) if (path.length > 0 && !locals.has(path[0]!)) into.add(path[0]!);
@@ -173,19 +406,35 @@ function fieldsRead(value: unknown, into: Set<string>, locals: ReadonlySet<strin
   }
   const node = nodeOf(value);
   if (node === undefined) {
-    for (const part of plainParts(value) ?? []) fieldsRead(part, into, locals);
+    if (Array.isArray(value)) for (const item of value) rootsRead(item, into, locals);
+    else if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) for (const item of Object.values(value)) rootsRead(item, into, locals);
     return;
   }
-  const visitRule = (rule: Rule, inner: ReadonlySet<string>): void => ruleFields(rule, into, inner);
   switch (node.kind) {
-    case "choose": visitRule(node.condition, locals); fieldsRead(node.yes, into, locals); fieldsRead(node.no, into, locals); break;
-    case "operation": fieldsRead(node.left, into, locals); fieldsRead(node.right, into, locals); break;
-    case "bind": fieldsRead(node.value, into, locals); fieldsRead(node.body, into, new Set([...locals, node.name])); break;
-    case "map": fieldsRead(node.values, into, locals); fieldsRead(node.body, into, new Set([...locals, node.name])); break;
-    case "fold": fieldsRead(node.values, into, locals); fieldsRead(node.initial, into, locals); fieldsRead(node.body, into, new Set([...locals, node.name, node.accumulator])); break;
+    case "choose": ruleRoots(node.condition, into, locals); rootsRead(node.yes, into, locals); rootsRead(node.no, into, locals); break;
+    case "operation": rootsRead(node.left, into, locals); rootsRead(node.right, into, locals); break;
+    case "bind": rootsRead(node.value, into, locals); rootsRead(node.body, into, new Set([...locals, node.name])); break;
+    case "map": rootsRead(node.values, into, locals); rootsRead(node.body, into, new Set([...locals, node.name])); break;
+    case "fold": rootsRead(node.values, into, locals); rootsRead(node.initial, into, locals); rootsRead(node.body, into, new Set([...locals, node.name, node.accumulator])); break;
+    case "construct": rootsRead(node.value, into, locals); break;
     default: break;
   }
 }
+
+const TACTIC = "first | ((repeat' split) <;> omega) | (simp; done) | grind | ((repeat' split) <;> simp_all)";
+
+// What a proof claims. The models are held to run: where one throws (an integer past the safe range, a value a bound schema or a construct refuses) the input is not covered.
+const SCOPE = "equal wherever both models answer, with integers exact; an input on which a model throws is outside the claim";
+
+const FOLD_CONGRUENCE = `theorem foldl_congr_on {α β : Type} (F G : β → α → β) (xs : List α) (hf : ∀ a x, x ∈ xs → F a x = G a x) (init : β) :
+    List.foldl F init xs = List.foldl G init xs := by
+  induction xs generalizing init with
+  | nil => rfl
+  | cons x t ih =>
+    simp only [List.foldl_cons]
+    rw [hf init x (List.mem_cons_self ..)]
+    exact ih (fun a y hy => hf a y (List.mem_cons_of_mem _ hy)) _
+`;
 
 // The values of a plain object or array a model writes (an answer `{ result, effects: [] }`), or undefined where it is neither.
 function plainParts(value: unknown): readonly unknown[] | undefined {
@@ -208,52 +457,76 @@ function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
   return keys.flatMap(key => leafPairs(x[key], y[key]));
 }
 
-const TACTIC = "first | ((repeat' split) <;> omega) | (simp; done)";
-
-const FOLD_CONGRUENCE = `theorem foldl_congr_on (F G : Int → Int → Int) (xs : List Int) (hf : ∀ a x, x ∈ xs → F a x = G a x) (init : Int) :
-    List.foldl F init xs = List.foldl G init xs := by
-  induction xs generalizing init with
-  | nil => rfl
-  | cons x t ih =>
-    simp only [List.foldl_cons]
-    rw [hf init x (List.mem_cons_self ..)]
-    exact ih (fun a y hy => hf a y (List.mem_cons_of_mem _ hy)) _
-`;
-
-// The statement that two models answer alike for every input the schema allows, in Lean.
-export function equivalenceSource(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
-  const read = new Set<string>();
-  fieldsRead(left, read);
-  fieldsRead(right, read);
-  const scope: Scope = { names: new Map(), kinds: new Map() };
-  const { declarations, hypotheses, assumptions, elements } = declare(schema, read, scope);
-  const header = (statement: string) => `theorem equivalent ${[...declarations, ...hypotheses].join(" ")} :\n    ${statement}`;
-  const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope, elements));
-  const folded = goals.some(goal => goal.folded);
-  const statement = goals.length === 0 ? "True" : goals.map(goal => goals.length === 1 ? goal.statement : `(${goal.statement})`).join(" ∧\n    ");
-  const proof = goals.length === 0 ? "trivial"
-    : goals.length === 1 ? goals[0]!.proof
-    : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof}`).join("\n")}`;
-  return { source: `${folded ? FOLD_CONGRUENCE : ""}${header(`${statement} := by\n  ${proof}`)}\n#print axioms equivalent\n`, assumptions };
+function newScope(schema: ObjectSchema<ObjectShape>): Scope {
+  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set() };
 }
 
+interface Assembled { readonly binders: string; readonly named: readonly (Hypothesis & { readonly name: string })[]; readonly preamble: string; readonly assumptions: string[] }
+
+// The fields the models read become the variables of the theorem, and what the schema promises of them its hypotheses. An invariant of the
+// input that reads a field the models do not is left out, which only makes the theorem stronger.
+function assemble(schema: ObjectSchema<ObjectShape>, scope: Scope, extra: readonly Hypothesis[] = []): Assembled {
+  const declarations: string[] = [];
+  const hypotheses: Hypothesis[] = [];
+  for (const field of [...scope.used]) {
+    const fieldSchema = schema.shape[field] as AnySchema;
+    declarations.push(`(${variable(field)} : ${tyText(fieldSchema)})`);
+    hypotheses.push(...promises(fieldSchema, variable(field), field, scope));
+  }
+  for (const rule of schema.invariants ?? []) {
+    const read = new Set<string>();
+    ruleRoots(rule, read, new Set());
+    if ([...read].every(field => scope.used.has(field))) {
+      try { hypotheses.push({ prop: proposition(rule, scope), label: "the invariants of the input" }); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    }
+  }
+  hypotheses.push(...extra);
+  const named = hypotheses.filter(item => item.nfc === undefined || scope.nfc).map((item, index) => ({ ...item, name: `h${index}` }));
+  if (scope.nfc) declarations.push("(nfc : String → String)");
+  const binders = [...declarations, ...named.map(item => `(${item.name} : ${item.prop})`)].join(" ");
+  return { binders, named, preamble: [...scope.helpers].map(name => HELPERS[name]).join(""), assumptions: named.map(item => item.label) };
+}
+
+// What the hypotheses about the elements of `list` say of one element `x` of it, for the step of an induction.
+function factsOver(named: readonly (Hypothesis & { readonly name: string })[], list: string): string {
+  return named.filter(item => item.over === list).map(item => {
+    const guards = Array.from({ length: item.guards ?? 0 }, (_, index) => `hg${index}`);
+    return guards.length === 0 ? `have _ := ${item.name} x hx;` : `have _ := fun ${guards.join(" ")} => ${item.name} ${guards.join(" ")} x hx;`;
+  }).join(" ");
+}
+
+interface Goal { readonly statement: string; readonly proof: (facts: (list: string) => string) => string; readonly folded: boolean }
+
 // One equality of two answers and how to prove it: two folds over one list from one start by what their steps do to each element, anything else by cases.
-function goalOf(left: unknown, right: unknown, scope: Scope, elements: ReadonlyMap<string, readonly string[]>): { statement: string; proof: string; folded: boolean } {
+function goalOf(left: unknown, right: unknown, scope: Scope): Goal {
   const l = nodeOf(left);
   const r = nodeOf(right);
   if (l?.kind === "fold" && r?.kind === "fold") {
     const a = foldParts(l, scope);
     const b = foldParts(r, scope);
     if (a.initial === b.initial && a.list === b.list) {
-      const facts = (elements.get(a.list) ?? []).map(name => `have _ := ${name} x hx;`).join(" ");
       return {
         statement: `(List.foldl ${a.step} ${a.initial} ${a.list}) =\n    (List.foldl ${b.step} ${b.initial} ${b.list})`,
-        proof: `exact foldl_congr_on _ _ ${a.list} (by intro a x hx; ${facts} (try dsimp only); (repeat' split) <;> omega) ${a.initial}`,
+        proof: facts => `exact foldl_congr_on _ _ ${a.list} (by intro a x hx; ${facts(a.list)} (try dsimp only); ${TACTIC}) ${a.initial}`,
         folded: true,
       };
     }
   }
-  return { statement: `${expression(left, scope)} =\n    ${expression(right, scope)}`, proof: TACTIC, folded: false };
+  return { statement: `${expression(left, scope)} =\n    ${expression(right, scope)}`, proof: () => TACTIC, folded: false };
+}
+
+// The statement that two models answer alike for every input the schema allows, in Lean.
+export function equivalenceSource(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
+  const scope = newScope(schema);
+  const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope));
+  const { binders, named, preamble, assumptions } = assemble(schema, scope);
+  const facts = (list: string) => factsOver(named, list);
+  const statement = goals.length === 0 ? "True" : goals.map(goal => goals.length === 1 ? goal.statement : `(${goal.statement})`).join(" ∧\n    ");
+  const proof = goals.length === 0 ? "trivial"
+    : goals.length === 1 ? goals[0]!.proof(facts)
+    : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof(facts)}`).join("\n")}`;
+  const lemmas = goals.some(goal => goal.folded) ? FOLD_CONGRUENCE : "";
+  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${proof}\n#print axioms equivalent\n`, assumptions };
 }
 
 function run(lean: string, source: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly output: string; readonly missing: boolean }> {
@@ -294,7 +567,7 @@ async function checkSource(source: string, assumptions: readonly string[], optio
   const axioms = /depends on axioms: \[([^\]]*)\]/.exec(result.output)?.[1]?.split(",").map(name => name.trim()).filter(Boolean)
     ?? (/does not depend on any axioms/.test(result.output) ? [] : undefined);
   if (axioms === undefined || axioms.includes("sorryAx")) return { status: "undetermined", reason: `lean accepted it with ${axioms === undefined ? "an unreadable axiom list" : "sorry"}`, source };
-  return { status: "proved", engine: "lean", axioms, assumptions, signedZero: "not told apart", source };
+  return { status: "proved", engine: "lean", axioms, assumptions, signedZero: "not told apart", scope: SCOPE, source };
 }
 
 // The inputs of the schema chisel tries before asking Lean, each also with its zeros as -0.
@@ -335,7 +608,7 @@ export type PropertyResult =
   | Checked
   | { readonly status: "refuted"; readonly engine: "chisel"; readonly input: unknown; readonly answers: readonly unknown[] };
 
-const FOLD_INVARIANT = `theorem foldl_invariant (P : Int → Prop) (F : Int → Int → Int) (xs : List Int) (hs : ∀ a x, x ∈ xs → P a → P (F a x)) (init : Int) (h0 : P init) :
+const FOLD_INVARIANT = `theorem foldl_invariant {α β : Type} (P : β → Prop) (F : β → α → β) (xs : List α) (hs : ∀ a x, x ∈ xs → P a → P (F a x)) (init : β) (h0 : P init) :
     P (List.foldl F init xs) := by
   induction xs generalizing init with
   | nil => exact h0
@@ -353,39 +626,44 @@ const ordered = (operator: string, a: unknown, b: unknown): boolean => {
   return operator === "<" ? a < b : operator === "<=" ? a <= b : operator === ">" ? a > b : a >= b;
 };
 
+function withSelf<T>(binding: Binding, scope: Scope, run: () => T): T {
+  const before = scope.self;
+  scope.self = binding;
+  try { return run(); } finally { scope.self = before; }
+}
+
 export function propertySource(property: Property, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
-  const read = new Set<string>();
-  const scope: Scope = { names: new Map(), kinds: new Map() };
+  const scope = newScope(schema);
   const element = (property.kind === "map" ? nodeOf(property.map) : property.kind === "fold" ? nodeOf(property.fold) : undefined);
-  if (property.kind === "relation") { fieldsRead(property.left, read); fieldsRead(property.right, read); if (property.given !== undefined) ruleFields(property.given, read, new Set()); }
-  else fieldsRead(property.kind === "fold" ? property.fold : property.map, read);
-  const { declarations, hypotheses, assumptions, elements } = declare(schema, read, scope);
-  const given: string[] = [];
-  if (property.kind === "relation" && property.given !== undefined) {
-    given.push(`(hg : ${proposition(property.given, scope)})`);
-    assumptions.push("the given condition");
-  }
-  const header = (statement: string) => `theorem property ${[...declarations, ...hypotheses, ...given].join(" ")} :\n    ${statement}`;
-  const facts = (list: string) => (elements.get(list) ?? []).map(name => `have _ := ${name} x hx;`).join(" ");
-  const finish = (statement: string, proof: string, lemmas = "") => ({ source: `${lemmas}${header(statement)} := by\n  ${proof}\n#print axioms property\n`, assumptions });
+  const extra: Hypothesis[] = [];
+  let statement: string;
+  let proof: (facts: (list: string) => string) => string;
+  let lemmas = "";
   if (property.kind === "relation") {
-    const a = expression(property.left, scope);
-    const b = expression(property.right, scope);
-    return finish(`${a} ${OPERATORS[property.operator]}\n    ${b}`, TACTIC);
-  }
-  if (property.kind === "fold") {
+    if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
+    const ordering = property.operator !== "==" && property.operator !== "!=";
+    const side = (value: unknown) => ordering ? `(${expression(value, scope)} : Int)` : expression(value, scope);
+    statement = `${side(property.left)} ${OPERATORS[property.operator]}\n    ${side(property.right)}`;
+    proof = () => TACTIC;
+  } else if (property.kind === "fold") {
     if (element?.kind !== "fold") return refuse("a fold property of something that is not a plain fold (a fold whose step is chosen with step() is a choice among folds, which has no induction here)");
     const { step, initial, list } = foldParts(element, scope);
-    const invariant = (name: string) => proposition(property.invariant, { names: new Map([["", name]]), kinds: scope.kinds });
-    const closing = `(try dsimp only at ha ⊢); (repeat' split) <;> omega`;
-    const proof = `exact foldl_invariant (fun a => ${invariant("a")}) ${step} ${list} (by intro a x hx ha; ${facts(list)} ${closing}) ${initial} (by ${TACTIC})`;
-    return finish(`${invariant(`(List.foldl ${step} ${initial} ${list})`)}`, proof, FOLD_INVARIANT);
+    const output = element.output as AnySchema;
+    const invariant = (value: string) => withSelf({ text: value, schema: output }, scope, () => proposition(property.invariant, scope));
+    statement = invariant(`(List.foldl ${step} ${initial} ${list})`);
+    proof = facts => `exact foldl_invariant (fun a => ${invariant("a")}) ${step} ${list} (by intro a x hx ha; ${facts(list)} (try dsimp only at ha ⊢); ${TACTIC}) ${initial} (by ${TACTIC})`;
+    lemmas = FOLD_INVARIANT;
+  } else {
+    if (element?.kind !== "map") return refuse("a map property of something that is not a plain map (a map whose step is chosen with step() is a choice among maps)");
+    const list = expression(element.values, scope);
+    const mapped = expression(property.map, scope);
+    const every = withSelf({ text: "y", schema: element.output as AnySchema }, scope, () => proposition(property.every, scope));
+    statement = `∀ y, y ∈ ${mapped} → ${every}`;
+    proof = facts => `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); ${TACTIC}`;
   }
-  if (element?.kind !== "map") return refuse("a map property of something that is not a plain map (a map whose step is chosen with step() is a choice among maps)");
-  const list = expression(element.values, scope);
-  const mapped = expression(property.map, scope);
-  const proof = `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); (repeat' split) <;> omega`;
-  return finish(`∀ y, y ∈ ${mapped} → ${proposition(property.every, { names: new Map([["", "y"]]), kinds: scope.kinds })}`, proof);
+  const { binders, named, preamble, assumptions } = assemble(schema, scope, extra);
+  const facts = (list: string) => factsOver(named, list);
+  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${proof(facts)}\n#print axioms property\n`, assumptions };
 }
 
 export async function proveProperty(property: Property, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<PropertyResult> {
