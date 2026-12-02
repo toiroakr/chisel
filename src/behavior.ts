@@ -36,6 +36,7 @@ import {
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
+import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
 
@@ -136,6 +137,8 @@ export interface Behavior<
   readonly effects: EffectSchema;
   readonly dependencies: Requires;
   readonly ensures: readonly EnsuresClause[];
+  // What it says of the order and the conditions of its calls; absent when it says nothing.
+  readonly protocol?: readonly ProtocolRule[];
   readonly disregards: Readonly<Record<string, readonly (readonly string[])[]>>;
 }
 
@@ -558,6 +561,7 @@ function validated<B extends AnyBehavior>(
     }
     parsedEffects.push(parsedEffect.value);
   }
+  (definition.protocol as ProtocolRules | undefined)?.check(parsedEffects as Record<string, unknown>[], definition.effects.discriminant, { input, value: parsedResult.value });
   return {
     result: parsedResult.value as BehaviorResult<B>,
     effects: parsedEffects as BehaviorEffect<B>[],

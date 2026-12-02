@@ -1,4 +1,7 @@
 import { SpecificationError, formatIssues, todo } from "../errors.js";
+import type { Protocolled } from "./protocol.js";
+import type { Given } from "./given.js";
+import type { ProtocolRules } from "../protocol.js";
 import { declarationChecks } from "../hooks.js";
 import { compileRule, describe, term } from "./rule.js";
 import type { Terms } from "./rule.js";
@@ -10,12 +13,13 @@ import type { Rule } from "../rule.js";
 
 export { SpecificationError, todo };
 
-interface Clauses<Input, ResultSchema extends Schema<unknown>> {
-  when<Tag extends Tags<ResultSchema>>(name: string, cases: readonly Tag[], rule: (input: Terms<Input>, value: Terms<Infer<VariantOf<ResultSchema, Tag>>>) => Rule): EnsuresClause;
-  always(name: string, rule: (input: Terms<Input>, value: Terms<Infer<ResultSchema>>) => Rule): EnsuresClause;
+interface Clauses<InputSchema extends Schema<unknown>, ResultSchema extends Schema<unknown>> {
+  // The rule is held of the answers in the named result cases only.
+  when<Tag extends Tags<ResultSchema>>(name: string, cases: readonly Tag[], rule: (input: Terms<Infer<InputSchema>>, value: Terms<VariantOf<ResultSchema, Tag>>) => Rule): EnsuresClause;
+  always(name: string, rule: (input: Terms<Infer<InputSchema>>, value: Terms<Infer<ResultSchema>>) => Rule): EnsuresClause;
 }
 
-const clause = (name: string, cases: readonly string[] | undefined, build: (input: never, value: never) => Rule): EnsuresClause => {
+export const clause = (name: string, cases: readonly string[] | undefined, build: (input: never, value: never) => Rule): EnsuresClause => {
   const rule = build(term(["input"]) as never, term(["value"]) as never);
   return { name, cases, rule, holds: compileRule(rule) } as EnsuresClause;
 };
@@ -33,10 +37,12 @@ export function behavior<
   readonly input: InputSchema;
   readonly result: ResultSchema;
   readonly effects: EffectSchema;
-  readonly ensures?: (clause: Clauses<Infer<InputSchema>, ResultSchema>) => readonly EnsuresClause[];
+  readonly ensures?: (clause: Clauses<InputSchema, ResultSchema>) => readonly (EnsuresClause | Given<InputSchema, ResultSchema>)[];
+  readonly protocol?: Protocolled<InputSchema, EffectSchema>;
   readonly disregards?: Readonly<Record<string, unknown>>;
 }): Behavior<InputSchema, ResultSchema, EffectSchema> {
-  const ensures = options.ensures?.(clauses as never) ?? [];
+  const ensures = (options.ensures?.(clauses as never) ?? []).map(item => (typeof item === "function" ? item(options.input.discriminant) : item)) as EnsuresClause[];
+  const protocol = options.protocol?.(options.effects);
   declarationChecks.behavior?.(name, ensures);
   const written = options.disregards ?? {};
   let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
@@ -54,6 +60,7 @@ export function behavior<
     effects: options.effects,
     dependencies: {},
     ensures,
+    ...(protocol === undefined ? {} : { protocol }),
     get disregards() {
       return disregards();
     },
@@ -96,9 +103,11 @@ export function performSync<B extends AnyBehavior>(
   const outcome = (value as Record<string, unknown> | undefined)?.[(definition.result as { discriminant?: string }).discriminant ?? ""];
   for (const item of definition.ensures) {
     if (item.cases !== undefined && !item.cases.includes(outcome as string)) continue;
-    if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe(item.rule, "")}`);
+    if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe((item as { inner?: Rule }).inner ?? item.rule, "")}`);
   }
-  return { result: value, effects: execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
+  const effects = execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
+  (definition.protocol as ProtocolRules | undefined)?.check(effects, definition.effects.discriminant, { input: scope, value });
+  return { result: value, effects } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
 }
 
 export async function perform<B extends AnyBehavior>(implementation: Implementation<B>, input: BehaviorInput<B>, deps?: unknown): Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>> {

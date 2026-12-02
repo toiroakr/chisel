@@ -651,7 +651,8 @@ function differenceCarrierOf(sides: readonly Group[], scope: AnySchema): Carrier
   const kinds = sides.map(side =>
     counts(side.measure) ? "integer" : schemaThrough(scope, side.path)?.kind,
   );
-  if (kinds.every(kind => kind === "integer")) {
+  // A Date is a whole number of milliseconds, so two of them differ by one, as two integers do.
+  if (kinds.every(kind => kind === "integer") || kinds.every(kind => kind === "jsDate")) {
     return integerCarrier;
   }
   return kinds.every(kind => kind === "integer" || kind === "number") ? numberCarrier : undefined;

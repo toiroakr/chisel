@@ -28,7 +28,15 @@ describe("production import graph", () => {
   });
   it("builds the package root from the function-based runtime alone", async () => {
     const imports = [...await dependencies(resolve(import.meta.dirname, "../src/lean/index.ts"))].map(path => path.replaceAll("\\", "/"));
-    for (const name of [...excluded, "src/rule.ts", "src/model.ts", "src/schema.ts", "src/behavior.ts", "src/exact.ts", "src/equal.ts", "src/data.ts", "src/dependency.ts", "src/machine.ts"]) {
+    for (const name of [...excluded, "src/rule.ts", "src/model.ts", "src/schema.ts", "src/behavior.ts", "src/exact.ts", "src/equal.ts", "src/data.ts", "src/dependency.ts", "src/machine.ts", "src/protocol.ts", "src/conformance.ts"]) {
+      expect(imports.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
+    }
+    for (const name of ["decimal.js", "zod", "tla-ts", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
+  });
+
+  it.each(["a", "p"])("builds a decision from the function-based runtime (fixture %s, with and without a protocol) with no analysis, no protocol analysis and no recording harness", async fixture => {
+    const imports = [...await dependencies(resolve(import.meta.dirname, `fixtures/lean/${fixture}.ts`))].map(path => path.replaceAll("\\", "/"));
+    for (const name of [...excluded, "src/protocol.ts", "src/conformance.ts", "src/rule.ts", "src/model.ts", "src/behavior.ts", "src/machine.ts"]) {
       expect(imports.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
     }
     for (const name of ["decimal.js", "zod", "tla-ts", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);

@@ -2,6 +2,8 @@ import { EvaluationLimit } from "./exact.js";
 import { provesNumeric, provesTemporal } from "./interval.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { brokenEnsures } from "./behavior.js";
+import { brokenProtocol } from "./protocol.js";
+import type { ProtocolRule } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
 import { feasibilityOf } from "./feasibility.js";
 import { feasibilityScope } from "./guard-borders.js";
@@ -29,6 +31,7 @@ export interface ProofReport {
 interface PathChecks {
   readonly answer?: AnySchema;
   readonly clauses: readonly AnyBehavior["ensures"][number][];
+  readonly protocol?: readonly ProtocolRule[];
 }
 
 // A model whose answer holds independent parts (`independentParts`), each a field the answer
@@ -137,6 +140,8 @@ export function verify(implementation: AnyImplementation, options: { readonly ca
         }
         const broken = brokenEnsures(definition, input, result.value);
         if (broken) throw new Error(`Ensures ${broken.name} does not hold`);
+        const unkept = brokenProtocol(definition.protocol, execution.effects.map(effect => tagOf(definition.effects, effect) ?? ""), rule => holds(rule, { input, value: result.value }));
+        if (unkept) throw new Error(`Protocol ${unkept.name} does not hold`);
       } catch (error) {
         failed = { ...base, status: error instanceof EvaluationLimit ? "undetermined" : "refuted", reason: error instanceof Error ? error.message : String(error), ...(error instanceof EvaluationLimit ? {} : { counterexample: Object.keys(definition.dependencies).length ? { input, deps } : input }) };
         break;
@@ -163,15 +168,28 @@ export function verify(implementation: AnyImplementation, options: { readonly ca
           const rule = substitute(clause.rule, { input: positionTerm([], "value"), value: execution.result });
           if (!rule || !provesRule(rule, prepared.scope, path.steps, candidates)) return false;
         }
+        if (checks.protocol !== undefined && checks.protocol.length > 0) {
+          // A call whose kind cannot be read off the path is one the protocol cannot be proved of.
+          const invoked = Array.isArray(execution.effects) ? execution.effects.map(effect => tagOf(definition.effects, effect)) : undefined;
+          if (invoked === undefined || invoked.some(call => call === undefined)) return false;
+          const calls = invoked as string[];
+          if (brokenProtocol(checks.protocol.filter(rule => rule.kind !== "only"), calls) !== undefined) return false;
+          for (const rule of checks.protocol) {
+            if (rule.kind !== "only" || !calls.includes(rule.effect)) continue;
+            const condition = substitute(rule.rule, { input: positionTerm([], "value"), value: execution.result });
+            if (!condition || !provesRule(condition, prepared.scope, path.steps, candidates)) return false;
+          }
+        }
       }
       return true;
     };
     const remaining = budget.remaining;
-    const factored = partedProof(written, definition, scope, provesPaths);
+    // A protocol reads the effects of a whole way, which a part of the answer does not hold.
+    const factored = definition.protocol?.length ? undefined : partedProof(written, definition, scope, provesPaths);
     // The paths a factored proof that fell back spent are not the full proof's to lose, nor are those it ran out of: the full proof may fit within them.
     const exhausted = factored === false && budget.remaining < 0;
     if (factored === undefined || exhausted) budget.remaining = remaining;
-    const proven = (exhausted ? undefined : factored) ?? provesPaths(written, { answer: definition.result, clauses: definition.ensures }, scope);
+    const proven = (exhausted ? undefined : factored) ?? provesPaths(written, { answer: definition.result, clauses: definition.ensures, protocol: definition.protocol ?? [] }, scope);
     decisions.push({ ...base, status: proven ? "verified" : "undetermined", reason: proven ? "Every construction and postcondition follows from the input, path conditions, and dependency contracts" : budget.remaining < 0 ? `Proof exceeds ${ways} paths` : "Universal construction safety could not be proved from the available contracts and conditions" });
   }
   return summarize(decisions);

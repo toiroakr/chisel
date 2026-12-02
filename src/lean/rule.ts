@@ -9,10 +9,12 @@ export interface Ref<T> {
   readonly [TERM]: unknown;
   readonly "~value"?: { bivariant(value: T): void }["bivariant"];
 }
+type KeysOfEvery<T> = T extends unknown ? keyof T : never;
+type ValueAt<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
 export type Terms<T> = [T] extends [Date | bigint | string | number | boolean | null | undefined | readonly unknown[]]
   ? Ref<T>
   : [T] extends [object]
-    ? { readonly [K in keyof T]-?: Terms<Exclude<T[K], undefined>> } & Ref<T>
+    ? { readonly [K in KeysOfEvery<T>]-?: Terms<Exclude<ValueAt<T, K>, undefined>> } & Ref<T>
     : Ref<T>;
 export type Operand<T> = Ref<T> | T;
 

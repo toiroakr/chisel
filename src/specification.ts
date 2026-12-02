@@ -43,6 +43,7 @@ import {
   guardPartitionsOf,
   feasibilityScope,
 } from "./guard-borders.js";
+import { brokenProtocol } from "./protocol.js";
 import {
   SpecificationError,
   TodoDecision,
@@ -615,6 +616,14 @@ export async function check(
         message: `Example breaks ensures ${broken.name}: ${describeRule(broken.rule, "")}`,
       });
     }
+
+    const expected = row.expect;
+    const unkept = brokenProtocol(
+      definition.protocol,
+      expected.effects.map(effect => (isVariantsSchema(definition.effects) ? tagOf(definition.effects, effect) : undefined) ?? ""),
+      rule => holds(rule, { input: row.given, value: expected.result }),
+    );
+    if (unkept !== undefined) failures.push({ name: row.name, message: `Example breaks protocol ${unkept.name}` });
 
     const resultTag =
       caseOnly ?? (isVariantsSchema(definition.result) ? tagOf(definition.result, row.expect.result) : undefined);

@@ -201,6 +201,9 @@ export type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
 export type { Expression, Template } from "./model.js";
 
 export { verify } from "./proof.js";
+export { checkProtocol } from "./conformance.js";
+export type { EffectApi, ProtocolFailure, ProtocolOptions, ProtocolReport } from "./conformance.js";
+export type { ProtocolRule } from "./protocol.js";
 export type { ConstructionProof, ProofReport } from "./proof.js";
 
 export { Rational, INT64_MIN, INT64_MAX } from "./exact.js";
