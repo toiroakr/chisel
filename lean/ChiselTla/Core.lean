@@ -6,41 +6,46 @@ What is modelled, and what is not.
 * The source side is the part of chisel that `src/rule.ts` (`holds`, `compares`, `ordering`) and
   `src/model.ts` (`interpret` of a `choose`) evaluate, written the way those functions are written,
   including their quirks: a comparison with an absent side holds, and values of different kinds have no order.
-* The target side is TLA+ as mathematics: a record access of a field that is not there, and an ordering
-  of values that are not integers, mean nothing. TLC refuses more than that (integers past 32 bits, and
-  comparisons of different kinds), and a refusal is the safe side, so it is not modelled here.
+* The target side is TLA+ as mathematics: a record access of a field that is not there, an ordering of values
+  that are not integers, and `=` between values of different kinds mean nothing (TLC refuses them, and a refusal
+  is the safe side).
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
-* Values are flat records of booleans, integers and enum tags. Nested records, sums, arrays, null, `bind`,
-  `map`, `all`/`any` and effects are the next steps.
+* Values are booleans, integers, enum tags, null and records nested to any depth. `null` is the empty set
+  in TLA+ (no value a machine holds is a set), so that it differs from every other value. Equality of records,
+  arrays, sums, `bind`, `map`, `all`/`any` and effects are the next steps.
 -/
 namespace ChiselTla
 
 /-- A value a machine holds. -/
-inductive Scalar where
+inductive Val where
   | bool (b : Bool)
   | int (n : Int)
   | tag (s : String)
-  deriving DecidableEq, Repr
+  | null
+  | obj (fields : List (String × Val))
 
 /-- The kinds a schema gives a field. -/
 inductive Ty where
-  | bool | int | tag
+  | bool | int | tag | null | obj
   deriving DecidableEq, Repr
 
-def Scalar.ty : Scalar → Ty
+def Val.ty : Val → Ty
   | .bool _ => .bool
   | .int _ => .int
   | .tag _ => .tag
+  | .null => .null
+  | .obj _ => .obj
 
 /-- A machine reads the state it updates and the command it is given. -/
 inductive Root where
   | state | command
   deriving DecidableEq, Repr
 
+/-- A field of the state or of the command, reached through nested records. -/
 structure Pos where
   root : Root
-  field : String
+  path : List String
   deriving DecidableEq, Repr
 
 /-- One part of a linear term: a field weighed by a whole number. -/
@@ -50,11 +55,10 @@ structure Part where
   deriving Repr
 
 inductive Term where
-  | lit (v : Scalar)
+  | lit (v : Val)
   | pos (p : Pos)
   /-- `$.a.$plus($.b)`: the parts weighed by whole numbers plus a constant (`LinearTermData` in `src/rule.ts`). -/
   | linear (parts : List Part) (const : Int)
-  deriving Repr
 
 inductive Op where
   | eq | ne | lt | le | gt | ge
@@ -65,12 +69,10 @@ inductive Rule where
   | not (r : Rule)
   | and (a b : Rule)
   | or (a b : Rule)
-  deriving Repr
 
 inductive Expr where
   | term (t : Term)
   | choose (c : Rule) (yes no : Expr)
-  deriving Repr
 
 /-! ## Records -/
 
@@ -86,14 +88,20 @@ theorem lookup_map {α β : Type} (g : α → β) (r : List (String × α)) (f :
     obtain ⟨k, v⟩ := p
     by_cases h : k = f <;> simp [lookup, h, ih]
 
+/-- The field a path names, reached through nested records. -/
+def Val.get : Val → List String → Option Val
+  | v, [] => some v
+  | .obj fs, k :: rest => (lookup fs k).bind (fun v => v.get rest)
+  | _, _ :: _ => none
+
 /-- A state and a command, as TypeScript holds them. -/
 structure Env where
-  state : List (String × Scalar)
-  command : List (String × Scalar)
+  state : List (String × Val)
+  command : List (String × Val)
 
-def Env.read (e : Env) : Pos → Option Scalar
-  | ⟨.state, f⟩ => lookup e.state f
-  | ⟨.command, f⟩ => lookup e.command f
+def Env.read (e : Env) : Pos → Option Val
+  | ⟨.state, path⟩ => (Val.obj e.state).get path
+  | ⟨.command, path⟩ => (Val.obj e.command).get path
 
 /-! ## The source: what `src/rule.ts` and `src/model.ts` compute -/
 
@@ -105,65 +113,103 @@ def sumParts (e : Env) : List Part → Option Int
     | some (.int n), some m => some (p.coef * n + m)
     | _, _ => none
 
-def Term.ts (e : Env) : Term → Option Scalar
+def Term.ts (e : Env) : Term → Option Val
   | .lit v => some v
   | .pos p => e.read p
   | .linear parts c => (sumParts e parts).map (fun n => .int (n + c))
 
 /-- `ordering` in `src/rule.ts`: a number for two integers, equal or `NaN` for two booleans, `NaN` between kinds. -/
-def ordering : Scalar → Scalar → Option Int
+def ordering : Val → Val → Option Int
   | .int a, .int b => some (a - b)
   | .bool a, .bool b => if a = b then some 0 else none
   | .tag a, .tag b => if a = b then some 0 else some 1
   | _, _ => none
 
+/-- `alike` in `compares`: equal by `ordering`, or two nulls (`deepEqual`; records and arrays are the next step). -/
+def Val.alike (a b : Val) : Bool :=
+  decide (ordering a b = some 0) ||
+    match a, b with
+    | .null, .null => true
+    | _, _ => false
+
 /-- `compares` once both sides are there; `none` is `NaN`, which no order operator holds of. -/
-def Op.ts : Op → Option Int → Bool
-  | .lt, o => o.any (· < 0)
-  | .le, o => o.any (· ≤ 0)
-  | .gt, o => o.any (· > 0)
-  | .ge, o => o.any (· ≥ 0)
-  | .eq, o => decide (o = some 0)
-  | .ne, o => !decide (o = some 0)
+def Op.ts : Op → Option Int → Bool → Bool
+  | .lt, o, _ => o.any (· < 0)
+  | .le, o, _ => o.any (· ≤ 0)
+  | .gt, o, _ => o.any (· > 0)
+  | .ge, o, _ => o.any (· ≥ 0)
+  | .eq, _, same => same
+  | .ne, _, same => !same
 
 def Rule.ts (e : Env) : Rule → Bool
   | .cmp op l r =>
     match l.ts e, r.ts e with
     -- "where either side is absent it holds"
-    | some a, some b => op.ts (ordering a b)
+    | some a, some b => op.ts (ordering a b) (a.alike b)
     | _, _ => true
   | .not r => !r.ts e
   | .and a b => a.ts e && b.ts e
   | .or a b => a.ts e || b.ts e
 
-def Expr.ts (e : Env) : Expr → Option Scalar
+def Expr.ts (e : Env) : Expr → Option Val
   | .term t => t.ts e
   | .choose c y n => if c.ts e then y.ts e else n.ts e
 
 /-! ## The target: TLA+ -/
 
+/-- A TLA+ value. `emptySet` is what `null` is written as. -/
 inductive TVal where
   | bool (b : Bool)
   | int (n : Int)
   | str (s : String)
-  deriving DecidableEq, Repr
+  | emptySet
+  | record (fields : List (String × TVal))
 
-def Scalar.enc : Scalar → TVal
-  | .bool b => .bool b
-  | .int n => .int n
-  | .tag s => .str s
+/-- The kind of a TLA+ value, named as the kind of chisel value it stands for. -/
+def TVal.sort : TVal → Ty
+  | .bool _ => .bool
+  | .int _ => .int
+  | .str _ => .tag
+  | .emptySet => .null
+  | .record _ => .obj
+
+mutual
+  /-- `Compiler.value` on a value: null is `{}`, a record is a function on its field names. -/
+  def Val.enc : Val → TVal
+    | .bool b => .bool b
+    | .int n => .int n
+    | .tag s => .str s
+    | .null => .emptySet
+    | .obj fs => .record (encFields fs)
+
+  def encFields : List (String × Val) → List (String × TVal)
+    | [] => []
+    | (k, v) :: rest => (k, v.enc) :: encFields rest
+end
+
+theorem encFields_eq (fs : List (String × Val)) :
+    encFields fs = fs.map (fun p => (p.1, p.2.enc)) := by
+  induction fs with
+  | nil => rfl
+  | cons p rest ih => obtain ⟨k, v⟩ := p; simp [encFields, ih]
 
 structure TEnv where
   state : List (String × TVal)
   command : List (String × TVal)
 
 def Env.enc (e : Env) : TEnv where
-  state := e.state.map (fun p => (p.1, p.2.enc))
-  command := e.command.map (fun p => (p.1, p.2.enc))
+  state := encFields e.state
+  command := encFields e.command
+
+/-- The field a path names of a TLA+ record. -/
+def TVal.get : TVal → List String → Option TVal
+  | v, [] => some v
+  | .record fs, k :: rest => (lookup fs k).bind (fun v => v.get rest)
+  | _, _ :: _ => none
 
 def TEnv.read (e : TEnv) : Pos → Option TVal
-  | ⟨.state, f⟩ => lookup e.state f
-  | ⟨.command, f⟩ => lookup e.command f
+  | ⟨.state, path⟩ => (TVal.record e.state).get path
+  | ⟨.command, path⟩ => (TVal.record e.command).get path
 
 inductive TTerm where
   | lit (v : TVal)
@@ -194,10 +240,18 @@ def TTerm.eval (e : TEnv) : TTerm → Option TVal
   | .access p => e.read p
   | .linear parts c => (tsumParts e parts).map (fun n => .int (n + c))
 
-/-- `=` and `#` hold of any two values; an order holds of two integers and means nothing else. -/
+/-- `=` of two values that are not records, when they are of one kind. -/
+def TVal.same : TVal → TVal → Option Bool
+  | .bool a, .bool b => some (decide (a = b))
+  | .int a, .int b => some (decide (a = b))
+  | .str a, .str b => some (decide (a = b))
+  | .emptySet, .emptySet => some true
+  | _, _ => none
+
+/-- `=` and `#` mean something of two values of one kind (records are the next step); an order of two integers. -/
 def Op.tla : Op → TVal → TVal → Option Bool
-  | .eq, a, b => some (decide (a = b))
-  | .ne, a, b => some (!decide (a = b))
+  | .eq, a, b => a.same b
+  | .ne, a, b => (a.same b).map (!·)
   | .lt, .int a, .int b => some (decide (a < b))
   | .le, .int a, .int b => some (decide (a ≤ b))
   | .gt, .int a, .int b => some (decide (a > b))
@@ -249,18 +303,22 @@ abbrev Schema := Pos → Option Ty
 
 /-- Every field the schema names is there, with the kind it names. -/
 def Env.Typed (Γ : Schema) (e : Env) : Prop :=
-  ∀ p t, Γ p = some t → ∃ s, e.read p = some s ∧ s.ty = t
+  ∀ p t, Γ p = some t → ∃ v, e.read p = some v ∧ v.ty = t
 
 def Term.ty (Γ : Schema) : Term → Option Ty
   | .lit v => some v.ty
   | .pos p => Γ p
   | .linear parts _ => if parts.all (fun p => Γ p.pos == some .int) then some .int else none
 
-/-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), and every side is typed. -/
+/-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
+values of one kind that is not a record, and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
-    | .eq | .ne => (l.ty Γ).isSome && (r.ty Γ).isSome
+    | .eq | .ne =>
+      match l.ty Γ, r.ty Γ with
+      | some a, some b => a == b && a != .obj
+      | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ
   | .and a b => a.ok Γ && b.ok Γ

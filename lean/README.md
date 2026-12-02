@@ -6,8 +6,8 @@ The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and
 translation of `Compiler`). `ChiselTla/Agree.lean` proves that, for a rule or expression the translator accepts over a state and
 a command that keep what the schemas promise, the translated TLA+ is defined and means what TypeScript computes.
 
-Covered so far: flat records of booleans, integers and enum tags; `==`, `!=` and the four orders; integer linear terms (`2 * a + b + 3`); `and`, `or`, `not`; `choose`.
-Not covered yet: nested records, sums, arrays, null, `bind`, `map`, `all`/`any`, effects, the exploration (`Next`), and printing the
+Covered so far: booleans, integers, enum tags, null (the empty set in TLA+, so that it differs from every other value) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of values of one kind that is not a record, and the four orders of integers; integer linear terms (`2 * a + b + 3`); `and`, `or`, `not`; `choose`.
+Not covered yet: equality of records, sums, arrays, `bind`, `map`, `all`/`any`, effects, the exploration (`Next`), and printing the
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 
 ```sh

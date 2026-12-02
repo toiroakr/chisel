@@ -8,11 +8,36 @@ keep what the schemas promise (`Env.Typed`), the translated TLA+ is defined and 
 -/
 namespace ChiselTla
 
-theorem Scalar.enc_read (e : Env) (p : Pos) : e.enc.read p = (e.read p).map Scalar.enc := by
-  obtain ⟨r, f⟩ := p
+/-- Reading a path commutes with writing a value as TLA+: the nested records of TypeScript and the functions of TLA+
+are read alike. -/
+theorem get_enc : ∀ (path : List String) (v : Val), (v.get path).map Val.enc = v.enc.get path := by
+  intro path
+  induction path with
+  | nil => intro v; simp [Val.get, TVal.get]
+  | cons k rest ih =>
+    intro v
+    cases v with
+    | obj fs =>
+      have h1 : lookup (encFields fs) k = (lookup fs k).map Val.enc := by
+        rw [encFields_eq]; exact lookup_map Val.enc fs k
+      simp only [Val.get, Val.enc, TVal.get, h1]
+      cases hl : lookup fs k with
+      | none => simp
+      | some w => simp [ih w]
+    | bool _ => simp [Val.get, Val.enc, TVal.get]
+    | int _ => simp [Val.get, Val.enc, TVal.get]
+    | tag _ => simp [Val.get, Val.enc, TVal.get]
+    | null => simp [Val.get, Val.enc, TVal.get]
+
+theorem Env.enc_read (e : Env) (p : Pos) : e.enc.read p = (e.read p).map Val.enc := by
+  obtain ⟨r, path⟩ := p
   cases r
-  · exact lookup_map Scalar.enc e.state f
-  · exact lookup_map Scalar.enc e.command f
+  · exact (get_enc path (.obj e.state)).symm
+  · exact (get_enc path (.obj e.command)).symm
+
+/-- A value and what it is written as have one kind. -/
+theorem Val.enc_sort (v : Val) : v.enc.sort = v.ty := by
+  cases v <;> rfl
 
 /-- The sum of the parts is the same on both sides, and defined, when every part is an integer field. -/
 theorem sumParts_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -25,28 +50,30 @@ theorem sumParts_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     intro hall
     simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at hall
     obtain ⟨m, hm, hm'⟩ := ih hall.2
-    obtain ⟨s, hs, hty⟩ := h p.pos .int hall.1
-    cases s with
+    obtain ⟨v, hv, hty⟩ := h p.pos .int hall.1
+    cases v with
     | int n =>
       refine ⟨p.coef * n + m, ?_, ?_⟩
-      · simp [sumParts, hs, hm]
-      · simp [tsumParts, Scalar.enc_read, hs, Scalar.enc, hm']
-    | bool b => simp [Scalar.ty] at hty
-    | tag t => simp [Scalar.ty] at hty
+      · simp [sumParts, hv, hm]
+      · simp [tsumParts, Env.enc_read, hv, Val.enc, hm']
+    | bool _ => simp [Val.ty] at hty
+    | tag _ => simp [Val.ty] at hty
+    | null => simp [Val.ty] at hty
+    | obj _ => simp [Val.ty] at hty
 
 /-- A term has the same value on both sides. -/
 theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
     (ht : t.ty Γ = some ty) :
-    ∃ s, t.ts e = some s ∧ s.ty = ty ∧ t.translate.eval e.enc = some s.enc := by
+    ∃ v, t.ts e = some v ∧ v.ty = ty ∧ t.translate.eval e.enc = some v.enc := by
   cases t with
   | lit v =>
     simp only [Term.ty, Option.some.injEq] at ht
     exact ⟨v, rfl, ht, rfl⟩
   | pos p =>
-    obtain ⟨s, hs, hty⟩ := h p ty ht
-    refine ⟨s, hs, hty, ?_⟩
+    obtain ⟨v, hv, hty⟩ := h p ty ht
+    refine ⟨v, hv, hty, ?_⟩
     simp only [Term.translate, TTerm.eval]
-    rw [Scalar.enc_read, hs]
+    rw [Env.enc_read, hv]
     rfl
   | linear parts c =>
     simp only [Term.ty] at ht
@@ -55,25 +82,22 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
       simp only [Option.some.injEq] at ht
       subst ht
       obtain ⟨n, hn, hn'⟩ := sumParts_agree h parts hall
-      exact ⟨.int (n + c), by simp [Term.ts, hn], rfl, by simp [Term.translate, TTerm.eval, hn', Scalar.enc]⟩
+      exact ⟨.int (n + c), by simp [Term.ts, hn], rfl, by simp [Term.translate, TTerm.eval, hn', Val.enc]⟩
     · simp at ht
 
-/-- Equality of encoded values is equality of values read the way `ordering` reads them. -/
-theorem Scalar.enc_eq (a b : Scalar) :
-    decide (a.enc = b.enc) = decide (ordering a b = some 0) := by
-  cases a <;> cases b <;> simp [Scalar.enc, ordering] <;> omega
-
 /-- A comparison has the same outcome on both sides. -/
-theorem Op.agree (op : Op) (a b : Scalar)
-    (h : op = .eq ∨ op = .ne ∨ (a.ty = .int ∧ b.ty = .int)) :
-    op.tla a.enc b.enc = some (op.ts (ordering a b)) := by
-  cases op
-  case eq => simp [Op.tla, Op.ts, Scalar.enc_eq]
-  case ne => simp [Op.tla, Op.ts, Scalar.enc_eq]
-  all_goals
-    rcases h with h | h | ⟨ha, hb⟩
-    all_goals first | cases h | skip
-    cases a <;> cases b <;> simp_all [Scalar.ty, Scalar.enc, ordering, Op.tla, Op.ts] <;> omega
+theorem Op.agree (op : Op) (a b : Val)
+    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj) ∨ (a.ty = .int ∧ b.ty = .int)) :
+    op.tla a.enc b.enc = some (op.ts (ordering a b) (a.alike b)) := by
+  rcases h with ⟨hop, hab, hne⟩ | ⟨ha, hb⟩
+  · rcases hop with rfl | rfl
+    all_goals
+      cases a <;> cases b <;>
+        simp_all [Val.ty, Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;>
+        (first | omega | (split <;> simp_all))
+  · cases a <;> simp [Val.ty] at ha
+    cases b <;> simp [Val.ty] at hb
+    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, ordering, Val.alike] <;> omega
 
 /-- A rule has the same outcome on both sides. -/
 theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -82,26 +106,24 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
   induction r with
   | cmp op l r =>
     intro hok
-    -- What `Rule.ok` says: both sides are typed, and an order is between integers.
+    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
+    -- and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
-        (op = .eq ∨ op = .ne ∨ (tl = .int ∧ tr = .int)) := by
+        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj) ∨ (tl = .int ∧ tr = .int)) := by
       cases op
-      all_goals simp only [Rule.ok, Bool.and_eq_true, Option.isSome_iff_exists, beq_iff_eq] at hok
-      case eq =>
-        obtain ⟨⟨a, ha⟩, ⟨b, hb⟩⟩ := hok
-        exact ⟨a, b, ha, hb, Or.inl rfl⟩
-      case ne =>
-        obtain ⟨⟨a, ha⟩, ⟨b, hb⟩⟩ := hok
-        exact ⟨a, b, ha, hb, Or.inr (Or.inl rfl)⟩
-      all_goals exact ⟨.int, .int, hok.1, hok.2, Or.inr (Or.inr ⟨rfl, rfl⟩)⟩
+      all_goals first
+        | (cases hl : l.ty Γ <;> cases hr : r.ty Γ <;> simp [Rule.ok, hl, hr] at hok
+           rename_i a b
+           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1, hok.2⟩⟩)
+        | (simp only [Rule.ok, Bool.and_eq_true, beq_iff_eq] at hok
+           exact ⟨.int, .int, hok.1, hok.2, Or.inr ⟨rfl, rfl⟩⟩)
     obtain ⟨tl, tr, hl, hr, hop⟩ := key
     obtain ⟨a, ha, hat, hae⟩ := Term.agree h hl
     obtain ⟨b, hb, hbt, hbe⟩ := Term.agree h hr
     have hcmp := Op.agree op a b (by
-      rcases hop with k | k | ⟨k1, k2⟩
-      · exact Or.inl k
-      · exact Or.inr (Or.inl k)
-      · exact Or.inr (Or.inr ⟨hat.trans k1, hbt.trans k2⟩))
+      rcases hop with ⟨k, k1, k2⟩ | ⟨k1, k2⟩
+      · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm), by rw [hat]; exact k2⟩
+      · exact Or.inr ⟨hat.trans k1, hbt.trans k2⟩)
     simp [Rule.translate, TForm.eval, Rule.ts, hae, hbe, ha, hb, hcmp]
   | not r ih =>
     intro hok
@@ -119,7 +141,7 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
 /-- An expression has the same value on both sides. -/
 theorem Expr.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     ∀ (x : Expr) {ty : Ty}, x.ty Γ = some ty →
-      ∃ s, x.ts e = some s ∧ s.ty = ty ∧ x.translate.eval e.enc = some s.enc := by
+      ∃ v, x.ts e = some v ∧ v.ty = ty ∧ x.translate.eval e.enc = some v.enc := by
   intro x
   induction x with
   | term t => intro ty hty; exact Term.agree h hty
