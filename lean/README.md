@@ -70,6 +70,14 @@ accepts the step, given `PairedRegular`), and `ChiselTla/PairedMachine.lean` giv
 for a list of paired transitions kept beside the machine. They are not yet in the interleavings theorems, the machine has no field
 for them, and the transitions paired by the keys of a record are not covered.
 
+Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over every record the schemas of the state and the command allow
+(`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants and that `Step` from a state that keeps them
+writes one that does. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans and enums), `FlatSchema.tok` what
+`Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`). `Obligations` states the theorems of the module over
+`tok`, and `prove_sound` shows they hold of every state of `PReach` (any command the command schema allows), for a machine without
+effects. Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and the
+transition and precondition theorems.
+
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
