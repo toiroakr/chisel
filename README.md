@@ -751,6 +751,25 @@ for (const row of cancelOrderExamples.rows) {
 
 `evaluate` returns `{ name, status: "passed", actual }`, `{ name, status: "failed", message, actual? }`, or `{ name, status: "skipped", reason }`. A failed row includes the answer when the subject returned one. A missing row name throws `SpecificationError` instead of silently skipping the test. `test` uses the same evaluation and keeps its existing `{ failures, skipped }` return shape. Neither function runs `with` or `fakes` against production code; the subject and the caller provide that environment.
 
+## Proving two models equal with Lean
+
+`proveEquivalent(left, right, schema, options)` from `@toiroakr/chisel/verification` asks whether two model expressions answer alike for every input the schema takes. Lean 4 is an optional external tool: chisel never depends on it, and it is found through `options.lean` or the `CHISEL_LEAN` environment variable, else `lean` on the path.
+
+```ts
+import { proveEquivalent } from "@toiroakr/chisel/verification";
+
+const result = await proveEquivalent(maxOf, maxSwapped, inputSchema, { lean: "/path/to/lean" });
+// { status: "proved", engine: "lean", axioms: ["propext", "Quot.sound"], assumptions: [...], source }
+```
+
+The answer has three cases:
+
+- `refuted` carries an input that chisel itself ran both models on, with the two answers that differ (`input`, `left`, `right`). Lean never refutes: the schema's domain is sampled first (`options.candidates`, 256 by default), and a model that throws on a sampled input is not counted as a difference.
+- `proved` means `lean --stdin` accepted the statement and `#print axioms` showed no `sorryAx`. `source` is the Lean text that was checked, and `assumptions` lists the schema invariants it took as hypotheses (`int().min(0)` on `a` becomes `(h0 : a ≥ 0)`).
+- `undetermined` carries a `reason`: no `lean` executable, Lean did not prove the statement (a proof search that fails says nothing about equality), or a construct the translation does not cover (`Lean has no translation of the operation quotient`).
+
+What it translates: integer fields and arrays of integers, `choose` over comparisons joined by `and`/`or`/`not`, `add`/`subtract`/`multiply`, `bind`, `map` and `fold`. Decimals, rationals, temporal values, strings, dependencies and `call` are not translated and give `undetermined`. The kernel's check is of the translated statement, so the correspondence between the translation and what chisel computes is the one `lean/TRUSTED.md` describes for the TLA+ translation.
+
 ## JSON boundaries and running a model
 
 `decode(schema, jsonValue)` converts parsed JSON into domain values and validates them. `encode(schema, domainValue)` validates domain values and returns JSON-compatible data. Both return the same `{ success, value }` / `{ success: false, issues }` shape as `schema.parse`; neither parses or prints JSON text itself. `schema.parse` continues to accept domain values only.

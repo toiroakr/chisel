@@ -83,3 +83,7 @@ jobs:
           cd lean
           lake build conformance
           lake exe conformance conformance/vectors.json
+      - name: proveEquivalent runs against this Lean
+        env:
+          CHISEL_LEAN: lean
+        run: npx vitest run test/lean-prove.test.ts
