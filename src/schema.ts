@@ -1,7 +1,8 @@
 import { TEMPORAL_UNAVAILABLE, temporalGlobal } from "./temporal-global.js";
-import { leftOutReadIn } from "./absence.js";
-import { Rational, isRational, INT64_MIN, INT64_MAX } from "./exact.js";
-import { Decimal } from "decimal.js";
+import { declarationChecks } from "./hooks.js";
+import { placeholderOf } from "./placeholders.js";
+import { Rational, decimalConstructor, isRational, INT64_MIN, INT64_MAX } from "./exact.js";
+import type { Decimal } from "decimal.js";
 import { deepEqual } from "./equal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { ElementLabels, InvariantRule, Operator, Rule, Term, TermOf } from "./rule.js";
@@ -36,6 +37,10 @@ export interface Schema<T> {
   // What the value means, for the people reading the specification.
   readonly description?: string;
   parse(value: unknown, path?: string): ValidationResult<T>;
+  placeholder?(name?: string): unknown;
+}
+
+export interface Chain<T> extends Schema<T> {
   placeholder(name?: string): unknown;
   refine(rule: InvariantRule<T>): this;
   // A named invariant takes its name first, as every named construct does.
@@ -43,7 +48,7 @@ export interface Schema<T> {
   describe(text: string): this;
   // Typed through `this` rather than T: naming T here would make Schema<T>
   // invariant in T, and StringSchema would stop being an AnySchema.
-  optional<Self extends AnySchema>(this: Self): OptionalSchema<Infer<Self>>;
+  optional<Self extends AnySchema>(this: Self): Chained<OptionalSchema<Infer<Self>>>;
 }
 
 // Shorthands for the bounds a rule most often states; each one desugars to the
@@ -69,24 +74,33 @@ interface LengthBounds {
 }
 
 export type AnySchema = Schema<unknown>;
+export type Chained<S extends AnySchema> = S & Chain<Infer<S>> & (S extends { placeholderFor?: infer P } ? { placeholderFor: NonNullable<P> } : unknown);
 export type Infer<S> = S extends Schema<infer T> ? T : never;
 
-export interface StringSchema extends Schema<string>, LengthBounds {
+export interface StringSchema extends Chain<string>, LengthBounds {
   readonly kind: "string";
 }
 
-export interface NumberSchema extends Schema<number>, ValueBounds<number> {
+export interface RawStringSchema extends Chain<string> {
+  readonly kind: "rawString";
+}
+
+export interface JsDateSchema extends Chain<Date>, ValueBounds<Date> {
+  readonly kind: "jsDate";
+}
+
+export interface NumberSchema extends Chain<number>, ValueBounds<number> {
   readonly kind: "number";
 }
 
-export interface IntSchema extends Schema<number>, ValueBounds<number> {
+export interface IntSchema extends Chain<number>, ValueBounds<number> {
   readonly kind: "integer";
 }
 
-export interface Int64Schema extends Schema<bigint>, ValueBounds<bigint> { readonly kind: "int64"; }
-export interface RationalSchema extends Schema<Rational>, ValueBounds<Rational> { readonly kind: "rational"; }
+export interface Int64Schema extends Chain<bigint>, ValueBounds<bigint> { readonly kind: "int64"; }
+export interface RationalSchema extends Chain<Rational>, ValueBounds<Rational> { readonly kind: "rational"; }
 
-export interface DecimalSchema extends Schema<Decimal>, ValueBounds<Decimal> {
+export interface DecimalSchema extends Chain<Decimal>, ValueBounds<Decimal> {
   readonly kind: "decimal";
   // How many digits a value may have after the decimal point; undefined for
   // any finite decimal (ADR-0128), which has no value next to another.
@@ -98,27 +112,27 @@ export function decimalLabel(schema: DecimalSchema): string {
   return schema.scale === undefined ? "decimal()" : `decimal(${schema.scale})`;
 }
 
-export interface BooleanSchema extends Schema<boolean> {
+export interface BooleanSchema extends Chain<boolean> {
   readonly kind: "boolean";
 }
 
-export interface InstantSchema extends Schema<TemporalTypes.Instant>, ValueBounds<TemporalTypes.Instant> {
+export interface InstantSchema extends Chain<TemporalTypes.Instant>, ValueBounds<TemporalTypes.Instant> {
   readonly kind: "instant";
 }
 
-export interface DateSchema extends Schema<TemporalTypes.PlainDate>, ValueBounds<TemporalTypes.PlainDate> {
+export interface DateSchema extends Chain<TemporalTypes.PlainDate>, ValueBounds<TemporalTypes.PlainDate> {
   readonly kind: "date";
 }
 
-export interface TimeSchema extends Schema<TemporalTypes.PlainTime>, ValueBounds<TemporalTypes.PlainTime> {
+export interface TimeSchema extends Chain<TemporalTypes.PlainTime>, ValueBounds<TemporalTypes.PlainTime> {
   readonly kind: "time";
 }
 
-export interface DateTimeSchema extends Schema<TemporalTypes.PlainDateTime>, ValueBounds<TemporalTypes.PlainDateTime> {
+export interface DateTimeSchema extends Chain<TemporalTypes.PlainDateTime>, ValueBounds<TemporalTypes.PlainDateTime> {
   readonly kind: "datetime";
 }
 
-export interface EnumSchema<T extends string> extends Schema<T> {
+export interface EnumSchema<T extends string> extends Chain<T> {
   readonly kind: "enum";
   readonly values: readonly T[];
   // What each value means, where the specification says so.
@@ -131,7 +145,7 @@ export interface LiteralSchema<T extends string | number | boolean | null>
   readonly value: T;
 }
 
-export interface ArraySchema<T> extends Schema<readonly T[]>, LengthBounds {
+export interface ArraySchema<T> extends Schema<readonly T[]> {
   readonly kind: "array";
   readonly element: Schema<T>;
 }
@@ -141,7 +155,7 @@ export interface OptionalSchema<T> extends Schema<T | undefined> {
   readonly schema: Schema<T>;
 }
 
-export interface RecordSchema<T> extends Schema<Readonly<Record<string, T>>>, LengthBounds {
+export interface RecordSchema<T> extends Schema<Readonly<Record<string, T>>> {
   readonly kind: "record";
   readonly value: Schema<T>;
 }
@@ -195,7 +209,7 @@ export interface VariantsSchema<
   readonly discriminant: Discriminant;
   readonly variants: Variants;
   readonly variantTags: readonly (keyof Variants & string)[];
-  placeholderFor<Tag extends keyof Variants & string>(
+  placeholderFor?<Tag extends keyof Variants & string>(
     tag: Tag,
   ): VariantValue<Discriminant, Variants, Tag>;
 }
@@ -226,7 +240,7 @@ type SchemaCore<S extends AnySchema> = Omit<
   "invariants" | "refine" | "describe" | "optional" | "min" | "max" | "gt" | "lt" | "length"
 >;
 
-const ORDERED_KINDS = new Set(["int64", "rational", "number", "integer", "decimal", "instant", "date", "time", "datetime"]);
+const ORDERED_KINDS = new Set(["int64", "rational", "number", "integer", "decimal", "instant", "date", "time", "datetime", "jsDate"]);
 
 function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonly Rule[] = []): S {
   const schema = {
@@ -254,39 +268,7 @@ function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonl
           };
     },
     placeholder(name?: string) {
-      // An enum has no value to step to, so a rule on one, its own or one an
-      // enclosing object or sum writes on it, takes the first value that rule keeps
-      // among those the enum's own invariants keep; a decimal steps by the unit of
-      // its last digit.
-      const stepAt = (path: readonly string[]) => {
-        const at = fieldOf(schema as unknown as AnySchema, path);
-        if (at?.kind === "enum") {
-          return { among: (at as EnumSchema<string>).values.filter(value => at.invariants.every(rule => holds(rule, value))) };
-        }
-        // A decimal of any scale steps exactly, one digit finer than any value the
-        // invariants write, so a step past one bound stays short of the next.
-        // The field's own invariants count too, so a step an enclosing rule takes
-        // stays short of a finer bound the field writes on itself.
-        const finer = at?.kind === "decimal" ? Math.max(finest, ...placesIn(at.invariants)) : finest;
-        return at?.kind === "decimal" ? ((at as DecimalSchema).scale === undefined ? (value: unknown, direction: 1 | -1) => decimalStep(Math.max((value as Decimal).decimalPlaces(), finer + 1))(value, direction) : decimalStep((at as DecimalSchema).scale!))
-          : at?.kind === "int64" ? (value: unknown, direction: 1 | -1) => (value as bigint) + BigInt(direction)
-          : at?.kind === "rational" ? (value: unknown, direction: 1 | -1) => (value as Rational).plus(new Rational(BigInt(direction))) : undefined;
-      };
-      const placesIn = (rules: readonly Rule[]) => constantsOf(rules).filter(isDecimal).map(value => value.decimalPlaces());
-      const finest = Math.max(0, ...placesIn(invariants));
-      // Stepping past one bound may break another written before it, so the
-      // rules are read again until they hold, a pass changes nothing, or a value
-      // comes round again (rules no value keeps).
-      const rules = invariants.flatMap(conjuncts);
-      let value = core.placeholder(name);
-      const seen: unknown[] = [value];
-      for (let pass = 0; pass <= 2 * rules.length + 2; pass++) {
-        const next = rules.reduce<unknown>((current, rule) => satisfy(rule, current, stepAt), value);
-        if (rules.every(rule => holds(rule, next)) || seen.some(earlier => deepEqual(earlier, next))) return next;
-        seen.push(next);
-        value = next;
-      }
-      return value;
+      return declarationChecks.placeholder?.(schema as unknown as AnySchema, core.placeholder!, invariants, name) ?? core.placeholder!(name);
     },
     refine(...args: readonly [(self: TermOf<unknown>) => Rule] | readonly [string, (self: TermOf<unknown>) => Rule]) {
       const [name, rule] = args.length === 2 ? args : [undefined, args[0]];
@@ -294,13 +276,9 @@ function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonl
         throw new Error(`Invariant ${name} is declared more than once`);
       }
       const refined: Rule = name === undefined ? rule(selfTerm()) : { ...rule(selfTerm()), name };
-      const offGrid = offGridEquality(refined, keys => fieldOf(schema as unknown as AnySchema, keys), "$");
-      if (offGrid !== undefined) {
-        throw new Error(`refine ${offGrid}`);
-      }
-      const leftOut = leftOutReadIn(refined, { scope: schema as unknown as AnySchema });
-      if (leftOut !== undefined) {
-        throw new Error(`refine ${leftOut}`);
+      const refused = declarationChecks.refine?.(refined, schema as unknown as AnySchema);
+      if (refused !== undefined) {
+        throw new Error(`refine ${refused}`);
       }
       return refinable<S>(core, [...invariants, refined]);
     },
@@ -352,6 +330,24 @@ export function string(): StringSchema {
   }
 }
 
+export function jsDate(): JsDateSchema {
+  return refinable<JsDateSchema>({
+    kind: "jsDate",
+    parse: (value, path = "$") => value instanceof Date && !Number.isNaN(value.getTime())
+      ? valid(new Date(value.getTime()))
+      : invalid(path, "Expected a valid Date"),
+    placeholder: () => new Date("2000-01-01T00:00:00Z"),
+  });
+}
+
+export function rawString(): RawStringSchema {
+  return refinable<RawStringSchema>({
+    kind: "rawString",
+    parse: (value, path = "$") => typeof value === "string" ? valid(value) : invalid(path, "Expected a string"),
+    placeholder: (name = "string") => `<${name}>`,
+  });
+}
+
 export function int64(): Int64Schema {
   return refinable<Int64Schema>({ kind: "int64", placeholder: () => 0n,
     parse: (value, path = "$") => typeof value === "bigint" && value >= INT64_MIN && value <= INT64_MAX ? valid(value) : invalid(path, "Expected a signed 64-bit bigint"),
@@ -401,11 +397,12 @@ export function decimal(scale?: number): DecimalSchema {
   if (scale !== undefined && (!Number.isSafeInteger(scale) || scale < 0)) {
     throw new Error(`decimal takes a whole number of digits, not ${scale}`);
   }
+  const Constructor = decimalConstructor();
   return refinable<DecimalSchema>({
     kind: "decimal",
     scale,
     parse,
-    placeholder: () => new Decimal(0),
+    placeholder: () => new Constructor(0),
   });
 
   function parse(value: unknown, path = "$"): ValidationResult<Decimal> {
@@ -514,9 +511,9 @@ export function enumOf<const T extends string>(
 
 export function literal<const T extends string | number | boolean | null>(
   expected: T,
-): LiteralSchema<T> {
+): Chained<LiteralSchema<T>> {
   if (typeof expected === "string" && (!expected.isWellFormed() || expected !== expected.normalize("NFC"))) throw new Error("Literal declarations must use NFC Unicode text");
-  return refinable<LiteralSchema<T>>({
+  return refinable<Chained<LiteralSchema<T>>>({
     kind: "literal",
     value: expected,
     parse,
@@ -533,8 +530,8 @@ export function literal<const T extends string | number | boolean | null>(
 
 export function object<const Shape extends ObjectShape>(
   shape: Shape,
-): ObjectSchema<Shape> {
-  return refinable<ObjectSchema<Shape>>({
+): Chained<ObjectSchema<Shape>> {
+  return refinable<Chained<ObjectSchema<Shape>>>({
     kind: "object",
     shape,
     parse,
@@ -574,7 +571,7 @@ export function object<const Shape extends ObjectShape>(
   function placeholder(): unknown {
     const output: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(shape)) {
-      const value = field.placeholder(key);
+      const value = placeholderOf(field, key);
       if (value !== undefined) {
         output[key] = value;
       }
@@ -583,12 +580,12 @@ export function object<const Shape extends ObjectShape>(
   }
 }
 
-export function array<T>(element: Schema<T>): ArraySchema<T> {
-  return refinable<ArraySchema<T>>({
+export function array<T>(element: Schema<T>): Chained<ArraySchema<T>> & LengthBounds {
+  return refinable<Chained<ArraySchema<T>> & LengthBounds>({
     kind: "array",
     element,
     parse,
-    placeholder: (name?: string) => [element.placeholder(name)],
+    placeholder: (name?: string) => [placeholderOf(element, name)],
   });
 
   function parse(value: unknown, path = "$"): ValidationResult<readonly T[]> {
@@ -612,8 +609,8 @@ export function array<T>(element: Schema<T>): ArraySchema<T> {
   }
 }
 
-export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
-  return refinable<OptionalSchema<T>>({
+export function optional<T>(schema: Schema<T>): Chained<OptionalSchema<T>> {
+  return refinable<Chained<OptionalSchema<T>>>({
     kind: "optional",
     schema,
     // A field reads the same whether it may be left out or not.
@@ -627,12 +624,12 @@ export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
   }
 }
 
-export function record<T>(value: Schema<T>): RecordSchema<T> {
-  return refinable<RecordSchema<T>>({
+export function record<T>(value: Schema<T>): Chained<RecordSchema<T>> & LengthBounds {
+  return refinable<Chained<RecordSchema<T>> & LengthBounds>({
     kind: "record",
     value,
     parse,
-    placeholder: (name?: string) => ({ "<key>": value.placeholder(name) }),
+    placeholder: (name?: string) => ({ "<key>": placeholderOf(value, name) }),
   });
 
   function parse(
@@ -667,10 +664,10 @@ export function variants<
 >(
   discriminant: Discriminant,
   variants: Variants,
-): VariantsSchema<Discriminant, Variants> {
+): Chained<VariantsSchema<Discriminant, Variants>> {
   const variantTags = Object.keys(variants) as (keyof Variants & string)[];
 
-  return refinable<VariantsSchema<Discriminant, Variants>>({
+  return refinable<Chained<VariantsSchema<Discriminant, Variants>>>({
     kind: "variants",
     discriminant,
     variants,
@@ -715,7 +712,7 @@ export function variants<
   function placeholderFor<Tag extends keyof Variants & string>(
     tag: Tag,
   ): VariantValue<Discriminant, Variants, Tag> {
-    const fields = variants[tag]!.placeholder() as Record<string, unknown>;
+    const fields = placeholderOf(variants[tag]!) as Record<string, unknown>;
     return { [discriminant]: tag, ...fields } as VariantValue<
       Discriminant,
       Variants,
@@ -750,112 +747,9 @@ function temporalPlain(type: PlainType): { from(text: string): unknown; new (...
   return constructor;
 }
 
-// An equality between a decimal and a value with more digits than it keeps
-// settles without a row, so it is written by mistake.
-export function holdsNoDecimal(schema: AnySchema, operator: Operator, bound: unknown): boolean {
-  const { scale } = schema as DecimalSchema;
-  return schema.kind === "decimal" && scale !== undefined && offGrid(scale, operator, bound);
-}
-
-function offGrid(scale: number, operator: Operator, bound: unknown): boolean {
-  return (operator === "==" || operator === "!=") && isDecimal(bound) && bound.decimalPlaces() > scale;
-}
-
-// Says where a rule compares a decimal with such a value, reading each term's
-// schema through `resolve` and an element of `all`/`any` through its array.
-export function offGridEquality(
-  rule: Rule,
-  resolve: (path: readonly string[]) => AnySchema | undefined,
-  label: string,
-  labels: ElementLabels = {},
-): string | undefined {
-  switch (rule.kind) {
-    case "and":
-    case "or":
-      return rule.rules.map(part => offGridEquality(part, resolve, label, labels)).find(Boolean);
-    case "not":
-      return offGridEquality(rule.rule, resolve, label, labels);
-    case "all":
-    case "any": {
-      const of = positionOf(rule.of).path;
-      const collection = resolve(of);
-      const element = collection?.kind === "array" ? (collection as ArraySchema<unknown>).element : undefined;
-      const inner = (path: readonly string[]) =>
-        path[0] === rule.element ? (element === undefined ? undefined : schemaAtPath(element, path.slice(1))) : resolve(path);
-      return offGridEquality(rule.each, inner, label, { ...labels, [rule.element]: `${nameOf(of, label, labels)}[]` });
-    }
-    // An array of decimals of a scale never includes a value off their grid.
-    case "relation": {
-      const subject = rule.relation === "includes" && !isTerm(rule.other) ? positionData(rule.subject) : undefined;
-      if (subject === undefined || subject.measure !== "value") return undefined;
-      const collection = resolve(subject.path);
-      const held = collection?.kind === "array" ? (collection as ArraySchema<unknown>).element : undefined;
-      const element = held?.kind === "optional" ? (held as OptionalSchema<unknown>).schema : held;
-      return element !== undefined && holdsNoDecimal(element, "==", rule.other)
-        ? `compares ${nameOf(subject.path, label, labels)}[] with ${String(rule.other)}, which no ${decimalLabel(element as DecimalSchema)} holds: ${describeRule(rule, label, labels)}`
-        : undefined;
-    }
-    case "compare": {
-      const [term, bound] = isTerm(rule.left) ? [rule.left, rule.right] : [rule.right, rule.left];
-      if (isTerm(term) && !isTerm(bound) && positionData(term as Term<unknown>) === undefined) {
-        return offGridExpression(rule, term as Term<unknown>, bound, resolve, label, labels);
-      }
-      const position = isTerm(term) && !isTerm(bound) ? positionData(term as Term<unknown>) : undefined;
-      if (position === undefined || position.measure !== "value") {
-        return undefined;
-      }
-      const { path } = position;
-      const schema = resolve(path);
-      return schema !== undefined && holdsNoDecimal(schema, rule.operator, bound)
-        ? `compares ${nameOf(path, label, labels)} with ${String(bound)}, which no ${decimalLabel(schema as DecimalSchema)} holds: ${describeRule(rule, label, labels)}`
-        : undefined;
-    }
-  }
-}
-
-// An expression of integers and decimals takes only values on the grid of its
-// finest decimal, shifted by its constant.
-function offGridExpression(
-  rule: Rule & { readonly kind: "compare" },
-  term: Term<unknown>,
-  bound: unknown,
-  resolve: (path: readonly string[]) => AnySchema | undefined,
-  label: string,
-  labels: ElementLabels,
-): string | undefined {
-  const data = termData(term);
-  if (data.kind !== "linear" || !isDecimal(bound)) {
-    return undefined;
-  }
-  const scales = data.parts.map(part => {
-    const schema = counts(part.measure) ? undefined : resolve(part.path);
-    return counts(part.measure) || schema?.kind === "integer"
-      ? 0
-      : schema?.kind === "decimal"
-        ? (schema as DecimalSchema).scale
-        : undefined;
-  });
-  const decimals = data.parts.filter(part => part.measure === "value" && resolve(part.path)?.kind === "decimal");
-  if (decimals.length === 0 || scales.some(scale => scale === undefined)) {
-    return undefined;
-  }
-  const scale = Math.max(...(scales as number[]));
-  if (!offGrid(scale, rule.operator, bound.minus(data.constant as Decimal.Value))) {
-    return undefined;
-  }
-  const written = describeRule(rule, label, labels);
-  return `compares ${written.slice(0, written.lastIndexOf(` ${rule.operator} `))} with ${String(bound)}, which no decimal(${scale}) holds: ${written}`;
-}
-
-function nameOf(path: readonly string[], label: string, labels: ElementLabels): string {
-  const [first, ...rest] = path;
-  const [base, keys] = first !== undefined && labels[first] !== undefined ? [labels[first]!, rest] : [label, path];
-  return [base, ...keys].filter(part => part !== "").join(".");
-}
-
 // The schema a path reads, looked up through the cases of a sum as well, since a
 // rule written on the sum names a field its cases hold.
-function fieldOf(schema: AnySchema, keys: readonly string[]): AnySchema | undefined {
+export function fieldOf(schema: AnySchema, keys: readonly string[]): AnySchema | undefined {
   if (!isVariantsSchema(schema)) {
     return schemaAtPath(schema, keys);
   }

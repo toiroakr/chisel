@@ -8,12 +8,24 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/runtime.d.ts",
-      "import": "./dist/runtime.js"
+      "types": "./dist/lean/index.d.ts",
+      "import": "./dist/lean/index.js"
     },
     "./full": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./decimal": {
+      "types": "./dist/decimal.d.ts",
+      "import": "./dist/decimal.js"
+    },
+    "./temporal": {
+      "types": "./dist/kinds/temporal.d.ts",
+      "import": "./dist/kinds/temporal.js"
+    },
+    "./checks": {
+      "types": "./dist/checks.d.ts",
+      "import": "./dist/checks.js"
     },
     "./isolated": {
       "types": "./dist/isolated.d.ts",

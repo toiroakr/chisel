@@ -124,7 +124,7 @@ describe("TLA+ translation of executable machines", () => {
     const declaration = c.machine("optional", { state: State, command: c.boolean(), initial: [{}], update: state => ({ state }) });
     expect(await c.checkMachineTla(c.specifyMachine(declaration, {
       invariants: [c.invariant<c.Infer<typeof State>>("flag", state => state.flag.$eq(false))],
-    }))).toMatchObject({ status: "undetermined", reason: "TLA+ translation does not support optional state fields" });
+    }))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("TLA+ translation does not support optional state fields") });
   });
 
   it("does not erase invalid local bind and constructor schemas", async () => {
@@ -308,11 +308,11 @@ describe("TLA+ translation of executable machines", () => {
       expect((await c.proveMachine(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).status).toBe("undetermined");
     });
   });
-  it("refuses a bind of a command field that may be left out, since the bind would fail on its absence", () => {
+  it("refuses a command with a field that may be left out, before any bind of it, since TLA+ has no absent field", () => {
     const B = c.boolean();
     const Command = c.object({ maybe: B.optional() });
     const machine = c.machine("optional command", { state: c.boolean(), command: Command, initial: [false],
       update: (_state, command) => c.bind(B, (command as never as { maybe: never }).maybe, () => ({ state: false })) as never });
-    expect(() => c.toTla(c.specifyMachine(machine))).toThrow("bind");
+    expect(() => c.toTla(c.specifyMachine(machine))).toThrow("optional command fields");
   });
 });

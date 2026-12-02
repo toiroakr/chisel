@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import "./decimal-js.js";
+import "./checks.js";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { runIsolated } from "./isolated.js";
 
@@ -263,10 +265,14 @@ const modelCheckCommand = defineCommand({
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "到達状態の上限（既定10000）" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
+    validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
   }),
   run: async args => {
     if (args.engine === "tla" && args.maxStates !== undefined) {
       throw new Error("--max-statesは--engine tlaでは使えません");
+    }
+    if (args.engine !== "tla" && args.validationLimit !== undefined) {
+      throw new Error("--validation-limit is only used with --engine tla");
     }
     const machines = await loadSpecifications(args.file, args.name);
     const options = {
@@ -283,7 +289,8 @@ const modelCheckCommand = defineCommand({
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
-          ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) });
+          ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
+          ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
       return [{ name: declaration.name, ...report },
         ...(declaration.interleavings === undefined ? [] : [await (async () => {
           const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) });

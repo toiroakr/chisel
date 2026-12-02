@@ -1,0 +1,1 @@
+import "../../src/checks.js";

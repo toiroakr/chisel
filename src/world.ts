@@ -7,6 +7,7 @@
 // walks at random from the starting states, one operation after another, and
 // checks every invariant at each state it reaches. It samples; a walk that
 // finds nothing is evidence, not a proof.
+import { placeholderOf } from "./placeholders.js";
 import type { AnyImplementation } from "./behavior.js";
 import { perform, SpecificationError, TodoDecision } from "./behavior.js";
 import { constantsOf, domainOf, integralBounds } from "./domain.js";
@@ -582,7 +583,7 @@ function sampler(schema: AnySchema, constants: readonly unknown[], random: () =>
       values = domainOf(current, CANDIDATES, constants).values;
       leaves.set(current, values);
     }
-    if (values.length === 0) return current.placeholder();
+    if (values.length === 0) return placeholderOf(current);
     if (current.kind === "integer" && random() < 0.3) {
       const numbers = values.filter((value): value is number => typeof value === "number");
       const low = Math.min(...numbers), high = Math.max(...numbers);

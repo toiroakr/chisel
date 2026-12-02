@@ -1,6 +1,6 @@
 # Chisel
 
-Chisel is an experimental TypeScript toolkit for defining executable state transitions and checking the same definitions against invariants. A machine runs in production through `@toiroakr/chisel`; its verification properties live separately in `@toiroakr/chisel/verification`, so they are not part of the runtime import graph. See [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking) for a complete example.
+Chisel is an experimental TypeScript toolkit for defining executable state transitions and checking the same definitions against invariants. A machine runs in production through `@toiroakr/chisel/runtime`; its verification properties live separately in `@toiroakr/chisel/verification`, so they are not part of the runtime import graph. See [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking) for a complete example.
 
 The machine workflow is:
 
@@ -14,13 +14,48 @@ define state and commands
 
 Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, or Bun).
 
-**0.2.0 migration:** The package root now exports the state-machine runtime. Existing 0.1.x imports of `behavior`, `spec`, `check`, and related APIs must change from `@toiroakr/chisel` to `@toiroakr/chisel/full`. Verification of machines uses `@toiroakr/chisel/verification`. This breaking export change is outside the `^0.1.0` version range.
+**Entry points.** The package root `@toiroakr/chisel` is a small runtime written with functions (`c.string()`, `c.lte(a, b)`, `c.model(...)`), kept small so a bundle holds only the functions it calls. Everything else is a sub-path:
+
+| Import | What it is | When to use it |
+| --- | --- | --- |
+| `@toiroakr/chisel` | the function-based runtime: schemas, rules, `model`, `behavior`, `implement`, `perform`, `performSync` | production code that decides and validates |
+| `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
+| `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
+| `@toiroakr/chisel/verification` | machine invariants, `checkMachine`, TLA+ translation | verification modules, outside the production graph |
+| `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
+| `@toiroakr/chisel/temporal` | side-effect import that lets the root compare Temporal values (`Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`); it needs no `Temporal` global until a value exists | production code holding Temporal values |
+| `@toiroakr/chisel/checks` | side-effect import that runs the declaration checks | a test setup file, so a bad declaration still throws where it is written |
+| `@toiroakr/chisel/isolated` | `runIsolated`, which needs Node | hosts running the CLI's worker boundary |
+
+**Migration to this version (breaking):** the root used to be the method-based runtime. Move code that used it to `@toiroakr/chisel/runtime` unchanged, or rewrite it with functions: `v.$gt(x)` becomes `c.gt(v, x)`, `c.string().min(1)` becomes `c.pipe(c.string(), c.minLength(1))`, `x.optional()` becomes `c.optional(x)` and `list.$all(f)` becomes `c.all(list, f)`. Imports of `check`, `generate`, `spec` and the other analyses stay at `@toiroakr/chisel/full`; machine verification stays at `@toiroakr/chisel/verification`. decimal.js and the declaration checks are no longer loaded by the root or `/runtime` until `/decimal`, `/checks`, `/full`, `/verification` or the CLI is loaded.
+
+**What the root compares.** Numbers, bigints, strings (as NFC, in code point order), `Date`s, and plain objects and arrays (by structure for `eq`/`ne`). It does not guess about any other class instance: `c.lt(decimal, other)` on a `Decimal` or a Temporal value throws `Cannot order Decimal against Decimal: register their type with registerKind, or import @toiroakr/chisel/decimal or @toiroakr/chisel/temporal` until the type is registered. `import "@toiroakr/chisel/decimal"` registers `Decimal`, `import "@toiroakr/chisel/temporal"` registers the Temporal types, and `/full` registers both and `Rational`. Another type is registered with `c.registerKind({ name, is, order, same })`: `is(value)` says whether a value is of the type (a precise test, not "has a `comparedTo` method"), `order(a, b)` answers a negative number, zero or a positive number, and `same(a, b)` answers whether they are equal. The first registration whose `is` accepts either side is used, and a second registration under one `name` replaces the first, so loading a module twice is harmless.
 
 The earlier behavior-and-example workflow remains available from `/full` and is documented below.
 
 ## 1. Declare data and behavior
 
-The behavior and specification examples below use `import * as c from "@toiroakr/chisel/full"`. The package root `@toiroakr/chisel` provides the executable state-machine API described in [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking), together with what production code needs to run a behavior: the schemas, `behavior`, `implement`, `model` and its expressions, `dependency`, `perform`, `performSync`, `decode` and `encode`. It reaches neither the analysis (`check`, `generate`, `verify`) nor zod, tsx or `tla-ts`, so code that runs a verified model in place of its own imports only the root, and its specification imports `/full` alongside.
+The behavior and specification examples below use `import * as c from "@toiroakr/chisel/full"`, the method-based library (`c.string().min(1)`, `input.next.$gt(input.current)`). The package root `@toiroakr/chisel` is a small runtime written with functions, so a bundle holds only the functions it calls:
+
+```ts
+import * as c from "@toiroakr/chisel";
+
+const expiry = c.behavior("expiry", {
+  input: c.variants("state", { recorded: c.object({ expiresAt: c.jsDate(), now: c.jsDate(), name: c.pipe(c.string(), c.minLength(1)) }) }),
+  result: c.variants("verdict", { candidate: c.object({ name: c.string() }), keep: c.object({}) }),
+  effects: c.variants("kind", {}),
+  ensures: clause => [clause.when("candidate only when expired", ["candidate"], input => c.lte(input.expiresAt, input.now))],
+});
+
+const decide = c.implement(expiry, { cases: { recorded: c.model("decide", input => ({
+  result: c.choose(c.lte(input.expiresAt, input.now), { verdict: "candidate" as const, name: input.name }, { verdict: "keep" as const }),
+  effects: [],
+})) } });
+
+c.performSync(decide, { state: "recorded", expiresAt: new Date(1), now: new Date(2), name: "a" });
+```
+
+The root has the schemas `string`, `rawString`, `jsDate`, `boolean`, `number`, `int`, `literal`, `enum`, `optional`, `object`, `variants`, `array`, `record` and `pipe` (with `check`, `min`, `max`, `minLength`, `maxLength`), the rules `lt`, `lte`, `gt`, `gte`, `eq`, `ne`, `and`, `or`, `not`, `all`, `any` and `length`, the model nodes `model`, `choose`, `bind`, `map`, `fold`, `arithmetic` (numbers and bigints) and `concat`, `behavior`, `protocol`, `given`, `implement`, `performSync`, `perform` and `todo`. A declaration made with it carries what `check`, `verify` and `generate` read, so `@toiroakr/chisel/full` takes it as it takes one written with the methods; the same declaration is run in production and proved in a test. A bundle that runs one decision, with the validation of its input and answer and an `ensures` clause, is about 12.7 KB unminified, 7.0 KB minified and 3.0 KB gzipped, and one that also writes a `protocol` and a `c.given` clause about 16.3 KB, 9.2 KB and 3.8 KB, since a bundle holds only what a declaration calls (`test/lean-size.test.ts` holds both). Decimals, rationals, Temporal values, dependencies and `call`, arithmetic on them, `decode`/`encode` and the state-machine runtime are not in it yet: they stay in the method-based runtime of earlier versions, `@toiroakr/chisel/runtime` (see [one reducer for runtime and exhaustive checking](#one-reducer-for-runtime-and-exhaustive-checking)), which does not load decimal.js (`import "@toiroakr/chisel/decimal"` loads it) or run the declaration checks (`import "@toiroakr/chisel/checks"` runs them, and a test suite imports it once so a bad declaration still throws where it is written: a guard comparing a decimal with a value off its grid, a read of a field that may be left out, a `match` that misses a case, an `ensures` clause or a `refine` rule breaking the same laws, a callback in a model, an `ensures` clause named twice). `placeholder()` of a schema with invariants stays at the value of its kind until `/checks` is imported.
 
 `c.performSync(implementation, input, deps)` answers what `perform` answers, for a caller that cannot await: it parses and validates the same way and throws `SpecificationError` where a dependency or a decision answers a promise.
 
@@ -178,6 +213,8 @@ export const cancellation = c.spec("order cancellation", {
 - `data("Price", object(...))` creates a nominal object type. `Price.create(...)` validates and freezes a value. In a model, use `construct(Price, {...})` and list `constructs: [Price]` in `implement`. The ordinary schema parser remains an explicit validation boundary. This is a TypeScript type guarantee, not protection from `any` or malicious host modules.
 - `int64()` stores signed 64-bit `bigint` values; `rational()` stores reduced `Rational` values. `arithmetic` supports exact bigint, Rational, and Decimal operations; `quotient` returns an exact Rational, including for integer division. `int()` retains safe JavaScript integers and `number()` retains finite JavaScript numbers. Decimal arithmetic in the model and linear rules does not inherit decimal.js's process precision setting. JSON uses strings for int64, Rational, Decimal, and Temporal values.
 - `string()` now normalizes to NFC, rejects unpaired surrogates, and measures and orders Unicode scalar values. Enum and literal declarations must already be NFC; parsed text is normalized. This changes results for supplementary characters and decomposed text.
+- `jsDate()` carries a JavaScript `Date` and needs no `Temporal`, so it runs on every supported Node.js. `parse` refuses an invalid Date and keeps its own copy, and a Date written in a rule (`v.$gte(new Date(...))`) or a model is copied too, so changing yours later leaves the schema alone. It is ordered by the time it holds with `min`/`max`/`gt`/`lt`, a rule or a guard; borders step by a millisecond; a guard comparing two of them is read on their difference in milliseconds. JSON carries exactly the string `toISOString()` writes (`2026-09-07T12:00:00.000Z`), and `decode` refuses any other, since `new Date("2026-09-07")` and `new Date("2026-09-07T12:00:00")` read in the time zone of the machine. `generate` writes `new Date("…")`, and a rule describes a Date the same way, whatever the time zone.
+- `rawString()` carries a string exactly as written: it neither normalizes to NFC nor refuses an unpaired surrogate, and a recorded answer is compared as written. Rules and models compare text as NFC, so reading one would answer as if it were normalized (`label != "é"` answers false for the decomposed `"e\u0301"`, which is two code points long); a rule, guard, ensures clause or model condition that reads a `rawString`, and `concat` of one, is therefore refused where it is written. Pass it through (`{ label: input.label }`), or compare a `string()` instead. A text constant of a model is kept as written, so a model may answer `"e\u0301"` as a `rawString`. A `string()` answer may be composed into a `rawString` input; the other way is refused, since `string()` would change it.
 
 `check` reports `measures.constructions` and `measures.pairs` in schema version 2. Configure pair budgets with `pairs: { obligations, candidates }` or CLI `--pair-obligations` / `--pair-candidates`. Bounds apply to proofs and generation; an unresolved obligation fails strict checking.
 
@@ -403,6 +440,55 @@ Every answer an example writes, the model produces or a conformance subject retu
 
 `check` now enforces feasible pairs of classes as obligations (`measures.pairs`), and retains the older reached counts in `pairs` for display, over the same classes the report lists (including those guard thresholds draw, and leaving excluded classes out), and `check --json` writes the whole report as one document, described by the closed JSON Schema in [`schema/report.schema.json`](schema/report.schema.json) (published as `@toiroakr/chisel/report.schema.json`). The arms, rules, and comparisons measures retain their availability and weakening metadata; pairs record each obligation and constructions record each proof; every border point, arm, way, and pair carries a stable `obligationId`; `incompleteness` lists the rows that were not observed (not run for want of a stand-in, or not come back); and `sources` names the spec file each report's `source` refers to. `schemaVersion` is raised only when a field is removed or renamed.
 
+### Reading a union, and clauses about some of its cases
+
+The terms an `ensures` clause is handed expose the fields of every case of a sum, typed by the cases that declare them, so `read.expiresAt` needs no cast where only the `recorded` case has it. A term of a sum is a path, and a path no case of the input holds reads as absent, which makes a comparison hold: `c.lte(read.expiresAt, read.now)` is true for an input of another case. Name the case first, as the absence check expects: `c.and(c.eq(read.state, "recorded"), c.lte(read.expiresAt, read.now))`. To say a clause of some input cases and no others, write it with `c.given(name, cases, rule)`, which `ensures` takes beside the clauses it builds; its `read` is then typed as those cases, and the rule is held of inputs in them only:
+
+```ts
+ensures: () => [
+  c.given("a passed expiry is a candidate", ["recorded"], (read, answer) =>
+    c.or(c.eq(answer.verdict, "candidate"), c.not(c.lte(read.expiresAt, read.now)))),
+],
+```
+
+`clause.when(name, resultCases, rule)` narrows by the answer's case. `c.protocol` and `c.given` are functions of their own rather than methods of the builders, so a bundle holds their checks only where a behavior writes one.
+
+## The calls a behavior makes
+
+`effects` declares which calls a behavior makes; `ensures` says nothing of them. `protocol` says what order they come in and when they may be made, and `verify` and `checkProtocol` hold code to it. A workspace is deleted only after its expiry is read again, and only if that second read still says it has passed: someone may have renewed it in between. The input carries both reads, so the interruption is a pair of values the checks try:
+
+```ts
+const prune = c.behavior("prune one workspace", {
+  input: c.variants("state", {
+    listed: c.object({ expiresAt: c.jsDate(), recheckedExpiry: c.jsDate(), now: c.jsDate() }),
+    unlisted: c.object({}),
+  }),
+  result: c.variants("verdict", { deleted: c.object({}), kept: c.object({}) }),
+  effects: c.variants("type", { recheckExpiry: c.object({}), deleteWorkspace: c.object({}) }),
+  protocol: c.protocol(rule => [
+    rule.before("recheckExpiry", "deleteWorkspace"), // every deleteWorkspace comes after a recheckExpiry
+    rule.only("deleteWorkspace", read => c.and(c.eq(read.state, "listed"), c.lte(read.recheckedExpiry, read.now))),
+    rule.atMostOnce("deleteWorkspace"),
+  ]),
+});
+```
+
+Names in the rules are the declared effects (a name that is not one is refused where it is written), and an `only` rule reads the input.
+
+- **A model** (`c.implement` with `c.model`): `performSync` and `perform` refuse effects that break a rule (`Protocol recheckExpiry before every deleteWorkspace does not hold of the effects deleteWorkspace`), an example row whose expected effects break one fails in `check`, and `verify` proves each way through the model, reading the list of effects the way answers: `before` and `atMostOnce` by the list, `only` from the way's conditions. A way where the proof fails is `refuted` with an input when a run on the domain it samples breaks the rule (a model that decides on the first read, `expiresAt <= now`, is refuted by an input where `recheckedExpiry` is after `now`), and `undetermined` otherwise. A behavior with a protocol is `verified` only when every way is proved, so an effects list the proof cannot read as a list of declared calls leaves it undetermined.
+- **Code that makes its own calls** (a function that lists, asks, then deletes) is run by `checkProtocol` from `@toiroakr/chisel/full`. It hands the code an `api` with one function per declared effect, records each call, and answers the calls from the input:
+
+```ts
+const report = await checkProtocol(prune, async (api, input) => {
+  if (input.state !== "listed") return;
+  const again = await api.recheckExpiry();
+  if (again <= input.now) await api.deleteWorkspace();
+}, { answers: { recheckExpiry: input => input.recheckedExpiry } });
+// { status: "passed", checked: 126, exhaustive: false, failures: [] }
+```
+
+A call the behavior does not declare (`api.dropDatabase()`) fails the input even where the code catches what it throws. A failure names the input, the calls made and the rule: `{ input: { state: "listed", expiresAt: …, recheckedExpiry: <after now>, now: … }, calls: ["recheckExpiry", "deleteWorkspace"], reason: "Protocol deleteWorkspace only when … does not hold" }`. `inputs` runs the inputs you write instead of the ones the schema gives (a date comes with the points a millisecond and a day either side, so before, equal and after are all tried), and `exhaustive` says whether the inputs run were every input the schema allows: a pass over a sample says nothing of the rest.
+
 ## One model, several behaviors
 
 Behaviors that work on one record can share its model as their input: `input: Report` in each of them, so a state added to `Report` reaches every behavior at once. Each of them is then asked about every field of every state, including fields its answer never turns on. `disregards` says which, per input case like `cases`, with `$default` for every case not written; `r => [r]` disregards a whole case:
@@ -429,10 +515,10 @@ A disregarded field draws no classes of its type, no invariant borders and no bo
 
 ## One reducer for runtime and exhaustive checking
 
-For a finite command domain, `machine` uses one expression for both runtime state updates and exhaustive reachability checking. Commands emitted by a transition run through that same reducer in order. The returned state is yours to persist wherever you choose. Import the execution API from `@toiroakr/chisel`; put verification properties in a separate module importing `@toiroakr/chisel/verification`. This keeps invariant definitions, model checking, TLA+ translation, and `tla-ts` out of the production import graph. The optional `/runtime` subpath is an alias of the root, which also exports the behavior runtime described above; the previous combined API is available from `/full`.
+For a finite command domain, `machine` uses one expression for both runtime state updates and exhaustive reachability checking. Commands emitted by a transition run through that same reducer in order. The returned state is yours to persist wherever you choose. Import the execution API from `@toiroakr/chisel/runtime`; put verification properties in a separate module importing `@toiroakr/chisel/verification`. This keeps invariant definitions, model checking, TLA+ translation, and `tla-ts` out of the production import graph. `/runtime` is the method-based runtime (it also exports the behavior runtime described above, with the methods); the previous combined API is available from `/full`.
 
 ```ts
-import * as c from "@toiroakr/chisel";
+import * as c from "@toiroakr/chisel/runtime";
 
 const State = c.int().min(0).max(2);
 const Command = c.enum(["go", "finish"] as const);
@@ -484,7 +570,7 @@ update: (state, command) => ({
 A process can also die between two effects, and then no failure handling runs. `specifyMachine(machine, { crashes: true })` makes `checkMachine` explore a death before the first effect of each command and after each effect. The state the death leaves is a reachable state from which every command is explored, a death skips the failure handling (a `failure` state names what a failed effect leaves, not what a death leaves, so the writes of the effects already done stay), a death after the last effect loses the commands the command would have emitted, and the commands still queued behind it die with the process, so the state a death leaves is where the next command starts. Take a checkout that reserves stock and then charges the customer, each effect rolling the whole command back when it fails:
 
 ```ts
-import * as c from "@toiroakr/chisel";
+import * as c from "@toiroakr/chisel/runtime";
 import { invariant, specifyMachine, checkMachine } from "@toiroakr/chisel/verification";
 
 const checkout = c.machine("checkout", {
@@ -575,6 +661,10 @@ chisel run-machine examples/order-machine.ts --state '{"phase":"draft","ordered"
 `--engine tla` also checks `requires` (a step whose precondition disagrees with whether it changes the state is a violation), and `prove-machine` proves each precondition as two obligations, one for "changes only if it holds" and one for "holds only if it changes". The matrix is produced by the native checker only. The proof compares object states field by field; any other value, such as a state that is a sum, an array field or a sum held in a field, is compared as a whole, which the prover may not discharge, so those obligations can stay `undetermined`.
 
 `--engine tla` compiles the same expression-based update and invariant into a TLA+ `Step`, `Init`, and `Next` and checks them with `tla-ts`. It models emitted commands as a pending queue, so intermediate states are checked. `chisel tla` returns the module and config as JSON, or writes both `.tla` and `.cfg` files with `--output-dir`. TLA+ translation requires exhaustively enumerable state and command schemas and refuses unsupported operators instead of claiming a result. It reads `null` (as the empty set, which no other value a machine holds is), empty objects, field names TLA+ cannot spell (read by name, `s["foo-bar"]`), an array's `$length()`, and a supported `matchValue` or schema-preserving `map` (a direct array field of the state or command whose element and output are one schema, with a body that keeps to it) over a field held under its own schema; a `bind` or `map` of a field that may be left out is refused. For open state spaces the native `model-check` remains the available finite reachability check when commands can be enumerated; its result is `undetermined` if exploration does not complete. Existing output files are preserved; pass `--force` to replace both files. Use `--max-commands` to choose the generated command budget.
+
+Before it checks anything, `--engine tla` (`checkMachineTla`) compares the translation with the TypeScript it came from. The states and the commands are finite and listed, so for every reachable state and every command the translated `Step` is evaluated by TLC and compared with what `evaluateCommand` reads off the machine (the state or the effects with their failure states, and the emitted commands), and the `StateDomain` and `CommandDomain` it lists with the ones TypeScript enumerates. The expected value is written by a renderer of its own, not the translator's, so a fault in how the translator writes a rule or a value shows as a pair that disagrees. A pair TypeScript refuses (an answer outside the schema) must not be accepted by the translation either. A translation that disagrees is `mismatch`, not `undetermined`, and nothing it says of the machine is relied on: the reason names the state and the command, what TypeScript gives and what the translation gives (`at state 1 and command true TypeScript gives [state |-> 2, commands |-> <<>>] and the translation [state |-> 1, commands |-> <<>>]`). The report's `validation` says how many pairs were compared (`{ status: "validated", pairs: 6, of: 6 }`); past `validationLimit` (`chisel model-check --validation-limit`, 20000 pairs by default, the largest machine tried compares 9,600 in under a second) a spread over all the pairs is compared and the status is `sampled`. `==` and `!=` on objects, arrays and null compare what they hold, as `deepEqual` does, in TypeScript and in TLA+ alike, and a state or command that holds a field `kind: "effect"` is no effect.
+
+What TLA+ cannot take is refused before the check with what to change, and the result stays `undetermined`: an integer of 2^31 or more (TLC reads 32 bits), a string with a control character TLA+ has no escape for (anything below U+0020 except tab, newline, form feed and carriage return) or an unpaired surrogate, a sequence or a record with fields compared with null (null is the empty set there), `<`, `<=`, `>` or `>=` on an enum, a boolean or a string (TLA+ orders integers only), and a field of a command that may be left out (write the absence as a case of a sum), as for the state.
 
 `prove-machine` emits universal inductive obligations for the initial states, the state contract, emitted commands, invariants, and transition properties, then calls tla-ts's proof engine. It reports `proved` only if every obligation is discharged. This can prove some machines with open state and command domains (see [`examples/open-machine.spec.ts`](examples/open-machine.spec.ts)); unsupported schema and expression constructs, or obligations the prover cannot discharge, remain `undetermined`. A proof is over the TLA+ interpretation of the supported expression subset; `runMachine` is still the executable implementation. Use `model-check` for counterexample traces and `prove-machine` for inductive claims.
 

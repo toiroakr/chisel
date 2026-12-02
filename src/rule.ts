@@ -6,12 +6,16 @@ import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { Execution, Guard } from "./behavior.js";
 
 type Moment =
+  | Date
   | TemporalTypes.Instant
   | TemporalTypes.PlainDate
   | TemporalTypes.PlainTime
   | TemporalTypes.PlainDateTime;
 
 export type Comparable = number | bigint | Rational | string | Moment | Decimal;
+
+// The latest time, in milliseconds either side of 1970-01-01, that a Date holds.
+export const MAX_DATE_TIME = 8.64e15;
 
 // Symbol.for, not Symbol(): the CLI loads spec files through tsImport in a
 // separate module graph, and a per-module symbol would not recognise their terms.
@@ -499,6 +503,8 @@ function compares(rule: CompareRule, value: unknown, observe?: ComparisonObserve
     return true;
   }
   const order = ordering(left, right);
+  // Two objects, arrays or nulls have no order, and are equal when they hold the same, as `deepEqual` reads them: a sum of two such values compared with == is the same on both sides of the TLA+ translation.
+  const alike = order === 0 || (Number.isNaN(order) && typeof left === "object" && typeof right === "object" && deepEqual(left, right));
   switch (rule.operator) {
     case "<":
       return order < 0;
@@ -509,9 +515,9 @@ function compares(rule: CompareRule, value: unknown, observe?: ComparisonObserve
     case ">=":
       return order >= 0;
     case "==":
-      return order === 0;
+      return alike;
     case "!=":
-      return order !== 0;
+      return !alike;
   }
 }
 
@@ -592,9 +598,11 @@ function satisfyComparison(rule: CompareRule, value: unknown, stepAt: StepAt | u
     return chosen === undefined ? value : writeAt(value, path, () => chosen);
   }
   const move = (measure === "value" ? named : undefined) ?? step;
+  // A step that cannot go on (the last Date, the last time of the day) hands the bound back, which `!=` then leaves by the other side.
+  const above = operator === ">" || operator === "!=" ? move(bound, 1) : undefined;
   const target =
     operator === ">" || operator === "!="
-      ? move(bound, 1)
+      ? operator === "!=" && above === bound ? move(bound, -1) : above
       : operator === "<"
         ? move(bound, -1)
         : bound;
@@ -668,6 +676,7 @@ export function isDecimal(value: unknown): value is Decimal {
 // place, so they are shared.
 export function copyOf<V>(value: V): V {
   if (isDecimal(value)) return new (value.constructor as new (from: unknown) => V)(value);
+  if (value instanceof Date) return new Date(value.getTime()) as V;
   if (Array.isArray(value)) return value.map(copyOf) as V;
   if (value !== null && typeof value === "object" && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
     return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, copyOf(child)])) as V;
@@ -708,6 +717,10 @@ export function decimalStep(scale: number): Step {
 function step(bound: unknown, direction: 1 | -1): unknown {
   if (typeof bound === "number") {
     return bound + direction;
+  }
+  if (bound instanceof Date) {
+    const moved = bound.getTime() + direction;
+    return Math.abs(moved) <= MAX_DATE_TIME ? new Date(moved) : bound;
   }
   const add = (bound as { readonly add?: (duration: object) => unknown } | null)?.add;
   if (typeof add === "function") {
@@ -817,8 +830,11 @@ export function rewrite(current: unknown, measure: Measure, target: unknown, emp
   return measured(resized, measure) === target ? resized : resize("", target as number);
 }
 
+// A Date can be changed after it is written, so a rule keeps its own copy.
+const held = (value: unknown): unknown => (value instanceof Date ? new Date(value.getTime()) : value);
+
 function compare(operator: Operator, left: unknown, right: unknown): Rule & Condition {
-  return condition({ kind: "compare", operator, left, right });
+  return condition({ kind: "compare", operator, left: held(left), right: held(right) });
 }
 
 const OPERATORS: Readonly<Record<string, Operator>> = {
@@ -1048,6 +1064,7 @@ function read(operand: unknown, value: unknown): unknown {
 }
 
 function ordering(left: unknown, right: unknown): number {
+  if (left instanceof Date && right instanceof Date) return left.getTime() - right.getTime();
   if (typeof left === "bigint" && typeof right === "bigint") return left < right ? -1 : left > right ? 1 : 0;
   if (isRational(left) && isRational(right)) return left.comparedTo(right);
   if (typeof left === "number" && typeof right === "number") {
@@ -1083,13 +1100,19 @@ export function localLabel(name: string): string {
   return at === -1 ? `local${rest}` : rest.slice(at + 1);
 }
 
+// A Date is written as toISOString does: String(date) reads in the time zone of the machine.
+export function describeLiteral(value: unknown): string {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
 export function describeTerm(term: Term<unknown>, path = "$", elements: ElementLabels = {}): string {
   return describeOperand(term, path, elements);
 }
 
 function describeOperand(operand: unknown, path: string, elements: ElementLabels = {}): string {
   if (!isTerm(operand)) {
-    return typeof operand === "string" ? JSON.stringify(operand) : String(operand);
+    return describeLiteral(operand);
   }
   const data = termData(operand);
   if (data.kind === "linear") {

@@ -81,7 +81,7 @@ const NANOSECONDS: Readonly<Partial<Record<TemporalUnit, bigint>>> = {
   minutes: 60_000_000_000n,
   hours: 3_600_000_000_000n,
   days: DAY,
-  weeks: 7n * DAY,
+  weeks: 604_800_000_000_000n,
 };
 export const fixedLength = (unit: string): Rational | undefined => {
   // Own units only: a unit an untyped caller names like "constructor" is no unit.
@@ -93,14 +93,14 @@ export const onTimeline = (kind: string): kind is "date" | "datetime" | "instant
 // Where Temporal holds each type on that line: an instant within 10^8 days of
 // 1970-01-01, a date from the day before the earliest instant to the day of the
 // latest, and a date-time strictly within a day of the instants.
-const INSTANT_LIMIT = 100_000_000n * DAY;
-export const TIMELINE_RANGE: Readonly<Record<"date" | "datetime" | "instant", { readonly low: Rational; readonly high: Rational }>> = {
+const INSTANT_LIMIT = 8_640_000_000_000_000_000_000n;
+export const TIMELINE_RANGE: Readonly<Record<"date" | "datetime" | "instant", { readonly low: Rational; readonly high: Rational }>> = /* @__PURE__ */ (() => ({
   instant: { low: new Rational(-INSTANT_LIMIT), high: new Rational(INSTANT_LIMIT) },
   date: { low: new Rational(-INSTANT_LIMIT - DAY), high: new Rational(INSTANT_LIMIT) },
   datetime: { low: new Rational(-INSTANT_LIMIT - DAY + 1n), high: new Rational(INSTANT_LIMIT + DAY - 1n) },
-};
+}))();
 // Temporal refuses a duration of 2^53 seconds or more, whatever it is added to.
-export const DURATION_LIMIT = new Rational(2n ** 53n * 1_000_000_000n);
+export const DURATION_LIMIT = /* @__PURE__ */ new Rational(9_007_199_254_740_992_000_000_000n);
 export function timelineOf(value: unknown): Rational | undefined {
   const kind = temporalKindOf(value);
   if (kind === "instant") return new Rational((value as TemporalTypes.Instant).epochNanoseconds);

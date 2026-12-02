@@ -5,9 +5,10 @@ import { casesLeft, choiceFacts, factsOf } from "./absence.js";
 import type { Fact } from "./absence.js";
 import type { AnyBehavior, RulesDecision } from "./behavior.js";
 import type { CompareRule, ElementLabels, RelationRule, Rule, Term } from "./rule.js";
-import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule } from "./rule.js";
-import { enumOf, holdsNoDecimal, isVariantsSchema, object, offGridEquality, schemaAtPath, tagOf, variants } from "./schema.js";
-import type { AnySchema, ArraySchema, DecimalSchema, AnyVariantsSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
+import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule, describeLiteral } from "./rule.js";
+import { enumOf, isVariantsSchema, object, schemaAtPath, tagOf, variants } from "./schema.js";
+import { holdsNoDecimal, offGridEquality } from "./off-grid.js";
+import type { Chain, AnySchema, ArraySchema, DecimalSchema, AnyVariantsSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 
 // The case a decision reads: its fields, the value dependencies under #deps, and
 // each dependency's answer a model binds under its local's name. No row writes an
@@ -62,12 +63,12 @@ export function answerSchema(output: AnySchema, bound: AnySchema): AnySchema {
     if (tags.length === 0) return output;
     try {
       const both = variants(bound.discriminant, Object.fromEntries(tags.map(tag => [tag, bound.variants[tag]!])));
-      return [...output.invariants, ...bound.invariants].reduce<AnySchema>((schema, rule) => schema.refine(() => rule) as AnySchema, both as AnySchema);
+      return [...output.invariants, ...bound.invariants].reduce<AnySchema>((schema, rule) => (schema as Chain<unknown>).refine(() => rule) as AnySchema, both as AnySchema);
     } catch {
       return bound;
     }
   }
-  return output.kind === bound.kind ? bound.invariants.reduce<AnySchema>((schema, rule) => schema.refine(() => rule) as AnySchema, output) : output;
+  return output.kind === bound.kind ? bound.invariants.reduce<AnySchema>((schema, rule) => (schema as Chain<unknown>).refine(() => rule) as AnySchema, output) : output;
 }
 
 export function isRule(value: unknown): value is Rule {
@@ -110,7 +111,7 @@ export function answeredEnsures(rule: Rule, cases: readonly string[] | undefined
 export function describeConstant(value: unknown): string {
   if (isRational(value)) return `the rational ${value.toString()}`;
   if (typeof value === "bigint") return `${value}n`;
-  return typeof value === "string" ? JSON.stringify(value) : String(value);
+  return describeLiteral(value);
 }
 
 export function offGridEqualityIn(

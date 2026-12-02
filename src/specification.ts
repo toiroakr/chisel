@@ -1,3 +1,4 @@
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { answersOf, callsIn, childrenOf, fieldsTurnedOn, isIteration, iterationsOf, nodeOf, localRoots, localsOf, writtenArgument } from "./model.js";
 import { rangeOf } from "./interval.js";
 import { fractionOf } from "./exact.js";
@@ -42,6 +43,7 @@ import {
   guardPartitionsOf,
   feasibilityScope,
 } from "./guard-borders.js";
+import { brokenProtocol } from "./protocol.js";
 import {
   SpecificationError,
   TodoDecision,
@@ -615,6 +617,14 @@ export async function check(
       });
     }
 
+    const expected = row.expect;
+    const unkept = brokenProtocol(
+      definition.protocol,
+      expected.effects.map(effect => (isVariantsSchema(definition.effects) ? tagOf(definition.effects, effect) : undefined) ?? ""),
+      rule => holds(rule, { input: row.given, value: expected.result }),
+    );
+    if (unkept !== undefined) failures.push({ name: row.name, message: `Example breaks protocol ${unkept.name}` });
+
     const resultTag =
       caseOnly ?? (isVariantsSchema(definition.result) ? tagOf(definition.result, row.expect.result) : undefined);
     if (resultTag !== undefined) {
@@ -1057,7 +1067,7 @@ export function generate(
   const standIns = Object.fromEntries(
     Object.entries(definition.dependencies)
       .filter(([, declared]) => declared.takes === "nothing")
-      .map(([name, declared]) => [name, declared.output.placeholder(name)]),
+      .map(([name, declared]) => [name, placeholderOf(declared.output, name)]),
   );
   // Stand-ins a search ran a row it found with, which the row is offered with.
   const searchedStandIns = new Map<unknown, unknown>();
@@ -1072,7 +1082,7 @@ export function generate(
   };
   const originFor = (position: Position): unknown =>
     origins.find(given => position.valuesIn(given).length > 0) ??
-    definition.input.placeholder();
+    placeholderOf(definition.input);
 
   const fakeTables = new Map(
     (options.fakes ?? [])
@@ -1147,7 +1157,7 @@ export function generate(
   for (const tag of definition.input.variantTags.filter(
     tag => !existing.has(tag) && !refused.includes(tag),
   )) {
-    const given = definition.input.placeholderFor(tag);
+    const given = placeholderForOf(definition.input, tag);
     offer(
       { name: `${definition.name}: ${tag}`, given, reason: `${tag}の期待結果を人間が決める必要があります`, ...withFrom(given) },
       given,
@@ -1251,7 +1261,7 @@ export function generate(
       }
       const origin =
         origins.find(given => reachedBy(given, withFrom(given).with).length > 0) ??
-        definition.input.placeholder();
+        placeholderOf(definition.input);
       const candidates = sidesOf(drawn)
         .map(side => drawn.compose(origin, point.witness, withFrom(origin).with, side))
         .filter(candidate => candidate !== undefined);
@@ -1285,7 +1295,7 @@ export function generate(
         candidates.find(candidate => definition.input.parse(candidate).success && reaches(candidate)) ??
         askingFakes(drawn.origin?.tag ?? "", drawn.origin?.decision, [
           ...origins.filter(candidate => tagOf(definition.input, candidate) === drawn.origin?.tag),
-          ...(drawn.origin === undefined ? [] : [definition.input.placeholderFor(drawn.origin.tag)]),
+          ...(drawn.origin === undefined ? [] : [placeholderForOf(definition.input, drawn.origin.tag)]),
         ], reaches) ??
         searchedPoint() ??
         candidates.find(candidate => !definition.input.parse(candidate).success) ??
@@ -1354,7 +1364,7 @@ export function generate(
         continue;
       }
       const origin =
-        origins.find(under) ?? definition.input.placeholderFor(drawn.segments[0]!.slice(1));
+        origins.find(under) ?? placeholderForOf(definition.input, drawn.segments[0]!.slice(1));
       const candidates = sidesOf(drawn)
         .map(side => drawn.compose(origin, point.witness, withFrom(origin).with, side))
         .filter(candidate => candidate !== undefined);
@@ -1412,7 +1422,7 @@ export function generate(
     };
     const origins_ = [
       ...origins.filter(given => tagOf(definition.input, given) === tag),
-      definition.input.placeholderFor(tag),
+      placeholderForOf(definition.input, tag),
     ];
     const plan = plans.get(decision);
     if (plan?.kind === "too many") {
@@ -2153,7 +2163,7 @@ function searchedWays(
   const projected = turned !== undefined && caseRules.every(rule => pathsRead(rule).every(path => path.length > 0 && turned.has(path[0]!)))
     ? object(Object.fromEntries(Object.entries(variant.shape).filter(([key]) => turned.has(key)))) as AnySchema
     : undefined;
-  const placeholder = definition.input.placeholderFor(tag) as Record<string, unknown>;
+  const placeholder = placeholderForOf(definition.input, tag) as Record<string, unknown>;
   const inputSchema = projected ?? definition.input as AnySchema;
   const schema = values.length === 0
     ? inputSchema
@@ -2433,7 +2443,7 @@ function factoredWitness(way: Way, implementation: Implementation<AnyBehavior>, 
     const caseRules = [...variant.invariants, ...definition.input.invariants];
     const separate = turned !== undefined && caseRules.every(rule => pathsRead(rule).every(path => path.length > 0 && turned.has(path[0]!)));
     const rest = domainOf(object(others) as AnySchema, combinations);
-    const placeholder = definition.input.placeholderFor(tag) as Record<string, unknown>;
+    const placeholder = placeholderForOf(definition.input, tag) as Record<string, unknown>;
     let tried = 0;
     let refused = false;
     for (const [a, b] of pairs) {

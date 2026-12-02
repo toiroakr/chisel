@@ -1,4 +1,16 @@
-import { Decimal } from "decimal.js";
+import type { Decimal } from "decimal.js";
+
+type DecimalConstructor = new (value: Decimal.Value) => Decimal;
+let registered: DecimalConstructor | undefined;
+
+export function registerDecimal(constructor: DecimalConstructor): void { registered = constructor; }
+
+export function decimalConstructor(): DecimalConstructor {
+  if (!registered) throw new Error('Decimals need decimal.js, which the runtime entry leaves out: import from "@toiroakr/chisel/full" or "@toiroakr/chisel/decimal" first');
+  return registered;
+}
+
+export function hasDecimal(): boolean { return registered !== undefined; }
 export class EvaluationLimit extends Error {
   constructor(message: string) { super(message); this.name = "EvaluationLimit"; }
 }
@@ -104,7 +116,7 @@ export function decimalOf(value: Rational): Decimal {
   const scale = Math.max(twos, fives);
   const units = value.numerator * 2n ** BigInt(scale - twos) * 5n ** BigInt(scale - fives);
   const text = (units < 0n ? -units : units).toString().padStart(scale + 1, "0");
-  return new Decimal(`${units < 0n ? "-" : ""}${scale ? `${text.slice(0, -scale)}.${text.slice(-scale)}` : text}`);
+  return new (decimalConstructor())(`${units < 0n ? "-" : ""}${scale ? `${text.slice(0, -scale)}.${text.slice(-scale)}` : text}`);
 }
 
 // A run cut short by a limit of evaluation, OutOfRoom included, told apart by

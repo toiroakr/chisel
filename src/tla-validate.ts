@@ -1,0 +1,162 @@
+// Translation validation: the TLA+ a machine is translated to is checked against the TypeScript that runs it, pair by pair.
+// The states and the commands are finite and listed, so for every reachable state and every command the translated `Step` is
+// evaluated by TLC and compared with what `evaluateCommand` reads off the machine, written by the renderer below. The renderer
+// is not the translator's `value`: a fault in how the translator writes a value or a rule shows up as a pair that disagrees,
+// not as the same fault on both sides.
+import { check, formatValue } from "tla-ts";
+import { domainOf } from "./domain.js";
+import { evaluateCommand } from "./machine.js";
+import { interpret } from "./model.js";
+import type { Machine } from "./machine.js";
+import type { MachineSpecification } from "./machine-check.js";
+import type { AnySchema } from "./schema.js";
+
+export const VALIDATION_PAIR_LIMIT = 20000;
+
+export interface TranslationValidation {
+  // `validated`: every reachable (state, command) pair was compared. `sampled`: more pairs than the limit, so a spread of them was.
+  readonly status: "validated" | "sampled";
+  readonly pairs: number;
+  readonly of: number;
+}
+
+export interface TranslationMismatch {
+  readonly what: "step" | "accepts what TypeScript refuses" | "state domain" | "command domain";
+  readonly state?: unknown;
+  readonly command?: unknown;
+  readonly expected?: string;
+  readonly translated?: string;
+}
+
+export type ValidationOutcome =
+  | { readonly kind: "agrees"; readonly validation: TranslationValidation }
+  | { readonly kind: "mismatch"; readonly mismatches: readonly TranslationMismatch[]; readonly validation: TranslationValidation }
+  | { readonly kind: "unvalidated"; readonly reason: string };
+
+// A value as TLA+ writes it: a record by its field names, a sequence for an array, `{}` for null, which no value a machine holds is.
+function render(value: unknown, depth = 0): string {
+  if (value === null) return "{}";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (typeof value === "number" || typeof value === "bigint") return String(value);
+  if (Array.isArray(value)) return `<<${value.map(item => render(item, depth)).join(", ")}>>`;
+  const fields = Object.entries(value as object);
+  if (fields.length === 0) return "{{}}";
+  if (fields.every(([name]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))) return `[${fields.map(([name, item]) => `${name} |-> ${render(item, depth)}`).join(", ")}]`;
+  const key = `key${depth}`;
+  return `[${key} \\in {${fields.map(([name]) => JSON.stringify(name)).join(", ")}} |-> CASE ${fields.map(([name, item]) => `${key} = ${JSON.stringify(name)} -> ${render(item, depth + 1)}`).join(" [] ")}]`;
+}
+
+interface Expected { readonly text: string; readonly refused: boolean }
+
+function expectedStep<State, Command>(machine: Machine<State, Command>, state: State, command: Command): Expected {
+  try {
+    const evaluated = evaluateCommand(machine, state, command);
+    if (evaluated.effects === undefined) return { text: `[state |-> ${render(evaluated.state)}, commands |-> ${render(evaluated.commands)}]`, refused: false };
+    const raw = (interpret(machine.update, { state, command }) as { effects: readonly { failure?: unknown; ifUnchanged?: unknown; writes?: unknown }[] }).effects;
+    const effects = evaluated.effects.map((item, index) => {
+      const written = raw[index]!;
+      const hasFailure = Object.hasOwn(written, "failure");
+      const failure = hasFailure ? (machine.state as AnySchema).parse(written.failure) : undefined;
+      return `[name |-> ${render(item.name)}, state |-> ${render(item.state)}, hasFailure |-> ${render(hasFailure)}, failure |-> ${hasFailure && failure!.success ? render(failure!.value) : "0"}, ifUnchanged |-> ${render(item.ifUnchanged)}, writes |-> ${render(item.writes ?? [])}]`;
+    });
+    return { text: `[effects |-> <<${effects.join(", ")}>>, commands |-> ${render(evaluated.commands)}]`, refused: false };
+  } catch {
+    return { text: "{}", refused: true };
+  }
+}
+
+// The states the machine can reach, by TypeScript's own reading of it: every state an effect or a failure leaves counts.
+function reachable<State, Command>(machine: Machine<State, Command>, commands: readonly Command[], limit: number): { states: State[]; complete: boolean } {
+  const seen = new Map<string, State>();
+  const queue: State[] = [];
+  const add = (state: State): boolean => {
+    const key = render(state);
+    if (seen.has(key)) return true;
+    if (seen.size >= limit) return false;
+    seen.set(key, state);
+    queue.push(state);
+    return true;
+  };
+  let complete = machine.initial.every(add);
+  for (let at = 0; at < queue.length; at++) {
+    for (const command of commands) {
+      let next: State[] = [];
+      try {
+        const evaluated = evaluateCommand(machine, queue[at]!, command);
+        if (evaluated.effects === undefined) next = [evaluated.state as State];
+        else {
+          const raw = (interpret(machine.update, { state: queue[at], command }) as { effects: readonly { failure?: unknown }[] }).effects;
+          next = evaluated.effects.flatMap((item, index) => {
+            const failure = Object.hasOwn(raw[index]!, "failure") ? (machine.state as AnySchema).parse(raw[index]!.failure) : undefined;
+            return [item.state, ...(failure?.success ? [failure.value as State] : [])];
+          });
+        }
+      } catch { continue; }
+      for (const state of next) complete &&= add(state);
+    }
+  }
+  return { states: [...seen.values()], complete };
+}
+
+const lineOf = (source: string, name: string): string => source.split("\n").find(line => line.startsWith(`${name} ==`)) ?? "";
+
+export async function validateTranslation<State, Command>(
+  specification: MachineSpecification<State, Command>,
+  module: { readonly source: string },
+  options: { readonly limit?: number; readonly domainLimit?: number } = {},
+): Promise<ValidationOutcome> {
+  const machine = specification.machine;
+  const limit = options.limit ?? VALIDATION_PAIR_LIMIT;
+  const domainLimit = options.domainLimit ?? 10000;
+  const commands = domainOf(machine.command as never, domainLimit).values as Command[];
+  const states = domainOf(machine.state as never, domainLimit).values as State[];
+  const { states: reached, complete } = reachable(machine, commands, limit);
+  const total = reached.length * commands.length;
+  // A spread over every pair rather than the first ones, so that a late state or command is tried too; only the pairs chosen are made, since there may be hundreds of millions.
+  const count = Math.min(total, limit);
+  const stride = total > limit ? total / limit : 1;
+  const chosen = Array.from({ length: count }, (_, index) => {
+    const at = Math.floor(index * stride);
+    return { state: reached[Math.floor(at / commands.length)]!, command: commands[at % commands.length]! };
+  });
+  const validation: TranslationValidation = { status: complete && total <= limit ? "validated" : "sampled", pairs: chosen.length, of: total };
+
+  const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
+  const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state)}, ${render(pair.command)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
+  const translated = module.source;
+  const header = ["EXTENDS Naturals, Integers, Sequences", "VARIABLE bad", lineOf(translated, "Step(s, c)")];
+  const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
+  const body = [
+    `StateDomain == {${states.map(render).join(", ")}}`,
+    `CommandDomain == {${commands.map(render).join(", ")}}`,
+    domain("StateDomain"), domain("CommandDomain"),
+    'Proj(r) == IF "effects" \\in DOMAIN r THEN [effects |-> [i \\in 1..Len(r.effects) |-> [name |-> r.effects[i].name, state |-> r.effects[i].state, hasFailure |-> r.effects[i].hasFailure, failure |-> IF r.effects[i].hasFailure THEN r.effects[i].failure ELSE 0, ifUnchanged |-> r.effects[i].ifUnchanged, writes |-> IF r.effects[i].hasWrites THEN r.effects[i].writes ELSE <<>>]], commands |-> r.commands] ELSE r',
+    'Accepts(r) == IF "effects" \\in DOMAIN r THEN (\\A i \\in 1..Len(r.effects): r.effects[i].state \\in StateDomain) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain ELSE r.state \\in StateDomain /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain',
+    `Pairs == {${rows.join(", ")}}`,
+    // The domains the translation lists stand in the same set as the pairs: -1 for the states and -2 for the commands.
+    "Bad == {p[1] : p \\in {q \\in Pairs: IF q[5] THEN Accepts(Step(q[2], q[3])) ELSE Proj(Step(q[2], q[3])) # q[4]}} \\cup (IF StateDomainTranslated = StateDomain THEN {} ELSE {-1}) \\cup (IF CommandDomainTranslated = CommandDomain THEN {} ELSE {-2})",
+    "Init == bad = Bad", "Next == bad' = bad", "Clean == bad = {}",
+  ];
+  const run = async (source: string, config: string) => { try { return await check({ source, config }); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
+  const result = await run(["---- MODULE Validate ----", ...header, ...body, "===="].join("\n"), "INIT Init NEXT Next INVARIANT Clean CHECK_DEADLOCK FALSE");
+  if (result instanceof Error) return { kind: "unvalidated", reason: `the translation could not be validated: ${result.message}` };
+  if (result.status === "success") return { kind: "agrees", validation };
+  if (result.status !== "invariant-violation" || result.violation === undefined) {
+    return { kind: "unvalidated", reason: `the translation could not be validated: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
+  }
+  const found = [...formatValue(result.violation.trace[0]!.state.bad!).matchAll(/-?\d+/g)].map(item => Number(item[0]));
+  const mismatches: TranslationMismatch[] = [];
+  if (found.includes(-1)) mismatches.push({ what: "state domain" });
+  if (found.includes(-2)) mismatches.push({ what: "command domain" });
+  const indexes = found.filter(index => index >= 0 && index < chosen.length);
+  for (const index of indexes.slice(0, 3)) {
+    const pair = chosen[index]!;
+    const probe = await run(["---- MODULE Probe ----", ...header, `StateDomain == {${states.map(render).join(", ")}}`, "VARIABLE probe", `Proj(r) == ${body.find(line => line.startsWith("Proj"))!.slice("Proj(r) == ".length)}`,
+      `PInit == probe = Proj(Step(${render(pair.state)}, ${render(pair.command)}))`, "PNext == probe' = probe", "Never == probe # probe", "===="].join("\n").replace("VARIABLE bad\n", "").replace("VARIABLE probe", "VARIABLE probe"),
+      "INIT PInit NEXT PNext INVARIANT Never CHECK_DEADLOCK FALSE");
+    const translatedText = !(probe instanceof Error) && probe.status === "invariant-violation" && probe.violation !== undefined ? formatValue(probe.violation.trace[0]!.state.probe!) : undefined;
+    mismatches.push({ what: expected[index]!.refused ? "accepts what TypeScript refuses" : "step", state: pair.state, command: pair.command, expected: expected[index]!.refused ? "TypeScript refuses it" : expected[index]!.text, ...(translatedText === undefined ? {} : { translated: translatedText }) });
+  }
+  return { kind: "mismatch", validation, mismatches };
+}

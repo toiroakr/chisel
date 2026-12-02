@@ -1,5 +1,6 @@
+import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { Rational, isRational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } from "./exact.js";
-import { Decimal } from "decimal.js";
+import { Decimal } from "./decimal-js.js";
 import { deepEqual } from "./equal.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, DecimalSchema } from "./schema.js";
 import { bordersOf } from "./border.js";
@@ -107,7 +108,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     }
     const local = [...constants, ...constantsOf(current.invariants)];
     const values: unknown[] = [];
-    try { values.push(current.placeholder()); } catch {}
+    try { values.push(placeholderOf(current)); } catch {}
     let exhaustive = false;
     if (current.kind === "integer") {
       const bounds = integralBounds(current, "value");
@@ -138,6 +139,12 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     } else if (current.kind === "integer" || current.kind === "number") {
       values.push(-2, -1, 0, 1, 2);
       for (const value of local) if (typeof value === "number" && Number.isFinite(value)) values.push(value, value - 1, value + 1, value / 2);
+    } else if (current.kind === "jsDate") {
+      // Two dates read by one rule (a value read twice, a time against a deadline) need every order they can stand in, so each point comes with its neighbours a millisecond and a day either side; the product over the fields then holds before, equal and after.
+      const written = local.filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()));
+      for (const date of [...(values.filter((value): value is Date => value instanceof Date)), ...written]) {
+        for (const offset of [0, -1, 1, -86_400_000, 86_400_000]) values.push(new Date(date.getTime() + offset));
+      }
     } else if (current.kind === "string") {
       values.push("", "a", "😀", ...local.filter(value => typeof value === "string"));
       for (const value of local) if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value < limit) values.push("_".repeat(value), "_".repeat(Math.max(0, value - 1)), "_".repeat(value + 1));

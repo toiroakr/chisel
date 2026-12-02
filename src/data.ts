@@ -1,8 +1,9 @@
-import { Decimal } from "decimal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
+import type { Decimal } from "decimal.js";
 import { Rational, isRational } from "./exact.js";
+import { isDecimal } from "./rule.js";
 import { optional } from "./schema.js";
-import type { Infer, ObjectSchema, ObjectShape, Schema, ValidationResult } from "./schema.js";
+import type { Chained, Infer, ObjectSchema, ObjectShape, Schema, ValidationResult } from "./schema.js";
 
 export const DATA = Symbol.for("chisel.data");
 declare const named: unique symbol;
@@ -14,7 +15,7 @@ export interface DataSchema<Name extends string, Shape extends ObjectShape> exte
   readonly [DATA]: ObjectSchema<Shape>;
   create(value: Infer<ObjectSchema<Shape>>): Named<Name, Infer<ObjectSchema<Shape>>>;
 }
-export function data<const Name extends string, const Shape extends ObjectShape>(name: Name, base: ObjectSchema<Shape>): DataSchema<Name, Shape> {
+export function data<const Name extends string, const Shape extends ObjectShape>(name: Name, base: Chained<ObjectSchema<Shape>>): DataSchema<Name, Shape> {
   type Value = Named<Name, Infer<ObjectSchema<Shape>>>;
   const finish = (result: ValidationResult<Infer<ObjectSchema<Shape>>>): ValidationResult<Value> => result.success ? { success: true, value: snapshotValue(result.value) as Value } : result;
   const schema = {
@@ -32,8 +33,8 @@ export function data<const Name extends string, const Shape extends ObjectShape>
   return schema as unknown as DataSchema<Name, Shape>;
 }
 export function snapshotValue<T>(value: T): T {
-  if (Decimal.isDecimal(value)) {
-    const copy = new Decimal(value);
+  if (isDecimal(value)) {
+    const copy = new ((value as Decimal).constructor as new (from: unknown) => Decimal)(value);
     Object.freeze(copy.d);
     return Object.freeze(copy) as T;
   }
@@ -43,6 +44,7 @@ export function snapshotValue<T>(value: T): T {
   }
   if (value !== null && typeof value === "object") {
     if (isRational(value)) return new Rational(value.numerator, value.denominator) as T;
+    if (value instanceof Date) return new Date(value.getTime()) as T;
     const temporal = (globalThis as unknown as { Temporal?: typeof TemporalTypes }).Temporal;
     if (temporal) {
       for (const Type of [temporal.Instant, temporal.PlainDate, temporal.PlainTime, temporal.PlainDateTime]) {

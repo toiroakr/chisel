@@ -1,6 +1,5 @@
 import { requireTemporal } from "./temporal-global.js";
-import { Rational } from "./exact.js";
-import { Decimal } from "decimal.js";
+import { Rational, decimalConstructor } from "./exact.js";
 import type {
   AnySchema, AnyVariantsSchema, ArraySchema, ObjectSchema, ObjectShape,
   OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult,
@@ -37,6 +36,13 @@ function convert(schema: AnySchema, value: unknown, direction: Direction, path: 
     }
     return convert((schema as OptionalSchema<unknown>).schema, value, direction, path, issues);
   }
+  if (schema.kind === "jsDate") {
+    if (direction === "encode") {
+      return value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : refuse("Expected a valid Date");
+    }
+    const decoded = typeof value === "string" ? new Date(value) : undefined;
+    return decoded === undefined || Number.isNaN(decoded.getTime()) || decoded.toISOString() !== value ? refuse("Invalid jsDate string") : decoded;
+  }
   if (["int64", "rational", "decimal", "instant", "date", "time", "datetime"].includes(schema.kind)) {
     if (direction === "encode") {
       return String(value);
@@ -50,7 +56,7 @@ function convert(schema: AnySchema, value: unknown, direction: Direction, path: 
       switch (schema.kind) {
         case "int64": if (!/^-?(0|[1-9][0-9]*)$/.test(value)) throw new Error("Invalid bigint"); return BigInt(value);
         case "rational": return new Rational(value);
-        case "decimal": return new Decimal(value);
+        case "decimal": return new (decimalConstructor())(value);
         case "instant": return temporal!.Instant.from(value);
         case "date": return temporal!.PlainDate.from(value);
         case "time": return temporal!.PlainTime.from(value);

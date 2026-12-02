@@ -1,5 +1,5 @@
 import type { ElementLabels, Rule } from "./rule.js";
-import { childrenOf, nodeOf } from "./model.js";
+import { childrenOf, dependencyName, nodeOf } from "./model.js";
 import { describeTerm, isTerm, localLabel, termData } from "./rule.js";
 import type { AnySchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, VariantTable } from "./schema.js";
 
@@ -14,6 +14,8 @@ export interface Fact {
 
 export interface Roots {
   readonly scope: AnySchema;
+  // What each dependency the behavior declares answers, so a call can be read as what it answers.
+  readonly outputs?: Readonly<Record<string, AnySchema>>;
   readonly locals?: ReadonlyMap<string, AnySchema>;
   // How an element of `all`/`any` is named to the author, `$.xs[]`, rather than
   // by the internal name its term is rooted at.
@@ -88,8 +90,28 @@ export function leftOutReadIn(rule: Rule, roots: Roots, facts: readonly Fact[] =
   }
 }
 
+// Rules and models compare text as NFC, so a value that is only carried as
+// written must not be read by one: it would answer as if it were normalized.
+function carriedOnly(operand: unknown, roots: Roots, facts: readonly Fact[], label: string): string | undefined {
+  if (!isTerm(operand)) {
+    // What a choice hands on is read as what it chooses between.
+    const node = nodeOf(operand);
+    if (node?.kind === "call") {
+      const name = dependencyName(node.dependency as never);
+      return roots.outputs?.[name]?.kind === "rawString" ? `calls ${name}, which answers a rawString, which is only carried: have it answer a string() instead` : undefined;
+    }
+    return node?.kind === "choose" ? carriedOnly(node.yes, roots, facts, label) ?? carriedOnly(node.no, roots, facts, label) : undefined;
+  }
+  const data = termData(operand);
+  const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+  const path = paths.find(found => resolve(found, roots, facts).some(schema => schema.kind === "rawString"));
+  return path === undefined ? undefined : `reads ${render(path, label, roots)}, a rawString, which is only carried: compare a string() instead`;
+}
+
 function leftOutOperand(operand: unknown, roots: Roots, facts: readonly Fact[], label: string): string | undefined {
   if (!isTerm(operand)) return undefined;
+  const carried = carriedOnly(operand, roots, facts, label);
+  if (carried !== undefined) return carried;
   const data = termData(operand);
   const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
   for (const path of paths) {
@@ -228,6 +250,16 @@ export function leftOutReadInModel(template: unknown, roots: Roots, facts: reado
       return leftOutReadInModel(node.values, roots, facts) ?? leftOutReadInModel(node.initial, roots, facts)
         ?? leftOutReadInModel(node.body, { ...body, locals: new Map([...(body.locals ?? []), [node.accumulator, node.output as AnySchema]]) }, facts);
     }
+    case "operation":
+      if (node.operator === "concat") {
+        const carried = carriedOnly(node.left, roots, facts, "$") ?? carriedOnly(node.right, roots, facts, "$");
+        if (carried !== undefined) return carried;
+      }
+      for (const child of childrenOf(template)) {
+        const found = leftOutReadInModel(child, roots, facts);
+        if (found !== undefined) return found;
+      }
+      return undefined;
     default:
       for (const child of childrenOf(template)) {
         const found = leftOutReadInModel(child, roots, facts);

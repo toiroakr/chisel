@@ -453,7 +453,7 @@ function rangeOf(
   const whole = (edge: Edge | undefined, direction: 1 | -1): Edge | undefined =>
     edge === undefined || edge.inclusive || carrier !== integerCarrier
       ? edge
-      : { value: (edge.value as number) + direction, inclusive: true };
+      : { value: Number(edge.value) + direction, inclusive: true };
   const end = (side: "lower" | "upper"): Edge | undefined =>
     form.parts.reduce<Edge | undefined>(
       (total, { key, coefficient }) => {
@@ -463,7 +463,7 @@ function rangeOf(
         return total === undefined || edge === undefined
           ? undefined
           : {
-              value: (total.value as number) + coefficient * (edge.value as number),
+              value: (total.value as number) + coefficient * Number(edge.value),
               inclusive: total.inclusive && edge.inclusive,
             };
       },
@@ -651,7 +651,8 @@ function differenceCarrierOf(sides: readonly Group[], scope: AnySchema): Carrier
   const kinds = sides.map(side =>
     counts(side.measure) ? "integer" : schemaThrough(scope, side.path)?.kind,
   );
-  if (kinds.every(kind => kind === "integer")) {
+  // A Date is a whole number of milliseconds, so two of them differ by one, as two integers do.
+  if (kinds.every(kind => kind === "integer") || kinds.every(kind => kind === "jsDate")) {
     return integerCarrier;
   }
   return kinds.every(kind => kind === "integer" || kind === "number") ? numberCarrier : undefined;

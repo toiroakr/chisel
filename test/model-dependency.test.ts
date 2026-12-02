@@ -225,20 +225,20 @@ it("keeps input and value dependencies stable when a callback mutates retained v
 });
 
 it("rejects mutable host objects instead of sharing them across dependency boundaries", async () => {
-  const hostDate = {
-    ...c.object({}), kind: "host-date",
-    parse(value: unknown): c.ValidationResult<Date> {
-      return value instanceof Date ? { success: true, value } : { success: false, issues: [{ path: "$", message: "Expected Date" }] };
+  const hostMap = {
+    ...c.object({}), kind: "host-map",
+    parse(value: unknown): c.ValidationResult<Map<string, string>> {
+      return value instanceof Map ? { success: true, value } : { success: false, issues: [{ path: "$", message: "Expected Map" }] };
     },
-    placeholder: () => new Date(0),
+    placeholder: () => new Map(),
   } as unknown as c.Schema<unknown>;
   const definition = c.behavior("host object", {
     input: c.variants("kind", { request: c.object({}) }),
-    result: hostDate, effects: c.variants("kind", {}),
-    dependencies: { date: c.dependency(c.boolean(), hostDate) },
+    result: hostMap, effects: c.variants("kind", {}),
+    dependencies: { lookup: c.dependency(c.boolean(), hostMap) },
   });
-  const impl = c.implement(definition, { cases: { request: c.model("date", (_, deps) => ({ result: c.call(deps.date, true), effects: [] })) } });
-  await expect(c.perform(impl, { kind: "request" }, { date: () => new Date(0) })).rejects.toThrow("Cannot snapshot an unsupported host object");
+  const impl = c.implement(definition, { cases: { request: c.model("lookup", (_, deps) => ({ result: c.call(deps.lookup, true), effects: [] })) } });
+  await expect(c.perform(impl, { kind: "request" }, { lookup: () => new Map() })).rejects.toThrow("Cannot snapshot an unsupported host object");
 });
 
 it("rejects a dependency namespace collision with the input discriminant", () => {

@@ -25,15 +25,21 @@ export interface Effect<State> {
   readonly writes?: readonly string[];
 }
 
+// The records `effect` makes, told apart from a state or command that happens to hold `kind: "effect"`: by being one of these, and no field a user's value may carry. Kept on the global object since a specification is loaded in a module graph of its own.
+const RECORDS = ((globalThis as Record<symbol, unknown>)[Symbol.for("chisel.effect.records")] ??= new WeakSet<object>()) as WeakSet<object>;
+export const isEffectRecord = (value: unknown): boolean => typeof value === "object" && value !== null && RECORDS.has(value);
+
 export function effect<State>(name: string, state: Template<NoInfer<State>>, options: {
   readonly failure?: Template<NoInfer<State>>;
   readonly ifUnchanged?: boolean;
   readonly writes?: readonly string[];
 } = {}): Template<Effect<State>> {
-  return { kind: "effect", name, state,
+  const record = { kind: "effect", name, state,
     ...(Object.hasOwn(options, "failure") ? { failure: options.failure } : {}),
     ...(options.ifUnchanged === undefined ? {} : { ifUnchanged: options.ifUnchanged }),
-    ...(options.writes === undefined ? {} : { writes: options.writes }) } as Template<Effect<State>>;
+    ...(options.writes === undefined ? {} : { writes: options.writes }) };
+  RECORDS.add(record);
+  return record as Template<Effect<State>>;
 }
 
 export type MachineCommand<State, Command> = Template<{

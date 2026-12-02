@@ -215,7 +215,7 @@ describe("a relation read through a transform", () => {
 });
 
 describe("the placeholder of a schema holding a relation invariant", () => {
-  const held = (schema: c.AnySchema) => schema.parse(schema.placeholder()).success;
+  const held = (schema: c.AnySchema) => schema.parse(schema.placeholder?.()).success;
 
   it("is a value the schema takes, whichever relation it holds", () => {
     expect(held(c.string().refine(v => (v as never as c.TermOf<string>).$startsWith("A")))).toBe(true);

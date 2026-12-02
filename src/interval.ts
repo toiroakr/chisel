@@ -1,4 +1,4 @@
-import { Decimal } from "decimal.js";
+import { Decimal } from "./decimal-js.js";
 import { Rational, fractionOf, isOutOfRoom, isRational, INT64_MIN, INT64_MAX, roundedAt } from "./exact.js";
 import { nodeOf } from "./model.js";
 import type { Rule, Operator } from "./rule.js";

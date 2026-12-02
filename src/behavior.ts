@@ -35,10 +35,10 @@ import {
   termData,
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
-import { guardScope, offGridEqualityIn } from "./guard-scope.js";
-import { factsOf, leftOutReadIn, leftOutReadInModel } from "./absence.js";
-import { scopesOf } from "./ensures.js";
-import { isVariantsSchema, offGridEquality, schemaAtPath, tagOf } from "./schema.js";
+import { declarationChecks } from "./hooks.js";
+import type { ProtocolRule, ProtocolRules } from "./protocol.js";
+import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
+import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
 
 export interface Execution<Result, Effect> {
   readonly result: Result;
@@ -137,6 +137,8 @@ export interface Behavior<
   readonly effects: EffectSchema;
   readonly dependencies: Requires;
   readonly ensures: readonly EnsuresClause[];
+  // What it says of the order and the conditions of its calls; absent when it says nothing.
+  readonly protocol?: readonly ProtocolRule[];
   readonly disregards: Readonly<Record<string, readonly (readonly string[])[]>>;
 }
 
@@ -196,23 +198,9 @@ export interface Implementation<B extends AnyBehavior> {
 
 export type AnyImplementation = Implementation<AnyBehavior>;
 
-export class SpecificationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SpecificationError";
-  }
-}
+export { SpecificationError };
 
-export class TodoDecision extends SpecificationError {
-  constructor(
-    readonly behavior: string,
-    readonly variant: string,
-    readonly reason: string,
-  ) {
-    super(`The decision for ${variant} of ${behavior} is still todo: ${reason}`);
-    this.name = "TodoDecision";
-  }
-}
+export { TodoDecision };
 
 export function match<Input, Result, Effect, Deps = unknown, Tag extends string = string>(
   select: (input: TermOf<Input>) => Term<Tag>,
@@ -318,19 +306,18 @@ export function behavior<
         `Ensures ${clause.name} must relate the input to the answer`,
       );
     }
-    const resolve = ([root, ...keys]: readonly string[]) =>
-      scopesOf(root, clause, options)
-        .map(scope => schemaAtPath(scope, keys))
-        .find(schema => schema !== undefined);
-    const offGrid = offGridEquality(clause.rule, resolve, "");
-    if (offGrid !== undefined) {
-      throw new SpecificationError(`Ensures ${clause.name} ${offGrid}`);
-    }
-    const leftOut = leftOutReadIn(clause.rule, { scope: ensuresScope(clause, options) }, [], "");
-    if (leftOut !== undefined) {
-      throw new SpecificationError(`Ensures ${clause.name} ${leftOut}`);
+    const found = declarationChecks.ensures?.(clause, options);
+    if (found !== undefined) {
+      throw new SpecificationError(`Ensures ${clause.name} ${found}`);
     }
   }
+  const written = options.disregards ?? {};
+  let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
+  const disregards = () => {
+    if (disregarded === undefined && declarationChecks.disregards !== undefined) disregarded = declarationChecks.disregards(name, options.input, written);
+    return disregarded ?? {};
+  };
+  disregards();
   return {
     kind: "behavior",
     name,
@@ -340,37 +327,10 @@ export function behavior<
     effects: options.effects,
     dependencies: options.dependencies ?? ({} as Requires),
     ensures: clauses,
-    disregards: disregardedPaths(name, options.input, options.disregards ?? {}),
+    get disregards() {
+      return disregards();
+    },
   };
-}
-
-function disregardedPaths(
-  name: string,
-  input: AnyVariantsSchema,
-  written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>,
-): Readonly<Record<string, readonly (readonly string[])[]>> {
-  const pathsOf = (builder: (input: never) => readonly Term<unknown>[]) =>
-    builder(selfTerm() as never).map(term => positionOf(term).path);
-  const byDefault = written.$default === undefined ? [] : pathsOf(written.$default);
-  const covered = input.variantTags.filter(tag => ownAt(written, tag) === undefined);
-  const declares = (tag: string, keys: readonly string[]) =>
-    reachesPath(input.variants[tag] as Schema<unknown>, keys);
-  const stray = byDefault.find(keys => !covered.some(tag => declares(tag, keys)));
-  if (stray !== undefined) {
-    throw new SpecificationError(
-      `${name} disregards ${stray.join(".")}, which no case $default covers declares`,
-    );
-  }
-  return Object.fromEntries(
-    input.variantTags.flatMap(tag => {
-      const builder = ownAt(written, tag);
-      if (builder !== undefined) {
-        return [[tag, pathsOf(builder)]];
-      }
-      const paths = byDefault.filter(keys => declares(tag, keys));
-      return paths.length === 0 ? [] : [[tag, paths]];
-    }),
-  );
 }
 
 function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(): EnsuresBuilder<
@@ -429,94 +389,35 @@ export function implement<B extends AnyBehavior>(
   for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
     writtenTags.set(decision, [...(writtenTags.get(decision) ?? []), tag]);
   }
-  const inlined = new Map<unknown, unknown>();
+  const analysed = new Map<unknown, unknown>();
   for (const [decision, tags] of writtenTags) {
     const rules = decision as ImplementationCases<AnyBehavior>[string];
-    if (rules.kind !== "rules" || rules.expression === undefined) continue;
-    const schemaAt = (path: readonly string[]) => {
-      const found = tags.map(tag => declaredAt(definition.input.variants[tag], path));
-      return found.every(schema => schema !== undefined && schema === found[0]) ? found[0] : undefined;
+    if (rules.kind !== "rules" || rules.runs === undefined) continue;
+    let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
+    const read = () => {
+      if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
+      return analysis ?? undefined;
     };
-    const expression = inlineInputBindings(rules.expression, schemaAt);
-    if (expression !== rules.expression) {
-      inlined.set(decision, Object.freeze({ ...rules, expression, runs: rules.expression, translate: translationOf(rules.expression, expression), guards: guardsOf(expression) }));
-    }
+    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id: rules.id, runs: rules.runs, otherwise: rules.otherwise }, {
+      expression: { enumerable: true, get: () => read()?.expression ?? rules.expression },
+      translate: { enumerable: true, get: () => read()?.translate },
+      guards: { enumerable: true, get: () => read()?.guards ?? rules.guards },
+    })));
   }
   const cases = Object.fromEntries(
-    Object.entries(written).map(([tag, decision]) => [tag, inlined.get(decision) ?? decision]),
+    Object.entries(written).map(([tag, decision]) => [tag, analysed.get(decision) ?? decision]),
   ) as typeof written;
   const tagsOf = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(cases) as [string, unknown][]) {
     tagsOf.set(decision, [...(tagsOf.get(decision) ?? []), tag]);
   }
-  for (const decision of Object.values(cases) as ImplementationCases<AnyBehavior>[string][]) {
-    if (decision.kind !== "rules" || decision.expression === undefined) continue;
-    const dependencyIssue = modelDependencyIssue(decision.runs ?? decision.expression, definition, tagsOf.get(decision)!);
-    if (dependencyIssue) throw new SpecificationError(dependencyIssue);
-    const inspect = (value: unknown): void => {
-      const node = nodeOf(value);
-      if (node?.kind === "construct" && DATA in node.schema && !options.constructs?.includes(node.schema)) throw new SpecificationError(`Construction of ${(node.schema as unknown as { name: string }).name} requires an explicit constructs declaration`);
-      childrenOf(value).forEach(inspect);
-    };
-    inspect(decision.runs ?? decision.expression);
-  }
-  for (const [decision, tags] of tagsOf) {
-    checkMatch(definition, tags, decision as ImplementationCases<AnyBehavior>[string]);
-    checkGuards(definition, tags, decision as ImplementationCases<AnyBehavior>[string]);
-  }
+  declarationChecks.implementation?.(definition, tagsOf, options.constructs);
   return {
     kind: "implementation",
     behavior: definition,
     cases,
     controls: options.controls ?? ({} as ControlTable<B["effects"]>),
   };
-}
-
-// The schema a path reaches, through a sum where every case declaring the next
-// key declares it with one schema; undefined where it reaches none or several.
-function declaredAt(schema: Schema<unknown>, keys: readonly string[]): Schema<unknown> | undefined {
-  const unwrapped = (schema as { readonly kind?: string }).kind === "optional" ? (schema as OptionalSchema<unknown>).schema : schema;
-  const [key, ...rest] = keys;
-  if (key === undefined) return unwrapped;
-  if (isVariantsSchema(unwrapped)) {
-    const found = (Object.values(unwrapped.variants) as ObjectSchema<ObjectShape>[]).flatMap(variant => Object.hasOwn(variant.shape, key) ? [variant.shape[key]!] : []);
-    return found.length > 0 && found.every(field => field === found[0]) ? declaredAt(found[0]!, rest) : undefined;
-  }
-  if ((unwrapped as { readonly kind?: string }).kind !== "object") return undefined;
-  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
-  return Object.hasOwn(shape, key) ? declaredAt(shape[key]!, rest) : undefined;
-}
-
-// The roots an ensures clause reads, the answer narrowed to the cases it names.
-function ensuresScope(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): AnySchema {
-  const { result } = definition;
-  const value = clause.cases === undefined || !isVariantsSchema(result)
-    ? result
-    : { ...result, variants: Object.fromEntries(clause.cases.map(tag => [tag, result.variants[tag]])) };
-  return { kind: "object", shape: { input: definition.input, value } } as unknown as AnySchema;
-}
-
-// Not schemaAtPath: that stops at a sum so a match selects its discriminant,
-// while a term reaches a field through a nested sum any of whose cases declares it.
-function reachesPath(schema: Schema<unknown>, keys: readonly string[]): boolean {
-  const unwrapped =
-    (schema as { readonly kind?: string }).kind === "optional"
-      ? (schema as OptionalSchema<unknown>).schema
-      : schema;
-  const [key, ...rest] = keys;
-  if (key === undefined) {
-    return true;
-  }
-  if (isVariantsSchema(unwrapped)) {
-    return Object.values(unwrapped.variants).some(variant =>
-      reachesPath(variant as Schema<unknown>, keys),
-    );
-  }
-  if ((unwrapped as { readonly kind?: string }).kind !== "object") {
-    return false;
-  }
-  const { shape } = unwrapped as ObjectSchema<ObjectShape>;
-  return Object.hasOwn(shape, key) && reachesPath(shape[key]!, rest);
 }
 
 // A case may be named like an Object.prototype member, such as toString, so a
@@ -550,110 +451,6 @@ export function external<B extends AnyBehavior>(definition: B, reason: string): 
     controls: {} as ControlTable<B["effects"]>,
     external: { reason },
   };
-}
-
-function checkMatch(
-  definition: AnyBehavior,
-  tags: readonly string[],
-  decision: ImplementationCases<AnyBehavior>[string],
-): void {
-  if (decision?.kind !== "rules" || typeof decision.otherwise === "function") {
-    return;
-  }
-  const { path: keys, measure } = positionOf(decision.otherwise.on);
-  // A match's cases are the values of what it selects; `$lowercase()` would hand
-  // it a value no case is written for, and the arms would be measured on another.
-  if (measure !== "value") {
-    throw new SpecificationError(
-      `match in ${decision.id} selects ${describeTerm(decision.otherwise.on)}, not the value of a field`,
-    );
-  }
-  const caseTags = new Set<string>();
-  let what = "sum";
-  for (const tag of tags) {
-    const variant = definition.input.variants[tag] as Schema<unknown>;
-    // A match has a case for every value it selects and none for its absence, so a
-    // value that may be left out would reach no case; its absence is a case of a
-    // sum instead.
-    const leftOut = optionalAlong(variant, keys);
-    if (leftOut !== undefined) {
-      throw new SpecificationError(
-        `match in ${decision.id} selects $.${keys.join(".")}, which may be left out at $.${leftOut.join(".")}`,
-      );
-    }
-    // A match selects an enum field, whose cases are its values, or the
-    // discriminant of a sum field, whose cases are the sum's.
-    const field = schemaAtPath(variant, keys);
-    const selected = schemaAtPath(variant, keys.slice(0, -1));
-    const cases =
-      field?.kind === "enum"
-        ? (field as EnumSchema<string>).values
-        : selected !== undefined && isVariantsSchema(selected) && selected.discriminant === keys[keys.length - 1]
-          ? selected.variantTags
-          : undefined;
-    if (cases === undefined) {
-      throw new SpecificationError(
-        `match in ${decision.id} does not select an enum field or the discriminant of a sum field`,
-      );
-    }
-    if (field?.kind === "enum") {
-      what = "enum";
-    }
-    cases.forEach(caseTag => caseTags.add(caseTag));
-  }
-  const written = Object.keys(decision.otherwise.cases);
-  const missing = [...caseTags].find(caseTag => !written.includes(caseTag));
-  if (missing !== undefined) {
-    throw new SpecificationError(`match in ${decision.id} has no case for ${missing}`);
-  }
-  const unknown = written.find(caseTag => !caseTags.has(caseTag));
-  if (unknown !== undefined) {
-    throw new SpecificationError(`match in ${decision.id} has a case ${unknown} the ${what} does not`);
-  }
-}
-
-function checkGuards(
-  definition: AnyBehavior,
-  tags: readonly string[],
-  decision: ImplementationCases<AnyBehavior>[string],
-): void {
-  if (decision?.kind !== "rules") {
-    return;
-  }
-  for (const tag of tags) {
-    const offGrid = offGridEqualityIn(definition, tag, decision);
-    if (offGrid !== undefined) {
-      throw new SpecificationError(`guard in ${decision.id} ${offGrid}`);
-    }
-    const declared = new Set(Object.values(definition.input.variants).flatMap(variant => Object.keys((variant as { readonly shape: object }).shape)));
-    declared.delete(definition.input.discriminant);
-    const roots = { scope: guardScope(definition, tag), declared, input: { sum: definition.input, tag } };
-    if (decision.expression !== undefined) {
-      const found = leftOutReadInModel(decision.runs ?? decision.expression, roots);
-      if (found !== undefined) throw new SpecificationError(`model ${decision.id} ${found}`);
-      continue;
-    }
-    const facts: ReturnType<typeof factsOf>[number][] = [];
-    for (const candidate of decision.guards) {
-      const found = leftOutReadIn(candidate.condition, roots, facts);
-      if (found !== undefined) throw new SpecificationError(`guard in ${decision.id} ${found}`);
-      facts.push(...factsOf(candidate.condition, true));
-    }
-  }
-}
-
-// The keys down to the first optional along a path, if any.
-function optionalAlong(schema: Schema<unknown>, keys: readonly string[]): readonly string[] | undefined {
-  let current: Schema<unknown> | undefined = schema;
-  for (const [index, key] of keys.entries()) {
-    const field: Schema<unknown> | undefined =
-      current?.kind === "object" ? (current as ObjectSchema<ObjectShape>).shape[key] : undefined;
-    if (field?.kind === "optional") {
-      return keys.slice(0, index + 1);
-    }
-    current = field;
-  }
-  return undefined;
 }
 
 export function isBehavior(value: unknown): value is AnyBehavior {
@@ -718,7 +515,7 @@ export async function runTraced<B extends AnyBehavior>(
   const arms: ArmTaken[] = [];
   const comparisons: ComparisonReached[] = [];
   const steps: { distinction: Branch; outcome: boolean | string }[] = [];
-  const decisionInput = selected.kind === "rules" && selected.expression !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
     selected.kind === "rules"
       ? await decide(
@@ -764,6 +561,7 @@ function validated<B extends AnyBehavior>(
     }
     parsedEffects.push(parsedEffect.value);
   }
+  (definition.protocol as ProtocolRules | undefined)?.check?.(parsedEffects as Record<string, unknown>[], definition.effects.discriminant, { input, value: parsedResult.value });
   return {
     result: parsedResult.value as BehaviorResult<B>,
     effects: parsedEffects as BehaviorEffect<B>[],
@@ -837,7 +635,7 @@ function executeSync(implementation: AnyImplementation, input: unknown, deps: un
     return validated(definition, parsedInput, { result: continued.result, effects: [...answered.effects, ...continued.effects] });
   }
   const selected = decisionFor(implementation, parsedInput);
-  const decisionInput = selected.kind === "rules" && selected.expression !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
     selected.kind === "rules"
       ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, pending => {
@@ -877,7 +675,7 @@ export function traceSync(
   try {
     const execution = decide(
       decision,
-      decision.expression !== undefined ? snapshotValue(parsed.value) : parsed.value,
+      decision.runs !== undefined ? snapshotValue(parsed.value) : parsed.value,
       deps,
       [],
       (rule, scope) => comparisons.push({ rule, scope }),
@@ -924,11 +722,11 @@ function decide<Result, Effect>(
   onPending?: (pending: PromiseLike<unknown>) => never,
 ): Execution<Result, Effect> | Promise<Execution<Result, Effect>> {
   let resolved = Object.keys(definition.dependencies).length === 0 ? undefined : deps;
-  if (decision.expression !== undefined) {
-    const issue = modelDependencyIssue(decision.runs ?? decision.expression, definition, [tagOf(definition.input, input)!]);
+  if (decision.runs !== undefined) {
+    const issue = declarationChecks.run?.(decision, definition, tagOf(definition.input, input)!);
     if (issue) throw new SpecificationError(issue);
   }
-  if (decision.expression !== undefined && Object.keys(definition.dependencies).length > 0) {
+  if (decision.runs !== undefined && Object.keys(definition.dependencies).length > 0) {
     const values: Record<string, unknown> = Object.assign(Object.create(null), typeof deps === "object" && deps !== null ? deps : {});
     for (const [name, dependency] of Object.entries(definition.dependencies)) {
       if (dependency.takes !== "nothing") continue;
@@ -939,17 +737,17 @@ function decide<Result, Effect>(
     resolved = values;
   }
   const scope = withDeps(input, resolved);
-  if (decision.expression === undefined) deps = answeringValues(definition, deps);
-  if (decision.expression !== undefined) {
+  if (decision.runs === undefined) deps = answeringValues(definition, deps);
+  if (decision.runs !== undefined) {
     const rule = <R>(written: R): R => (decision.translate?.rules.get(written as object) as R | undefined) ?? written;
     const node = <N>(written: N): N => (decision.translate?.nodes.get(written as object) as N | undefined) ?? written;
-    return interpret(decision.runs ?? decision.expression, scope, {
+    return interpret(decision.runs, scope, {
       observe: (written, value) => observe(rule(written), value),
       distinguish: (distinction, outcome) => distinguish(rule(distinction), outcome),
       ...(onPending === undefined ? {} : { onPending }),
       ...(iterate === undefined ? {} : {
         iterate: (within, steps) => iterate(node(within), steps.map(step => ({ ...step, distinction: rule(step.distinction) }))),
-        parts: new Set(independentParts(decision.runs ?? decision.expression) ?? []),
+        parts: new Set<never>(declarationChecks.parts?.(decision.runs) ?? []),
       }),
       invoke: (name, argument) => invokeDependency(name, Object.hasOwn(definition.dependencies, name) ? definition.dependencies[name] : undefined, (resolved as Record<string, unknown> | undefined)?.[name], argument),
       arm: (guard, outcome) => arms.push({ decision: decision.id, guard, arm: outcome ? "holds" : "else" }),
@@ -1003,11 +801,3 @@ function answeringValues(definition: AnyBehavior, deps: unknown): unknown {
   return wrapped;
 }
 
-function formatIssues(
-  prefix: string,
-  issues: readonly { readonly path: string; readonly message: string }[],
-): string {
-  return `${prefix}: ${issues
-    .map(issue => `${issue.path}: ${issue.message}`)
-    .join("; ")}`;
-}
