@@ -8,7 +8,7 @@ import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { schemaAtPath } from "./schema.js";
-import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape } from "./schema.js";
+import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isTerm, termData } from "./rule.js";
 import type { Rule, TermData } from "./rule.js";
 
@@ -300,7 +300,6 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     ...requiredTags.flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
   try {
     const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
-    if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("Inductive proof does not support optional state fields");
     const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
     const stateOK = compiler.schema(machine.state as AnySchema, "s");
     const commandOK = compiler.schema(machine.command as AnySchema, "c");
@@ -375,7 +374,9 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
 function unchangedFormula(schema: AnySchema, before: string, after: string): string {
   if (schema.kind !== "object") return `${before} = ${after}`;
   const fields = Object.entries((schema as ObjectSchema<ObjectShape>).shape);
-  return `(${fields.map(([field, child]) => unchangedFormula(child, `${before}${access(field)}`, `${after}${access(field)}`)).join(" /\\ ") || "TRUE"})`;
+  return `(${fields.map(([field, child]) => child.kind === "optional"
+    ? `((${JSON.stringify(field)} \\in DOMAIN ${before} <=> ${JSON.stringify(field)} \\in DOMAIN ${after}) /\\ (${JSON.stringify(field)} \\in DOMAIN ${before} => ${unchangedFormula((child as OptionalSchema<unknown>).schema as AnySchema, `${before}${access(field)}`, `${after}${access(field)}`)}))`
+    : unchangedFormula(child, `${before}${access(field)}`, `${after}${access(field)}`)).join(" /\\ ") || "TRUE"})`;
 }
 
 function hasEffect(value: unknown): boolean {
@@ -594,14 +595,14 @@ export class Compiler {
       case "literal": type = `${value} = ${this.value((schema as LiteralSchema<string | number | boolean | null>).value, new Map())}`; break;
       case "object": {
         const fields = Object.entries((schema as ObjectSchema<ObjectShape>).shape);
-        type = fields.length === 0 ? `${value} = {{}}` : `(DOMAIN ${value} = ${set(fields.map(([field]) => JSON.stringify(field)))} /\\ ${fields.map(([field, child]) => this.schema(child, `${value}${access(field)}`)).join(" /\\ ")})`;
+        type = fields.length === 0 ? `${value} = {{}}` : `(${this.domainAndFields(fields, [], value)})`;
         break;
       }
       case "variants": {
         const sum = schema as AnyVariantsSchema;
         type = `(${sum.variantTags.map(tag => {
           const fields = sum.variants[tag]!.shape as ObjectShape;
-          return `(${value}${access(sum.discriminant)} = ${JSON.stringify(tag)} /\\ DOMAIN ${value} = ${set([sum.discriminant, ...Object.keys(fields)].map(field => JSON.stringify(field)))}${Object.entries(fields).map(([field, child]) => ` /\\ ${this.schema(child, `${value}${access(field)}`)}`).join("")})`;
+          return `(${value}${access(sum.discriminant)} = ${JSON.stringify(tag)} /\\ ${this.domainAndFields(Object.entries(fields), [sum.discriminant], value)})`;
         }).join(" \\/ ")})`;
         break;
       }
@@ -615,6 +616,21 @@ export class Compiler {
     }
     const constraints = schema.invariants.map(rule => this.rule(rule, new Map(), value));
     return constraints.length ? `(${type} /\\ ${constraints.join(" /\\ ")})` : type;
+  }
+
+  // The keys a record has and the schema of each field. A field that may be left out is in the domain or not: `DOMAIN` holds the keys that are always there, at most the declared
+  // ones, and a present optional field has the schema of what it holds.
+  private domainAndFields(fields: ReadonlyArray<readonly [string, AnySchema]>, always: readonly string[], value: string): string {
+    const optional = fields.filter(([, child]) => child.kind === "optional");
+    const required = [...always, ...fields.filter(([, child]) => child.kind !== "optional").map(([field]) => field)];
+    const all = [...always, ...fields.map(([field]) => field)];
+    const domain = optional.length === 0
+      ? `DOMAIN ${value} = ${set(all.map(field => JSON.stringify(field)))}`
+      : `${set(required.map(field => JSON.stringify(field)))} \\subseteq DOMAIN ${value} /\\ DOMAIN ${value} \\subseteq ${set(all.map(field => JSON.stringify(field)))}`;
+    const constraints = fields.map(([field, child]) => child.kind === "optional"
+      ? `(${JSON.stringify(field)} \\in DOMAIN ${value} => ${this.schema((child as OptionalSchema<unknown>).schema as AnySchema, `${value}${access(field)}`)})`
+      : this.schema(child, `${value}${access(field)}`));
+    return [domain, ...constraints].join(" /\\ ");
   }
 
   private carrier(schema: AnySchema): string {
