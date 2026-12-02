@@ -118,7 +118,7 @@ const names = new Map([["state", "S"], ["command", "C"]]);
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
 const tlaErrors: string[] = [];
 const tlaValue = async (formula: string, stateText: string, commandText: string, table: string[] = []): Promise<boolean | null> => {
-  const rank = table.length === 0 ? [] : [`Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`, "RankOf(x) == CHOOSE i \\in 1..Len(Rank): Rank[i] = x"];
+  const rank = table.length === 0 ? [] : [`Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`];
   const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", ...rank, "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
     "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
   try {

@@ -119,7 +119,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
 function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
-  if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer, a string, an enum or a boolean: compare it with == or !=";
+  if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something TLA+ cannot order: compare it with == or !=";
   if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
   if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
   if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (values of different kinds); compare values of one kind";
@@ -250,7 +250,6 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     formula: transition.each
       ? compiler.paired(transition.holds, transition.each, schemaAtPath(machine.state as never, transition.each.path)?.kind)
       : compiler.condition(transition.holds, new Map([["before", "previous"], ["after", "state"]]), "state") }));
-  const copiesText = options.copies.map(command => compiler.commandValue(command)).join(", ");
   const variables = ["state", "previous", "version", "status", "pc", "snap", "plan", "readVersion", "unsupported"];
   const keep = (...changed: string[]) => `UNCHANGED <<${variables.filter(item => !changed.includes(item)).join(", ")}>>`;
   const set1 = (variable: string, value: string) => `${variable}' = [${variable} EXCEPT ![p] = ${value}]`;
@@ -258,9 +257,9 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
     "CONSTANT Null",
-    ...compiler.rankLines(),
     `VARIABLES ${variables.join(", ")}`,
-    `Copies == <<${copiesText}>>`,
+    `Copies == <<${options.copies.map(command => compiler.commandValue(command)).join(", ")}>>`,
+    ...compiler.rankLines(),
     `Step(s, c) == ${step}`,
     `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0 /\\ unsupported = FALSE`,
     `        /\\ status = [p \\in 1..${copies} |-> "idle"] /\\ pc = [p \\in 1..${copies} |-> 0]`,
@@ -414,7 +413,6 @@ const signed = (text: string): string => text.startsWith("-") ? `(${text})` : te
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
   private next = 0;
-  // The strings written so far, which `rankLines` puts in code point order: TLA+ orders integers only, so an ordering of text goes through the place of each string in that table.
   private readonly strings = new Set<string>();
   private ranked = false;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
@@ -750,11 +748,7 @@ export class Compiler {
       const order = this.comparable(rule, names);
       const operator = rule.operator === "==" ? "=" : rule.operator === "!=" ? "#" : rule.operator;
       const left = this.value(rule.left, operands), right = this.value(rule.right, operands);
-      if (order === "text") {
-        this.ranked = true;
-        return `(RankOf(${left}) ${operator} RankOf(${right}))`;
-      }
-      // Booleans have no order: `<` and `>` never hold and `<=` and `>=` hold when the two are equal, as `compares` answers.
+      if (order === "text") return this.ranked = true, `((CHOOSE i \\in 1..Len(Rank): Rank[i] = ${left}) ${operator} (CHOOSE i \\in 1..Len(Rank): Rank[i] = ${right}))`;
       if (order === "boolean") return operator === "<=" || operator === ">=" ? `(${left} = ${right})` : `((${left} = ${right}) /\\ FALSE)`;
       return `(${left} ${operator} ${right})`;
     }
@@ -844,10 +838,6 @@ export class Compiler {
         if (schema === undefined) return undefined;
         if (schema.kind === "literal" && (schema as LiteralSchema<string | number | boolean | null>).value === null) return "null";
         if (schema.kind === "object" && Object.keys((schema as ObjectSchema<ObjectShape>).shape).length === 0) return "empty object";
-        if (schema.kind === "literal") {
-          const literal = (schema as LiteralSchema<string | number | boolean | null>).value;
-          return typeof literal === "number" ? "integer" : typeof literal;
-        }
         return schema.kind === "int64" ? "integer" : schema.kind;
       }
       return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : Array.isArray(operand) ? "array" : undefined;
@@ -855,18 +845,10 @@ export class Compiler {
     const left = kindOf(rule.left), right = kindOf(rule.right);
     let order: "integer" | "text" | "boolean" = "integer";
     if (rule.operator !== "==" && rule.operator !== "!=") {
-      const family = (kind: string | undefined) => kind === undefined ? undefined : kind === "integer" ? "integer" : kind === "string" || kind === "enum" ? "text" : kind === "boolean" ? "boolean" : kind;
-      const families = [family(left), family(right)];
-      const known = families.filter(kind => kind !== undefined);
-      const first = known[0];
-      const unorderable = known.find(kind => kind !== "integer" && kind !== "text" && kind !== "boolean");
-      if (this.proving) {
-        const other = [left, right].find(kind => kind !== undefined && kind !== "integer");
-        if (other !== undefined) throw new SpecificationError(`TLA+ translation cannot order ${other === "enum" ? "an enum" : `a ${other}`} with ${rule.operator}: the proof engine orders integers only. Compare with == or !=, or check the machine with checkMachine`);
-      } else if (unorderable !== undefined) {
-        throw new SpecificationError(`TLA+ translation cannot order ${/^[aeiou]/.test(unorderable) ? "an" : "a"} ${unorderable} with ${rule.operator}: it orders integers, text (strings and enums, in code point order) and booleans. Compare with == or !=`);
-      } else if (known.some(kind => kind !== first)) {
-        throw new SpecificationError(`TLA+ translation cannot order ${left ?? "a value"} with ${right ?? "a value"}: TLC refuses to compare values of two kinds. Compare values of one kind`);
+      const text = (kind?: string) => kind === "string" || kind === "enum" ? "text" : kind;
+      const kinds = [text(left), text(right)].filter(kind => kind !== undefined), first = kinds[0];
+      if (kinds.some(kind => kind !== first || !(first === "integer" || (!this.proving && (first === "text" || first === "boolean"))))) {
+        throw new SpecificationError(`TLA+ translation cannot order ${left ?? "a value"} with ${right ?? "a value"} by ${rule.operator}: it orders integers, strings, enums and booleans of one kind. Compare with == or !=`);
       }
       if (first === "text" || first === "boolean") order = first;
     }
@@ -877,11 +859,10 @@ export class Compiler {
     return order;
   }
 
-  // The table an ordering of text reads, once every string of the module has been written: none where no rule orders text.
   rankLines(): string[] {
     if (!this.ranked) return [];
     const table = [...this.strings].sort(compareText);
-    return [`Rank == <<${table.map(item => tlaString(item)).join(", ")}>>`, "RankOf(x) == CHOOSE i \\in 1..Len(Rank): Rank[i] = x"];
+    return [`Rank == <<${table.map(item => tlaString(item)).join(", ")}>>`];
   }
 
   term(data: TermData, names: Names): string {
