@@ -5,7 +5,7 @@ name: lean
 # finishes this workflow in seconds: the translator, the translation validation, and the semantics of rules, expressions,
 # equality, machines, schemas and domains that the proof writes out.
 on:
-  workflow_call:
+  workflow_call: {}
 
 permissions:
   contents: read
