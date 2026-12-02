@@ -20,8 +20,8 @@ theorem creach_mem {m : Machine} {maxc : Nat} (hinit : ∀ s ∈ m.initial, s �
     s ∈ m.states ∧ p ∈ m.states := by
   induction h with
   | init hs => exact ⟨hinit _ hs, hinit _ hs⟩
-  | start _ _ _ _ hs' _ ih => exact ⟨hs', ih.1⟩
-  | next _ _ _ _ hs' _ ih => exact ⟨hs', ih.1⟩
+  | start _ _ _ _ _ hs' _ ih => exact ⟨hs', ih.1⟩
+  | next _ _ _ _ _ hs' _ ih => exact ⟨hs', ih.1⟩
 
 /-- What `checkMachineTla` reports as held of the paired transitions is true of every step TypeScript makes. -/
 theorem cheld_paired_sound {m : Machine} {maxc : Nat} {ps : List PairedRule} (hc : m.CComplete maxc)
@@ -35,7 +35,7 @@ theorem cheld_paired_sound {m : Machine} {maxc : Nat} {ps : List PairedRule} (hc
 
 /-- What `checkMachineTla` reports as broken by a paired transition is true of the machine: a step that changed the state and
 that `refusedBy` refuses. -/
-theorem cbroken_paired_sound {m : Machine} {maxc : Nat} {ps : List PairedRule}
+theorem cbroken_paired_sound {m : Machine} {maxc : Nat} {ps : List PairedRule} (hacc : m.CAccepts maxc)
     (hinit : ∀ s ∈ m.initial, s ∈ m.states) (hall : m.PairedRegularAll ps)
     (hok : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TypeOK m.translate t q)
     {t tp : TRec} {q : List TRec} {d : Nat} {st : Bool} {tl : TRec} (ht : TCReach m.translate maxc t tp q d st tl)
@@ -43,7 +43,7 @@ theorem cbroken_paired_sound {m : Machine} {maxc : Nat} {ps : List PairedRule}
     (hchanged : TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some false)
     (hb : r.translate.eval (transEnvOf tp t) = some false) :
     ∃ s p qs d' st' l, CReach m maxc s p qs d' st' l ∧ r.ok p s = false := by
-  obtain ⟨s, p, qs, l, hs, hse, hpe, _⟩ := creach_backward hok ht
+  obtain ⟨s, p, qs, l, hs, hse, hpe, _⟩ := creach_backward hacc hok ht
   subst hse
   subst hpe
   obtain ⟨hsm, hpm⟩ := creach_mem hinit hs

@@ -157,21 +157,24 @@ inductive PReach (m : Machine) (C : FlatSchema) : Rec → Prop
       PReach m C s'
 
 /-- An invariant that is defined on both sides says the same on both. -/
-theorem invariant_iff {S : FlatSchema} {s : Rec} (hs : S.sok s) {r : Rule} (hr : r.ok (gammaOf S []) = true) :
+theorem invariant_iff {S : FlatSchema} {s : Rec} (hs : S.sok s) {r : Rule} (hr : r.ok (gammaOf S []) = true)
+    (hfit : r.fits { state := s, command := [] }) :
     r.translate.eval { state := encFields s, command := [], locals := [] } = some true ↔
     r.ts { state := s, command := [] } = true := by
   have hc : FlatSchema.sok [] ([] : Rec) := ⟨by simp, by simp, by simp⟩
   have h := Rule.agree (gammaOf_typed hs hc) r hr
   have henc : (Env.enc { state := s, command := [] } : TEnv) = { state := encFields s, command := [], locals := [] } := rfl
   rw [henc] at h
-  rw [h]
+  rw [h hfit]
   simp
 
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run
 of the machine reaches. -/
 theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
-    (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty) :
+    (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
+    (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
+    (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c }) :
     ∀ s, PReach m C s → S.sok s ∧ ∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true := by
   intro s hs
   induction hs with
@@ -179,12 +182,12 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
     obtain ⟨hok, hinvs⟩ := ob.init (encFields _) (List.mem_map_of_mem hmem)
     have hsok := (FlatSchema.sok_iff S _).mpr hok
     refine ⟨hsok, fun r hr => ?_⟩
-    exact (invariant_iff hsok (hinv r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
+    exact (invariant_iff hsok (hinv r hr) (hfitInv _ hsok r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
   | step hprev hc hev ih =>
     rename_i s c s'
     obtain ⟨hsok, hholds⟩ := ih
     have htyped := gammaOf_typed hsok hc
-    obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate
+    obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
     rw [her] at hev
     simp only [Option.some.injEq] at hev
     subst hev
@@ -192,11 +195,11 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
       ((FlatSchema.sok_iff C c).mp hc)
       (fun f hf => by
         obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
-        exact (invariant_iff hsok (hinv r0 hr0)).mpr (hholds r0 hr0))
+        exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0))
       (encFields r) htr
     obtain ⟨hok', hinv'⟩ := hstep
     have hsok' := (FlatSchema.sok_iff S r).mpr hok'
     refine ⟨hsok', fun r0 hr0 => ?_⟩
-    exact (invariant_iff hsok' (hinv r0 hr0)).mp (hinv' r0.translate (List.mem_map_of_mem hr0))
+    exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinv' r0.translate (List.mem_map_of_mem hr0))
 
 end ChiselTla

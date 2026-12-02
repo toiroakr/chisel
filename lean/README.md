@@ -75,7 +75,7 @@ Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over e
 writes one that does. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans and enums), `FlatSchema.tok` what
 `Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`). `Obligations` states the theorems of the module over
 `tok`, and `prove_sound` shows they hold of every state of `PReach` (any command the command schema allows), for a machine without
-effects. Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and the
+effects `prove_sound` carries the range premise (`Rule.fits`, `Expr.fits`) of the invariants and the update at every state the schemas allow. The backward results of `Budget.lean` and `PairedMachine.lean` (`budget_exceeded`, `cbroken_paired_sound`) take `Machine.CAccepts`, as `cbroken_*` do, since `CReach` takes a step only where the plan is accepted whole (`Machine.PlanOk`). Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and the
 transition and precondition theorems.
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
