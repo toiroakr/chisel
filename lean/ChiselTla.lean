@@ -5,3 +5,4 @@ import ChiselTla.Machine
 import ChiselTla.Sound
 import ChiselTla.Run
 import ChiselTla.Interleave
+import ChiselTla.Paired

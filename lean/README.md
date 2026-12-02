@@ -60,6 +60,13 @@ write that changed the state (`iheld_sound`), and a violation it reports is one 
 `ibroken_transition_sound`). A configuration where a command emitted a command is left out (`unsupported`, which only grows), and
 an effect that writes a key the state does not have is left out too, since TypeScript throws on it.
 
+Transitions paired by a key (`ChiselTla/Paired.lean`): for `each: { path, by }` over an array, `Compiler.paired` writes the elements of
+the two states as `before[i]` and `after[j]`, requires the keys of each array to be distinct, and holds the rule to every pair
+with one key; `refusedBy` of `src/world.ts` looks the partner up by the key. `tPaired_eq` proves that TLC evaluates the former to
+what the latter computes (`tUnique_eq`, `tPairs_eq`), when every element has a key, the keys are scalars (a boolean, an integer, a
+tag or null; two object keys are not covered), TLC can compare them, and TLC evaluates the rule on every pair as TypeScript does.
+Wiring it into the held and broken theorems of a machine, and the transitions paired by the keys of a record, are not done yet.
+
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
