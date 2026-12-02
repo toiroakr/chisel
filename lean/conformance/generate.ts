@@ -86,6 +86,11 @@ for (let index = 0; index + 2 < compares.length; index += 61) {
   const a = compares[index]!, b = compares[index + 1]!, c = compares[index + 2]!;
   rules.push((a as any).$and(b), (a as any).$or(b), (a as any).$not(), (a as any).$and(b).$or(c), (a as any).$not().$and((b as any).$not()));
 }
+// a field that is absent on the right of a connective, which TLC and tla-ts do not read once the left side settles the answer
+for (const side of [state.flag.$eq(true), state.flag.$eq(false)]) {
+  rules.push((side as any).$or(state.missing.$eq(1)), (side as any).$and(state.missing.$eq(1)),
+    (side as any).$or(state.inner.missing.$eq("a")), (side as any).$and(state.inner.missing.$eq("a")));
+}
 // quantifiers over the arrays of the state, whose elements are named for the body
 for (const list of [state.list, state.words, state.objs, state.none, state.missing]) {
   rules.push(list.$all((element: Term) => element.$eq(1)), list.$any((element: Term) => element.$eq(1)),

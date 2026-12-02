@@ -507,14 +507,17 @@ def TForm.eval (e : TEnv) : TForm → Option Bool
     let b ← r.eval e
     op.tla a b
   | .not r => (r.eval e).map (!·)
-  | .and a b => do
-    let x ← a.eval e
-    let y ← b.eval e
-    pure (x && y)
-  | .or a b => do
-    let x ← a.eval e
-    let y ← b.eval e
-    pure (x || y)
+  | .and a b =>
+    -- `/\` is evaluated left to right and stops at FALSE, as TLC and tla-ts do: the right side is not read then.
+    match a.eval e with
+    | some false => some false
+    | some true => b.eval e
+    | none => none
+  | .or a b =>
+    match a.eval e with
+    | some true => some true
+    | some false => b.eval e
+    | none => none
   | .all of n each =>
     match of.eval e with
     | some (.seq xs) => tAll (fun x => each.eval (e.bind n x)) xs

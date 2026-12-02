@@ -156,11 +156,13 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
   | and a b iha ihb =>
     intro hok
     simp only [Rule.ok, Bool.and_eq_true] at hok
-    simp [Rule.translate, TForm.eval, Rule.ts, iha hok.1, ihb hok.2]
+    simp only [Rule.translate, TForm.eval, Rule.ts, iha hok.1]
+    cases ts e a <;> simp [ihb hok.2]
   | or a b iha ihb =>
     intro hok
     simp only [Rule.ok, Bool.and_eq_true] at hok
-    simp [Rule.translate, TForm.eval, Rule.ts, iha hok.1, ihb hok.2]
+    simp only [Rule.translate, TForm.eval, Rule.ts, iha hok.1]
+    cases ts e a <;> simp [ihb hok.2]
   | all of n each ih => intro hok; simp [Rule.ok] at hok
   | any of n each ih => intro hok; simp [Rule.ok] at hok
 

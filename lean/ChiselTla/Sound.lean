@@ -177,24 +177,22 @@ theorem Rule.sound :
     cases hx : a.translate.eval e.enc with
     | none => simp [hx] at h
     | some x =>
-      cases hy : b.translate.eval e.enc with
-      | none => simp [hx, hy] at h
-      | some y =>
-        simp [hx, hy] at h
-        subst h
-        simp [Rule.ts, iha e hx, ihb e hy]
+      cases x with
+      | false => simp [hx] at h; subst h; simp [Rule.ts, iha e hx]
+      | true =>
+        simp only [hx] at h
+        simp [Rule.ts, iha e hx, ihb e h]
   | or a b iha ihb =>
     intro e z h
     simp only [Rule.translate, TForm.eval] at h
     cases hx : a.translate.eval e.enc with
     | none => simp [hx] at h
     | some x =>
-      cases hy : b.translate.eval e.enc with
-      | none => simp [hx, hy] at h
-      | some y =>
-        simp [hx, hy] at h
-        subst h
-        simp [Rule.ts, iha e hx, ihb e hy]
+      cases x with
+      | true => simp [hx] at h; subst h; simp [Rule.ts, iha e hx]
+      | false =>
+        simp only [hx] at h
+        simp [Rule.ts, iha e hx, ihb e h]
   | all of n each ih =>
     intro e b h
     simp only [Rule.translate, TForm.eval] at h
