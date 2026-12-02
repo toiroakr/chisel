@@ -598,9 +598,11 @@ function satisfyComparison(rule: CompareRule, value: unknown, stepAt: StepAt | u
     return chosen === undefined ? value : writeAt(value, path, () => chosen);
   }
   const move = (measure === "value" ? named : undefined) ?? step;
+  // A step that cannot go on (the last Date, the last time of the day) hands the bound back, which `!=` then leaves by the other side.
+  const above = operator === ">" || operator === "!=" ? move(bound, 1) : undefined;
   const target =
     operator === ">" || operator === "!="
-      ? move(bound, 1)
+      ? operator === "!=" && above === bound ? move(bound, -1) : above
       : operator === "<"
         ? move(bound, -1)
         : bound;

@@ -45,7 +45,8 @@ export function offGridEquality(
       if (subject === undefined || subject.measure !== "value") return undefined;
       const collection = resolve(subject.path);
       const held = collection?.kind === "array" ? (collection as ArraySchema<unknown>).element : undefined;
-      const element = held?.kind === "optional" ? (held as OptionalSchema<unknown>).schema : held;
+      let element = held;
+      while (element?.kind === "optional") element = (element as OptionalSchema<unknown>).schema;
       return element !== undefined && holdsNoDecimal(element, "==", rule.other)
         ? `compares ${nameOf(subject.path, label, labels)}[] with ${String(rule.other)}, which no ${decimalLabel(element as DecimalSchema)} holds: ${describeRule(rule, label, labels)}`
         : undefined;

@@ -2,6 +2,9 @@ import "./decimal.js";
 import "./kinds/temporal.js";
 import "./kinds/rational.js";
 import "./checks.js";
+import { installEvaluators } from "./model.js";
+
+installEvaluators();
 export type {} from "temporal-spec/global";
 
 export {

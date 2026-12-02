@@ -99,6 +99,9 @@ describe("the translation is checked against the TypeScript it came from", () =>
     expect(report.status).toBe("mismatch");
     expect(report.reason).toMatch(/does not agree with the TypeScript evaluation: at state 1 and command true TypeScript gives \[state \|-> 2/);
     expect(report.mismatches).toHaveLength(1);
+    // The checker explores at least the initial state, so none explored means it was never run.
+    expect([report.states, report.generatedStates]).toStrictEqual([0, 0]);
+    expect(report.trace).toBeUndefined();
   });
 
   it("finds a translation whose state domain is not the one TypeScript enumerates", async () => {

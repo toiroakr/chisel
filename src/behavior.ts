@@ -561,7 +561,7 @@ function validated<B extends AnyBehavior>(
     }
     parsedEffects.push(parsedEffect.value);
   }
-  (definition.protocol as ProtocolRules | undefined)?.check(parsedEffects as Record<string, unknown>[], definition.effects.discriminant, { input, value: parsedResult.value });
+  (definition.protocol as ProtocolRules | undefined)?.check?.(parsedEffects as Record<string, unknown>[], definition.effects.discriminant, { input, value: parsedResult.value });
   return {
     result: parsedResult.value as BehaviorResult<B>,
     effects: parsedEffects as BehaviorEffect<B>[],

@@ -112,11 +112,15 @@ export async function validateTranslation<State, Command>(
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
   const states = domainOf(machine.state as never, domainLimit).values as State[];
   const { states: reached, complete } = reachable(machine, commands, limit);
-  const all: { state: State; command: Command }[] = reached.flatMap(state => commands.map(command => ({ state, command })));
-  // A spread over every pair rather than the first ones, so that a late state or command is tried too.
-  const stride = all.length > limit ? all.length / limit : 1;
-  const chosen = all.length > limit ? Array.from({ length: limit }, (_, index) => all[Math.floor(index * stride)]!) : all;
-  const validation: TranslationValidation = { status: complete && all.length <= limit ? "validated" : "sampled", pairs: chosen.length, of: all.length };
+  const total = reached.length * commands.length;
+  // A spread over every pair rather than the first ones, so that a late state or command is tried too; only the pairs chosen are made, since there may be hundreds of millions.
+  const count = Math.min(total, limit);
+  const stride = total > limit ? total / limit : 1;
+  const chosen = Array.from({ length: count }, (_, index) => {
+    const at = Math.floor(index * stride);
+    return { state: reached[Math.floor(at / commands.length)]!, command: commands[at % commands.length]! };
+  });
+  const validation: TranslationValidation = { status: complete && total <= limit ? "validated" : "sampled", pairs: chosen.length, of: total };
 
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state)}, ${render(pair.command)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);

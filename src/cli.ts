@@ -271,6 +271,9 @@ const modelCheckCommand = defineCommand({
     if (args.engine === "tla" && args.maxStates !== undefined) {
       throw new Error("--max-statesは--engine tlaでは使えません");
     }
+    if (args.engine !== "tla" && args.validationLimit !== undefined) {
+      throw new Error("--validation-limit is only used with --engine tla");
+    }
     const machines = await loadSpecifications(args.file, args.name);
     const options = {
       ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),

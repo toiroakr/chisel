@@ -328,7 +328,10 @@ export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), 
   if (isTerm(value)) return value;
   if (atom(value)) {
     if (isDecimal(value)) return snapshotValue(value);
-    if (value instanceof Date) return snapshotValue(value);
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) throw new Error("Model constants cannot be an invalid Date");
+      return snapshotValue(value);
+    }
     if (value && typeof value === "object" && !isDecimal(value) && !isRational(value) && !String(value.constructor?.name).startsWith("Plain") && value.constructor?.name !== "Instant") throw new Error("Unsupported model constant");
     return value;
   }
@@ -541,6 +544,14 @@ function evaluate(operator: string, node: Node, left: unknown, right: unknown): 
   const found = evaluators[operator];
   if (found === undefined) throw new Error(`No way to work out ${operator}`);
   return found(node as never, left, right);
+}
+// What the analyses install, since a declaration made with the package root calls none of the builders above that register these.
+export function installEvaluators(): void {
+  evaluators.concat = concatOf as Evaluate;
+  for (const name of ["add", "subtract", "multiply", "divide"]) evaluators[name] = arithmeticOf as Evaluate;
+  evaluators.temporal = temporalOf as Evaluate;
+  evaluators.quotient = quotientOf as Evaluate;
+  evaluators.round = roundOf as Evaluate;
 }
 function operate(node: Operation, left: unknown, right: unknown): unknown {
   try {

@@ -107,8 +107,8 @@ function compile(template: unknown): (scope: unknown) => unknown {
   if (typeof template !== "object" || template === null) return () => template;
   if (isTerm(template)) return reader(template);
   if (template instanceof Date) {
-    const copy = new Date(template.getTime());
-    return () => copy;
+    const time = template.getTime();
+    return () => new Date(time);
   }
   const below = (child: unknown) => compile(child);
   const node = nodeOf(template);
@@ -118,7 +118,7 @@ function compile(template: unknown): (scope: unknown) => unknown {
     return build(node as never, below);
   }
   if (Array.isArray(template) || Object.getPrototypeOf(template) === Object.prototype) {
-    const entries = Object.entries(Object.freeze(template)).map(([key, item]) => [key, below(item)] as const);
+    const entries = Object.entries(template).map(([key, item]) => [key, below(item)] as const);
     return Array.isArray(template)
       ? scope => entries.map(([, item]) => item(scope))
       : scope => Object.fromEntries(entries.map(([key, item]) => [key, item(scope)]));

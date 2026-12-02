@@ -2,7 +2,7 @@
 import { SpecificationError, formatIssues } from "./errors.js";
 import { brokenProtocol } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
-import { holds } from "./rule.js";
+import { copyOf, holds } from "./rule.js";
 import type { AnyBehavior, BehaviorInput } from "./behavior.js";
 import type { Tags, VariantOf } from "./schema.js";
 
@@ -47,12 +47,14 @@ export async function checkProtocol<B extends AnyBehavior>(
   for (const given of inputs) {
     const parsed = definition.input.parse(given);
     if (!parsed.success) throw new SpecificationError(formatIssues("Invalid input", parsed.issues));
-    const input = structuredClone(parsed.value) as BehaviorInput<B>;
+    // The subject gets a copy of its own, so that rewriting it cannot make an `only` rule hold; copyOf keeps Decimal, Rational and Temporal values as they are.
+    const input = copyOf(parsed.value) as BehaviorInput<B>;
+    const asked = copyOf(parsed.value);
     const calls: string[] = [];
     let undeclared: string | undefined;
     const api = new Proxy({}, {
       get: (_target, key) => typeof key !== "string" ? undefined : (fields: object = {}) => {
-        const call = definition.effects.parse({ [definition.effects.discriminant]: key, ...fields });
+        const call = definition.effects.parse({ ...fields, [definition.effects.discriminant]: key });
         if (!call.success) {
           undeclared ??= `${key} is not a call ${definition.name} declares${definition.effects.variantTags.includes(key) ? " with those fields" : ` (${definition.effects.variantTags.join(", ")})`}`;
           throw new SpecificationError(`${definition.name} made a call it does not declare: ${key}`);
@@ -62,9 +64,9 @@ export async function checkProtocol<B extends AnyBehavior>(
       },
     }) as EffectApi<B>;
     try { await subject(api, input); } catch { /* the code may fail for its own reasons; the calls it made before are still held to the declaration */ }
-    const unkept = undeclared === undefined ? brokenProtocol(protocol, calls, rule => holds(rule, { input, value: undefined })) : undefined;
-    if (undeclared !== undefined) failures.push({ input, calls, reason: undeclared });
-    else if (unkept !== undefined) failures.push({ input, calls, reason: `Protocol ${unkept.name} does not hold` });
+    const unkept = undeclared === undefined ? brokenProtocol(protocol, calls, rule => holds(rule, { input: asked, value: undefined })) : undefined;
+    if (undeclared !== undefined) failures.push({ input: asked, calls, reason: undeclared });
+    else if (unkept !== undefined) failures.push({ input: asked, calls, reason: `Protocol ${unkept.name} does not hold` });
   }
   return { status: failures.length === 0 ? "passed" : "failed", checked: inputs.length, exhaustive: domain?.exhaustive ?? false, failures };
 }

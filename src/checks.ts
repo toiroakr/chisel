@@ -235,10 +235,8 @@ declarationChecks.parts = runs => independentParts(runs) as readonly never[] | u
 // Not schemaAtPath: that stops at a sum so a match selects its discriminant,
 // while a term reaches a field through a nested sum any of whose cases declares it.
 function reachesPath(schema: Schema<unknown>, keys: readonly string[]): boolean {
-  const unwrapped =
-    (schema as { readonly kind?: string }).kind === "optional"
-      ? (schema as OptionalSchema<unknown>).schema
-      : schema;
+  let unwrapped = schema;
+  while ((unwrapped as { readonly kind?: string }).kind === "optional") unwrapped = (unwrapped as OptionalSchema<unknown>).schema;
   const [key, ...rest] = keys;
   if (key === undefined) {
     return true;

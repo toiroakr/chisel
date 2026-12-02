@@ -117,6 +117,25 @@ describe("code that makes its own calls, checked against the declaration", () =>
   const answers = { recheckExpiry: (input: { recheckedExpiry?: Date }) => input.recheckedExpiry };
   const run = (code: (api: Record<string, (fields?: object) => unknown>, input: any) => unknown) => checkProtocol(prune, code as never, { inputs: [expired, renewed, { state: "unlisted" }], answers: answers as never });
 
+  it("records the call whose name it was made under, whatever the fields claim", async () => {
+    const report = await run(async (api, input) => {
+      if (input.state !== "listed") return;
+      await api.deleteWorkspace!({ type: "recheckExpiry" });
+    });
+    expect(report.status).toBe("failed");
+    expect(report.failures[0]!.calls).toStrictEqual(["deleteWorkspace"]);
+  });
+
+  it("holds an only rule to the input as it was given, not as the code rewrote it", async () => {
+    const report = await run(async (api, input) => {
+      if (input.state !== "listed") return;
+      await api.recheckExpiry!();
+      input.recheckedExpiry = day(1);
+      await api.deleteWorkspace!();
+    });
+    expect(report.failures.map(failure => failure.input)).toStrictEqual([renewed]);
+  });
+
   it("passes the right code", async () => {
     const report = await run(async (api, input) => {
       if (input.state !== "listed") return;

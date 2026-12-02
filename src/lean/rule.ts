@@ -100,7 +100,8 @@ function compare(operator: Operator, test: Test, left: unknown, right: unknown):
       return a === undefined || b === undefined || held(a, b);
     };
   };
-  return Object.freeze({ kind: "compare", operator, left, right }) as Rule;
+  const own = (operand: unknown) => operand instanceof Date ? new Date(operand.getTime()) : operand;
+  return Object.freeze({ kind: "compare", operator, left: own(left), right: own(right) }) as Rule;
 }
 
 export const lt = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("<", (a, b) => order(a, b) < 0, left, right);

@@ -33,7 +33,9 @@ describe("rawString", () => {
 
     const encoded = c.encode(c.rawString(), value);
     expect(encoded).toStrictEqual({ success: true, value });
-    expect(c.decode(c.rawString(), value)).toStrictEqual({ success: true, value });
+    const sent = JSON.parse(JSON.stringify((encoded as { value: unknown }).value));
+    expect(sent).toBe(value);
+    expect(c.decode(c.rawString(), sent)).toStrictEqual({ success: true, value });
   });
 
   it("stands in with a placeholder named after its field", () => {

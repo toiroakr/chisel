@@ -99,6 +99,7 @@ export function performSync<B extends AnyBehavior>(
   if (decision.kind === "todo") throw decision.refuse?.(definition.name, tag) ?? new SpecificationError(`The decision for ${tag} of ${definition.name} is still todo: ${decision.reason}`);
   if (decision.run === undefined) throw new SpecificationError(`${definition.name} decides ${tag} with code that only the full entry runs`);
   const execution = decision.run(scope);
+  if (typeof (execution as { then?: unknown } | undefined)?.then === "function") throw new SpecificationError(`${definition.name} answered a promise; the root runs a decision that answers its value`);
   const value = must(definition.result.parse(execution.result), "Invalid result");
   const outcome = (value as Record<string, unknown> | undefined)?.[(definition.result as { discriminant?: string }).discriminant ?? ""];
   for (const item of definition.ensures) {
@@ -106,7 +107,7 @@ export function performSync<B extends AnyBehavior>(
     if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe((item as { inner?: Rule }).inner ?? item.rule, "")}`);
   }
   const effects = execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
-  (definition.protocol as ProtocolRules | undefined)?.check(effects, definition.effects.discriminant, { input: scope, value });
+  (definition.protocol as ProtocolRules | undefined)?.check?.(effects, definition.effects.discriminant, { input: scope, value });
   return { result: value, effects } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
 }
 

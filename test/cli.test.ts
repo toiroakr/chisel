@@ -158,6 +158,12 @@ describe("chisel machines", () => {
     expect(stdoutOf(result)).toMatch(/undetermined/);
   });
 
+  it("refuses --validation-limit for an engine that has no translation to validate", async () => {
+    const result = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--validation-limit", "5"]);
+    expect(result.exitCode).toBe(1);
+    expect(String(result.error)).toMatch(/--validation-limit is only used with --engine tla/);
+  });
+
   it("executes a transition without choosing a persistence backend", async () => {
     const result = await run([
       "run-machine", fixture("examples/order-machine.ts"),
