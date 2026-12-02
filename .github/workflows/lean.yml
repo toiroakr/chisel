@@ -1,7 +1,7 @@
 name: lean
 
 # The Lean proof of the TLA+ translation (lean/). It runs when the proof or what it models changes: the translator, the
-# translation validation and the semantics of rules and equality that the proof writes out.
+# translation validation and the semantics of rules, expressions and equality that the proof writes out.
 on:
   push:
     branches: [main]
@@ -10,6 +10,7 @@ on:
       - "src/tla.ts"
       - "src/tla-validate.ts"
       - "src/rule.ts"
+      - "src/model.ts"
       - "src/equal.ts"
       - "src/text.ts"
       - ".github/workflows/lean.yml"
@@ -19,6 +20,7 @@ on:
       - "src/tla.ts"
       - "src/tla-validate.ts"
       - "src/rule.ts"
+      - "src/model.ts"
       - "src/equal.ts"
       - "src/text.ts"
       - ".github/workflows/lean.yml"

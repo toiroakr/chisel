@@ -6,7 +6,7 @@ The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and
 translation of `Compiler`). `ChiselTla/Agree.lean` proves that, for a rule or expression the translator accepts over a state and
 a command that keep what the schemas promise, the translated TLA+ is defined and means what TypeScript computes.
 
-Covered so far: booleans, integers, enum tags, null, arrays (the empty set in TLA+, so that it differs from every other value) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of two values of one kind (records by their fields in any order, arrays element by element), and the four orders of integers; integer linear terms (`2 * a + b + 3`); array lengths (`Len`); `and`, `or`, `not`; `bind` and `map` (soundness only, like the quantifiers); `all` and `any` over arrays (soundness only: the schema here does not give the kind of the elements, so the typing leaves them to the translation validation); `choose`.
+Covered so far: booleans, integers, enum tags, null, arrays (the empty set in TLA+, so that it differs from every other value) and records nested to any depth, read through paths (`state.a.b`); `==` and `!=` of two values of one kind (records by their fields in any order, arrays element by element), and the four orders of integers; integer linear terms (`2 * a + b + 3`); add, subtract and multiply of whole numbers (`Arith`, with the range of an integer TLC holds); a field that may be left out (one record per presence); array lengths (`Len`); `and`, `or`, `not`; `bind` and `map` (soundness only, like the quantifiers); `all` and `any` over arrays (soundness only: the schema here does not give the kind of the elements, so the typing leaves them to the translation validation); `choose`.
 `ChiselTla/Run.lean` adds the commands a step emits, the queue they wait in and the budget on the length of a run, as `follow` in
 `src/machine.ts` and the `Next` of the translated module have them: the head of the queue is run and what it emits goes to the end.
 TLC reports a state or an emitted command the schemas do not take as `TypeOK` broken, so it is part of what TLC found held. Given
@@ -38,7 +38,7 @@ definition serves both sides, so the proof shows the two sides agree, and the ca
 
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
-syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
+The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
 
 ## Does the model compute what chisel computes?
 
@@ -62,8 +62,12 @@ npx tsx lean/conformance/generate.ts lean/conformance/vectors.json   # from the 
 cd lean && mise exec -- lake build conformance && mise exec -- lake exe conformance conformance/vectors.json
 ```
 
+The conformance vectors are rules (`holds` and the formula printed for it). Arithmetic and `choose` expressions are not among them: the
+model of `arith` rests on soundness (`Expr.sound`) and on the translation validation, which compares the translated `Step` with
+`evaluateCommand` for every reachable state.
+
 ```sh
 cd lean
-mise install     # Lean 4.36.0, pinned in mise.toml (or use elan: lean-toolchain pins the same version)
+mise install     # Lean 4.36.0, pinned in mise.toml for Apple Silicon macOS (elsewhere use elan: lean-toolchain pins the same version)
 mise exec -- lake build
 ```
