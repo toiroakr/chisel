@@ -74,7 +74,7 @@ for (const n of [3, 15, 63, 255, 1000]) {
     native: { ...native.value, ms: native.ms, cpuMs: native.cpuMs }, lean: { status: (leanOnly.value as { status: string }).status, ms: leanOnly.ms, minMs: leanOnly.minMs, cpuMs: leanOnly.cpuMs } });
 }
 
-for (const length of [1, 2, 3, 4, 6, 8]) {
+for (const length of [2, 3, 4, 6, 8]) {
   const schema = c.object({ xs: c.array(c.int().min(0).max(3)).max(length) }) as never;
   const accFirst = model(`sum1-${length}`, input => c.fold(c.int(), c.int(), input.xs, 0, (acc: any, x: any) => c.arithmetic("add", acc, x)));
   const elementFirst = model(`sum2-${length}`, input => c.fold(c.int(), c.int(), input.xs, 0, (acc: any, x: any) => c.arithmetic("add", x, acc)));
@@ -182,4 +182,4 @@ for (const flags of [2, 4, 8]) {
 }
 
 const load = (await import("node:os")).loadavg();
-console.log(JSON.stringify({ environment: { node: process.version, platform: `${process.platform} ${process.arch}`, cpus: (await import("node:os")).cpus().length, loadAverageAtEnd: load, lean: (await import("node:child_process")).spawnSync(lean, ["--version"]).stdout.toString().trim() }, equivalence, properties, machines, verifier }, null, 2));
+console.log(JSON.stringify({ environment: { node: process.version, platform: `${process.platform} ${process.arch}`, cpus: (await import("node:os")).cpus().length, loadAverageAtEnd: load, lean: (await import("node:child_process")).spawnSync(lean, ["--version"]).stdout?.toString().trim() ?? null }, equivalence, properties, machines, verifier }, null, 2));

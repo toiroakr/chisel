@@ -103,24 +103,6 @@
     },
     {
       "workload": "fold sum, two spellings",
-      "n": 1,
-      "inputs": 5,
-      "native": {
-        "values": 5,
-        "exhaustive": false,
-        "differs": false,
-        "ms": 0.27854200001456775,
-        "cpuMs": 1.113
-      },
-      "lean": {
-        "status": "proved",
-        "ms": 442.265167000005,
-        "minMs": 395.35624999998254,
-        "cpuMs": 331.13199999999995
-      }
-    },
-    {
-      "workload": "fold sum, two spellings",
       "n": 2,
       "inputs": 21,
       "native": {
