@@ -43,9 +43,17 @@ structure Pos where
   field : String
   deriving DecidableEq, Repr
 
+/-- One part of a linear term: a field weighed by a whole number. -/
+structure Part where
+  coef : Int
+  pos : Pos
+  deriving Repr
+
 inductive Term where
   | lit (v : Scalar)
   | pos (p : Pos)
+  /-- `$.a.$plus($.b)`: the parts weighed by whole numbers plus a constant (`LinearTermData` in `src/rule.ts`). -/
+  | linear (parts : List Part) (const : Int)
   deriving Repr
 
 inductive Op where
@@ -89,9 +97,18 @@ def Env.read (e : Env) : Pos → Option Scalar
 
 /-! ## The source: what `src/rule.ts` and `src/model.ts` compute -/
 
+/-- The sum of the parts; absent where a part is absent, and where it is not an integer. -/
+def sumParts (e : Env) : List Part → Option Int
+  | [] => some 0
+  | p :: rest =>
+    match e.read p.pos, sumParts e rest with
+    | some (.int n), some m => some (p.coef * n + m)
+    | _, _ => none
+
 def Term.ts (e : Env) : Term → Option Scalar
   | .lit v => some v
   | .pos p => e.read p
+  | .linear parts c => (sumParts e parts).map (fun n => .int (n + c))
 
 /-- `ordering` in `src/rule.ts`: a number for two integers, equal or `NaN` for two booleans, `NaN` between kinds. -/
 def ordering : Scalar → Scalar → Option Int
@@ -151,6 +168,8 @@ def TEnv.read (e : TEnv) : Pos → Option TVal
 inductive TTerm where
   | lit (v : TVal)
   | access (p : Pos)
+  /-- `(2 * s.a + c.b + 3)`: `Compiler.term` in `src/tla.ts`. -/
+  | linear (parts : List Part) (const : Int)
 
 inductive TForm where
   | cmp (op : Op) (l r : TTerm)
@@ -162,9 +181,18 @@ inductive TExpr where
   | term (t : TTerm)
   | ite (c : TForm) (yes no : TExpr)
 
+/-- `+` and `*` of TLA+ are defined on integers only. -/
+def tsumParts (e : TEnv) : List Part → Option Int
+  | [] => some 0
+  | p :: rest =>
+    match e.read p.pos, tsumParts e rest with
+    | some (.int n), some m => some (p.coef * n + m)
+    | _, _ => none
+
 def TTerm.eval (e : TEnv) : TTerm → Option TVal
   | .lit v => some v
   | .access p => e.read p
+  | .linear parts c => (tsumParts e parts).map (fun n => .int (n + c))
 
 /-- `=` and `#` hold of any two values; an order holds of two integers and means nothing else. -/
 def Op.tla : Op → TVal → TVal → Option Bool
@@ -202,6 +230,7 @@ def TExpr.eval (e : TEnv) : TExpr → Option TVal
 def Term.translate : Term → TTerm
   | .lit v => .lit v.enc
   | .pos p => .access p
+  | .linear parts c => .linear parts c
 
 def Rule.translate : Rule → TForm
   | .cmp op l r => .cmp op l.translate r.translate
@@ -225,6 +254,7 @@ def Env.Typed (Γ : Schema) (e : Env) : Prop :=
 def Term.ty (Γ : Schema) : Term → Option Ty
   | .lit v => some v.ty
   | .pos p => Γ p
+  | .linear parts _ => if parts.all (fun p => Γ p.pos == some .int) then some .int else none
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool

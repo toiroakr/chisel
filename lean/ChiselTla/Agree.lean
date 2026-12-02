@@ -14,6 +14,26 @@ theorem Scalar.enc_read (e : Env) (p : Pos) : e.enc.read p = (e.read p).map Scal
   · exact lookup_map Scalar.enc e.state f
   · exact lookup_map Scalar.enc e.command f
 
+/-- The sum of the parts is the same on both sides, and defined, when every part is an integer field. -/
+theorem sumParts_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
+    ∀ parts : List Part, parts.all (fun p => Γ p.pos == some .int) = true →
+      ∃ n, sumParts e parts = some n ∧ tsumParts e.enc parts = some n := by
+  intro parts
+  induction parts with
+  | nil => intro _; exact ⟨0, rfl, rfl⟩
+  | cons p rest ih =>
+    intro hall
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at hall
+    obtain ⟨m, hm, hm'⟩ := ih hall.2
+    obtain ⟨s, hs, hty⟩ := h p.pos .int hall.1
+    cases s with
+    | int n =>
+      refine ⟨p.coef * n + m, ?_, ?_⟩
+      · simp [sumParts, hs, hm]
+      · simp [tsumParts, Scalar.enc_read, hs, Scalar.enc, hm']
+    | bool b => simp [Scalar.ty] at hty
+    | tag t => simp [Scalar.ty] at hty
+
 /-- A term has the same value on both sides. -/
 theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
     (ht : t.ty Γ = some ty) :
@@ -28,6 +48,15 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
     simp only [Term.translate, TTerm.eval]
     rw [Scalar.enc_read, hs]
     rfl
+  | linear parts c =>
+    simp only [Term.ty] at ht
+    split at ht
+    · rename_i hall
+      simp only [Option.some.injEq] at ht
+      subst ht
+      obtain ⟨n, hn, hn'⟩ := sumParts_agree h parts hall
+      exact ⟨.int (n + c), by simp [Term.ts, hn], rfl, by simp [Term.translate, TTerm.eval, hn', Scalar.enc]⟩
+    · simp at ht
 
 /-- Equality of encoded values is equality of values read the way `ordering` reads them. -/
 theorem Scalar.enc_eq (a b : Scalar) :
