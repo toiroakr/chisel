@@ -3,7 +3,7 @@ import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { interpret, nodeOf } from "./model.js";
 import type { AnySchema, ObjectSchema, ObjectShape } from "./schema.js";
-import { isTerm, termData } from "./rule.js";
+import { holds, isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 
 // Proof obligations written in Lean 4 from the models chisel already reads, and discharged by a `lean` the caller has. Lean is never a
@@ -246,22 +246,11 @@ function negativeZeros(value: unknown): unknown {
   return value;
 }
 
-// Whether two models answer alike for every input of `schema`. Chisel runs the models on the inputs it enumerates first (a difference
-// is `refuted`, with the input); otherwise Lean is asked, and anything it does not settle is `undetermined`.
-export async function proveEquivalent(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<LeanProofResult> {
-  const sampled = domainOf(schema, options.candidates ?? 256).values;
-  for (const input of sampled.flatMap(value => [value, negativeZeros(value)])) {
-    const answer = (model: unknown): { readonly value: unknown } | undefined => { try { return { value: interpret(model, input) }; } catch { return undefined; } };
-    const a = answer(left);
-    const b = answer(right);
-    if (a !== undefined && b !== undefined && !deepEqual(a.value, b.value)) return { status: "refuted", engine: "chisel", input, left: a.value, right: b.value };
-  }
-  let translated: ReturnType<typeof equivalenceSource>;
-  try { translated = equivalenceSource(left, right, schema); } catch (error) {
-    if (error instanceof Refusal) return { status: "undetermined", reason: `Lean has no translation of ${error.message}` };
-    throw error;
-  }
-  const { source, assumptions } = translated;
+type Checked = Extract<LeanProofResult, { status: "proved" | "undetermined" }>;
+
+// Asks Lean whether `source` is a proof, and reads what it says: a missing tool, a timeout, a failed proof search and a proof that rests on `sorry` are
+// all `undetermined`, never proved.
+async function checkSource(source: string, assumptions: readonly string[], options: LeanOptions): Promise<Checked> {
   const result = await run(options.lean ?? process.env.CHISEL_LEAN ?? "lean", source, options.timeoutMs ?? 60000);
   if (result.missing) return { status: "undetermined", reason: "no lean executable was found (set options.lean or CHISEL_LEAN)", source };
   if (result.code === null) return { status: "undetermined", reason: `lean did not finish: ${result.output.trim().slice(0, 300)}`, source };
@@ -270,4 +259,119 @@ export async function proveEquivalent(left: unknown, right: unknown, schema: Obj
     ?? (/does not depend on any axioms/.test(result.output) ? [] : undefined);
   if (axioms === undefined || axioms.includes("sorryAx")) return { status: "undetermined", reason: `lean accepted it with ${axioms === undefined ? "an unreadable axiom list" : "sorry"}`, source };
   return { status: "proved", engine: "lean", axioms, assumptions, signedZero: "not told apart", source };
+}
+
+// The inputs of the schema chisel tries before asking Lean, each also with its zeros as -0.
+const sampledInputs = (schema: ObjectSchema<ObjectShape>, limit: number | undefined): unknown[] =>
+  domainOf(schema, limit ?? 256).values.flatMap(value => [value, negativeZeros(value)]);
+
+const attempt = (model: unknown, input: unknown): { readonly value: unknown } | undefined => { try { return { value: interpret(model, input) }; } catch { return undefined; } };
+
+// Whether two models answer alike for every input of `schema`. Chisel runs the models on the inputs it enumerates first (a difference
+// is `refuted`, with the input); otherwise Lean is asked, and anything it does not settle is `undetermined`.
+export async function proveEquivalent(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<LeanProofResult> {
+  for (const input of sampledInputs(schema, options.candidates)) {
+    const a = attempt(left, input);
+    const b = attempt(right, input);
+    if (a !== undefined && b !== undefined && !deepEqual(a.value, b.value)) return { status: "refuted", engine: "chisel", input, left: a.value, right: b.value };
+  }
+  let translated: ReturnType<typeof equivalenceSource>;
+  try { translated = equivalenceSource(left, right, schema); } catch (error) {
+    if (error instanceof Refusal) return { status: "undetermined", reason: `Lean has no translation of ${error.message}` };
+    throw error;
+  }
+  return checkSource(translated.source, translated.assumptions, options);
+}
+
+// A property of models over every input of a schema, stated so that Lean proves it with no proof written by the user.
+//  - `relation`: `left` and `right` stand in the relation for every input that keeps `given` (an algebraic law is a relation between two spellings:
+//    idempotence is `f(f(x)) == f(x)`, commutativity `f(a, b) == f(b, a)`, associativity, monotonicity is `f(a) <= f(b)` given `a <= b` over two fields,
+//    a conditional inverse `g(f(x)) == x` given a rule on `x`).
+//  - `fold`: `invariant`, a rule on the accumulator written with `selfTerm`, holds of the result of the fold for every list the schema allows. Lean
+//    proves it by induction on the list: it holds of the first value, and each step keeps it for any element the schema allows.
+//  - `map`: `every`, a rule on an element (`selfTerm`), holds of every element of the answer of the map, for every list.
+export type Property =
+  | { readonly kind: "relation"; readonly left: unknown; readonly operator: "==" | "!=" | "<" | "<=" | ">" | ">="; readonly right: unknown; readonly given?: Rule }
+  | { readonly kind: "fold"; readonly fold: unknown; readonly invariant: Rule }
+  | { readonly kind: "map"; readonly map: unknown; readonly every: Rule };
+
+export type PropertyResult =
+  | Checked
+  | { readonly status: "refuted"; readonly engine: "chisel"; readonly input: unknown; readonly answers: readonly unknown[] };
+
+const FOLD_INVARIANT = `theorem foldl_invariant (P : Int → Prop) (F : Int → Int → Int) (xs : List Int) (hs : ∀ a x, x ∈ xs → P a → P (F a x)) (init : Int) (h0 : P init) :
+    P (List.foldl F init xs) := by
+  induction xs generalizing init with
+  | nil => exact h0
+  | cons x t ih =>
+    simp only [List.foldl_cons]
+    exact ih (fun a y hy => hs a y (List.mem_cons_of_mem _ hy)) _ (hs init x (List.mem_cons_self ..) h0)
+`;
+
+// Numbers are compared as integers, as Lean's `Int` has one zero: `multiply(x, 0) == 0` holds at a negative `x` though chisel's `deepEqual` tells -0 from 0.
+const ordered = (operator: string, a: unknown, b: unknown): boolean => {
+  if (typeof a === "number" && typeof b === "number" && (operator === "==" || operator === "!=")) return (a === b) === (operator === "==");
+  if (operator === "==") return deepEqual(a, b);
+  if (operator === "!=") return !deepEqual(a, b);
+  if (typeof a !== "number" || typeof b !== "number") return true;
+  return operator === "<" ? a < b : operator === "<=" ? a <= b : operator === ">" ? a > b : a >= b;
+};
+
+export function propertySource(property: Property, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
+  const read = new Set<string>();
+  const scope: Scope = { names: new Map(), kinds: new Map() };
+  const element = (property.kind === "map" ? nodeOf(property.map) : property.kind === "fold" ? nodeOf(property.fold) : undefined);
+  if (property.kind === "relation") { fieldsRead(property.left, read); fieldsRead(property.right, read); if (property.given !== undefined) ruleFields(property.given, read, new Set()); }
+  else fieldsRead(property.kind === "fold" ? property.fold : property.map, read);
+  const { declarations, hypotheses, assumptions, elements } = declare(schema, read, scope);
+  const given: string[] = [];
+  if (property.kind === "relation" && property.given !== undefined) {
+    given.push(`(hg : ${proposition(property.given, scope)})`);
+    assumptions.push("the given condition");
+  }
+  const header = (statement: string) => `theorem property ${[...declarations, ...hypotheses, ...given].join(" ")} :\n    ${statement}`;
+  const facts = (list: string) => (elements.get(list) ?? []).map(name => `have _ := ${name} x hx;`).join(" ");
+  const finish = (statement: string, proof: string, lemmas = "") => ({ source: `${lemmas}${header(statement)} := by\n  ${proof}\n#print axioms property\n`, assumptions });
+  if (property.kind === "relation") {
+    const a = expression(property.left, scope);
+    const b = expression(property.right, scope);
+    return finish(`${a} ${OPERATORS[property.operator]}\n    ${b}`, TACTIC);
+  }
+  if (property.kind === "fold") {
+    if (element?.kind !== "fold") return refuse("a fold property of something that is not a plain fold (a fold whose step is chosen with step() is a choice among folds, which has no induction here)");
+    const { step, initial, list } = foldParts(element, scope);
+    const invariant = (name: string) => proposition(property.invariant, { names: new Map([["", name]]), kinds: scope.kinds });
+    const closing = `(try dsimp only at ha ⊢); (repeat' split) <;> omega`;
+    const proof = `exact foldl_invariant (fun a => ${invariant("a")}) ${step} ${list} (by intro a x hx ha; ${facts(list)} ${closing}) ${initial} (by ${TACTIC})`;
+    return finish(`${invariant(`(List.foldl ${step} ${initial} ${list})`)}`, proof, FOLD_INVARIANT);
+  }
+  if (element?.kind !== "map") return refuse("a map property of something that is not a plain map (a map whose step is chosen with step() is a choice among maps)");
+  const list = expression(element.values, scope);
+  const mapped = expression(property.map, scope);
+  const proof = `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); (repeat' split) <;> omega`;
+  return finish(`∀ y, y ∈ ${mapped} → ${proposition(property.every, { names: new Map([["", "y"]]), kinds: scope.kinds })}`, proof);
+}
+
+export async function proveProperty(property: Property, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<PropertyResult> {
+  for (const input of sampledInputs(schema, options.candidates)) {
+    if (property.kind === "relation") {
+      if (property.given !== undefined && !holds(property.given, input)) continue;
+      const a = attempt(property.left, input);
+      const b = attempt(property.right, input);
+      if (a !== undefined && b !== undefined && !ordered(property.operator, a.value, b.value)) return { status: "refuted", engine: "chisel", input, answers: [a.value, b.value] };
+    } else {
+      const model = property.kind === "fold" ? property.fold : property.map;
+      const answer = attempt(model, input);
+      if (answer === undefined) continue;
+      const broken = property.kind === "fold" ? (holds(property.invariant, answer.value) ? [] : [answer.value])
+        : (Array.isArray(answer.value) ? answer.value : []).filter(item => !holds(property.every, item));
+      if (broken.length > 0) return { status: "refuted", engine: "chisel", input, answers: broken };
+    }
+  }
+  let translated: ReturnType<typeof propertySource>;
+  try { translated = propertySource(property, schema); } catch (error) {
+    if (error instanceof Refusal) return { status: "undetermined", reason: `Lean has no translation of ${error.message}` };
+    throw error;
+  }
+  return checkSource(translated.source, translated.assumptions, options);
 }

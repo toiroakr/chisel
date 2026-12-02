@@ -7,5 +7,6 @@ export type { MachineSpecification, MachineReport, MachineTrace } from "./machin
 export { invariant, transition } from "./world.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
 export type { TlaModule, InductiveProof } from "./tla.js";
-export { proveEquivalent } from "./lean-prove.js";
-export type { LeanOptions, LeanProofResult } from "./lean-prove.js";
+export { proveEquivalent, proveProperty } from "./lean-prove.js";
+export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
+export { selfTerm } from "./rule.js";

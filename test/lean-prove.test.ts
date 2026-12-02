@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
-import { equivalenceSource, proveEquivalent } from "../src/lean-prove.js";
+import { rootTerm, selfTerm } from "../src/rule.js";
+import { equivalenceSource, proveEquivalent, proveProperty, propertySource } from "../src/lean-prove.js";
+import type { Property } from "../src/lean-prove.js";
 
 const lean = process.env.CHISEL_LEAN ?? "lean";
 const hasLean = spawnSync(lean, ["--version"]).status === 0;
-const withLean = hasLean ? it : it.skip;
+const withLean = (name: string, body: () => Promise<void>) => (hasLean ? it : it.skip)(name, body, 120000);
 
 const schema = c.object({ a: c.int().min(0).max(1000), b: c.int().min(0), xs: c.array(c.int().min(0)) }) as never;
 const model = (id: string, build: (input: any) => any) => (c.model(id, build as never) as unknown as { expression: unknown }).expression;
@@ -61,5 +63,68 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
     const result = await proveEquivalent(large, plain, schema, { lean, candidates: 1 });
     expect(result.status).toBe("undetermined");
     expect(result.status === "undetermined" && result.reason).toContain("lean did not prove it");
+  });
+});
+
+const self = selfTerm<number>() as any;
+const pair = c.object({ a: c.int().min(0).max(1000), b: c.int().min(0).max(1000), c: c.int().min(0).max(1000) }) as never;
+const plus = (x: any, y: any) => c.arithmetic("add", x, y);
+const sumOf = model("sum of", input => c.fold(c.int(), c.int(), input.xs, 0, (acc: any, x: any) => plus(acc, x)));
+const sumOfSigned = model("sum of any", input => c.fold(c.int(), c.int(), input.ys, 0, (acc: any, x: any) => plus(acc, x)));
+const signed = c.object({ ys: c.array(c.int().min(-5).max(5)) }) as never;
+const clamp = model("clamp", input => c.choose(input.a.$gt(100), 100, input.a));
+
+describe("proveProperty: laws and inductions over every input, proved in Lean", () => {
+  const commutative: Property = { kind: "relation", left: model("l", i => plus(i.a, i.b)), operator: "==", right: model("r", i => plus(i.b, i.a)) };
+  const associative: Property = { kind: "relation", left: model("l", i => plus(plus(i.a, i.b), i.c)), operator: "==", right: model("r", i => plus(i.a, plus(i.b, i.c))) };
+
+  it("writes a fold property as an induction on the list with the schema invariants as hypotheses", () => {
+    const { source } = propertySource({ kind: "fold", fold: sumOf, invariant: self.$gte(0) }, schema);
+    expect(source).toContain("theorem foldl_invariant");
+    expect(source).toContain("exact foldl_invariant (fun a => (a ≥ 0))");
+    expect(source).toContain("#print axioms property");
+  });
+
+  it("refutes a law that fails with the input chisel ran, never by Lean", async () => {
+    const subtraction: Property = { kind: "relation", left: model("l", i => c.arithmetic("subtract", i.a, i.b)), operator: "==", right: model("r", i => c.arithmetic("subtract", i.b, i.a)) };
+    expect(await proveProperty(subtraction, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "refuted", engine: "chisel" });
+    const negative = await proveProperty({ kind: "fold", fold: sumOfSigned, invariant: self.$gte(0) }, signed, { lean: "/nonexistent/lean" });
+    expect(negative).toMatchObject({ status: "refuted", engine: "chisel" });
+  });
+
+  it("is undetermined where there is no lean, and names a construct it cannot translate", async () => {
+    expect(await proveProperty(commutative, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("no lean executable") });
+    const halved: Property = { kind: "relation", left: model("h", i => c.quotient(i.a, 2)), operator: "==", right: model("h", i => c.quotient(i.a, 2)) };
+    expect(await proveProperty(halved, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation quotient" });
+  });
+
+  withLean("proves commutativity, associativity and a conditional monotonicity of addition and clamping", async () => {
+    expect(await proveProperty(commutative, pair, { lean })).toMatchObject({ status: "proved", axioms: expect.not.arrayContaining(["sorryAx"]) });
+    expect(await proveProperty(associative, pair, { lean })).toMatchObject({ status: "proved" });
+    const clampMonotone: Property = { kind: "relation", left: clamp, operator: "<=", right: model("r", i => c.choose(i.b.$gt(100), 100, i.b)), given: (rootTerm<any>("a") as any).$lte((rootTerm<any>("b") as any)) };
+    expect(await proveProperty(clampMonotone, pair, { lean })).toMatchObject({ status: "proved", assumptions: expect.arrayContaining(["the given condition"]) });
+  });
+
+  withLean("does not prove monotonicity without the condition", async () => {
+    const result = await proveProperty({ kind: "relation", left: clamp, operator: "<=", right: model("r", i => c.choose(i.b.$gt(100), 100, i.b)) }, pair, { lean, candidates: 1 });
+    expect(result.status).toBe("undetermined");
+    expect(result.status === "undetermined" && result.reason).toContain("lean did not prove it");
+  });
+
+  withLean("proves by induction that a sum of non-negative elements is non-negative, for a list of any length", async () => {
+    const result = await proveProperty({ kind: "fold", fold: sumOf, invariant: self.$gte(0) }, schema, { lean });
+    expect(result).toMatchObject({ status: "proved", engine: "lean" });
+    expect(result.status === "proved" && result.source).toContain("foldl_invariant");
+  });
+
+  it("compares numbers as integers, so a law that holds up to -0 is not refuted", async () => {
+    const timesZero: Property = { kind: "relation", left: model("l", i => c.arithmetic("multiply", i.a, 0)), operator: "==", right: model("r", () => 0 as never) };
+    expect((await proveProperty(timesZero, c.object({ a: c.int().min(0) }) as never, { lean: "/nonexistent/lean" })).status).toBe("undetermined");
+  });
+
+  withLean("proves that every element a map answers is within the bound its body keeps", async () => {
+    const capped = model("capped", input => c.map(c.int(), c.int(), input.xs, (x: any) => c.choose(x.$gt(100), 100, x)));
+    expect(await proveProperty({ kind: "map", map: capped, every: self.$lte(100) }, schema, { lean })).toMatchObject({ status: "proved" });
+    expect((await proveProperty({ kind: "map", map: capped, every: self.$gte(1) }, schema, { lean })).status).toBe("refuted");
   });
 });

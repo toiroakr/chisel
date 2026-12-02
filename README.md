@@ -770,6 +770,24 @@ The answer has three cases:
 
 What it translates: integer fields and arrays of integers, `choose` over comparisons joined by `and`/`or`/`not`, `add`/`subtract`/`multiply`, `bind`, `map` and `fold`. Decimals, rationals, temporal values, strings, dependencies and `call` are not translated and give `undetermined`. The kernel's check is of the translated statement, so the correspondence between the translation and what chisel computes is the one `lean/README.md` describes for the TLA+ translation.
 
+## Proving laws and inductions with Lean
+
+`proveProperty(property, schema, options)` from `@toiroakr/chisel/verification` states a property over every input of a schema, translates it to Lean 4 and has Lean check it, with no proof written by the user. It answers as `proveEquivalent` does (`proved`, `refuted` with an input chisel ran, `undetermined` with a reason) and finds Lean the same way. A property is one of:
+
+- `{ kind: "relation", left, operator, right, given? }`: `left` and `right` stand in `==`, `!=`, `<`, `<=`, `>` or `>=` for every input that keeps `given`. An algebraic law is a relation between two spellings of a model: commutativity `f(a, b) == f(b, a)`, associativity, idempotence `f(f(x)) == f(x)`, monotonicity `f(a) <= f(b)` with `given` `a <= b`, a conditional inverse `g(f(x)) == x` with `given` a rule on `x`.
+- `{ kind: "fold", fold, invariant }`: a rule on the accumulator, written with `selfTerm`, holds of the result of the `fold` for a list of any length. Lean proves it by induction on the list: the invariant holds of the initial accumulator, and every step keeps it for any element the schema allows (`int().min(0)` on the elements is a hypothesis of that step).
+- `{ kind: "map", map, every }`: a rule on an element (`selfTerm`) holds of every element a `map` answers, for a list of any length.
+
+```ts
+import { proveProperty, selfTerm } from "@toiroakr/chisel/verification";
+
+const total = model("total", input => c.fold(c.int(), c.int(), input.amounts, 0, (sum, x) => c.arithmetic("add", sum, x)));
+await proveProperty({ kind: "fold", fold: total, invariant: selfTerm<number>().$gte(0) }, schema, { lean });
+// amounts: c.array(c.int().min(0)) → { status: "proved", ... }; with int().min(-5) the sum can fall below 0 → { status: "refuted", input, answers }
+```
+
+The scope is that of `proveEquivalent`: integer fields and arrays of integers, `choose` over comparisons, `add`/`subtract`/`multiply`, `bind`, `map` and `fold` written in place (a walk whose step is chosen with `step()` is refused); decimals, rationals, temporal values, strings, `quotient`/`divide`/`round`, dependencies and `call` give `undetermined` naming the construct, and equality is as integers (`-0` is not told apart from `0`; sampled inputs are also run with `-0`). An invariant of a fold is proved only when it is inductive: a true claim that needs a stronger invariant than the one written stays `undetermined` (a failed proof search says nothing about truth). Lean's `Int` is unbounded, where chisel's integers are safe integers, so a proof says nothing of a result that leaves the safe range.
+
 ## JSON boundaries and running a model
 
 `decode(schema, jsonValue)` converts parsed JSON into domain values and validates them. `encode(schema, domainValue)` validates domain values and returns JSON-compatible data. Both return the same `{ success, value }` / `{ success: false, issues }` shape as `schema.parse`; neither parses or prints JSON text itself. `schema.parse` continues to accept domain values only.
