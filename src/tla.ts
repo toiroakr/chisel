@@ -40,6 +40,20 @@ function outcomesDefinition(crashes: boolean): string[] {
   ];
 }
 
+// TypeScript reads the plan of a command whole before it performs the first effect and refuses all of it when one state an effect leaves,
+// one it leaves on failure or one command it emits is outside the domain. TypeOK sees only the outcome TLC chose, so `Plans` asks it of
+// the plan of every command `Next` takes: every command of the domain when nothing is queued, the head of the queue otherwise.
+function plansDefinition(): string[] {
+  return [
+    "PlanOK(s, c) == LET r == Step(s, c) IN",
+    "  IF \"effects\" \\in DOMAIN r THEN",
+    "    (\\A i \\in 1..Len(r.effects): r.effects[i].state \\in StateDomain /\\ IF r.effects[i].hasFailure THEN r.effects[i].failure \\in StateDomain ELSE TRUE)",
+    "    /\\ (\\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain)",
+    "  ELSE TRUE",
+    "Plans == IF pending = <<>> THEN \\A c \\in CommandDomain: PlanOK(state, c) ELSE PlanOK(state, Head(pending))",
+  ];
+}
+
 export function toTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
@@ -99,12 +113,13 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...next,
     "TypeOK == /\\ state \\in StateDomain /\\ \\A i \\in 1..Len(pending): pending[i] \\in CommandDomain",
     "Budget == pending = <<>> \\/ depth < MaxCommands",
+    ...(effectful ? plansDefinition() : []),
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
     "====",
   ].join("\n");
-  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} ${preconditions.map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget CHECK_DEADLOCK FALSE`;
+  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} ${preconditions.map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget${effectful ? " INVARIANT Plans" : ""} CHECK_DEADLOCK FALSE`;
   return { name, source, config, states: states.values.length, commands: commands.values.length };
 }
 
@@ -168,7 +183,9 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
     generatedStates: result.generatedStates, validation,
     reason: /^Inv\d+$/.test(violated)
       ? machine.invariants[Number(violated.slice(3))]?.name ?? violated
-      : /^Req\d+$/.test(violated)
+      : violated === "Plans"
+        ? "the plan of a command leaves the domain (a state an effect leaves, a state it leaves on failure or a command it emits is not one of the listed ones), and TypeScript refuses the whole plan"
+        : /^Req\d+$/.test(violated)
         ? `${Object.keys(machine.requires)[Number(violated.slice(3))]}: its precondition disagrees with whether it changes the state`
         : result.violation?.name ?? "An invariant was violated",
     ...(result.violation === undefined ? {} : { trace: result.violation.trace.map(step => ({

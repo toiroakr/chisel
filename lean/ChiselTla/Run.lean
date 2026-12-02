@@ -406,7 +406,78 @@ the outcomes of a command, TypeScript accepts the plan whole, which `TypeOK` of 
 outside the domain is refused by TypeScript though the success outcome of its other effects may be in it). -/
 def Machine.CAccepts (m : Machine) (maxc : Nat) : Prop :=
   ∀ s p qs d st l, CReach m maxc s p qs d st l → ∀ c os, m.outcomes s c = some os →
-    (∃ tos, m.translate.touts (encFields s) (encFields c) = some tos) → m.PlanOk s c
+    (∃ tos, m.translate.touts (encFields s) (encFields c) = some tos) →
+    (qs = [] ∧ c ∈ m.commands ∨ ∃ rest, qs = c :: rest) → m.PlanOk s c
+
+/-- What the module of `src/tla.ts` checks of a plan as the invariant `Plans` (an effectful machine only): where the plan of a command
+evaluates, every state an effect leaves, every state it leaves on failure and every command it emits is in the domain. -/
+def TMachine.PlanTOk (tm : TMachine) (t c : TRec) : Prop :=
+  ∀ tds rs xs em, tm.effects = some tds → tevalEffs { state := t, command := c } tds = some rs →
+    tm.emit.eval { state := t, command := c } = some (.seq xs) → temittedOf xs = some em →
+    (∀ p ∈ rs, p.1 ∈ tm.states ∧ ∀ f, p.2 = some f → f ∈ tm.states) ∧ ∀ e ∈ em, e ∈ tm.commands
+
+/-- `Plans` of the module: the plan of each command `Next` takes in the configuration, which is every command of the domain when
+nothing is queued and the head of the queue otherwise. -/
+def TMachine.PlansOk (tm : TMachine) (t : TRec) : List TRec → Prop
+  | [] => ∀ c ∈ tm.commands, tm.PlanTOk t c
+  | c :: _ => tm.PlanTOk t c
+
+/-- Where TLA+ defines the outcomes of a command and the plan is in the domain, TypeScript accepts the plan whole. -/
+theorem plan_of_tplan {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
+    (ht : m.translate.touts (encFields s) (encFields c) = some tos)
+    (hp : m.translate.PlanTOk (encFields s) (encFields c)) : m.PlanOk s c := by
+  intro ds hef
+  have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
+  have hemit : m.translate.emit = m.emit.translate := rfl
+  have hcr : m.translate.crashes = m.crashes := rfl
+  simp only [TMachine.touts, hef', hemit, hcr, hef, Option.map] at ht
+  cases hf : tevalEffs { state := encFields s, command := encFields c } (ds.map EffDecl.translate) with
+  | none => simp [hf] at ht
+  | some tr =>
+    cases he : m.emit.translate.eval { state := encFields s, command := encFields c } with
+    | none => simp [hf, he] at ht
+    | some w =>
+      cases w with
+      | seq tl =>
+        cases hq : temittedOf tl with
+        | none => simp [hf, he, hq] at ht
+        | some tem =>
+          obtain ⟨rs, hrs1, hrs2⟩ := tevalEffs_sound (e := { state := s, command := c }) ds hf
+          obtain ⟨v, hv, hvw⟩ := Expr.sound m.emit { state := s, command := c } he
+          cases v with
+          | arr xs =>
+            simp only [Val.enc, TVal.seq.injEq] at hvw
+            subst hvw
+            obtain ⟨em, hem, hem'⟩ := emittedOf_sound xs hq
+            have key := hp (ds.map EffDecl.translate) tr (encList xs) tem (by simp [hef', hef]) hf he hq
+            refine ⟨rs, xs, em, hrs1, ?_, hv, hem, ?_⟩
+            · intro p hpm
+              have hmem : encPair p ∈ tr := by rw [← hrs2]; exact List.mem_map_of_mem hpm
+              obtain ⟨hs, hfl⟩ := key.1 (encPair p) hmem
+              obtain ⟨s3, hs3, hs3e⟩ := List.mem_map.mp hs
+              have : s3 = p.1 := encFields_inj s3 p.1 hs3e
+              subst this
+              refine ⟨hs3, fun f hfs => ?_⟩
+              obtain ⟨f3, hf3, hf3e⟩ := List.mem_map.mp (hfl (encFields f) (by simp [encPair, hfs]))
+              have : f3 = f := encFields_inj f3 f hf3e
+              subst this
+              exact hf3
+            · intro e he'
+              obtain ⟨e3, he3, he3e⟩ := List.mem_map.mp (key.2 (encFields e) (by rw [← hem']; exact List.mem_map_of_mem he'))
+              have : e3 = e := encFields_inj e3 e he3e
+              subst this
+              exact he3
+          | bool _ => simp [Val.enc] at hvw
+          | int _ => simp [Val.enc] at hvw
+          | tag _ => simp [Val.enc] at hvw
+          | null => simp [Val.enc] at hvw
+          | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at hvw
+      | bool _ => simp [hf, he] at ht
+      | int _ => simp [hf, he] at ht
+      | str _ => simp [hf, he] at ht
+      | null => simp [hf, he] at ht
+      | emptyObject => simp [hf, he] at ht
+      | record _ => simp [hf, he] at ht
 
 /-- The outcome TLC chooses is the writing of an outcome TypeScript has. -/
 theorem outcome_of_touts {m : Machine} {s c : Rec} {tos : List (Outcome TRec)} {to : Outcome TRec}
@@ -445,7 +516,7 @@ theorem creach_backward {m : Machine} {maxc : Nat} (hacc : m.CAccepts maxc)
       have : e0 = e := encFields_inj e0 e he0e
       subst this
       exact he0
-    exact ⟨o.state, s, o.commands, c0, CReach.start hrs hc0 hos (hacc s p [] d st l hrs c0 os' hos ⟨_, he⟩) ho hs3 hcs, rfl, rfl, rfl, rfl⟩
+    exact ⟨o.state, s, o.commands, c0, CReach.start hrs hc0 hos (hacc s p [] d st l hrs c0 os' hos ⟨_, he⟩ (Or.inl ⟨rfl, hc0⟩)) ho hs3 hcs, rfl, rfl, rfl, rfl⟩
   | @next t tp c rest os to d st tl hr hlt he hto ih =>
     obtain ⟨s, p, qs, l, hrs, hse, hpe, hqe, hle⟩ := ih
     subst hse
@@ -472,7 +543,7 @@ theorem creach_backward {m : Machine} {maxc : Nat} (hacc : m.CAccepts maxc)
         subst this
         exact he0
       refine ⟨o.state, s, (if o.died then [] else qs') ++ o.commands, c0,
-        CReach.next hrs hlt hos (hacc s p (c0 :: qs') d st l hrs c0 os' hos ⟨_, he⟩) ho hs3 hcs, rfl, rfl, ?_, rfl⟩
+        CReach.next hrs hlt hos (hacc s p (c0 :: qs') d st l hrs c0 os' hos ⟨_, he⟩ (Or.inr ⟨qs', rfl⟩)) ho hs3 hcs, rfl, rfl, ?_, rfl⟩
       cases hd : o.died <;> simp [Outcome.map, hd, List.map_append]
 
 /-- Every configuration TypeScript reaches is the writing of one TLC reaches, once the validation passes. -/
@@ -487,6 +558,19 @@ theorem creach_forward {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
   | @next s p c rest os o d st l hr hlt he hpl ho hs' hcs ih =>
     have := TCReach.next ih hlt (hc _ _ _ _ _ _ hr c os he) (List.mem_map_of_mem ho)
     cases hd : o.died <;> simpa [Outcome.map, hd, List.map_append] using this
+
+/-- The premise of the backward results is what the `Plans` invariant of the module establishes: where TLC reaches no configuration whose
+plan leaves the domain, every plan TypeScript is given in a configuration it reaches is accepted whole. -/
+theorem caccepts_of_plans {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
+    (hpl : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → m.translate.PlansOk t q) : m.CAccepts maxc := by
+  intro s p qs d st l hr c os hos htouts hq
+  obtain ⟨tos, ht⟩ := htouts
+  have hplan := hpl _ _ _ _ _ _ (creach_forward hc hr)
+  rcases hq with ⟨hq0, hcm⟩ | ⟨rest, hqr⟩
+  · subst hq0
+    exact plan_of_tplan ht (hplan _ (List.mem_map_of_mem hcm))
+  · subst hqr
+    exact plan_of_tplan ht hplan
 
 /-! ## What TLC and TypeScript hold a step to -/
 
