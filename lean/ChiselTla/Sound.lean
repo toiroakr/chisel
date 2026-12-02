@@ -82,9 +82,6 @@ theorem Op.sound (op : Op) (a b : Val) {r : Bool} (h : op.tla a.enc b.enc = some
     simp [Op.ts, ordering]
     try omega
 
-theorem Env.enc_bind (e : Env) (n : String) (x : Val) : (e.bind n x).enc = e.enc.bind n x.enc := by
-  simp [Env.enc, Env.bind, TEnv.bind, encFields]
-
 theorem tAll_sound (f : TVal → Option Bool) (g : Val → Bool)
     (hfg : ∀ x b, f x.enc = some b → g x = b) :
     ∀ (xs : List Val) (b : Bool), tAll f (encList xs) = some b → xs.all g = b := by

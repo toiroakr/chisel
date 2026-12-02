@@ -607,6 +607,37 @@ abbrev Schema := Pos → Option Ty
 def Env.Typed (Γ : Schema) (e : Env) : Prop :=
   ∀ p t, Γ p = some t → ∃ v, e.read p = some v ∧ v.ty = t
 
+/-- The kind each element of the array a field holds has. The schema above names only the kind of a field (`arr`), so the elements of an
+array, which a quantifier or a `map` ranges over, are named here. A name bound by a quantifier, a `bind` or a `map` is a field of its own
+(`Root.local`), of the kind of the value it is bound to. -/
+abbrev Elems := Pos → Option Ty
+
+/-- No array is named: what the schemas of a machine give. -/
+def noElems : Elems := fun _ => none
+
+/-- The array the field holds has elements of the kind the schema names. -/
+def Env.ElemTyped (El : Elems) (e : Env) : Prop :=
+  ∀ p t, El p = some t → ∃ xs, e.read p = some (.arr xs) ∧ ∀ x ∈ xs, x.ty = t
+
+theorem Env.elemTyped_none (e : Env) : e.ElemTyped noElems := by
+  intro p t h; simp [noElems] at h
+
+/-- The schema inside the body of a quantifier, a `bind` or a `map` that names `n` for a value of kind `t`: the name is a field of that
+kind, read as a whole (a path into it names nothing, since the schema gives no shape to a record or an array it holds), and a name of
+an enclosing body that `n` shadows is no longer there. -/
+def Schema.bound (Γ : Schema) (n : String) (t : Ty) : Schema :=
+  fun p => if p.root = .local n then (if p.path = [] then some t else none) else Γ p
+
+/-- The arrays inside such a body: none of the names bound there holds an array whose elements are named, and an array of an enclosing
+body that `n` shadows is no longer there. -/
+def Elems.bound (El : Elems) (n : String) : Elems :=
+  fun p => if p.root = .local n then none else El p
+
+/-- The elements of the array a term reads, which only a field names. -/
+def Term.elem (El : Elems) : Term → Option Ty
+  | .pos p => El p
+  | _ => none
+
 def Term.ty (Γ : Schema) : Term → Option Ty
   | .lit v => some v.ty
   | .pos p => Γ p
@@ -625,51 +656,92 @@ def Term.fits (e : Env) : Term → Prop
 /-- `Term.fits` of every term the rule reads, including the right side of an `and` or `or` that a short circuit would not evaluate. This is
 conservative: it asks more than what is evaluated, so a result stated under it holds for fewer states than the model defines, and
 never claims anything where a term is out of range. -/
-def Rule.fits (e : Env) : Rule → Prop
-  | .cmp _ l r => l.fits e ∧ r.fits e
-  | .not r => r.fits e
-  | .and a b => a.fits e ∧ b.fits e
-  | .or a b => a.fits e ∧ b.fits e
-  | .all .. => True
-  | .any .. => True
+def Rule.fits : Env → Rule → Prop
+  | e, .cmp _ l r => l.fits e ∧ r.fits e
+  | e, .not r => r.fits e
+  | e, .and a b => a.fits e ∧ b.fits e
+  | e, .or a b => a.fits e ∧ b.fits e
+  | e, .all of n each =>
+    match of.ts e with
+    | some (.arr xs) => ∀ x ∈ xs, each.fits (e.bind n x)
+    | _ => True
+  | e, .any of n each =>
+    match of.ts e with
+    | some (.arr xs) => ∀ x ∈ xs, each.fits (e.bind n x)
+    | _ => True
 
-def Expr.fits (e : Env) : Expr → Prop
-  | .term t => t.fits e
-  | .choose c y n => c.fits e ∧ y.fits e ∧ n.fits e
-  | _ => True
+/-- The same for an expression: the terms it reads, the bodies of `bind` and `map` at the value and at each element, and the operands and the result of an
+arithmetic, which TLC refuses past 32 bits where TypeScript still computes it up to the safe integers. -/
+def Expr.fits : Env → Expr → Prop
+  | e, .term t => t.fits e
+  | e, .choose c y n => c.fits e ∧ y.fits e ∧ n.fits e
+  | e, .bind n t b =>
+    t.fits e ∧
+      match t.ts e with
+      | some v => b.fits (e.bind n v)
+      | none => True
+  | e, .map of n b =>
+    match of.ts e with
+    | some (.arr xs) => ∀ x ∈ xs, b.fits (e.bind n x)
+    | _ => True
+  | e, .arith op l r =>
+    l.fits e ∧ r.fits e ∧
+      match l.ts e, r.ts e with
+      | some (.int a), some (.int b) => tlcInt a = true ∧ tlcInt b = true ∧ tlcInt (op.apply a b) = true
+      | _, _ => True
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
 values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
 refuses two sequences whose elements it must compare and the schema here does not say what the elements are), or an equality of which
 one side is null (the model value `Null` is compared with every value, a sequence and a record included), and every side is typed. -/
-def Rule.ok (Γ : Schema) : Rule → Bool
-  | .cmp op l r =>
+def Rule.okIn : Schema → Elems → Rule → Bool
+  | Γ, _, .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
       | some a, some b => (a == b && a != .obj && a != .arr) || a == .null || b == .null
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
-  | .not r => r.ok Γ
-  | .and a b => a.ok Γ && b.ok Γ
-  | .or a b => a.ok Γ && b.ok Γ
-  -- A quantifier needs the kind of the elements, which the schema here does not give: it is covered by soundness
-  -- (`Sound.lean`) and the translation validation, not by this typing.
-  | .all .. => false
-  | .any .. => false
+  | Γ, El, .not r => r.okIn Γ El
+  | Γ, El, .and a b => a.okIn Γ El && b.okIn Γ El
+  | Γ, El, .or a b => a.okIn Γ El && b.okIn Γ El
+  -- A quantifier ranges over the array a field holds, of elements of the kind `El` names, and its body is read with the element a field.
+  | Γ, El, .all of n each =>
+    match of.elem El with
+    | some t => each.okIn (Γ.bound n t) (El.bound n)
+    | none => false
+  | Γ, El, .any of n each =>
+    match of.elem El with
+    | some t => each.okIn (Γ.bound n t) (El.bound n)
+    | none => false
 
-/-- Both branches of a choice have one kind. `bind`, `map` and arithmetic need the kind of what they work on, which the schema here
-does not give: they are covered by soundness (`Sound.lean`) and the translation validation, not by this typing. -/
-def Expr.ty (Γ : Schema) : Expr → Option Ty
-  | .term t => t.ty Γ
-  | .bind .. => none
-  | .map .. => none
-  | .arith .. => none
-  | .choose c y n =>
-    if c.ok Γ then
-      match y.ty Γ, n.ty Γ with
+/-- What a machine's schemas give: no array whose elements are named, so no quantifier. -/
+def Rule.ok (Γ : Schema) (r : Rule) : Bool := r.okIn Γ noElems
+
+/-- Both branches of a choice have one kind. A `bind` is read with the kind of its value, `arith` is of two integers, and a `map` of an
+array whose elements are named is an array. -/
+def Expr.tyIn : Schema → Elems → Expr → Option Ty
+  | Γ, _, .term t => t.ty Γ
+  | Γ, El, .choose c y n =>
+    if c.okIn Γ El then
+      match y.tyIn Γ El, n.tyIn Γ El with
       | some a, some b => if a = b then some a else none
       | _, _ => none
     else none
+  | Γ, El, .bind n t b =>
+    match t.ty Γ with
+    | some a => b.tyIn (Γ.bound n a) (El.bound n)
+    | none => none
+  | Γ, El, .map of n b =>
+    match of.elem El with
+    | some t =>
+      match b.tyIn (Γ.bound n t) (El.bound n) with
+      | some _ => some .arr
+      | none => none
+    | none => none
+  | Γ, El, .arith _ l r =>
+    if l.tyIn Γ El = some .int ∧ r.tyIn Γ El = some .int then some .int else none
+
+def Expr.ty (Γ : Schema) (x : Expr) : Option Ty := x.tyIn Γ noElems
 
 end ChiselTla

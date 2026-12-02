@@ -4,9 +4,10 @@ import ChiselTla.Equal
 /-!
 # The translation agrees with what TypeScript computes
 
-For a rule or an expression of the typed fragment (`Rule.ok`, `Expr.ty`: narrower than what `Compiler` accepts, which also writes
-quantifiers, `bind`, `map` and arithmetic, covered by the soundness results of `Sound.lean` and the translation validation) over a state
-and a command that keep what the schemas promise (`Env.Typed`) and whose linear terms stay in range (`Term.fits`), the translated TLA+ is
+For a rule or an expression of the typed fragment (`Rule.okIn`, `Expr.tyIn`: quantifiers, `bind`, `map` and arithmetic included; narrower
+than what `Compiler` accepts, which also writes a static `construct` and strings, covered by the soundness results of `Sound.lean` and the
+translation validation) over a state and a command that keep what the schemas promise (`Env.Typed`, and `Env.ElemTyped` for the elements of the
+arrays a quantifier or a `map` ranges over) and whose terms and arithmetic stay in range (`Rule.fits`, `Expr.fits`), the translated TLA+ is
 defined and means what TypeScript computes.
 -/
 namespace ChiselTla
@@ -222,15 +223,103 @@ theorem ok_eq_ty {Γ : Schema} {l r : Term} {op : Op} (hop : op = .eq ∨ op = .
   · exact Or.inr (Or.inl h1)
   · exact Or.inr (Or.inr h1)
 
-/-- A rule has the same outcome on both sides. -/
-theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
-    ∀ r : Rule, r.ok Γ = true → r.fits e → r.translate.eval e.enc = some (r.ts e) := by
+/-- A name bound in a body is read as the value it was bound to, and any other name or field as before. -/
+theorem Env.read_bind_other (e : Env) (n : String) (v : Val) (p : Pos) (h : p.root ≠ .local n) :
+    (e.bind n v).read p = e.read p := by
+  obtain ⟨r, path⟩ := p
+  cases r with
+  | state => rfl
+  | command => rfl
+  | «local» m =>
+    have hm : m ≠ n := fun hh => h (by simp [hh])
+    have hn : n ≠ m := fun hh => hm hh.symm
+    simp [Env.read, Env.bind, lookup, hn]
+
+theorem Env.read_bind_self (e : Env) (n : String) (v : Val) : (e.bind n v).read ⟨.local n, []⟩ = some v := by
+  simp [Env.read, Env.bind, lookup, Val.get]
+
+/-- What the schema promises still holds inside a body that names a value of the kind the schema gives it. -/
+theorem Env.Typed.bound {Γ : Schema} {e : Env} (h : e.Typed Γ) {v : Val} {t : Ty} (hv : v.ty = t) (n : String) :
+    (e.bind n v).Typed (Γ.bound n t) := by
+  intro p t' hp
+  by_cases hr : p.root = .local n
+  · by_cases hpath : p.path = []
+    · simp only [Schema.bound, hr, hpath, if_true, Option.some.injEq] at hp
+      obtain ⟨r, path⟩ := p
+      simp only at hr hpath
+      subst hr hpath hp
+      exact ⟨v, Env.read_bind_self e n v, hv⟩
+    · simp [Schema.bound, hr, hpath] at hp
+  · simp only [Schema.bound, hr, if_false] at hp
+    obtain ⟨w, hw, hwt⟩ := h p t' hp
+    exact ⟨w, by rw [Env.read_bind_other e n v p hr]; exact hw, hwt⟩
+
+theorem Env.ElemTyped.bound {El : Elems} {e : Env} (h : e.ElemTyped El) (v : Val) (n : String) :
+    (e.bind n v).ElemTyped (El.bound n) := by
+  intro p t hp
+  by_cases hr : p.root = .local n
+  · simp [Elems.bound, hr] at hp
+  · simp only [Elems.bound, hr, if_false] at hp
+    obtain ⟨xs, hxs, hxt⟩ := h p t hp
+    exact ⟨xs, by rw [Env.read_bind_other e n v p hr]; exact hxs, hxt⟩
+
+theorem Env.enc_bind (e : Env) (n : String) (x : Val) : (e.bind n x).enc = e.enc.bind n x.enc := by
+  simp [Env.enc, Env.bind, TEnv.bind, encFields]
+
+theorem tAll_map (f : TVal → Option Bool) (g : Val → Bool) :
+    ∀ (xs : List Val), (∀ x ∈ xs, f x.enc = some (g x)) → tAll f (xs.map Val.enc) = some (xs.all g) := by
+  intro xs
+  induction xs with
+  | nil => intro _; rfl
+  | cons x xs ih =>
+    intro h
+    simp only [List.map_cons, tAll, h x (List.mem_cons_self ..), ih (fun y hy => h y (List.mem_cons_of_mem _ hy)), List.all_cons]
+
+theorem tAny_map (f : TVal → Option Bool) (g : Val → Bool) :
+    ∀ (xs : List Val), (∀ x ∈ xs, f x.enc = some (g x)) → tAny f (xs.map Val.enc) = some (xs.any g) := by
+  intro xs
+  induction xs with
+  | nil => intro _; rfl
+  | cons x xs ih =>
+    intro h
+    simp only [List.map_cons, tAny, h x (List.mem_cons_self ..), ih (fun y hy => h y (List.mem_cons_of_mem _ hy)), List.any_cons]
+
+theorem tMap_map (f : Val → Option Val) (g : TVal → Option TVal) :
+    ∀ (xs : List Val), (∀ x ∈ xs, ∃ w, f x = some w ∧ g x.enc = some w.enc) →
+      ∃ ws, sMap f xs = some ws ∧ tMap g (xs.map Val.enc) = some (ws.map Val.enc) := by
+  intro xs
+  induction xs with
+  | nil => intro _; exact ⟨[], rfl, rfl⟩
+  | cons x xs ih =>
+    intro h
+    obtain ⟨w, hw, hg⟩ := h x (List.mem_cons_self ..)
+    obtain ⟨ws, hs, ht⟩ := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+    exact ⟨w :: ws, by simp [sMap, hw, hs], by simp [tMap, hg, ht]⟩
+
+/-- What a quantifier ranges over: the array a field holds, whose elements the schema names. -/
+theorem quantified_array {El : Elems} {e : Env} (hel : e.ElemTyped El) {of : Term} {t : Ty} (h : of.elem El = some t) :
+    ∃ p xs, of = .pos p ∧ of.ts e = some (.arr xs) ∧ of.translate.eval e.enc = some (.seq (xs.map Val.enc)) ∧ ∀ x ∈ xs, x.ty = t := by
+  cases of with
+  | pos p =>
+    obtain ⟨xs, hxs, hxt⟩ := hel p t h
+    refine ⟨p, xs, rfl, hxs, ?_, hxt⟩
+    simp only [Term.translate, TTerm.eval]
+    rw [Env.enc_read, hxs]
+    simp [Val.enc, encList_eq]
+  | lit _ => simp [Term.elem] at h
+  | linear _ _ => simp [Term.elem] at h
+  | length _ => simp [Term.elem] at h
+
+/-- A rule has the same outcome on both sides, a quantifier included: it ranges over an array a field holds, whose elements the schema
+names (`Elems`), and its body is read with the element as a field of that kind. -/
+theorem Rule.agreeIn :
+    ∀ (r : Rule) {Γ : Schema} {El : Elems} {e : Env}, e.Typed Γ → e.ElemTyped El → r.okIn Γ El = true → r.fits e →
+      r.translate.eval e.enc = some (r.ts e) := by
   intro r
   induction r with
   | cmp op l r =>
-    intro hok hfit
-    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record
-    -- or an array (or has null on a side, which TLC compares with every kind), and an order is between integers.
+    intro Γ El e h hel hok hfit
+    have hok : Rule.ok Γ (.cmp op l r) = true := hok
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
         (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ ((op = .eq ∨ op = .ne) ∧ (tl = .null ∨ tr = .null)) ∨
           (tl = .int ∧ tr = .int)) := by
@@ -241,7 +330,7 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
         · exact ⟨a, b, hl, hr, Or.inr (Or.inl ⟨hop, Or.inl hk⟩)⟩
         · exact ⟨a, b, hl, hr, Or.inr (Or.inl ⟨hop, Or.inr hk⟩)⟩
       · have hord : Rule.ok Γ (.cmp op l r) = (l.ty Γ == some .int && r.ty Γ == some .int) := by
-          cases op <;> simp_all [Rule.ok]
+          cases op <;> simp_all [Rule.ok, Rule.okIn]
         rw [hord] at hok
         simp only [Bool.and_eq_true, beq_iff_eq] at hok
         exact ⟨.int, .int, hok.1, hok.2, Or.inr (Or.inr ⟨rfl, rfl⟩)⟩
@@ -258,35 +347,130 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
       · exact Or.inr (Or.inr ⟨hat.trans k1, hbt.trans k2⟩))
     simp [Rule.translate, TForm.eval, Rule.ts, hae, hbe, ha, hb, hcmp]
   | not r ih =>
-    intro hok hfit
-    simp only [Rule.ok] at hok
-    simp [Rule.translate, TForm.eval, Rule.ts, ih hok hfit]
+    intro Γ El e h hel hok hfit
+    simp only [Rule.okIn] at hok
+    simp [Rule.translate, TForm.eval, Rule.ts, ih h hel hok hfit]
   | and a b iha ihb =>
-    intro hok hfit
-    simp only [Rule.ok, Bool.and_eq_true] at hok
-    simp only [Rule.translate, TForm.eval, Rule.ts, iha hok.1 hfit.1]
-    cases ts e a <;> simp [ihb hok.2 hfit.2]
+    intro Γ El e h hel hok hfit
+    simp only [Rule.okIn, Bool.and_eq_true] at hok
+    simp only [Rule.translate, TForm.eval, Rule.ts, iha h hel hok.1 hfit.1]
+    cases ts e a <;> simp [ihb h hel hok.2 hfit.2]
   | or a b iha ihb =>
-    intro hok hfit
-    simp only [Rule.ok, Bool.and_eq_true] at hok
-    simp only [Rule.translate, TForm.eval, Rule.ts, iha hok.1 hfit.1]
-    cases ts e a <;> simp [ihb hok.2 hfit.2]
-  | all of n each ih => intro hok _; simp [Rule.ok] at hok
-  | any of n each ih => intro hok _; simp [Rule.ok] at hok
+    intro Γ El e h hel hok hfit
+    simp only [Rule.okIn, Bool.and_eq_true] at hok
+    simp only [Rule.translate, TForm.eval, Rule.ts, iha h hel hok.1 hfit.1]
+    cases ts e a <;> simp [ihb h hel hok.2 hfit.2]
+  | all of n each ih =>
+    intro Γ El e h hel hok hfit
+    simp only [Rule.okIn] at hok
+    cases hE : of.elem El with
+    | none => simp [hE] at hok
+    | some t =>
+      rw [hE] at hok
+      simp only at hok
+      obtain ⟨p, xs, rfl, hts, hev, hxt⟩ := quantified_array hel hE
+      have hfit' : ∀ x ∈ xs, each.fits (e.bind n x) := by
+        simpa [Rule.fits, hts] using hfit
+      have hall := tAll_map (fun y => each.translate.eval (e.enc.bind n y)) (fun x => each.ts (e.bind n x)) xs
+        (fun x hx => by
+          have := ih (h.bound (hxt x hx) n) (hel.bound x n) hok (hfit' x hx)
+          simpa [Env.enc_bind] using this)
+      simp only [Rule.translate, TForm.eval, Rule.ts, hev, hts]
+      exact hall
+  | any of n each ih =>
+    intro Γ El e h hel hok hfit
+    simp only [Rule.okIn] at hok
+    cases hE : of.elem El with
+    | none => simp [hE] at hok
+    | some t =>
+      rw [hE] at hok
+      simp only at hok
+      obtain ⟨p, xs, rfl, hts, hev, hxt⟩ := quantified_array hel hE
+      have hfit' : ∀ x ∈ xs, each.fits (e.bind n x) := by
+        simpa [Rule.fits, hts] using hfit
+      have hany := tAny_map (fun y => each.translate.eval (e.enc.bind n y)) (fun x => each.ts (e.bind n x)) xs
+        (fun x hx => by
+          have := ih (h.bound (hxt x hx) n) (hel.bound x n) hok (hfit' x hx)
+          simpa [Env.enc_bind] using this)
+      simp only [Rule.translate, TForm.eval, Rule.ts, hev, hts]
+      exact hany
 
-/-- An expression has the same value on both sides. -/
-theorem Expr.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
-    ∀ (x : Expr) {ty : Ty}, x.ty Γ = some ty → x.fits e →
+/-- A rule of a machine, whose schemas name no array, has the same outcome on both sides. -/
+theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
+    ∀ r : Rule, r.ok Γ = true → r.fits e → r.translate.eval e.enc = some (r.ts e) :=
+  fun r hok hfit => Rule.agreeIn r h e.elemTyped_none hok hfit
+
+/-- An expression has the same value on both sides, with a `bind` read as the kind of its value, arithmetic on integers, and a `map` over
+an array whose elements the schema names. -/
+theorem Expr.agreeIn :
+    ∀ (x : Expr) {Γ : Schema} {El : Elems} {e : Env}, e.Typed Γ → e.ElemTyped El → ∀ {ty : Ty}, x.tyIn Γ El = some ty → x.fits e →
       ∃ v, x.ts e = some v ∧ v.ty = ty ∧ x.translate.eval e.enc = some v.enc := by
   intro x
   induction x with
-  | term t => intro ty hty hfit; exact Term.agree h hty hfit
-  | bind n t b ih => intro ty hty _; simp [Expr.ty] at hty
-  | map of n b ih => intro ty hty _; simp [Expr.ty] at hty
-  | arith op l r ihl ihr => intro ty hty _; simp [Expr.ty] at hty
+  | term t => intro Γ El e h hel ty hty hfit; exact Term.agree h hty hfit
+  | bind n t b ih =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
+    cases ht : t.ty Γ with
+    | none => simp [ht] at hty
+    | some a =>
+      rw [ht] at hty
+      simp only at hty
+      obtain ⟨v, hv, hvt, hve⟩ := Term.agree h ht hfit.1
+      have hfit' : b.fits (e.bind n v) := by
+        have := hfit.2
+        simpa [hv] using this
+      obtain ⟨w, hw, hwt, hwe⟩ := ih (h.bound hvt n) (hel.bound v n) hty hfit'
+      exact ⟨w, by simp [Expr.ts, hv, hw], hwt, by simp [Expr.translate, TExpr.eval, hve, Env.enc_bind] at hwe ⊢; exact hwe⟩
+  | map of n b ih =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
+    cases hE : of.elem El with
+    | none => simp [hE] at hty
+    | some t =>
+      rw [hE] at hty
+      simp only at hty
+      cases hb : b.tyIn (Γ.bound n t) (El.bound n) with
+      | none => simp [hb] at hty
+      | some tb =>
+        rw [hb] at hty
+        simp only [Option.some.injEq] at hty
+        subst hty
+        obtain ⟨p, xs, rfl, hts, hev, hxt⟩ := quantified_array hel hE
+        have hfit' : ∀ x ∈ xs, b.fits (e.bind n x) := by
+          simpa [Expr.fits, hts] using hfit
+        obtain ⟨ws, hs, ht⟩ := tMap_map (fun x => b.ts (e.bind n x)) (fun y => b.translate.eval (e.enc.bind n y)) xs
+          (fun x hx => by
+            obtain ⟨w, hw, -, hwe⟩ := ih (h.bound (hxt x hx) n) (hel.bound x n) hb (hfit' x hx)
+            exact ⟨w, hw, by simpa [Env.enc_bind] using hwe⟩)
+        refine ⟨.arr ws, by simp [Expr.ts, hts, hs], rfl, ?_⟩
+        simp [Expr.translate, TExpr.eval, hev, ht, Val.enc, encList_eq]
+  | arith op l r ihl ihr =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
+    split at hty
+    · rename_i hlr
+      simp only [Option.some.injEq] at hty
+      subst hty
+      obtain ⟨a, ha, hat, hae⟩ := ihl h hel hlr.1 hfit.1
+      obtain ⟨b, hb, hbt, hbe⟩ := ihr h hel hlr.2 hfit.2.1
+      cases a <;> simp [Val.ty] at hat
+      rename_i m
+      cases b <;> simp [Val.ty] at hbt
+      rename_i k
+      have hr : tlcInt (op.apply m k) = true := by
+        have := hfit.2.2
+        simp only [ha, hb] at this
+        exact this.2.2
+      have hs : safeInt (op.apply m k) = true := by
+        simp only [tlcInt, safeInt, Bool.and_eq_true, decide_eq_true_eq] at hr ⊢
+        omega
+      refine ⟨.int (op.apply m k), by simp [Expr.ts, ha, hb, hs], rfl, ?_⟩
+      simp [Expr.translate, TExpr.eval, hae, hbe, Val.enc, hr]
+    · simp at hty
   | choose c y n ihy ihn =>
-    intro ty hty hfit
-    simp only [Expr.ty] at hty
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
     split at hty
     · rename_i hok
       split at hty
@@ -296,14 +480,42 @@ theorem Expr.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
           simp only [Option.some.injEq] at hty
           subst hty
           subst hab
-          have hc := Rule.agree h c hok hfit.1
-          obtain ⟨s1, h1, t1, e1⟩ := ihy hya hfit.2.1
-          obtain ⟨s2, h2, t2, e2⟩ := ihn hnb hfit.2.2
+          have hc := Rule.agreeIn c h hel hok hfit.1
+          obtain ⟨s1, h1, t1, e1⟩ := ihy h hel hya hfit.2.1
+          obtain ⟨s2, h2, t2, e2⟩ := ihn h hel hnb hfit.2.2
           cases hcs : c.ts e
           · exact ⟨s2, by simp [Expr.ts, hcs, h2], t2, by simp [Expr.translate, TExpr.eval, hc, hcs, e2]⟩
           · exact ⟨s1, by simp [Expr.ts, hcs, h1], t1, by simp [Expr.translate, TExpr.eval, hc, hcs, e1]⟩
         · simp at hty
       · simp at hty
     · simp at hty
+
+/-- An expression of a machine, whose schemas name no array, has the same value on both sides. -/
+theorem Expr.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
+    ∀ (x : Expr) {ty : Ty}, x.ty Γ = some ty → x.fits e →
+      ∃ v, x.ts e = some v ∧ v.ty = ty ∧ x.translate.eval e.enc = some v.enc :=
+  fun x _ hty hfit => Expr.agreeIn x h e.elemTyped_none hty hfit
+
+/-! ### What the typing accepts and refuses -/
+
+section examples
+private def gN : Schema := fun p => if p = ⟨.state, ["n"]⟩ then some .int else if p = ⟨.state, ["flag"]⟩ then some .bool else none
+private def eXs : Elems := fun p => if p = ⟨.state, ["xs"]⟩ then some .int else none
+private def lx : Term := .pos ⟨.local "x", []⟩
+
+-- `bind` reads its value as the kind that value has, and arithmetic is of integers only.
+example : (Expr.bind "x" (.pos ⟨.state, ["n"]⟩) (.arith .add (.term lx) (.term (.lit (.int 1))))).ty gN = some .int := by decide
+example : (Expr.arith .mul (.term (.pos ⟨.state, ["n"]⟩)) (.term (.lit (.int (-2))))).ty gN = some .int := by decide
+example : (Expr.arith .add (.term (.pos ⟨.state, ["flag"]⟩)) (.term (.lit (.int 1)))).ty gN = none := by decide
+-- A name is typed only inside its body, and an inner name shadows an outer one of the same name.
+example : (Expr.term lx).ty gN = none := by decide
+example : (Expr.bind "x" (.pos ⟨.state, ["n"]⟩) (.bind "x" (.pos ⟨.state, ["flag"]⟩) (.term lx))).ty gN = some .bool := by decide
+-- `map` and the quantifiers range over an array whose elements the schema names, and refuse one it does not.
+example : (Expr.map (.pos ⟨.state, ["xs"]⟩) "x" (.arith .add (.term lx) (.term (.lit (.int 1))))).tyIn gN eXs = some .arr := by decide
+example : (Expr.map (.pos ⟨.state, ["ys"]⟩) "x" (.term lx)).tyIn gN eXs = none := by decide
+example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).okIn gN eXs = true := by decide
+example : (Rule.any (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.bool true)))).okIn gN eXs = false := by decide
+example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).ok gN = false := by decide
+end examples
 
 end ChiselTla
