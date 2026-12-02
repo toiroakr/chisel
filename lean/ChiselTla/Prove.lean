@@ -158,6 +158,22 @@ structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
     ∀ xs, m.translate.emit.eval { state := t, command := c, locals := [] } = some (.seq xs) →
       ∀ tem, temittedOf xs = some tem → ∀ e ∈ tem, C.tok e
 
+/-- What `proveMachine` has tla-ts discharge of the transitions and the preconditions of a machine without effects, over every record
+the schemas allow: `\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ Transition_i(s, Step(s, c).state))` for each
+transition, and, for each command a precondition names, `Req(s, c) = ~(s = Step(s, c).state)` (the two theorems `proveMachine` states, that the
+precondition allows the change and that it forces it, together). Paired (`each`) transitions are not part of it: `Machine` has no form for them. -/
+structure StepObligations (m : Machine) (S C : FlatSchema) : Prop where
+  trans : ∀ t c, S.tok t → C.tok c →
+    (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
+    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+      ∀ f ∈ m.translate.transitions, ∃ b, TVal.same (TVal.ofRec t) (TVal.ofRec t') = some b ∧
+        (b = true ∨ f.eval { state := [], command := [], locals := [("before", TVal.ofRec t), ("after", TVal.ofRec t')] } = some true)
+  requires : ∀ t c, S.tok t → C.tok c →
+    (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
+    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+      ∀ r ∈ m.translate.requires, lookup c m.translate.discriminant = some (TVal.str r.1) →
+        ∃ pre b, r.2.eval { state := t, command := c, locals := [] } = some pre ∧ TVal.same (TVal.ofRec t) (TVal.ofRec t') = some b ∧ pre = !b
+
 /-- The states a run reaches when any command the command schema allows may be given. -/
 inductive PReach (m : Machine) (C : FlatSchema) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → PReach m C s
@@ -209,6 +225,33 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
     have hsok' := (FlatSchema.sok_iff S r).mpr hok'
     refine ⟨hsok', fun r0 hr0 => ?_⟩
     exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinv' r0.translate (List.mem_map_of_mem hr0))
+
+/-- What TypeScript holds a step of a machine without effects to besides the invariants (`Machine.StepOk`: a transition unless the step left
+the state as it was, and the precondition of the command, which must agree with whether it changed the state) holds of every step
+from a state a run reaches, whatever command of the schema is given. -/
+theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (sob : StepObligations m S C)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
+    (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
+    (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
+    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalFields { state := s, command := c } m.update = some s') :
+    m.StepOk s s' c false := by
+  obtain ⟨hsok, hholds⟩ := prove_sound ob hinv hupdate hfitInv hfitUpd s hs
+  have htyped := gammaOf_typed hsok hc
+  obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
+  rw [her] at hev
+  simp only [Option.some.injEq] at hev
+  subst hev
+  have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
+    fun f hf => by
+      obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
+      exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
+  have hs := (FlatSchema.sok_iff S s).mp hsok
+  have hc' := (FlatSchema.sok_iff C c).mp hc
+  refine m.stepOk_of_tla s r c false
+    (fun q hq => sob.trans (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq) (fun q hq hl => ?_)
+  obtain ⟨pre, b, hpre, hb, hcase⟩ := sob.requires (encFields s) (encFields c) hs hc' hinvt (encFields r) htr q hq hl
+  exact ⟨pre, b, hpre, hb, by simpa using hcase⟩
 
 /-- The commands a step emits at a state a run reaches are commands the command schema allows, so a run that queues them stays
 inside what `PReach` covers (it lets any command of the schema be given). The emission is read as the typed fragment reads an

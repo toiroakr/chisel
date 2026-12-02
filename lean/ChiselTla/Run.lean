@@ -513,16 +513,17 @@ def TLAOk (tm : TMachine) (t tp : TRec) (q : List TRec) (d : Nat) (stopped : Boo
     ∃ pre b, r.2.eval { state := tp, command := tl } = some pre ∧ TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b ∧
       (if tm.effects.isSome && stopped then (pre = false → b = true) else pre = !b))
 
-/-- What `checkMachineTla` reports as held (`TypeOK`, the invariants, the transitions and the preconditions at every configuration
-it reaches) is true of the machine TypeScript runs: every state of every run keeps the invariants, and every step keeps the
-transitions and the preconditions. -/
-theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
-    (h : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TLAOk m.translate t tp q d st tl) :
-    ∀ s p qs d st l, CReach m maxc s p qs d st l →
-      (∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true) ∧ (0 < d → m.StepOk p s l st) := by
-  intro s p qs d st l hs
-  obtain ⟨_, hinv, htr, hreq⟩ := h _ _ _ _ _ _ (creach_forward hc hs)
-  refine ⟨fun r hr => Rule.sound r { state := s, command := [] } (hinv r.translate (List.mem_map_of_mem hr)), fun hd => ?_⟩
+/-- What TLC holds a step to, the transitions and the preconditions of the commands the step runs, is what TypeScript holds it to
+(`Machine.StepOk`). This is the one place the two are related: `cheld_sound` reads the premises off a configuration TLC reaches, and
+`prove_step_sound` off the obligations `proveMachine` has tla-ts discharge. -/
+theorem Machine.stepOk_of_tla (m : Machine) (p s l : Rec) (st : Bool)
+    (htr : ∀ f ∈ m.translate.transitions, ∃ b, TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = some b ∧
+      (b = true ∨ f.eval { state := [], command := [], locals := [("before", TVal.ofRec (encFields p)), ("after", TVal.ofRec (encFields s))] } = some true))
+    (hreq : ∀ r ∈ m.translate.requires, lookup (encFields l) m.translate.discriminant = some (TVal.str r.1) →
+      ∃ pre b, r.2.eval { state := encFields p, command := encFields l } = some pre ∧
+        TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = some b ∧
+        (if m.translate.effects.isSome && st then (pre = false → b = true) else pre = !b)) :
+    m.StepOk p s l st := by
   have hsame : TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = TVal.same (Val.obj p).enc (Val.obj s).enc := rfl
   refine ⟨?_, ?_⟩
   · by_cases hdeep : Val.deepEq (.obj p) (.obj s) = true
@@ -543,35 +544,49 @@ theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
         rw [encFields_eq]; exact lookup_map Val.enc l m.discriminant
       show lookup (encFields l) m.discriminant = _
       rw [h1, hl]; rfl
-    rcases hreq _ hqt with h0 | h1 | ⟨pre, b, hpre, hb, hcase⟩
-    · omega
-    · exact absurd hl' h1
-    · have hpre' := Rule.sound q.2 { state := p, command := l } hpre
-      rw [hsame] at hb
-      have hb' := same_sound _ _ hb
-      rw [alike_eq] at hb'
-      have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
-        simp [Machine.translate, Option.isSome_map]
-      by_cases hcase' : (m.effects.isSome && st) = true
-      · rw [hst, if_pos hcase'] at hcase
-        simp only [Bool.and_eq_true] at hcase'
-        refine ⟨fun hf => ?_, fun _ _ => hcase'.2⟩
-        have hpre0 : pre = false := hpre'.symm.trans hf
-        exact hb'.trans (hcase hpre0)
-      · rw [hst, if_neg hcase'] at hcase
-        refine ⟨fun hf => ?_, fun hp hs' => ?_⟩
-        · have hpre0 : pre = false := hpre'.symm.trans hf
-          rw [hpre0] at hcase
-          have : b = true := by
-            cases b with
-            | true => rfl
-            | false => simp at hcase
-          exact hb'.trans this
-        · have hpre1 : pre = true := hpre'.symm.trans hp
-          rw [hpre1] at hcase
-          rw [hb'] at hs'
-          rw [hs'] at hcase
-          simp at hcase
+    obtain ⟨pre, b, hpre, hb, hcase⟩ := hreq _ hqt hl'
+    have hpre' := Rule.sound q.2 { state := p, command := l } hpre
+    rw [hsame] at hb
+    have hb' := same_sound _ _ hb
+    rw [alike_eq] at hb'
+    have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
+      simp [Machine.translate, Option.isSome_map]
+    by_cases hcase' : (m.effects.isSome && st) = true
+    · rw [hst, if_pos hcase'] at hcase
+      simp only [Bool.and_eq_true] at hcase'
+      refine ⟨fun hf => ?_, fun _ _ => hcase'.2⟩
+      have hpre0 : pre = false := hpre'.symm.trans hf
+      exact hb'.trans (hcase hpre0)
+    · rw [hst, if_neg hcase'] at hcase
+      refine ⟨fun hf => ?_, fun hp hs' => ?_⟩
+      · have hpre0 : pre = false := hpre'.symm.trans hf
+        rw [hpre0] at hcase
+        have : b = true := by
+          cases b with
+          | true => rfl
+          | false => simp at hcase
+        exact hb'.trans this
+      · have hpre1 : pre = true := hpre'.symm.trans hp
+        rw [hpre1] at hcase
+        rw [hb'] at hs'
+        rw [hs'] at hcase
+        simp at hcase
+
+/-- What `checkMachineTla` reports as held (`TypeOK`, the invariants, the transitions and the preconditions at every configuration
+it reaches) is true of the machine TypeScript runs: every state of every run keeps the invariants, and every step keeps the
+transitions and the preconditions. -/
+theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
+    (h : ∀ t tp q d st tl, TCReach m.translate maxc t tp q d st tl → TLAOk m.translate t tp q d st tl) :
+    ∀ s p qs d st l, CReach m maxc s p qs d st l →
+      (∀ r ∈ m.invariants, r.ts { state := s, command := [] } = true) ∧ (0 < d → m.StepOk p s l st) := by
+  intro s p qs d st l hs
+  obtain ⟨_, hinv, htr, hreq⟩ := h _ _ _ _ _ _ (creach_forward hc hs)
+  refine ⟨fun r hr => Rule.sound r { state := s, command := [] } (hinv r.translate (List.mem_map_of_mem hr)), fun hd => ?_⟩
+  refine m.stepOk_of_tla p s l st htr (fun r hr hl => ?_)
+  rcases hreq r hr with h0 | h1 | h2
+  · omega
+  · exact absurd hl h1
+  · exact h2
 
 /-- A machine without effects never stops. -/
 theorem creach_not_stopped {m : Machine} {maxc : Nat} (hne : m.effects = none)
