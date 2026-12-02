@@ -19,7 +19,7 @@ export interface LeanOptions {
 }
 
 export type LeanProofResult =
-  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly source: string }
+  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly signedZero: "not told apart"; readonly source: string }
   | { readonly status: "refuted"; readonly engine: "chisel"; readonly input: unknown; readonly left: unknown; readonly right: unknown }
   | { readonly status: "undetermined"; readonly reason: string; readonly source?: string };
 
@@ -234,10 +234,23 @@ function run(lean: string, source: string, timeoutMs: number): Promise<{ readonl
   });
 }
 
+// An integer field takes -0 (`int().parse(-0)` keeps it) and chisel tells it from 0 (`deepEqual` is `Object.is`), where Lean's `Int` has one zero:
+// `multiply(a, 0)` answers -0 for a negative `a`. So a proof is of equality as integers, `proved` says so in `signedZero`, and every
+// sampled input is also run with its zeros as -0, where chisel itself can refute a difference.
+function negativeZeros(value: unknown): unknown {
+  if (value === 0) return -0;
+  if (Array.isArray(value)) return value.map(negativeZeros);
+  if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, negativeZeros(entry)]));
+  }
+  return value;
+}
+
 // Whether two models answer alike for every input of `schema`. Chisel runs the models on the inputs it enumerates first (a difference
 // is `refuted`, with the input); otherwise Lean is asked, and anything it does not settle is `undetermined`.
 export async function proveEquivalent(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<LeanProofResult> {
-  for (const input of domainOf(schema, options.candidates ?? 256).values) {
+  const sampled = domainOf(schema, options.candidates ?? 256).values;
+  for (const input of sampled.flatMap(value => [value, negativeZeros(value)])) {
     const answer = (model: unknown): { readonly value: unknown } | undefined => { try { return { value: interpret(model, input) }; } catch { return undefined; } };
     const a = answer(left);
     const b = answer(right);
@@ -256,5 +269,5 @@ export async function proveEquivalent(left: unknown, right: unknown, schema: Obj
   const axioms = /depends on axioms: \[([^\]]*)\]/.exec(result.output)?.[1]?.split(",").map(name => name.trim()).filter(Boolean)
     ?? (/does not depend on any axioms/.test(result.output) ? [] : undefined);
   if (axioms === undefined || axioms.includes("sorryAx")) return { status: "undetermined", reason: `lean accepted it with ${axioms === undefined ? "an unreadable axiom list" : "sorry"}`, source };
-  return { status: "proved", engine: "lean", axioms, assumptions, source };
+  return { status: "proved", engine: "lean", axioms, assumptions, signedZero: "not told apart", source };
 }

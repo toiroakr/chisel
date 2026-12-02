@@ -29,6 +29,14 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
     expect(result).toMatchObject({ status: "refuted", engine: "chisel", input: { a: 0, b: 1, xs: [] }, left: 1, right: 0 });
   });
 
+  it("refutes a difference only signed zero shows, by running chisel on -0 and negative inputs", async () => {
+    const timesZero = model("times zero", input => c.arithmetic("multiply", input.a, 0));
+    const zero = model("zero", () => 0 as never);
+    const result = await proveEquivalent(timesZero, zero, c.object({ a: c.int().min(0) }) as never, { lean: "/nonexistent/lean" });
+    expect(result.status).toBe("refuted");
+    expect(result.status === "refuted" && Object.is((result.input as { a: number }).a, -0)).toBe(true);
+  });
+
   it("is undetermined, not proved, where there is no lean to ask", async () => {
     const result = await proveEquivalent(maxOf, maxSwapped, schema, { lean: "/nonexistent/lean" });
     expect(result).toMatchObject({ status: "undetermined", reason: expect.stringContaining("no lean executable") });
@@ -41,7 +49,7 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
   });
 
   withLean("proves the two spellings of a maximum and of a sum over every input", async () => {
-    expect(await proveEquivalent(maxOf, maxSwapped, schema, { lean })).toMatchObject({ status: "proved", engine: "lean", axioms: expect.not.arrayContaining(["sorryAx"]) });
+    expect(await proveEquivalent(maxOf, maxSwapped, schema, { lean })).toMatchObject({ status: "proved", engine: "lean", signedZero: "not told apart", axioms: expect.not.arrayContaining(["sorryAx"]) });
     const summed = await proveEquivalent(sum("acc-first"), sum("element-first"), schema, { lean });
     expect(summed).toMatchObject({ status: "proved", engine: "lean" });
     expect(summed.status === "proved" && summed.source).toContain("foldl_congr_on");

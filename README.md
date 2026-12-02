@@ -759,16 +759,16 @@ for (const row of cancelOrderExamples.rows) {
 import { proveEquivalent } from "@toiroakr/chisel/verification";
 
 const result = await proveEquivalent(maxOf, maxSwapped, inputSchema, { lean: "/path/to/lean" });
-// { status: "proved", engine: "lean", axioms: ["propext", "Quot.sound"], assumptions: [...], source }
+// { status: "proved", engine: "lean", axioms: ["propext", "Quot.sound"], assumptions: [...], signedZero: "not told apart", source }
 ```
 
 The answer has three cases:
 
 - `refuted` carries an input that chisel itself ran both models on, with the two answers that differ (`input`, `left`, `right`). Lean never refutes: the schema's domain is sampled first (`options.candidates`, 256 by default), and a model that throws on a sampled input is not counted as a difference.
-- `proved` means `lean --stdin` accepted the statement and `#print axioms` showed no `sorryAx`. `source` is the Lean text that was checked, and `assumptions` lists the schema invariants it took as hypotheses (`int().min(0)` on `a` becomes `(h0 : a ≥ 0)`).
+- `proved` means `lean --stdin` accepted the statement and `#print axioms` showed no `sorryAx`. `source` is the Lean text that was checked, and `assumptions` labels the schema invariants it took as hypotheses (`int().min(0)` on `a` becomes `(h0 : (v_a ≥ 0))` in `source`, labelled `a: invariant`). Lean's `Int` has one zero where chisel tells `-0` from `0`, so `proved` is equality as integers (`signedZero: "not told apart"`); every sampled input is also run with its zeros as `-0`, which can refute a difference such as `multiply(a, 0)` against `0`.
 - `undetermined` carries a `reason`: no `lean` executable, Lean did not prove the statement (a proof search that fails says nothing about equality), or a construct the translation does not cover (`Lean has no translation of the operation quotient`).
 
-What it translates: integer fields and arrays of integers, `choose` over comparisons joined by `and`/`or`/`not`, `add`/`subtract`/`multiply`, `bind`, `map` and `fold`. Decimals, rationals, temporal values, strings, dependencies and `call` are not translated and give `undetermined`. The kernel's check is of the translated statement, so the correspondence between the translation and what chisel computes is the one `lean/TRUSTED.md` describes for the TLA+ translation.
+What it translates: integer fields and arrays of integers, `choose` over comparisons joined by `and`/`or`/`not`, `add`/`subtract`/`multiply`, `bind`, `map` and `fold`. Decimals, rationals, temporal values, strings, dependencies and `call` are not translated and give `undetermined`. The kernel's check is of the translated statement, so the correspondence between the translation and what chisel computes is the one `lean/README.md` describes for the TLA+ translation.
 
 ## JSON boundaries and running a model
 
