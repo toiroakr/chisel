@@ -170,11 +170,12 @@ def Term.ts (e : Env) : Term → Option Val
     | some (.arr xs) => some (.int xs.length)
     | _ => none
 
-/-- `ordering` in `src/rule.ts`: a number for two integers, equal or `NaN` for two booleans, `NaN` between kinds. -/
+/-- `ordering` in `src/rule.ts`: a number for two integers, the order of code points (`compareText`) for two strings, equal or `NaN` for
+two booleans, `NaN` between kinds. -/
 def ordering : Val → Val → Option Int
   | .int a, .int b => some (a - b)
   | .bool a, .bool b => if a = b then some 0 else none
-  | .tag a, .tag b => if a = b then some 0 else some 1
+  | .tag a, .tag b => if a = b then some 0 else if a < b then some (-1) else some 1
   | _, _ => none
 
 mutual

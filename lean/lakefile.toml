@@ -3,3 +3,7 @@ defaultTargets = ["ChiselTla"]
 
 [[lean_lib]]
 name = "ChiselTla"
+
+[[lean_exe]]
+name = "conformance"
+root = "Conformance"

@@ -40,6 +40,20 @@ Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they r
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 syntax trees as the text tla-ts reads (translation validation in `src/tla-validate.ts` covers that).
 
+## Does the model compute what chisel computes?
+
+The theorems are about the semantics in `ChiselTla/Core.lean`, which were written by hand from `src/rule.ts` and `src/model.ts`.
+`conformance/generate.ts` builds about 6,000 rules with the term API a user writes them with (comparisons of every pair of
+operands and operator, connectives, `all` and `any`, linear terms, lengths, absent fields, records with their keys in another order),
+evaluates them against several states and commands with the real `holds`, and writes the answers; `lake exe conformance` evaluates
+the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. Changing the model (an absent side,
+the order of strings, the equality of records, a quantifier of an empty array) makes it report differences.
+
+```sh
+npx tsx lean/conformance/generate.ts lean/conformance/vectors.json   # from the repository root
+cd lean && mise exec -- lake build conformance && mise exec -- lake exe conformance conformance/vectors.json
+```
+
 ```sh
 cd lean
 mise install     # Lean 4.36.0, pinned in mise.toml (or use elan: lean-toolchain pins the same version)

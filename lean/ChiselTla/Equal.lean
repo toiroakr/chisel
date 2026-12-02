@@ -112,7 +112,8 @@ theorem same_enc (a b : Val) :
 
 /-- Two values with an order of zero are `deepEqual`. -/
 theorem ordering_zero (a b : Val) (h : ordering a b = some 0) : Val.deepEq a b = true := by
-  cases a <;> cases b <;> simp_all [ordering, Val.deepEq] <;> omega
+  cases a <;> cases b <;> simp_all [ordering, Val.deepEq] <;>
+    first | omega | (split at h <;> simp_all) | (split at h <;> split at h <;> simp_all)
 
 /-- `compares` reads two values alike exactly when `deepEqual` does. -/
 theorem alike_eq (a b : Val) : a.alike b = Val.deepEq a b := by
