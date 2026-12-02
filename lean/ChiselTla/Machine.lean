@@ -89,6 +89,8 @@ structure Machine where
   commands : List Rec
   initial : List Rec
   update : List (String × Expr)
+  /-- The commands a step emits: an array of commands (`commands` in the answer of a transition). -/
+  emit : Expr := .term (.lit (.arr []))
   invariants : List Rule
 
 structure TMachine where
@@ -96,6 +98,7 @@ structure TMachine where
   commands : List TRec
   initial : List TRec
   update : List (String × TExpr)
+  emit : TExpr
   invariants : List TForm
 
 /-- `toTla`: the sets of states and commands are listed, and each field of `Step` is the translated expression. -/
@@ -104,6 +107,7 @@ def Machine.translate (m : Machine) : TMachine where
   commands := m.commands.map encFields
   initial := m.initial.map encFields
   update := m.update.map (fun p => (p.1, p.2.translate))
+  emit := m.emit.translate
   invariants := m.invariants.map Rule.translate
 
 def evalFields (e : Env) : List (String × Expr) → Option Rec
