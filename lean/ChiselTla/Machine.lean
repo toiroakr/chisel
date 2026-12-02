@@ -119,6 +119,9 @@ structure Machine where
   commands : List Rec
   initial : List Rec
   update : List (String × Expr)
+  /-- The fields that may be left out and that a transition carries as the state before holds them: present after exactly where they were
+  present before (`state` as the answer, or a field copied from it). Written after the fields of `update`. -/
+  carry : List String := []
   /-- The commands a step emits: an array of commands (`commands` in the answer of a transition). -/
   emit : Expr := .term (.lit (.arr []))
   /-- The effects of a transition that declares them instead of a next state (`effects` in its answer). -/
@@ -138,6 +141,7 @@ structure TMachine where
   commands : List TRec
   initial : List TRec
   update : List (String × TExpr)
+  carry : List String
   emit : TExpr
   effects : Option (List TEffDecl)
   crashes : Bool
@@ -152,6 +156,7 @@ def Machine.translate (m : Machine) : TMachine where
   commands := m.commands.map encFields
   initial := m.initial.map encFields
   update := m.update.map (fun p => (p.1, p.2.translate))
+  carry := m.carry
   emit := m.emit.translate
   effects := m.effects.map (fun ds => ds.map EffDecl.translate)
   crashes := m.crashes
@@ -174,28 +179,68 @@ def tevalFields (e : TEnv) : List (String × TExpr) → Option TRec
     | some v, some r => some ((k, v) :: r)
     | _, _ => none
 
+/-- The fields of `ks` the state holds, with the values it holds them at; a field the state leaves out stays left out. -/
+def carried (s : Rec) (ks : List String) : Rec := ks.filterMap (fun k => (s.lookup k).map (fun v => (k, v)))
+
+def tcarried (s : TRec) (ks : List String) : TRec := ks.filterMap (fun k => (s.lookup k).map (fun v => (k, v)))
+
+example : carried [("note", .tag "a")] ["note"] = [("note", .tag "a")] := rfl
+
+example : carried [("phase", .tag "open")] ["note"] = [] := rfl
+
+theorem encFields_append : ∀ (a b : Rec), encFields (a ++ b) = encFields a ++ encFields b
+  | [], _ => rfl
+  | (k, v) :: rest, b => by simp only [List.cons_append, encFields, encFields_append rest b]
+
+theorem encFields_lookup (k : String) : ∀ (s : Rec), (encFields s).lookup k = (s.lookup k).map Val.enc
+  | [] => rfl
+  | (k', v') :: rest => by
+    by_cases h : k' = k
+    · subst h
+      simp only [encFields, List.lookup, beq_self_eq_true, Option.map_some]
+    · have hne : (k == k') = false := by
+        rw [beq_eq_false_iff_ne]; exact fun h' => h h'.symm
+      simp only [encFields, List.lookup, hne]
+      exact encFields_lookup k rest
+
+theorem encFields_carried (s : Rec) : ∀ (ks : List String), encFields (carried s ks) = tcarried (encFields s) ks
+  | [] => rfl
+  | k :: ks => by
+    have ih := encFields_carried s ks
+    simp only [carried, tcarried, List.filterMap_cons] at ih ⊢
+    rw [encFields_lookup]
+    cases hs : s.lookup k <;> simp [encFields, ih]
+
+/-- The next state of a step: the fields it writes, then the fields it carries. -/
+def evalUpd (e : Env) (u : List (String × Expr)) (ks : List String) : Option Rec :=
+  (evalFields e u).map (fun r => r ++ carried e.state ks)
+
+def tevalUpd (e : TEnv) (u : List (String × TExpr)) (ks : List String) : Option TRec :=
+  (tevalFields e u).map (fun r => r ++ tcarried e.state ks)
+
 /-- The model reads a record by its fields in the order they are written, and a state is taken when it is one of the listed states as a
 list. TypeScript parses an answer in the order of the schema and TLA+ compares records by field name, so the two agree with the model
-only where the update (and each effect of `Run.lean`) writes the fields in the order the states list them: an update that writes
+only where the update (and each effect of `Run.lean`) writes the fields in the order some listed state lists them (a state that holds a field that may be left out and one that does not are two layouts, and the update may write either): an update that writes
 `{b, a}` for states listed `{a, b}` is a state both reach, which the model does not take. `Machine.Ordered` is the restriction, held
 by `Machine.Wf`, so the results below are about machines that write their fields in the order of their schema. A command a transition
 emits is read the same way (`Machine.PlanOk` takes it as one of the listed commands by its field list), so an emitted command written in
 another order than `m.commands` lists is outside this restriction too: translated and validated, but not covered by the theorems. -/
 def Machine.Ordered (m : Machine) : Prop :=
-  (∀ s ∈ m.states, m.update.map Prod.fst = s.map Prod.fst) ∧
-  (∀ ds, m.effects = some ds → ∀ d ∈ ds, ∀ s ∈ m.states,
-    d.after.map Prod.fst = s.map Prod.fst ∧ ∀ fl, d.failure = some fl → fl.map Prod.fst = s.map Prod.fst)
+  (∀ s ∈ m.states, ∃ s' ∈ m.states, m.update.map Prod.fst ++ m.carry.filter (fun k => k ∈ s.map Prod.fst) = s'.map Prod.fst) ∧
+  (∀ ds, m.effects = some ds → ∀ d ∈ ds,
+    (∃ s' ∈ m.states, d.after.map Prod.fst = s'.map Prod.fst) ∧
+    ∀ fl, d.failure = some fl → ∃ s' ∈ m.states, fl.map Prod.fst = s'.map Prod.fst)
 
 /-- The states TypeScript reaches. -/
 inductive Reach (m : Machine) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → Reach m s
-  | step {s c s' : Rec} : Reach m s → c ∈ m.commands → evalFields { state := s, command := c } m.update = some s' →
+  | step {s c s' : Rec} : Reach m s → c ∈ m.commands → evalUpd { state := s, command := c } m.update m.carry = some s' →
       s' ∈ m.states → Reach m s'
 
 /-- The states TLC reaches. -/
 inductive TReach (m : TMachine) : TRec → Prop
   | init {t : TRec} : t ∈ m.initial → TReach m t
-  | step {t c t' : TRec} : TReach m t → c ∈ m.commands → tevalFields { state := t, command := c } m.update = some t' →
+  | step {t c t' : TRec} : TReach m t → c ∈ m.commands → tevalUpd { state := t, command := c } m.update m.carry = some t' →
       t' ∈ m.states → TReach m t'
 
 /-- What the schemas promise of a machine: every state and command keeps the kinds the schema names, every field of
@@ -230,13 +275,25 @@ theorem evalFields_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     obtain ⟨r, hr, hr'⟩ := ih (fun q hq => hall q (List.mem_cons_of_mem _ hq)) (fun q hq => hfit q (List.mem_cons_of_mem _ hq))
     exact ⟨(k, v) :: r, by simp [evalFields, hv, hr], by simp [tevalFields, hv', hr', encFields]⟩
 
+/-- The next state of a step, with the fields it carries, has the same values on both sides. -/
+theorem evalUpd_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) (u : List (String × Expr)) (ks : List String)
+    (hall : ∀ p ∈ u, ∃ t, p.2.ty Γ = some t) (hfit : ∀ p ∈ u, p.2.fits e) :
+    ∃ r, evalUpd e u ks = some r ∧ tevalUpd e.enc (u.map (fun p => (p.1, p.2.translate))) ks = some (encFields r) := by
+  obtain ⟨r, hr1, hr2⟩ := evalFields_agree h u hall hfit
+  refine ⟨r ++ carried e.state ks, by simp [evalUpd, hr1], ?_⟩
+  have h1 : tevalUpd e.enc (u.map (fun p => (p.1, p.2.translate))) ks =
+      (tevalFields e.enc (u.map (fun p => (p.1, p.2.translate)))).map (fun r => r ++ tcarried e.enc.state ks) := rfl
+  rw [h1, hr2]
+  show some (encFields r ++ tcarried (encFields e.state) ks) = some (encFields (r ++ carried e.state ks))
+  rw [encFields_append, encFields_carried]
+
 /-- Every state TypeScript reaches is written as a state TLC reaches. -/
 theorem reach_forward {m : Machine} {Γ : Schema} (wf : m.Wf Γ) {s : Rec} (h : Reach m s) :
     TReach m.translate (encFields s) := by
   induction h with
   | init hs => exact TReach.init (List.mem_map_of_mem hs)
   | @step s c s' hrs hc he hs' ih =>
-    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c hc) m.update wf.update_typed (wf.update_fits s (hrs.mem wf) c hc)
+    obtain ⟨r, hr1, hr2⟩ := evalUpd_agree (wf.typed s (hrs.mem wf) c hc) m.update m.carry wf.update_typed (wf.update_fits s (hrs.mem wf) c hc)
     have hrs' : r = s' := by rw [he] at hr1; exact (Option.some.inj hr1).symm
     subst hrs'
     exact TReach.step ih (List.mem_map_of_mem hc) hr2 (List.mem_map_of_mem hs')
@@ -253,8 +310,8 @@ theorem reach_backward {m : Machine} {Γ : Schema} (wf : m.Wf Γ) {t : TRec}
     obtain ⟨c0, hc0, hce⟩ := List.mem_map.mp hc
     subst hse
     subst hce
-    obtain ⟨r, hr1, hr2⟩ := evalFields_agree (wf.typed s (hrs.mem wf) c0 hc0) m.update wf.update_typed (wf.update_fits s (hrs.mem wf) c0 hc0)
-    have hmt : tevalFields { state := encFields s, command := encFields c0 } (m.translate).update = some (encFields r) := hr2
+    obtain ⟨r, hr1, hr2⟩ := evalUpd_agree (wf.typed s (hrs.mem wf) c0 hc0) m.update m.carry wf.update_typed (wf.update_fits s (hrs.mem wf) c0 hc0)
+    have hmt : tevalUpd { state := encFields s, command := encFields c0 } (m.translate).update (m.translate).carry = some (encFields r) := hr2
     rw [hmt] at he
     have htr : encFields r = t' := Option.some.inj he
     subst htr

@@ -84,7 +84,7 @@ theorem ieffsOf_enc : ∀ (ds : List EffDecl) (rs : List (Rec × Option Rec)),
 def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
   match m.effects with
   | none =>
-    match evalFields { state := s, command := c } m.update, m.emit.ts { state := s, command := c } with
+    match evalUpd { state := s, command := c } m.update m.carry, m.emit.ts { state := s, command := c } with
     | some s', some (.arr xs) => some (.now s' (!xs.isEmpty))
     | _, _ => none
   | some ds =>
@@ -95,7 +95,7 @@ def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
 def TMachine.tians (tm : TMachine) (t c : TRec) : Option TIAns :=
   match tm.effects with
   | none =>
-    match tevalFields { state := t, command := c } tm.update, tm.emit.eval { state := t, command := c } with
+    match tevalUpd { state := t, command := c } tm.update tm.carry, tm.emit.eval { state := t, command := c } with
     | some t', some (.seq xs) => some (.now t' (!xs.isEmpty))
     | _, _ => none
   | some ds =>
@@ -128,11 +128,12 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
   have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
   have hemit : m.translate.emit = m.emit.translate := rfl
   have hupd : m.translate.update = m.update.map (fun p => (p.1, p.2.translate)) := rfl
-  simp only [TMachine.tians, hef', hemit, hupd] at h
+  have hcar : m.translate.carry = m.carry := rfl
+  simp only [TMachine.tians, hef', hemit, hupd, hcar] at h
   cases hef : m.effects with
   | none =>
     simp only [hef, Option.map] at h
-    cases hu : tevalFields { state := encFields s, command := encFields c } (m.update.map (fun p => (p.1, p.2.translate))) with
+    cases hu : tevalUpd { state := encFields s, command := encFields c } (m.update.map (fun p => (p.1, p.2.translate))) m.carry with
     | none => simp [hu] at h
     | some tu =>
       cases he : m.emit.translate.eval { state := encFields s, command := encFields c } with
@@ -141,7 +142,7 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
         cases w with
         | seq xs =>
           simp only [hu, he, Option.some.injEq] at h
-          obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := { state := s, command := c }) m.update hu
+          obtain ⟨r, hr1, hr2⟩ := tevalUpd_sound (e := { state := s, command := c }) m.update m.carry hu
           obtain ⟨ys, hys, hxs⟩ := emit_sound (m := m) he
           subst hxs
           refine ⟨.now r (!ys.isEmpty), by simp [Machine.ians, hef, hr1, hys], ?_⟩

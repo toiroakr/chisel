@@ -19,7 +19,7 @@ namespace ChiselTla
 structure PairedStepObligations (m : Machine) (ps : List PairedRule) (S C : FlatSchema) : Prop where
   trans : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
-    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+    ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       ∀ q ∈ ps, q.translate.clause t t'
 
 /-- What the prover shows of a paired transition is true of every step from a state a run reaches: `refusedBy` accepts it. -/
@@ -30,13 +30,13 @@ theorem prove_paired_sound {m : Machine} {S C : FlatSchema} {ps : List PairedRul
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
     (hreg : ∀ q ∈ ps, ∀ p s, S.sok p → S.sok s → ∃ bs as, PairedRegular q p s bs as)
-    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalFields { state := s, command := c } m.update = some s') :
+    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalUpd { state := s, command := c } m.update m.carry = some s') :
     ∀ q ∈ ps, q.ok s s' = true := by
   intro q hq
   obtain ⟨hsok, hholds⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s hs
   obtain ⟨hsok', -⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s' (PReach.step hs hc hev)
   have htyped := gammaOf_typed hsok hc
-  obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
+  obtain ⟨r, her, htr⟩ := evalUpd_agree htyped m.update m.carry hupdate (hfitUpd s c hsok hc)
   rw [her] at hev
   simp only [Option.some.injEq] at hev
   subst hev

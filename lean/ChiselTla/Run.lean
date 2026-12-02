@@ -41,12 +41,12 @@ theorem temittedOf_cons_obj (r : List (String × Val)) (rest : List TVal) :
 
 /-- What a command does in a state: the next state and the commands emitted. -/
 def Machine.step (m : Machine) (s c : Rec) : Option (Rec × List Rec) :=
-  match evalFields { state := s, command := c } m.update, m.emit.ts { state := s, command := c } with
+  match evalUpd { state := s, command := c } m.update m.carry, m.emit.ts { state := s, command := c } with
   | some s', some (.arr xs) => (emittedOf xs).map (fun em => (s', em))
   | _, _ => none
 
 def TMachine.tstep (tm : TMachine) (t c : TRec) : Option (TRec × List TRec) :=
-  match tevalFields { state := t, command := c } tm.update, tm.emit.eval { state := t, command := c } with
+  match tevalUpd { state := t, command := c } tm.update tm.carry, tm.emit.eval { state := t, command := c } with
   | some t', some (.seq xs) => (temittedOf xs).map (fun em => (t', em))
   | _, _ => none
 
@@ -99,7 +99,7 @@ theorem tstep_sound {m : Machine} {s c : Rec} {t' : TRec} {tq : List TRec}
     (h : m.translate.tstep (encFields s) (encFields c) = some (t', tq)) :
     ∃ s' em, m.step s c = some (s', em) ∧ encFields s' = t' ∧ em.map encFields = tq := by
   simp only [TMachine.tstep] at h
-  cases hu : tevalFields { state := encFields s, command := encFields c } m.translate.update with
+  cases hu : tevalUpd { state := encFields s, command := encFields c } m.translate.update m.translate.carry with
   | none => simp [hu] at h
   | some tu =>
     cases he : m.translate.emit.eval { state := encFields s, command := encFields c } with
@@ -113,7 +113,7 @@ theorem tstep_sound {m : Machine} {s c : Rec} {t' : TRec} {tq : List TRec}
         | some tem =>
           simp only [hq, Option.map, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := { state := s, command := c }) m.update hu
+          obtain ⟨r, hr1, hr2⟩ := tevalUpd_sound (e := { state := s, command := c }) m.update m.carry hu
           obtain ⟨v, hv, hvw⟩ := Expr.sound m.emit { state := s, command := c } he
           cases v with
           | arr xs =>
