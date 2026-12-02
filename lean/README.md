@@ -83,8 +83,13 @@ checked, so an exploration cut off by the budget is reported `undetermined`, nev
 `Budget` holds at every configuration TLC reaches, every configuration of the unbounded run is one `CReach` has, so the theorems about `CReach` cover every
 run; `budget_exceeded`: a reported violation is a configuration the unbounded run reaches with a command still queued, so `undetermined` is not a false alarm.
 
+Effect-record bookkeeping (`ChiselTla/Records.lean`): `Compiler.value` adds `failure`, `hasFailure`, `ifUnchanged`, `writes` and `hasWrites` to every effect record
+(`0`, `FALSE`, `FALSE`, `<<>>` where the model declares none). `EffRecord.make` is that record; `failureState_make` (`IF hasFailure THEN failure ELSE <before>`),
+`declaredWrites_make` and `ifUnchanged_make` show that reading the fields back gives the declaration `Run.lean` and `Interleave.lean` use, and `failOutcomesRec_eq`
+that the failure outcomes read from the records are the ones `outcomesOf` lists. `lastState` is the state of the last record by construction.
+
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
-exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
+constructs the translator refuses (`construct`, `fold`, `call`, temporal values, strings, decimals, `quotient`, `divide`, `round`).
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
 
 ## Does the model compute what chisel computes?
