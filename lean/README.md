@@ -75,8 +75,9 @@ what the latter computes (`tUnique_eq`, `tPairs_eq`), when every element has a k
 tag or null; two object keys are not covered), TLC can compare them, the elements of the two arrays are of one kind and TLC can compare their encodings (`hce`: matching keys do not make two records comparable when the same payload field holds a boolean in one and an integer in the other), and TLC evaluates the rule on every pair as TypeScript does.
 `ChiselTla/PairedStep.lean` lifts it to two states (`paired_clause_iff`: `Trans_i` holds of a paired transition exactly when `refusedBy`
 accepts the step, given `PairedRegular`), and `ChiselTla/PairedMachine.lean` gives `cheld_paired_sound` and `cbroken_paired_sound`
-for a list of paired transitions kept beside the machine. They are not yet in the interleavings theorems, the machine has no field
-for them, and the transitions paired by the keys of a record are not covered.
+for a list of paired transitions kept beside the machine (the machine has no field for them), and `ChiselTla/PairedInterleave.lean` gives `iheld_paired_sound` and
+`ibroken_paired_sound` for the interleavings: the pair `(prev, s)` a write leaves is a pair of states of the machine (`IReach.good`), so `PairedRegularAll` covers it as it covers a run of one command.
+The transitions paired by the keys of a record are not covered.
 
 Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over every record the schemas of the state and the command allow
 (`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants, that `Step` from a state that keeps them writes one that does,
@@ -97,7 +98,8 @@ step to). Effects (`ChiselTla/ProveEffects.lean`): with effects `proveMachine` q
 precondition allows the change and, unless an effect failed or the process died, forces it); `touts_complete` shows that where TypeScript computes the outcomes so does TLA+ when
 the effects and the emission are typed (`EffDecl.typed`, `Expr.ty`) and within the range of TLC's integers (`EffDecl.fits`, `Expr.fits`, premises of every theorem here), `PReachE` is the states reached through the outcomes of any command of the schema, `prove_eff_sound` shows the invariants and the schema hold
 there, and `prove_eff_outcome` that the commands an outcome emits are commands of the schema and that TypeScript holds the step to `Machine.StepOk` with the `stopped` of the outcome.
-Not covered yet: optional state fields (the prover and the translation of interleavings refuse them on purpose: TLA+ has no absent field to compare with, and an absence is written as a case of a sum), nested objects, arrays, sums, `int64` and literal fields, invariants on the state or the command as a whole, and the paired (`each`) transitions `proveMachine` also compiles (`Machine` has no form for them, so `StepObligations` and `prove_step_sound` speak of the plain transitions only).
+Paired (`each`) transitions for machines without effects (`ChiselTla/PairedProve.lean`; it speaks of plain `PReach` steps, not of the outcomes `PReachE` follows): `PairedStepObligations` is the obligation `proveMachine` has tla-ts discharge for each of them, and `prove_paired_sound` shows that with it every step from a state of `PReach` is accepted by `refusedBy`. A `FlatSchema` state holds no array, so `PairedRegular` (which says the state holds an array at the path) cannot hold of one and the theorem is vacuous for the schemas `FlatSchema` covers today; it is stated now so that it applies once the schema kinds below are added, and `PairedRegular` over the states the schema allows stays its hypothesis.
+Not covered yet: optional state fields (the prover and the translation of interleavings refuse them on purpose: TLA+ has no absent field to compare with, and an absence is written as a case of a sum), nested objects, arrays, sums, `int64` and literal fields, invariants on the state or the command as a whole.
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
 checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` throws a `MachineLimitError` when `maxCommands` steps have run and a command is still queued; `UReach`
