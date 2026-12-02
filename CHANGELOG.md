@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.3.3
+
+### Patch Changes
+
+- c5ccd78: `chisel equivalent <file> --left <export> --right <export>` compares two exported implementations case by case with `proveEquivalent` and exits 1 unless every case is proved by Lean (`--lean`, `--timeout`, `--lean-timeout`, `--candidates`, `--json`), and refuses two implementations of different behaviors; Lean stays an optional external tool. `proveEquivalent` also takes models that answer an object or an array such as `{ result, effects: [] }`, proving it part by part and refusing answers of different shapes.
+- a95fab6: Add `proveProperty` to `@toiroakr/chisel/verification`: a relation between two models (algebraic laws, with an optional condition), an invariant of a `fold` by induction on the list and a bound on every element of a `map` are checked by an optional external Lean 4 without a proof written by the user. The answer is `proved`, `refuted` with an input chisel ran, or `undetermined` (for example when no Lean executable is available).
+- 6628c90: `proveMachine` (and `chisel prove-machine`) now takes a state whose object has a field that may be left out, as `checkMachineTla` does: each state with the field and without it is a record of its own, and a transition may carry the field or leave it out.
+
 ## 0.3.2
 
 ### Patch Changes
