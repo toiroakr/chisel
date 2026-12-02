@@ -503,6 +503,8 @@ function compares(rule: CompareRule, value: unknown, observe?: ComparisonObserve
     return true;
   }
   const order = ordering(left, right);
+  // Two objects, arrays or nulls have no order, and are equal when they hold the same, as `deepEqual` reads them: a sum of two such values compared with == is the same on both sides of the TLA+ translation.
+  const alike = order === 0 || (Number.isNaN(order) && typeof left === "object" && typeof right === "object" && deepEqual(left, right));
   switch (rule.operator) {
     case "<":
       return order < 0;
@@ -513,9 +515,9 @@ function compares(rule: CompareRule, value: unknown, observe?: ComparisonObserve
     case ">=":
       return order >= 0;
     case "==":
-      return order === 0;
+      return alike;
     case "!=":
-      return order !== 0;
+      return !alike;
   }
 }
 

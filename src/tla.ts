@@ -3,7 +3,9 @@ import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { childrenOf, nodeOf } from "./model.js";
-import { positiveLimit } from "./machine.js";
+import { isEffectRecord, positiveLimit } from "./machine.js";
+import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
+import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape } from "./schema.js";
@@ -46,7 +48,8 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const maxCommands = options.maxCommands ?? 1000;
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError("domainLimit must be a positive safe integer");
   if (!Number.isSafeInteger(maxCommands) || maxCommands < 1) throw new SpecificationError("maxCommands must be a positive safe integer");
-  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields");
+  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
+  if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   const states = domainOf(machine.state as never, limit);
   const commands = domainOf(machine.command as never, limit);
   if (!states.exhaustive || !commands.exhaustive) {
@@ -58,7 +61,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const properties = machine.invariants.map((invariant, index) => ({
     name: `Inv${index}`,
-    formula: compiler.condition(invariant.holds, new Map(), "state"),
+    formula: compiler.atTheState(() => compiler.condition(invariant.holds, new Map(), "state")),
   }));
   const transitions = machine.transitions.map((transition, index) => ({ name: `Transition${index}`,
     formula: transition.each
@@ -105,30 +108,62 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   return { name, source, config, states: states.values.length, commands: commands.values.length };
 }
 
+// What tla-ts says when TLC stops on a value it cannot take, in the terms of the machine.
+function explained(message: string): string {
+  if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
+  if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
+  if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer: TLA+ orders integers only, so compare enums, booleans and strings with == or !=";
+  if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (a sequence or a record with null, which is the empty set there, or values of different kinds); compare values of one kind";
+  return message;
+}
+
+export interface TlaReport {
+  // `mismatch`: the translated Step disagrees with what TypeScript evaluates, so nothing the translation says of the machine is relied on.
+  readonly status: "held" | "broken" | "undetermined" | "mismatch";
+  readonly states: number;
+  readonly generatedStates: number;
+  readonly reason?: string;
+  readonly trace?: readonly { readonly action?: string; readonly state: string; readonly pending: string }[];
+  readonly validation?: TranslationValidation;
+  readonly mismatches?: readonly TranslationMismatch[];
+  readonly module?: TlaModule;
+}
+
 export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
-} = {}): Promise<{ readonly status: "held" | "broken" | "undetermined"; readonly states: number; readonly generatedStates: number;
-  readonly reason?: string; readonly trace?: readonly { readonly action?: string; readonly state: string; readonly pending: string }[];
-  readonly module?: TlaModule }> {
+  // The most (state, command) pairs the translation is compared with TypeScript on; a spread over more is sampled. 20000 by default.
+  readonly validationLimit?: number;
+  readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
+} = {}): Promise<TlaReport> {
   let module: TlaModule;
   try { module = toTla(machine, options); }
   catch (error) {
     if (error instanceof SpecificationError) return { status: "undetermined", states: 0, generatedStates: 0, reason: error.message };
     throw error;
   }
+  const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
+  const validated = await (options.validate ?? ((specification, built) => validateTranslation(specification, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(machine, module);
+  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: validated.reason, module };
+  if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
+    reason: `The TLA+ translation does not agree with the TypeScript evaluation: ${validated.mismatches.map(item => item.what === "step"
+      ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
+      : item.what === "accepts what TypeScript refuses"
+        ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript refuses the transition and the translation accepts it`
+        : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}` };
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, generatedStates: 0,
-    reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}`, module }; }
-  if (result.status === "success") return { status: "held", states: result.distinctStates, generatedStates: result.generatedStates, module };
+    reason: `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
+  const validation = validated.validation;
+  if (result.status === "success") return { status: "held", states: result.distinctStates, generatedStates: result.generatedStates, validation, module };
   if (result.status === "invariant-violation" && result.violation?.name === "Budget") return {
-    status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates,
+    status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates, validation,
     reason: `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`, module,
   };
   const violated = result.violation?.name ?? "";
   if (result.status === "invariant-violation") return { status: "broken", states: result.distinctStates,
-    generatedStates: result.generatedStates,
+    generatedStates: result.generatedStates, validation,
     reason: /^Inv\d+$/.test(violated)
       ? machine.invariants[Number(violated.slice(3))]?.name ?? violated
       : /^Req\d+$/.test(violated)
@@ -138,8 +173,8 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
       ...(step.action === undefined ? {} : { action: step.action }),
       state: formatValue(step.state.state!), pending: formatValue(step.state.pending!),
     })) }), module };
-  return { status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates,
-    reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}`, module };
+  return { status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates, validation,
+    reason: `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
 }
 
 // Copies of the machine as processes sharing one state (see `checkInterleavings`). Only the
@@ -188,7 +223,8 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
 }): TlaModule {
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
-  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields");
+  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
+  if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
@@ -269,7 +305,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     const stateOK = compiler.schema(machine.state as AnySchema, "s");
     const commandOK = compiler.schema(machine.command as AnySchema, "c");
     const invariants = machine.invariants.map((item, index) => ({ name: `Inv${index}`,
-      formula: compiler.condition(item.holds, new Map(), "s") }));
+      formula: compiler.atTheState(() => compiler.condition(item.holds, new Map(), "s")) }));
     const assumption = ["StateOK(s)", "CommandOK(c)", ...invariants.map(item => `${item.name}(s)`)].join(" /\\ ");
     const effectful = hasEffect(machine.update);
     const defs = ["Step", ...(effectful ? ["Outcomes"] : []), "StateOK", "CommandOK", ...invariants.map(item => item.name)].join(", ");
@@ -343,7 +379,7 @@ function unchangedFormula(schema: AnySchema, before: string, after: string): str
 }
 
 function hasEffect(value: unknown): boolean {
-  if (value !== null && typeof value === "object" && (value as { kind?: unknown }).kind === "effect") return true;
+  if (isEffectRecord(value)) return true;
   return childrenOf(value).some(hasEffect);
 }
 
@@ -399,14 +435,14 @@ class Compiler {
     }
     if (node?.kind === "operation") throw new SpecificationError("TLA+ translation cannot preserve intermediate arithmetic validation");
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
-    if (typeof value === "string") return JSON.stringify(value);
+    if (typeof value === "string") return tlaString(value);
     if (typeof value === "boolean") return String(value).toUpperCase();
-    if (typeof value === "bigint") return value.toString();
-    if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+    if (typeof value === "bigint") return tlaInteger(value);
+    if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
     if (Array.isArray(value)) return `<<${value.map(item => this.value(item, names)).join(", ")}>>`;
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
       const fields = Object.entries(value);
-      if ((value as { kind?: unknown }).kind === "effect") {
+      if (isEffectRecord(value)) {
         const hasFailure = fields.some(([key]) => key === "failure");
         if (!hasFailure) fields.push(["failure", 0]);
         fields.push(["hasFailure", hasFailure]);
@@ -434,6 +470,24 @@ class Compiler {
     return schema?.kind === "optional";
   }
 
+  // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
+  private schemaRead(path: readonly string[], names: Names): AnySchema | undefined {
+    if (this.pairing) return undefined;
+    if ((path[0] === "state" || path[0] === "command") && names.has(path[0])) return this.schemaAt(path);
+    if (path[0] !== undefined && names.has(path[0])) return path[0] === "before" || path[0] === "after" ? this.schemaAt(["state", ...path.slice(1)]) : undefined;
+    // Only an invariant of the whole state reads its fields by their names; one of a nested schema reads them from that schema, which this does not know.
+    return this.atState ? (path.length === 0 ? this.stateSchema : this.schemaAt(["state", ...path])) : undefined;
+  }
+
+  private pairing = false;
+  private atState = false;
+
+  // Compiles what reads the state by its field names: the invariants of the machine.
+  atTheState<T>(compile: () => T): T {
+    this.atState = true;
+    try { return compile(); } finally { this.atState = false; }
+  }
+
   private schemaAt(path: readonly string[]): AnySchema | undefined {
     const root = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : undefined;
     return root && schemaAtPath(root, path.slice(1));
@@ -459,6 +513,12 @@ class Compiler {
 
   paired(condition: unknown, each: { readonly path: readonly string[]; readonly by?: string }, kind: string | undefined,
     beforeRoot = "previous", afterRoot = "state"): string {
+    this.pairing = true;
+    try { return this.pairedIn(condition, each, kind, beforeRoot, afterRoot); } finally { this.pairing = false; }
+  }
+
+  private pairedIn(condition: unknown, each: { readonly path: readonly string[]; readonly by?: string }, kind: string | undefined,
+    beforeRoot: string, afterRoot: string): string {
     const before = each.path.reduce((root, field) => `${root}${access(field)}`, `(${beforeRoot})`);
     const after = each.path.reduce((root, field) => `${root}${access(field)}`, `(${afterRoot})`);
     if (kind === "record") {
@@ -519,6 +579,7 @@ class Compiler {
 
   rule(rule: Rule, names: Names, self = "s"): string {
     if (rule.kind === "compare") {
+      this.comparable(rule, names);
       const operands = new Map([...names, ["", self]]);
       const operator = rule.operator === "==" ? "=" : rule.operator === "!=" ? "#" : rule.operator;
       return `(${this.value(rule.left, operands)} ${operator} ${this.value(rule.right, operands)})`;
@@ -543,6 +604,33 @@ class Compiler {
     return `(\\${rule.kind === "all" ? "A" : "E"} ${variable} \\in ${collection}: ${this.rule(rule.each, elements, self)})`;
   }
 
+  // What TLC can compare: integers order, and a sequence or a record is never compared with null, which is the empty set there.
+  private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): void {
+    const kindOf = (operand: unknown): string | undefined => {
+      if (operand === null) return "null";
+      if (isTerm(operand)) {
+        const data = termData(operand);
+        if (data.kind !== "position") return undefined;
+        if (data.measure === "length") return "integer";
+        const schema = this.schemaRead(data.path, names);
+        if (schema === undefined) return undefined;
+        if (schema.kind === "literal" && (schema as LiteralSchema<string | number | boolean | null>).value === null) return "null";
+        if (schema.kind === "object" && Object.keys((schema as ObjectSchema<ObjectShape>).shape).length === 0) return "empty object";
+        return schema.kind === "int64" ? "integer" : schema.kind;
+      }
+      return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : Array.isArray(operand) ? "array" : undefined;
+    };
+    const left = kindOf(rule.left), right = kindOf(rule.right);
+    if (rule.operator !== "==" && rule.operator !== "!=") {
+      const other = [left, right].find(kind => kind !== undefined && kind !== "integer");
+      if (other !== undefined) throw new SpecificationError(`TLA+ translation cannot order ${other === "enum" ? "an enum" : `a ${other}`} with ${rule.operator}: TLA+ orders integers only. Compare with == or !=, or check the machine with checkMachine`);
+    }
+    const sequenceOrRecord = (kind: string | undefined) => kind === "array" || kind === "object" || kind === "variants";
+    if ((left === "null" && sequenceOrRecord(right)) || (right === "null" && sequenceOrRecord(left))) {
+      throw new SpecificationError("TLA+ translation cannot compare a sequence or a record with null: null is the empty set there, and TLC refuses to compare a set with them. Compare with a case of a sum instead");
+    }
+  }
+
   term(data: TermData, names: Names): string {
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
@@ -564,6 +652,20 @@ class Compiler {
     const read = path.slice(named === undefined ? 0 : 1).reduce((current, part) => `${current}${access(part)}`, root);
     return measure === "length" ? `Len(${read})` : read;
   }
+}
+
+// TLC reads integers of 32 bits only.
+function tlaInteger(value: number | bigint): string {
+  if (value >= 2147483648 || value <= -2147483649) throw new SpecificationError(`TLA+ translation cannot represent the integer ${value}: TLC reads integers from -2147483648 to 2147483647. Narrow the range of the field, or check the machine with checkMachine`);
+  return String(value);
+}
+
+// A TLA+ string escapes only \", \\, \t, \n, \f and \r, and holds no lone surrogate; JSON.stringify writes every other control character as \uXXXX, which TLC refuses to read.
+function tlaString(value: string): string {
+  const found = /[\u0000-\u0008\u000b\u000e-\u001f]/.exec(value);
+  if (found !== null) throw new SpecificationError(`TLA+ translation cannot write the string ${JSON.stringify(value)}: the control character U+${found[0].charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()} has no TLA+ escape. Use a visible character, or check the machine with checkMachine`);
+  if (!value.isWellFormed()) throw new SpecificationError(`TLA+ translation cannot write the string ${JSON.stringify(value)}: it holds an unpaired surrogate`);
+  return JSON.stringify(value);
 }
 
 function isIdentifier(value: string): boolean {

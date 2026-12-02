@@ -19,7 +19,7 @@ describe("how large each usage profile bundles", () => {
     expect((await bundled("a")).size).toBeLessThan(61_000);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(125_000);
+    expect((await bundled("b")).size).toBeLessThan(125_500);
   });
   it("C: A with temporal schemas and arithmetic", async () => {
     expect((await bundled("c")).size).toBeLessThan(65_500);
