@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.3.1
+
+### Patch Changes
+
+- d76d0c8: The TLA+ translation takes a machine whose state or command has a field that may be left out, as long as every object holding it has a field that is always there: each state or command with the field and without it is a record of its own, and a transition that leaves the field out or carries the whole state is checked against all of them. Where the field is read while it is absent, or an object has only fields that may be left out (so that its value without them is the empty object, which TLA+ writes as `{{}}` and cannot compare with a record), `checkMachineTla` says so and what to change, instead of refusing the machine up front.
+- d76d0c8: The TLA+ translation takes `arithmetic` of `add`, `subtract` and `multiply` where both sides are whole numbers of the kind `number` holds (an integer field read from the state or the command, an integer constant, the length of an array, a linear term of integer fields, or arithmetic and a choice of such), written as `+`, `-` and `*`. An integer read through a `bind` local is taken under the schema it was bound under, and so is a numeric literal field. A number with a bigint, a decimal or a rational is still refused, as is every other operator, with a message that says what is translated. TLC reads 32 bits, inside the 53 bits a number holds exactly, so TLA+ answers only what TypeScript answers; an answer past 32 bits stays `undetermined`. The translation also refuses text not in NFC (TypeScript compares text as NFC, TLC as written) and negative zero (TLA+ has one zero, `deepEqual` two) wherever it writes a value.
+
 ## 0.3.0
 
 ### Minor Changes
