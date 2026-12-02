@@ -233,7 +233,7 @@ theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
   rw [henc] at hev
   have hxs : Val.enc (.arr xs) = .seq (encList xs) := rfl
   rw [hxs] at hev
-  have htem := temittedOf_of_emittedOf xs hem
+  have htem := emittedOf_complete xs hem
   have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf

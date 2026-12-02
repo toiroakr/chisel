@@ -91,7 +91,7 @@ premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow.
 them), the other schema kinds, schemas with refinements, and the transition and precondition theorems.
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
-checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` stops with a `MachineLimitError` at `maxCommands` steps; `UReach`
+checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` throws a `MachineLimitError` when `maxCommands` steps have run and a command is still queued; `UReach`
 is the run with no such limit. `budget_exhaustive` (premise `Machine.CComplete`; without it `Budget` could hold on the TLA+ graph because a TypeScript step is missing
 from it): when `Budget` holds at every configuration TLC reaches, every configuration of the unbounded run is one `CReach` has, so the theorems about `CReach` cover
 every run. `budget_exceeded` (premises `Machine.CAccepts` and `TypeOK` of every configuration TLC reaches): a reported violation is a configuration the unbounded run
