@@ -732,11 +732,14 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
   if (property.kind === "relation") {
     if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
     const ordering = property.operator !== "==" && property.operator !== "!=";
-    const rat = [property.left, property.right].some(value => { const kind = exprKind(value, scope); return kind === "decimal" || kind === "rational"; });
+    const kinds = [exprKind(property.left, scope), exprKind(property.right, scope)] as const;
+    // JavaScript compares a rational with a rational only, so a mixed pair is no claim Lean may settle.
+    if (kinds.includes("rational") && kinds[0] !== kinds[1]) return refuse(`a relation between a ${kinds[0]} and a ${kinds[1]}, of which a rational is compared with a rational only`);
+    const rat = kinds.some(kind => kind === "decimal" || kind === "rational");
     // A plain number a decimal is compared with is the exact decimal it is written as, which may be no integer.
-    const text = (value: unknown) => rat && typeof value === "number" && Number.isFinite(value) ? fraction(value, scope) : expression(value, scope);
-    const side = (value: unknown) => ordering ? `(${text(value)} : ${rat ? "Rat" : "Int"})` : text(value);
-    statement = `${side(property.left)} ${OPERATORS[property.operator]}\n    ${side(property.right)}`;
+    const text = (value: unknown, other: Kind) => other === "decimal" && typeof value === "number" && Number.isFinite(value) ? fraction(value, scope) : expression(value, scope);
+    const side = (value: unknown, other: Kind) => ordering ? `(${text(value, other)} : ${rat ? "Rat" : "Int"})` : text(value, other);
+    statement = `${side(property.left, kinds[1])} ${OPERATORS[property.operator]}\n    ${side(property.right, kinds[0])}`;
     proof = () => TACTIC;
   } else if (property.kind === "fold") {
     if (element?.kind !== "fold") return refuse("a fold property of something that is not a plain fold (a fold whose step is chosen with step() is a choice among folds, which has no induction here)");

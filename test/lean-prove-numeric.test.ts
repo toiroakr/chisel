@@ -89,6 +89,9 @@ describe("proveEquivalent over decimals and rationals", () => {
     expect(half).toMatchObject({ status: "proved", engine: "lean" });
     const bound = await proveProperty({ kind: "relation", left: model("bound", i => c.bind(c.decimal(2) as never, i.price, (p: any) => c.arithmetic("add", p, p) as never)), operator: ">=", right: price }, cents, { lean });
     expect(bound).toMatchObject({ status: "proved", engine: "lean" });
+    const ratios = c.object({ share: c.rational() }) as never;
+    const mixed = await proveProperty({ kind: "relation", left: model("share", i => i.share), operator: "<", right: 0.5 } as never, ratios, { lean });
+    expect(mixed).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a rational is compared with a rational only") });
     const fails = await proveProperty({ kind: "relation", left: price, operator: ">", right: sum }, cents, { lean });
     expect(fails).toMatchObject({ status: "refuted", engine: "chisel" });
   });
