@@ -78,6 +78,11 @@ writes one that does. `FlatSchema.sok` is what `Schema.parse` accepts (an object
 effects. Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and the
 transition and precondition theorems.
 
+Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
+checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` has no budget (`UReach`). `budget_exhaustive`: when
+`Budget` holds at every configuration TLC reaches, every configuration of the unbounded run is one `CReach` has, so the theorems about `CReach` cover every
+run; `budget_exceeded`: a reported violation is a configuration the unbounded run reaches with a command still queued, so `undetermined` is not a false alarm.
+
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.

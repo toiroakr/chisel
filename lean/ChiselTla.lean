@@ -9,3 +9,4 @@ import ChiselTla.Paired
 import ChiselTla.PairedStep
 import ChiselTla.PairedMachine
 import ChiselTla.Prove
+import ChiselTla.Budget
