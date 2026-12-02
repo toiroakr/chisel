@@ -308,7 +308,9 @@ const FOLD_INVARIANT = `theorem foldl_invariant (P : Int → Prop) (F : Int → 
     exact ih (fun a y hy => hs a y (List.mem_cons_of_mem _ hy)) _ (hs init x (List.mem_cons_self ..) h0)
 `;
 
+// Numbers are compared as integers, as Lean's `Int` has one zero: `multiply(x, 0) == 0` holds at a negative `x` though chisel's `deepEqual` tells -0 from 0.
 const ordered = (operator: string, a: unknown, b: unknown): boolean => {
+  if (typeof a === "number" && typeof b === "number" && (operator === "==" || operator === "!=")) return (a === b) === (operator === "==");
   if (operator === "==") return deepEqual(a, b);
   if (operator === "!=") return !deepEqual(a, b);
   if (typeof a !== "number" || typeof b !== "number") return true;
@@ -336,14 +338,14 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
     return finish(`${a} ${OPERATORS[property.operator]}\n    ${b}`, TACTIC);
   }
   if (property.kind === "fold") {
-    if (element?.kind !== "fold") return refuse("a fold property of something that is not a fold");
+    if (element?.kind !== "fold") return refuse("a fold property of something that is not a plain fold (a fold whose step is chosen with step() is a choice among folds, which has no induction here)");
     const { step, initial, list } = foldParts(element, scope);
     const invariant = (name: string) => proposition(property.invariant, { names: new Map([["", name]]), kinds: scope.kinds });
     const closing = `(try dsimp only at ha ⊢); (repeat' split) <;> omega`;
     const proof = `exact foldl_invariant (fun a => ${invariant("a")}) ${step} ${list} (by intro a x hx ha; ${facts(list)} ${closing}) ${initial} (by ${TACTIC})`;
     return finish(`${invariant(`(List.foldl ${step} ${initial} ${list})`)}`, proof, FOLD_INVARIANT);
   }
-  if (element?.kind !== "map") return refuse("a map property of something that is not a map");
+  if (element?.kind !== "map") return refuse("a map property of something that is not a plain map (a map whose step is chosen with step() is a choice among maps)");
   const list = expression(element.values, scope);
   const mapped = expression(property.map, scope);
   const proof = `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); (repeat' split) <;> omega`;
@@ -362,7 +364,7 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
       const answer = attempt(model, input);
       if (answer === undefined) continue;
       const broken = property.kind === "fold" ? (holds(property.invariant, answer.value) ? [] : [answer.value])
-        : (answer.value as unknown[]).filter(item => !holds(property.every, item));
+        : (Array.isArray(answer.value) ? answer.value : []).filter(item => !holds(property.every, item));
       if (broken.length > 0) return { status: "refuted", engine: "chisel", input, answers: broken };
     }
   }

@@ -9,3 +9,4 @@ export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./t
 export type { TlaModule, InductiveProof } from "./tla.js";
 export { proveEquivalent, proveProperty } from "./lean-prove.js";
 export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
+export { selfTerm } from "./rule.js";

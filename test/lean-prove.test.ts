@@ -107,13 +107,19 @@ describe("proveProperty: laws and inductions over every input, proved in Lean", 
 
   withLean("does not prove monotonicity without the condition", async () => {
     const result = await proveProperty({ kind: "relation", left: clamp, operator: "<=", right: model("r", i => c.choose(i.b.$gt(100), 100, i.b)) }, pair, { lean, candidates: 1 });
-    expect(result.status).not.toBe("proved");
+    expect(result.status).toBe("undetermined");
+    expect(result.status === "undetermined" && result.reason).toContain("lean did not prove it");
   });
 
   withLean("proves by induction that a sum of non-negative elements is non-negative, for a list of any length", async () => {
     const result = await proveProperty({ kind: "fold", fold: sumOf, invariant: self.$gte(0) }, schema, { lean });
     expect(result).toMatchObject({ status: "proved", engine: "lean" });
     expect(result.status === "proved" && result.source).toContain("foldl_invariant");
+  });
+
+  it("compares numbers as integers, so a law that holds up to -0 is not refuted", async () => {
+    const timesZero: Property = { kind: "relation", left: model("l", i => c.arithmetic("multiply", i.a, 0)), operator: "==", right: model("r", () => 0 as never) };
+    expect((await proveProperty(timesZero, c.object({ a: c.int().min(0) }) as never, { lean: "/nonexistent/lean" })).status).toBe("undetermined");
   });
 
   withLean("proves that every element a map answers is within the bound its body keeps", async () => {
