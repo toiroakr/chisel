@@ -613,6 +613,9 @@ def Term.fits (e : Env) : Term → Prop
   | .linear parts c => (tlinear e.enc parts c).isSome = true
   | _ => True
 
+/-- `Term.fits` of every term the rule reads, including the right side of an `and` or `or` that a short circuit would not evaluate. This is
+conservative: it asks more than what is evaluated, so a result stated under it holds for fewer states than the model defines, and
+never claims anything where a term is out of range. -/
 def Rule.fits (e : Env) : Rule → Prop
   | .cmp _ l r => l.fits e ∧ r.fits e
   | .not r => r.fits e

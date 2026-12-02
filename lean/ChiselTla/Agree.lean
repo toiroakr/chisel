@@ -49,7 +49,8 @@ theorem Env.enc_read (e : Env) (p : Pos) : e.enc.read p = (e.read p).map Val.enc
     | none => simp
     | some w => simpa using (get_enc path w).symm
 
-/-- The sum of the parts is the same on both sides, and defined, when every part is an integer field. -/
+/-- The sum of the parts, as TypeScript computes it, is defined when every part is an integer field. That TLA+ computes the same sum
+when it is within range is `tlinear_sound`. -/
 theorem sumParts_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     ∀ parts : List Part, parts.all (fun p => Γ p.pos == some .int) = true →
       ∃ n, sumParts e parts = some n := by

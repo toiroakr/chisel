@@ -170,7 +170,9 @@ def tevalFields (e : TEnv) : List (String × TExpr) → Option TRec
 list. TypeScript parses an answer in the order of the schema and TLA+ compares records by field name, so the two agree with the model
 only where the update (and each effect of `Run.lean`) writes the fields in the order the states list them: an update that writes
 `{b, a}` for states listed `{a, b}` is a state both reach, which the model does not take. `Machine.Ordered` is the restriction, held
-by `Machine.Wf`, so the results below are about machines that write their fields in the order of their schema. -/
+by `Machine.Wf`, so the results below are about machines that write their fields in the order of their schema. A command a transition
+emits is read the same way (`Machine.PlanOk` takes it as one of the listed commands by its field list), so an emitted command written in
+another order than `m.commands` lists is outside this restriction too: translated and validated, but not covered by the theorems. -/
 def Machine.Ordered (m : Machine) : Prop :=
   (∀ s ∈ m.states, m.update.map Prod.fst = s.map Prod.fst) ∧
   (∀ ds, m.effects = some ds → ∀ d ∈ ds, ∀ s ∈ m.states,
