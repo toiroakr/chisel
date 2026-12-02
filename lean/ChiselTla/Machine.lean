@@ -166,6 +166,16 @@ def tevalFields (e : TEnv) : List (String × TExpr) → Option TRec
     | some v, some r => some ((k, v) :: r)
     | _, _ => none
 
+/-- The model reads a record by its fields in the order they are written, and a state is taken when it is one of the listed states as a
+list. TypeScript parses an answer in the order of the schema and TLA+ compares records by field name, so the two agree with the model
+only where the update (and each effect of `Run.lean`) writes the fields in the order the states list them: an update that writes
+`{b, a}` for states listed `{a, b}` is a state both reach, which the model does not take. `Machine.Ordered` is the restriction, held
+by `Machine.Wf`, so the results below are about machines that write their fields in the order of their schema. -/
+def Machine.Ordered (m : Machine) : Prop :=
+  (∀ s ∈ m.states, m.update.map Prod.fst = s.map Prod.fst) ∧
+  (∀ ds, m.effects = some ds → ∀ d ∈ ds, ∀ s ∈ m.states,
+    d.after.map Prod.fst = s.map Prod.fst ∧ ∀ fl, d.failure = some fl → fl.map Prod.fst = s.map Prod.fst)
+
 /-- The states TypeScript reaches. -/
 inductive Reach (m : Machine) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → Reach m s
@@ -184,6 +194,7 @@ structure Machine.Wf (m : Machine) (Γ : Schema) : Prop where
   initial_in : ∀ s ∈ m.initial, s ∈ m.states
   typed : ∀ s ∈ m.states, ∀ c ∈ m.commands, Env.Typed Γ { state := s, command := c }
   update_typed : ∀ p ∈ m.update, ∃ t, p.2.ty Γ = some t
+  ordered : m.Ordered
   /-- No linear term of the update leaves the range TLC and a number both hold at a state and a command (`Term.fits`); where one does,
   TLC refuses and the check is `undetermined`, which the correspondence does not speak of. -/
   update_fits : ∀ s ∈ m.states, ∀ c ∈ m.commands, ∀ p ∈ m.update, p.2.fits { state := s, command := c }

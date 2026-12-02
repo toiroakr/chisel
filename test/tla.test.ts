@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { check } from "tla-ts";
 import { Compiler } from "../src/tla.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -355,6 +356,46 @@ describe("TLA+ translation of executable machines", () => {
       expect(await c.checkMachineTla(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).toMatchObject({
         status: "broken", reason: "a reservation is never left unpaid",
       });
+    });
+
+    // `Outcomes` of the module is evaluated on its own and compared with the outcomes `outcomesOf` in lean/ChiselTla/Run.lean defines
+    // (its hand-worked cases): the Lean theorems share that definition between the two sides, so this is what ties it to the text.
+    const outcomesAre = async (specification: c.MachineSpecification<any, any>, state: string, command: string, expected: string[]) => {
+      const module = c.toTla(specification);
+      const source = module.source.replace(/\n====\s*$/, `\nOutcomesNow == Outcomes(${state}, ${command})\nOutcomesExpected == {${expected.join(", ")}}\nOutcomesAre == OutcomesNow = OutcomesExpected\n====\n`);
+      const result = await check({ source, config: `${module.config}\nINVARIANT OutcomesAre\n` });
+      return result.status;
+    };
+    const record = (state: string, stopped: boolean, died: boolean, commands = "<<>>") =>
+      `[state |-> ${state}, commands |-> ${commands}, stopped |-> ${stopped ? "TRUE" : "FALSE"}, died |-> ${died ? "TRUE" : "FALSE"}]`;
+    const zero = "[reserved |-> FALSE, charged |-> FALSE]";
+    const one = "[reserved |-> TRUE, charged |-> FALSE]";
+    const two = "[reserved |-> TRUE, charged |-> TRUE]";
+
+    it("lists the outcomes of the effects as the model of the proof defines them", async () => {
+      expect(await outcomesAre(c.specifyMachine(checkout, { crashes: true }), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false), record(zero, true, false), record(zero, true, true), record(one, true, true), record(two, true, true)]))
+        .toBe("success");
+      expect(await outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false)])).toBe("success");
+      // a set that is not the outcomes is refused, so the comparison is not vacuous
+      await expect(outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).rejects.toThrow("equal to FALSE");
+    });
+
+    it("leaves the state before an effect that declares no failure state, and indexes the failure of the effect that does", async () => {
+      const Pair = c.object({ reserved: c.boolean(), charged: c.boolean() });
+      type PairState = c.Infer<typeof Pair>;
+      const partial = c.machine("tla partial", {
+        state: Pair, command: c.enum(["checkout"] as const), initial: [{ reserved: false, charged: false }],
+        update: state => ({
+          effects: [
+            c.effect<PairState>("reserve", { reserved: true, charged: state.charged }),
+            c.effect<PairState>("charge", { reserved: true, charged: true }, { failure: { reserved: false, charged: true } }),
+          ],
+        }),
+      });
+      expect(await outcomesAre(c.specifyMachine(partial), zero, `"checkout"`,
+        [record(two, false, false), record(zero, true, false), record("[reserved |-> FALSE, charged |-> TRUE]", true, false)])).toBe("success");
     });
 
     it("makes no death point of a command whose effects list is empty", async () => {
