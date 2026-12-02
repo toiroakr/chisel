@@ -2,9 +2,11 @@
 // src/rule.ts, and written with their answer as JSON for `lake exe conformance`. Run from the repository root:
 //   npx tsx lean/conformance/generate.ts lean/conformance/vectors.json
 import { writeFileSync } from "node:fs";
-import "../../src/index.js"; // registers what the rules read decimals with
+import { check } from "tla-ts";
+import * as c from "../../src/index.js"; // registers what the rules read decimals with
 import { holds, isTerm, rootTerm, termData } from "../../src/rule.js";
 import type { Rule } from "../../src/rule.js";
+import { Compiler } from "../../src/tla.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Term = any; // a proxy: its keys are fields, and `$` keys are operators
@@ -93,14 +95,42 @@ rules.push(state.objs.$all((element: Term) => element.id.$ne("z")), state.objs.$
   state.objs.$all((element: Term) => element.v.$gte(state.n)), state.objs.$any((element: Term) => element.v.$lt(command.by)),
   state.list.$all((element: Term) => state.list.$any((other: Term) => other.$gte(element))));
 
+// What the translator is given of the machine: the schemas of the state and of the command it reads fields of.
+const stateSchema = c.object({
+  flag: c.boolean(), n: c.int(), tag: c.string(), nothing: c.literal(null), inner: c.object({ x: c.int(), y: c.string() }),
+  list: c.array(c.int()), words: c.array(c.string()), objs: c.array(c.object({ id: c.string(), v: c.int() })), empty: c.object({}), none: c.array(c.int()),
+});
+const commandSchema = c.object({ type: c.string(), by: c.int() });
+const compiler = new Compiler(stateSchema as never, commandSchema as never);
+const names = new Map([["state", "S"], ["command", "C"]]);
+
+// The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
+// true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
+const tlaValue = async (formula: string, stateText: string, commandText: string): Promise<boolean | null> => {
+  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
+    "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
+  try {
+    const result = await check({ source, config: "INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
+    return result.status === "success" ? true : result.status === "invariant-violation" ? false : null;
+  } catch { return null; }
+};
+
 const vectors: Json[] = [];
-let skipped = 0;
+let skipped = 0, refused = 0, undefinedInTla = 0;
 for (const rule of rules) {
   let ast: Json;
   try { ast = ruleAst(rule); } catch { skipped++; continue; }
-  for (const s of states) for (const c of commands) {
-    vectors.push({ rule: ast, state: valAst(s), command: valAst(c), expected: holds(rule, { state: s, command: c }) });
+  let formula: string | undefined;
+  try { formula = compiler.rule(rule, names, "S"); } catch { formula = undefined; refused++; }
+  for (const s of states) for (const cm of commands) {
+    const vector: { [key: string]: Json } = { rule: ast, state: valAst(s), command: valAst(cm), expected: holds(rule, { state: s, command: cm }) };
+    if (formula !== undefined) {
+      const value = await tlaValue(formula, compiler.value(s, new Map()), compiler.value(cm, new Map()));
+      vector.tla = value;
+      if (value === null) undefinedInTla++;
+    }
+    vectors.push(vector);
   }
 }
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify(vectors));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} rules without a form)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+)`);

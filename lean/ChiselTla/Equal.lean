@@ -105,9 +105,10 @@ theorem tkind_enc (v : Val) : v.enc.tkind = v.tkind := by
   | obj fs => cases fs <;> rfl
   | _ => rfl
 
-/-- `=` of two written values is `deepEqual` of the values, defined exactly when they are written as one kind of TLA+. -/
+/-- `=` of two written values is `deepEqual` of the values, defined only when they are written as one kind of TLA+ that TLC
+can compare. -/
 theorem same_enc (a b : Val) :
-    TVal.same a.enc b.enc = if a.tkind = b.tkind then some (Val.deepEq a b) else none := by
+    TVal.same a.enc b.enc = if a.tkind = b.tkind ∧ a.enc.compat b.enc = true then some (Val.deepEq a b) else none := by
   simp [TVal.same, tkind_enc, deepEq_enc]
 
 /-- Two values with an order of zero are `deepEqual`. -/
@@ -134,10 +135,18 @@ theorem same_sound (a b : Val) {r : Bool} (h : TVal.same a.enc b.enc = some r) :
 theorem tkind_of_ty (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) : a.tkind = b.tkind := by
   cases a <;> cases b <;> simp_all [Val.ty, Val.tkind]
 
-/-- Of two values of one kind of the typing that are not records, `=` is defined in TLA+ and is `compares`' reading. -/
-theorem same_complete (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) :
+/-- Two values of one kind of the typing that are neither records nor arrays are ones TLC can compare. -/
+theorem compat_of_ty (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) (hna : a.ty ≠ .arr) :
+    a.enc.compat b.enc = true := by
+  cases a <;> cases b <;> simp_all [Val.ty, Val.enc, TVal.compat]
+
+/-- Of two values of one kind of the typing that are neither records nor arrays, `=` is defined in TLA+ and is
+`compares`' reading. -/
+theorem same_complete (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) (hna : a.ty ≠ .arr) :
     TVal.same a.enc b.enc = some (a.alike b) := by
-  rw [same_enc, if_pos (tkind_of_ty a b hab hne), alike_eq]
+  have hc : a.tkind = b.tkind ∧ a.enc.compat b.enc = true :=
+    ⟨tkind_of_ty a b hab hne, compat_of_ty a b hab hne hna⟩
+  rw [same_enc, if_pos hc, alike_eq]
 
 /-! How values are written, worked out by hand from `Compiler.value` and the tests of `test/tla.test.ts` (which write an empty
 object as `{{}}`, null as `{}` and an empty array as `<<>>`). -/
@@ -151,5 +160,11 @@ example : (Val.obj [("a", .int 1)]).enc = TVal.record [("a", .int 1)] := rfl
 example : TVal.same TVal.emptySet TVal.emptyObject = some false := rfl
 example : TVal.same TVal.emptyObject (TVal.record [("a", .int 1)]) = none := rfl
 example : TVal.same (TVal.seq []) (TVal.seq [.int 1]) = some false := rfl
+-- Observed with tla-ts: sequences of different lengths are unequal, the same length compares elements, and two elements of
+-- different kinds are refused only when the elements before them were equal.
+example : TVal.same (TVal.seq [.int 5]) (TVal.seq [.str "b", .str "c"]) = some false := by decide
+example : TVal.same (TVal.seq [.int 5]) (TVal.seq [.str "b"]) = none := by decide
+example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 6, .str "b"]) = some false := by decide
+example : TVal.same (TVal.seq [.int 5, .int 6]) (TVal.seq [.int 5, .str "b"]) = none := by decide
 
 end ChiselTla

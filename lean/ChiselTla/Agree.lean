@@ -113,15 +113,15 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
 
 /-- A comparison has the same outcome on both sides. -/
 theorem Op.agree (op : Op) (a b : Val)
-    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj) ∨ (a.ty = .int ∧ b.ty = .int)) :
+    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj ∧ a.ty ≠ .arr) ∨ (a.ty = .int ∧ b.ty = .int)) :
     op.tla a.enc b.enc = some (op.ts (ordering a b) (a.alike b)) := by
-  rcases h with ⟨hop, hab, hne⟩ | ⟨ha, hb⟩
+  rcases h with ⟨hop, hab, hne, hna⟩ | ⟨ha, hb⟩
   · rcases hop with rfl | rfl
-    · simp [Op.tla, Op.ts, same_complete a b hab hne]
-    · simp [Op.tla, Op.ts, same_complete a b hab hne]
+    · simp [Op.tla, Op.ts, same_complete a b hab hne hna]
+    · simp [Op.tla, Op.ts, same_complete a b hab hne hna]
   · cases a <;> simp [Val.ty] at ha
     cases b <;> simp [Val.ty] at hb
-    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.tkind, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
+    cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.tkind, TVal.compat, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
 
 /-- A rule has the same outcome on both sides. -/
 theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -133,12 +133,12 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
     -- and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
-        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj) ∨ (tl = .int ∧ tr = .int)) := by
+        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ (tl = .int ∧ tr = .int)) := by
       cases op
       all_goals first
         | (cases hl : l.ty Γ <;> cases hr : r.ty Γ <;> simp [Rule.ok, hl, hr] at hok
            rename_i a b
-           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1, hok.2⟩⟩)
+           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1.1, hok.1.2, hok.2⟩⟩)
         | (simp only [Rule.ok, Bool.and_eq_true, beq_iff_eq] at hok
            exact ⟨.int, .int, hok.1, hok.2, Or.inr ⟨rfl, rfl⟩⟩)
     obtain ⟨tl, tr, hl, hr, hop⟩ := key

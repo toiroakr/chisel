@@ -49,6 +49,14 @@ evaluates them against several states and commands with the real `holds`, and wr
 the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. Changing the model (an absent side,
 the order of strings, the equality of records, a quantifier of an empty array) makes it report differences.
 
+The TLA+ side is checked the same way. For every rule the translator accepts (`Compiler.rule`, exported only for this script), the
+script writes the formula the translator prints, puts the state and the command in as the translator writes values, and has tla-ts
+evaluate it (`TRUE` is a held invariant, `FALSE` a violated one, anything else is TLC refusing the formula). `lake exe conformance`
+then compares that with the model of TLA+ (`TForm.eval` of `Rule.translate`): where the model defines the formula, tla-ts must give
+the same answer; where the model leaves it undefined, tla-ts may refuse, or answer what chisel computes. This is what showed that TLC
+refuses `<<5>> = <<"b">>` while `<<5>> = <<"b", "c">>` is FALSE, which `TVal.compat` now models, and that an equality of two
+arrays is therefore left out of what `Rule.ok` types.
+
 ```sh
 npx tsx lean/conformance/generate.ts lean/conformance/vectors.json   # from the repository root
 cd lean && mise exec -- lake build conformance && mise exec -- lake exe conformance conformance/vectors.json

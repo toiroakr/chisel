@@ -449,9 +449,32 @@ def TVal.tkind : TVal → TKind
   | .record _ => .func
   | .seq _ => .seq
 
-/-- `=` means something of two values of one kind of TLA+. -/
+mutual
+  /-- Whether TLC can evaluate `=` of two values without refusing it, which it does where it must compare two elements of
+  different kinds. Sequences of different lengths are unequal without looking at an element, and equal lengths are compared
+  from the front until two elements differ (observed with tla-ts: `<<5>> = <<"b","c">>` is FALSE, `<<5>> = <<"b">>` is an
+  error, and `<<5, 6>> = <<6, "b">>` is FALSE, as the 5 and the 6 differ before 6 meets "b"). A record is read conservatively: its fields
+  must be comparable wherever both sides hold them. -/
+  def TVal.compat : TVal → TVal → Bool
+    | .seq xs, .seq ys => xs.length != ys.length || tlistCompat xs ys
+    | .record xs, .record ys => tfieldsCompat xs ys
+    | _, _ => true
+
+  def tlistCompat : List TVal → List TVal → Bool
+    | x :: xs, y :: ys => (x.tkind == y.tkind && x.compat y) && (!x.deepEq y || tlistCompat xs ys)
+    | _, _ => true
+
+  def tfieldsCompat : List (String × TVal) → List (String × TVal) → Bool
+    | [], _ => true
+    | (k, v) :: rest, ys =>
+      (match lookup ys k with
+        | some w => v.tkind == w.tkind && v.compat w
+        | none => true) && tfieldsCompat rest ys
+end
+
+/-- `=` means something of two values of one kind of TLA+ that TLC can compare. -/
 def TVal.same (a b : TVal) : Option Bool :=
-  if a.tkind = b.tkind then some (a.deepEq b) else none
+  if a.tkind = b.tkind ∧ a.compat b = true then some (a.deepEq b) else none
 
 /-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
 def Op.tla : Op → TVal → TVal → Option Bool
@@ -565,13 +588,14 @@ def Term.ty (Γ : Schema) : Term → Option Ty
   | .length p => if Γ p == some .arr then some .int else none
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
-values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+), and every side is typed. -/
+values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
+refuses two sequences whose elements it must compare and the schema here does not say what the elements are), and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
-      | some a, some b => a == b && a != .obj
+      | some a, some b => a == b && a != .obj && a != .arr
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ
