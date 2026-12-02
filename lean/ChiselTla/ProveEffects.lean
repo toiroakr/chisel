@@ -47,7 +47,10 @@ theorem evalEffs_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     exact ⟨(a, f) :: rs, by simp [evalEffs, ha, hf, hrs],
       by simp [List.map, tevalEffs, EffDecl.translate, ha', hf', hrs', encPair]⟩
 
-/-- Where TypeScript computes the outcomes of a command, so does TLA+, when the effects and the emission are typed. -/
+/-- Where TypeScript computes the outcomes of a command, so does TLA+, when the effects and the emission are typed and fit (the range
+premises `hf` and `hfit`: a typed linear term may leave the range of TLC's integers while TypeScript still computes it). `Outcomes(s, c)` is
+a set in TLA+ and a list here, which repeats an outcome that two effects share; everything proved from it reads only whether an outcome is
+a member, so the repetition changes nothing. -/
 theorem touts_complete {m : Machine} {ds : List EffDecl} (hef : m.effects = some ds) {Γ : Schema} {s c : Rec}
     (htyped : Env.Typed Γ { state := s, command := c })
     (hd : ∀ d ∈ ds, d.typed Γ) (hf : ∀ d ∈ ds, d.fits { state := s, command := c })

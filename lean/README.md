@@ -91,9 +91,9 @@ premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow.
 (each transition `s = Step.state \/ Transition_i(s, Step.state)`, and for each command a precondition names, that it allows the change and forces it, `Req = ~(s = Step.state)`),
 and `prove_step_sound` shows that, with `Obligations`, every step from a state of `PReach` satisfies `Machine.StepOk` (the transitions and the preconditions TypeScript holds a
 step to). Effects (`ChiselTla/ProveEffects.lean`): with effects `proveMachine` quantifies every obligation over `\A r \in Outcomes(s, c)`. `EffObligations` states them over
-`TMachine.touts` (the state an outcome leaves keeps the schema and the invariants, the commands it emits are commands of the schema, the transitions hold of the change, and the
+`TMachine.touts` (`Outcomes` is a set in TLA+ and a list here, which may repeat an outcome; the obligations and theorems read only whether an outcome is a member) (the state an outcome leaves keeps the schema and the invariants, the commands it emits are commands of the schema, the transitions hold of the change, and the
 precondition allows the change and, unless an effect failed or the process died, forces it); `touts_complete` shows that where TypeScript computes the outcomes so does TLA+ when
-the effects and the emission are typed, `PReachE` is the states reached through the outcomes of any command of the schema, `prove_eff_sound` shows the invariants and the schema hold
+the effects and the emission are typed (`EffDecl.typed`, `Expr.ty`) and within the range of TLC's integers (`EffDecl.fits`, `Expr.fits`, premises of every theorem here), `PReachE` is the states reached through the outcomes of any command of the schema, `prove_eff_sound` shows the invariants and the schema hold
 there, and `prove_eff_outcome` that the commands an outcome emits are commands of the schema and that TypeScript holds the step to `Machine.StepOk` with the `stopped` of the outcome.
 Not covered yet: optional state fields (the prover refuses them), the other schema kinds, schemas with refinements, and the paired (`each`) transitions `proveMachine` also compiles (`Machine` has no form for them, so `StepObligations` and `prove_step_sound` speak of the plain transitions only).
 
