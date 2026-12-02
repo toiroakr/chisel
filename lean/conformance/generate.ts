@@ -141,6 +141,8 @@ for (const rule of rules) {
     vectors.push(vector);
   }
 }
-writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify(vectors));
+// The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
+const VECTOR_VERSION = 1;
+writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

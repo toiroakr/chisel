@@ -1,0 +1,57 @@
+# What the Lean development rests on
+
+A theorem of `ChiselTla` says: *given* some hypotheses and a model, a property of the model holds. This file lists, in one place, what a reader has to
+trust for that to say something about `chisel` and about the answers of `tla-ts`. Each entry says what checks it and how far that check reaches.
+The details of every theorem are in [README.md](README.md).
+
+## Proved, with the Lean kernel
+
+The theorems of `ChiselTla/*.lean` are checked by the Lean kernel (`lake build`). The Lean job (`.github/workflows/lean.yml`) fails on a `sorry` in
+`ChiselTla` and on a dependence on `sorryAx` of five theorems (`cheld_sound`, `cbroken_invariant_sound`, `cbroken_transition_sound`,
+`cbroken_requires_sound`, `Expr.sound`); it does not list the axioms of the others or reject a new `axiom` declaration, so that the main theorems use only
+`propext`, `Classical.choice` and `Quot.sound` is what `#print axioms` shows when run, not what CI holds. Trusted here: the Lean 4 kernel and the toolchain
+pinned in `lean-toolchain`.
+
+## Written by hand, checked by sampling: the model of chisel
+
+`ChiselTla/Core.lean` states the semantics of `src/rule.ts` and `src/model.ts` (what `holds` and the model expressions compute) as Lean definitions.
+Nothing proves that these are what the TypeScript computes: the TypeScript runtime interpreter is trusted, and the model is checked against it by
+`conformance/generate.ts` and `lake exe conformance`, which evaluate the same rules with the real `holds` and with the model and report every vector on
+which they differ (version 1 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
+Arithmetic and `choose` expressions are not among the vectors.
+
+## Written by hand, checked by sampling: the model of TLA+
+
+The model of TLA+ (`TForm.eval` of `Rule.translate`, and the other `T*` definitions) is the semantics of the subset of TLA+ the translator writes.
+`lake exe conformance` compares it with `tla-ts` on the formula the translator prints for every rule it accepts: where the model defines the formula,
+`tla-ts` must answer alike, and where the model leaves it undefined `tla-ts` may refuse or answer what chisel computes. `tla-ts` (its parser and
+evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itself verified here.
+
+## Checked at run time, not by a theorem: the rendering and the hypotheses
+
+- **The rendering** of expressions into the text `tla-ts` reads (`src/tla.ts`, `Compiler`) is covered by the translation validation of
+  `src/tla-validate.ts`, which compares the translated `Step` with `evaluateCommand` for the reachable states and commands. A bug in the printer shows
+  there, not in a theorem. `Machine.Complete`, `Machine.CComplete` and `Machine.IComplete` are the hypotheses this validation checks; a report whose
+  `validation.status` is `sampled` checked a spread, which does not establish them, and `checkInterleavingsTla` attaches no validation record.
+- **The outcomes of effects** are one definition (`outcomesOf`) for both sides; that it is what the `Outcomes` of `src/tla.ts` computes rests on
+  `test/tla.test.ts` and on the validation of the step's effect records.
+- **Schema validation** (`Schema.parse`, NFC normalisation, invariants of a field) is the TypeScript the model assumes: the theorems take a state and a
+  command that keep what the schemas promise. `proveMachine` is proved for schemas without refinements only.
+- **The budget** is held by `Budget` of the module; `budget_exhaustive` and `budget_exceeded` relate it to the unbounded run.
+
+## The boundary of the correspondence
+
+These are outside what any theorem or the conformance run covers; the README states each as a limit:
+
+- Numbers: TLC reads integers of 32 bits, TypeScript up to 2^53 (`Rule.fits`, `Term.fits`); decimals, rationals and temporal values are refused by the
+  translator.
+- Text is compared as NFC by TypeScript and as written by TLC, so a string not in NFC and `-0` are refused; field order is restricted by `Machine.Ordered`.
+- A machine whose transition answers with different shapes by command, a command that emits a command in an interleaving, and an effect that writes a
+  field the state does not have are outside the correspondence.
+- Serialisation: the vectors are JSON written by `conformance/generate.ts` and read by `ChiselTla/Json.lean`; a mistake in either shows as a vector that
+  cannot be read or one on which the model differs, not as a theorem.
+
+## The vector format
+
+`conformance/vectors.json` is `{ "version": 1, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
+Change `VECTOR_VERSION` in `conformance/generate.ts` and `vectorVersion` in `Conformance.lean` together when the format changes.
