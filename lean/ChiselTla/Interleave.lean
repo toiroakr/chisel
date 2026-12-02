@@ -11,7 +11,8 @@ and `Next` in `interleavingsToTla`) and proves that the configurations TLC reach
 What is modelled: a copy that has not started (`idle`), one running its effects (`running`, with the effect it is at, the state
 its last step saw and the version of the state when it read it), and one that has `finished` or been `refused` (an effect that
 declares `ifUnchanged` found the state changed since the copy read it). An effect writes the fields it declares (`writes`) or, if
-it declares none, the fields whose value differs from what the copy saw last, and a write that changes a field makes a new version.
+it declares none, the fields whose value differs from what the copy saw last, and a write that changes a field makes a new version. A declared `writes` counts as a write of each field it names even when the
+value is the one the field holds, so it makes a new version too (`wrote`).
 
 What is left out, because the translation does not follow it either: a command that emits commands. The module raises
 `unsupported` for it, and `checkInterleavingsTla` then reports the check as undetermined, so every statement below is about
@@ -459,6 +460,11 @@ inductive SCopy
   | finished
   | refused
 
+/-- Every field an effect declares it writes is a field of the state: `checkInterleavings` throws at the command's entry
+otherwise (`Effect … writes …, which the state does not have`), so no configuration follows. -/
+def WritesKnown (s : Rec) (x : IEff) : Prop :=
+  ∀ ws, x.writes = some ws → ∀ k ∈ ws, k ∈ s.map Prod.fst
+
 /-- The configurations `checkInterleavings` reaches when no command emits one: the shared state, its version, the copies, and
 the state before the last write (what a transition is read of). The commands the copies run are `cmds`. -/
 inductive IReach (m : Machine) (cmds : List Rec) : Rec → Nat → List SCopy → Rec → Prop
@@ -475,7 +481,7 @@ inductive IReach (m : Machine) (cmds : List Rec) : Rec → Nat → List SCopy �
   /-- A command that declares effects: it reads the state and the version. -/
   | start {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {c : Rec} {e : IEff} {es : List IEff} :
       IReach m cmds s v cs prev → cs[p]? = some .idle → cmds[p]? = some c → m.ians s c = some (.plan (e :: es) false) →
-      (∀ x ∈ e :: es, x.state ∈ m.states) →
+      (∀ x ∈ e :: es, x.state ∈ m.states) → (∀ x ∈ e :: es, WritesKnown s x) →
       IReach m cmds s v (cs.set p (.running (e :: es) 0 s v)) prev
   /-- The effect declares `ifUnchanged` and the state has changed since the command read it: the copy is refused. -/
   | refuse {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {plan : List IEff} {pc : Nat} {seen : Rec}
@@ -629,7 +635,7 @@ theorem IReach.good {m : Machine} {cmds : List Rec} (hinit : ∀ s ∈ m.initial
     rcases List.mem_or_eq_of_mem_set hc' with h | h
     · exact h3 c' h
     · subst h; trivial
-  | @start s v cs prev p c e es _ hcs hc ha hall ih =>
+  | @start s v cs prev p c e es _ hcs hc ha hall _ ih =>
     obtain ⟨h1, h2, h3⟩ := ih
     refine ⟨h1, h2, fun c' hc' => ?_⟩
     rcases List.mem_or_eq_of_mem_set hc' with h | h
@@ -653,6 +659,10 @@ theorem IReach.good {m : Machine} {cmds : List Rec} (hinit : ∀ s ∈ m.initial
       · simp [hl]
       · simp only [hl, if_false]
         exact ⟨hrun.2 e (List.mem_of_getElem? hpl), hrun.2⟩
+
+theorem encFields_keys : ∀ r : Rec, (encFields r).map Prod.fst = r.map Prod.fst
+  | [] => rfl
+  | (k, v) :: rest => by simp [encFields, encFields_keys rest]
 
 theorem keys_isSome {r r' : Rec} (h : r.map Prod.fst = r'.map Prod.fst) {kv : String × Val} (hkv : kv ∈ r) :
     (lookup r' kv.1).isSome = true :=
@@ -749,7 +759,7 @@ theorem ireach_forward {m : Machine} {cmds : List Rec} (hreg : m.Regular) (hinit
     have hrel' : tcp.status = "idle" := hrel
     refine ⟨_, TIReach.empty htc htcp hrel' (getElem?_map_enc hcm) (by rw [hst]; exact hta), ?_⟩
     exact ⟨hst, hpr, hve, hcr.set rfl, by simp [hun]⟩
-  | @start s v cs prev p c e es hr hcs hcm ha hall ih =>
+  | @start s v cs prev p c e es hr hcs hcm ha hall _ ih =>
     obtain ⟨tc, htc, hst, hpr, hve, hcr, hun⟩ := ih
     obtain ⟨tcp, htcp, hrel⟩ := hcr.get hcs
     have hta := hc _ _ _ _ hr c _ ha
@@ -815,9 +825,10 @@ theorem SCopy.rel_running {sc : SCopy} {t : TCopy} (h : sc.rel t) (ht : t.status
   | refused => simp_all [SCopy.rel]
 
 /-- What TLC checks of every configuration it reaches that the proof needs: `StateOK` (the state is a state of the schema) and
-`PlanOK` (so is the state every effect of a plan leaves). -/
+`PlanOK` (so is the state every effect of a plan leaves) and `WritesKnown` (every field an effect declares it writes is a field of the state). -/
 def TOk (tm : TMachine) (tc : TCfg) : Prop :=
-  tc.state ∈ tm.states ∧ ∀ c ∈ tc.copies, ∀ e ∈ c.plan, e.state ∈ tm.states
+  tc.state ∈ tm.states ∧ ∀ c ∈ tc.copies, ∀ e ∈ c.plan, e.state ∈ tm.states ∧
+    ∀ ws, e.writes = some ws → ∀ k ∈ ws, k ∈ tc.state.map Prod.fst
 
 theorem mem_states_of_enc {m : Machine} {s : Rec} (h : encFields s ∈ m.translate.states) : s ∈ m.states := by
   obtain ⟨s0, hs0, he⟩ := List.mem_map.mp h
@@ -945,9 +956,19 @@ theorem ireach_backward {m : Machine} {cmds : List Rec} (hreg : m.Regular) (hini
                 some ⟨"running", 0, cfg.state, es, cfg.version⟩ := by
               rw [List.getElem?_set_self hlt]
             exact List.mem_of_getElem? hget
-          have := hokn.2 _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)
-          exact mem_states_of_enc this
-        refine ⟨s, v, _, prev, IReach.start hrs hscp hc0 ha hall, hs, hpr, hve, hcr.set ?_, by simp_all⟩
+          exact mem_states_of_enc (hokn.2 _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).1
+        have hwk : ∀ x ∈ e :: es', WritesKnown s x := by
+          intro x hx ws hws k hk
+          have hmem : (⟨"running", 0, cfg.state, es, cfg.version⟩ : TCopy) ∈ cfg.copies.set p ⟨"running", 0, cfg.state, es, cfg.version⟩ := by
+            have hlt : p < cfg.copies.length := (List.getElem?_eq_some_iff.mp hcp).1
+            have hget : (cfg.copies.set p ⟨"running", 0, cfg.state, es, cfg.version⟩)[p]? =
+                some ⟨"running", 0, cfg.state, es, cfg.version⟩ := by
+              rw [List.getElem?_set_self hlt]
+            exact List.mem_of_getElem? hget
+          have := (hokn.2 _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).2 ws hws k hk
+          rw [hs] at this
+          simpa [encFields_keys] using this
+        refine ⟨s, v, _, prev, IReach.start hrs hscp hc0 ha hall hwk, hs, hpr, hve, hcr.set ?_, by simp_all⟩
         refine ⟨rfl, ?_, rfl, ?_, ?_⟩
         · rw [← hes]
         · exact hve

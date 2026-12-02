@@ -50,6 +50,26 @@ def TMachine.tstep (tm : TMachine) (t c : TRec) : Option (TRec × List TRec) :=
   | some t', some (.seq xs) => (temittedOf xs).map (fun em => (t', em))
   | _, _ => none
 
+/-- The commands of an answer, written to TLA+, are the commands of the sequence. -/
+theorem temittedOf_of_emittedOf : ∀ (xs : List Val) {em : List Rec}, emittedOf xs = some em →
+    temittedOf (encList xs) = some (em.map encFields) := by
+  intro xs
+  induction xs with
+  | nil => intro em h; simp only [emittedOf, Option.some.injEq] at h; subst h; rfl
+  | cons x rest ih =>
+    intro em h
+    cases x with
+    | obj r =>
+      simp only [emittedOf, Option.map_eq_some_iff] at h
+      obtain ⟨em', hem', rfl⟩ := h
+      simp only [encList, Val.enc, temittedOf_cons_obj, ih hem']
+      rfl
+    | bool _ => simp [emittedOf] at h
+    | int _ => simp [emittedOf] at h
+    | tag _ => simp [emittedOf] at h
+    | null => simp [emittedOf] at h
+    | arr _ => simp [emittedOf] at h
+
 theorem emittedOf_sound : ∀ (xs : List Val) {tem : List TRec},
     temittedOf (encList xs) = some tem → ∃ em, emittedOf xs = some em ∧ em.map encFields = tem := by
   intro xs

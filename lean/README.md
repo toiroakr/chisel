@@ -52,44 +52,60 @@ Interleavings (`ChiselTla/Interleave.lean`): `interleavingsToTla` runs each copy
 one shared state, with a version counter that an effect declaring `ifUnchanged` is refused on. `IReach` is the writing
 `checkInterleavings` makes (a copy is `idle`, `running`, `finished` or `refused`), `TIReach` the configurations TLC reaches, and
 the two simulate each other (`ireach_forward`, `ireach_backward`; the TLA+ side keeps one record per copy where the module keeps
-one function per variable, which is a packaging difference only). Two hypotheses carry what the translation validation checks:
+one function per variable, which is a packaging difference only). Two hypotheses carry what the translation validation of `checkMachineTla` checks:
 `Machine.Regular` (the states list the same fields, and where two states hold a field a `deepEqual` pair is one TLA+ can compare)
 and `Machine.IComplete` (wherever TypeScript answers a command at a reachable configuration, the module answers its encoding).
-Given them, what TLC reports as held keeps every invariant at every state of every interleaving and every transition at every
-write that changed the state (`iheld_sound`), and a violation it reports is one of that machine (`ibroken_invariant_sound`,
-`ibroken_transition_sound`). A configuration where a command emitted a command is left out (`unsupported`, which only grows), and
-an effect that writes a key the state does not have is left out too, since TypeScript throws on it.
+`checkInterleavingsTla` renders the module and runs tla-ts on it; it attaches no `validation` record, so `Machine.IComplete` is not established by an
+interleaving report and has to be established separately (for instance by `checkMachineTla` on the same machine).
+Given the two, what TLC reports as held keeps every invariant at every state of every interleaving and every transition at every
+write that changed the state (`iheld_sound`; it also takes that no configuration reached emitted a command). A violation it reports by an invariant
+or a transition is one of that machine (`ibroken_invariant_sound`, `ibroken_transition_sound`); these two take, besides the two hypotheses, `TOk` of every
+configuration TLC reaches (`StateOK`, `PlanOK` and `WritesKnown` held) and a false result of the translated invariant or transition. A report of `broken` by
+`StateOK` or `PlanOK` (a write left a value that is not a state, an effect declares a state the schema does not allow) is not covered by either theorem.
+A configuration where a command emitted a command is left out (`unsupported`, which only grows). An effect whose `writes` names a field the state does not
+have is outside the correspondence: `checkInterleavings` throws at the command's entry (no configuration follows, `WritesKnown s` is a premise of `IReach.start`),
+the module's `WritesKnown` invariant is violated and `checkInterleavingsTla` reports `undetermined`. A declared `writes` counts as a write of each field it names
+even when the value it writes is the one the field holds, so such an effect advances the version and a copy that read the earlier version and declares
+`ifUnchanged` is refused although the shared state did not change (`wrote`, `Changed(p, e, k)` in the module).
 
 Transitions paired by a key (`ChiselTla/Paired.lean`): for `each: { path, by }` over an array, `Compiler.paired` writes the elements of
 the two states as `before[i]` and `after[j]`, requires the keys of each array to be distinct, and holds the rule to every pair
 with one key; `refusedBy` of `src/world.ts` looks the partner up by the key. `tPaired_eq` proves that TLC evaluates the former to
 what the latter computes (`tUnique_eq`, `tPairs_eq`), when every element has a key, the keys are scalars (a boolean, an integer, a
-tag or null; two object keys are not covered), TLC can compare them, and TLC evaluates the rule on every pair as TypeScript does.
+tag or null; two object keys are not covered), TLC can compare them, the elements of the two arrays are of one kind and TLC can compare their encodings (`hce`: matching keys do not make two records comparable when the same payload field holds a boolean in one and an integer in the other), and TLC evaluates the rule on every pair as TypeScript does.
 `ChiselTla/PairedStep.lean` lifts it to two states (`paired_clause_iff`: `Trans_i` holds of a paired transition exactly when `refusedBy`
 accepts the step, given `PairedRegular`), and `ChiselTla/PairedMachine.lean` gives `cheld_paired_sound` and `cbroken_paired_sound`
 for a list of paired transitions kept beside the machine. They are not yet in the interleavings theorems, the machine has no field
 for them, and the transitions paired by the keys of a record are not covered.
 
 Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over every record the schemas of the state and the command allow
-(`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants and that `Step` from a state that keeps them
-writes one that does. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans and enums), `FlatSchema.tok` what
-`Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`). `Obligations` states the theorems of the module over
-`tok`, and `prove_sound` shows they hold of every state of `PReach` (any command the command schema allows), for a machine without
-effects `prove_sound` carries the range premise (`Rule.fits`, `Expr.fits`) of the invariants and the update at every state the schemas allow. The backward results of `Budget.lean` and `PairedMachine.lean` (`budget_exceeded`, `cbroken_paired_sound`) take `Machine.CAccepts`, as `cbroken_*` do, since `CReach` takes a step only where the plan is accepted whole (`Machine.PlanOk`). Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses them), the other schema kinds, and the
-transition and precondition theorems.
+(`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants, that `Step` from a state that keeps them writes one that does,
+and that every command it emits is a `CommandOK` one. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans and enums), `FlatSchema.tok`
+what `Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`), **for schemas without refinements**: `Schema.parse` checks the invariants of a
+field and `Compiler.schema` adds them to its predicate, and `FlatSchema` has neither (for `{n: int().min(0)}` both Lean predicates accept `{n: -1}`). A machine whose schemas
+carry refinements is outside `prove_sound`: the obligations tla-ts proves are over the refined predicate, which `Obligations` over `FlatSchema` does not state.
+`Obligations` states the theorems of the module over `tok` (`init`, `step`, `emit`), `prove_sound` shows the first two hold of every state of `PReach` (any command the
+command schema allows) and `prove_emit_sound` that a command emitted at such a state is one the command schema allows, so a run that queues it stays inside
+`PReach`. Both are for a machine without effects, take the typing of the invariants, the update and the emission (`Rule.ok`, `Expr.ty`), and carry the range
+premise (`Rule.fits`, `Expr.fits`) at every state and command the schemas allow. Not covered yet: effects (`Outcomes`), optional state fields (the prover refuses
+them), the other schema kinds, schemas with refinements, and the transition and precondition theorems.
 
 Budget (`ChiselTla/Budget.lean`): `Next` runs a queued command only while `depth < MaxCommands`, and `Budget` (`pending = <<>> \/ depth < MaxCommands`) is
-checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` has no budget (`UReach`). `budget_exhaustive`: when
-`Budget` holds at every configuration TLC reaches, every configuration of the unbounded run is one `CReach` has, so the theorems about `CReach` cover every
-run; `budget_exceeded`: a reported violation is a configuration the unbounded run reaches with a command still queued, so `undetermined` is not a false alarm.
+checked, so an exploration cut off by the budget is reported `undetermined`, never `held`. `follow` stops with a `MachineLimitError` at `maxCommands` steps; `UReach`
+is the run with no such limit. `budget_exhaustive` (premise `Machine.CComplete`; without it `Budget` could hold on the TLA+ graph because a TypeScript step is missing
+from it): when `Budget` holds at every configuration TLC reaches, every configuration of the unbounded run is one `CReach` has, so the theorems about `CReach` cover
+every run. `budget_exceeded` (premises `Machine.CAccepts` and `TypeOK` of every configuration TLC reaches): a reported violation is a configuration the unbounded run
+reaches with a command still queued, so `undetermined` is not a false alarm.
 
 Effect-record bookkeeping (`ChiselTla/Records.lean`): `Compiler.value` adds `failure`, `hasFailure`, `ifUnchanged`, `writes` and `hasWrites` to every effect record
-(`0`, `FALSE`, `FALSE`, `<<>>` where the model declares none). `EffRecord.make` is that record; `failureState_make` (`IF hasFailure THEN failure ELSE <before>`),
-`declaredWrites_make` and `ifUnchanged_make` show that reading the fields back gives the declaration `Run.lean` and `Interleave.lean` use, and `failOutcomesRec_eq`
-that the failure outcomes read from the records are the ones `outcomesOf` lists. `lastState` is the state of the last record by construction.
+(`0`, `FALSE`, `FALSE`, `<<>>` where the model declares none). `effTVal` is the TLA+ record `Compiler.value` writes (a `TVal.record` of the declared fields, then the
+defaults and the flags, in the order `src/tla.ts` pushes them), and `readFailure` (`IF hasFailure THEN failure ELSE <before>`), `readIfUnchanged` and `readWrites` read a field
+back by name as the module does. `readFailure_eff`, `readIfUnchanged_eff` and `readWrites_eff` show that what is read is the declaration `Run.lean` and `Interleave.lean`
+use, and `failOutcomesRec_eq` that the failure outcomes read from the records are the ones `outcomesOf` lists.
 
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
-constructs the translator refuses (`construct`, `fold`, `call`, temporal values, strings, decimals, `quotient`, `divide`, `round`).
+constructs the model leaves out: a static `construct` and string literals (the translator writes them; the model has no strings or constructed values, so they have no
+agreement theorem) and `fold`, `call`, temporal values, decimals, `quotient`, `divide`, `round` and a `construct` of a dynamic value (the translator refuses them).
 The rendering of expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, not by a theorem.
 
 ## Does the model compute what chisel computes?

@@ -1,13 +1,14 @@
 import ChiselTla.Machine
 import ChiselTla.Sound
+import ChiselTla.Run
 
 /-!
 # `proveMachine`: the schema of a state and an inductive proof
 
 `proveMachine` of `src/tla.ts` has a prover show, for every value the schemas of the state and the command allow (`StateOK`,
 `CommandOK`, which `Compiler.schema` writes), that the initial states keep the invariants and that a step from a state that keeps
-them writes a state that keeps them. The schemas here are an object of integers, booleans and enums (the other kinds are not
-modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
+them writes a state that keeps them, and that every command it emits is one the command schema allows. The schemas here are an object of
+integers, booleans and enums without refinements (the other kinds, and the invariants a field of a schema carries, are not modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
 
 Design: `FlatSchema.sok` is what `Schema.parse` accepts of a record, `FlatSchema.tok` is what `Compiler.schema` writes, and
 they agree on a written value (`sok_iff_tok`), so that what the prover shows of every value of `tok` is true of every value
@@ -139,7 +140,8 @@ theorem gammaOf_typed {S C : FlatSchema} {s c : Rec} (hs : S.sok s) (hc : C.sok 
   | .command, _ :: _ :: _, hp => simp [gammaOf] at hp
   | .local _, _, hp => simp [gammaOf] at hp
 
-/-- The obligations `proveMachine` has tla-ts discharge for a machine without effects, written as the translated module
+/-- The obligations `proveMachine` has tla-ts discharge for a machine without effects and with schemas without refinements (`FlatSchema` has no
+invariants of a field, which `Compiler.schema` adds to its predicate), written as the translated module
 states them: over every record the schemas of the state (`S`) and the command (`C`) allow, not over the states a run reaches.
 `InitState(s) => StateOK(s) /\ Inv(s)` and `StateOK(s) /\ CommandOK(c) /\ Inv(s) => StateOK(Step(s, c)) /\ Inv(Step(s, c))`. -/
 structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
@@ -149,6 +151,12 @@ structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
     ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
       S.tok t' ∧ ∀ f ∈ m.translate.invariants, f.eval { state := t', command := [], locals := [] } = some true
+  /-- `\A i \in 1..Len(Step(s, c).commands): CommandOK(Step(s, c).commands[i])`: every command the step emits is one the command
+  schema allows. -/
+  emit : ∀ t c, S.tok t → C.tok c →
+    (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
+    ∀ xs, m.translate.emit.eval { state := t, command := c, locals := [] } = some (.seq xs) →
+      ∀ tem, temittedOf xs = some tem → ∀ e ∈ tem, C.tok e
 
 /-- The states a run reaches when any command the command schema allows may be given. -/
 inductive PReach (m : Machine) (C : FlatSchema) : Rec → Prop
@@ -201,5 +209,38 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
     have hsok' := (FlatSchema.sok_iff S r).mpr hok'
     refine ⟨hsok', fun r0 hr0 => ?_⟩
     exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinv' r0.translate (List.mem_map_of_mem hr0))
+
+/-- The commands a step emits at a state a run reaches are commands the command schema allows, so a run that queues them stays
+inside what `PReach` covers (it lets any command of the schema be given). The emission is read as the typed fragment reads an
+expression (`Expr.ty`, `Expr.fits`), as the update is. -/
+theorem prove_emit_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
+    (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
+    (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
+    (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
+    (hfitEmit : ∀ s c, S.sok s → C.sok c → m.emit.fits { state := s, command := c })
+    {s : Rec} (hs : PReach m C s) {c : Rec} (hc : C.sok c) {xs : List Val} {em : List Rec}
+    (hts : m.emit.ts { state := s, command := c } = some (.arr xs)) (hem : emittedOf xs = some em) :
+    ∀ e ∈ em, C.sok e := by
+  obtain ⟨hsok, hholds⟩ := prove_sound ob hinv hupdate hfitInv hfitUpd s hs
+  obtain ⟨ty, hty⟩ := hemit
+  obtain ⟨v, hv, -, hev⟩ := Expr.agree (gammaOf_typed hsok hc) m.emit hty (hfitEmit s c hsok hc)
+  rw [hts] at hv
+  have hv' : v = .arr xs := (Option.some.inj hv).symm
+  subst hv'
+  have henc : (Env.enc { state := s, command := c } : TEnv) = { state := encFields s, command := encFields c, locals := [] } := rfl
+  rw [henc] at hev
+  have hxs : Val.enc (.arr xs) = .seq (encList xs) := rfl
+  rw [hxs] at hev
+  have htem := temittedOf_of_emittedOf xs hem
+  have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
+    fun f hf => by
+      obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
+      exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
+  intro e he
+  have := ob.emit (encFields s) (encFields c) ((FlatSchema.sok_iff S s).mp hsok) ((FlatSchema.sok_iff C c).mp hc) hinvt
+    _ hev _ htem (encFields e) (List.mem_map_of_mem he)
+  exact (FlatSchema.sok_iff C e).mpr this
 
 end ChiselTla

@@ -5,7 +5,7 @@ import ChiselTla.Run
 
 `Next` of the translated module runs the head of the queue only while `depth < MaxCommands`, and `Budget == pending = <<>> \/ depth < MaxCommands`
 is checked as an invariant, so a configuration whose queue still holds a command after the budget is spent is reported (`checkMachineTla`
-answers `undetermined`, never `held`). `follow` in `src/machine.ts` has no budget: it runs the queue until it is empty.
+answers `undetermined`, never `held`). `follow` in `src/machine.ts` stops with a `MachineLimitError` once `maxCommands` steps have run; `UReach` below is the run without that limit.
 
 `UReach` is that unbounded run. `budget_exhaustive` shows that when TLC finds `Budget` kept at every configuration it reaches, the bounded
 exploration left nothing out: every configuration of the unbounded run is one `CReach` has, so what `cheld_sound` and the other theorems say of
@@ -15,7 +15,7 @@ the unbounded run reaches, so `undetermined` is not a false alarm.
 
 namespace ChiselTla
 
-/-- The configurations the machine reaches when nothing bounds how many commands are run (`follow`). -/
+/-- The configurations the machine reaches when nothing bounds how many commands are run (`follow` without its `maxCommands` limit). -/
 inductive UReach (m : Machine) : Rec → Rec → List Rec → Nat → Bool → Rec → Prop
   | init {s : Rec} : s ∈ m.initial → UReach m s s [] 0 false []
   | start {s p c : Rec} {os : List (Outcome Rec)} {o : Outcome Rec} {d : Nat} {st : Bool} {l : Rec} :
