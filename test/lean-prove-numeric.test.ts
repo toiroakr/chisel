@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { Decimal } from "decimal.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
-import { equivalenceSource, proveEquivalent } from "../src/lean-prove.js";
+import { equivalenceSource, proveEquivalent, proveProperty } from "../src/lean-prove.js";
 
 const lean = process.env.CHISEL_LEAN ?? "lean";
 const hasLean = spawnSync(lean, ["--version"]).status === 0;
@@ -71,9 +71,21 @@ describe("proveEquivalent over decimals and rationals", () => {
     expect(await proved(bound, same, ratios)).toMatchObject({ status: "proved", engine: "lean" });
   });
 
-  it("does not translate a decimal divided as a float or a rational compared with a whole number", () => {
+  it("does not translate a decimal divided by a plain number or a rational compared with a whole number", () => {
+    const divided = model("divided", i => c.arithmetic("divide", i.price, 2));
+    expect(() => equivalenceSource(divided, divided, prices)).toThrow(/divide of values/);
     const mixed = model("mixed", i => c.choose(i.share.$gt(1), 1, 0));
     expect(() => equivalenceSource(mixed, mixed, ratios)).toThrow();
+  });
+
+  withLean("proves an ordered relation between decimals and refutes a false one by chisel's own run", async () => {
+    const cents = c.object({ price: c.decimal(2).min(new Decimal(0)), tax: c.decimal(2).min(new Decimal(0)) }) as never;
+    const sum = model("sum", i => c.arithmetic("add", i.price, i.tax));
+    const price = model("price", i => i.price);
+    const holds = await proveProperty({ kind: "relation", left: price, operator: "<=", right: sum }, cents, { lean });
+    expect(holds).toMatchObject({ status: "proved", engine: "lean" });
+    const fails = await proveProperty({ kind: "relation", left: price, operator: ">", right: sum }, cents, { lean });
+    expect(fails).toMatchObject({ status: "refuted", engine: "chisel" });
   });
 
   it("states the places of a decimal as a hypothesis", () => {

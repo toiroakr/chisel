@@ -698,7 +698,14 @@ const FOLD_INVARIANT = `theorem foldl_invariant {α β : Type} (P : β → Prop)
 `;
 
 // Numbers are compared as integers, as Lean's `Int` has one zero: `multiply(x, 0) == 0` holds at a negative `x` though chisel's `deepEqual` tells -0 from 0.
+const exact = (value: unknown): value is number | bigint => typeof value === "bigint" || typeof value === "number";
 const ordered = (operator: string, a: unknown, b: unknown): boolean => {
+  // A decimal and a rational are the exact fraction they hold in Lean, so they are told apart or alike by that value (`1.0` and `1.00` are one), not by their digits.
+  const fractional = (value: unknown) => isDecimal(value) || isRational(value);
+  if ((fractional(a) || fractional(b)) && (fractional(a) || exact(a)) && (fractional(b) || exact(b)) && (!isRational(a) || isRational(b)) && (!isRational(b) || isRational(a))) {
+    const order = fractionOf(a as never).comparedTo(fractionOf(b as never));
+    return operator === "==" ? order === 0 : operator === "!=" ? order !== 0 : operator === "<" ? order < 0 : operator === "<=" ? order <= 0 : operator === ">" ? order > 0 : order >= 0;
+  }
   if (typeof a === "number" && typeof b === "number" && (operator === "==" || operator === "!=")) return (a === b) === (operator === "==");
   if (operator === "==") return deepEqual(a, b);
   if (operator === "!=") return !deepEqual(a, b);
@@ -722,7 +729,8 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
   if (property.kind === "relation") {
     if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
     const ordering = property.operator !== "==" && property.operator !== "!=";
-    const side = (value: unknown) => ordering ? `(${expression(value, scope)} : Int)` : expression(value, scope);
+    const rat = [property.left, property.right].some(value => { const kind = exprKind(value, scope); return kind === "decimal" || kind === "rational"; });
+    const side = (value: unknown) => ordering ? `(${expression(value, scope)} : ${rat ? "Rat" : "Int"})` : expression(value, scope);
     statement = `${side(property.left)} ${OPERATORS[property.operator]}\n    ${side(property.right)}`;
     proof = () => TACTIC;
   } else if (property.kind === "fold") {
