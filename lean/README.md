@@ -65,7 +65,10 @@ the two states as `before[i]` and `after[j]`, requires the keys of each array to
 with one key; `refusedBy` of `src/world.ts` looks the partner up by the key. `tPaired_eq` proves that TLC evaluates the former to
 what the latter computes (`tUnique_eq`, `tPairs_eq`), when every element has a key, the keys are scalars (a boolean, an integer, a
 tag or null; two object keys are not covered), TLC can compare them, and TLC evaluates the rule on every pair as TypeScript does.
-Wiring it into the held and broken theorems of a machine, and the transitions paired by the keys of a record, are not done yet.
+`ChiselTla/PairedStep.lean` lifts it to two states (`paired_clause_iff`: `Trans_i` holds of a paired transition exactly when `refusedBy`
+accepts the step, given `PairedRegular`), and `ChiselTla/PairedMachine.lean` gives `cheld_paired_sound` and `cbroken_paired_sound`
+for a list of paired transitions kept beside the machine. They are not yet in the interleavings theorems, the machine has no field
+for them, and the transitions paired by the keys of a record are not covered.
 
 Not covered yet: the typing of quantifiers, `bind`, `map` and arithmetic (they rest on soundness and the translation validation), and the
 exact bookkeeping fields the translator writes into an effect record (`hasFailure`, `writes`, ...), which the model keeps abstract.
