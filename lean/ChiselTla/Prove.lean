@@ -25,6 +25,8 @@ inductive FieldKind where
   | enum (values : List String)
   | str
   | refined (base : FieldKind) (rules : List Rule)
+  /-- A field that may be left out of the record (`schema.optional()`): where it is there it is of the base kind. -/
+  | optional (base : FieldKind)
 
 def FieldKind.ty : FieldKind → Ty
   | .int => .int
@@ -32,6 +34,13 @@ def FieldKind.ty : FieldKind → Ty
   | .enum _ => .tag
   | .str => .tag
   | .refined b _ => b.ty
+  | .optional b => b.ty
+
+/-- Whether a record has to hold the field: only one that may be left out does not. -/
+def FieldKind.required : FieldKind → Bool
+  | .refined b _ => b.required
+  | .optional _ => false
+  | _ => true
 
 /-- The environment an invariant of a field reads: the value is the local `self`. -/
 def selfEnv (v : Val) : Env := { state := [], command := [], locals := [("self", v)] }
@@ -45,6 +54,7 @@ def FieldKind.ok : FieldKind → Val → Prop
   | .enum vs, .tag s => s ∈ vs
   | .str, .tag _ => True
   | .refined b rs, v => b.ok v ∧ ∀ r ∈ rs, r.ts (selfEnv v) = true
+  | .optional b, v => b.ok v
   | _, _ => False
 
 /-- What `Compiler.schema` writes: `value \in Int /\ value >= MIN /\ value <= MAX`, `value \in BOOLEAN`, `value \in {"a", "b"}`,
@@ -55,10 +65,12 @@ def FieldKind.tok : FieldKind → TVal → Prop
   | .enum vs, .str s => s ∈ vs
   | .str, .str _ => True
   | .refined b rs, w => b.tok w ∧ ∀ r ∈ rs, r.translate.eval (selfTEnv w) = some true
+  | .optional b, w => b.tok w
   | _, _ => False
 
 theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = sc.ty
   | .refined b _, v, h => FieldKind.ty_of_ok b v h.1
+  | .optional b, v, h => FieldKind.ty_of_ok b v h
   | .int, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .bool, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .enum _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
@@ -73,6 +85,7 @@ def selfSchema (t : Ty) : Schema
 sides needs (a typed linear term may leave the range of TLC's integers while TypeScript computes it). -/
 def FieldKind.Good : FieldKind → Prop
   | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b.ty) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
+  | .optional b => b.Good
   | _ => True
 
 theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSchema b.ty) (selfEnv v) := by
@@ -91,6 +104,7 @@ theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSc
   | .command, _, hp => simp [selfSchema] at hp
 
 theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.ok v ↔ sc.tok v.enc
+  | .optional b, hg, v => FieldKind.ok_iff b hg v
   | .refined b rs, hg, v => by
     obtain ⟨hgb, hr⟩ := hg
     have ih := FieldKind.ok_iff b hgb v
@@ -128,11 +142,11 @@ abbrev FlatSchema := List (String × FieldKind)
 
 /-- A record of the schema: each key once, each field of its kind. -/
 def FlatSchema.sok (S : FlatSchema) (r : Rec) : Prop :=
-  (r.map Prod.fst).Nodup ∧ (∀ p ∈ r, p.1 ∈ S.map Prod.fst) ∧ ∀ p ∈ S, ∃ v, lookup r p.1 = some v ∧ p.2.ok v
+  (r.map Prod.fst).Nodup ∧ (∀ p ∈ r, p.1 ∈ S.map Prod.fst) ∧ ∀ p ∈ S, (∀ v, lookup r p.1 = some v → p.2.ok v) ∧ (p.2.required = true → ∃ v, lookup r p.1 = some v)
 
 /-- `DOMAIN value = {keys} /\ each field`. -/
 def FlatSchema.tok (S : FlatSchema) (t : TRec) : Prop :=
-  (t.map Prod.fst).Nodup ∧ (∀ p ∈ t, p.1 ∈ S.map Prod.fst) ∧ ∀ p ∈ S, ∃ w, lookup t p.1 = some w ∧ p.2.tok w
+  (t.map Prod.fst).Nodup ∧ (∀ p ∈ t, p.1 ∈ S.map Prod.fst) ∧ ∀ p ∈ S, (∀ w, lookup t p.1 = some w → p.2.tok w) ∧ (p.2.required = true → ∃ w, lookup t p.1 = some w)
 
 /-- `{n: int().min(0)}`: both sides refuse `-1` and accept `3`. -/
 def nonneg : FieldKind := .refined .int [Rule.cmp .ge (.pos ⟨.local "self", []⟩) (.lit (.int 0))]
@@ -170,27 +184,70 @@ theorem FlatSchema.sok_iff (S : FlatSchema) (hg : S.Good) (r : Rec) : S.sok r �
       obtain ⟨q, hq, rfl⟩ := (hm p).mp hp
       exact h2 q hq
     · intro p hp
-      obtain ⟨v, hv, hok⟩ := h3 p hp
-      exact ⟨v.enc, by rw [hl, hv]; rfl, (p.2.ok_iff (hg p hp) v).mp hok⟩
+      obtain ⟨hv, hreq⟩ := h3 p hp
+      refine ⟨fun w hw => ?_, fun hr => ?_⟩
+      · rw [hl] at hw
+        cases hv' : lookup r p.1 with
+        | none => simp [hv'] at hw
+        | some v =>
+          rw [hv'] at hw
+          simp only [Option.map_some, Option.some.injEq] at hw
+          subst hw
+          exact (p.2.ok_iff (hg p hp) v).mp (hv v hv')
+      · obtain ⟨v, hv'⟩ := hreq hr
+        exact ⟨v.enc, by rw [hl, hv']; rfl⟩
   · rintro ⟨h1, h2, h3⟩
     refine ⟨h1, ?_, ?_⟩
     · intro q hq
       exact h2 (q.1, q.2.enc) ((hm _).mpr ⟨q, hq, rfl⟩)
     · intro p hp
-      obtain ⟨w, hw, hok⟩ := h3 p hp
-      rw [hl] at hw
-      cases hv : lookup r p.1 with
-      | none => simp [hv] at hw
-      | some v =>
-        rw [hv] at hw
-        simp only [Option.map_some, Option.some.injEq] at hw
-        subst hw
-        exact ⟨v, rfl, (p.2.ok_iff (hg p hp) v).mpr hok⟩
+      obtain ⟨hw, hreq⟩ := h3 p hp
+      refine ⟨fun v hv => ?_, fun hr => ?_⟩
+      · exact (p.2.ok_iff (hg p hp) v).mpr (hw v.enc (by rw [hl, hv]; rfl))
+      · obtain ⟨w, hw'⟩ := hreq hr
+        rw [hl] at hw'
+        cases hv : lookup r p.1 with
+        | none => simp [hv] at hw'
+        | some v => exact ⟨v, rfl⟩
+
+/-- `{phase: enum, note: enum.optional()}`: a record with the note and one without it are both records of the schema, one without
+`phase` is not, and nor is one holding a `note` the enum does not have. -/
+def phaseNote : FlatSchema := [("phase", .enum ["open", "closed"]), ("note", .optional (.enum ["a"]))]
+
+example : phaseNote.sok [("phase", .tag "open")] := by
+  refine ⟨by simp, ?_, ?_⟩
+  · intro p hp; simp at hp; subst hp; simp [phaseNote]
+  · intro p hp
+    simp only [phaseNote, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl
+    · refine ⟨fun v hv => ?_, fun _ => ⟨.tag "open", rfl⟩⟩
+      simp [lookup] at hv; subst hv; simp [FieldKind.ok]
+    · refine ⟨fun v hv => ?_, fun h => ?_⟩
+      · simp [lookup] at hv
+      · simp [FieldKind.required] at h
+
+example : phaseNote.sok [("phase", .tag "open"), ("note", .tag "a")] := by
+  refine ⟨by simp, ?_, ?_⟩
+  · intro p hp; simp at hp; rcases hp with rfl | rfl <;> simp [phaseNote]
+  · intro p hp
+    simp only [phaseNote, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl
+    · refine ⟨fun v hv => ?_, fun _ => ⟨.tag "open", rfl⟩⟩
+      simp [lookup] at hv; subst hv; simp [FieldKind.ok]
+    · refine ⟨fun v hv => ?_, fun h => ?_⟩
+      · simp [lookup] at hv; subst hv; simp [FieldKind.ok, FieldKind.ok]
+      · simp [FieldKind.required] at h
+
+example : ¬ phaseNote.sok [("note", .tag "a")] := by
+  intro h
+  obtain ⟨_, hex⟩ := h.2.2 ("phase", .enum ["open", "closed"]) (by simp [phaseNote])
+  obtain ⟨v, hv⟩ := hex (by simp [FieldKind.required])
+  simp [lookup] at hv
 
 /-- The kind each field of the state (`S`) and of the command (`C`) has, as `Rule.ok` reads them. -/
 def gammaOf (S C : FlatSchema) : Schema
-  | ⟨.state, [k]⟩ => (lookup S k).map FieldKind.ty
-  | ⟨.command, [k]⟩ => (lookup C k).map FieldKind.ty
+  | ⟨.state, [k]⟩ => (lookup S k).bind (fun sc => if sc.required then some sc.ty else none)
+  | ⟨.command, [k]⟩ => (lookup C k).bind (fun sc => if sc.required then some sc.ty else none)
   | _ => none
 
 theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} (h : lookup S k = some sc) :
@@ -208,9 +265,10 @@ theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} 
     · exact List.mem_cons_of_mem _ (ih h)
 
 theorem FlatSchema.typed_field {S : FlatSchema} {r : Rec} (hr : S.sok r) {k : String} {sc : FieldKind}
-    (h : lookup S k = some sc) : ∃ v, (Val.obj r).get [k] = some v ∧ v.ty = sc.ty := by
-  obtain ⟨v, hv, hok⟩ := hr.2.2 (k, sc) (S.mem_of_lookup h)
-  exact ⟨v, by simp [Val.get, hv], FieldKind.ty_of_ok _ _ hok⟩
+    (h : lookup S k = some sc) (hreq : sc.required = true) : ∃ v, (Val.obj r).get [k] = some v ∧ v.ty = sc.ty := by
+  obtain ⟨hall, hex⟩ := hr.2.2 (k, sc) (S.mem_of_lookup h)
+  obtain ⟨v, hv⟩ := hex hreq
+  exact ⟨v, by simp [Val.get, hv], FieldKind.ty_of_ok _ _ (hall v hv)⟩
 
 theorem gammaOf_typed {S C : FlatSchema} {s c : Rec} (hs : S.sok s) (hc : C.sok c) :
     Env.Typed (gammaOf S C) { state := s, command := c } := by
@@ -218,13 +276,21 @@ theorem gammaOf_typed {S C : FlatSchema} {s c : Rec} (hs : S.sok s) (hc : C.sok 
   obtain ⟨root, path⟩ := p
   match root, path, hp with
   | .state, [k], hp =>
-    simp only [gammaOf, Option.map_eq_some_iff] at hp
-    obtain ⟨sc, hsc, rfl⟩ := hp
-    exact FlatSchema.typed_field hs hsc
+    simp only [gammaOf, Option.bind_eq_some_iff] at hp
+    obtain ⟨sc, hsc, hty⟩ := hp
+    by_cases hreq : sc.required = true
+    · simp only [hreq, if_true, Option.some.injEq] at hty
+      subst hty
+      exact FlatSchema.typed_field hs hsc hreq
+    · simp [hreq] at hty
   | .command, [k], hp =>
-    simp only [gammaOf, Option.map_eq_some_iff] at hp
-    obtain ⟨sc, hsc, rfl⟩ := hp
-    exact FlatSchema.typed_field hc hsc
+    simp only [gammaOf, Option.bind_eq_some_iff] at hp
+    obtain ⟨sc, hsc, hty⟩ := hp
+    by_cases hreq : sc.required = true
+    · simp only [hreq, if_true, Option.some.injEq] at hty
+      subst hty
+      exact FlatSchema.typed_field hc hsc hreq
+    · simp [hreq] at hty
   | .state, [], hp => simp [gammaOf] at hp
   | .state, _ :: _ :: _, hp => simp [gammaOf] at hp
   | .command, [], hp => simp [gammaOf] at hp
@@ -239,7 +305,7 @@ structure Obligations (m : Machine) (S C : FlatSchema) : Prop where
     ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true
   step : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
-    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+    ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       S.tok t' ∧ ∀ f ∈ m.translate.invariants, f.eval { state := t', command := [], locals := [] } = some true
   /-- `\A i \in 1..Len(Step(s, c).commands): CommandOK(Step(s, c).commands[i])`: every command the step emits is one the command
   schema allows. -/
@@ -255,19 +321,19 @@ precondition allows the change and that it forces it, together). Paired (`each`)
 structure StepObligations (m : Machine) (S C : FlatSchema) : Prop where
   trans : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
-    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+    ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       ∀ f ∈ m.translate.transitions, ∃ b, TVal.same (TVal.ofRec t) (TVal.ofRec t') = some b ∧
         (b = true ∨ f.eval { state := [], command := [], locals := [("before", TVal.ofRec t), ("after", TVal.ofRec t')] } = some true)
   requires : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
-    ∀ t', tevalFields { state := t, command := c, locals := [] } m.translate.update = some t' →
+    ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       ∀ r ∈ m.translate.requires, lookup c m.translate.discriminant = some (TVal.str r.1) →
         ∃ pre b, r.2.eval { state := t, command := c, locals := [] } = some pre ∧ TVal.same (TVal.ofRec t) (TVal.ofRec t') = some b ∧ pre = !b
 
 /-- The states a run reaches when any command the command schema allows may be given. -/
 inductive PReach (m : Machine) (C : FlatSchema) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → PReach m C s
-  | step {s c s' : Rec} : PReach m C s → C.sok c → evalFields { state := s, command := c } m.update = some s' →
+  | step {s c s' : Rec} : PReach m C s → C.sok c → evalUpd { state := s, command := c } m.update m.carry = some s' →
       PReach m C s'
 
 /-- An invariant that is defined on both sides says the same on both. -/
@@ -301,7 +367,7 @@ theorem prove_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S C) (h
     rename_i s c s'
     obtain ⟨hsok, hholds⟩ := ih
     have htyped := gammaOf_typed hsok hc
-    obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
+    obtain ⟨r, her, htr⟩ := evalUpd_agree htyped m.update m.carry hupdate (hfitUpd s c hsok hc)
     rw [her] at hev
     simp only [Option.some.injEq] at hev
     subst hev
@@ -324,11 +390,11 @@ theorem prove_step_sound {m : Machine} {S C : FlatSchema} (ob : Obligations m S 
     (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
-    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalFields { state := s, command := c } m.update = some s') :
+    {s : Rec} (hs : PReach m C s) {c s' : Rec} (hc : C.sok c) (hev : evalUpd { state := s, command := c } m.update m.carry = some s') :
     m.StepOk s s' c false := by
   obtain ⟨hsok, hholds⟩ := prove_sound ob hS hC hinv hupdate hfitInv hfitUpd s hs
   have htyped := gammaOf_typed hsok hc
-  obtain ⟨r, her, htr⟩ := evalFields_agree htyped m.update hupdate (hfitUpd s c hsok hc)
+  obtain ⟨r, her, htr⟩ := evalUpd_agree htyped m.update m.carry hupdate (hfitUpd s c hsok hc)
   rw [her] at hev
   simp only [Option.some.injEq] at hev
   subst hev

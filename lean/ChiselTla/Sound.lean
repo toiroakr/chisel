@@ -347,16 +347,25 @@ theorem tevalFields_sound {e : Env} :
         obtain ⟨r, hr1, hr2⟩ := ih hr
         exact ⟨(k, v) :: r, by simp [evalFields, hv, hr1], by rw [← h, ← hw, ← hr2]; rfl⟩
 
+theorem tevalUpd_sound {e : Env} (u : List (String × Expr)) (ks : List String) {t : TRec}
+    (h : tevalUpd e.enc (u.map (fun p => (p.1, p.2.translate))) ks = some t) :
+    ∃ r, evalUpd e u ks = some r ∧ encFields r = t := by
+  simp only [tevalUpd, Option.map_eq_some_iff] at h
+  obtain ⟨t0, ht0, rfl⟩ := h
+  obtain ⟨r, hr1, hr2⟩ := tevalFields_sound u ht0
+  refine ⟨r ++ carried e.state ks, by simp [evalUpd, hr1], ?_⟩
+  simp [hr2, encFields_append, encFields_carried, Env.enc]
+
 /-- Where TypeScript computes the next state of a reachable state, so does TLA+: what the translation validation checks of
 every pair of a reachable state and a command. -/
 def Machine.Complete (m : Machine) : Prop :=
-  ∀ s, Reach m s → ∀ c ∈ m.commands, ∀ r, evalFields { state := s, command := c } m.update = some r →
-    tevalFields { state := encFields s, command := encFields c } (m.translate).update = some (encFields r)
+  ∀ s, Reach m s → ∀ c ∈ m.commands, ∀ r, evalUpd { state := s, command := c } m.update m.carry = some r →
+    tevalUpd { state := encFields s, command := encFields c } (m.translate).update (m.translate).carry = some (encFields r)
 
 /-- The schemas' promise, with the range premise `wf.update_fits` (no linear term of the update leaves 32 bits), gives it without running the validation. -/
 theorem Machine.complete_of_wf {m : Machine} {Γ : Schema} (wf : m.Wf Γ) : m.Complete := by
   intro s hs c hc r hr
-  obtain ⟨r', hr1, hr2⟩ := evalFields_agree (wf.typed s (hs.mem wf) c hc) m.update wf.update_typed (wf.update_fits s (hs.mem wf) c hc)
+  obtain ⟨r', hr1, hr2⟩ := evalUpd_agree (wf.typed s (hs.mem wf) c hc) m.update m.carry wf.update_typed (wf.update_fits s (hs.mem wf) c hc)
   rw [hr] at hr1
   have : r' = r := (Option.some.inj hr1).symm
   subst this
@@ -374,7 +383,7 @@ theorem reach_backward_sound {m : Machine} {t : TRec} (h : TReach m.translate t)
     obtain ⟨c0, hc0, hce⟩ := List.mem_map.mp hc
     subst hse
     subst hce
-    obtain ⟨r, hr1, hr2⟩ := tevalFields_sound (e := { state := s, command := c0 }) m.update he
+    obtain ⟨r, hr1, hr2⟩ := tevalUpd_sound (e := { state := s, command := c0 }) m.update m.carry he
     subst hr2
     obtain ⟨s3, hs3, hs3e⟩ := List.mem_map.mp ht'
     have : s3 = r := encFields_inj s3 r hs3e
