@@ -8,7 +8,7 @@ const effects = lean.variants("kind", {});
 
 const expiry = lean.behavior("expiry", {
   input, result, effects,
-  ensures: clause => [clause.when("candidate only when expired", ["candidate"], input => lean.lte(input.expiresAt, input.now))],
+  ensures: clause => [clause.when("candidate only when expired", ["candidate"], (input, value) => lean.and(lean.lte(input.expiresAt, input.now), lean.eq(value.verdict, "candidate")))],
 });
 const decide = lean.implement(expiry, { cases: { recorded: lean.model("decide", input => ({
   result: lean.choose(lean.lte(input.expiresAt, input.now), { verdict: "candidate" as const, name: input.name }, { verdict: "keep" as const }),
@@ -30,7 +30,7 @@ describe("the function-based runtime", () => {
 
   it("holds the answer to the ensures clauses", () => {
     const wrong = lean.implement(expiry, { cases: { recorded: lean.model("wrong", input => ({ result: { verdict: "candidate" as const, name: input.name }, effects: [] })) } });
-    expect(() => lean.performSync(wrong, given(3, 2))).toThrow("Ensures candidate only when expired does not hold: input.expiresAt <= input.now");
+    expect(() => lean.performSync(wrong, given(3, 2))).toThrow("Ensures candidate only when expired does not hold: and(input.expiresAt <= input.now, value.verdict == \"candidate\")");
   });
 
   it("gives the analyses the declaration it runs", async () => {

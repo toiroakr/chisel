@@ -7,7 +7,7 @@ import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
 import { checkedTemplate, childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
-import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, satisfy } from "./rule.js";
+import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, rootsRead, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
 import { Rational } from "./exact.js";
 import type { Decimal } from "decimal.js";
@@ -130,6 +130,8 @@ function optionalAlong(schema: Schema<unknown>, keys: readonly string[]): readon
 
 
 function ensuresIssue(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): string | undefined {
+  const roots = rootsRead(clause.rule);
+  if (!roots.has("input") || !roots.has("value")) return "must relate the input to the answer";
   const resolve = ([root, ...keys]: readonly string[]) =>
     scopesOf(root, clause, definition)
       .map(scope => schemaAtPath(scope, keys))
