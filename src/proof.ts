@@ -9,8 +9,8 @@ import { feasibilityOf } from "./feasibility.js";
 import { feasibilityScope } from "./guard-borders.js";
 import { childrenOf, choicesOf, independentParts, localRoots, dependencyName, interpret, modelDependencyIssue, modelPaths, nodeOf, partTemplate, replaceChildren } from "./model.js";
 import type { Rule } from "./rule.js";
-import { conjuncts, describeRule, holds, isDecimal, isTerm, positionData, positionOf, positionTerm, pathsRead, termPaths, rootsRead, withDeps, measured } from "./rule.js";
-import type { Chain, AnySchema, AnyVariantsSchema, DecimalSchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, EnumSchema, LiteralSchema } from "./schema.js";
+import { selfTerm, conjuncts, describeRule, holds, isDecimal, isTerm, positionData, positionOf, positionTerm, pathsRead, termPaths, rootsRead, withDeps, measured } from "./rule.js";
+import type { Chain, Schema, AnySchema, AnyVariantsSchema, DecimalSchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, EnumSchema, LiteralSchema } from "./schema.js";
 import { isVariantsSchema, schemaAtPath, tagOf, object, literal, array } from "./schema.js";
 import type { Step } from "./ways.js";
 import { outcomesOf } from "./ways.js";
@@ -317,12 +317,26 @@ function pipelineBoundary(first: AnyImplementation, second: AnyImplementation, l
     reason: verified ? "Every forwarded result satisfies the next stage's input" : "The next stage's input is not proved for every forwarded result",
   };
 }
+// A schema with one more rule on its value, whichever runtime built it: the method-based one refines, the root's has no such method and is wrapped.
+function withRule(schema: Schema<unknown>, build: (value: never) => Rule): Schema<unknown> {
+  const refine = (schema as Partial<Chain<unknown>>).refine;
+  if (typeof refine === "function") return (refine as (this: unknown, ...args: unknown[]) => Schema<unknown>).call(schema, build);
+  const added = build(selfTerm<never>() as never);
+  return {
+    ...schema,
+    invariants: [...schema.invariants, added],
+    parse: (value: unknown, path?: string) => {
+      const result = schema.parse(value, path);
+      return !result.success || holds(added, result.value) ? result : { success: false, issues: [{ path: path ?? "$", message: `Invariant violated: ${describeRule(added, path ?? "$")}` }] };
+    },
+  } as Schema<unknown>;
+}
 export function taggedCase(sum: AnyVariantsSchema, tag: string): ObjectSchema<ObjectShape> {
   const variant = sum.variants[tag] as ObjectSchema<ObjectShape>;
   const own = Object.hasOwn(variant.shape, sum.discriminant) ? variant.shape[sum.discriminant] : undefined;
   // The sum always carries its tag, so a discriminant a case declares as optional is read as present.
   const declared = own?.kind === "optional" ? presentSchema(own as OptionalSchema<unknown>) : own;
-  const discriminant = declared ? (declared as Chain<unknown>).refine((value: never) => ({ kind: "compare", left: value, operator: "==", right: tag })) : literal(tag);
+  const discriminant = declared ? withRule(declared, value => ({ kind: "compare", left: value, operator: "==", right: tag }) as Rule) : literal(tag);
   const schema = object({ ...variant.shape, [sum.discriminant]: discriminant });
   const invariants = [...variant.invariants, ...sum.invariants];
   try {

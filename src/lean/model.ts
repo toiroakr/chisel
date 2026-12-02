@@ -134,9 +134,10 @@ export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
   build: (input: Terms<NoInfer<Input>>, deps: Terms<NoInfer<Deps>>) => Template<Execution<NoInfer<Result>, NoInfer<Effect>>>,
 ): ModelDecision<Input, Result, Effect, Deps> {
-  const template = build(term() as never, term([DEPS]) as never);
-  declarationChecks.template?.(template);
-  const run = compile(template);
+  const written = build(term() as never, term([DEPS]) as never);
+  // The analyses read the copy the checks make, taken now as what runs is, so the two cannot come apart when the caller changes the template later.
+  const template = declarationChecks.template?.(written) ?? written;
+  const run = compile(written);
   return Object.freeze({
     kind: "rules",
     id,

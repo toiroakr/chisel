@@ -291,11 +291,14 @@ function ownKey<T>(record: Readonly<Record<string, T>>, key: string): T | undefi
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 declarationChecks.guards = template => guardsOf(template) as readonly never[];
-declarationChecks.template = template => void checkedTemplate(template);
+declarationChecks.template = template => checkedTemplate(template);
 // What `pipe` of the function-based root leaves to the checks: each rule of a schema a behavior reads is held to the laws `refine` of the method-based runtime holds a rule to.
 function invariantIssue(schema: AnySchema, seen: Set<AnySchema> = new Set()): string | undefined {
   if (seen.has(schema)) return undefined;
   seen.add(schema);
+  const named = schema.invariants.flatMap(rule => (rule.name === undefined ? [] : [rule.name]));
+  const repeated = named.find((name, index) => named.indexOf(name) !== index);
+  if (repeated !== undefined) return `Invariant ${repeated} is declared more than once`;
   for (const rule of schema.invariants) {
     const refused = declarationChecks.refine?.(rule, schema);
     if (refused !== undefined) return `refine ${refused}`;

@@ -92,7 +92,7 @@ export function performSync<B extends AnyBehavior>(
   _deps?: unknown,
 ): Execution<BehaviorResult<B>, BehaviorEffect<B>> {
   const { behavior: definition } = implementation;
-  const scope = structuredClone(must(definition.input.parse(input), "Invalid input")) as Record<string, unknown>;
+  const scope = must(definition.input.parse(input), "Invalid input") as Record<string, unknown>;
   const tag = scope[definition.input.discriminant] as string;
   const decision = (implementation.cases as Record<string, { kind: string; reason?: string; refuse?: (behavior: string, variant: string) => Error; run?: Run }>)[tag];
   if (decision === undefined) throw new SpecificationError(`No decision for input variant ${tag}`);

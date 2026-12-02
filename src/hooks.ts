@@ -4,7 +4,7 @@ import type { AnySchema, AnyVariantsSchema, Schema } from "./schema.js";
 
 export interface DeclarationChecks {
   cases?(definition: AnyBehavior, cases: Readonly<Record<string, unknown>>, constructs: readonly Schema<unknown>[] | undefined): void;
-  template?(template: unknown): void;
+  template?(template: unknown): unknown;
   behavior?(name: string, ensures: readonly EnsuresClause[], options: Pick<AnyBehavior, "input" | "result" | "effects">): void;
   guards?(template: unknown): readonly never[];
   disregards?(name: string, input: AnyVariantsSchema, written: Readonly<Record<string, ((input: never) => readonly Term<unknown>[]) | undefined>>): Readonly<Record<string, readonly (readonly string[])[]>>;

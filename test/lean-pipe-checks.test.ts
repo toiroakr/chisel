@@ -28,3 +28,8 @@ it("reads a behavior whose schemas hold literals, and a Date constant whose valu
   const run = c.implement(behavior, { cases: { r: c.model("r", () => ({ result: { t: "ok" as const, at: odd }, effects: [] })) } as never, controls: {} });
   expect((c.performSync(run, { k: "r" } as never).result as { at: Date }).at.getTime()).toBe(1000);
 });
+
+it("refuses two invariants of one schema that share a name, as refine of the method-based runtime does", () => {
+  const Input = c.variants("k", { r: c.pipe(c.object({ n: c.int() }), c.check("bound", self => c.gte((self as any).n, 0)), c.check("bound", self => c.lte((self as any).n, 9))) });
+  expect(() => c.behavior("b", { input: Input, result: c.variants("t", { ok: c.object({}) }), effects: Effects })).toThrow(/Invariant bound is declared more than once/);
+});
