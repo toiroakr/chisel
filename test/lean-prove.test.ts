@@ -49,10 +49,24 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
   });
 
   it("states an answer written as an object part by part", () => {
-    const answered = (build: (input: any) => any) => model("answered", input => ({ result: build(input), effects: [] }));
+    const answered = (build: (input: any) => any) => model("answered", input => ({ result: build(input), effects: [input.b] }));
     const { source } = equivalenceSource(answered(input => c.choose(input.a.$gte(input.b), input.a, input.b)), answered(input => c.choose(input.b.$lte(input.a), input.a, input.b)), schema);
     expect(source).toContain("(v_a ≥ v_b)");
-    expect(source).not.toContain("∧");
+    expect(source).toContain("∧");
+    expect(source).toContain("refine ⟨?_, ?_⟩");
+  });
+
+  it("matches the keys of an answer by name, not by the order they were written in", () => {
+    const { source } = equivalenceSource(model("one", input => ({ result: input.a, effects: [] }) as never), model("two", input => ({ effects: [], result: input.a }) as never), schema);
+    expect(source).toContain("v_a =\n    v_a");
+  });
+
+  withLean("proves a fold inside an answer that has other parts", async () => {
+    const folded = (order: "acc-first" | "element-first") => model(order, input => ({
+      result: c.fold(c.int(), c.int(), input.xs, 0, (acc: any, x: any) => order === "acc-first" ? c.arithmetic("add", acc, x) : c.arithmetic("add", x, acc)),
+      effects: [input.a],
+    }));
+    expect(await proveEquivalent(folded("acc-first"), folded("element-first"), schema, { lean })).toMatchObject({ status: "proved", engine: "lean" });
   });
 
   it("refuses answers of different shapes instead of calling them equal", () => {

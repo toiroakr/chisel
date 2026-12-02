@@ -195,14 +195,17 @@ function plainParts(value: unknown): readonly unknown[] | undefined {
 }
 
 // What two answers of one shape are made of, pair by pair: an answer `{ result, effects: [] }` is equal to another when each part is.
+// Objects are matched by key, not by the order the keys were written in.
 function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
   const a = plainParts(left);
   const b = plainParts(right);
   if (isTerm(left) || isTerm(right) || nodeOf(left) !== undefined || nodeOf(right) !== undefined || a === undefined || b === undefined) return [[left, right]];
-  const keys = (value: unknown) => Array.isArray(value) ? a.map((_, index) => String(index)) : Object.keys(value as object);
-  const sameKeys = Array.isArray(left) === Array.isArray(right) && a.length === b.length && keys(left).every((key, index) => key === keys(right)[index]);
-  if (!sameKeys) return refuse("answers of different shapes");
-  return a.flatMap((part, index) => leafPairs(part, b[index]));
+  if (Array.isArray(left) !== Array.isArray(right)) return refuse("answers of different shapes");
+  if (Array.isArray(left)) return a.length === b.length ? a.flatMap((part, index) => leafPairs(part, b[index])) : refuse("answers of different shapes");
+  const x = left as Record<string, unknown>, y = right as Record<string, unknown>;
+  const keys = Object.keys(x);
+  if (keys.length !== Object.keys(y).length || !keys.every(key => Object.hasOwn(y, key))) return refuse("answers of different shapes");
+  return keys.flatMap(key => leafPairs(x[key], y[key]));
 }
 
 const TACTIC = "first | ((repeat' split) <;> omega) | (simp; done)";
@@ -225,14 +228,17 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
   const scope: Scope = { names: new Map(), kinds: new Map() };
   const { declarations, hypotheses, assumptions, elements } = declare(schema, read, scope);
   const header = (statement: string) => `theorem equivalent ${[...declarations, ...hypotheses].join(" ")} :\n    ${statement}`;
-  const pairs = leafPairs(left, right);
-  if (pairs.length !== 1) {
-    const parts = pairs.map(([x, y]) => `${expression(x, scope)} =\n    ${expression(y, scope)}`);
-    const statement = parts.length === 0 ? "True" : parts.map(part => `(${part})`).join(" ∧\n    ");
-    const split = parts.length > 1 ? `refine ⟨${parts.map(() => "?_").join(", ")}⟩ <;> ` : "";
-    return { source: `${header(statement)} := by\n  ${split}${TACTIC}\n#print axioms equivalent\n`, assumptions };
-  }
-  [left, right] = pairs[0]!;
+  const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope, elements));
+  const folded = goals.some(goal => goal.folded);
+  const statement = goals.length === 0 ? "True" : goals.map(goal => goals.length === 1 ? goal.statement : `(${goal.statement})`).join(" ∧\n    ");
+  const proof = goals.length === 0 ? "trivial"
+    : goals.length === 1 ? goals[0]!.proof
+    : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof}`).join("\n")}`;
+  return { source: `${folded ? FOLD_CONGRUENCE : ""}${header(`${statement} := by\n  ${proof}`)}\n#print axioms equivalent\n`, assumptions };
+}
+
+// One equality of two answers and how to prove it: two folds over one list from one start by what their steps do to each element, anything else by cases.
+function goalOf(left: unknown, right: unknown, scope: Scope, elements: ReadonlyMap<string, readonly string[]>): { statement: string; proof: string; folded: boolean } {
   const l = nodeOf(left);
   const r = nodeOf(right);
   if (l?.kind === "fold" && r?.kind === "fold") {
@@ -240,13 +246,14 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
     const b = foldParts(r, scope);
     if (a.initial === b.initial && a.list === b.list) {
       const facts = (elements.get(a.list) ?? []).map(name => `have _ := ${name} x hx;`).join(" ");
-      const proof = `exact foldl_congr_on _ _ ${a.list} (by intro a x hx; ${facts} (try dsimp only); (repeat' split) <;> omega) ${a.initial}`;
-      return { source: `${FOLD_CONGRUENCE}${header(`(List.foldl ${a.step} ${a.initial} ${a.list}) =\n    (List.foldl ${b.step} ${b.initial} ${b.list}) := by\n  ${proof}`)}\n#print axioms equivalent\n`, assumptions };
+      return {
+        statement: `(List.foldl ${a.step} ${a.initial} ${a.list}) =\n    (List.foldl ${b.step} ${b.initial} ${b.list})`,
+        proof: `exact foldl_congr_on _ _ ${a.list} (by intro a x hx; ${facts} (try dsimp only); (repeat' split) <;> omega) ${a.initial}`,
+        folded: true,
+      };
     }
   }
-  const a = expression(left, scope);
-  const b = expression(right, scope);
-  return { source: `${header(`${a} =\n    ${b} := by\n  ${TACTIC}`)}\n#print axioms equivalent\n`, assumptions };
+  return { statement: `${expression(left, scope)} =\n    ${expression(right, scope)}`, proof: TACTIC, folded: false };
 }
 
 function run(lean: string, source: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly output: string; readonly missing: boolean }> {

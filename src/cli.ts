@@ -279,6 +279,9 @@ const equivalentCommand = defineCommand({
     };
     const left = pick(args.left);
     const right = pick(args.right);
+    if (left.behavior !== right.behavior) {
+      throw new Error(`${args.left} implements ${left.behavior.name} and ${args.right} implements ${right.behavior.name}; both must implement the same behavior, since the proof quantifies over one input schema`);
+    }
     const options = {
       ...(args.lean === undefined ? {} : { lean: args.lean }),
       ...(args.leanTimeout === undefined ? {} : { timeoutMs: args.leanTimeout }),
@@ -1015,8 +1018,10 @@ if (!isMainThread && workerData?.chisel === true) {
   const argv = process.argv.slice(2);
   const at = argv.indexOf("--timeout");
   const assigned = argv.find(arg => arg.startsWith("--timeout="));
-  const timeout = Number(assigned?.slice("--timeout=".length) ?? (at >= 0 ? argv[at + 1] : 30000));
-  const result = await runIsolated(argv, Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 30000, { early: line => console.log(line) });
+  // `equivalent` waits for Lean, so its default is the one its --timeout declares.
+  const fallback = argv[0] === "equivalent" ? 120000 : 30000;
+  const timeout = Number(assigned?.slice("--timeout=".length) ?? (at >= 0 ? argv[at + 1] : fallback));
+  const result = await runIsolated(argv, Number.isSafeInteger(timeout) && timeout > 0 ? timeout : fallback, { early: line => console.log(line) });
   for (const entry of result.logs) (entry.stream === "stderr" ? console.error : console.log)(entry.message);
   if (result.error) console.error(`Error: ${result.error}`);
   process.exitCode = result.exitCode;
