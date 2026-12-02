@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import "../src/decimal.js";
 import { Decimal } from "decimal.js";
+import { Compiler } from "../src/tla.js";
 
 const D = (text: string) => new Decimal(text);
 const invariantOf = (name: string, rule: (state: any) => any) => c.invariant<any>(name, rule);
@@ -47,7 +48,22 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
     await agree(resting("integer above", counter, [{ n: 2 }], [invariantOf("lt", s => s.n.$lt(1.5))]), "broken");
   });
 
-  it("reads the invariants of a decimal field on the value itself", async () => {
+  it("accepts a decimal at the upper bound of its field", async () => {
     await agree(resting("bounded", cents, [price("0.1")], []), "held");
+  });
+
+  it("counts the two sides of a paired transition in units of their own scale", () => {
+    const Item = c.object({ id: c.enum(["a"] as const), amount: c.decimal(2).min(D("0.01")).max(D("0.1")) });
+    const State = c.object({ items: c.array(Item).max(1) });
+    const finer = c.transition<c.Infer<typeof Item>>("above a finer constant", { each: "items", by: "id" }, (_before, after) => after.amount.$gt(D("0.005")));
+    const text = new Compiler(State as never, c.boolean() as never).paired(finer.holds, finer.each!, "array");
+    // 0.005 is 5 thousandths and the amount, in hundredths, is scaled by ten to meet it.
+    expect(text).toContain("(10 * (state).items[j].amount) > 5");
+  });
+
+  it("refuses a decimal constant whose unit count leaves 32 bits", async () => {
+    const report = await c.checkMachineTla(resting("too many units", cents, [price("0.01")], [invariantOf("huge", s => s.price.$lt(D("30000000.00")))]));
+    expect(report.status).toBe("undetermined");
+    expect(JSON.stringify(report)).toContain("TLC reads integers");
   });
 });

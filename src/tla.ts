@@ -10,7 +10,7 @@ import type { MachineSpecification } from "./machine-check.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isDecimal, isTerm, termData } from "./rule.js";
-import { digitsOf, lowerDecimals, unitsAt } from "./tla-decimal.js";
+import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { Rule, TermData } from "./rule.js";
 
 export interface TlaModule {
@@ -405,7 +405,9 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
 export class Compiler {
   private next = 0;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
-  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {}
+  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {
+    this.decimals = holdsDecimal(stateSchema) || holdsDecimal(commandSchema);
+  }
 
   // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
   stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map()); }
@@ -527,19 +529,24 @@ export class Compiler {
 
   // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
   private schemaRead(path: readonly string[], names: Names): AnySchema | undefined {
-    if (this.pairing) return undefined;
+    if (this.pairing) return (path[0] === "before" || path[0] === "after") && this.pairedElement !== undefined ? schemaAtPath(this.pairedElement, path.slice(1)) : undefined;
+    if (path.length === 0 && this.selfSchema !== undefined) return this.selfSchema;
     const local = path[0] === undefined ? undefined : this.locals.get(path[0]);
     if (local !== undefined && names.has(path[0]!)) return schemaAtPath(local, path.slice(1));
     if ((path[0] === "state" || path[0] === "command") && names.has(path[0])) return this.schemaAt(path);
     if (path[0] !== undefined && names.has(path[0])) return path[0] === "before" || path[0] === "after" ? this.schemaAt(["state", ...path.slice(1)]) : undefined;
     // Only an invariant of the whole state reads its fields by their names; one of a nested schema reads them from that schema, which this does not know.
-    return this.atState ? (path.length === 0 ? this.stateSchema : this.schemaAt(["state", ...path])) : undefined;
+    if (this.atState) return path.length === 0 ? this.stateSchema : this.schemaAt(["state", ...path]);
+    return this.selfSchema === undefined ? undefined : schemaAtPath(this.selfSchema, path);
   }
 
   private readonly locals = new Map<string, AnySchema>();
   // The schema whose own invariants are being written: a rule on the value itself reads it.
   private selfSchema: AnySchema | undefined;
   private pairing = false;
+  // The schema of one element (or record value) a paired transition reads as `before` and `after`.
+  private pairedElement: AnySchema | undefined;
+  private readonly decimals: boolean;
   private atState = false;
 
   // Compiles what reads the state by its field names: the invariants of the machine.
@@ -573,8 +580,10 @@ export class Compiler {
 
   paired(condition: unknown, each: { readonly path: readonly string[]; readonly by?: string }, kind: string | undefined,
     beforeRoot = "previous", afterRoot = "state"): string {
+    const collection = this.schemaAt(["state", ...each.path]) as unknown as { element?: AnySchema; value?: AnySchema } | undefined;
     this.pairing = true;
-    try { return this.pairedIn(condition, each, kind, beforeRoot, afterRoot); } finally { this.pairing = false; }
+    this.pairedElement = kind === "record" ? collection?.value : collection?.element;
+    try { return this.pairedIn(condition, each, kind, beforeRoot, afterRoot); } finally { this.pairing = false; this.pairedElement = undefined; }
   }
 
   private pairedIn(condition: unknown, each: { readonly path: readonly string[]; readonly by?: string }, kind: string | undefined,
@@ -714,7 +723,8 @@ export class Compiler {
     const data = termData(operand);
     const positionScale = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
       if (measure === "length") return { scale: 0, decimal: false };
-      const schema = path.length === 0 && this.selfSchema !== undefined ? this.selfSchema : this.schemaRead(path, names);
+      const schema = this.schemaRead(path, names);
+      if (schema === undefined && this.decimals) throw new SpecificationError(`TLA+ translation cannot tell the scale of ${["$", ...path].join(".")}, and the machine holds decimals: a decimal there would be compared in the wrong units`);
       if (schema?.kind === "integer" || schema?.kind === "int64") return { scale: 0, decimal: false };
       if (schema?.kind === "decimal") {
         const scale = (schema as unknown as { scale: number | undefined }).scale;
@@ -741,7 +751,7 @@ export class Compiler {
     };
   }
 
-  // What TLC can compare: integers order, and and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
+  // What TLC can compare: integers order, and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
   private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): void {
     const kindOf = (operand: unknown): string | undefined => {
       if (operand === null) return "null";

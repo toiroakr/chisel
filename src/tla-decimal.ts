@@ -62,3 +62,16 @@ function lowerFields(shape: ObjectShape, value: unknown): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shape[key] === undefined ? item : lowerDecimals(shape[key] as AnySchema, item)]));
 }
+
+// Whether any decimal of a scale is held anywhere in a schema, which is what makes a position of unknown schema suspect.
+export function holdsDecimal(schema: AnySchema): boolean {
+  switch (schema.kind) {
+    case "decimal": return true;
+    case "optional": return holdsDecimal((schema as unknown as { schema: AnySchema }).schema);
+    case "array": return holdsDecimal((schema as ArraySchema<unknown>).element as AnySchema);
+    case "record": return holdsDecimal((schema as unknown as { value: AnySchema }).value);
+    case "object": return Object.values((schema as ObjectSchema<ObjectShape>).shape).some(field => holdsDecimal(field as AnySchema));
+    case "variants": return Object.values((schema as AnyVariantsSchema).variants).some(variant => Object.values((variant as { shape: ObjectShape }).shape).some(field => holdsDecimal(field as AnySchema)));
+    default: return false;
+  }
+}

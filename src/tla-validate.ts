@@ -42,7 +42,11 @@ function render(value: unknown, depth = 0, schema?: AnySchema): string {
   if (schema?.kind === "optional") return render(value, depth, (schema as unknown as { schema: AnySchema }).schema);
   if (schema?.kind === "decimal" && isDecimal(value)) {
     const scale = (schema as unknown as { scale: number | undefined }).scale;
-    if (scale !== undefined) return value.mul(`1e${scale}`).toFixed(0);
+    // The text of the value moved point by point, never multiplied: Decimal arithmetic rounds past its precision, and the units are exact.
+    if (scale !== undefined) {
+      const [whole = "0", fraction = ""] = value.toFixed().split(".");
+      return String(BigInt(`${whole}${fraction.padEnd(scale, "0")}`));
+    }
   }
   if (schema?.kind === "array" && Array.isArray(value)) return `<<${value.map(item => render(item, depth, (schema as unknown as { element: AnySchema }).element)).join(", ")}>>`;
   if ((schema?.kind === "object" || schema?.kind === "variants") && value !== null && typeof value === "object" && !Array.isArray(value)) {
