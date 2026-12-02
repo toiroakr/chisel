@@ -15,6 +15,20 @@ describe("TLA+ translation of executable machines", () => {
     expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
     expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
+  it("compares null with a sequence and a record: TLC finds them different, as TypeScript does", async () => {
+    const State = c.object({ nothing: c.literal(null), list: c.array(c.boolean()).max(1), record: c.object({ x: c.int().min(0).max(1) }) });
+    const machine = c.machine("null kinds", { state: State, command: c.boolean(), initial: [{ nothing: null, list: [], record: { x: 0 } }], update: state => ({ state }) });
+    type Term = { $ne(other: unknown): never; $eq(other: unknown): never };
+    const held = c.specifyMachine(machine, { invariants: [
+      c.invariant<c.Infer<typeof State>>("apart from a sequence", state => (state.nothing as never as Term).$ne(state.list)),
+      c.invariant<c.Infer<typeof State>>("apart from a record", state => (state.nothing as never as Term).$ne(state.record)),
+    ] });
+    expect(c.checkMachine(held)).toMatchObject({ status: "held" });
+    expect(await c.checkMachineTla(held)).toMatchObject({ status: "held" });
+    const broken = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("same", state => (state.nothing as never as Term).$eq(state.list))] });
+    expect(c.checkMachine(broken)).toMatchObject({ status: "broken" });
+    expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken" });
+  });
   it("represents null apart from an empty object", async () => {
     const State = c.object({ nothing: c.literal(null), empty: c.object({}) });
     const machine = c.machine("null", { state: State, command: c.boolean(), initial: [{ nothing: null, empty: {} }], update: state => ({ state }) });

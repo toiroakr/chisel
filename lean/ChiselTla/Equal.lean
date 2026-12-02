@@ -95,7 +95,7 @@ def Val.tkind : Val → TKind
   | .bool _ => .bool
   | .int _ => .int
   | .tag _ => .str
-  | .null => .set
+  | .null => .nul
   | .obj [] => .set
   | .obj (_ :: _) => .func
   | .arr _ => .seq
@@ -108,7 +108,8 @@ theorem tkind_enc (v : Val) : v.enc.tkind = v.tkind := by
 /-- `=` of two written values is `deepEqual` of the values, defined only when they are written as one kind of TLA+ that TLC
 can compare. -/
 theorem same_enc (a b : Val) :
-    TVal.same a.enc b.enc = if a.tkind = b.tkind ∧ a.enc.compat b.enc = true then some (Val.deepEq a b) else none := by
+    TVal.same a.enc b.enc = if a.tkind = b.tkind ∧ a.enc.compat b.enc = true then some (Val.deepEq a b)
+      else if a.tkind = .nul ∨ b.tkind = .nul then some false else none := by
   simp [TVal.same, tkind_enc, deepEq_enc]
 
 /-- Two values with an order of zero are `deepEqual`. -/
@@ -123,13 +124,32 @@ theorem alike_eq (a b : Val) : a.alike b = Val.deepEq a b := by
   · simp [h, ordering_zero a b h]
   · simp [h]
 
+/-- Two values written as different kinds of TLA+ are not `deepEqual`. -/
+theorem deepEq_of_tkind_ne (a b : Val) (h : a.tkind ≠ b.tkind) : Val.deepEq a b = false := by
+  cases a <;> cases b <;> simp_all [Val.tkind, Val.deepEq] <;>
+    rename_i xs ys <;> cases xs <;> cases ys <;> simp_all [Val.tkind, Val.deepEq]
+
+/-- Only null is written as the model value. -/
+theorem eq_null_of_tkind (v : Val) (h : v.tkind = .nul) : v = .null := by
+  cases v <;> simp_all [Val.tkind] <;> rename_i fs <;> cases fs <;> simp_all [Val.tkind]
+
 /-- Where `=` is defined of two written values, it is `compares`' reading of the values. -/
 theorem same_sound (a b : Val) {r : Bool} (h : TVal.same a.enc b.enc = some r) : a.alike b = r := by
   rw [same_enc] at h
   split at h
   · simp only [Option.some.injEq] at h
     rw [alike_eq, h]
-  · simp at h
+  · rename_i hn
+    split at h
+    · rename_i hnul
+      simp only [Option.some.injEq] at h
+      have hk : a.tkind ≠ b.tkind := fun e => hn ⟨e, by
+        -- one of them is Null, so the kinds are equal only when both are, and then they are comparable
+        rcases hnul with hx | hx
+        · rw [eq_null_of_tkind a hx, eq_null_of_tkind b (e ▸ hx)]; rfl
+        · rw [eq_null_of_tkind b hx, eq_null_of_tkind a (e.symm ▸ hx)]; rfl⟩
+      rw [alike_eq, deepEq_of_tkind_ne a b hk, h]
+    · simp at h
 
 /-- Two values of one kind of the typing that is not a record are written as one kind of TLA+. -/
 theorem tkind_of_ty (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) : a.tkind = b.tkind := by
@@ -148,16 +168,32 @@ theorem same_complete (a b : Val) (hab : a.ty = b.ty) (hne : a.ty ≠ .obj) (hna
     ⟨tkind_of_ty a b hab hne, compat_of_ty a b hab hne hna⟩
   rw [same_enc, if_pos hc, alike_eq]
 
+/-- Of two values one of which is null, `=` is defined in TLA+ and is `compares`' reading: `Null` is equal to itself and to nothing else. -/
+theorem same_null (a b : Val) (h : a.ty = .null ∨ b.ty = .null) : TVal.same a.enc b.enc = some (a.alike b) := by
+  have hn : a.tkind = .nul ∨ b.tkind = .nul := by
+    rcases h with h | h
+    · left; cases a <;> simp_all [Val.ty, Val.tkind]
+    · right; cases b <;> simp_all [Val.ty, Val.tkind]
+  rw [same_enc]
+  by_cases hc : a.tkind = b.tkind ∧ a.enc.compat b.enc = true
+  · rw [if_pos hc, alike_eq]
+  · rw [if_neg hc, if_pos hn, alike_eq]
+    have hk : a.tkind ≠ b.tkind := fun e => hc ⟨e, by
+      rcases hn with hx | hx
+      · rw [eq_null_of_tkind a hx, eq_null_of_tkind b (e ▸ hx)]; rfl
+      · rw [eq_null_of_tkind b hx, eq_null_of_tkind a (e.symm ▸ hx)]; rfl⟩
+    rw [deepEq_of_tkind_ne a b hk]
+
 /-! How values are written, worked out by hand from `Compiler.value` and the tests of `test/tla.test.ts` (which write an empty
 object as `{{}}`, null as `{}` and an empty array as `<<>>`). -/
 
-example : (Val.null).enc = TVal.emptySet := rfl
+example : (Val.null).enc = TVal.null := rfl
 example : (Val.obj []).enc = TVal.emptyObject := rfl
 example : (Val.arr []).enc = TVal.seq [] := rfl
 example : (Val.obj [("a", .int 1)]).enc = TVal.record [("a", .int 1)] := rfl
--- null and the empty object are both sets, so TLA+ compares them (`{} = {{}}` is false); a set is never compared with a
--- record or a sequence, which TLC refuses.
-example : TVal.same TVal.emptySet TVal.emptyObject = some false := rfl
+-- null is the model value `Null`, which TLC compares with every kind and finds different from all but itself, the empty
+-- object included; the empty object is a set, which TLC never compares with a record or a sequence.
+example : TVal.same TVal.null TVal.emptyObject = some false := rfl
 example : TVal.same TVal.emptyObject (TVal.record [("a", .int 1)]) = none := rfl
 example : TVal.same (TVal.seq []) (TVal.seq [.int 1]) = some false := rfl
 -- Observed with tla-ts: sequences of different lengths are unequal, the same length compares elements, and two elements of

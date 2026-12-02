@@ -291,13 +291,13 @@ theorem Expr.sound :
             · simp [hz] at h
           | bool _ => simp [hal, har] at h
           | str _ => simp [hal, har] at h
-          | emptySet => simp [hal, har] at h
+          | null => simp [hal, har] at h
           | emptyObject => simp [hal, har] at h
           | record _ => simp [hal, har] at h
           | seq _ => simp [hal, har] at h
         | bool _ => simp [hal] at h
         | str _ => simp [hal] at h
-        | emptySet => simp [hal] at h
+        | null => simp [hal] at h
         | emptyObject => simp [hal] at h
         | record _ => simp [hal] at h
         | seq _ => simp [hal] at h

@@ -11,8 +11,9 @@ What is modelled, and what is not.
   is the safe side).
 * `translate*` is `Compiler.rule` / `Compiler.value` / `Compiler.term` in `src/tla.ts`, on syntax trees.
   Printing those trees as the text tla-ts reads is not covered.
-* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the empty set
-  in TLA+ (no value a machine holds is a set), so that it differs from every other value. effects are the next step.
+* Values are booleans, integers, enum tags, null, arrays and records nested to any depth. `null` is the model value
+  `Null` of the module (`CONSTANT Null`, set to itself in the configuration), which TLC finds equal only to itself and
+  different from a value of any other kind (`TVal.same`). effects are the next step.
 -/
 namespace ChiselTla
 
@@ -261,12 +262,13 @@ def Expr.ts (e : Env) : Expr → Option Val
 
 /-! ## The target: TLA+ -/
 
-/-- A TLA+ value. `emptySet` is what `null` is written as. -/
+/-- A TLA+ value. `null` is what chisel's `null` is written as: a model value (`CONSTANT Null`), which TLC finds equal to nothing but itself,
+whatever it is compared with, so that it differs from every other value and is never refused. -/
 inductive TVal where
   | bool (b : Bool)
   | int (n : Int)
   | str (s : String)
-  | emptySet
+  | null
   /-- `{{}}`: no TLA+ record has no field, so an object with none is a set holding the empty set. -/
   | emptyObject
   | record (fields : List (String × TVal))
@@ -278,7 +280,7 @@ def TVal.sort : TVal → Ty
   | .bool _ => .bool
   | .int _ => .int
   | .str _ => .tag
-  | .emptySet => .null
+  | .null => .null
   | .emptyObject => .obj
   | .record _ => .obj
   | .seq _ => .arr
@@ -294,7 +296,7 @@ mutual
     | .bool b => .bool b
     | .int n => .int n
     | .tag s => .str s
-    | .null => .emptySet
+    | .null => .null
     | .obj fs => TVal.ofRec (encFields fs)
     | .arr xs => .seq (encList xs)
 
@@ -429,7 +431,7 @@ mutual
     | .bool a, .bool b => a == b
     | .int a, .int b => a == b
     | .str a, .str b => a == b
-    | .emptySet, .emptySet => true
+    | .null, .null => true
     | .emptyObject, .emptyObject => true
     | .record xs, .record ys => xs.length == ys.length && tfieldsIn xs ys
     | .seq xs, .seq ys => tlistEq xs ys
@@ -448,20 +450,24 @@ mutual
     | _, _ => false
 end
 
-/-- What TLA+ can compare: booleans, integers, strings, sets, functions (records) and sequences. `{}` and `{{}}` are
-both sets, so they compare; a set is never compared with a record. -/
+/-- What TLA+ can compare: booleans, integers, strings, sets, functions (records) and sequences, and the model value `Null`, which
+TLC compares with every value (equal only to itself). A set is never compared with a record. -/
 inductive TKind where
-  | bool | int | str | set | func | seq
+  | bool | int | str | set | func | seq | nul
   deriving DecidableEq
 
 def TVal.tkind : TVal → TKind
   | .bool _ => .bool
   | .int _ => .int
   | .str _ => .str
-  | .emptySet => .set
+  | .null => .nul
   | .emptyObject => .set
   | .record _ => .func
   | .seq _ => .seq
+
+/-- Two elements TLC can compare: of one kind, or one of them the model value `Null`, which it compares with every value (`<<Null>> = <<1>>` is
+FALSE, observed with tla-ts). -/
+def TVal.kindOk (a b : TVal) : Bool := a.tkind == b.tkind || a.tkind == .nul || b.tkind == .nul
 
 mutual
   /-- Whether TLC can evaluate `=` of two values without refusing it, which it does where it must compare two elements of
@@ -475,20 +481,23 @@ mutual
     | _, _ => true
 
   def tlistCompat : List TVal → List TVal → Bool
-    | x :: xs, y :: ys => (x.tkind == y.tkind && x.compat y) && (!x.deepEq y || tlistCompat xs ys)
+    | x :: xs, y :: ys => (x.kindOk y && x.compat y) && (!x.deepEq y || tlistCompat xs ys)
     | _, _ => true
 
   def tfieldsCompat : List (String × TVal) → List (String × TVal) → Bool
     | [], _ => true
     | (k, v) :: rest, ys =>
       (match lookup ys k with
-        | some w => v.tkind == w.tkind && v.compat w
+        | some w => v.kindOk w && v.compat w
         | none => true) && tfieldsCompat rest ys
 end
 
 /-- `=` means something of two values of one kind of TLA+ that TLC can compare. -/
 def TVal.same (a b : TVal) : Option Bool :=
-  if a.tkind = b.tkind ∧ a.compat b = true then some (a.deepEq b) else none
+  if a.tkind = b.tkind ∧ a.compat b = true then some (a.deepEq b)
+  -- `Null` is equal to itself and to nothing else, whatever the other value is
+  else if a.tkind = .nul ∨ b.tkind = .nul then some false
+  else none
 
 /-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
 def Op.tla : Op → TVal → TVal → Option Bool
@@ -631,13 +640,14 @@ def Expr.fits (e : Env) : Expr → Prop
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
 values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
-refuses two sequences whose elements it must compare and the schema here does not say what the elements are), and every side is typed. -/
+refuses two sequences whose elements it must compare and the schema here does not say what the elements are), or an equality of which
+one side is null (the model value `Null` is compared with every value, a sequence and a record included), and every side is typed. -/
 def Rule.ok (Γ : Schema) : Rule → Bool
   | .cmp op l r =>
     match op with
     | .eq | .ne =>
       match l.ty Γ, r.ty Γ with
-      | some a, some b => a == b && a != .obj && a != .arr
+      | some a, some b => (a == b && a != .obj && a != .arr) || a == .null || b == .null
       | _, _ => false
     | _ => l.ty Γ == some .int && r.ty Γ == some .int
   | .not r => r.ok Γ

@@ -193,15 +193,34 @@ theorem Term.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) {t : Term} {ty : Ty}
 
 /-- A comparison has the same outcome on both sides. -/
 theorem Op.agree (op : Op) (a b : Val)
-    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj ∧ a.ty ≠ .arr) ∨ (a.ty = .int ∧ b.ty = .int)) :
+    (h : ((op = .eq ∨ op = .ne) ∧ a.ty = b.ty ∧ a.ty ≠ .obj ∧ a.ty ≠ .arr) ∨ ((op = .eq ∨ op = .ne) ∧ (a.ty = .null ∨ b.ty = .null)) ∨
+      (a.ty = .int ∧ b.ty = .int)) :
     op.tla a.enc b.enc = some (op.ts (ordering a b) (a.alike b)) := by
-  rcases h with ⟨hop, hab, hne, hna⟩ | ⟨ha, hb⟩
+  rcases h with ⟨hop, hab, hne, hna⟩ | ⟨hop, hn⟩ | ⟨ha, hb⟩
   · rcases hop with rfl | rfl
     · simp [Op.tla, Op.ts, same_complete a b hab hne hna]
     · simp [Op.tla, Op.ts, same_complete a b hab hne hna]
+  · rcases hop with rfl | rfl
+    · simp [Op.tla, Op.ts, same_null a b hn]
+    · simp [Op.tla, Op.ts, same_null a b hn]
   · cases a <;> simp [Val.ty] at ha
     cases b <;> simp [Val.ty] at hb
     cases op <;> simp [Val.enc, Op.tla, Op.ts, TVal.same, TVal.tkind, TVal.compat, TVal.deepEq, ordering, Val.alike, Val.deepEq] <;> omega
+
+/-- What `Rule.ok` says of an equality: both sides are typed, of one kind that is neither a record nor an array, or one of them null. -/
+theorem ok_eq_ty {Γ : Schema} {l r : Term} {op : Op} (hop : op = .eq ∨ op = .ne) (hok : Rule.ok Γ (.cmp op l r) = true) :
+    ∃ a b, l.ty Γ = some a ∧ r.ty Γ = some b ∧ ((a = b ∧ a ≠ .obj ∧ a ≠ .arr) ∨ a = .null ∨ b = .null) := by
+  have h : Rule.ok Γ (.cmp op l r) = (match l.ty Γ, r.ty Γ with
+      | some a, some b => (a == b && a != .obj && a != .arr) || a == .null || b == .null
+      | _, _ => false) := by
+    rcases hop with rfl | rfl <;> rfl
+  rw [h] at hok
+  rcases hl : l.ty Γ with _ | a <;> rcases hr : r.ty Γ with _ | b <;> rw [hl, hr] at hok <;> simp at hok
+  refine ⟨a, b, rfl, rfl, ?_⟩
+  rcases hok with (⟨⟨h1, h2⟩, h3⟩ | h1) | h1
+  · exact Or.inl ⟨h1, h2, h3⟩
+  · exact Or.inr (Or.inl h1)
+  · exact Or.inr (Or.inr h1)
 
 /-- A rule has the same outcome on both sides. -/
 theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
@@ -210,24 +229,33 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
   induction r with
   | cmp op l r =>
     intro hok hfit
-    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record,
-    -- and an order is between integers.
+    -- What `Rule.ok` says: both sides are typed, an equality is between values of one kind that is not a record
+    -- or an array (or has null on a side, which TLC compares with every kind), and an order is between integers.
     have key : ∃ tl tr, l.ty Γ = some tl ∧ r.ty Γ = some tr ∧
-        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ (tl = .int ∧ tr = .int)) := by
-      cases op
-      all_goals first
-        | (cases hl : l.ty Γ <;> cases hr : r.ty Γ <;> simp [Rule.ok, hl, hr] at hok
-           rename_i a b
-           exact ⟨a, b, rfl, rfl, Or.inl ⟨by simp, hok.1.1, hok.1.2, hok.2⟩⟩)
-        | (simp only [Rule.ok, Bool.and_eq_true, beq_iff_eq] at hok
-           exact ⟨.int, .int, hok.1, hok.2, Or.inr ⟨rfl, rfl⟩⟩)
+        (((op = .eq ∨ op = .ne) ∧ tl = tr ∧ tl ≠ .obj ∧ tl ≠ .arr) ∨ ((op = .eq ∨ op = .ne) ∧ (tl = .null ∨ tr = .null)) ∨
+          (tl = .int ∧ tr = .int)) := by
+      by_cases hop : op = .eq ∨ op = .ne
+      · obtain ⟨a, b, hl, hr, hk⟩ := ok_eq_ty hop hok
+        rcases hk with ⟨hab, hno, hna⟩ | hk | hk
+        · exact ⟨a, b, hl, hr, Or.inl ⟨hop, hab, hno, hna⟩⟩
+        · exact ⟨a, b, hl, hr, Or.inr (Or.inl ⟨hop, Or.inl hk⟩)⟩
+        · exact ⟨a, b, hl, hr, Or.inr (Or.inl ⟨hop, Or.inr hk⟩)⟩
+      · have hord : Rule.ok Γ (.cmp op l r) = (l.ty Γ == some .int && r.ty Γ == some .int) := by
+          cases op <;> simp_all [Rule.ok]
+        rw [hord] at hok
+        simp only [Bool.and_eq_true, beq_iff_eq] at hok
+        exact ⟨.int, .int, hok.1, hok.2, Or.inr (Or.inr ⟨rfl, rfl⟩)⟩
     obtain ⟨tl, tr, hl, hr, hop⟩ := key
     obtain ⟨a, ha, hat, hae⟩ := Term.agree h hl hfit.1
     obtain ⟨b, hb, hbt, hbe⟩ := Term.agree h hr hfit.2
     have hcmp := Op.agree op a b (by
-      rcases hop with ⟨k, k1, k2⟩ | ⟨k1, k2⟩
+      rcases hop with ⟨k, k1, k2⟩ | ⟨k, k1⟩ | ⟨k1, k2⟩
       · exact Or.inl ⟨k, hat.trans (k1.trans hbt.symm), by rw [hat]; exact k2⟩
-      · exact Or.inr ⟨hat.trans k1, hbt.trans k2⟩)
+      · refine Or.inr (Or.inl ⟨k, ?_⟩)
+        rcases k1 with k1 | k1
+        · exact Or.inl (hat.trans k1)
+        · exact Or.inr (hbt.trans k1)
+      · exact Or.inr (Or.inr ⟨hat.trans k1, hbt.trans k2⟩))
     simp [Rule.translate, TForm.eval, Rule.ts, hae, hbe, ha, hb, hcmp]
   | not r ih =>
     intro hok hfit

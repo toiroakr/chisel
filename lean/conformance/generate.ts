@@ -116,10 +116,10 @@ const names = new Map([["state", "S"], ["command", "C"]]);
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
 const tlaErrors: string[] = [];
 const tlaValue = async (formula: string, stateText: string, commandText: string): Promise<boolean | null> => {
-  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
+  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
     "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
   try {
-    const result = await check({ source, config: "INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
+    const result = await check({ source, config: "CONSTANT Null = Null INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
     return result.status === "success" ? true : result.status === "invariant-violation" ? false : null;
   } catch (error) { tlaErrors.push(String(error)); return null; }
 };

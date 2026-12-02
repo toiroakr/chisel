@@ -22,6 +22,16 @@ describe("universal inductive proofs", () => {
     expect(proof.obligations).toHaveLength(4);
   });
 
+  it("refuses to compare null with a sequence: the proof engine has no model value and writes null as the empty set", async () => {
+    const State = c.object({ nothing: c.literal(null), list: c.array(c.boolean()).max(1) });
+    const declaration = c.machine("null kinds", { state: State, command: c.boolean(), initial: [{ nothing: null, list: [] }], update: state => ({ state }) });
+    type Term = { $ne(other: unknown): never };
+    const specification = c.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("apart", state => (state.nothing as never as Term).$ne(state.list))] });
+    const proof = await c.proveMachine(specification);
+    expect(proof.status).toBe("undetermined");
+    expect(proof.reason).toMatch(/cannot compare a sequence or a record with null/);
+  }, 30_000);
+
   it("does not claim a proof when an unbounded increment exceeds the state contract", async () => {
     const declaration = c.machine("increment", {
       state: c.int().min(0).max(2), command: c.boolean(), initial: [0],

@@ -129,7 +129,7 @@ theorem tstep_sound {m : Machine} {s c : Rec} {t' : TRec} {tq : List TRec}
       | bool _ => simp [hu, he] at h
       | int _ => simp [hu, he] at h
       | str _ => simp [hu, he] at h
-      | emptySet => simp [hu, he] at h
+      | null => simp [hu, he] at h
       | emptyObject => simp [hu, he] at h
       | record _ => simp [hu, he] at h
 
@@ -353,7 +353,7 @@ theorem touts_sound {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
         | bool _ => simp [hf, he] at h
         | int _ => simp [hf, he] at h
         | str _ => simp [hf, he] at h
-        | emptySet => simp [hf, he] at h
+        | null => simp [hf, he] at h
         | emptyObject => simp [hf, he] at h
         | record _ => simp [hf, he] at h
 
