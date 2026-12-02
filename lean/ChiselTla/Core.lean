@@ -670,7 +670,7 @@ def Rule.fits : Env → Rule → Prop
     | some (.arr xs) => ∀ x ∈ xs, each.fits (e.bind n x)
     | _ => True
 
-/-- The same for an expression: the terms it reads, the bodies of `bind` and `map` at the value and at each element, and the result of an
+/-- The same for an expression: the terms it reads, the bodies of `bind` and `map` at the value and at each element, and the operands and the result of an
 arithmetic, which TLC refuses past 32 bits where TypeScript still computes it up to the safe integers. -/
 def Expr.fits : Env → Expr → Prop
   | e, .term t => t.fits e
@@ -687,7 +687,7 @@ def Expr.fits : Env → Expr → Prop
   | e, .arith op l r =>
     l.fits e ∧ r.fits e ∧
       match l.ts e, r.ts e with
-      | some (.int a), some (.int b) => tlcInt (op.apply a b) = true
+      | some (.int a), some (.int b) => tlcInt a = true ∧ tlcInt b = true ∧ tlcInt (op.apply a b) = true
       | _, _ => True
 
 /-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two

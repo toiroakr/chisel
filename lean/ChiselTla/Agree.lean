@@ -460,7 +460,8 @@ theorem Expr.agreeIn :
       rename_i k
       have hr : tlcInt (op.apply m k) = true := by
         have := hfit.2.2
-        simpa [ha, hb] using this
+        simp only [ha, hb] at this
+        exact this.2.2
       have hs : safeInt (op.apply m k) = true := by
         simp only [tlcInt, safeInt, Bool.and_eq_true, decide_eq_true_eq] at hr ⊢
         omega
