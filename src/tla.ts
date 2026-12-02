@@ -48,8 +48,6 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const maxCommands = options.maxCommands ?? 1000;
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError("domainLimit must be a positive safe integer");
   if (!Number.isSafeInteger(maxCommands) || maxCommands < 1) throw new SpecificationError("maxCommands must be a positive safe integer");
-  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
-  if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   const states = domainOf(machine.state as never, limit);
   const commands = domainOf(machine.command as never, limit);
   if (!states.exhaustive || !commands.exhaustive) {
@@ -113,6 +111,8 @@ function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
   if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer: TLA+ orders integers only, so compare enums, booleans and strings with == or !=";
+  if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
+  if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
   if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (a sequence or a record with null, which is the empty set there, or values of different kinds); compare values of one kind";
   return message;
 }
@@ -144,7 +144,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   }
   const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
   const validated = await (options.validate ?? ((specification, built) => validateTranslation(specification, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(machine, module);
-  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: validated.reason, module };
+  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: explained(validated.reason), module };
   if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
     reason: `The TLA+ translation does not agree with the TypeScript evaluation: ${validated.mismatches.map(item => item.what === "step"
       ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
