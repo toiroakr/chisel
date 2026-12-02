@@ -1,0 +1,516 @@
+{
+  "environment": {
+    "node": "v26.13.1",
+    "platform": "darwin arm64",
+    "cpus": 8,
+    "loadAverageAtEnd": [
+      31.7080078125,
+      37.26953125,
+      37.919921875
+    ],
+    "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+  },
+  "equivalence": [
+    {
+      "workload": "max, two spellings",
+      "n": 3,
+      "inputs": 16,
+      "native": {
+        "values": 16,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 0.7468749999998181,
+        "cpuMs": 1.831
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 6212.8477920000005,
+        "minMs": 2028.1553749999998,
+        "cpuMs": 484.04
+      }
+    },
+    {
+      "workload": "max, two spellings",
+      "n": 15,
+      "inputs": 256,
+      "native": {
+        "values": 256,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 3.5193340000005264,
+        "cpuMs": 4.728
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 7739.191708000006,
+        "minMs": 3937.0167919999985,
+        "cpuMs": 501.92
+      }
+    },
+    {
+      "workload": "max, two spellings",
+      "n": 63,
+      "inputs": 4096,
+      "native": {
+        "values": 4096,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 304.12370799999917,
+        "cpuMs": 70.598
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 2040.1154580000002,
+        "minMs": 632.5489579999994,
+        "cpuMs": 444.45599999999996
+      }
+    },
+    {
+      "workload": "max, two spellings",
+      "n": 255,
+      "inputs": 65536,
+      "native": {
+        "values": 65536,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 1912.5042499999981,
+        "cpuMs": 788.11
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 5141.933957999994,
+        "minMs": 1923.9564590000082,
+        "cpuMs": 486.708
+      }
+    },
+    {
+      "workload": "max, two spellings",
+      "n": 1000,
+      "inputs": 1002001,
+      "native": {
+        "values": 1002001,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 9293.693874999997,
+        "cpuMs": 11006.216
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 491.38791700001457,
+        "minMs": 436.81329099999857,
+        "cpuMs": 312.851
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 1,
+      "inputs": 5,
+      "native": {
+        "values": 5,
+        "exhaustive": false,
+        "differs": false,
+        "ms": 0.27854200001456775,
+        "cpuMs": 1.113
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 442.265167000005,
+        "minMs": 395.35624999998254,
+        "cpuMs": 331.13199999999995
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 2,
+      "inputs": 21,
+      "native": {
+        "values": 21,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 0.7533750000002328,
+        "cpuMs": 0.704
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 411.90662500000326,
+        "minMs": 388.3894169999985,
+        "cpuMs": 311.12
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 3,
+      "inputs": 85,
+      "native": {
+        "values": 85,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 1.5968329999886919,
+        "cpuMs": 1.658
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 394.1875829999917,
+        "minMs": 370.1662500000093,
+        "cpuMs": 301.491
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 4,
+      "inputs": 341,
+      "native": {
+        "values": 341,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 6.738249999994878,
+        "cpuMs": 12.444
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 405.635666999995,
+        "minMs": 377.5353339999856,
+        "cpuMs": 303.94700000000006
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 6,
+      "inputs": 5461,
+      "native": {
+        "values": 5461,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 115.38162499997998,
+        "cpuMs": 145.389
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 461.96229100000346,
+        "minMs": 370.3362500000221,
+        "cpuMs": 321.469
+      }
+    },
+    {
+      "workload": "fold sum, two spellings",
+      "n": 8,
+      "inputs": 87381,
+      "native": {
+        "values": 87381,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 3247.379541000002,
+        "cpuMs": 2803.126
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 694.1185410000035,
+        "minMs": 491.23962500004563,
+        "cpuMs": 391.671
+      }
+    },
+    {
+      "workload": "max, two spellings, unbounded ints",
+      "n": null,
+      "inputs": null,
+      "native": {
+        "values": 117,
+        "exhaustive": false,
+        "differs": false,
+        "ms": 1.202999999979511,
+        "cpuMs": 1.182
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 940.5791670000181,
+        "minMs": 723.9134169999743,
+        "cpuMs": 421.43500000000006
+      }
+    },
+    {
+      "workload": "differing models",
+      "n": null,
+      "inputs": null,
+      "lean": {
+        "status": "refuted",
+        "ms": 0.1751660000300035
+      },
+      "note": "refuted by chisel's own run, Lean not asked"
+    },
+    {
+      "workload": "quotient (outside the translation)",
+      "n": null,
+      "inputs": null,
+      "lean": {
+        "status": "undetermined",
+        "ms": 0.5543750000069849,
+        "reason": "Lean has no translation of the operation quotient"
+      }
+    }
+  ],
+  "properties": [
+    {
+      "workload": "commutativity of add",
+      "n": 15,
+      "inputs": 256,
+      "native": {
+        "values": 256,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 2.1909580000210553,
+        "cpuMs": 2.291
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 649.4861670000246,
+        "minMs": 382.4614580000052,
+        "cpuMs": 351.617
+      }
+    },
+    {
+      "workload": "commutativity of add",
+      "n": 255,
+      "inputs": 65536,
+      "native": {
+        "values": 65536,
+        "exhaustive": true,
+        "differs": false,
+        "ms": 480.21174999995856,
+        "cpuMs": 699.193
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 931.9502080000238,
+        "minMs": 499.4131669999915,
+        "cpuMs": 371.686
+      }
+    },
+    {
+      "workload": "fold sum stays >= 0",
+      "n": 4,
+      "inputs": 341,
+      "native": {
+        "values": 341,
+        "exhaustive": true,
+        "ok": true,
+        "ms": 6.482790999987628,
+        "cpuMs": 8.504
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 1208.849583000003,
+        "minMs": 471.7149170000339,
+        "cpuMs": 452.54699999999997
+      }
+    },
+    {
+      "workload": "fold sum stays >= 0",
+      "n": 8,
+      "inputs": 87381,
+      "native": {
+        "values": 87381,
+        "exhaustive": true,
+        "ok": true,
+        "ms": 3803.1931670000195,
+        "cpuMs": 2048.514
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 1751.3694169999799,
+        "minMs": 877.3150000000023,
+        "cpuMs": 453.09799999999996
+      }
+    },
+    {
+      "workload": "fold sum stays >= 0",
+      "n": null,
+      "inputs": null,
+      "native": {
+        "values": 13,
+        "exhaustive": false,
+        "ok": true,
+        "ms": 0.33870899997418746,
+        "cpuMs": 0.695
+      },
+      "lean": {
+        "status": "proved",
+        "ms": 1059.9727499999572,
+        "minMs": 751.7539999999572,
+        "cpuMs": 443.3709999999999
+      }
+    }
+  ],
+  "machines": [
+    {
+      "workload": "counter with a bound",
+      "n": 2,
+      "native": {
+        "status": "held",
+        "states": 3,
+        "ms": 0.08916700002737343,
+        "cpuMs": 0.199
+      },
+      "tla": {
+        "status": "held",
+        "states": 4,
+        "ms": 42.12520900001982,
+        "cpuMs": 66.212
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 62.993625000002794,
+        "cpuMs": 128.463
+      }
+    },
+    {
+      "workload": "counter with a bound",
+      "n": 8,
+      "native": {
+        "status": "held",
+        "states": 9,
+        "ms": 0.18599999998696148,
+        "cpuMs": 0.304
+      },
+      "tla": {
+        "status": "held",
+        "states": 10,
+        "ms": 8.094457999977749,
+        "cpuMs": 13.547
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 34.14016599999741,
+        "cpuMs": 58.945
+      }
+    },
+    {
+      "workload": "counter with a bound",
+      "n": 32,
+      "native": {
+        "status": "held",
+        "states": 33,
+        "ms": 0.6172499999520369,
+        "cpuMs": 1.172
+      },
+      "tla": {
+        "status": "held",
+        "states": 34,
+        "ms": 7.774708000011742,
+        "cpuMs": 19.368
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 28.60845800000243,
+        "cpuMs": 48.187
+      }
+    },
+    {
+      "workload": "counter with a bound",
+      "n": 128,
+      "native": {
+        "status": "held",
+        "states": 129,
+        "ms": 1.716333000047598,
+        "cpuMs": 2.138
+      },
+      "tla": {
+        "status": "held",
+        "states": 130,
+        "ms": 15.543874999973923,
+        "cpuMs": 33.763
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 28.217583999969065,
+        "cpuMs": 44.27
+      }
+    },
+    {
+      "workload": "counter with a bound",
+      "n": 512,
+      "native": {
+        "status": "held",
+        "states": 513,
+        "ms": 7.868833999964409,
+        "cpuMs": 14.245
+      },
+      "tla": {
+        "status": "held",
+        "states": 514,
+        "ms": 56.43758399999933,
+        "cpuMs": 118.213
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 51.35183300002245,
+        "cpuMs": 66.966
+      }
+    },
+    {
+      "workload": "counter with a bound",
+      "n": 2048,
+      "native": {
+        "status": "held",
+        "states": 2049,
+        "ms": 34.11458399996627,
+        "cpuMs": 53.782
+      },
+      "tla": {
+        "status": "held",
+        "states": 2050,
+        "ms": 283.4557919999934,
+        "cpuMs": 447.78
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 30.688208999985363,
+        "cpuMs": 49.881
+      }
+    },
+    {
+      "workload": "open state space (int, int)",
+      "n": null,
+      "native": {
+        "status": "undetermined",
+        "ms": 0.029207999992650002,
+        "cpuMs": 0.03
+      },
+      "tla": {
+        "status": "undetermined",
+        "ms": 0.05354200000874698,
+        "cpuMs": 0.062
+      },
+      "prove": {
+        "status": "proved",
+        "ms": 46.98354200000176,
+        "cpuMs": 40.428
+      }
+    }
+  ],
+  "verifier": [
+    {
+      "workload": "verify: count the true flags",
+      "n": 2,
+      "inputs": 4,
+      "status": "verified",
+      "ms": 0.3139579999842681,
+      "cpuMs": 0.431
+    },
+    {
+      "workload": "verify: count the true flags",
+      "n": 4,
+      "inputs": 16,
+      "status": "verified",
+      "ms": 1.074625000008382,
+      "cpuMs": 0.943
+    },
+    {
+      "workload": "verify: count the true flags",
+      "n": 8,
+      "inputs": 256,
+      "status": "verified",
+      "ms": 10.118665999965742,
+      "cpuMs": 11.205
+    }
+  ]
+}
