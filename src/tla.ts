@@ -40,6 +40,10 @@ function outcomesDefinition(crashes: boolean): string[] {
   ];
 }
 
+// TypeScript refuses the whole plan of a command when a state an effect leaves, one it leaves on failure or a command it emits is outside
+// the domain, and TypeOK sees only the outcome TLC chose: so this asks it of every command `Next` takes (the head of the queue, if any).
+const PLAN_IN_DOMAIN = "Plans == \\A c \\in IF pending = <<>> THEN CommandDomain ELSE {Head(pending)}: LET r == Step(state, c) IN \"effects\" \\in DOMAIN r => (\\A e \\in {r.effects[i]: i \\in 1..Len(r.effects)}: e.state \\in StateDomain /\\ (e.hasFailure => e.failure \\in StateDomain)) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain";
+
 export function toTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
@@ -99,12 +103,13 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...next,
     "TypeOK == /\\ state \\in StateDomain /\\ \\A i \\in 1..Len(pending): pending[i] \\in CommandDomain",
     "Budget == pending = <<>> \\/ depth < MaxCommands",
+    ...(effectful ? [PLAN_IN_DOMAIN] : []),
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
     "====",
   ].join("\n");
-  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} ${preconditions.map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget CHECK_DEADLOCK FALSE`;
+  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${[...properties, ...transitions, ...preconditions].map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget${effectful ? " INVARIANT Plans" : ""} CHECK_DEADLOCK FALSE`;
   return { name, source, config, states: states.values.length, commands: commands.values.length };
 }
 

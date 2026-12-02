@@ -329,6 +329,28 @@ describe("TLA+ translation of executable machines", () => {
       });
     });
 
+    it("holds the whole plan of a command to the domain, as TypeScript does, even where the validation only sampled", async () => {
+      const Counter = c.object({ n: c.int().min(0).max(2) });
+      type CounterState = c.Infer<typeof Counter>;
+      // The state the first effect leaves is outside the domain, and no outcome ends in it: the second effect declares its own failure state,
+      // so TypeOK of the outcome TLC chooses holds while TypeScript refuses the plan.
+      const plan = (first: number) => c.machine("tla plan", {
+        state: Counter, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+        update: () => ({
+          effects: [
+            c.effect<CounterState>("first", { n: first }),
+            c.effect<CounterState>("second", { n: 2 }, { failure: { n: 0 } }),
+          ],
+        }),
+      });
+      const sampled = { validate: async () => ({ kind: "agrees" as const, validation: { status: "sampled" as const, pairs: 0, of: 1 } }) };
+      expect(c.toTla(c.specifyMachine(plan(1))).config).toContain("INVARIANT Plans");
+      expect(await c.checkMachineTla(c.specifyMachine(plan(1)), sampled)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(c.specifyMachine(plan(7)), sampled)).toMatchObject({
+        status: "broken", reason: "Plans",
+      });
+    });
+
     it("agrees with the native checker about preconditions after a failure", { timeout: 60000 }, async () => {
       const guarded = c.machine("tla guarded deploy", {
         state: State, command: Command, initial: [{ label: "none", migrated: false }],
