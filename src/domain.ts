@@ -1,6 +1,7 @@
 import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import { Rational, isRational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOutOfRoom } from "./exact.js";
 import { Decimal } from "./decimal-js.js";
+import { digitsOf } from "./tla-decimal.js";
 import { deepEqual } from "./equal.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, DecimalSchema } from "./schema.js";
 import { bordersOf } from "./border.js";
@@ -151,6 +152,9 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       exhaustive = integralBounds(current, "length").upper === 0;
     } else if (current.kind === "decimal") {
       const { scale } = current as DecimalSchema;
+      // A decimal of a scale between two bounds is a finite grid: every point of it, when there are few enough.
+      const grid = scale === undefined ? undefined : decimalGrid(current, scale, limit);
+      if (grid !== undefined) { values.push(...grid); exhaustive = true; }
       values.push(new Decimal(0), new Decimal(1), new Decimal(-1));
       // Neighbours worked out exactly, as decimal.js rounds a sum to 20 digits.
       for (const value of local) if ((Decimal.isDecimal(value) && value.isFinite()) || (typeof value === "number" && Number.isFinite(value))) {
@@ -172,6 +176,32 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     }
     return finish(values, exhaustive);
   }
+}
+
+// The values of `decimal(scale)` that its bounds leave, counted in units of 10^-scale, when the bounds close it and there are fewer than `limit`.
+function decimalGrid(schema: AnySchema, scale: number, limit: number): Decimal[] | undefined {
+  let lower: bigint | undefined, upper: bigint | undefined;
+  const floorDiv = (a: bigint, b: bigint): bigint => a / b - (a % b !== 0n && (a < 0n) !== (b < 0n) ? 1n : 0n);
+  for (const rule of schema.invariants.flatMap(conjuncts)) {
+    if (rule.kind !== "compare" || !isTerm(rule.left)) continue;
+    const at = positionData(rule.left);
+    const bound = digitsOf(rule.right);
+    if (!at || at.path.length || at.measure !== "value" || bound === undefined) continue;
+    // The bound in units, rounded to the grid: up for a lower bound and down for an upper one; exactly on it, a strict bound steps in.
+    const scaled = bound.places <= scale ? bound.units * 10n ** BigInt(scale - bound.places) : undefined;
+    const divisor = 10n ** BigInt(Math.max(0, bound.places - scale));
+    const down = scaled ?? floorDiv(bound.units, divisor), up = scaled ?? -floorDiv(-bound.units, divisor);
+    const onGrid = scaled !== undefined || bound.units % divisor === 0n;
+    const [fromBelow, fromAbove] = [rule.operator === ">=" || rule.operator === ">" || rule.operator === "==", rule.operator === "<=" || rule.operator === "<" || rule.operator === "=="];
+    if (fromBelow) { const next = up + (rule.operator === ">" && onGrid ? 1n : 0n); if (lower === undefined || next > lower) lower = next; }
+    if (fromAbove) { const next = down - (rule.operator === "<" && onGrid ? 1n : 0n); if (upper === undefined || next < upper) upper = next; }
+    if (rule.operator === "==" && !onGrid) return [];
+  }
+  if (lower === undefined || upper === undefined) return undefined;
+  if (upper - lower >= BigInt(limit)) return undefined;
+  const points: Decimal[] = [];
+  for (let units = lower; units <= upper; units++) points.push(new Decimal(`${units}e-${scale}`));
+  return points;
 }
 
 function productOf(domains: readonly Domain[], limit: number): { values: unknown[][]; exhaustive: boolean } {

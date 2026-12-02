@@ -14,3 +14,4 @@ import ChiselTla.Prove
 import ChiselTla.ProveEffects
 import ChiselTla.Budget
 import ChiselTla.Records
+import ChiselTla.Decimal

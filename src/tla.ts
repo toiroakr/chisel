@@ -9,7 +9,8 @@ import type { TranslationMismatch, TranslationValidation } from "./tla-validate.
 import type { MachineSpecification } from "./machine-check.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
-import { isTerm, termData } from "./rule.js";
+import { isDecimal, isTerm, termData } from "./rule.js";
+import { digitsOf, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { Rule, TermData } from "./rule.js";
 
 export interface TlaModule {
@@ -81,9 +82,9 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     `Next == \\/ (\\E c \\in CommandDomain: /\\ pending = <<>> /\\ state' = Step(state, c).state /\\ pending' = Step(state, c).commands /\\ previous' = state /\\ depth' = 1${last("c")})`,
     `        \\/ (/\\ Len(pending) > 0 /\\ depth < MaxCommands /\\ state' = Step(state, Head(pending)).state /\\ pending' = Tail(pending) \\o Step(state, Head(pending)).commands /\\ previous' = state /\\ depth' = depth + 1${last("Head(pending)")})`,
   ];
-  const stateSet = set(states.values.map(value => compiler.value(value, new Map())));
-  const commandSet = set(commands.values.map(value => compiler.value(value, new Map())));
-  const initial = set(machine.initial.map(value => compiler.value(value, new Map())));
+  const stateSet = set(states.values.map(value => compiler.stateValue(value)));
+  const commandSet = set(commands.values.map(value => compiler.commandValue(value)));
+  const initial = set(machine.initial.map(value => compiler.stateValue(value)));
   const source = [
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
@@ -232,11 +233,11 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const name = `ChiselInterleave${machine.name.replace(/[^A-Za-z0-9]+/g, " ").split(" ").filter(Boolean).map(part => part[0]!.toUpperCase() + part.slice(1)).join("") || "Machine"}`;
   const copies = options.copies.length;
   if (options.starts?.length === 0) throw new SpecificationError(`Machine ${machine.name} has no state to start from`);
-  const initial = set((options.starts ?? machine.initial).map(value => compiler.value(value, new Map())));
+  const initial = set((options.starts ?? machine.initial).map(value => compiler.stateValue(value)));
   const properties = specification.invariants.map((invariant, index) => ({ name: `Inv${index}`, formula: compiler.condition(invariant.holds, new Map(), "state") }));
   const states = domainOf(machine.state as never, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if (!states.exhaustive) throw new SpecificationError("TLA+ translation of interleavings requires a finite, exhaustively enumerated state schema");
-  const stateSet = set(states.values.map(value => compiler.value(value, new Map())));
+  const stateSet = set(states.values.map(value => compiler.stateValue(value)));
   const stateOK = `state \\in ${stateSet}`;
   const transitions = specification.transitions.map((transition, index) => ({ name: `Trans${index}`,
     formula: transition.each
@@ -250,7 +251,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     "EXTENDS Naturals, Integers, Sequences",
     "CONSTANT Null",
     `VARIABLES ${variables.join(", ")}`,
-    `Copies == <<${options.copies.map(command => compiler.value(command, new Map())).join(", ")}>>`,
+    `Copies == <<${options.copies.map(command => compiler.commandValue(command)).join(", ")}>>`,
     `Step(s, c) == ${step}`,
     `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0 /\\ unsupported = FALSE`,
     `        /\\ status = [p \\in 1..${copies} |-> "idle"] /\\ pc = [p \\in 1..${copies} |-> 0]`,
@@ -336,7 +337,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
       ...(effectful ? outcomesDefinition(specification.crashes) : []),
       `StateOK(s) == ${stateOK}`,
       `CommandOK(c) == ${commandOK}`,
-      `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.value(value, new Map())))}`,
+      `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.stateValue(value)))}`,
       ...invariants.map(item => `${item.name}(s) == ${item.formula}`),
       ...formulae.map((formula, index) => `THEOREM ${formula} PROOF BY DEF ${index === 0 ? `InitState, StateOK${invariants.map(item => `, ${item.name}`).join("")}` : defs}`),
       "====",
@@ -405,6 +406,10 @@ export class Compiler {
   private next = 0;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
   constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {}
+
+  // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
+  stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map()); }
+  commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map()); }
 
   value(value: unknown, names: Names, result = false): string {
     // Null is a model value (CONSTANT Null in the module), which TLC compares with every kind and finds equal only to itself; the proof engine has none, so there the empty set stands for it, as no value a machine holds is a set.
@@ -532,6 +537,8 @@ export class Compiler {
   }
 
   private readonly locals = new Map<string, AnySchema>();
+  // The schema whose own invariants are being written: a rule on the value itself reads it.
+  private selfSchema: AnySchema | undefined;
   private pairing = false;
   private atState = false;
 
@@ -592,6 +599,10 @@ export class Compiler {
     switch (schema.kind) {
       case "integer": type = `(${value} \\in Int /\\ ${value} >= ${Number.MIN_SAFE_INTEGER} /\\ ${value} <= ${Number.MAX_SAFE_INTEGER})`; break;
       case "int64": type = `(${value} \\in Int /\\ ${value} >= -9223372036854775808 /\\ ${value} <= 9223372036854775807)`; break;
+      case "decimal": {
+        if ((schema as unknown as { scale: number | undefined }).scale === undefined) throw new SpecificationError("Inductive proof does not support decimal() without a scale: write decimal(2) or the like, so that a value is a whole count of units");
+        type = `(${value} \\in Int /\\ ${value} >= -2147483648 /\\ ${value} <= 2147483647)`; break;
+      }
       case "boolean": type = `${value} \\in BOOLEAN`; break;
       case "string": type = `${value} \\in STRING`; break;
       case "enum": type = `${value} \\in ${set((schema as EnumSchema<string>).values.map(item => this.value(item, new Map())))}`; break;
@@ -617,7 +628,10 @@ export class Compiler {
       }
       default: throw new SpecificationError(`Inductive proof does not support ${schema.kind} schema`);
     }
-    const constraints = schema.invariants.map(rule => this.rule(rule, new Map(), value));
+    const outerSelf = this.selfSchema;
+    this.selfSchema = schema;
+    let constraints: string[];
+    try { constraints = schema.invariants.map(rule => this.rule(rule, new Map(), value)); } finally { this.selfSchema = outerSelf; }
     return constraints.length ? `(${type} /\\ ${constraints.join(" /\\ ")})` : type;
   }
 
@@ -637,7 +651,7 @@ export class Compiler {
   }
 
   private carrier(schema: AnySchema): string {
-    if (schema.kind === "integer" || schema.kind === "int64") return "Int";
+    if (schema.kind === "integer" || schema.kind === "int64" || (schema.kind === "decimal" && (schema as unknown as { scale: number | undefined }).scale !== undefined)) return "Int";
     if (schema.kind === "boolean") return "BOOLEAN";
     if (schema.kind === "string") return "STRING";
     if (schema.kind === "enum") return set((schema as EnumSchema<string>).values.map(item => this.value(item, new Map())));
@@ -647,8 +661,10 @@ export class Compiler {
 
   rule(rule: Rule, names: Names, self = "s"): string {
     if (rule.kind === "compare") {
-      this.comparable(rule, names);
       const operands = new Map([...names, ["", self]]);
+      const exact = this.decimalComparison(rule, operands);
+      if (exact !== undefined) return exact;
+      this.comparable(rule, names);
       const operator = rule.operator === "==" ? "=" : rule.operator === "!=" ? "#" : rule.operator;
       return `(${this.value(rule.left, operands)} ${operator} ${this.value(rule.right, operands)})`;
     }
@@ -672,7 +688,60 @@ export class Compiler {
     return `(\\${rule.kind === "all" ? "A" : "E"} ${variable} \\in ${collection}: ${this.rule(rule.each, elements, self)})`;
   }
 
-  // What TLC can compare: integers order, and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
+  // A comparison with a decimal in it, written on integers: each side is counted in units of the finest scale among them (m), so that
+  // `a < b` holds of the integers exactly where it holds of the decimals (lean/ChiselTla/Decimal.lean). A decimal of no scale, or an
+  // operand that is no number, is refused, since TypeScript compares those another way.
+  private decimalComparison(rule: Extract<Rule, { kind: "compare" }>, names: Names): string | undefined {
+    const left = this.unitsOf(rule.left, names), right = this.unitsOf(rule.right, names);
+    if (left === undefined || right === undefined) {
+      if ((left?.decimal ?? false) || (right?.decimal ?? false)) throw new SpecificationError("TLA+ translation compares a decimal only with a number, a decimal or an integer field of a known scale");
+      return undefined;
+    }
+    if (!left.decimal && !right.decimal) return undefined;
+    const scale = Math.max(left.scale, right.scale);
+    const operator = rule.operator === "==" ? "=" : rule.operator === "!=" ? "#" : rule.operator;
+    return `(${left.text(scale)} ${operator} ${right.text(scale)})`;
+  }
+
+  // An operand counted in units: its scale, whether it is a decimal (or a number with places), and how it is written at a finer scale.
+  private unitsOf(operand: unknown, names: Names): { scale: number; decimal: boolean; text: (scale: number) => string } | undefined {
+    const scaled = (text: string, scale: number) => (at: number) => at === scale ? text : `(${tlaInteger(10 ** (at - scale))} * ${text})`;
+    const constant = digitsOf(operand);
+    if (constant !== undefined && !isTerm(operand)) {
+      return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, text: at => tlaInteger(unitsAt(constant, at)!) };
+    }
+    if (!isTerm(operand)) return undefined;
+    const data = termData(operand);
+    const positionScale = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
+      if (measure === "length") return { scale: 0, decimal: false };
+      const schema = path.length === 0 && this.selfSchema !== undefined ? this.selfSchema : this.schemaRead(path, names);
+      if (schema?.kind === "integer" || schema?.kind === "int64") return { scale: 0, decimal: false };
+      if (schema?.kind === "decimal") {
+        const scale = (schema as unknown as { scale: number | undefined }).scale;
+        return scale === undefined ? undefined : { scale, decimal: true };
+      }
+      return undefined;
+    };
+    if (data.kind === "position") {
+      const found = positionScale(data.path, data.measure);
+      return found === undefined ? undefined : { ...found, text: scaled(this.position(data.path, data.measure, names), found.scale) };
+    }
+    const offset = digitsOf(data.constant);
+    const parts = data.parts.map(part => ({ part, found: positionScale(part.path, part.measure) }));
+    if (offset === undefined || parts.some(item => item.found === undefined)) return undefined;
+    const scale = Math.max(offset.places, ...parts.map(item => item.found!.scale));
+    return {
+      scale,
+      decimal: isDecimal(data.constant) || offset.places > 0 || parts.some(item => item.found!.decimal),
+      text: at => `(${[...parts.map(({ part, found }) => {
+        const weight = BigInt(part.coefficient as number) * 10n ** BigInt(at - found!.scale);
+        const value = this.position(part.path, part.measure, names);
+        return weight === 1n ? value : `(${tlaInteger(weight)} * ${value})`;
+      }), tlaInteger(unitsAt(offset, at)!)].join(" + ")})`,
+    };
+  }
+
+  // What TLC can compare: integers order, and and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
   private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): void {
     const kindOf = (operand: unknown): string | undefined => {
       if (operand === null) return "null";

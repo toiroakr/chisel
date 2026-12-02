@@ -9,6 +9,7 @@ import { evaluateCommand } from "./machine.js";
 import { interpret } from "./model.js";
 import type { Machine } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
+import { isDecimal } from "./rule.js";
 import type { AnySchema } from "./schema.js";
 
 export const VALIDATION_PAIR_LIMIT = 20000;
@@ -34,33 +35,55 @@ export type ValidationOutcome =
   | { readonly kind: "unvalidated"; readonly reason: string };
 
 // A value as TLA+ writes it: a record by its field names, a sequence for an array, the model value `Null` for null.
-function render(value: unknown, depth = 0): string {
+// A decimal is the integer count of units of the scale of the schema that holds it, counted here with the decimal's own arithmetic
+// (the translator reads the digits of its text instead), so that a fault in either shows as a pair that disagrees.
+function render(value: unknown, depth = 0, schema?: AnySchema): string {
   if (value === null) return "Null";
+  if (schema?.kind === "optional") return render(value, depth, (schema as unknown as { schema: AnySchema }).schema);
+  if (schema?.kind === "decimal" && isDecimal(value)) {
+    const scale = (schema as unknown as { scale: number | undefined }).scale;
+    if (scale !== undefined) return value.mul(`1e${scale}`).toFixed(0);
+  }
+  if (schema?.kind === "array" && Array.isArray(value)) return `<<${value.map(item => render(item, depth, (schema as unknown as { element: AnySchema }).element)).join(", ")}>>`;
+  if ((schema?.kind === "object" || schema?.kind === "variants") && value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const sum = schema as unknown as { discriminant?: string; variants?: Record<string, { shape: Record<string, AnySchema> }>; shape?: Record<string, AnySchema> };
+    const tag = sum.discriminant === undefined ? undefined : (value as Record<string, unknown>)[sum.discriminant];
+    const shape = schema.kind === "object" ? sum.shape : typeof tag === "string" ? sum.variants?.[tag]?.shape : undefined;
+    if (shape !== undefined) return renderFields(Object.entries(value as object).map(([name, item]) => [name, render(item, depth + 1, shape[name])] as const), depth);
+  }
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
   if (Array.isArray(value)) return `<<${value.map(item => render(item, depth)).join(", ")}>>`;
-  const fields = Object.entries(value as object);
+  return renderFields(Object.entries(value as object).map(([name, item]) => [name, render(item, depth)] as const), depth);
+}
+
+// A record from its field names and the text of each value.
+function renderFields(fields: readonly (readonly [string, string])[], depth: number): string {
   if (fields.length === 0) return "{{}}";
-  if (fields.every(([name]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))) return `[${fields.map(([name, item]) => `${name} |-> ${render(item, depth)}`).join(", ")}]`;
+  if (fields.every(([name]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))) return `[${fields.map(([name, text]) => `${name} |-> ${text}`).join(", ")}]`;
   const key = `key${depth}`;
-  return `[${key} \\in {${fields.map(([name]) => JSON.stringify(name)).join(", ")}} |-> CASE ${fields.map(([name, item]) => `${key} = ${JSON.stringify(name)} -> ${render(item, depth + 1)}`).join(" [] ")}]`;
+  return `[${key} \\in {${fields.map(([name]) => JSON.stringify(name)).join(", ")}} |-> CASE ${fields.map(([name, text]) => `${key} = ${JSON.stringify(name)} -> ${text}`).join(" [] ")}]`;
 }
 
 interface Expected { readonly text: string; readonly refused: boolean }
 
+function renderCommands<State, Command>(machine: Machine<State, Command>, commands: unknown): string {
+  return Array.isArray(commands) ? `<<${commands.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}>>` : render(commands);
+}
+
 function expectedStep<State, Command>(machine: Machine<State, Command>, state: State, command: Command): Expected {
   try {
     const evaluated = evaluateCommand(machine, state, command);
-    if (evaluated.effects === undefined) return { text: `[state |-> ${render(evaluated.state)}, commands |-> ${render(evaluated.commands)}]`, refused: false };
+    if (evaluated.effects === undefined) return { text: `[state |-> ${render(evaluated.state, 0, machine.state as AnySchema)}, commands |-> ${renderCommands(machine, evaluated.commands)}]`, refused: false };
     const raw = (interpret(machine.update, { state, command }) as { effects: readonly { failure?: unknown; ifUnchanged?: unknown; writes?: unknown }[] }).effects;
     const effects = evaluated.effects.map((item, index) => {
       const written = raw[index]!;
       const hasFailure = Object.hasOwn(written, "failure");
       const failure = hasFailure ? (machine.state as AnySchema).parse(written.failure) : undefined;
-      return `[name |-> ${render(item.name)}, state |-> ${render(item.state)}, hasFailure |-> ${render(hasFailure)}, failure |-> ${hasFailure && failure!.success ? render(failure!.value) : "0"}, ifUnchanged |-> ${render(item.ifUnchanged)}, writes |-> ${render(item.writes ?? [])}]`;
+      return `[name |-> ${render(item.name)}, state |-> ${render(item.state, 0, machine.state as AnySchema)}, hasFailure |-> ${render(hasFailure)}, failure |-> ${hasFailure && failure!.success ? render(failure!.value, 0, machine.state as AnySchema) : "0"}, ifUnchanged |-> ${render(item.ifUnchanged)}, writes |-> ${render(item.writes ?? [])}]`;
     });
-    return { text: `[effects |-> <<${effects.join(", ")}>>, commands |-> ${render(evaluated.commands)}]`, refused: false };
+    return { text: `[effects |-> <<${effects.join(", ")}>>, commands |-> ${renderCommands(machine, evaluated.commands)}]`, refused: false };
   } catch {
     return { text: "{}", refused: true };
   }
@@ -71,7 +94,7 @@ function reachable<State, Command>(machine: Machine<State, Command>, commands: r
   const seen = new Map<string, State>();
   const queue: State[] = [];
   const add = (state: State): boolean => {
-    const key = render(state);
+    const key = render(state, 0, machine.state as AnySchema);
     if (seen.has(key)) return true;
     if (seen.size >= limit) return false;
     seen.set(key, state);
@@ -123,13 +146,13 @@ export async function validateTranslation<State, Command>(
   const validation: TranslationValidation = { status: complete && total <= limit ? "validated" : "sampled", pairs: chosen.length, of: total };
 
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
-  const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state)}, ${render(pair.command)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
+  const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
   const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Step(s, c)")];
   const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
-    `StateDomain == {${states.map(render).join(", ")}}`,
-    `CommandDomain == {${commands.map(render).join(", ")}}`,
+    `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`,
+    `CommandDomain == {${commands.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}}`,
     domain("StateDomain"), domain("CommandDomain"),
     'Proj(r) == IF "effects" \\in DOMAIN r THEN [effects |-> [i \\in 1..Len(r.effects) |-> [name |-> r.effects[i].name, state |-> r.effects[i].state, hasFailure |-> r.effects[i].hasFailure, failure |-> IF r.effects[i].hasFailure THEN r.effects[i].failure ELSE 0, ifUnchanged |-> r.effects[i].ifUnchanged, writes |-> IF r.effects[i].hasWrites THEN r.effects[i].writes ELSE <<>>]], commands |-> r.commands] ELSE r',
     'Accepts(r) == IF "effects" \\in DOMAIN r THEN (\\A i \\in 1..Len(r.effects): r.effects[i].state \\in StateDomain) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain ELSE r.state \\in StateDomain /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain',
@@ -152,8 +175,8 @@ export async function validateTranslation<State, Command>(
   const indexes = found.filter(index => index >= 0 && index < chosen.length);
   for (const index of indexes.slice(0, 3)) {
     const pair = chosen[index]!;
-    const probe = await run(["---- MODULE Probe ----", ...header, `StateDomain == {${states.map(render).join(", ")}}`, "VARIABLE probe", `Proj(r) == ${body.find(line => line.startsWith("Proj"))!.slice("Proj(r) == ".length)}`,
-      `PInit == probe = Proj(Step(${render(pair.state)}, ${render(pair.command)}))`, "PNext == probe' = probe", "Never == probe # probe", "===="].join("\n").replace("VARIABLE bad\n", "").replace("VARIABLE probe", "VARIABLE probe"),
+    const probe = await run(["---- MODULE Probe ----", ...header, `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`, "VARIABLE probe", `Proj(r) == ${body.find(line => line.startsWith("Proj"))!.slice("Proj(r) == ".length)}`,
+      `PInit == probe = Proj(Step(${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}))`, "PNext == probe' = probe", "Never == probe # probe", "===="].join("\n").replace("VARIABLE bad\n", "").replace("VARIABLE probe", "VARIABLE probe"),
       "CONSTANT Null = Null INIT PInit NEXT PNext INVARIANT Never CHECK_DEADLOCK FALSE");
     const translatedText = !(probe instanceof Error) && probe.status === "invariant-violation" && probe.violation !== undefined ? formatValue(probe.violation.trace[0]!.state.probe!) : undefined;
     mismatches.push({ what: expected[index]!.refused ? "accepts what TypeScript refuses" : "step", state: pair.state, command: pair.command, expected: expected[index]!.refused ? "TypeScript refuses it" : expected[index]!.text, ...(translatedText === undefined ? {} : { translated: translatedText }) });
