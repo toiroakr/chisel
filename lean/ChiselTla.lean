@@ -15,3 +15,10 @@ import ChiselTla.ProveEffects
 import ChiselTla.Budget
 import ChiselTla.Records
 import ChiselTla.Decimal
+import ChiselTla.Syntax
+import ChiselTla.Render
+import ChiselTla.Compile
+import ChiselTla.Parse
+import ChiselTla.RoundTripBase
+import ChiselTla.RoundTripNames
+import ChiselTla.RoundTrip

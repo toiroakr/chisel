@@ -71,7 +71,7 @@ jobs:
         run: |
           set -o pipefail
           if grep -rn --include='*.lean' -w 'sorry' ChiselTla; then echo "sorry found"; exit 1; fi
-          printf 'import ChiselTla\n#print axioms ChiselTla.cheld_sound\n#print axioms ChiselTla.cbroken_invariant_sound\n#print axioms ChiselTla.cbroken_transition_sound\n#print axioms ChiselTla.cbroken_requires_sound\n#print axioms ChiselTla.Expr.sound\n' | lake env lean --stdin | tee axioms.txt
+          printf 'import ChiselTla\n#print axioms ChiselTla.cheld_sound\n#print axioms ChiselTla.cbroken_invariant_sound\n#print axioms ChiselTla.cbroken_transition_sound\n#print axioms ChiselTla.cbroken_requires_sound\n#print axioms ChiselTla.Expr.sound\n#print axioms ChiselTla.parseWith_render\n' | lake env lean --stdin | tee axioms.txt
           if grep -q sorryAx axioms.txt; then echo "a theorem depends on sorryAx"; exit 1; fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -79,10 +79,13 @@ jobs:
       - run: npm ci
       - name: The model computes what chisel computes
         run: |
-          npx tsx lean/conformance/generate.ts lean/conformance/vectors.json
+          npx tsx lean/conformance/generate.ts lean/conformance/vectors.json lean/conformance/pairs.json
           cd lean
-          lake build conformance
+          lake build conformance validate
           lake exe conformance conformance/vectors.json
+      - name: The text the translator writes is the text of the tree it means
+        working-directory: lean
+        run: lake exe validate conformance/pairs.json 2000
       - name: proveEquivalent and chisel equivalent run against this Lean
         env:
           CHISEL_LEAN: lean
