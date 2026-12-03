@@ -4,7 +4,7 @@ import ChiselTla.Run
 # The `Outcomes` text, read by index
 
 `outcomesOf` (`Run.lean`) builds the outcomes of a command by recursion on its effects. The `Outcomes(s, c)` that `outcomesLines` (`Module.lean`)
-writes into every module with effects does not recurse: it names an outcome by the index `i` of the effect it concerns, in three set
+writes into every module with effects does not recurse: it names an outcome by the index `i` of the effect it concerns, in a singleton set and two set
 comprehensions. `byIndex` below is that text, line by line, over a list of effects `ds` (the state each leaves and the one it leaves on failure),
 with `r.effects[i]` as the `i`-th element (counting from 1, as TLA+ does) and `r.effects[i].state` as its first part. `outcomesOf_byIndex` proves
 that the recursion is this text: the same outcomes in the same order (a TLA+ set has no order, so this is stronger than the module needs).
@@ -17,7 +17,7 @@ namespace ChiselTla
 
 /-- `r.effects[i].state` for `i` counted from 1; `s` for an index outside `1..Len(r.effects)`, which the text never reads. -/
 def effState {α : Type} (s : α) (ds : List (α × Option α)) (i : Nat) : α :=
-  ((ds[i - 1]?).map Prod.fst).getD s
+  if i = 0 then s else ((ds[i - 1]?).map Prod.fst).getD s
 
 /-- `IF r.effects[i].hasFailure THEN r.effects[i].failure ELSE (IF i = 1 THEN s ELSE r.effects[i - 1].state)` -/
 def failureAt {α : Type} (s : α) (ds : List (α × Option α)) (i : Nat) : α :=
