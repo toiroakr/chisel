@@ -117,7 +117,7 @@ def EffDecl.translate (d : EffDecl) : TEffDecl where
 structure Machine where
   states : List Rec
   /-- The fields the state schema declares (`Keys` of the interleavings module): every state lists some of them, in this order. -/
-  keys : List String := []
+  keys : List String
   commands : List Rec
   initial : List Rec
   update : List (String × Expr)

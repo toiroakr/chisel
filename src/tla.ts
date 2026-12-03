@@ -249,7 +249,12 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const name = moduleName("Interleave", machine.name);
   const copies = options.copies.length;
   if (options.starts?.length === 0) throw new SpecificationError(`Machine ${machine.name} has no state to start from`);
-  const initial = set((options.starts ?? machine.initial).map(value => compiler.stateValue(value)));
+  const starts = options.starts?.map((value, index) => {
+    const parsed = machine.state.parse(value);
+    if (!parsed.success) throw new SpecificationError(`Start ${index}: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+    return parsed.value;
+  });
+  const initial = set((starts ?? machine.initial).map(value => compiler.stateValue(value)));
   const properties = specification.invariants.map((invariant, index) => ({ name: `Inv${index}`, formula: compiler.condition(invariant.holds, new Map(), "state") }));
   const states = domainOf(machine.state as never, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if (!states.exhaustive) throw new SpecificationError("TLA+ translation of interleavings requires a finite, exhaustively enumerated state schema");

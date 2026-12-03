@@ -795,7 +795,7 @@ for (const [label, specification] of inductionSpecifications) {
 }
 console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductionSpecifications.length} induction modules written, ${inductionsOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
-const PAIR_VERSION = 3;
+const PAIR_VERSION = 4;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 // `runMachineOutcomes` of src/machine.ts, run on machines whose one command declares n effects (some with a failure state) and emits commands

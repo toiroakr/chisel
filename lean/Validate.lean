@@ -166,7 +166,7 @@ def inductionN (j : Json) : Dec InductionN := do
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 3
+def pairVersion : Nat := 4
 
 inductive Outcome where
   | agree

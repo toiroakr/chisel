@@ -351,8 +351,8 @@ describe("a state with a field that may be left out", () => {
     const module = interleavingsToTla(specification, { copies });
     const source = module.source.replace(/\n====$/, "\nOther == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state # [n |-> 1, flag |-> TRUE]\n====");
     expect((await checkTla({ source, config: `${module.config} INVARIANT Other` })).violation?.name).toBe("Other");
-    const without = module.source.replace(/\n====$/, "\nOther == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state # [n |-> 1]\n====");
-    expect((await checkTla({ source: without, config: `${module.config} INVARIANT Other` })).status).toBe("success");
+    const only = module.source.replace(/\n====$/, "\nOnly == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state = [n |-> 1, flag |-> TRUE]\n====");
+    expect((await checkTla({ source: only, config: `${module.config} INVARIANT Only` })).status).toBe("success");
   });
 
   const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean(), flag: c.boolean().optional() });
@@ -391,7 +391,7 @@ describe("a state with a field that may be left out", () => {
     expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("held");
     const report = await c.checkInterleavingsTla(specification, { copies: ["go"] });
     expect(report.status).toBe("undetermined");
-    expect(report.reason).toContain("Attempted to compare the set");
+    expect(report.reason).toContain("tla-ts could not complete the check");
   });
 
   it("still refuses an optional field of the command", () => {
@@ -401,5 +401,19 @@ describe("a state with a field that may be left out", () => {
       update: state => ({ effects: [c.effect<c.Infer<typeof Opt>>("keep", { n: state.n })] }),
     });
     expect(() => interleavingsToTla(c.specifyMachine(optional), { copies: [{ type: "go" }] })).toThrow("optional command fields");
+  });
+});
+
+describe("starts of the interleavings in TLA+", () => {
+  it("parses a start as the native checker does, so a left-out field written as undefined is the field left out", async () => {
+    const Memo = c.object({ n: c.int().min(0).max(1), flag: c.boolean().optional() });
+    const memo = c.machine("memo", {
+      state: Memo, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: ((state: any) => ({ effects: [c.effect<c.Infer<typeof Memo>>("keep", { n: state.n })] })) as never,
+    });
+    const starts = [{ n: 1, flag: undefined }] as never[];
+    const specification = c.specifyMachine(memo);
+    expect(c.checkInterleavings(specification, { copies: ["go"], starts }).status).toBe("held");
+    expect((await c.checkInterleavingsTla(specification, { copies: ["go"], starts })).status).toBe("held");
   });
 });
