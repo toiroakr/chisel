@@ -124,7 +124,8 @@ inductive PReachE (m : Machine) (C : FlatSchema) : Rec → Prop
 
 /-- What the prover shows of an outcome of a command at a state that keeps the schema and the invariants is true of that outcome:
 the state it leaves keeps them, the commands it emits are commands of the schema, and TypeScript holds the step to what `Machine.StepOk`
-says. -/
+says
+says. For a machine whose transitions declare the same effects for every command (`shapes = []`; see TRUSTED.md). -/
 theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hsh : m.shapes = []) (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
@@ -170,7 +171,7 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
       cases pre <;> cases b <;> simp_all
 
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run of a machine with
-effects reaches. -/
+effects reaches, for a machine whose transitions declare the same effects for every command (`shapes = []`; see TRUSTED.md). -/
 theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hsh : m.shapes = []) (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
