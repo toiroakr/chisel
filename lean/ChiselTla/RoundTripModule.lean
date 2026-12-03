@@ -87,7 +87,7 @@ theorem reqPattern_ok (sh : Shape) (i : Nat) (tag : String) : Pattern.ok (sh.req
   split <;> simp [Pattern.ok, lits]
 
 theorem trPattern_ok (i : Nat) (k : TrKind) : Pattern.ok (trPattern i k) = true := by
-  cases k <;> simp [trPattern, Pattern.ok, lits]
+  cases k <;> simp [trPattern, trPatternWith, Pattern.ok, lits]
 
 theorem textLine_ok (s : String) : Pattern.ok (textLine s) = true := by
   simp [textLine, Pattern.ok, lits]

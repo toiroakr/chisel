@@ -139,13 +139,15 @@ def Shape.reqPattern (sh : Shape) (i : Nat) (tag : String) : Pattern :=
   else
     [.lit (pre ++ "(".toList), .hole, lits ") <=> previous # state ELSE TRUE\n"]
 
-def trPattern (i : Nat) : TrKind → Pattern
-  | .plain => [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"]
+def trPatternWith (pre : String) (i : Nat) : TrKind → Pattern
+  | .plain => [.lit (pre.toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"]
   | .arr =>
     let uniq : Pattern := [lits "(\\A x, y \\in 1..Len(", .hole, lits "): x = y \\/ ", .hole, lits " # ", .hole, lits ")"]
-    [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList)] ++ [lits "("] ++ uniq ++ [lits " /\\ "] ++ uniq
+    [.lit (pre.toList ++ nat i ++ " == previous = state \\/ (".toList)] ++ [lits "("] ++ uniq ++ [lits " /\\ "] ++ uniq
     ++ [lits " /\\ \\A i \\in 1..Len(", .hole, lits "): \\A j \\in 1..Len(", .hole, lits "): ", .hole, lits " # ", .hole, lits " \\/ ", .hole, lits " = ", .hole,
         lits " \\/ (", .hole, lits "))", lits ")\n"]
+
+def trPattern (i : Nat) (k : TrKind) : Pattern := trPatternWith "Transition" i k
 
 /-- The lines of the module, each as a pattern; the last, `====`, has no newline after it. -/
 def Shape.lines (sh : Shape) : List Pattern :=

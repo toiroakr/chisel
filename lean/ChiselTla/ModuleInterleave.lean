@@ -72,14 +72,6 @@ def IShape.actionLines (sh : IShape) : List String :=
 def IShape.queueLine (sh : IShape) : String :=
   "QueueOK == \\A p \\in 1..".append (toString sh.copies ++ ": \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])")
 
-def trPatternWith (pre : String) (i : Nat) : TrKind → Pattern
-  | .plain => [.lit (pre.toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"]
-  | .arr =>
-    let uniq : Pattern := [lits "(\\A x, y \\in 1..Len(", .hole, lits "): x = y \\/ ", .hole, lits " # ", .hole, lits ")"]
-    [.lit (pre.toList ++ nat i ++ " == previous = state \\/ (".toList)] ++ [lits "("] ++ uniq ++ [lits " /\\ "] ++ uniq
-    ++ [lits " /\\ \\A i \\in 1..Len(", .hole, lits "): \\A j \\in 1..Len(", .hole, lits "): ", .hole, lits " # ", .hole, lits " \\/ ", .hole, lits " = ", .hole,
-        lits " \\/ (", .hole, lits "))", lits ")\n"]
-
 /-- The lines of the module, each as a pattern; the last, `====`, has no newline after it. -/
 def IShape.lines (sh : IShape) : List Pattern :=
   let n := toString sh.copies

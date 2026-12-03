@@ -214,7 +214,7 @@ def main (args : List String) : IO UInt32 := do
     | [m, n, o] => m.toNat?.bind fun a => n.toNat?.bind fun b => o.toNat?.map fun c => (a, b, c)
     | _ => none
   let some (minimum, minimumModules, minimumInterleavings) := parsed
-    | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules]], where each minimum is a natural number"; pure 2
+    | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules [minimum interleavings]]], where each minimum is a natural number"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
