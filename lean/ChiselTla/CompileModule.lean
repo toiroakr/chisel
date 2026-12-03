@@ -75,12 +75,15 @@ structure MachineN where
   commands : List Val
   initial : List Val
 
-def compRuleList (nm : Names) : List RuleN → Nat → Option (List TX × Nat)
+/-- The rules, each compiled in turn with the names `ctx` binds. -/
+def compRuleListIn (nm : Names) (ctx : Ctx) : List RuleN → Nat → Option (List TX × Nat)
   | [], k => some ([], k)
   | r :: rs, k => do
-    let (a, k1) ← compRule nm [] r k
-    let (b, k2) ← compRuleList nm rs k1
+    let (a, k1) ← compRule nm ctx r k
+    let (b, k2) ← compRuleListIn nm ctx rs k1
     some (a :: b, k2)
+
+def compRuleList (nm : Names) (rs : List RuleN) (k : Nat) : Option (List TX × Nat) := compRuleListIn nm [] rs k
 
 /-- The trees in the holes of the line `Compiler.paired` writes for an array: the collection of each state, the elements at `x`, `y`, `i` and `j`, the key of each, the rule. -/
 def compPaired (nm : Names) (path : List String) (key : String) (r : RuleN) (k : Nat) : Option (List TX × Nat) := do

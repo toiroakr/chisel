@@ -174,6 +174,10 @@ mutual
             else if tok = "FALSE".toList then some (.bool false, r')
             else if tok = "Null".toList then some (.null, r')
             else if tok = "IF".toList || tok = "LET".toList || tok = "CHOOSE".toList then none
+            else if tok = "Step".toList then
+              match dropLit "(s, c)".toList r' with
+              | some r'' => some (.call, r'')
+              | none => none
             else if tok = "Len".toList then
               match r' with
               | '(' :: r'' => do

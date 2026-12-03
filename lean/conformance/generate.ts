@@ -9,8 +9,8 @@ import { holds, isDecimal, isTerm, rootTerm, termData } from "../../src/rule.js"
 import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
-import { Compiler, interleavingsToTla, toTla } from "../../src/tla.js";
-import { domainOf } from "../../src/domain.js";
+import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
+import { domainOf, integralBounds } from "../../src/domain.js";
 import { isEffectRecord } from "../../src/machine.js";
 import { orderSpecification } from "../../examples/order-machine.spec.js";
 
@@ -430,6 +430,8 @@ type Scope = {
   schemas: Map<string, Schema | undefined>; selfSchema: Schema | undefined;
   // where the value a rule reads itself stands in the command (a schema's own invariants, in `CommandOK`)
   selfPrefix?: readonly string[];
+  // the value a rule reads itself is the local of this name (an element of an array, in the schema of the state or the command)
+  selfLocal?: string;
 };
 const schemaOfPosition = (path: readonly string[], scope: Scope): Schema | undefined => {
   const [head, ...rest] = path;
@@ -451,6 +453,7 @@ const positionM = (path: readonly string[], scope: Scope): Json => {
   const [head, ...rest] = path;
   if (head !== undefined && scope.locals.has(head)) return { root: "local", name: head, path: rest };
   const root = head === undefined ? undefined : scope.roots.get(head);
+  if (root === undefined && scope.selfLocal !== undefined) return { root: "local", name: scope.selfLocal, path: [...path] };
   return root !== undefined ? { root, path: rest } : { root: scope.self, path: [...(scope.selfPrefix ?? []), ...path] };
 };
 const termM = (operand: unknown, scope: Scope): Json => {
@@ -632,12 +635,16 @@ console.log(`${moduleSpecifications.length - modulesOutside} of ${moduleSpecific
 
 // The module `interleavingsToTla` writes (`kind: "interleave"`): the schema of the command as a formula (`CommandOK`) is written from `schemaM`, each invariant of a schema
 // as a rule that reads the value at the place the schema stands.
-const schemaM = (machine: any, schema: Schema, prefix: readonly string[]): Json => {
-  const invs = (schema as any).invariants.map((rule: Rule) => ruleM(rule, { ...scoped(machine, [], "command", "command"), selfSchema: schema, selfPrefix: prefix }));
-  const fieldsOf = (shape: Record<string, Schema>, tag: string[]): Json => Object.entries(shape).map(([key, child]) => {
-    if ((child as any).kind === "optional") throw new Error("optional fields are refused by the interleavings translation");
-    return [key, schemaM(machine, child, [...prefix, key])];
-  });
+// `root` is the side the schema is of; `rich` also writes arrays of a leaf and optional fields, which the schema formula of `proveMachine` has and that of the interleavings module refuses.
+const schemaM = (machine: any, schema: Schema, prefix: readonly string[], root: "state" | "command" = "command", rich = false, local = false): Json => {
+  const invs = (schema as any).invariants.map((rule: Rule) => ruleM(rule, { ...scoped(machine, [], root, root), selfSchema: schema, selfPrefix: prefix, ...(local ? { selfLocal: "self" } : {}) }));
+  const field = (key: string, child: Schema): Json => {
+    if ((child as any).kind === "optional") {
+      if (!rich) throw new Error("optional fields are refused by the interleavings translation");
+      return [key, { t: "optional", invs: [], inner: schemaM(machine, (child as any).schema, [...prefix, key], root, rich) }];
+    }
+    return [key, schemaM(machine, child, [...prefix, key], root, rich)];
+  };
   switch ((schema as any).kind) {
     case "integer": return { t: "int", invs };
     case "int64": return { t: "int64", invs };
@@ -646,13 +653,15 @@ const schemaM = (machine: any, schema: Schema, prefix: readonly string[]): Json 
     case "string": return { t: "string", invs };
     case "enum": return { t: "enum", values: [...(schema as any).values], invs };
     case "literal": return { t: "literal", v: valAst((schema as any).value), invs };
-    case "object": return { t: "object", fields: fieldsOf((schema as any).shape, []), invs };
+    case "object": return { t: "object", fields: Object.entries((schema as any).shape).map(([key, child]) => field(key, child as Schema)), invs };
     case "variants": {
       const sum = schema as any;
-      return { t: "variants", disc: sum.discriminant, invs, cases: sum.variantTags.map((tag: string) => [tag, Object.entries(sum.variants[tag].shape).map(([key, child]) => {
-        if ((child as any).kind === "optional") throw new Error("optional fields are refused by the interleavings translation");
-        return [key, schemaM(machine, child as Schema, [...prefix, key])];
-      })]) };
+      return { t: "variants", disc: sum.discriminant, invs, cases: sum.variantTags.map((tag: string) => [tag, Object.entries(sum.variants[tag].shape).map(([key, child]) => field(key, child as Schema))]) };
+    }
+    case "array": {
+      if (!rich) throw new Error("no schema form for array");
+      const bounds = integralBounds(schema as any, "length");
+      return { t: "array", element: schemaM(machine, (schema as any).element, prefix, root, rich, true), lower: bounds.lower, upper: bounds.upper ?? null, invs };
     }
     default: throw new Error(`no schema form for ${(schema as any).kind}`);
   }
@@ -718,6 +727,52 @@ for (const [label, specification, copies] of interleaveSpecifications) {
   } catch (error) { interleavingsOutside++; console.log(`interleavings ${label} outside: ${String(error).slice(0, 140)}`); }
 }
 console.log(`${interleaveSpecifications.length - interleavingsOutside} of ${interleaveSpecifications.length} interleavings modules written, ${interleavingsOutside} outside the fragment`);
+// The module `proveMachine` writes (`kind: "induction"`): the schemas of the state and of the command as formulas (with arrays and optional fields), a transition reading the state a step
+// leaves as the local `after` (`r.state` with effects, `Step(s, c).state` without), and a theorem for each precondition.
+const Note = c.object({ n: c.int().min(0).max(2), note: c.string().optional(), tags: c.array(c.enum(["a", "b"] as const)).max(2) });
+type NoteState = c.Infer<typeof Note>;
+const NoteCommand = c.variants("type", { set: c.object({ n: c.int().min(0).max(2) }), clear: c.object({}) });
+const noting = c.machine("noting", {
+  state: Note, command: NoteCommand, initial: [{ n: 0, tags: [] }],
+  update: (state, command) => c.matchValue<typeof NoteCommand, any>(NoteCommand, command, {
+    set: (set: any) => ({ state: { n: set.n, tags: state.tags } }),
+    clear: () => ({ state: { n: 0, tags: state.tags } }),
+  }),
+});
+const inductionSpecifications: [string, any][] = [
+  ...moduleSpecifications,
+  ...interleaveSpecifications.map(([label, specification]): [string, any] => [`interleaving ${label}`, specification]),
+  ["optional and array fields", c.specifyMachine(noting, {
+    requires: { set: (state: any) => state.n.$lt(2) },
+    transitions: [c.transition<NoteState>("n stays small", (before, after) => after.n.$lte(before.n.$plus(2)))],
+  })],
+];
+let inductionsOutside = 0;
+for (const [label, specification] of inductionSpecifications) {
+  const machine = specification.machine;
+  try {
+    const proved = await proveMachine(specification);
+    if (proved.source === undefined) throw new Error(`proveMachine wrote no module: ${proved.reason}`);
+    const dispatch = (machine.command as { discriminant?: string }).discriminant;
+    const ast = {
+      effectful: proved.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
+      disc: dispatch === undefined ? null : dispatch,
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      state: schemaM(machine, machine.state as Schema, [], "state", true),
+      command: schemaM(machine, machine.command as Schema, [], "command", true),
+      invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
+      transitions: specification.transitions.map((item: { holds: Rule; each?: { path: readonly string[]; by?: string } }) => {
+        // a transition paired by the key of an array needs an array of objects in the state, whose schema formula `proveMachine` refuses
+        if (item.each !== undefined) throw new Error("a paired transition cannot reach the induction module");
+        return ruleM(item.holds, bound(scoped(machine, [["before", "state", "state"]], "state", "state"), "after", machine.state as Schema));
+      }),
+      requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
+    };
+    pairs.push({ kind: "induction", label, names: { state: "s", command: "c" }, next: null, ast, text: proved.source });
+  } catch (error) { inductionsOutside++; console.log(`induction ${label} outside: ${String(error).slice(0, 140)}`); }
+}
+console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductionSpecifications.length} induction modules written, ${inductionsOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
 const PAIR_VERSION = 3;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));

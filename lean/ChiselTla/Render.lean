@@ -98,6 +98,7 @@ mutual
     | .int n => renderInt n
     | .str s => renderString s
     | .null => "Null".toList
+    | .call => "Step(s, c)".toList
     | .var n => renderName n
     | .proj b ps => b.render ++ ps.render
     | .len t => "Len(".toList ++ t.render ++ [')']

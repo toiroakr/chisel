@@ -22,7 +22,7 @@ def TX.startsQuote : TX → Bool
 
 mutual
   def TX.size : TX → Nat
-    | .bool _ | .int _ | .str _ | .null | .var _ => 8
+    | .bool _ | .int _ | .str _ | .null | .var _ | .call => 8
     | .proj b ps => 8 + b.size + ps.size
     | .len t | .paren t | .not t => 8 + t.size
     | .ite c y n => 8 + c.size + y.size + n.size
@@ -51,7 +51,7 @@ end
 
 mutual
   def TX.wf : TX → Bool
-    | .bool _ | .int _ | .str _ | .null => true
+    | .bool _ | .int _ | .str _ | .null | .call => true
     | .var x => wfName x
     | .proj b ps => b.isAtom && b.wf && ps.nonNil && ps.wf
     | .len t | .paren t | .not t | .rank t => t.wf
@@ -116,6 +116,7 @@ theorem word_CHOOSE : "CHOOSE".toList = ['C', 'H', 'O', 'O', 'S', 'E'] := rfl
 theorem word_TRUE : "TRUE".toList = ['T', 'R', 'U', 'E'] := rfl
 theorem word_FALSE : "FALSE".toList = ['F', 'A', 'L', 'S', 'E'] := rfl
 theorem word_Null : "Null".toList = ['N', 'u', 'l', 'l'] := rfl
+theorem word_Step : "Step".toList = ['S', 't', 'e', 'p'] := rfl
 theorem word_Len : "Len".toList = ['L', 'e', 'n'] := rfl
 theorem word_LenP : "Len(".toList = ['L', 'e', 'n', '('] := rfl
 theorem word_Not : "~(".toList = ['~', '('] := rfl
@@ -126,13 +127,13 @@ theorem pAtom_word (k : Nat) (w : List Char) (rest : List Char) (hw : w = ['I', 
   rcases hw with rfl | rfl | rfl
   · have h := span_ident ['I', 'F'] rest (by decide) hrest
     simp only [List.cons_append, List.nil_append] at h
-    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len]
+    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len, word_Step]
   · have h := span_ident ['L', 'E', 'T'] rest (by decide) hrest
     simp only [List.cons_append, List.nil_append] at h
-    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len]
+    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len, word_Step]
   · have h := span_ident ['C', 'H', 'O', 'O', 'S', 'E'] rest (by decide) hrest
     simp only [List.cons_append, List.nil_append] at h
-    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len]
+    simp [pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len, word_Step]
 
 theorem pTX_word (fuel : Nat) (w : List Char) (rest : List Char) (hw : w = ['I', 'F'] ∨ w = ['L', 'E', 'T'] ∨ w = ['C', 'H', 'O', 'O', 'S', 'E'])
     (hrest : Tok rest) : pTX fuel (w ++ rest) = none := by
@@ -241,6 +242,7 @@ theorem render_head (t : TX) (hw : t.wf = true) (hq : t.startsQuote = false) (cs
       rintro rfl; simp [isDigit] at hall
   | str s => simp [TX.startsQuote] at hq
   | null => exact ⟨_, _, rfl, by decide⟩
+  | call => exact ⟨_, _, rfl, by decide⟩
   | var x =>
     simp only [TX.wf] at hw
     obtain ⟨c, tl, h1, h2⟩ := renderName_head x hw cs
@@ -311,6 +313,7 @@ theorem render_head_gt (t : TX) (hw : t.wf = true) (cs : List Char) :
       rintro rfl; simp [isDigit] at hall
   | str s => exact ⟨'"', (s.toList.flatMap escape ++ ['"']) ++ cs, rfl, by decide⟩
   | null => exact ⟨_, _, rfl, by decide⟩
+  | call => exact ⟨_, _, rfl, by decide⟩
   | var x =>
     simp only [TX.wf] at hw
     obtain ⟨c, tl, h1, h2⟩ := renderName_head x hw cs
@@ -354,6 +357,13 @@ theorem A_null (fuel : Nat) (rest : List Char) (hs : 8 ≤ fuel + 4) (hr : Tok r
   have h := span_ident ['N', 'u', 'l', 'l'] rest (by decide) hr
   simp only [List.cons_append, List.nil_append] at h
   simp [TX.render, word_Null, pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE]
+
+theorem A_call (fuel : Nat) (rest : List Char) (hs : 8 ≤ fuel + 4) (_hr : Tok rest) :
+    pAtom fuel (TX.call.render ++ rest) = some (.call, rest) := by
+  obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+  have h := span_ident ['S', 't', 'e', 'p'] ('(' :: 's' :: ',' :: ' ' :: 'c' :: ')' :: rest) (by decide) (by intro c hc; simp at hc; subst hc; decide)
+  simp only [List.cons_append, List.nil_append] at h
+  simp [TX.render, word_Step, pAtom, isLetter, isDigit, h, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, dropLit, List.isPrefixOf]
 
 theorem A_str (s : String) (fuel : Nat) (rest : List Char) (hs : 8 ≤ fuel + 4) :
     pAtom fuel ((TX.str s).render ++ rest) = some (.str s, rest) := by
@@ -449,7 +459,7 @@ theorem string_toList_inj (a b : String) (h : a.toList = b.toList) : a = b := by
 
 theorem renderName_not_word (x : VName) (h : wfName x = true) :
     renderName x ≠ ['T', 'R', 'U', 'E'] ∧ renderName x ≠ ['F', 'A', 'L', 'S', 'E'] ∧ renderName x ≠ ['N', 'u', 'l', 'l'] ∧
-    renderName x ≠ ['I', 'F'] ∧ renderName x ≠ ['L', 'E', 'T'] ∧ renderName x ≠ ['L', 'e', 'n'] ∧ renderName x ≠ ['C', 'H', 'O', 'O', 'S', 'E'] := by
+    renderName x ≠ ['I', 'F'] ∧ renderName x ≠ ['L', 'E', 'T'] ∧ renderName x ≠ ['L', 'e', 'n'] ∧ renderName x ≠ ['C', 'H', 'O', 'O', 'S', 'E'] ∧ renderName x ≠ ['S', 't', 'e', 'p'] := by
   cases x with
   | root s =>
     simp only [wfName, wfRoot, Bool.and_eq_true, Bool.not_eq_true'] at h
@@ -467,11 +477,12 @@ theorem renderName_not_word (x : VName) (h : wfName x = true) :
     have h4 := hne "IF" (by simp [reserved])
     have h5 := hne "LET" (by simp [reserved])
     have h7 := hne "CHOOSE" (by simp [reserved])
+    have h8 := hne "Step" (by simp [reserved])
     simp only [renderName]
     exact ⟨fun e => h1 (string_toList_inj _ _ (by rw [e]; rfl)), fun e => h2 (string_toList_inj _ _ (by rw [e]; rfl)),
       fun e => h3 (string_toList_inj _ _ (by rw [e]; rfl)), fun e => h4 (string_toList_inj _ _ (by rw [e]; rfl)),
       fun e => h5 (string_toList_inj _ _ (by rw [e]; rfl)), fun e => h6 (string_toList_inj _ _ (by rw [e]; rfl)),
-      fun e => h7 (string_toList_inj _ _ (by rw [e]; rfl))⟩
+      fun e => h7 (string_toList_inj _ _ (by rw [e]; rfl)), fun e => h8 (string_toList_inj _ _ (by rw [e]; rfl))⟩
   | elem n => simp [renderName]
   | idx n => simp [renderName]
   | loc n => simp [renderName]
@@ -481,13 +492,13 @@ theorem A_var (x : VName) (hx : wfName x = true) (fuel : Nat) (rest : List Char)
   obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
   obtain ⟨c, tl, hct, hlet⟩ := renderName_head' x hx rest
   have hspan := span_ident (renderName x) rest (renderName_all x hx) hr
-  obtain ⟨n1, n2, n3, n4, n5, n6, n7⟩ := renderName_not_word x hx
+  obtain ⟨n1, n2, n3, n4, n5, n6, n7, n8⟩ := renderName_not_word x hx
   have hcl := classify_render x hx
   obtain ⟨s1, s2, s3, s4, s5, s6, s7⟩ := letter_not_special c hlet
   have hd := letter_not_digit c hlet
   simp only [TX.render]
   rw [hct] at hspan ⊢
-  simp [pAtom, hspan, hlet, hd, s1, s2, s3, s4, s5, s6, s7, n1, n2, n3, n4, n5, n6, n7, hcl, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len]
+  simp [pAtom, hspan, hlet, hd, s1, s2, s3, s4, s5, s6, s7, n1, n2, n3, n4, n5, n6, n7, n8, hcl, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_CHOOSE, word_Len, word_Step]
 
 def RT (t : TX) : Prop :=
   (∀ fuel rest, t.wf = true → Stop rest → t.size ≤ fuel → pTX fuel (t.render ++ rest) = some (t, rest)) ∧
@@ -630,6 +641,7 @@ mutual
     | .int n => rt_of_atom _ (fun fuel rest _ hr hs => A_int n fuel rest hs hr)
     | .str s => rt_of_atom _ (fun fuel rest _ hr hs => A_str s fuel rest hs)
     | .null => rt_of_atom _ (fun fuel rest _ hr hs => A_null fuel rest hs hr)
+    | .call => rt_of_atom _ (fun fuel rest _ hr hs => A_call fuel rest hs hr)
     | .var x => rt_of_atom _ (fun fuel rest hw hr hs => A_var x (by simpa [TX.wf] using hw) fuel rest hs hr)
     | .proj b ps => by
       refine ⟨fun fuel rest hw hst hs => ?_, fun fuel rest hw hat hr hs => by simp [TX.isAtom] at hat⟩
