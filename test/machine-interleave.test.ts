@@ -127,6 +127,19 @@ describe("copies interleaving on one shared state, in TLA+", () => {
       expect(await both(c.specifyMachine(emitting("more")) as never, { copies: ["go", "go"] as never })).toStrictEqual(["held", "held"]);
     });
 
+    it("appends an emitted command behind the ones already queued", async () => {
+      const Order = c.enum(["go", "p", "q"] as const);
+      const ordered = c.machine("ordered", {
+        state: Tally, command: Order, initial: [{ n: 0 }],
+        update: ((state: c.TermOf<Tallied>, command: c.TermOf<"go" | "p" | "q">) => c.choose(command.$eq("go"),
+          { state: { n: 0 }, commands: ["q"] } as never,
+          c.choose(command.$eq("p"), { state: { n: 1 } } as never,
+            c.choose(state.n.$eq(1), { state: { n: 2 } } as never, { state: { n: state.n } } as never)))) as never,
+      });
+      const reached2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
+      expect(await both(c.specifyMachine(ordered, { invariants: [reached2] }) as never, { copies: ["go", "p"] as never })).toStrictEqual(["broken", "broken"]);
+    });
+
     it("finds a state only an emitted command reaches", async () => {
       const never2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
       const specification = c.specifyMachine(emitting("more"), { invariants: [never2] });

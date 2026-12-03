@@ -353,7 +353,7 @@ const modelCheckCommand = defineCommand({
           ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
       return [{ name: declaration.name, ...report },
         ...(declaration.interleavings === undefined ? [] : [await (async () => {
-          const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) });
+          const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) });
           return { name: `${declaration.name} (interleavings)`, ...interleaved };
         })()])];
     }))).flat();
