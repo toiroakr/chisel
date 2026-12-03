@@ -11,7 +11,7 @@ import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
 import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
 import { domainOf, integralBounds } from "../../src/domain.js";
-import { isEffectRecord } from "../../src/machine.js";
+import { isEffectRecord, runMachineOutcomes } from "../../src/machine.js";
 import { orderSpecification } from "../../examples/order-machine.spec.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -780,8 +780,37 @@ console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductio
 const PAIR_VERSION = 3;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
-const VECTOR_VERSION = 2;
+// `runMachineOutcomes` of src/machine.ts, run on machines whose one command declares n effects (some with a failure state) and emits commands
+// (which run as steps of their own and leave the state alone), compared by `lake exe conformance` with `tsOutcomes` of lean/ChiselTla/RuntimeOutcomes.lean,
+// the model written from that function. The states are the integers `n` holds, the commands the indices of `Cmd`.
+{
+  const Cell = c.object({ n: c.int().min(0).max(999) });
+  type Cell = c.Infer<typeof Cell>;
+  const Cmd = c.enum(["run", "a", "b"] as const);
+  for (const crashes of [false, true]) for (let count = 0; count <= 4; count++) for (let mask = 0; mask < 2 ** count; mask++) for (const emitted of [[], [1], [1, 2]]) {
+    const effects = Array.from({ length: count }, (_, index) => ({ after: index + 1, ...(mask >> index & 1 ? { failure: 100 + index } : {}) }));
+    const emittedNames = emitted.map(index => Cmd.values[index]!);
+    const cell = c.machine("outcomes", {
+      state: Cell, command: Cmd, initial: [{ n: 0 }],
+      update: ((_state: unknown, command: any) => ({
+        effects: c.choose<readonly c.Effect<Cell>[]>(command.$eq("run"),
+          effects.map(effect => c.effect<Cell>(`e${effect.after}`, { n: effect.after }, effect.failure === undefined ? {} : { failure: { n: effect.failure } })), []),
+        commands: c.choose<readonly string[]>(command.$eq("run"), emittedNames, []),
+      })) as never,
+    });
+    const expected: Json[] = [];
+    for (const outcome of runMachineOutcomes(cell, { n: 0 }, "run", { crashes })) {
+      if (outcome.result === undefined) throw new Error(`outcomes vector: ${String(outcome.error)}`);
+      const [first, ...rest] = outcome.result.steps;
+      expected.push({ state: first!.after.n, commands: rest.map(step => Cmd.values.indexOf(step.command as never)),
+        stopped: first!.died !== undefined || first!.performed?.some(done => done.outcome === "failed") === true, died: first!.died !== undefined });
+    }
+    vectors.push({ kind: "outcomes", crashes, state: 0, effects, emitted, expected });
+  }
+}
+
+const VECTOR_VERSION = 3;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => (vector as { kind?: unknown }).kind === "outcomes").length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 console.log(`${pairs.length} pairs written`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);
