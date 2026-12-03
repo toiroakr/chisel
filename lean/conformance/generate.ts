@@ -564,6 +564,16 @@ const linked = c.machine("linked", {
 moduleSpecifications.push(["relations", c.specifyMachine(linked, {
   invariants: [c.invariant<LinkedState>("a tag or a key", state => (state.tags as any).$includes("a").$or((state.obj as any).$hasKey("x")))],
 })]);
+// a string only the relation writes, next to an order of text: the table `Rank` must hold it too
+const Tagged = c.object({ level: c.enum(["low", "mid", "high"] as const), tags: c.array(c.enum(["a", "b"] as const)).max(1) });
+type TaggedState = c.Infer<typeof Tagged>;
+const tagged = c.machine("tagged", {
+  state: Tagged, command: c.enum(["go"] as const), initial: [{ level: "low", tags: [] }],
+  update: state => ({ state: { level: state.level, tags: state.tags } }),
+});
+moduleSpecifications.push(["ranked relation", c.specifyMachine(tagged, {
+  invariants: [c.invariant<TaggedState>("a low level or a vip tag", state => state.level.$lte("mid").$or((state.tags as any).$includes("vip")))],
+})]);
 const Wallet = c.object({ balance: c.decimal(1).min(0).max(0.2), spent: c.decimal(2).min(0).max(0.02) });
 type WalletState = c.Infer<typeof Wallet>;
 const wallet = c.machine("wallet", {
