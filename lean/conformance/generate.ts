@@ -583,6 +583,22 @@ const wallet = c.machine("wallet", {
 moduleSpecifications.push(["decimals", c.specifyMachine(wallet, {
   invariants: [c.invariant<WalletState>("spent is within the balance", state => state.spent.$lte(state.balance))],
 })]);
+// transitions paired by the key of the elements of an array (`Compiler.paired`): the same machine with an enum, an integer, a key that is no identifier and a path of two fields
+const Line = c.object({ "line id": c.enum(["a", "b"] as const), qty: c.int().min(0).max(2), phase: c.enum(["open", "shipped"] as const) });
+type LineValue = c.Infer<typeof Line>;
+const Cart = c.object({ lines: c.array(Line).max(1), box: c.object({ items: c.array(c.object({ id: c.enum(["x"] as const), n: c.int().min(0).max(1) })).max(1) }) });
+const cart = c.machine("cart", {
+  state: Cart, command: c.enum(["keep"] as const),
+  initial: [{ lines: [{ "line id": "a", qty: 1, phase: "open" }], box: { items: [{ id: "x", n: 0 }] } }],
+  update: state => ({ state: { lines: state.lines, box: state.box } }),
+});
+moduleSpecifications.push(["paired lines", c.specifyMachine(cart, {
+  transitions: [
+    c.transition<LineValue>("a shipped line stays shipped", { each: "lines", by: "line id" }, (before, after) => before.phase.$ne("shipped").$or(after.phase.$eq("shipped"))),
+    c.transition<LineValue>("a quantity never drops", { each: "lines", by: "line id" }, (before, after) => after.qty.$gte(before.qty)),
+    c.transition<{ id: "x"; n: number }>("a count never drops", { each: "box.items", by: "id" }, (before, after) => after.n.$gte(before.n)),
+  ],
+})]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;
@@ -590,13 +606,18 @@ for (const [label, specification] of moduleSpecifications) {
   const machine = specification.machine;
   const dispatch = (machine.command as { discriminant?: string }).discriminant;
   try {
-    if (specification.transitions.some((item: { each?: unknown }) => item.each !== undefined)) throw new Error("paired");
     const ast = {
       name: tla.name, maxCommands: 1000, effectful: tla.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
       disc: dispatch === undefined ? null : dispatch,
       step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
       invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
-      transitions: specification.transitions.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"))),
+      transitions: specification.transitions.map((item: { holds: Rule; each?: { path: readonly string[]; by?: string } }) => {
+        if (item.each === undefined) return ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"));
+        const collection = schemaAt(machine.state as Schema, item.each.path);
+        if (collection?.kind !== "array" || item.each.by === undefined) throw new Error("only transitions paired by the key of an array are written");
+        const both = bound(bound(scoped(machine, [], "state", "state"), "before", collection.element as Schema), "after", collection.element as Schema);
+        return { t: "paired", path: [...item.each.path], key: item.each.by, rule: ruleM(item.holds, both) };
+      }),
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
       states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
       commands: domainOf(machine.command as never, 10000).values.map(value => valAst(lowerDecimals(machine.command, value))),

@@ -56,6 +56,13 @@ def Pattern.read (fuel : Nat) : Pattern → List Char → Option (List TX × Lis
     let (ts, r') ← Pattern.read fuel p r
     some (t :: ts, r')
 
+/-- How a transition is written: as `previous = state \/ (rule)`, or, when it pairs the elements of an array by a key (`Compiler.paired`), with the uniqueness
+of the key in each state and a quantifier over the pairs. The collection, the elements and the key's access are trees in the holes. -/
+inductive TrKind where
+  | plain
+  | arr
+  deriving DecidableEq
+
 /-- What a machine decides about the text outside the holes. -/
 structure Shape where
   name : String
@@ -73,7 +80,7 @@ structure Shape where
   nCommands : Nat
   nInits : Nat
   nInvs : Nat
-  nTrs : Nat
+  trs : List TrKind
 
 def Shape.hasLast (sh : Shape) : Bool := !sh.tags.isEmpty
 
@@ -132,6 +139,14 @@ def Shape.reqPattern (sh : Shape) (i : Nat) (tag : String) : Pattern :=
   else
     [.lit (pre ++ "(".toList), .hole, lits ") <=> previous # state ELSE TRUE\n"]
 
+def trPattern (i : Nat) : TrKind → Pattern
+  | .plain => [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"]
+  | .arr =>
+    let uniq : Pattern := [lits "(\\A x, y \\in 1..Len(", .hole, lits "): x = y \\/ ", .hole, lits " # ", .hole, lits ")"]
+    [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList)] ++ [lits "("] ++ uniq ++ [lits " /\\ "] ++ uniq
+    ++ [lits " /\\ \\A i \\in 1..Len(", .hole, lits "): \\A j \\in 1..Len(", .hole, lits "): ", .hole, lits " # ", .hole, lits " \\/ ", .hole, lits " = ", .hole,
+        lits " \\/ (", .hole, lits "))", lits ")\n"]
+
 /-- The lines of the module, each as a pattern; the last, `====`, has no newline after it. -/
 def Shape.lines (sh : Shape) : List Pattern :=
   [ textLine ("---- MODULE " ++ sh.name ++ " ----"),
@@ -150,7 +165,7 @@ def Shape.lines (sh : Shape) : List Pattern :=
        textLine "Budget == pending = <<>> \\/ depth < MaxCommands" ]
   ++ (if sh.effectful then [textLine plansLine] else [])
   ++ indexed sh.nInvs (fun i => [.lit ("Inv".toList ++ nat i ++ " == ".toList), .hole, lits "\n"])
-  ++ indexed sh.nTrs (fun i => [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"])
+  ++ sh.trs.zipIdx.map (fun (k, i) => trPattern i k)
   ++ (sh.tags.zipIdx.map fun (t, i) => sh.reqPattern i t)
   ++ [ [lits "===="] ]
 
