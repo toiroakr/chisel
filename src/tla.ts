@@ -508,7 +508,10 @@ export class Compiler {
       }
       if (result && !fields.some(([key]) => key === "commands")) fields.push(["commands", []]);
       if (!fields.length) return "{{}}";
-      const targetOf = (key: string): AnySchema | undefined => result
+      const effect = isEffectRecord(value);
+      const targetOf = (key: string): AnySchema | undefined => effect
+        ? key === "state" || key === "failure" ? this.stateSchema : undefined
+        : result
         ? key === "state" ? this.stateSchema : key === "commands" ? arrayOf(this.commandSchema) : undefined
         : fieldTarget(target, key, value as Record<string, unknown>);
       if (fields.every(([key]) => isIdentifier(key))) return `[${fields.map(([key, child]) => `${key} |-> ${this.value(child, names, false, targetOf(key))}`).join(", ")}]`;
@@ -862,12 +865,15 @@ export class Compiler {
 
 // The scale of the decimal a schema holds (through an optional), where it has one.
 function decimalScaleOf(schema: AnySchema | undefined): number | undefined {
-  const inner = schema?.kind === "optional" ? (schema as unknown as { schema: AnySchema }).schema : schema;
+  const inner = unwrapped(schema);
   return inner?.kind === "decimal" ? (inner as unknown as { scale: number | undefined }).scale : undefined;
 }
 
+// The schema under every layer of optional.
 function unwrapped(schema: AnySchema | undefined): AnySchema | undefined {
-  return schema?.kind === "optional" ? (schema as unknown as { schema: AnySchema }).schema : schema;
+  let inner = schema;
+  while (inner?.kind === "optional") inner = (inner as unknown as { schema: AnySchema }).schema;
+  return inner;
 }
 
 function elementTarget(schema: AnySchema | undefined): AnySchema | undefined {
