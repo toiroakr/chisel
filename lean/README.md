@@ -64,7 +64,7 @@ or a transition is one of that machine (`ibroken_invariant_sound`, `ibroken_tran
 configuration TLC reaches (`StateOK`, `PlanOK`, `WritesKnown`, `QueueOK` and `Budget` held) and a false result of the translated invariant or transition. A report of `broken` by
 `StateOK` or `PlanOK` (a write left a value that is not a state, an effect declares a state the schema does not allow) is not covered by either theorem.
 An emitted value that is not a record leaves the answer of the command undefined in the model (`temittedOf`, as in `Run.lean`). An effect whose `writes` names a field the state schema does not
-declare is outside the correspondence (a declared field the state does not hold now is inside it): `checkInterleavings` throws at the command's entry (no configuration follows, `WritesKnown m.keys` is a premise of `IReach.start`),
+declare is outside the correspondence (a declared field the state does not hold now is inside it): `checkInterleavings` fails at the command's entry with a `SpecificationError` that it reports as `broken` (no configuration follows, `WritesKnown m.keys` is a premise of `IReach.start`),
 the module's `WritesKnown` invariant is violated and `checkInterleavingsTla` reports `undetermined`. A declared `writes` counts as a write of each field it names
 even when the value it writes is the one the field holds, so such an effect advances the version and a copy that read the earlier version and declares
 `ifUnchanged` is refused although the shared state did not change (`wrote`, `Changed(p, e, k)` in the module).

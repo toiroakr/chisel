@@ -567,7 +567,7 @@ def SCopy.after : List Rec → Nat → SCopy
   | c :: q, n => .idle (c :: q) n
 
 /-- Every field an effect declares it writes is a field of the state schema, whether the state holds it or not (`fieldNames` of
-`checkInterleavings`): it throws at the command's entry otherwise (`Effect … writes …, which the state does not have`), so no
+`checkInterleavings`): it fails at the command's entry otherwise (reported as `broken`) (`Effect … writes …, which the state does not have`), so no
 configuration follows. -/
 def WritesKnown (ks : List String) (x : IEff) : Prop :=
   ∀ ws, x.writes = some ws → ∀ k ∈ ws, k ∈ ks
