@@ -151,7 +151,7 @@ but the equality of the meanings is not a theorem yet), and that the text a pair
 
 ```sh
 npx tsx lean/conformance/generate.ts lean/conformance/vectors.json lean/conformance/pairs.json   # from the repository root
-cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 3000 9
+cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 3000 10
 ```
 
 ## Does the model compute what chisel computes?
