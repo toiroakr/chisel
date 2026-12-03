@@ -11,7 +11,7 @@ import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
 import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
 import { domainOf, integralBounds } from "../../src/domain.js";
-import { isEffectRecord, runMachineOutcomes } from "../../src/machine.js";
+import { isEffectRecord, MachineFailure, MachineLimitError, runMachineOutcomes } from "../../src/machine.js";
 import { orderSpecification } from "../../examples/order-machine.spec.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -827,8 +827,75 @@ writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({
   }
 }
 
-const VECTOR_VERSION = 3;
+// `runMachineOutcomes` over a whole run (vectors of kind `run`): machines of three commands whose transition is a table (what each command declares does not depend on the state),
+// where a command may be a direct state or effects, emit commands (which run as steps of their own and may themselves declare effects), and declare a state or a command the
+// schema refuses (a `MachineFailure`: the whole transition is read before its first effect), under small `maxCommands` and `maxOutcomes` (a `MachineLimitError`).
+// `lake exe conformance` compares each outcome with `tsRunOutcomes` of lean/ChiselTla/RuntimeRun.lean, the model written from `follow` and `runMachineOutcomes`.
+{
+  const Cell = c.object({ n: c.int().min(0).max(999) });
+  type Cell = c.Infer<typeof Cell>;
+  const Cmd = c.enum(["run", "a", "b"] as const);
+  const NAMES = ["run", "a", "b", "zzz"] as const; // "zzz" is no command of the schema
+  type Declared = { effects?: { after: number; failure?: number }[]; state?: number; emitted: number[] };
+  // what a command can declare: a direct state (inside and outside the schema), effects (none, one, several, with a failure state, with a state or a failure state outside the schema)
+  const shapes: Omit<Declared, "emitted">[] = [
+    { state: 3 }, { state: 5000 }, { effects: [] }, { effects: [{ after: 1 }] }, { effects: [{ after: 1, failure: 101 }] },
+    { effects: [{ after: 1, failure: 101 }, { after: 2 }, { after: 3, failure: 103 }] }, { effects: [{ after: 1 }, { after: 1000 }] }, { effects: [{ after: 1, failure: 1000 }] },
+  ];
+  const emits: number[][] = [[], [1], [2], [1, 2], [0], [3], [1, 3]];
+  const build = (decls: Declared[]) => {
+    const answerOf = (declared: Declared) => ({
+      ...(declared.effects === undefined ? { state: { n: declared.state! } }
+        : { effects: declared.effects.map(effect => c.effect<Cell>(`e${effect.after}`, { n: effect.after }, effect.failure === undefined ? {} : { failure: { n: effect.failure } })) }),
+      commands: declared.emitted.map(index => NAMES[index]!),
+    });
+    return c.machine("run", {
+      state: Cell, command: Cmd, initial: [{ n: 0 }],
+      update: ((_state: unknown, command: any) => [0, 1].reduceRight<any>((rest, index) => c.choose<any>(command.$eq(NAMES[index]!), answerOf(decls[index]!), rest), answerOf(decls[2]!))) as never,
+    });
+  };
+  const endOf = (outcome: { result?: { state: Cell; steps: readonly { command: unknown; after: Cell; performed?: readonly { outcome: string }[]; died?: unknown }[] }; error?: unknown }): Json => {
+    if (outcome.result === undefined) {
+      if (outcome.error instanceof MachineLimitError) return { error: "limit" };
+      if (outcome.error instanceof MachineFailure) return { error: "failure" };
+      // `follow` parses the current state before it enters the loop that wraps a refusal in a MachineFailure, so a state outside the schema is the bare error
+      if (outcome.error instanceof Error && outcome.error.message.startsWith("Current state")) return { error: "state" };
+      throw new Error(`run vector: an error that is neither a failure nor a limit: ${String(outcome.error)}`);
+    }
+    return { state: outcome.result.state.n, steps: outcome.result.steps.map(step => ({ command: NAMES.indexOf(step.command as never), after: step.after.n,
+      stopped: step.died !== undefined || step.performed?.some(done => done.outcome === "failed") === true, died: step.died !== undefined })) };
+  };
+  let seed = 20240607;
+  const next = (bound: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % bound; };
+  const options = [{ maxCommands: 6, maxOutcomes: 1000 }, { maxCommands: 3, maxOutcomes: 1000 }, { maxCommands: 6, maxOutcomes: 4 }, { maxCommands: 6, maxOutcomes: 25 }, { maxCommands: 2, maxOutcomes: 7 }];
+  const seen = { failure: 0, limitCommands: 0, limitOutcomes: 0, emittedWithEffects: 0, died: 0, multiStep: 0 };
+  let runs = 0;
+  for (let index = 0; index < 400; index++) {
+    const decls: Declared[] = [0, 1, 2].map(() => ({ ...shapes[next(shapes.length)]!, emitted: emits[next(emits.length)]! }));
+    const machine = build(decls);
+    for (const crashes of [false, true]) {
+      const { maxCommands, maxOutcomes } = options[(index + (crashes ? 2 : 0)) % options.length]!;
+      const command = next(10) === 0 ? 3 : next(3);
+      const state = next(20) === 0 ? 5000 : 0;
+      const expected = runMachineOutcomes(machine, { n: state }, NAMES[command]! as never, { crashes, maxCommands, maxOutcomes }).map(endOf);
+      for (const [place, end] of (expected as { error?: string; steps?: { command: number; died: boolean }[] }[]).entries()) {
+        if (end.error === "failure") seen.failure++;
+        // the outcome after the `maxOutcomes`-th is always the limit of outcomes; an earlier limit is that of commands
+        if (end.error === "limit") { if (place === maxOutcomes) seen.limitOutcomes++; else seen.limitCommands++; }
+        if ((end.steps ?? []).length > 1) seen.multiStep++;
+        if ((end.steps ?? []).slice(1).some(step => decls[step.command]!.effects !== undefined && decls[step.command]!.effects!.length > 0)) seen.emittedWithEffects++;
+        if ((end.steps ?? []).some(step => step.died)) seen.died++;
+      }
+      vectors.push({ kind: "run", crashes, maxCommands, maxOutcomes, state, command, decls, expected });
+      runs++;
+    }
+  }
+  for (const [label, count] of Object.entries(seen)) if (count === 0) throw new Error(`run vectors: no outcome with ${label}, so they would not test it`);
+  console.log(`${runs} run vectors: ${Object.entries(seen).map(([label, count]) => `${count} outcomes with ${label}`).join(", ")}`);
+}
+
+const VECTOR_VERSION = 4;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => (vector as { kind?: unknown }).kind === "outcomes").length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 console.log(`${pairs.length} pairs written`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

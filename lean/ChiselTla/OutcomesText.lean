@@ -9,8 +9,9 @@ comprehensions. `byIndex` below is that text, line by line, over a list of effec
 with `r.effects[i]` as the `i`-th element (counting from 1, as TLA+ does) and `r.effects[i].state` as its first part. `outcomesOf_byIndex` proves
 that the recursion is this text: the same outcomes in the same order (a TLA+ set has no order, so this is stronger than the module needs).
 
-What it does not prove: that the string `outcomesLines` writes is `byIndex` (it is a transliteration written by hand, and `test/tla.test.ts`
-evaluates the module's `Outcomes` in tla-ts and compares it with `outcomesOf`), and that `outcomesOf` is what `runMachineOutcomes` computes (`RuntimeOutcomes.lean` proves a model of that function equal to it, in order without `crashes` and as a multiset with them; that the model is the function is checked only by the sampled `outcomes` vectors of `lake exe conformance`), and that `Step(s, c)` of the module answers the `effects` and `commands`
+`OutcomesTree.lean` makes the text a tree, whose rendering is the lines `outcomesLines` writes, and `OutcomesMeaning.lean` proves the tree evaluates to `byIndex`.
+What is not proved here: that `outcomesOf` is what `runMachineOutcomes` computes (`RuntimeOutcomes.lean` proves a model of that function equal to it, in order without `crashes` and as a multiset with them, and `RuntimeRun.lean`
+extends the model to whole runs; that the models are the function is checked only by the sampled `outcomes` and `run` vectors of `lake exe conformance`), and that `Step(s, c)` of the module answers the `effects` and `commands`
 that `Machine.outcomes` reads (that is `touts_sound` and `touts_complete`).
 -/
 namespace ChiselTla
