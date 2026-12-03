@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.3.5
+
+### Patch Changes
+
+- 824c057: `proveEquivalent` and `proveProperty` translate decimals and rationals into Lean as exact fractions (`Rat`), with `quotient`, `arithmetic("divide", …)`, sums and products of them, comparisons of a decimal with whole numbers and written decimals (a rational is compared with a rational), and the places of a decimal of a scale as a hypothesis the proof cuts at each written constant. The counterexample search also tries the constants the models write.
+- a7b777e: The TLA+ module of a machine with effects now checks the whole plan of every command it takes, as TypeScript reads it: every state an effect leaves, every state it leaves on failure and every command it emits must be in the domain. Before, only the outcome TLC chose was checked, so a state the first of two effects leaves (when the second declares its own failure state) could be outside the domain without TLC noticing, while TypeScript refuses the plan. `checkMachineTla` reports it as broken.
+- 6d24be8: The TLA+ translation writes decimals in updates: a decimal constant, a decimal field, and the sum, difference, product or choice of such are counted in units of the scale of the field that stores them, and a result with more places than its field is kept only where its trailing digits are zero. Lean proves the sum, the difference, the product and the storing of a result agree with the exact decimal arithmetic. Where the trailing digits are not zero, TLC meets an evaluation error and the check is `undetermined`, while `checkMachine` reports `broken`.
+
 ## 0.3.4
 
 ### Patch Changes
