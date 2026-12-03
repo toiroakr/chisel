@@ -439,6 +439,50 @@ theorem Rule.agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
     ∀ r : Rule, r.ok Γ = true → r.fits e → r.translate.eval e.enc = some (r.ts e) :=
   fun r hok hfit => Rule.agreeIn r h e.elemTyped_none hok hfit
 
+/-- A name no field of a list has is looked up to nothing. -/
+theorem lookup_eq_none {α : Type} (fs : List (String × α)) (k : String) (h : k ∉ fs.map Prod.fst) : lookup fs k = none := by
+  induction fs with
+  | nil => rfl
+  | cons p rest ih =>
+    obtain ⟨k', v⟩ := p
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    have hne : k' ≠ k := fun hh => h.1 hh.symm
+    simp [lookup, hne, ih h.2]
+
+/-- An object written with expressions has the fields it names, in the order it names them, wherever it has a value. -/
+theorem Expr.ts_rec_names (e : Env) :
+    ∀ (r : Expr) {fs : List (String × Val)}, r.isRec = true → r.ts e = some (.obj fs) → fs.map Prod.fst = r.recNames
+  | .emptyRec, fs, _, h => by
+    simp only [Expr.ts, Option.some.injEq, Val.obj.injEq] at h
+    subst h; rfl
+  | .recCons k x rest, fs, hrec, h => by
+    simp only [Expr.isRec] at hrec
+    simp only [Expr.ts] at h
+    cases hx : x.ts e with
+    | none => simp [hx] at h
+    | some vx =>
+      cases hr : rest.ts e with
+      | none => simp [hx, hr] at h
+      | some vr =>
+        cases vr with
+        | obj gs =>
+          simp only [hx, hr] at h
+          by_cases hl : (lookup gs k).isNone = true
+          · simp only [hl, ite_true, Option.some.injEq, Val.obj.injEq] at h
+            subst h
+            simp [Expr.recNames, Expr.ts_rec_names e rest hrec hr]
+          · simp [hl] at h
+        | bool _ => simp [hx, hr] at h
+        | int _ => simp [hx, hr] at h
+        | tag _ => simp [hx, hr] at h
+        | null => simp [hx, hr] at h
+        | arr _ => simp [hx, hr] at h
+  | .term _, _, h, _ => by simp [Expr.isRec] at h
+  | .choose _ _ _, _, h, _ => by simp [Expr.isRec] at h
+  | .bind _ _ _, _, h, _ => by simp [Expr.isRec] at h
+  | .map _ _ _, _, h, _ => by simp [Expr.isRec] at h
+  | .arith _ _ _, _, h, _ => by simp [Expr.isRec] at h
+
 /-- An expression has the same value on both sides, with a `bind` read as the kind of its value, arithmetic on integers, and a `map` over
 an array whose elements the schema names. -/
 theorem Expr.agreeIn :
@@ -507,6 +551,46 @@ theorem Expr.agreeIn :
       refine ⟨.int (op.apply m k), by simp [Expr.ts, ha, hb, hs], rfl, ?_⟩
       simp [Expr.translate, TExpr.eval, hae, hbe, Val.enc, hr]
     · simp at hty
+  | emptyRec =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn, Option.some.injEq] at hty
+    subst hty
+    exact ⟨.obj [], rfl, rfl, rfl⟩
+  | recCons k x rest ihx ihr =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
+    split at hty
+    · rename_i hrec
+      split at hty
+      · rename_i a hxa hro
+        simp only [Option.some.injEq] at hty
+        subst hty
+        obtain ⟨vx, hvx, hvxt, hex⟩ := ihx h hel hxa hfit.1
+        obtain ⟨vr, hvr, hvrt, her⟩ := ihr h hel hro hfit.2
+        cases vr with
+        | obj gs =>
+          have hrec' := (Bool.and_eq_true _ _).mp hrec
+          have hnames := Expr.ts_rec_names e rest hrec'.1 hvr
+          have hk : k ∉ gs.map Prod.fst := by rw [hnames]; simpa using hrec'.2
+          have hl : lookup gs k = none := lookup_eq_none gs k hk
+          cases gs with
+          | nil =>
+            refine ⟨.obj [(k, vx)], by simp [Expr.ts, hvx, hvr, lookup], rfl, ?_⟩
+            simp only [Val.enc, TVal.ofRec, encFields] at her ⊢
+            simp [Expr.translate, TExpr.eval, hex, her]
+          | cons g gs' =>
+            refine ⟨.obj ((k, vx) :: g :: gs'), by simp [Expr.ts, hvx, hvr, hl], rfl, ?_⟩
+            rw [show (Val.obj (g :: gs')).enc = TVal.record (encFields (g :: gs')) from by simp [Val.enc, ofRec_encFields_cons]] at her
+            have hlk : (lookup (encFields (g :: gs')) k).isNone = true := by rw [lookup_encFields, hl]; rfl
+            simp only [Expr.translate, TExpr.eval, hex, her, hlk, ite_true]
+            rfl
+        | bool _ => simp [Val.ty] at hvrt
+        | int _ => simp [Val.ty] at hvrt
+        | tag _ => simp [Val.ty] at hvrt
+        | null => simp [Val.ty] at hvrt
+        | arr _ => simp [Val.ty] at hvrt
+      · simp at hty
+    · simp at hty
   | choose c y n ihy ihn =>
     intro Γ El e h hel ty hty hfit
     simp only [Expr.tyIn] at hty
@@ -555,6 +639,20 @@ example : (Expr.map (.pos ⟨.state, ["ys"]⟩) "x" (.term lx)).tyIn gN eXs = no
 example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).okIn gN eXs = true := by decide
 example : (Rule.any (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.bool true)))).okIn gN eXs = false := by decide
 example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).ok gN = false := by decide
+-- An object has one kind, whatever its fields hold; each of its fields is typed, and a name written twice is refused (TLC reads `[a |-> 1, a |-> 2]` as `Non-unique fields in constructor`).
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) (.recCons "b" (.term (.lit (.bool true))) .emptyRec)).ty gN = some .obj := by decide
+example : (Expr.recCons "a" (.term lx) .emptyRec).ty gN = none := by decide
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) (.recCons "a" (.term (.lit (.bool true))) .emptyRec)).ty gN = none := by decide
+example : (Expr.recCons "a" (.recCons "b" (.term (.pos ⟨.state, ["n"]⟩)) .emptyRec) .emptyRec).ty gN = some .obj := by decide
+-- The rest of a record is another record written with expressions, not an expression that happens to answer one.
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) (.term (.lit (.obj [])))).ty gN = none := by decide
+example : (Expr.emptyRec).ty gN = some .obj := by decide
+-- A name written twice has no value on either side, and a record with a field is written `[a |-> v]` while one with none is `{{}}`.
+private def eN : Env := { state := [("n", .int 1)], command := [] }
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) (.recCons "a" (.term (.lit (.int 2))) .emptyRec)).ts eN = none := by decide
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) (.recCons "a" (.term (.lit (.int 2))) .emptyRec)).translate.eval eN.enc = none := by decide
+example : (Expr.recCons "a" (.term (.pos ⟨.state, ["n"]⟩)) .emptyRec).translate.eval eN.enc = some (.record [("a", .int 1)]) := by rfl
+example : Expr.emptyRec.translate.eval eN.enc = some .emptyObject := by rfl
 end examples
 
 end ChiselTla

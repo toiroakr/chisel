@@ -87,6 +87,8 @@ def arith (s : String) : Dec Arith :=
   | "mul" => pure .mul
   | o => throw s!"unknown arithmetic {o}"
 
+/-- `{ t: "rec", fields: [[name, expr], …] }`: an object whose fields are expressions, the first field first (`Expr.recCons` outermost). `effect`, which the
+text validator reads, is false here: an effect record has the fields `Compiler.value` adds to it, which the model has no form for. -/
 partial def expr (j : Json) : Dec Expr := do
   match ← str (← field j "t") with
   | "term" => pure (.term (← term (← field j "term")))
@@ -94,6 +96,14 @@ partial def expr (j : Json) : Dec Expr := do
   | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← expr (← field j "body")))
   | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← expr (← field j "body")))
   | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← expr (← field j "l")) (← expr (← field j "r")))
+  | "rec" =>
+    if (← bool (← field j "effect")) then throw "an effect record has no form in the model"
+    let items ← (← arr (← field j "fields")).toList.mapM fun e => do
+      let pair ← arr e
+      let some k := pair[0]? | throw "a field has no name"
+      let some v := pair[1]? | throw "a field has no value"
+      pure (← str k, ← expr v)
+    pure (items.foldr (fun (k, v) rest => Expr.recCons k v rest) Expr.emptyRec)
   | t => throw s!"unknown expression {t}"
 
 /-- The fields of a value that is a record. -/

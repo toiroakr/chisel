@@ -310,6 +310,42 @@ theorem Expr.sound :
         | emptyObject => simp [hal] at h
         | record _ => simp [hal] at h
         | seq _ => simp [hal] at h
+  | emptyRec =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval, Option.some.injEq] at h
+    exact ⟨.obj [], rfl, by rw [← h]; rfl⟩
+  | recCons k x rest ihx ihr =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval] at h
+    cases hx : x.translate.eval e.enc with
+    | none => simp [hx] at h
+    | some wx =>
+      cases hr : rest.translate.eval e.enc with
+      | none => simp [hx, hr] at h
+      | some wr =>
+        simp only [hx, hr] at h
+        obtain ⟨vx, hvx, hwx⟩ := ihx e hx
+        obtain ⟨vr, hvr, hwr⟩ := ihr e hr
+        subst hwx
+        subst hwr
+        cases vr with
+        | obj gs =>
+          cases gs with
+          | nil =>
+            simp only [Val.enc, TVal.ofRec, encFields, Option.some.injEq] at h
+            exact ⟨.obj [(k, vx)], by simp [Expr.ts, hvx, hvr, lookup], by rw [← h]; rfl⟩
+          | cons g gs' =>
+            rw [show (Val.obj (g :: gs')).enc = TVal.record (encFields (g :: gs')) from by simp [Val.enc, ofRec_encFields_cons]] at h
+            simp only [lookup_encFields, Option.isNone_map] at h
+            by_cases hl : (lookup (g :: gs') k).isNone = true
+            · simp only [hl, ite_true, Option.some.injEq] at h
+              exact ⟨.obj ((k, vx) :: g :: gs'), by simp [Expr.ts, hvx, hvr, hl], by rw [← h]; rfl⟩
+            · simp [hl] at h
+        | bool _ => simp [Val.enc] at h
+        | int _ => simp [Val.enc] at h
+        | tag _ => simp [Val.enc] at h
+        | null => simp [Val.enc] at h
+        | arr _ => simp [Val.enc] at h
   | map of n b ih =>
     intro e w h
     simp only [Expr.translate, TExpr.eval] at h

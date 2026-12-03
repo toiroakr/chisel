@@ -232,9 +232,6 @@ def twrote (seen after : TRec) (writes : Option (List String)) : List String →
 
 /-! ### What the module computes of a write is what TypeScript computes -/
 
-theorem lookup_encFields (r : Rec) (k : String) : lookup (encFields r) k = (lookup r k).map Val.enc := by
-  rw [encFields_eq]; exact lookup_map Val.enc r k
-
 /-- Where both states hold a field, TLA+ can compare what they hold there (what TLC refuses otherwise). -/
 def Comparable (seen after : Rec) : Prop :=
   ∀ k a b, lookup seen k = some a → lookup after k = some b → (TVal.same b.enc a.enc).isSome = true
