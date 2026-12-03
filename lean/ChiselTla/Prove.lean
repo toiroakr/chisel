@@ -37,6 +37,9 @@ inductive FieldKind where
   reads off its invariants, which `Compiler.schema` writes as `Len(value) >= lo /\ Len(value) <= hi` beside the invariants themselves). The
   invariants of the array are a `refined` around it, as for any field. -/
   | arr (elem : FieldKind) (lo : Nat) (hi : Option Nat)
+  /-- `c.variants(discriminant, cases)`: an object of one of the cases. Each case is the record schema of its fields **with the discriminant as a literal field
+  of the case's tag** (`(d, .lit (.tag t)) :: fields`), which is what `Compiler.schema` writes as `value.d = "t" /\ DOMAIN value = {d, ...} /\ fields`. -/
+  | sum (cases : List (String × List (String × FieldKind)))
 
 /-- A boolean, an integer or a string: the values a literal field can hold in a machine. -/
 def Val.scalar : Val → Bool
@@ -59,6 +62,7 @@ def FieldKind.ty : FieldKind → Ty
   | .int64 => .int
   | .lit v => v.ty
   | .arr _ _ _ => .arr
+  | .sum _ => .obj
 
 /-- Whether a record has to hold the field: only one that may be left out does not. -/
 def FieldKind.required : FieldKind → Bool
@@ -72,6 +76,13 @@ def selfEnv (v : Val) : Env := { state := [], command := [], locals := [("self",
 def selfTEnv (w : TVal) : TEnv := { state := [], command := [], locals := [("self", w)] }
 
 abbrev FlatSchema := List (String × FieldKind)
+
+theorem sizeOf_case_lt {cs : List (String × List (String × FieldKind))} {p : String × List (String × FieldKind)} (h : p ∈ cs) :
+    sizeOf p.2 < 1 + sizeOf cs := by
+  have := List.sizeOf_lt_of_mem h
+  obtain ⟨k, v⟩ := p
+  simp at *
+  omega
 
 theorem sizeOf_snd_lt {S : FlatSchema} {p : String × FieldKind} (h : p ∈ S) : sizeOf p.2 < sizeOf S := by
   have := List.sizeOf_lt_of_mem h
@@ -92,8 +103,12 @@ def FieldKind.ok : FieldKind → Val → Prop
   | .int64, .int n => int64Ok n = true
   | .lit v, w => w = v
   | .arr e lo hi, .arr xs => lo ≤ xs.length ∧ (∀ h, hi = some h → xs.length ≤ h) ∧ ∀ x ∈ xs, e.ok x
+  | .sum cs, .obj r => ∃ p, ∃ (_ : p ∈ cs), FlatSchema.sok p.2 r
   | _, _ => False
 termination_by k => sizeOf k
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | exact sizeOf_case_lt ‹_›
 
 /-- A record of the schema: each key once, none the schema does not declare, each field that is there of its kind and each
 required field there. -/
@@ -120,8 +135,12 @@ def FieldKind.tok : FieldKind → TVal → Prop
   | .int64, .int n => int64Ok n = true
   | .lit v, w => w = v.enc
   | .arr e lo hi, .seq ws => lo ≤ ws.length ∧ (∀ h, hi = some h → ws.length ≤ h) ∧ ∀ w ∈ ws, e.tok w
+  | .sum cs, w => ∃ p, ∃ (_ : p ∈ cs), ∃ t, w = TVal.ofRec t ∧ FlatSchema.tok p.2 t
   | _, _ => False
 termination_by k => sizeOf k
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | exact sizeOf_case_lt ‹_›
 
 /-- `DOMAIN value = {keys} /\ each field`. -/
 def FlatSchema.tok (S : FlatSchema) (t : TRec) : Prop :=
@@ -148,6 +167,7 @@ theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = 
   | .int64, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .lit w, v, h => by simp only [FieldKind.ok] at h; subst h; rfl
   | .arr _ _ _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .sum _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
 
 /-- The fields a kind holds, where it is an object (with or without invariants of its own). -/
 def FieldKind.fields? : FieldKind → Option FlatSchema
@@ -173,6 +193,7 @@ theorem FieldKind.fields_of_ok : ∀ (sc : FieldKind) (fs : FlatSchema) (v : Val
   | .int64, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .lit _, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .arr _ _ _, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .sum _, _, _, h, _ => by simp [FieldKind.fields?] at h
 
 /-- The kind a path of the state or the command reaches: every field on the way is required (a field that may be left out has no
 kind a rule can read, as `gammaOf` always left it out) and every one before the last is an object. -/
@@ -266,6 +287,7 @@ theorem FieldKind.elems_of_ok : ∀ (sc : FieldKind) (t : Ty) (v : Val), sc.elem
   | .obj _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
   | .int64, _, _, h, _ => by simp [FieldKind.elemTy?] at h
   | .lit _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .sum _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
 
 theorem selfEnv_elemTyped {b : FieldKind} {v : Val} (h : b.ok v) : (selfEnv v).ElemTyped (selfElems b) := by
   intro p t hp
@@ -300,8 +322,12 @@ def FieldKind.Good : FieldKind → Prop
   | .obj fs => FlatSchema.Good fs
   | .lit v => v.scalar = true ∧ ∀ n, v = .int n → safeInt n = true
   | .arr e _ _ => e.Good
+  | .sum cs => ∀ p ∈ cs, (∃ d rest, p.2 = (d, .lit (.tag p.1)) :: rest) ∧ FlatSchema.Good p.2
   | _ => True
 termination_by k => sizeOf k
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | exact sizeOf_case_lt ‹_›
 
 /-- Every field of the schema has its invariants typed and in range. -/
 def FlatSchema.Good (S : FlatSchema) : Prop := ∀ p ∈ S, p.2.Good
@@ -419,7 +445,33 @@ theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.o
         exact ⟨h1, h2, fun x hx => (FieldKind.ok_iff e hg x).mpr (h3 x.enc ⟨x, hx, rfl⟩)⟩
     | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
     | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .sum cs, hg, v => by
+    simp only [FieldKind.Good] at hg
+    have nonObj : ∀ v : Val, (∀ r, v ≠ .obj r) → ((FieldKind.sum cs).ok v ↔ (FieldKind.sum cs).tok v.enc) := by
+      intro v hv
+      simp only [FieldKind.tok]
+      constructor
+      · intro h; cases v <;> simp_all [FieldKind.ok]
+      · rintro ⟨p, hp, t, ht, _⟩; cases v <;> cases t <;> simp_all [Val.enc, TVal.ofRec]
+    cases v with
+    | obj r =>
+      simp only [FieldKind.ok, FieldKind.tok, Val.enc]
+      constructor
+      · rintro ⟨p, hp, h⟩
+        exact ⟨p, hp, _, rfl, (FlatSchema.sok_iff p.2 (hg p hp).2 r).mp h⟩
+      · rintro ⟨p, hp, t, ht, h⟩
+        have := ofRec_inj ht
+        subst this
+        exact ⟨p, hp, (FlatSchema.sok_iff p.2 (hg p hp).2 r).mpr h⟩
+    | bool b => exact nonObj (.bool b) (by simp)
+    | int n => exact nonObj (.int n) (by simp)
+    | tag t => exact nonObj (.tag t) (by simp)
+    | null => exact nonObj .null (by simp)
+    | arr xs => exact nonObj (.arr xs) (by simp)
 termination_by sc => sizeOf sc
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | exact sizeOf_case_lt ‹_›
 
 theorem FlatSchema.sok_iff (S : FlatSchema) (hg0 : S.Good) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
   have hg : ∀ p ∈ S, p.2.Good := by rw [FlatSchema.Good] at hg0; exact hg0
@@ -587,6 +639,56 @@ example : selfElems (.obj [("items", .arr .int 0 none)]) ⟨.local "self", ["ite
 /-- `{kind: literal("order")}` holds `"order"` and nothing else, and `int64` holds 2^62 where an integer of the safe range does not. -/
 example : (FieldKind.lit (.tag "order")).ok (.tag "order") := by simp [FieldKind.ok]
 example : ¬ (FieldKind.lit (.tag "order")).ok (.tag "cart") := by simp [FieldKind.ok]
+/-- `c.variants("kind", { none: c.object({}), card: c.object({ limit: c.int() }) })`: each case lists its discriminant as a literal. -/
+def payment : FieldKind :=
+  .sum [("none", [("kind", .lit (.tag "none"))]), ("card", [("kind", .lit (.tag "card")), ("limit", .int)])]
+
+example : payment.Good := by
+  simp only [payment, FieldKind.Good]
+  intro p hp
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl
+  · refine ⟨⟨"kind", [], rfl⟩, ?_⟩
+    simp only [FlatSchema.Good]
+    intro q hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl; simp [FieldKind.Good, Val.scalar]
+  · refine ⟨⟨"kind", [("limit", .int)], rfl⟩, ?_⟩
+    simp only [FlatSchema.Good]
+    intro q hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl <;> simp [FieldKind.Good, Val.scalar]
+
+/-- A case that does not list its discriminant as a literal of its own tag is not `Good`, so `ok_iff` makes no claim of it. -/
+example : ¬ (FieldKind.sum [("a", [("n", .int)])]).Good := by
+  simp only [FieldKind.Good]
+  intro h
+  obtain ⟨⟨d, rest, hd⟩, _⟩ := h ("a", [("n", .int)]) (by simp)
+  simp at hd
+
+example : payment.ok (.obj [("kind", .tag "none")]) := by
+  simp only [payment, FieldKind.ok]
+  refine ⟨("none", [("kind", .lit (.tag "none"))]), by simp, ?_⟩
+  simp [FlatSchema.sok, lookup, FieldKind.ok, FieldKind.required]
+
+example : payment.ok (.obj [("limit", .int 3), ("kind", .tag "card")]) := by
+  simp only [payment, FieldKind.ok]
+  refine ⟨("card", [("kind", .lit (.tag "card")), ("limit", .int)]), by simp, ?_⟩
+  simp [FlatSchema.sok, lookup, FieldKind.ok, FieldKind.required, safeInt]
+
+/-- The case a value names decides which fields it may hold: `limit` is not a field of `none`. -/
+example : ¬ payment.ok (.obj [("kind", .tag "none"), ("limit", .int 3)]) := by
+  simp only [payment, FieldKind.ok]
+  rintro ⟨p, hp, h⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl <;> simp [FlatSchema.sok, lookup, FieldKind.ok, FieldKind.required, safeInt] at h
+
+example : ¬ payment.ok (.obj [("kind", .tag "card")]) := by
+  simp only [payment, FieldKind.ok]
+  rintro ⟨p, hp, h⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl <;> simp [FlatSchema.sok, lookup, FieldKind.ok, FieldKind.required] at h
+
 example : FieldKind.int64.ok (.int 4611686018427387904) := by simp [FieldKind.ok, int64Ok]
 example : ¬ FieldKind.int.ok (.int 4611686018427387904) := by simp [FieldKind.ok, safeInt]
 example : ¬ FieldKind.int64.ok (.int 9223372036854775808) := by simp [FieldKind.ok, int64Ok]
