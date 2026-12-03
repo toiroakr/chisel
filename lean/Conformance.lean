@@ -1,4 +1,5 @@
 import ChiselTla.Json
+import ChiselTla.RuntimeOutcomes
 
 /-!
 # Does the model compute what chisel computes?
@@ -53,7 +54,29 @@ def checkExprVector (j : Json) : Except String Verdict := do
       pure (some (observed, said))
   pure { model := model, chisel := true, tla := tla }
 
+/-- Two outcomes are the same when each of their parts is. -/
+def outcomeEq (a b : Outcome Int) : Bool := a.state == b.state && a.commands == b.commands && a.stopped == b.stopped && a.died == b.died
+
+/-- A vector of `runMachineOutcomes`: the outcomes the real function listed, in its order, are the ones `tsOutcomes` lists (`model` says so). -/
+def checkOutcomesVector (j : Json) : Except String Verdict := do
+  let crashes ← Json.bool (← Json.field j "crashes")
+  let s ← Json.int (← Json.field j "state")
+  let ds ← (← Json.arr (← Json.field j "effects")).toList.mapM fun e => do
+    let after ← Json.int (← Json.field e "after")
+    let failure ← match e.getObjVal? "failure" with
+      | .ok f => some <$> Json.int f
+      | .error _ => pure none
+    pure (after, failure)
+  let em ← (← Json.arr (← Json.field j "emitted")).toList.mapM Json.int
+  let expected ← (← Json.arr (← Json.field j "expected")).toList.mapM fun o => do
+    pure (Outcome.mk (← Json.int (← Json.field o "state")) (← (← Json.arr (← Json.field o "commands")).toList.mapM Json.int)
+      (← Json.bool (← Json.field o "stopped")) (← Json.bool (← Json.field o "died")))
+  let model := tsOutcomes crashes s ds em
+  -- the commands a step emits are run by the real function as steps of their own, so a stopped outcome lists none of them
+  pure { model := model.length == expected.length && (model.zip expected).all fun (a, b) => outcomeEq a b, chisel := true, tla := none }
+
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjValAs? String "kind").toOption == some "outcomes" then return ← checkOutcomesVector j
   if (j.getObjVal? "expr").isOk then return ← checkExprVector j
   let r ← Json.rule (← Json.field j "rule")
   let st ← Json.fields (← Json.val (← Json.field j "state"))
@@ -70,7 +93,7 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 2
+def vectorVersion : Nat := 3
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2

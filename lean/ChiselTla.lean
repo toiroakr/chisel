@@ -30,3 +30,4 @@ import ChiselTla.ModuleInterleave
 import ChiselTla.CompileInterleave
 import ChiselTla.ModuleInduction
 import ChiselTla.CompileInduction
+import ChiselTla.RuntimeOutcomes
