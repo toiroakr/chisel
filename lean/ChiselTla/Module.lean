@@ -1,4 +1,5 @@
 import ChiselTla.Parse
+import ChiselTla.OutcomesTree
 
 /-!
 # The module `toTla` writes
@@ -97,14 +98,9 @@ def lits (s : String) : PItem := .lit s.toList
 def setPattern (pre : String) (n : Nat) (post : String) : Pattern :=
   [lits (pre ++ "{")] ++ holesSep n ++ [lits ("}" ++ post ++ "\n")]
 
-/-- Written as in `outcomesDefinition` of `src/tla.ts`. -/
-def outcomesLines (crashes : Bool) : List String :=
-  [ "Outcomes(s, c) == LET r == Step(s, c) IN",
-    "  IF \"effects\" \\in DOMAIN r THEN",
-    "    {[state |-> IF Len(r.effects) = 0 THEN s ELSE r.effects[Len(r.effects)].state, commands |-> r.commands, stopped |-> FALSE, died |-> FALSE]}",
-    "    \\cup {[state |-> IF r.effects[i].hasFailure THEN r.effects[i].failure ELSE (IF i = 1 THEN s ELSE r.effects[i - 1].state), commands |-> <<>>, stopped |-> TRUE, died |-> FALSE] : i \\in 1..Len(r.effects)}" ]
-  ++ (if crashes then ["    \\cup {[state |-> IF i = 0 THEN s ELSE r.effects[i].state, commands |-> <<>>, stopped |-> TRUE, died |-> TRUE] : i \\in IF Len(r.effects) = 0 THEN {} ELSE 0..Len(r.effects)}"] else [])
-  ++ [ "  ELSE {[state |-> r.state, commands |-> r.commands, stopped |-> FALSE, died |-> FALSE]}" ]
+/-- The lines of `outcomesDefinition` of `src/tla.ts`: the rendering of the tree `outcomesTree` (`OutcomesTree.lean`), whose meaning `eval_outcomesTree`
+(`OutcomesMeaning.lean`) proves is `outcomesOf`. -/
+def outcomesLines (crashes : Bool) : List String := outcomesText crashes
 
 def plansLine : String :=
   "Plans == \\A c \\in IF pending = <<>> THEN CommandDomain ELSE {Head(pending)}: LET r == Step(state, c) IN \"effects\" \\in DOMAIN r => (\\A e \\in {r.effects[i]: i \\in 1..Len(r.effects)}: e.state \\in StateDomain /\\ (e.hasFailure => e.failure \\in StateDomain)) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain"

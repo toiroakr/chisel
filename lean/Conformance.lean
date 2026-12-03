@@ -1,5 +1,6 @@
 import ChiselTla.Json
 import ChiselTla.RuntimeOutcomes
+import ChiselTla.RuntimeRun
 
 /-!
 # Does the model compute what chisel computes?
@@ -76,7 +77,45 @@ def checkOutcomesVector (j : Json) : Except String Verdict := do
   -- the commands a step emits are run by the real function as steps of their own, so a stopped outcome lists none of them
   pure { model := model.length == expected.length && (model.zip expected).all fun (a, b) => outcomeEq a b, chisel := true, tla := none }
 
+/-- One outcome of the real `runMachineOutcomes` of a vector of kind `run`: `{ error: "failure" | "state" | "limit" }` or `{ state, steps: [{ command, after, stopped, died }] }`. -/
+def readEnd (o : Json) : Except String TsEnd := do
+  match o.getObjVal? "error" with
+  | .ok (.str "failure") => pure .failure
+  | .ok (.str "limit") => pure .limit
+  | .ok (.str "state") => pure .state
+  | .ok _ => throw "an error of a vector is neither \"failure\", \"state\" nor \"limit\""
+  | .error _ =>
+    let steps ← (← Json.arr (← Json.field o "steps")).toList.mapM fun st => do
+      pure (TsStep.mk (← Json.int (← Json.field st "command")) (← Json.int (← Json.field st "after"))
+        (← Json.bool (← Json.field st "stopped")) (← Json.bool (← Json.field st "died")))
+    pure (.ok (← Json.int (← Json.field o "state")) steps)
+
+/-- A vector of `run`: the machine as a table (what each command declares), the options of `runMachineOutcomes`, and what the real function listed, in order. -/
+def checkRunVector (j : Json) : Except String Verdict := do
+  let crashes ← Json.bool (← Json.field j "crashes")
+  let maxCommands ← (← Json.field j "maxCommands").getNat?
+  let maxOutcomes ← (← Json.field j "maxOutcomes").getNat?
+  let s ← Json.int (← Json.field j "state")
+  let c ← Json.int (← Json.field j "command")
+  let decls ← (← Json.arr (← Json.field j "decls")).toList.mapM fun d => do
+    let effects ← match d.getObjVal? "effects" with
+      | .ok es => some <$> (← Json.arr es).toList.mapM fun e => do
+        let after ← Json.int (← Json.field e "after")
+        let failure ← match e.getObjVal? "failure" with
+          | .ok f => some <$> Json.int f
+          | .error _ => pure none
+        pure (after, failure)
+      | .error _ => pure none
+    let direct ← match d.getObjVal? "state" with
+      | .ok n => Json.int n
+      | .error _ => pure 0
+    pure (TsDecl.mk effects direct (← (← Json.arr (← Json.field d "emitted")).toList.mapM Json.int))
+  let expected ← (← Json.arr (← Json.field j "expected")).toList.mapM readEnd
+  let model := tsRunOutcomes ⟨decls, 0, 999⟩ crashes maxCommands maxOutcomes s c
+  pure { model := model == expected, chisel := true, tla := none }
+
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjValAs? String "kind").toOption == some "run" then return ← checkRunVector j
   if (j.getObjValAs? String "kind").toOption == some "outcomes" then return ← checkOutcomesVector j
   if (j.getObjVal? "expr").isOk then return ← checkExprVector j
   let r ← Json.rule (← Json.field j "rule")
@@ -94,7 +133,7 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 3
+def vectorVersion : Nat := 4
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2

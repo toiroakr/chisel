@@ -5,6 +5,7 @@ import ChiselTla.CompileInterleave
 import ChiselTla.CompileInduction
 import ChiselTla.RoundTrip
 import ChiselTla.RoundTripModule
+import ChiselTla.OutcomesTree
 
 /-!
 # Is the text the translator writes the text of the tree it means?
@@ -175,10 +176,23 @@ inductive Outcome where
   /-- The text agrees, but the tree has no one reading (`TX.wf`) or reading its text does not give the tree back. -/
   | unread (written : String)
   | ambiguous (written : String)
+  /-- The text agrees, but the lines of `Outcomes(s, c)` are not read as the tree `outcomesTree` (`OutcomesTree.lean`) whose meaning is proved. -/
+  | outcomes (written : String)
 
 /-- Whether the trees fill the lines of the shape: as many holes as trees, in each line. -/
 def fits (sh : Shape) (fills : Fills) : Bool :=
   sh.lines.length == fills.length && (sh.lines.zip fills).all fun (p, f) => f.length == Pattern.holes p
+
+/-- The lines of the definition `Outcomes(s, c) ==` of a module: it and the indented lines after it. -/
+def outcomesBlock (text : String) : List (List Char) :=
+  let lines := text.splitOn "\n"
+  match lines.dropWhile (fun l => !l.startsWith "Outcomes(s, c) ==") with
+  | [] => []
+  | first :: rest => (first :: rest.takeWhile (fun l => l.startsWith " ")).map String.toList
+
+/-- Whether the `Outcomes` of a module the translator wrote is read as the tree `outcomesTree crashes`: written iff the machine has effects. -/
+def outcomesRead (effectful crashes : Bool) (text : String) : Bool :=
+  if effectful then parseODef 4 (outcomesBlock text) == some (outcomesTree crashes) else (outcomesBlock text).isEmpty
 
 /-- The text of the module the translator wrote, against the text written from the shape and the trees it is compiled to. -/
 def checkModule (j : Json) (text : String) : Except String Outcome := do
@@ -189,6 +203,7 @@ def checkModule (j : Json) (text : String) : Except String Outcome := do
     let written := String.ofList (renderModule sh fills)
     if written != text then pure (.differ written)
     else if !(fits sh fills) || !(fills.all fun f => f.all TX.wf) then pure (.ambiguous written)
+    else if !(outcomesRead machine.effectful machine.crashes text) then pure (.outcomes written)
     else if readModule (8 * written.length + 8) sh written.toList == some fills then pure .agree
     else pure (.unread written)
 
@@ -214,6 +229,7 @@ def checkInduction (j : Json) (text : String) : Except String Outcome := do
     let written := String.ofList (renderInduction sh fills)
     if written != text then pure (.differ written)
     else if !(sh.lines.length == fills.length && (sh.lines.zip fills).all fun (p, f) => f.length == Pattern.holes p) || !(fills.all fun f => f.all TX.wf) then pure (.ambiguous written)
+    else if !(outcomesRead machine.effectful machine.crashes text) then pure (.outcomes written)
     else if readInduction (8 * written.length + 8) sh written.toList == some fills then pure .agree
     else pure (.unread written)
 
@@ -278,6 +294,9 @@ def main (args : List String) : IO UInt32 := do
   let forms := ["dec", "rank", "order", "hasKey", "includes"]
   let mut formCounts : List Nat := forms.map fun _ => 0
   let mut rankModules := 0
+  -- modules whose `Outcomes` lines were read as `outcomesTree`, without and with `crashes`
+  let mut outcomesPlain := 0
+  let mut outcomesCrashing := 0
   for (p, i) in pairs.toList.zipIdx do
     match checkPair p with
     | .ok .agree =>
@@ -286,6 +305,8 @@ def main (args : List String) : IO UInt32 := do
       formCounts := (forms.zip formCounts).map fun (f, n) => if (ast.splitOn s!"\"t\":\"{f}\"").length > 1 then n + 1 else n
       let moduleText := (p.getObjValD "text").getStr?.toOption.getD ""
       if p.getObjValD "kind" == Lean.Json.str "module" && (moduleText.splitOn "\nRank == ").length > 1 then rankModules := rankModules + 1
+      if (p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "induction") && (outcomesBlock moduleText).length > 0 then
+        if (ast.splitOn "\"crashes\":true").length > 1 then outcomesCrashing := outcomesCrashing + 1 else outcomesPlain := outcomesPlain + 1
       if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
       if p.getObjValD "kind" == Lean.Json.str "interleave" then interleavings := interleavings + 1
       if p.getObjValD "kind" == Lean.Json.str "induction" then inductions := inductions + 1
@@ -309,6 +330,9 @@ def main (args : List String) : IO UInt32 := do
     | .ok (.ambiguous written) =>
       unread := unread + 1
       if unread ≤ 10 then IO.println s!"pair {i}: the tree written as {written.quote} has no one reading (TX.wf is false)"
+    | .ok (.outcomes written) =>
+      unread := unread + 1
+      if unread ≤ 10 then IO.println s!"pair {i}: the lines of Outcomes(s, c) in {written.quote} are not read as the tree outcomesTree"
     | .ok (.unread written) =>
       unread := unread + 1
       if unread ≤ 10 then IO.println s!"pair {i}: reading {written.quote} does not give back the tree it was written from"
@@ -317,7 +341,11 @@ def main (args : List String) : IO UInt32 := do
       if undecodable ≤ 10 then IO.println s!"pair {i}: cannot read it: {e}"
   IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules, {interleavings} whole interleavings modules, {inductions} whole induction modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
   IO.println s!"forms written alike and read back: {", ".intercalate ((forms.zip formCounts).map fun (f, n) => s!"{f} {n}")}; {rankModules} modules with a Rank table"
+  IO.println s!"Outcomes lines read as the tree outcomesTree: {outcomesPlain} modules without crashes, {outcomesCrashing} with crashes"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
+  if outcomesPlain == 0 || outcomesCrashing == 0 then
+    IO.eprintln "no checked module with effects had its Outcomes lines read as the tree, without crashes and with them"
+    return 1
   if formCounts.any (· == 0) || rankModules == 0 then
     IO.eprintln "a form of the fragment (decimal units, text order, boolean order, hasKey, includes, a Rank table) was written by no checked pair"
     return 1

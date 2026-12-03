@@ -31,3 +31,6 @@ import ChiselTla.CompileInterleave
 import ChiselTla.ModuleInduction
 import ChiselTla.CompileInduction
 import ChiselTla.RuntimeOutcomes
+import ChiselTla.OutcomesTree
+import ChiselTla.OutcomesMeaning
+import ChiselTla.RuntimeRun
