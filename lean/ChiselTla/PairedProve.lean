@@ -8,9 +8,10 @@ import ChiselTla.PairedStep
 `\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ formula)`. `Machine` has no form for them, so they are kept as
 a list beside it (`PairedMachine.lean`), and `PairedStepObligations` is the obligation over that list.
 
-A `FlatSchema` state holds integers, booleans and enums only, so no state of it holds an array at a path and `PairedRegular` (which says the
-two states hold an array there) cannot hold of one: `prove_paired_sound` is true of every flat machine, vacuously. It is stated for the
-schemas `proveMachine` will take once `FlatSchema` has arrays, and `PairedRegular` stays a hypothesis over the states the schema allows.
+`proveMachine` currently accepts arrays of leaf values only (`FieldKind.arr` with a scalar element; its compiler refuses an array of objects), and those
+elements have no key, while a pairing needs an array of records, so paired transitions are outside the schemas it takes. `prove_paired_sound` is then true
+of every such machine, vacuously. It is stated for the schemas `proveMachine` will take once it accepts arrays of records, and `PairedRegular` stays a
+hypothesis over the states the schema allows.
 -/
 
 namespace ChiselTla
