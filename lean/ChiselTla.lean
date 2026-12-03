@@ -18,7 +18,10 @@ import ChiselTla.Decimal
 import ChiselTla.Syntax
 import ChiselTla.Render
 import ChiselTla.Compile
+import ChiselTla.Module
+import ChiselTla.CompileModule
 import ChiselTla.Parse
 import ChiselTla.RoundTripBase
 import ChiselTla.RoundTripNames
 import ChiselTla.RoundTrip
+import ChiselTla.RoundTripModule

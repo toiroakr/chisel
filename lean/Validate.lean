@@ -1,6 +1,8 @@
 import ChiselTla.Json
 import ChiselTla.Compile
+import ChiselTla.CompileModule
 import ChiselTla.RoundTrip
+import ChiselTla.RoundTripModule
 
 /-!
 # Is the text the translator writes the text of the tree it means?
@@ -23,7 +25,8 @@ namespace ChiselTla.Json
 mutual
   partial def ruleN (j : Json) : Dec RuleN := do
     match ← str (← field j "t") with
-    | "cmp" => pure (.cmp (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r")))
+    | "cmp" => pure (.cmp (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r"))
+      (← bool (← field j "ints")))
     | "not" => pure (.not (← ruleN (← field j "r")))
     | "and" => pure (.and (← rulesN (← field j "rs")))
     | "or" => pure (.or (← rulesN (← field j "rs")))
@@ -36,18 +39,52 @@ mutual
     pure (items.foldr RuleNs.cons RuleNs.nil)
 end
 
-partial def exprN (j : Json) : Dec ExprN := do
-  match ← str (← field j "t") with
-  | "term" => pure (.term (← term (← field j "term")))
-  | "choose" => pure (.choose (← ruleN (← field j "c")) (← exprN (← field j "yes")) (← exprN (← field j "no")))
-  | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← exprN (← field j "body")))
-  | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← exprN (← field j "body")))
-  | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← exprN (← field j "l")) (← exprN (← field j "r")))
-  | t => throw s!"unknown expression {t}"
+mutual
+  partial def exprN (j : Json) : Dec ExprN := do
+    match ← str (← field j "t") with
+    | "term" => pure (.term (← term (← field j "term")))
+    | "choose" => pure (.choose (← ruleN (← field j "c")) (← exprN (← field j "yes")) (← exprN (← field j "no")))
+    | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← exprN (← field j "body")))
+    | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← exprN (← field j "body")))
+    | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← exprN (← field j "l")) (← exprN (← field j "r")))
+    | "rec" => pure (.record (← bool (← field j "effect")) (← exprFields (← field j "fields")))
+    | "list" => pure (.list (← exprItems (← field j "items")))
+    | t => throw s!"unknown expression {t}"
+
+  partial def exprFields (j : Json) : Dec ExprFields := do
+    let items ← (← arr j).toList.mapM fun e => do
+      let pair ← arr e
+      let some k := pair[0]? | throw "a field has no name"
+      let some v := pair[1]? | throw "a field has no value"
+      pure (← str k, ← exprN v)
+    pure (items.foldr (fun (k, v) t => ExprFields.cons k v t) ExprFields.nil)
+
+  partial def exprItems (j : Json) : Dec ExprNs := do
+    let items ← (← arr j).toList.mapM exprN
+    pure (items.foldr ExprNs.cons ExprNs.nil)
+end
+
+def rules (j : Json) : Dec (List RuleN) := do (← arr j).toList.mapM ruleN
+
+def vals (j : Json) : Dec (List Val) := do (← arr j).toList.mapM val
+
+def machineN (j : Json) : Dec MachineN := do
+  let disc ← match (← field j "disc") with
+    | .null => pure none
+    | d => pure (some (← str d))
+  let requires ← (← arr (← field j "requires")).toList.mapM fun e => do
+    let pair ← arr e
+    let some k := pair[0]? | throw "a precondition has no case"
+    let some r := pair[1]? | throw "a precondition has no rule"
+    pure (← str k, ← ruleN r)
+  pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), effectful := ← bool (← field j "effectful"),
+         crashes := ← bool (← field j "crashes"), disc := disc, step := ← exprN (← field j "step"),
+         invariantRules := ← rules (← field j "invariants"), transitions := ← rules (← field j "transitions"), requires := requires,
+         states := ← vals (← field j "states"), commands := ← vals (← field j "commands"), initial := ← vals (← field j "initial") }
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 1
+def pairVersion : Nat := 2
 
 inductive Outcome where
   | agree
@@ -56,6 +93,22 @@ inductive Outcome where
   /-- The text agrees, but the tree has no one reading (`TX.wf`) or reading its text does not give the tree back. -/
   | unread (written : String)
   | ambiguous (written : String)
+
+/-- Whether the trees fill the lines of the shape: as many holes as trees, in each line. -/
+def fits (sh : Shape) (fills : Fills) : Bool :=
+  sh.lines.length == fills.length && (sh.lines.zip fills).all fun (p, f) => f.length == Pattern.holes p
+
+/-- The text of the module the translator wrote, against the text written from the shape and the trees it is compiled to. -/
+def checkModule (j : Json) (text : String) : Except String Outcome := do
+  let machine ← Json.machineN (← Json.field j "ast")
+  match compModule machine with
+  | none => pure .outside
+  | some (sh, fills) =>
+    let written := String.ofList (renderModule sh fills)
+    if written != text then pure (.differ written)
+    else if !(fits sh fills) || !(fills.all fun f => f.all TX.wf) then pure (.ambiguous written)
+    else if readModule (8 * written.length + 8) sh written.toList == some fills then pure .agree
+    else pure (.unread written)
 
 /-- The text the translator wrote for one pair, against the text written from the tree. -/
 def checkPair (j : Json) : Except String Outcome := do
@@ -66,7 +119,8 @@ def checkPair (j : Json) : Except String Outcome := do
     | n => n.getNat?
   let compiled ← match ← Json.str (← Json.field j "kind") with
     | "rule" => pure ((compRule nm [] (← Json.ruleN (← Json.field j "ast")) start).map (·.1))
-    | "expr" => pure ((compExpr nm [] (← Json.exprN (← Json.field j "ast")) start).map (·.1))
+    | "expr" => pure ((compExpr nm [] false (← Json.exprN (← Json.field j "ast")) start).map (·.1))
+    | "module" => return ← checkModule j text
     | k => throw s!"unknown kind {k}"
   match compiled with
   | none => pure .outside
@@ -78,9 +132,14 @@ def checkPair (j : Json) : Except String Outcome := do
     else pure (.unread written)
 
 def main (args : List String) : IO UInt32 := do
-  let path :: rest := args | do IO.eprintln "usage: validate pairs.json [minimum]"; pure 2
-  let some minimum := match rest with | [] => some 0 | [m] => m.toNat? | _ => none
-    | do IO.eprintln "usage: validate pairs.json [minimum], where minimum is a natural number"; pure 2
+  let path :: rest := args | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules]]"; pure 2
+  let parsed : Option (Nat × Nat) := match rest with
+    | [] => some (0, 0)
+    | [m] => m.toNat?.map (·, 0)
+    | [m, n] => m.toNat?.bind fun a => n.toNat?.map fun b => (a, b)
+    | _ => none
+  let some (minimum, minimumModules) := parsed
+    | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules]], where each minimum is a natural number"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
@@ -97,17 +156,28 @@ def main (args : List String) : IO UInt32 := do
     | .ok a => pure a
     | .error e => do IO.eprintln s!"{path} holds no array of pairs: {e}"; return 2
   let mut agree := 0
+  let mut modules := 0
   let mut outside := 0
   let mut differ := 0
   let mut unread := 0
   let mut undecodable := 0
   for (p, i) in pairs.toList.zipIdx do
     match checkPair p with
-    | .ok .agree => agree := agree + 1
-    | .ok .outside => outside := outside + 1
+    | .ok .agree =>
+      agree := agree + 1
+      if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
+    | .ok .outside =>
+      outside := outside + 1
+      if p.getObjValD "kind" == Lean.Json.str "module" then IO.println s!"pair {i}: module {(p.getObjValD "label").compress} is outside the fragment"
     | .ok (.differ written) =>
       differ := differ + 1
       if differ ≤ 10 then
+        if p.getObjValD "kind" == Lean.Json.str "module" then
+          let theirs := ((p.getObjValD "text").getStr?.toOption.getD "").splitOn "\n"
+          let ours := written.splitOn "\n"
+          let first := (theirs.zip ours).find? fun (a, b) => a != b
+          IO.println s!"pair {i}: module {(p.getObjValD "label").compress}: the translator wrote {(first.map (·.1)).getD "(a different number of lines)"}, the tree writes {(first.map (·.2)).getD ""}"
+        else
         IO.println s!"pair {i}: the translator wrote {(p.getObjValD "text").compress}, the tree writes {written.quote}: {(p.getObjValD "ast").compress}"
     | .ok (.ambiguous written) =>
       unread := unread + 1
@@ -118,9 +188,12 @@ def main (args : List String) : IO UInt32 := do
     | .error e =>
       undecodable := undecodable + 1
       if undecodable ≤ 10 then IO.println s!"pair {i}: cannot read it: {e}"
-  IO.println s!"{pairs.size} pairs: {agree} written alike and read back, {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
+  IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
   if agree < minimum then
     IO.eprintln s!"only {agree} pairs checked, fewer than the {minimum} required"
+    return 1
+  if modules < minimumModules then
+    IO.eprintln s!"only {modules} modules checked, fewer than the {minimumModules} required"
     return 1
   return 0

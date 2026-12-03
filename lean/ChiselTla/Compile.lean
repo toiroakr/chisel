@@ -14,7 +14,8 @@ namespace ChiselTla
 
 mutual
   inductive RuleN where
-    | cmp (op : Op) (l r : Term)
+    /-- `ints` is what the caller knows of the operands: both are integers, where nothing in the term says so (a field of an integer schema) -/
+    | cmp (op : Op) (l r : Term) (ints : Bool)
     | not (r : RuleN)
     | and (rs : RuleNs)
     | or (rs : RuleNs)
@@ -26,12 +27,25 @@ mutual
     | cons (h : RuleN) (t : RuleNs)
 end
 
-inductive ExprN where
-  | term (t : Term)
-  | choose (c : RuleN) (yes no : ExprN)
-  | bind (name : String) (value : Term) (body : ExprN)
-  | map (of : Term) (name : String) (body : ExprN)
-  | arith (op : Arith) (l r : ExprN)
+mutual
+  inductive ExprN where
+    | term (t : Term)
+    | choose (c : RuleN) (yes no : ExprN)
+    | bind (name : String) (value : Term) (body : ExprN)
+    | map (of : Term) (name : String) (body : ExprN)
+    | arith (op : Arith) (l r : ExprN)
+    /-- An object whose fields are expressions; `effect` marks a record of an effect, which the translator gives the fields it leaves out. -/
+    | record (effect : Bool) (fields : ExprFields)
+    | list (items : ExprNs)
+
+  inductive ExprFields where
+    | nil
+    | cons (name : String) (e : ExprN) (t : ExprFields)
+
+  inductive ExprNs where
+    | nil
+    | cons (h : ExprN) (t : ExprNs)
+end
 
 /-- The names the module gives the state and the command: `s` and `c`, or whatever `names` holds. -/
 structure Names where
@@ -157,10 +171,10 @@ def integral : Term → Bool
 
 mutual
   def compRule (nm : Names) (ctx : Ctx) : RuleN → Nat → Option (TX × Nat)
-    | .cmp op l r, k => do
+    | .cmp op l r ints, k => do
       let (a, k1) ← compTerm nm ctx l k
       let (b, k2) ← compTerm nm ctx r k1
-      if !(op == .eq || op == .ne) && !(integral l && integral r) then none else
+      if !(op == .eq || op == .ne) && !(ints || (integral l && integral r)) then none else
       some (.op (.cmp op) (.cons a (.cons b .nil)), k2)
     | .not r, k => do
       let (t, k') ← compRule nm ctx r k
@@ -194,27 +208,89 @@ mutual
       some (a :: r, k'')
 end
 
-def compExpr (nm : Names) (ctx : Ctx) : ExprN → Nat → Option (TX × Nat)
-  | .term t, k => compTerm nm ctx t k
-  | .choose c y n, k => do
-    let (a, k1) ← compRule nm ctx c k
-    let (b, k2) ← compExpr nm ctx y k1
-    let (d, k3) ← compExpr nm ctx n k2
-    some (.ite a b d, k3)
-  | .bind n v b, k => do
-    let (bound, k1) ← compTerm nm ctx v (k + 1)
-    let (body, k') ← compExpr nm ((n, .var (.loc k)) :: ctx) b k1
-    some (.letIn (.loc k) bound body, k')
-  | .map of n b, k => do
-    let (seq, k0) ← compTerm nm ctx of k
-    let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx k0)) .nil)) :: ctx) b (k0 + 1)
-    some (.comp (.idx k0) seq body, k')
-  | .arith op l r, k => do
-    let (a, k1) ← compExpr nm ctx l k
-    let (b, k2) ← compExpr nm ctx r k1
-    match op with
-    | .add => some (.op .plus (.cons (signed a) (.cons (signed b) .nil)), k2)
-    | .sub => some (.op .minus (.cons (signed a) (.cons (signed b) .nil)), k2)
-    | .mul => some (.op .times (.cons (signed a) (.cons (signed b) .nil)), k2)
+def ExprFields.has (name : String) : ExprFields → Bool
+  | .nil => false
+  | .cons f _ t => f == name || t.has name
+
+def ExprFields.isNil : ExprFields → Bool
+  | .nil => true
+  | _ => false
+
+def ExprFields.names : ExprFields → List String
+  | .nil => []
+  | .cons f _ t => f :: t.names
+
+def TXFields.append : TXFields → TXFields → TXFields
+  | .nil, y => y
+  | .cons f v t, y => .cons f v (t.append y)
+
+/-- The fields `Compiler.value` appends to an object: those an effect record leaves out (`failure`, `hasFailure`, `ifUnchanged`, `writes`,
+`hasWrites`), and, where the object is the answer of the step, the `commands` it does not give. All are constants. -/
+def defaultsFor (effect result : Bool) (fs : ExprFields) : List (String × Val) :=
+  let effects : List (String × Val) :=
+    if effect then
+      let hasFailure := fs.has "failure"
+      let hasWrites := fs.has "writes"
+      (if hasFailure then [] else [("failure", .int 0)]) ++ [("hasFailure", .bool hasFailure)]
+      ++ (if fs.has "ifUnchanged" then [] else [("ifUnchanged", .bool false)])
+      ++ (if hasWrites then [] else [("writes", .arr [])]) ++ [("hasWrites", .bool hasWrites)]
+    else []
+  effects ++ (if result && !fs.has "commands" then [("commands", .arr [])] else [])
+
+/- `res` is whether the expression is the answer of the step (`result` of `Compiler.value`): a choice and a `bind` hand it on, a field or an
+item is not. -/
+mutual
+  def compExpr (nm : Names) (ctx : Ctx) (res : Bool) : ExprN → Nat → Option (TX × Nat)
+    | .term t, k => compTerm nm ctx t k
+    | .choose c y n, k => do
+      let (a, k1) ← compRule nm ctx c k
+      let (b, k2) ← compExpr nm ctx res y k1
+      let (d, k3) ← compExpr nm ctx res n k2
+      some (.ite a b d, k3)
+    | .bind n v b, k => do
+      let (bound, k1) ← compTerm nm ctx v (k + 1)
+      let (body, k') ← compExpr nm ((n, .var (.loc k)) :: ctx) res b k1
+      some (.letIn (.loc k) bound body, k')
+    | .map of n b, k => do
+      let (seq, k0) ← compTerm nm ctx of k
+      let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx k0)) .nil)) :: ctx) false b (k0 + 1)
+      some (.comp (.idx k0) seq body, k')
+    | .arith op l r, k => do
+      let (a, k1) ← compExpr nm ctx false l k
+      let (b, k2) ← compExpr nm ctx false r k1
+      match op with
+      | .add => some (.op .plus (.cons (signed a) (.cons (signed b) .nil)), k2)
+      | .sub => some (.op .minus (.cons (signed a) (.cons (signed b) .nil)), k2)
+      | .mul => some (.op .times (.cons (signed a) (.cons (signed b) .nil)), k2)
+    | .record eff fs, k =>
+      let extras := defaultsFor eff res fs
+      if fs.isNil && extras.isEmpty then some (.emptyObj, k)
+      else if fs.names.all isIdent && extras.all (fun p => isIdent p.1) then do
+        let (r, k1) ← compEFields nm ctx fs k
+        let (e, k') ← compFields extras k1
+        some (.record (r.append e), k')
+      else if fs.names.all writable && extras.all (fun p => writable p.1) then do
+        let (r, k1) ← compEFields nm ctx fs (k + 1)
+        let (e, k') ← compFields extras k1
+        some (.recCase k (r.append e), k')
+      else none
+    | .list items, k => do
+      let (ts, k') ← compItems nm ctx items k
+      some (.tuple (txsOf ts), k')
+
+  def compEFields (nm : Names) (ctx : Ctx) : ExprFields → Nat → Option (TXFields × Nat)
+    | .nil, k => some (.nil, k)
+    | .cons f e t, k => do
+      let (a, k1) ← compExpr nm ctx false e k
+      let (r, k2) ← compEFields nm ctx t k1
+      some (.cons f a r, k2)
+
+  def compItems (nm : Names) (ctx : Ctx) : ExprNs → Nat → Option (List TX × Nat)
+    | .nil, k => some ([], k)
+    | .cons h t, k => do
+      let (a, k1) ← compExpr nm ctx false h k
+      let (r, k2) ← compItems nm ctx t k1
+      some (a :: r, k2)
+end
 
 end ChiselTla
