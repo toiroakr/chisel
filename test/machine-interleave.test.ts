@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { check as checkTla } from "tla-ts";
 import { interleavingsToTla } from "../src/tla.js";
 
 const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean() });
@@ -290,5 +291,115 @@ describe("the TLA+ translation of interleavings", () => {
   it("enumerates the state schema within the domain limit it is given", async () => {
     const report = await c.checkInterleavingsTla(c.specifyMachine(shop()), { copies: both, domainLimit: 2 });
     expect(report.status).toBe("undetermined");
+  });
+});
+
+describe("a state with a field that may be left out", () => {
+  const Memo = c.object({ n: c.int().min(0).max(1), flag: c.boolean().optional() });
+  type MemoState = c.Infer<typeof Memo>;
+  const memo = (initial: MemoState[], effects: (state: any) => readonly unknown[]) => c.machine("memo", {
+    state: Memo, command: c.enum(["go"] as const), initial,
+    update: ((state: c.TermOf<MemoState>) => ({ effects: effects(state) })) as never,
+  });
+  // The module with one more invariant that says the state is not `state` once the copy has finished: TLC reports it broken exactly where some interleaving ends in that state.
+  async function reachesInTla(specification: ReturnType<typeof c.specifyMachine>, state: string): Promise<boolean> {
+    const module = interleavingsToTla(specification as never, { copies: ["go"] as never });
+    const source = module.source.replace(/\n====$/, `\nOther == status[1] = "finished" => state # ${state}\n====`);
+    const result = await checkTla({ source, config: `${module.config} INVARIANT Other` });
+    expect(result.status === "success" || result.violation?.name === "Other").toBe(true);
+    return result.status !== "success";
+  }
+  const reachedNatively = (specification: ReturnType<typeof c.specifyMachine>) =>
+    c.checkInterleavings(specification as never, { copies: ["go"] as never }).terminals.map(item => item.state);
+
+  it("writes the removal of a field the effect leaves out, as the native checker does", async () => {
+    const specification = c.specifyMachine(memo([{ n: 0, flag: true }], state => [c.effect<MemoState>("drop", { n: state.n })]));
+    expect(reachedNatively(specification)).toStrictEqual([{ n: 0 }]);
+    expect(await reachesInTla(specification, "[n |-> 0]")).toBe(true);
+    expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(false);
+  });
+
+  it("writes a field the state does not hold when the effect leaves it in", async () => {
+    const specification = c.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("add", { n: state.n, flag: true })]));
+    expect(reachedNatively(specification)).toStrictEqual([{ n: 0, flag: true }]);
+    expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(true);
+    expect(await reachesInTla(specification, "[n |-> 0]")).toBe(false);
+  });
+
+  it("writes a field the effect names in writes even where the state does not hold it", async () => {
+    const specification = c.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("name", { n: state.n, flag: true }, { writes: ["flag"] })]));
+    expect(reachedNatively(specification)).toStrictEqual([{ n: 0, flag: true }]);
+    expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(true);
+    expect(await reachesInTla(specification, "[n |-> 0]")).toBe(false);
+  });
+
+  it("keeps a field another copy wrote and this effect does not name", async () => {
+    const Both = c.object({ n: c.int().min(0).max(1), flag: c.boolean().optional() });
+    type BothState = c.Infer<typeof Both>;
+    const racing = c.machine("racing", {
+      state: Both, command: c.enum(["set", "bump"] as const), initial: [{ n: 0 }],
+      update: ((state: c.TermOf<BothState>, command: c.TermOf<string>) => ({
+        effects: c.choose<readonly c.Effect<BothState>[]>(command.$eq("set"),
+          [c.effect<BothState>("set", { n: state.n, flag: true }, { writes: ["flag"] })],
+          [c.effect<BothState>("bump", { n: state.n.$plus(1) }, { writes: ["n"] })]),
+      })) as never,
+    });
+    const specification = c.specifyMachine(racing);
+    const copies = ["set", "bump"] as const;
+    const native = c.checkInterleavings(specification, { copies });
+    expect(native.terminals.map(item => item.state)).toStrictEqual([{ n: 1, flag: true }]);
+    const module = interleavingsToTla(specification, { copies });
+    const source = module.source.replace(/\n====$/, "\nOther == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state # [n |-> 1, flag |-> TRUE]\n====");
+    expect((await checkTla({ source, config: `${module.config} INVARIANT Other` })).violation?.name).toBe("Other");
+    const without = module.source.replace(/\n====$/, "\nOther == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state # [n |-> 1]\n====");
+    expect((await checkTla({ source: without, config: `${module.config} INVARIANT Other` })).status).toBe("success");
+  });
+
+  const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean(), flag: c.boolean().optional() });
+  type StockState = c.Infer<typeof Stock>;
+  const sell = (options: { readonly ifUnchanged?: boolean }) => c.machine("sell", {
+    state: Stock, command: Buy, initial: [{ stock: 1, a: false, b: false, flag: true }],
+    update: ((state: c.TermOf<StockState>, command: c.TermOf<c.Infer<typeof Buy>>) => ({
+      effects: c.choose<readonly c.Effect<StockState>[]>(state.stock.$gte(1), [
+        c.effect<StockState>("take", {
+          stock: state.stock.$minus(1),
+          a: c.choose<boolean>((command as never as c.TermOf<{ customer: string }>).customer.$eq("a"), true, state.a),
+          b: c.choose<boolean>((command as never as c.TermOf<{ customer: string }>).customer.$eq("b"), true, state.b),
+        }, options),
+      ], []),
+    })) as never,
+  });
+  const onceMore = c.invariant<StockState>("the last unit is sold once", state => state.a.$eq(false).$or(state.b.$eq(false)));
+
+  it("finds the lost update of an unguarded write to a state that has the field, and holds for a guarded one", async () => {
+    const unguarded = c.specifyMachine(sell({}), { invariants: [onceMore] });
+    expect(c.checkInterleavings(unguarded, { copies: both }).status).toBe("broken");
+    expect((await c.checkInterleavingsTla(unguarded, { copies: both })).status).toBe("broken");
+    const guarded = c.specifyMachine(sell({ ifUnchanged: true }), { invariants: [onceMore] });
+    expect(c.checkInterleavings(guarded, { copies: both }).status).toBe("held");
+    expect((await c.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
+  });
+
+  it("is undetermined in TLA+, not held or broken, for a state that may hold no field at all", async () => {
+    const Flag = c.object({ flag: c.boolean().optional() });
+    type FlagState = c.Infer<typeof Flag>;
+    const flagging = c.machine("flagging", {
+      state: Flag, command: c.enum(["go"] as const), initial: [{ flag: true }, {}],
+      update: (() => ({ effects: [c.effect<FlagState>("drop", {})] })) as never,
+    });
+    const specification = c.specifyMachine(flagging);
+    expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("held");
+    const report = await c.checkInterleavingsTla(specification, { copies: ["go"] });
+    expect(report.status).toBe("undetermined");
+    expect(report.reason).toContain("Attempted to compare the set");
+  });
+
+  it("still refuses an optional field of the command", () => {
+    const Opt = c.object({ n: c.int().min(0).max(1) });
+    const optional = c.machine("optional", {
+      state: Opt, command: c.variants("type", { go: c.object({ note: c.boolean().optional() }) }), initial: [{ n: 0 }],
+      update: state => ({ effects: [c.effect<c.Infer<typeof Opt>>("keep", { n: state.n })] }),
+    });
+    expect(() => interleavingsToTla(c.specifyMachine(optional), { copies: [{ type: "go" }] })).toThrow("optional command fields");
   });
 });

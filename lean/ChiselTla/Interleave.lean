@@ -20,10 +20,12 @@ its queue. It runs at most `maxCommands` commands (`started`): a copy that has a
 is what `checkInterleavings` reports as incomplete and the module reports as `Budget` broken. `QueueOK` is the check that every
 command in a queue is one of the machine's commands, as `checkInterleavings` parses what a command emits. The statements below take
 `Budget`, `QueueOK` and the others as what TLC found held of every configuration it reached, as `Run.lean` does for one run. The
-states the schemas allow are assumed to be lists of the same fields. An emitted value that is not a record leaves the answer of
+states the schemas allow list some of the fields of the schema (`Machine.keys`), in its order: a field that may be left out is not listed where a state leaves it out. An emitted value that is not a record leaves the answer of
 the command undefined in the model (`temittedOf`), where the module leaves it in the queue for `QueueOK` to refuse.
 -/
 namespace ChiselTla
+
+open scoped List
 
 /-! ## What a command answers -/
 
@@ -178,7 +180,10 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
 
 An effect writes onto the state as it is now, not onto the state its command read, so a write by another copy in between is kept
 unless the effect writes the same field. It writes the fields it declares (`writes`) or, if it declares none, the fields whose
-value differs between what the command saw last and the state the effect leaves. -/
+value differs between what the command saw last and the state the effect leaves. A field may be left out of a state (an optional
+field): it differs from a field that is there, and a write that leaves it out removes it, and one that leaves it in adds it to a state
+that does not have it. The fields of the schema, `ks` (`Keys` of the module), are what a write ranges over, and the state it leaves lists
+those it holds in that order. -/
 
 /-- Whether an effect writes the field `k`. -/
 def fieldChanged (seen after : Rec) (writes : Option (List String)) (k : String) : Bool :=
@@ -190,38 +195,38 @@ def fieldChanged (seen after : Rec) (writes : Option (List String)) (k : String)
     | none, none => false
     | _, _ => true
 
-/-- The state after the effect wrote the fields it changes onto the state `now`. -/
-def patched (now seen after : Rec) (writes : Option (List String)) : Rec :=
-  now.filterMap (fun kv =>
-    if fieldChanged seen after writes kv.1 then (lookup after kv.1).map (fun v => (kv.1, v)) else some kv)
+/-- The state after the effect wrote the fields it changes onto the state `now`: of each field of the schema `ks`, in their order, the
+value the effect leaves where it writes the field (nothing where it leaves the field out) and the value `now` holds otherwise. -/
+def patched (ks : List String) (now seen after : Rec) (writes : Option (List String)) : Rec :=
+  ks.filterMap (fun k => ((if fieldChanged seen after writes k then lookup after k else lookup now k).map (fun v => (k, v))))
 
 /-- Whether the write changes any field: the version of the state is then a new one. -/
-def wrote (now seen after : Rec) (writes : Option (List String)) : Bool :=
-  now.any (fun kv => fieldChanged seen after writes kv.1)
+def wrote (ks : List String) (seen after : Rec) (writes : Option (List String)) : Bool :=
+  ks.any (fieldChanged seen after writes)
 
-/-- `Changed(p, e, k)` of the module. -/
+/-- `Changed(p, e, k)` of the module: a field that is there in one of the two states only is changed. -/
 def tchanged (seen after : TRec) (writes : Option (List String)) (k : String) : Option Bool :=
   match writes with
   | some ws => some (ws.contains k)
   | none =>
     match lookup after k, lookup seen k with
     | some a, some b => (TVal.same a b).map (!·)
-    | _, _ => none
+    | none, none => some false
+    | _, _ => some true
 
-/-- `Patched(p, e)` of the module. -/
-def tpatched (seen after : TRec) (writes : Option (List String)) : TRec → Option TRec
+/-- `Patched(p, e)` of the module: `[k \in {j \in Keys: …} |-> …]`, the fields of `Keys` in their order. -/
+def tpatched (seen after : TRec) (writes : Option (List String)) (now : TRec) : List String → Option TRec
   | [] => some []
-  | kv :: rest =>
-    match tchanged seen after writes kv.1, tpatched seen after writes rest with
-    | some true, some r => (lookup after kv.1).map (fun v => (kv.1, v) :: r)
-    | some false, some r => some (kv :: r)
+  | k :: rest =>
+    match tchanged seen after writes k, tpatched seen after writes now rest with
+    | some c, some r => some (((if c then lookup after k else lookup now k).map (fun v => (k, v))).toList ++ r)
     | _, _ => none
 
-/-- `Wrote(p, e)` of the module. -/
-def twrote (seen after : TRec) (writes : Option (List String)) : TRec → Option Bool
+/-- `Wrote(p, e)` of the module: `\E k \in Keys: Changed(p, e, k)`. -/
+def twrote (seen after : TRec) (writes : Option (List String)) : List String → Option Bool
   | [] => some false
-  | kv :: rest =>
-    match tchanged seen after writes kv.1, twrote seen after writes rest with
+  | k :: rest =>
+    match tchanged seen after writes k, twrote seen after writes rest with
     | some a, some b => some (a || b)
     | _, _ => none
 
@@ -234,59 +239,69 @@ theorem lookup_encFields (r : Rec) (k : String) : lookup (encFields r) k = (look
 def Comparable (seen after : Rec) : Prop :=
   ∀ k a b, lookup seen k = some a → lookup after k = some b → (TVal.same b.enc a.enc).isSome = true
 
-theorem tchanged_enc (seen after : Rec) (ws : Option (List String)) (k : String)
-    (hc : Comparable seen after) (hk : ws = none → (lookup seen k).isSome = true ∧ (lookup after k).isSome = true) :
+theorem tchanged_enc (seen after : Rec) (ws : Option (List String)) (k : String) (hc : Comparable seen after) :
     tchanged (encFields seen) (encFields after) ws k = some (fieldChanged seen after ws k) := by
   cases ws with
   | some l => simp [tchanged, fieldChanged]
   | none =>
-    obtain ⟨h1, h2⟩ := hk rfl
-    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp h1
-    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp h2
-    have hcb := hc k a b ha hb
-    cases hs : TVal.same b.enc a.enc with
-    | none => simp [hs] at hcb
-    | some r =>
-      have hr := same_sound b a hs
-      rw [alike_eq] at hr
-      simp [tchanged, fieldChanged, lookup_encFields, ha, hb, hs, hr]
+    cases hb : lookup after k with
+    | none => cases ha : lookup seen k <;> simp [tchanged, fieldChanged, lookup_encFields, ha, hb]
+    | some b =>
+      cases ha : lookup seen k with
+      | none => simp [tchanged, fieldChanged, lookup_encFields, ha, hb]
+      | some a =>
+        have hcb := hc k a b ha hb
+        cases hs : TVal.same b.enc a.enc with
+        | none => simp [hs] at hcb
+        | some r =>
+          have hr := same_sound b a hs
+          rw [alike_eq] at hr
+          simp [tchanged, fieldChanged, lookup_encFields, ha, hb, hs, hr]
 
-theorem tpatched_enc (seen after : Rec) (ws : Option (List String)) (hc : Comparable seen after) :
-    ∀ now : Rec, (∀ kv ∈ now, ws = none → (lookup seen kv.1).isSome = true ∧ (lookup after kv.1).isSome = true) →
-      (∀ kv ∈ now, fieldChanged seen after ws kv.1 = true → (lookup after kv.1).isSome = true) →
-      tpatched (encFields seen) (encFields after) ws (encFields now) = some (encFields (patched now seen after ws)) ∧
-      twrote (encFields seen) (encFields after) ws (encFields now) = some (wrote now seen after ws) := by
-  intro now
-  induction now with
-  | nil => intro _ _; exact ⟨rfl, rfl⟩
-  | cons kv rest ih =>
-    intro hk hch
-    obtain ⟨ih1, ih2⟩ := ih (fun x hx => hk x (List.mem_cons_of_mem _ hx)) (fun x hx => hch x (List.mem_cons_of_mem _ hx))
-    have hc1 := tchanged_enc seen after ws kv.1 hc (hk kv (List.mem_cons_self ..))
-    obtain ⟨k, v⟩ := kv
-    have hpe : patched ((k, v) :: rest) seen after ws = (if fieldChanged seen after ws k = true then
-        (Option.map (fun v => (k, v)) (lookup after k)).toList else [(k, v)]) ++ patched rest seen after ws := by
+theorem tpatched_enc (seen after : Rec) (ws : Option (List String)) (hc : Comparable seen after) (now : Rec) :
+    ∀ ks : List String, tpatched (encFields seen) (encFields after) ws (encFields now) ks = some (encFields (patched ks now seen after ws)) ∧
+      twrote (encFields seen) (encFields after) ws ks = some (wrote ks seen after ws) := by
+  intro ks
+  induction ks with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons k rest ih =>
+    obtain ⟨ih1, ih2⟩ := ih
+    have hc1 := tchanged_enc seen after ws k hc
+    have hpe : patched (k :: rest) now seen after ws =
+        ((if fieldChanged seen after ws k then lookup after k else lookup now k).map (fun v => (k, v))).toList ++ patched rest now seen after ws := by
       unfold patched
-      by_cases h : fieldChanged seen after ws k = true
-      · cases hl : lookup after k <;> simp [List.filterMap_cons, h, hl]
-      · simp [List.filterMap_cons, h]
-    have hwe : wrote ((k, v) :: rest) seen after ws = (fieldChanged seen after ws k || wrote rest seen after ws) := by
+      rw [List.filterMap_cons]
+      cases (if fieldChanged seen after ws k then lookup after k else lookup now k) <;> rfl
+    have hwe : wrote (k :: rest) seen after ws = (fieldChanged seen after ws k || wrote rest seen after ws) := by
       simp [wrote]
-    cases hf : fieldChanged seen after ws k
-    · rw [hpe, hwe, hf]
-      simp [encFields, tpatched, twrote, hc1, ih1, ih2, hf]
-    · obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (hch (k, v) (List.mem_cons_self ..) hf)
-      rw [hpe, hwe, hf]
-      simp [encFields, tpatched, twrote, hc1, ih1, ih2, hf, hw, lookup_encFields]
+    constructor
+    · rw [hpe]
+      simp only [tpatched, hc1, ih1]
+      cases hf : fieldChanged seen after ws k
+      · cases hn : lookup now k <;> simp [hf, hn, lookup_encFields, encFields]
+      · cases ha : lookup after k <;> simp [hf, ha, lookup_encFields, encFields]
+    · simp only [twrote, hc1, ih2, hwe]
 
 /-! ### States of one machine: what the schemas promise, as far as a write needs it -/
 
-/-- The states of the machine are lists of the same fields, each named once; where two of them hold a field, a value that is
-`deepEqual` to the other is the other (a field is not written two ways), and TLA+ can compare them. -/
+/-- The states of the machine list some of the fields of the schema `keys`, each named once, in the order of `keys` (a field that may be
+left out is not listed where a state leaves it out); where two of them hold a field, a value that is `deepEqual` to the other is the other
+(a field is not written two ways), and TLA+ can compare them. A state holds a field at least (TLC cannot compare the empty record, which
+it reads as the empty set, with one that has a field; a state schema whose fields are all optional is outside this hypothesis). -/
 def Machine.Regular (m : Machine) : Prop :=
-  ∀ s ∈ m.states, ∀ s' ∈ m.states, (s.map Prod.fst).Nodup ∧ s.map Prod.fst = s'.map Prod.fst ∧
-    ∀ k a b, lookup s k = some a → lookup s' k = some b →
+  m.keys.Nodup ∧ (∀ s ∈ m.states, s ≠ [] ∧ s.map Prod.fst <+ m.keys) ∧ ∀ s ∈ m.states, ∀ s' ∈ m.states, ∀ k a b, lookup s k = some a → lookup s' k = some b →
       (Val.deepEq b a = true → b = a) ∧ (TVal.same b.enc a.enc).isSome = true
+
+theorem Machine.Regular.sub {m : Machine} (h : m.Regular) {s : Rec} (hs : s ∈ m.states) : s.map Prod.fst <+ m.keys := (h.2.1 s hs).2
+
+theorem Machine.Regular.ne_nil {m : Machine} (h : m.Regular) {s : Rec} (hs : s ∈ m.states) : s ≠ [] := (h.2.1 s hs).1
+
+theorem Machine.Regular.nodup {m : Machine} (h : m.Regular) {s : Rec} (hs : s ∈ m.states) : (s.map Prod.fst).Nodup :=
+  h.1.sublist (h.sub hs)
+
+theorem Machine.Regular.agree {m : Machine} (h : m.Regular) {s s' : Rec} (hs : s ∈ m.states) (hs' : s' ∈ m.states) :
+    ∀ k a b, lookup s k = some a → lookup s' k = some b →
+      (Val.deepEq b a = true → b = a) ∧ (TVal.same b.enc a.enc).isSome = true := h.2.2 s hs s' hs'
 
 theorem lookup_cons_self {α : Type} (k : String) (v : α) (rest : List (String × α)) : lookup ((k, v) :: rest) k = some v := by
   simp [lookup]
@@ -311,73 +326,6 @@ theorem lookup_isSome_of_mem {α : Type} : ∀ (r : List (String × α)) (k : St
         · exact h
       simp [lookup, hk, ih h']
 
-theorem fieldChanged_cons_ne (seen after : Rec) (ws : Option (List String)) (k k' : String) (v v' : Val) (h : k' ≠ k) :
-    fieldChanged ((k, v) :: seen) ((k, v') :: after) ws k' = fieldChanged seen after ws k' := by
-  simp [fieldChanged, lookup_cons_ne k k' _ _ h]
-
-theorem fieldsIn_cons_ne : ∀ (xs ys : List (String × Val)) (k : String) (v : Val), (∀ kv ∈ xs, kv.1 ≠ k) →
-    fieldsIn xs ((k, v) :: ys) = fieldsIn xs ys := by
-  intro xs ys k v
-  induction xs with
-  | nil => intro _; rfl
-  | cons kv rest ih =>
-    intro h
-    obtain ⟨k', w⟩ := kv
-    have hne : k' ≠ k := h (k', w) (List.mem_cons_self ..)
-    simp only [fieldsIn, lookup_cons_ne k k' _ _ hne]
-    rw [ih (fun x hx => h x (List.mem_cons_of_mem _ hx))]
-
-theorem any_congr' {α : Type} (f g : α → Bool) : ∀ l : List α, (∀ x ∈ l, f x = g x) → l.any f = l.any g := by
-  intro l
-  induction l with
-  | nil => intro _; rfl
-  | cons x rest ih =>
-    intro h
-    simp only [List.any_cons]
-    rw [h x (List.mem_cons_self ..), ih (fun y hy => h y (List.mem_cons_of_mem _ hy))]
-
-/-- Of two aligned records, `deepEqual` holds exactly when no field changed. -/
-theorem deepEq_obj_aligned : ∀ (r r' : Rec), r.map Prod.fst = r'.map Prod.fst → (r.map Prod.fst).Nodup →
-    Val.deepEq (.obj r') (.obj r) = !(r.any (fun kv => fieldChanged r r' none kv.1)) := by
-  intro r
-  induction r with
-  | nil =>
-    intro r' hk _
-    cases r' with
-    | nil => rfl
-    | cons _ _ => simp at hk
-  | cons kv rest ih =>
-    intro r' hk hn
-    obtain ⟨k, v⟩ := kv
-    cases r' with
-    | nil => simp at hk
-    | cons kv' rest' =>
-      obtain ⟨k', v'⟩ := kv'
-      simp only [List.map_cons, List.cons.injEq] at hk
-      obtain ⟨rfl, hk⟩ := hk
-      simp only [List.map_cons, List.nodup_cons] at hn
-      obtain ⟨hnot, hn'⟩ := hn
-      have hne : ∀ kv ∈ rest', kv.1 ≠ k := by
-        intro kv hkv heq
-        apply hnot
-        rw [hk]
-        exact List.mem_map.mpr ⟨kv, hkv, heq⟩
-      have hne2 : ∀ kv ∈ rest, kv.1 ≠ k := by
-        intro kv hkv heq
-        exact hnot (List.mem_map.mpr ⟨kv, hkv, heq⟩)
-      have hlen : rest'.length = rest.length := by simpa using congrArg List.length hk.symm
-      have hany : rest.any (fun kv => fieldChanged ((k, v) :: rest) ((k, v') :: rest') none kv.1) =
-          rest.any (fun kv => fieldChanged rest rest' none kv.1) := by
-        apply any_congr'
-        intro kv hkv
-        rw [fieldChanged_cons_ne _ _ _ _ _ _ _ (hne2 kv hkv)]
-      have ihr := ih rest' hk hn'
-      simp only [Val.deepEq, List.length_cons, hlen, fieldsIn, lookup_cons_self, List.any_cons, hany,
-        fieldsIn_cons_ne rest' rest k v hne]
-      simp only [Val.deepEq, hlen] at ihr
-      simp [fieldChanged, lookup_cons_self] at *
-      simp_all
-
 theorem lookup_some_mem {α : Type} : ∀ (r : List (String × α)) (k : String) (a : α), lookup r k = some a → k ∈ r.map Prod.fst := by
   intro r k a
   induction r with
@@ -390,6 +338,24 @@ theorem lookup_some_mem {α : Type} : ∀ (r : List (String × α)) (k : String)
     · simp only [lookup, hk, if_false] at h
       exact List.mem_cons_of_mem _ (ih h)
 
+theorem lookup_none_of_not_mem {α : Type} : ∀ (r : List (String × α)) (k : String), k ∉ r.map Prod.fst → lookup r k = none := by
+  intro r k
+  induction r with
+  | nil => intro _; rfl
+  | cons kv rest ih =>
+    obtain ⟨k', v⟩ := kv
+    intro h
+    have hk : k' ≠ k := fun e => h (by simp [e])
+    have h' : k ∉ rest.map Prod.fst := fun e => h (List.mem_cons_of_mem _ e)
+    simp [lookup, hk, ih h']
+
+theorem mem_iff_isSome {α : Type} (r : List (String × α)) (k : String) : k ∈ r.map Prod.fst ↔ (lookup r k).isSome = true := by
+  constructor
+  · exact lookup_isSome_of_mem r k
+  · intro h
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp h
+    exact lookup_some_mem r k a ha
+
 theorem filterMap_congr' {α β : Type} (f g : α → Option β) : ∀ l : List α, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g := by
   intro l
   induction l with
@@ -399,53 +365,190 @@ theorem filterMap_congr' {α β : Type} (f g : α → Option β) : ∀ l : List 
     simp only [List.filterMap_cons]
     rw [h x (List.mem_cons_self ..), ih (fun y hy => h y (List.mem_cons_of_mem _ hy))]
 
-/-- An effect that leaves a state, written over the state it came from, leaves that state (where what is `deepEqual` is equal). -/
-theorem patched_now : ∀ (r r' : Rec), r.map Prod.fst = r'.map Prod.fst → (r.map Prod.fst).Nodup →
-    (∀ k a b, lookup r k = some a → lookup r' k = some b → Val.deepEq b a = true → b = a) →
-    patched r r r' none = r' := by
-  intro r
-  induction r with
+theorem lookup_cons_of_ne {α : Type} (k : String) (v : α) (rest : List (String × α)) (ks : List String) (h : ∀ k' ∈ ks, k' ≠ k) :
+    ∀ k' ∈ ks, lookup ((k, v) :: rest) k' = lookup rest k' := fun k' hk' => lookup_cons_ne k k' v rest (h k' hk')
+
+/-- A list of fields in the order of the schema is what the fields of the schema it holds are, in that order. -/
+theorem filterMap_lookup : ∀ (ks : List String), ks.Nodup → ∀ l : Rec, l.map Prod.fst <+ ks →
+    ks.filterMap (fun k => (lookup l k).map (fun v => (k, v))) = l := by
+  intro ks
+  induction ks with
   | nil =>
-    intro r' hk _ _
-    cases r' with
+    intro _ l hl
+    cases l with
     | nil => rfl
-    | cons _ _ => simp at hk
+    | cons x xs => simp at hl
+  | cons a ks ih =>
+    intro hnd l hl
+    obtain ⟨hna, hnd'⟩ := List.nodup_cons.mp hnd
+    cases l with
+    | nil =>
+      simp only [List.filterMap_cons, lookup, Option.map]
+      rw [filterMap_congr' _ (fun _ => none) ks (fun k _ => rfl)]
+      simp
+    | cons x xs =>
+      obtain ⟨k, v⟩ := x
+      simp only [List.map_cons] at hl
+      rcases List.sublist_cons_iff.mp hl with h | ⟨r, hr, hsub⟩
+      · have hka : k ∈ ks := h.subset (List.mem_cons_self ..)
+        have hne : k ≠ a := fun e => hna (e ▸ hka)
+        have hxs : xs.map Prod.fst <+ ks := (List.sublist_cons_self k _).trans h
+        have hnone : lookup ((k, v) :: xs) a = none := by
+          rw [lookup_cons_ne _ _ _ _ (Ne.symm hne)]
+          apply lookup_none_of_not_mem
+          intro hm
+          exact hna (hxs.subset hm)
+        simp only [List.filterMap_cons, hnone, Option.map]
+        exact ih hnd' ((k, v) :: xs) h
+      · obtain ⟨rfl, hrx⟩ := List.cons.inj hr
+        have hxs : xs.map Prod.fst <+ ks := hrx ▸ hsub
+        simp only [List.filterMap_cons, lookup_cons_self, Option.map]
+        congr 1
+        exact (filterMap_congr' (fun k' => (lookup ((k, v) :: xs) k').map (fun v => (k', v))) (fun k' => (lookup xs k').map (fun v => (k', v))) ks
+          (fun k' hk' => by
+            have : k' ≠ k := fun e => hna (e ▸ hk')
+            rw [lookup_cons_ne _ _ _ _ this])).trans (ih hnd' xs hxs)
+
+/-- An effect that leaves a state, written over the state it came from, leaves that state (where what is `deepEqual` is equal). -/
+theorem patched_now (ks : List String) (hks : ks.Nodup) (r r' : Rec) (hr : r.map Prod.fst <+ ks) (hr' : r'.map Prod.fst <+ ks)
+    (hreg : ∀ k a b, lookup r k = some a → lookup r' k = some b → Val.deepEq b a = true → b = a) :
+    patched ks r r r' none = r' := by
+  unfold patched
+  rw [filterMap_congr' _ (fun k => (lookup r' k).map (fun v => (k, v))) ks ?_]
+  · exact filterMap_lookup ks hks r' hr'
+  · intro k _
+    unfold fieldChanged
+    cases ha : lookup r k with
+    | none => cases hb : lookup r' k <;> simp [ha, hb]
+    | some a =>
+      cases hb : lookup r' k with
+      | none => simp [ha, hb]
+      | some b =>
+        by_cases hd : Val.deepEq b a = true
+        · simp [ha, hb, hd, hreg k a b ha hb hd]
+        · simp [ha, hb, hd]
+
+theorem fieldsIn_iff (ys : Rec) : ∀ xs : Rec, (xs.map Prod.fst).Nodup →
+    (fieldsIn xs ys = true ↔ ∀ k v, lookup xs k = some v → ∃ w, lookup ys k = some w ∧ Val.deepEq v w = true) := by
+  intro xs
+  induction xs with
+  | nil => intro _; simp [fieldsIn, lookup]
   | cons kv rest ih =>
-    intro r' hk hn hreg
+    intro hn
     obtain ⟨k, v⟩ := kv
-    cases r' with
-    | nil => simp at hk
-    | cons kv' rest' =>
-      obtain ⟨k', v'⟩ := kv'
-      simp only [List.map_cons, List.cons.injEq] at hk
-      obtain ⟨rfl, hk'⟩ := hk
-      simp only [List.map_cons, List.nodup_cons] at hn
-      obtain ⟨hnot, hn'⟩ := hn
-      have hne : ∀ kv ∈ rest, kv.1 ≠ k := by
-        intro kv hkv heq
-        exact hnot (List.mem_map.mpr ⟨kv, hkv, heq⟩)
-      have htail : (List.filterMap (fun kv => if fieldChanged ((k, v) :: rest) ((k, v') :: rest') none kv.1 then
-            (lookup ((k, v') :: rest') kv.1).map (fun w => (kv.1, w)) else some kv) rest) = patched rest rest rest' none := by
-        unfold patched
-        apply filterMap_congr'
-        intro kv hkv
-        rw [fieldChanged_cons_ne _ _ _ _ _ _ _ (hne kv hkv), lookup_cons_ne _ _ _ _ (hne kv hkv)]
-      have ih' := ih rest' hk' hn' (by
-        intro k2 a b ha hb
-        have hmem := lookup_some_mem rest k2 a ha
-        have hne2 : k2 ≠ k := fun h => hnot (h ▸ hmem)
-        exact hreg k2 a b (by rw [lookup_cons_ne _ _ _ _ hne2]; exact ha) (by rw [lookup_cons_ne _ _ _ _ hne2]; exact hb))
-      have hhead := hreg k v v' (lookup_cons_self _ _ _) (lookup_cons_self _ _ _)
-      have key := htail.trans ih'
-      have hfc : fieldChanged ((k, v) :: rest) ((k, v') :: rest') none k = !(v'.deepEq v) := by
-        simp [fieldChanged, lookup_cons_self]
-      unfold patched
-      simp only [List.filterMap_cons, hfc, key]
-      by_cases hd : v'.deepEq v = true
-      · have := hhead hd
-        subst this
-        simp [hd]
-      · simp [hd, lookup_cons_self]
+    simp only [List.map_cons, List.nodup_cons] at hn
+    have hne : ∀ kv ∈ rest, kv.1 ≠ k := fun kv hkv h => hn.1 (List.mem_map.mpr ⟨kv, hkv, h⟩)
+    constructor
+    · intro h k' v' hl
+      simp only [fieldsIn, Bool.and_eq_true] at h
+      by_cases hk : k = k'
+      · subst hk
+        rw [lookup_cons_self] at hl
+        obtain rfl := Option.some.inj hl
+        cases hy : lookup ys k with
+        | none => simp [hy] at h
+        | some w => simp only [hy] at h; exact ⟨w, rfl, h.1⟩
+      · rw [lookup_cons_ne _ _ _ _ (Ne.symm hk)] at hl
+        exact (ih hn.2).mp h.2 k' v' hl
+    · intro h
+      simp only [fieldsIn, Bool.and_eq_true]
+      have hhead := h k v (lookup_cons_self _ _ _)
+      obtain ⟨w, hw, hd⟩ := hhead
+      refine ⟨by simp [hw, hd], (ih hn.2).mpr ?_⟩
+      intro k' v' hl
+      have hk' : k' ≠ k := fun e => hn.1 (e ▸ lookup_some_mem rest k' v' hl)
+      exact h k' v' (by rw [lookup_cons_ne _ _ _ _ hk']; exact hl)
+
+/-- Two records are `deepEqual` exactly when they hold the same fields and what the two hold of each is `deepEqual`. -/
+theorem deepEq_obj_iff (r r' : Rec) (hn : (r.map Prod.fst).Nodup) (hn' : (r'.map Prod.fst).Nodup) :
+    Val.deepEq (.obj r') (.obj r) = true ↔
+      ∀ k, (lookup r' k).isSome = (lookup r k).isSome ∧ ∀ a b, lookup r k = some a → lookup r' k = some b → Val.deepEq b a = true := by
+  have hlen : ∀ {x y : Rec}, (x.map Prod.fst).Nodup → (∀ k, (lookup x k).isSome = true → (lookup y k).isSome = true) →
+      x.length ≤ y.length := by
+    intro x y hx h
+    have hs : x.map Prod.fst ⊆ y.map Prod.fst := fun k hk =>
+      (mem_iff_isSome y k).mpr (h k ((mem_iff_isSome x k).mp hk))
+    simpa using hx.length_le_of_subset hs
+  simp only [Val.deepEq, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨hl, hf⟩ k
+    have hf' := (fieldsIn_iff r r' hn').mp hf
+    have hdom : ∀ k, (lookup r' k).isSome = true → (lookup r k).isSome = true := by
+      intro k hk
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hk
+      obtain ⟨w, hw, _⟩ := hf' k v hv
+      simp [hw]
+    refine ⟨?_, ?_⟩
+    · cases hb : lookup r' k with
+      | some v => simp [hdom k (by simp [hb])]
+      | none =>
+        cases ha : lookup r k with
+        | none => rfl
+        | some a =>
+          exfalso
+          have hkm : k ∈ r.map Prod.fst := lookup_some_mem r k a ha
+          have hknm : k ∉ r'.map Prod.fst := fun e => by
+            have := lookup_isSome_of_mem r' k e
+            rw [hb] at this; simp at this
+          have hnd : (k :: r'.map Prod.fst).Nodup := List.nodup_cons.mpr ⟨hknm, hn'⟩
+          have hs : (k :: r'.map Prod.fst) ⊆ r.map Prod.fst := by
+            intro x hx
+            rcases List.mem_cons.mp hx with rfl | hx
+            · exact hkm
+            · exact (mem_iff_isSome r x).mpr (hdom x ((mem_iff_isSome r' x).mp hx))
+          have := hnd.length_le_of_subset hs
+          simp at this
+          omega
+    · intro a b ha hb
+      obtain ⟨w, hw, hd⟩ := hf' k b hb
+      rw [ha] at hw
+      obtain rfl := Option.some.inj hw
+      exact hd
+  · intro h
+    refine ⟨?_, (fieldsIn_iff r r' hn').mpr ?_⟩
+    · apply Nat.le_antisymm
+      · exact hlen hn' (fun k hk => by rw [← (h k).1]; exact hk)
+      · exact hlen hn (fun k hk => by rw [(h k).1]; exact hk)
+    · intro k v hv
+      have hiso := (h k).1
+      rw [hv] at hiso
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (by simpa using hiso.symm : (lookup r k).isSome = true)
+      exact ⟨w, hw, (h k).2 w v hw hv⟩
+
+/-- Of two states whose fields are listed in the order of the schema, `deepEqual` holds exactly when no field changed. -/
+theorem deepEq_wrote (ks : List String) (r r' : Rec) (hn : (r.map Prod.fst).Nodup) (hn' : (r'.map Prod.fst).Nodup)
+    (hr : r.map Prod.fst <+ ks) (hr' : r'.map Prod.fst <+ ks) :
+    Val.deepEq (.obj r') (.obj r) = !(wrote ks r r' none) := by
+  have key : ∀ k, fieldChanged r r' none k = false ↔
+      ((lookup r' k).isSome = (lookup r k).isSome ∧ ∀ a b, lookup r k = some a → lookup r' k = some b → Val.deepEq b a = true) := by
+    intro k
+    unfold fieldChanged
+    cases ha : lookup r k with
+    | none => cases hb : lookup r' k <;> simp [ha, hb]
+    | some a =>
+      cases hb : lookup r' k with
+      | none => simp [ha, hb]
+      | some b => simp [ha, hb]
+  have hfalse : wrote ks r r' none = false ↔ ∀ k, ((lookup r' k).isSome = (lookup r k).isSome ∧
+      ∀ a b, lookup r k = some a → lookup r' k = some b → Val.deepEq b a = true) := by
+    unfold wrote
+    rw [List.any_eq_false]
+    constructor
+    · intro h k
+      by_cases hk : k ∈ ks
+      · exact (key k).mp (by simpa using h k hk)
+      · have h1 : lookup r k = none := lookup_none_of_not_mem r k (fun e => hk (hr.subset e))
+        have h2 : lookup r' k = none := lookup_none_of_not_mem r' k (fun e => hk (hr'.subset e))
+        simp [h1, h2]
+    · intro h k _
+      simpa using (key k).mpr (h k)
+  cases hw : wrote ks r r' none
+  · have := (deepEq_obj_iff r r' hn hn').mpr (hfalse.mp hw)
+    simp [this]
+  · have : ¬ Val.deepEq (.obj r') (.obj r) = true := fun hd => by
+      have := hfalse.mpr ((deepEq_obj_iff r r' hn hn').mp hd)
+      rw [hw] at this; simp at this
+    simpa using this
 
 /-! ## TypeScript: copies running to the end of their effects -/
 
@@ -463,10 +566,11 @@ def SCopy.after : List Rec → Nat → SCopy
   | [], _ => .finished
   | c :: q, n => .idle (c :: q) n
 
-/-- Every field an effect declares it writes is a field of the state: `checkInterleavings` throws at the command's entry
-otherwise (`Effect … writes …, which the state does not have`), so no configuration follows. -/
-def WritesKnown (s : Rec) (x : IEff) : Prop :=
-  ∀ ws, x.writes = some ws → ∀ k ∈ ws, k ∈ s.map Prod.fst
+/-- Every field an effect declares it writes is a field of the state schema, whether the state holds it or not (`fieldNames` of
+`checkInterleavings`): it throws at the command's entry otherwise (`Effect … writes …, which the state does not have`), so no
+configuration follows. -/
+def WritesKnown (ks : List String) (x : IEff) : Prop :=
+  ∀ ws, x.writes = some ws → ∀ k ∈ ws, k ∈ ks
 
 /-- The configurations `checkInterleavings` reaches: the shared state, its version, the copies, and the state before the last write
 (what a transition is read of). The commands the copies start with are `cmds`; a copy runs at most `maxc` commands, and what a
@@ -477,8 +581,8 @@ inductive IReach (m : Machine) (maxc : Nat) (cmds : List Rec) : Rec → Nat → 
   | now {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {c : Rec} {rest : List Rec} {n : Nat} {s' : Rec}
       {em : List Rec} :
       IReach m maxc cmds s v cs prev → cs[p]? = some (.idle (c :: rest) n) → n < maxc → m.ians s c = some (.now s' em) →
-      (∀ e ∈ em, e ∈ m.commands) → s' ∈ m.states → patched s s s' none ∈ m.states →
-      IReach m maxc cmds (patched s s s' none) (v + if wrote s s s' none then 1 else 0)
+      (∀ e ∈ em, e ∈ m.commands) → s' ∈ m.states → patched m.keys s s s' none ∈ m.states →
+      IReach m maxc cmds (patched m.keys s s s' none) (v + if wrote m.keys s s' none then 1 else 0)
         (cs.set p (SCopy.after (rest ++ em) (n + 1))) s
   /-- A command that declares effects, none of them: it finishes having read the state. -/
   | empty {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {c : Rec} {rest : List Rec} {n : Nat} {em : List Rec} :
@@ -490,7 +594,7 @@ inductive IReach (m : Machine) (maxc : Nat) (cmds : List Rec) : Rec → Nat → 
       {es : List IEff} {em : List Rec} :
       IReach m maxc cmds s v cs prev → cs[p]? = some (.idle (c :: rest) n) → n < maxc →
       m.ians s c = some (.plan (e :: es) em) → (∀ e ∈ em, e ∈ m.commands) →
-      (∀ x ∈ e :: es, x.state ∈ m.states) → (∀ x ∈ e :: es, WritesKnown s x) →
+      (∀ x ∈ e :: es, x.state ∈ m.states) → (∀ x ∈ e :: es, WritesKnown m.keys x) →
       IReach m maxc cmds s v (cs.set p (.running (e :: es) 0 s v em rest (n + 1))) prev
   /-- The effect declares `ifUnchanged` and the state has changed since the command read it: the copy is refused. -/
   | refuse {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {plan : List IEff} {pc : Nat} {seen : Rec}
@@ -502,8 +606,8 @@ inductive IReach (m : Machine) (maxc : Nat) (cmds : List Rec) : Rec → Nat → 
   | write {s : Rec} {v : Nat} {cs : List SCopy} {prev : Rec} {p : Nat} {plan : List IEff} {pc : Nat} {seen : Rec}
       {rv : Nat} {em : List Rec} {q : List Rec} {n : Nat} {e : IEff} :
       IReach m maxc cmds s v cs prev → cs[p]? = some (.running plan pc seen rv em q n) → plan[pc]? = some e →
-      ¬ (e.ifUnchanged = true ∧ v ≠ rv) → patched s seen e.state e.writes ∈ m.states →
-      IReach m maxc cmds (patched s seen e.state e.writes) (v + if wrote s seen e.state e.writes then 1 else 0)
+      ¬ (e.ifUnchanged = true ∧ v ≠ rv) → patched m.keys s seen e.state e.writes ∈ m.states →
+      IReach m maxc cmds (patched m.keys s seen e.state e.writes) (v + if wrote m.keys seen e.state e.writes then 1 else 0)
         (cs.set p (if pc + 1 = plan.length then SCopy.after (q ++ em) n else .running plan (pc + 1) e.state rv em q n)) s
 
 /-! ## TLA+: the module `interleavingsToTla` writes -/
@@ -564,7 +668,7 @@ inductive TIReach (tm : TMachine) (cmds : List TRec) : TCfg → Prop
   | write {cfg : TCfg} {p : Nat} {tc : TCopy} {e : TIEff} {seen t' : TRec} {w : Bool} :
       TIReach tm cmds cfg → cfg.copies[p]? = some tc → tc.status = "running" → tc.plan[tc.pc]? = some e →
       ¬ (e.ifUnchanged = true ∧ cfg.version ≠ tc.readVersion) → tc.seen = some seen →
-      tpatched seen e.state e.writes cfg.state = some t' → twrote seen e.state e.writes cfg.state = some w →
+      tpatched seen e.state e.writes cfg.state tm.keys = some t' → twrote seen e.state e.writes tm.keys = some w →
       TIReach tm cmds ⟨t', cfg.state, cfg.version + (if w then 1 else 0),
         cfg.copies.set p tc.advance⟩
 
@@ -688,10 +792,6 @@ theorem encFields_keys : ∀ r : Rec, (encFields r).map Prod.fst = r.map Prod.fs
   | [] => rfl
   | (k, v) :: rest => by simp [encFields, encFields_keys rest]
 
-theorem keys_isSome {r r' : Rec} (h : r.map Prod.fst = r'.map Prod.fst) {kv : String × Val} (hkv : kv ∈ r) :
-    (lookup r' kv.1).isSome = true :=
-  lookup_isSome_of_mem r' kv.1 (h ▸ List.mem_map_of_mem (f := Prod.fst) hkv)
-
 theorem tfieldsCompat_enc (r : Rec) : ∀ r' : Rec, (r'.map Prod.fst).Nodup → Comparable r r' →
     tfieldsCompat (encFields r') (encFields r) = true := by
   intro r'
@@ -727,20 +827,17 @@ theorem tfieldsCompat_enc (r : Rec) : ∀ r' : Rec, (r'.map Prod.fst).Nodup → 
 /-- Of two states of the machine, `=` in TLA+ is defined and is `deepEqual`. -/
 theorem same_states {m : Machine} (hreg : m.Regular) {s s' : Rec} (hs : s ∈ m.states) (hs' : s' ∈ m.states) :
     TVal.same (TVal.ofRec (encFields s')) (TVal.ofRec (encFields s)) = some (Val.deepEq (.obj s') (.obj s)) := by
-  obtain ⟨hn, hk, hf⟩ := hreg s hs s' hs'
-  have hcmp : Comparable s s' := fun k a b ha hb => (hf k a b ha hb).2
+  have hn' := hreg.nodup hs'
+  have hcmp : Comparable s s' := fun k a b ha hb => ((hreg.agree hs hs') k a b ha hb).2
   show TVal.same (Val.obj s').enc (Val.obj s).enc = _
   rw [same_enc]
   cases s with
-  | nil =>
-    cases s' with
-    | nil => simp [Val.tkind, Val.enc, TVal.ofRec, encFields, TVal.compat]
-    | cons _ _ => simp at hk
+  | nil => exact absurd rfl (hreg.ne_nil hs)
   | cons x xs =>
     cases s' with
-    | nil => simp at hk
+    | nil => exact absurd rfl (hreg.ne_nil hs')
     | cons y ys =>
-      have hc := tfieldsCompat_enc (x :: xs) (y :: ys) (by rw [← hk]; exact hn) hcmp
+      have hc := tfieldsCompat_enc (x :: xs) (y :: ys) hn' hcmp
       simp [Val.tkind, Val.enc, ofRec_encFields_cons, TVal.tkind, TVal.compat, hc]
 
 theorem SCopy.rel_after (u : TCopy) (q : List Rec) (n : Nat) (hq : u.queue = q.map encFields) (hn : u.started = n)
@@ -785,15 +882,15 @@ theorem ireach_forward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Re
     have hgood := hr.good hinit
     have hta := hc _ _ _ _ hr c _ ha
     have hsame := same_states hreg hgood.1 hs'
-    have hpat := patched_now s s' (hreg s hgood.1 s' hs').2.1 (hreg s hgood.1 s' hs').1
-      (fun k a b ha hb => ((hreg s hgood.1 s' hs').2.2 k a b ha hb).1)
-    have hwr : wrote s s s' none = !(Val.deepEq (.obj s') (.obj s)) := by
-      rw [wrote, deepEq_obj_aligned s s' (hreg s hgood.1 s' hs').2.1 (hreg s hgood.1 s' hs').1]
+    have hpat : patched m.keys s s s' none = s' :=
+      patched_now m.keys hreg.1 s s' (hreg.sub hgood.1) (hreg.sub hs') (fun k a b ha hb => ((hreg.agree hgood.1 hs') k a b ha hb).1)
+    have hwr : wrote m.keys s s' none = !(Val.deepEq (.obj s') (.obj s)) := by
+      rw [deepEq_wrote m.keys s s' (hreg.nodup hgood.1) (hreg.nodup hs') (hreg.sub hgood.1) (hreg.sub hs')]
       simp
     refine ⟨_, TIReach.now (b := Val.deepEq (.obj s') (.obj s)) htc htcp hstat hq
       (by rw [hst]; exact hta) (by rw [hst]; exact hsame), ?_⟩
     refine ⟨?_, hst, ?_, ?_⟩
-    · show encFields s' = encFields (patched s s s' none)
+    · show encFields s' = encFields (patched m.keys s s s' none)
       rw [hpat]
     · show tc.version + _ = v + _
       rw [hve, hwr]
@@ -831,20 +928,14 @@ theorem ireach_forward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Re
     simp only [CopyGood] at hrun
     obtain ⟨hseen, hplan⟩ := hrun
     have hes : e.state ∈ m.states := hplan e (List.mem_of_getElem? hpl)
-    obtain ⟨hnd, hk, hf⟩ := hreg seen hseen e.state hes
-    obtain ⟨hnd2, hk2, hf2⟩ := hreg s hgood.1 e.state hes
-    obtain ⟨hnd3, hk3, hf3⟩ := hreg s hgood.1 seen hseen
-    have hcmp : Comparable seen e.state := fun k a b ha hb => (hf k a b ha hb).2
-    have hkeys : ∀ kv ∈ s, (lookup seen kv.1).isSome = true ∧ (lookup e.state kv.1).isSome = true :=
-      fun kv hkv => ⟨keys_isSome hk3 hkv, keys_isSome hk2 hkv⟩
-    obtain ⟨hp1, hp2⟩ := tpatched_enc seen e.state e.writes hcmp s (fun kv hkv _ => hkeys kv hkv)
-      (fun kv hkv _ => (hkeys kv hkv).2)
-    refine ⟨_, TIReach.write (e := e.enc) (seen := encFields seen) (t' := encFields (patched s seen e.state e.writes))
-      (w := wrote s seen e.state e.writes) htc htcp hs1 ?_ ?_ hs5 ?_ ?_, ?_⟩
+    have hcmp : Comparable seen e.state := fun k a b ha hb => ((hreg.agree hseen hes) k a b ha hb).2
+    obtain ⟨hp1, hp2⟩ := tpatched_enc seen e.state e.writes hcmp s m.keys
+    refine ⟨_, TIReach.write (e := e.enc) (seen := encFields seen) (t' := encFields (patched m.keys s seen e.state e.writes))
+      (w := wrote m.keys seen e.state e.writes) htc htcp hs1 ?_ ?_ hs5 ?_ ?_, ?_⟩
     · rw [hs2, hs3]; simp [List.getElem?_map, hpl]
     · rw [hve, hs4]; exact hnr
     · rw [hst]; exact hp1
-    · rw [hst]; exact hp2
+    · exact hp2
     · refine ⟨rfl, hst, ?_, ?_⟩
       · show tc.version + _ = v + _
         rw [hve]
@@ -895,7 +986,7 @@ command to run has started `maxc` already). -/
 structure TOk (tm : TMachine) (maxc : Nat) (tc : TCfg) : Prop where
   state : tc.state ∈ tm.states
   plan : ∀ c ∈ tc.copies, ∀ e ∈ c.plan, e.state ∈ tm.states ∧
-    ∀ ws, e.writes = some ws → ∀ k ∈ ws, k ∈ tc.state.map Prod.fst
+    ∀ ws, e.writes = some ws → ∀ k ∈ ws, k ∈ tm.keys
   queue : ∀ c ∈ tc.copies, (∀ e ∈ c.queue, e ∈ tm.commands) ∧ ∀ e ∈ c.emits, e ∈ tm.commands
   budget : ∀ c ∈ tc.copies, ¬ (c.status = "idle" ∧ maxc ≤ c.started)
 
@@ -962,10 +1053,10 @@ theorem ireach_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.R
       have hgood := hrs.good hinit
       have hokn := hok _ (TIReach.now hr hcp hst hq hta hsame)
       have hs'm : s' ∈ m.states := mem_states_of_enc hokn.state
-      have hpat := patched_now s s' (hreg s hgood.1 s' hs'm).2.1 (hreg s hgood.1 s' hs'm).1
-        (fun k a b ha hb => ((hreg s hgood.1 s' hs'm).2.2 k a b ha hb).1)
-      have hwr : wrote s s s' none = !(Val.deepEq (.obj s') (.obj s)) := by
-        rw [wrote, deepEq_obj_aligned s s' (hreg s hgood.1 s' hs'm).2.1 (hreg s hgood.1 s' hs'm).1]
+      have hpat : patched m.keys s s s' none = s' :=
+        patched_now m.keys hreg.1 s s' (hreg.sub hgood.1) (hreg.sub hs'm) (fun k a b ha hb => ((hreg.agree hgood.1 hs'm) k a b ha hb).1)
+      have hwr : wrote m.keys s s' none = !(Val.deepEq (.obj s') (.obj s)) := by
+        rw [deepEq_wrote m.keys s s' (hreg.nodup hgood.1) (hreg.nodup hs'm) (hreg.sub hgood.1) (hreg.sub hs'm)]
         simp
       have hb : b = Val.deepEq (.obj s') (.obj s) := by
         have := same_states hreg hgood.1 hs'm
@@ -979,7 +1070,7 @@ theorem ireach_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.R
         exact mem_commands_of_enc this
       refine ⟨_, _, _, s, IReach.now hrs hscp hn ha hem0 hs'm (by rw [hpat]; exact hs'm), ?_⟩
       refine ⟨?_, ?_, ?_, hcr.set (SCopy.rel_settle' tcp _ _ rest0 em0 rfl (by rw [hn0]))⟩
-      · show encFields s' = encFields (patched s s s' none)
+      · show encFields s' = encFields (patched m.keys s s s' none)
         rw [hpat]
       · exact hs
       · show cfg.version + _ = v + _
@@ -1056,11 +1147,9 @@ theorem ireach_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.R
         have hall : ∀ x ∈ e :: es', x.state ∈ m.states := by
           intro x hx
           exact mem_states_of_enc ((hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).1)
-        have hwk : ∀ x ∈ e :: es', WritesKnown s x := by
+        have hwk : ∀ x ∈ e :: es', WritesKnown m.keys x := by
           intro x hx ws hws k hk
-          have := (hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).2 ws hws k hk
-          rw [hs] at this
-          simpa [encFields_keys] using this
+          exact (hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).2 ws hws k hk
         refine ⟨s, v, _, prev, IReach.start hrs hscp hn ha hem0 hall hwk, hs, hpr, hve, hcr.set ?_⟩
         refine ⟨rfl, ?_, rfl, ?_, ?_, rfl, rfl, ?_⟩
         · rw [← hes]
@@ -1099,23 +1188,17 @@ theorem ireach_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.R
     simp only [CopyGood] at hrun
     obtain ⟨hsseen, hplan⟩ := hrun
     have hes : e0.state ∈ m.states := hplan e0 (List.mem_of_getElem? he0)
-    obtain ⟨hnd2, hk2, hf2⟩ := hreg s hgood.1 e0.state hes
-    obtain ⟨hnd3, hk3, hf3⟩ := hreg s hgood.1 sseen hsseen
-    obtain ⟨hnd, hk, hf⟩ := hreg sseen hsseen e0.state hes
-    have hcmp : Comparable sseen e0.state := fun k a b ha hb => (hf k a b ha hb).2
-    have hkeys : ∀ kv ∈ s, (lookup sseen kv.1).isSome = true ∧ (lookup e0.state kv.1).isSome = true :=
-      fun kv hkv => ⟨keys_isSome hk3 hkv, keys_isSome hk2 hkv⟩
-    obtain ⟨hp1, hp2⟩ := tpatched_enc sseen e0.state e0.writes hcmp s (fun kv hkv _ => hkeys kv hkv)
-      (fun kv hkv _ => (hkeys kv hkv).2)
+    have hcmp : Comparable sseen e0.state := fun k a b ha hb => ((hreg.agree hsseen hes) k a b ha hb).2
+    obtain ⟨hp1, hp2⟩ := tpatched_enc sseen e0.state e0.writes hcmp s m.keys
     have hp' := hp
     have hw' := hw
-    rw [hs] at hp' hw'
-    have ht' : t' = encFields (patched s sseen e0.state e0.writes) := by
-      simp only [IEff.enc] at hp'; rw [hp1] at hp'; exact (Option.some.inj hp').symm
-    have hwe : w = wrote s sseen e0.state e0.writes := by
-      simp only [IEff.enc] at hw'; rw [hp2] at hw'; exact (Option.some.inj hw').symm
+    rw [hs] at hp'
+    have ht' : t' = encFields (patched m.keys s sseen e0.state e0.writes) := by
+      simp only [IEff.enc] at hp'; change tpatched _ _ _ _ m.keys = _ at hp'; rw [hp1] at hp'; exact (Option.some.inj hp').symm
+    have hwe : w = wrote m.keys sseen e0.state e0.writes := by
+      simp only [IEff.enc] at hw'; change twrote _ _ _ m.keys = _ at hw'; rw [hp2] at hw'; exact (Option.some.inj hw').symm
     have hokn := hok _ (TIReach.write hr hcp hst hpl hnr hseen hp hw)
-    have hpm : patched s sseen e0.state e0.writes ∈ m.states := by
+    have hpm : patched m.keys s sseen e0.state e0.writes ∈ m.states := by
       apply mem_states_of_enc
       rw [← ht']
       exact hokn.state

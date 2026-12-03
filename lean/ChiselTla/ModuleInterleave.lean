@@ -19,6 +19,8 @@ structure IShape where
   copies : Nat
   maxCommands : Nat
   rank : Option (List String)
+  /-- the fields of the state schema (`Keys`), in the order the schema declares them -/
+  keys : List String
   /-- the text after `CommandOK(c) == `: the schema of the command, as `Compiler.schema` writes it -/
   commandOK : List Char
   nStates : Nat
@@ -41,9 +43,10 @@ def IShape.actionLines (sh : IShape) : List String :=
   [ "        /\\ status = All(\"idle\") /\\ pc = All(0) /\\ snap = All(state) /\\ plan = All(<<>>) /\\ readVersion = All(0)",
     "        /\\ queue = [p \\in 1..".append (n ++ " |-> <<Copies[p]>>] /\\ emits = All(<<>>) /\\ started = All(0)"),
     "Seen(p) == IF pc[p] = 0 THEN snap[p] ELSE plan[p][pc[p]].state",
-    "Changed(p, e, k) == IF e.hasWrites THEN (\\E i \\in 1..Len(e.writes): e.writes[i] = k) ELSE e.state[k] # Seen(p)[k]",
-    "Patched(p, e) == [k \\in DOMAIN state |-> IF Changed(p, e, k) THEN e.state[k] ELSE state[k]]",
-    "Wrote(p, e) == \\E k \\in DOMAIN state: Changed(p, e, k)",
+    "Keys == {".append (", ".intercalate (sh.keys.map fun k => String.ofList (renderString k)) ++ "}"),
+    "Changed(p, e, k) == IF e.hasWrites THEN (\\E i \\in 1..Len(e.writes): e.writes[i] = k) ELSE (IF k \\in DOMAIN e.state THEN (IF k \\in DOMAIN Seen(p) THEN e.state[k] # Seen(p)[k] ELSE TRUE) ELSE k \\in DOMAIN Seen(p))",
+    "Patched(p, e) == [k \\in {j \\in Keys: IF Changed(p, e, j) THEN j \\in DOMAIN e.state ELSE j \\in DOMAIN state} |-> IF Changed(p, e, k) THEN e.state[k] ELSE state[k]]",
+    "Wrote(p, e) == \\E k \\in Keys: Changed(p, e, k)",
     "Pend(p) == queue[p] \\o emits[p]",
     "Settle(p, q) == status' = [status EXCEPT ![p] = IF q = <<>> THEN \"finished\" ELSE \"idle\"] /\\ queue' = [queue EXCEPT ![p] = q]",
     "Begin(p) == /\\ status[p] = \"idle\"",
@@ -89,7 +92,7 @@ def IShape.lines (sh : IShape) : List Pattern :=
     textLine sh.queueLine,
     setPattern "StateOK == state \\in " sh.nStates "",
     setPattern ("PlanOK == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): plan[p][i].state \\in ") sh.nStates "",
-    textLine ("WritesKnown == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in DOMAIN state") ]
+    textLine ("WritesKnown == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in Keys") ]
   ++ indexed sh.nInvs (fun i => [.lit ("Inv".toList ++ nat i ++ " == ".toList), .hole, lits "\n"])
   ++ sh.trs.zipIdx.map (fun (k, i) => trPatternWith "Trans" i k)
   ++ [ [lits "===="] ]

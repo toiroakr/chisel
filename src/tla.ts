@@ -242,7 +242,6 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
 }): TlaModule {
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
-  if (hasOptional(machine.state as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional state fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
@@ -275,9 +274,10 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `        /\\ status = All("idle") /\\ pc = All(0) /\\ snap = All(state) /\\ plan = All(<<>>) /\\ readVersion = All(0)`,
     `        /\\ queue = [p \\in 1..${copies} |-> <<Copies[p]>>] /\\ emits = All(<<>>) /\\ started = All(0)`,
     "Seen(p) == IF pc[p] = 0 THEN snap[p] ELSE plan[p][pc[p]].state",
-    "Changed(p, e, k) == IF e.hasWrites THEN (\\E i \\in 1..Len(e.writes): e.writes[i] = k) ELSE e.state[k] # Seen(p)[k]",
-    "Patched(p, e) == [k \\in DOMAIN state |-> IF Changed(p, e, k) THEN e.state[k] ELSE state[k]]",
-    "Wrote(p, e) == \\E k \\in DOMAIN state: Changed(p, e, k)",
+    `Keys == ${set(Object.keys((machine.state as unknown as { shape: object }).shape).map(field => JSON.stringify(field)))}`,
+    "Changed(p, e, k) == IF e.hasWrites THEN (\\E i \\in 1..Len(e.writes): e.writes[i] = k) ELSE (IF k \\in DOMAIN e.state THEN (IF k \\in DOMAIN Seen(p) THEN e.state[k] # Seen(p)[k] ELSE TRUE) ELSE k \\in DOMAIN Seen(p))",
+    "Patched(p, e) == [k \\in {j \\in Keys: IF Changed(p, e, j) THEN j \\in DOMAIN e.state ELSE j \\in DOMAIN state} |-> IF Changed(p, e, k) THEN e.state[k] ELSE state[k]]",
+    "Wrote(p, e) == \\E k \\in Keys: Changed(p, e, k)",
     "Pend(p) == queue[p] \\o emits[p]",
     "Settle(p, q) == status' = [status EXCEPT ![p] = IF q = <<>> THEN \"finished\" ELSE \"idle\"] /\\ queue' = [queue EXCEPT ![p] = q]",
     "Begin(p) == /\\ status[p] = \"idle\"",
@@ -301,7 +301,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `QueueOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])`,
     `StateOK == ${stateOK}`,
     `PlanOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): plan[p][i].state \\in ${stateSet}`,
-    `WritesKnown == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in DOMAIN state`,
+    `WritesKnown == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in Keys`,
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     "====",
