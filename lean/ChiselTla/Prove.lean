@@ -33,6 +33,10 @@ inductive FieldKind where
   | int64
   /-- `c.literal(v)`: the one value `v`, a boolean, a safe integer or a string (`value = v`). -/
   | lit (v : Val)
+  /-- `c.array(element)`: a sequence whose elements are each of the element kind, with a length from `lo` to `hi` (what `integralBounds`
+  reads off its invariants, which `Compiler.schema` writes as `Len(value) >= lo /\ Len(value) <= hi` beside the invariants themselves). The
+  invariants of the array are a `refined` around it, as for any field. -/
+  | arr (elem : FieldKind) (lo : Nat) (hi : Option Nat)
 
 /-- A boolean, an integer or a string: the values a literal field can hold in a machine. -/
 def Val.scalar : Val → Bool
@@ -54,6 +58,7 @@ def FieldKind.ty : FieldKind → Ty
   | .obj _ => .obj
   | .int64 => .int
   | .lit v => v.ty
+  | .arr _ _ _ => .arr
 
 /-- Whether a record has to hold the field: only one that may be left out does not. -/
 def FieldKind.required : FieldKind → Bool
@@ -86,6 +91,7 @@ def FieldKind.ok : FieldKind → Val → Prop
   | .obj fs, .obj r => FlatSchema.sok fs r
   | .int64, .int n => int64Ok n = true
   | .lit v, w => w = v
+  | .arr e lo hi, .arr xs => lo ≤ xs.length ∧ (∀ h, hi = some h → xs.length ≤ h) ∧ ∀ x ∈ xs, e.ok x
   | _, _ => False
 termination_by k => sizeOf k
 
@@ -113,6 +119,7 @@ def FieldKind.tok : FieldKind → TVal → Prop
   | .obj fs, w => ∃ t, w = TVal.ofRec t ∧ FlatSchema.tok fs t
   | .int64, .int n => int64Ok n = true
   | .lit v, w => w = v.enc
+  | .arr e lo hi, .seq ws => lo ≤ ws.length ∧ (∀ h, hi = some h → ws.length ≤ h) ∧ ∀ w ∈ ws, e.tok w
   | _, _ => False
 termination_by k => sizeOf k
 
@@ -140,6 +147,7 @@ theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = 
   | .obj _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .int64, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .lit w, v, h => by simp only [FieldKind.ok] at h; subst h; rfl
+  | .arr _ _ _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
 
 /-- The fields a kind holds, where it is an object (with or without invariants of its own). -/
 def FieldKind.fields? : FieldKind → Option FlatSchema
@@ -164,6 +172,7 @@ theorem FieldKind.fields_of_ok : ∀ (sc : FieldKind) (fs : FlatSchema) (v : Val
   | .optional _, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .int64, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .lit _, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .arr _ _ _, _, _, h, _ => by simp [FieldKind.fields?] at h
 
 /-- The kind a path of the state or the command reaches: every field on the way is required (a field that may be left out has no
 kind a rule can read, as `gammaOf` always left it out) and every one before the last is an object. -/
@@ -224,14 +233,73 @@ def selfSchema (b : FieldKind) : Schema
   | ⟨.local "self", p :: ps⟩ => b.fields?.bind (fun fs => (pathKind fs (p :: ps)).map FieldKind.ty)
   | _ => none
 
+/-- The kind of the elements, where a kind is an array (with or without invariants of its own). -/
+def FieldKind.elemTy? : FieldKind → Option Ty
+  | .arr e _ _ => some e.ty
+  | .refined b _ => b.elemTy?
+  | _ => none
+
+/-- The arrays an invariant of a field reads through a quantifier: the value `self` where the field is an array, and an array field of `self` (at any
+depth, every field on the way required) where it is an object, each named by the kind of its elements. -/
+def selfElems (b : FieldKind) : Elems
+  | ⟨.local "self", []⟩ => b.elemTy?
+  | ⟨.local "self", p :: ps⟩ => b.fields?.bind (fun fs => (pathKind fs (p :: ps)).bind FieldKind.elemTy?)
+  | _ => none
+
+theorem FieldKind.elems_of_ok : ∀ (sc : FieldKind) (t : Ty) (v : Val), sc.elemTy? = some t → sc.ok v →
+    ∃ xs, v = .arr xs ∧ ∀ x ∈ xs, x.ty = t
+  | .arr e lo hi, t, v, h, hv => by
+    simp only [FieldKind.elemTy?, Option.some.injEq] at h
+    subst h
+    cases v <;> simp only [FieldKind.ok] at hv
+    rename_i xs
+    exact ⟨xs, rfl, fun x hx => FieldKind.ty_of_ok e x (hv.2.2 x hx)⟩
+  | .refined b rs, t, v, h, hv => by
+    simp only [FieldKind.elemTy?] at h
+    simp only [FieldKind.ok] at hv
+    exact FieldKind.elems_of_ok b t v h hv.1
+  | .int, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .bool, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .enum _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .str, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .optional _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .obj _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .int64, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+  | .lit _, _, _, h, _ => by simp [FieldKind.elemTy?] at h
+
+theorem selfEnv_elemTyped {b : FieldKind} {v : Val} (h : b.ok v) : (selfEnv v).ElemTyped (selfElems b) := by
+  intro p t hp
+  obtain ⟨root, path⟩ := p
+  match root, path, hp with
+  | .local n, [], hp =>
+    by_cases hn : n = "self"
+    · subst hn
+      simp only [selfElems] at hp
+      obtain ⟨xs, rfl, hxs⟩ := FieldKind.elems_of_ok b t v hp h
+      exact ⟨xs, by simp [selfEnv, Env.read, lookup, Val.get], hxs⟩
+    · simp [selfElems, hn] at hp
+  | .local n, k :: ks, hp =>
+    by_cases hn : n = "self"
+    · subst hn
+      simp only [selfElems, Option.bind_eq_some_iff] at hp
+      obtain ⟨fs, hfs, sc, hsc, hel⟩ := hp
+      obtain ⟨r, rfl, hr⟩ := FieldKind.fields_of_ok b fs v hfs h
+      obtain ⟨v', hv', hok⟩ := FlatSchema.typed_path (k :: ks) fs r sc hr hsc
+      obtain ⟨xs, rfl, hxs⟩ := FieldKind.elems_of_ok sc t v' hel hok
+      exact ⟨xs, by simpa [selfEnv, Env.read, lookup] using hv', hxs⟩
+    · simp [selfElems, hn] at hp
+  | .state, _, hp => simp [selfElems] at hp
+  | .command, _, hp => simp [selfElems] at hp
+
 mutual
 /-- The invariants of a field are typed, and within the range the typed fragment reads (`Rule.ok`, `Rule.fits`), which the agreement of the two
 sides needs (a typed linear term may leave the range of TLC's integers while TypeScript computes it). -/
 def FieldKind.Good : FieldKind → Prop
-  | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
+  | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.okIn (selfSchema b) (selfElems b) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
   | .optional b => b.Good
   | .obj fs => FlatSchema.Good fs
   | .lit v => v.scalar = true ∧ ∀ n, v = .int n → safeInt n = true
+  | .arr e _ _ => e.Good
   | _ => True
 termination_by k => sizeOf k
 
@@ -288,7 +356,7 @@ theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.o
     have key : b.ok v → ∀ r ∈ rs, (r.ts (selfEnv v) = true ↔ r.translate.eval (selfTEnv v.enc) = some true) := by
       intro hb r hmem
       obtain ⟨hok, hfit⟩ := hr r hmem
-      have h := Rule.agree (selfEnv_typed hb) r hok (hfit v hb)
+      have h := Rule.agreeIn r (selfEnv_typed hb) (selfEnv_elemTyped hb) hok (hfit v hb)
       have henc : (selfEnv v).enc = selfTEnv v.enc := rfl
       rw [henc] at h
       rw [h]; simp
@@ -339,6 +407,18 @@ theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.o
     simp only [FieldKind.Good] at hg
     simp only [FieldKind.ok, FieldKind.tok]
     exact ⟨fun h => by rw [h], Val.enc_inj_scalar w hg.1 v⟩
+  | .arr e lo hi, hg, v => by
+    simp only [FieldKind.Good] at hg
+    cases v with
+    | arr xs =>
+      simp only [FieldKind.ok, FieldKind.tok, Val.enc, encList_eq, List.length_map, List.mem_map]
+      constructor
+      · rintro ⟨h1, h2, h3⟩
+        exact ⟨h1, h2, fun w ⟨x, hx, hw⟩ => hw ▸ (FieldKind.ok_iff e hg x).mp (h3 x hx)⟩
+      · rintro ⟨h1, h2, h3⟩
+        exact ⟨h1, h2, fun x hx => (FieldKind.ok_iff e hg x).mpr (h3 x.enc ⟨x, hx, rfl⟩)⟩
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
 termination_by sc => sizeOf sc
 
 theorem FlatSchema.sok_iff (S : FlatSchema) (hg0 : S.Good) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
@@ -450,6 +530,60 @@ example : ¬ ordered.ok (.obj [("lo", .int 3), ("hi", .int 2)]) := by
   revert this
   decide +kernel
 
+/-- `c.array(c.int()).max(2).refine(v => v.$all(n => n.$gte(0)))`: the length bound is `lo`/`hi`, the rule on the elements reads each as the local `n` through a
+quantifier over `self` (`selfElems` names the elements, `Rule.okIn` types the body), so it is `Good`, both sides accept `[1, 2]`, and both refuse
+`[1, -2]` (an element the rule refuses) and `[1, 2, 3]` (a length past the bound). -/
+def nonnegItems : FieldKind :=
+  .refined (.arr .int 0 (some 2)) [Rule.all (.pos ⟨.local "self", []⟩) "n" (.cmp .ge (.pos ⟨.local "n", []⟩) (.lit (.int 0)))]
+
+example : nonnegItems.Good := by
+  simp only [nonnegItems, FieldKind.Good]
+  refine ⟨by simp [FieldKind.Good], fun r hr => ?_⟩
+  simp only [List.mem_singleton] at hr
+  subst hr
+  refine ⟨by decide +kernel, fun v hv => ?_⟩
+  have hel := selfEnv_elemTyped hv
+  simp only [Rule.fits]
+  cases hts : (Term.pos ⟨.local "self", []⟩).ts (selfEnv v) with
+  | none => simp [hts]
+  | some w =>
+    cases w with
+    | arr xs =>
+      simp only [hts]
+      intro x hx
+      obtain ⟨xs', hxs', hty⟩ := hel ⟨.local "self", []⟩ .int (by simp [selfElems, nonnegItems, FieldKind.elemTy?, FieldKind.ty])
+      have hxs : xs' = xs := by
+        simp only [Term.ts, selfEnv, Env.read, lookup, Val.get] at hts hxs'
+        simp_all
+      subst hxs
+      cases x with
+      | int k => simp [Rule.fits, Term.fits, Term.ranked, Term.ts, Env.read, Env.bind, Val.get, lookup]
+      | _ => have := hty _ hx; simp [Val.ty] at this
+    | _ => simp [hts]
+
+example : nonnegItems.ok (.arr [.int 1, .int 2]) := by
+  simp only [nonnegItems, FieldKind.ok]
+  refine ⟨⟨by simp, by simp, ?_⟩, ?_⟩
+  · intro x hx; simp at hx; rcases hx with rfl | rfl <;> simp [FieldKind.ok, safeInt]
+  · intro r hr; simp at hr; subst hr; decide +kernel
+
+example : ¬ nonnegItems.ok (.arr [.int 1, .int (-2)]) := by
+  simp only [nonnegItems, FieldKind.ok]
+  rintro ⟨-, h⟩
+  have := h _ (List.mem_singleton_self _)
+  revert this
+  decide +kernel
+
+example : ¬ nonnegItems.ok (.arr [.int 1, .int 2, .int 3]) := by
+  simp only [nonnegItems, FieldKind.ok]
+  rintro ⟨⟨-, h, -⟩, -⟩
+  have := h 2 rfl
+  simp at this
+
+/-- A rule on a whole record reads an array field through a quantifier over `self.items`: the elements are named by the kind of the field. -/
+example : selfElems (.obj [("items", .arr .int 0 none)]) ⟨.local "self", ["items"]⟩ = some .int := by
+  simp [selfElems, FieldKind.fields?, pathKind, lookup, FieldKind.required, FieldKind.elemTy?, FieldKind.ty]
+
 /-- `{kind: literal("order")}` holds `"order"` and nothing else, and `int64` holds 2^62 where an integer of the safe range does not. -/
 example : (FieldKind.lit (.tag "order")).ok (.tag "order") := by simp [FieldKind.ok]
 example : ¬ (FieldKind.lit (.tag "order")).ok (.tag "cart") := by simp [FieldKind.ok]
@@ -515,7 +649,7 @@ def RecSchema.tok (S : RecSchema) (t : TRec) : Prop :=
 
 /-- The invariants of the record are typed, and in range, for every record its fields allow (`FieldKind.Good` of `.refined (.obj fields) rules`). -/
 def RecSchema.Good (S : RecSchema) : Prop :=
-  S.fields.Good ∧ ∀ q ∈ S.rules, q.ok (selfSchema (.obj S.fields)) = true ∧ ∀ v, (FieldKind.obj S.fields).ok v → q.fits (selfEnv v)
+  S.fields.Good ∧ ∀ q ∈ S.rules, q.okIn (selfSchema (.obj S.fields)) (selfElems (.obj S.fields)) = true ∧ ∀ v, (FieldKind.obj S.fields).ok v → q.fits (selfEnv v)
 
 theorem RecSchema.sok_iff (S : RecSchema) (hg : S.Good) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
   obtain ⟨hgf, hgr⟩ := hg
@@ -525,7 +659,7 @@ theorem RecSchema.sok_iff (S : RecSchema) (hg : S.Good) (r : Rec) : S.sok r ↔ 
     intro hb q hmem
     obtain ⟨hok, hfit⟩ := hgr q hmem
     have hb' : (FieldKind.obj S.fields).ok (.obj r) := by simpa only [FieldKind.ok] using hb
-    have h := Rule.agree (selfEnv_typed hb') q hok (hfit _ hb')
+    have h := Rule.agreeIn q (selfEnv_typed hb') (selfEnv_elemTyped hb') hok (hfit _ hb')
     have henc : (selfEnv (.obj r)).enc = selfTEnv (TVal.ofRec (encFields r)) := rfl
     rw [henc] at h
     rw [h]; simp
