@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.3.6
+
+### Patch Changes
+
+- 19b6b08: `checkInterleavingsTla` now follows the commands a command emits: each copy keeps a queue of the commands it still has to run, as `checkInterleavings` does, instead of reporting `undetermined`. A copy that runs past `maxCommands` leaves the result `undetermined`, and an emitted value that is not a command of the machine is `broken`.
+- 4f1d6d1: The TLA+ translation now takes `<`, `<=`, `>` and `>=` on strings, enums and booleans: text is ordered by its place in a `Rank` table of the strings the module writes, sorted by code point as `compareText` orders them (NFC text, not the UTF-16 order of a native `<`), and a boolean has no order (`<` and `>` never hold, `<=` and `>=` hold when the two are equal). Values of two kinds are still refused, and `prove-machine` still orders integers only.
+
 ## 0.3.5
 
 ### Patch Changes
