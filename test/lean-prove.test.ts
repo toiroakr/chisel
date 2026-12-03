@@ -46,9 +46,9 @@ describe("proveEquivalent: two models answering alike, proved in Lean", () => {
   });
 
   it("is undetermined, naming the construct, where the translation has none", async () => {
-    const halved = model("halved", input => c.quotient(input.a, 2));
+    const halved = model("rounded", input => c.round(input.a, 0, "half-up"));
     const result = await proveEquivalent(halved, halved, schema, { lean: "/nonexistent/lean" });
-    expect(result).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation quotient" });
+    expect(result).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation round" });
   });
 
   it("states an answer written as an object part by part", () => {
@@ -120,8 +120,8 @@ describe("proveProperty: laws and inductions over every input, proved in Lean", 
 
   it("is undetermined where there is no lean, and names a construct it cannot translate", async () => {
     expect(await proveProperty(commutative, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("no lean executable") });
-    const halved: Property = { kind: "relation", left: model("h", i => c.quotient(i.a, 2)), operator: "==", right: model("h", i => c.quotient(i.a, 2)) };
-    expect(await proveProperty(halved, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation quotient" });
+    const halved: Property = { kind: "relation", left: model("h", i => c.round(i.a, 0, "half-up")), operator: "==", right: model("h", i => c.round(i.a, 0, "half-up")) };
+    expect(await proveProperty(halved, pair, { lean: "/nonexistent/lean" })).toMatchObject({ status: "undetermined", reason: "Lean has no translation of the operation round" });
   });
 
   withLean("proves commutativity, associativity and a conditional monotonicity of addition and clamping", async () => {

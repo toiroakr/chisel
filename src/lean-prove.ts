@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
+import { fractionOf, isRational } from "./exact.js";
 import { interpret, nodeOf } from "./model.js";
 import type { ObjectSchema, ObjectShape } from "./schema.js";
-import { holds, isTerm, termData } from "./rule.js";
+import { holds, isDecimal, isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 
 // Proof obligations written in Lean 4 from the models chisel already reads, and discharged by a `lean` the caller has. Lean is never a
@@ -30,7 +31,7 @@ class Refusal extends Error {}
 
 const refuse = (what: string): never => { throw new Refusal(what); };
 
-type Kind = "int" | "bool" | "string" | "unit" | "other";
+type Kind = "int" | "decimal" | "rational" | "bool" | "string" | "unit" | "other";
 interface Binding { readonly text: string; readonly schema: AnySchema }
 interface Operand { readonly text: string; readonly kind: Kind }
 interface Scope {
@@ -45,6 +46,8 @@ interface Scope {
   // The models normalise text (`concat`, a string they bind or construct), so `nfc` is a function of the theorem that stands for it.
   nfc: boolean;
   helpers: Set<string>;
+  // Every number the models and rules write, as `numerator/denominator`: the places a decimal of a scale is cut between two whole steps.
+  readonly constants: Set<string>;
 }
 
 const OPERATORS: Readonly<Record<string, string>> = { "<": "<", "<=": "≤", ">": ">", ">=": "≥", "==": "=", "!=": "≠" };
@@ -52,6 +55,7 @@ const SAFE = 9007199254740991;
 const INT64 = ["-9223372036854775808", "9223372036854775807"] as const;
 
 const HELPERS: Readonly<Record<string, string>> = {
+  intCut: "theorem int_cut (k f : Int) : (k : Rat) ≤ (f : Rat) ∨ ((f + 1 : Int) : Rat) ≤ (k : Rat) := by\n  rcases (by omega : k ≤ f ∨ f + 1 ≤ k) with h | h\n  · exact Or.inl (Rat.intCast_le_intCast.mpr h)\n  · exact Or.inr (Rat.intCast_le_intCast.mpr h)\n",
   strContains: "def listInfix (p : List Char) : List Char → Bool\n  | [] => p.isPrefixOf []\n  | c :: cs => p.isPrefixOf (c :: cs) || listInfix p cs\ndef strContains (p s : String) : Bool := listInfix p.toList s.toList\n",
 };
 
@@ -79,9 +83,24 @@ function integer(value: number | bigint): string {
   return value < 0 ? `(${value})` : `${value}`;
 }
 
+// A value of Rat: a decimal and a rational are both the exact fraction they hold.
+function fraction(value: number | bigint | { toString(): string }, scope: Scope): string {
+  const exact = fractionOf(value as never);
+  scope.constants.add(`${exact.numerator}/${exact.denominator}`);
+  const numerator = exact.numerator < 0n ? `(${exact.numerator})` : `${exact.numerator}`;
+  return exact.denominator === 1n ? `(${numerator} : Rat)` : `((${numerator} : Rat) / ${exact.denominator})`;
+}
+
+const NUMERIC: ReadonlySet<Kind> = new Set<Kind>(["int", "decimal", "rational"]);
+// What ordering two values reads as one number: a decimal is compared exactly with a whole number, and a rational with a rational only.
+function alike(left: Kind, right: Kind): boolean { return left === right || (left === "decimal" && right === "int") || (left === "int" && right === "decimal"); }
+const asRat = (operand: Operand): Operand => operand.kind === "int" ? { text: `((${operand.text} : Int) : Rat)`, kind: "decimal" } : operand;
+
 function kindOf(schema: AnySchema): Kind {
   switch (schema.kind) {
     case "integer": case "int64": return "int";
+    case "decimal": return "decimal";
+    case "rational": return "rational";
     case "boolean": return "bool";
     case "string": case "rawString": case "enum": return "string";
     case "literal": return schema.value === null ? "unit" : typeof schema.value === "string" ? "string" : typeof schema.value === "number" ? "int" : "bool";
@@ -106,6 +125,7 @@ function fieldsOf(schema: AnySchema): readonly { readonly name: string; readonly
 function tyText(schema: AnySchema): string {
   switch (schema.kind) {
     case "integer": case "int64": return "Int";
+    case "decimal": case "rational": return "Rat";
     case "boolean": return "Bool";
     case "string": case "rawString": case "enum": return "String";
     case "literal": return schema.value === null ? "Unit" : kindOf(schema) === "string" ? "String" : kindOf(schema) === "int" ? "Int" : "Bool";
@@ -160,19 +180,21 @@ function place(path: readonly string[], measure: string, scope: Scope): Operand 
 
 // `exact`: text a relation compares is the literal as written, where a comparison reads it as NFC (`startsWith` in `relationHolds` does not normalise).
 function operand(value: unknown, scope: Scope, exact = false): Operand {
-  if (typeof value === "number" || typeof value === "bigint") return { text: integer(value), kind: "int" };
+  if (typeof value === "number" || typeof value === "bigint") { if (Number.isSafeInteger(Number(value))) scope.constants.add(`${value}/1`); return { text: integer(value), kind: "int" }; }
   if (typeof value === "boolean") return { text: String(value), kind: "bool" };
   if (typeof value === "string") return { text: text(exact ? value : value.normalize("NFC")), kind: "string" };
+  if (isDecimal(value)) return { text: fraction(value, scope), kind: "decimal" };
+  if (isRational(value)) return { text: fraction(value, scope), kind: "rational" };
   if (isTerm(value)) {
     const data = termData(value);
     if (data.kind === "position") return place(data.path, data.measure, scope);
-    const parts = data.parts.map(part => {
-      const at = place(part.path, part.measure, scope);
-      if (at.kind !== "int") return refuse(`a sum of ${at.schema.kind} values`);
-      return `${integer(part.coefficient)} * ${at.text}`;
-    });
-    const constant = typeof data.constant === "number" ? data.constant : refuse("a decimal constant");
-    return { text: `(${[...parts, integer(constant)].join(" + ")})`, kind: "int" };
+    const placed = data.parts.map(part => ({ coefficient: part.coefficient, at: place(part.path, part.measure, scope) }));
+    for (const { at } of placed) if (at.kind !== "int" && at.kind !== "decimal") return refuse(`a sum of ${at.schema.kind} values`);
+    const decimal = isDecimal(data.constant) || placed.some(({ at }) => at.kind === "decimal");
+    if (!decimal && typeof data.constant !== "number") return refuse("a constant of a sum that is not a number");
+    const parts = placed.map(({ coefficient, at }) => `${integer(coefficient)} * ${decimal ? asRat(at).text : at.text}`);
+    const constant = decimal ? fraction(data.constant as never, scope) : integer(data.constant as number);
+    return { text: `(${[...parts, constant].join(" + ")})`, kind: decimal ? "decimal" : "int" };
   }
   return refuse(`the operand ${typeof value}`);
 }
@@ -186,13 +208,18 @@ function withLocal<T>(name: string, binding: Binding, scope: Scope, run: () => T
 function proposition(rule: Rule, scope: Scope): string {
   switch (rule.kind) {
     case "compare": {
-      const left = operand(rule.left, scope);
-      const right = operand(rule.right, scope);
-      if (left.kind !== "other" && right.kind !== "other" && left.kind !== right.kind) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
-      if (rule.operator !== "==" && rule.operator !== "!=" && (left.kind !== "int" || right.kind !== "int")) {
-        return refuse(`the order of ${left.kind === "int" ? right.kind : left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
+      // A plain number a decimal is compared with is the exact decimal it is written as (`0.5`), which is no integer.
+      const plain = (value: unknown, other: Operand): Operand => typeof value === "number" && other.kind === "decimal" && Number.isFinite(value) ? { text: fraction(value, scope), kind: "decimal" } : operand(value, scope);
+      let left: Operand, right: Operand;
+      if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
+      else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
+      else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
+      if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
+      if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind)) {
+        return refuse(`the order of ${left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
       }
-      return `(${left.text} ${OPERATORS[rule.operator]} ${right.text})`;
+      const [a, b] = left.kind === right.kind ? [left, right] : [asRat(left), asRat(right)];
+      return `(${a.text} ${OPERATORS[rule.operator]} ${b.text})`;
     }
     case "and": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∧ ")})`;
     case "or": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∨ ")})`;
@@ -215,6 +242,7 @@ function proposition(rule: Rule, scope: Scope): string {
         case "includes": {
           const list = place(termData(rule.subject).kind === "position" ? (termData(rule.subject) as { path: readonly string[] }).path : refuse("includes on an expression"), "value", scope);
           if (list.schema.kind !== "array") return refuse("includes on something that is not an array");
+          if (kindOf(list.schema.element) !== other.kind) return refuse(`includes of a ${other.kind} in a list of ${list.schema.element.kind} values, which JavaScript does not find alike`);
           return `(${other.text} ∈ ${list.text})`;
         }
         default: return refuse(`the relation ${rule.relation} (a record has no translation)`);
@@ -283,13 +311,30 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
     case "enum": return typeof value === "string" ? text(value) : refuse("a constructed enum that is not a string");
     case "integer": case "int64": return typeof value === "number" || typeof value === "bigint" ? integer(value) : refuse("a constructed integer that is not a number");
     case "boolean": return typeof value === "boolean" ? String(value) : refuse("a constructed boolean that is not a boolean");
+    case "decimal": return isDecimal(value) || (typeof value === "number" && Number.isFinite(value)) ? fraction(value, scope) : refuse("a constructed decimal that is not a decimal");
+    case "rational": return isRational(value) ? fraction(value, scope) : refuse("a constructed rational that is not a rational");
     case "literal": return value === null ? "()" : operand(value, scope).text;
     default: return refuse(`a constructed ${schema.kind}`);
   }
 }
 
+// The kind of what an expression answers, where the translation can say without writing it: the kind of its first part for arithmetic, a quotient a rational, a round a decimal.
+function exprKind(value: unknown, scope: Scope): Kind {
+  if (typeof value === "number" || typeof value === "bigint") return "int";
+  if (isDecimal(value)) return "decimal";
+  if (isRational(value)) return "rational";
+  if (isTerm(value)) return operand(value, scope).kind;
+  const node = nodeOf(value);
+  if (node?.kind === "choose") { const yes = exprKind(node.yes, scope); return yes === exprKind(node.no, scope) ? yes : "other"; }
+  if (node?.kind === "bind") return withLocal(node.name, { text: "_", schema: node.schema as AnySchema }, scope, () => exprKind(node.body, scope));
+  if (node?.kind === "fold") return kindOf(node.output as AnySchema);
+  if (node?.kind === "construct") return kindOf(node.schema as AnySchema);
+  if (node?.kind === "operation") return node.operator === "quotient" ? "rational" : node.operator === "round" ? "decimal" : node.operator === "concat" ? "string" : exprKind(node.left, scope);
+  return "other";
+}
+
 function expression(value: unknown, scope: Scope): string {
-  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isTerm(value)) return operand(value, scope).text;
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isDecimal(value) || isRational(value) || isTerm(value)) return operand(value, scope).text;
   if (Array.isArray(value)) return `[${value.map(item => expression(item, scope)).join(", ")}]`;
   const node = nodeOf(value);
   if (node === undefined) return refuse("a value that is not a number, a place or a model node");
@@ -297,6 +342,13 @@ function expression(value: unknown, scope: Scope): string {
     case "choose": return `(if ${proposition(node.condition, scope)} then ${expression(node.yes, scope)} else ${expression(node.no, scope)})`;
     case "operation": {
       if (node.operator === "concat") { scope.nfc = true; return `(nfc (${expression(node.left, scope)} ++ ${expression(node.right, scope)}))`; }
+      // A quotient answers an exact fraction, and chisel reads a whole number, a decimal or a rational into it; Lean's division by zero is 0 where chisel throws, which is outside the claim.
+      if (node.operator === "quotient") return `(((${expression(node.left, scope)}) : Rat) / ((${expression(node.right, scope)}) : Rat))`;
+      if (node.operator === "divide") {
+        const kind = exprKind(node.left, scope);
+        if ((kind !== "decimal" && kind !== "rational") || exprKind(node.right, scope) !== kind) return refuse("divide of values that are not both decimals or both rationals (a number divides as a float)");
+        return `(${expression(node.left, scope)} / ${expression(node.right, scope)})`;
+      }
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       if (symbol === undefined) return refuse(`the operation ${node.operator}`);
       return `(${expression(node.left, scope)} ${symbol} ${expression(node.right, scope)})`;
@@ -342,6 +394,9 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
   switch (schema.kind) {
     case "integer": add(rangeOf(value, `(-${SAFE})`, `${SAFE}`), {}, `${label}: safe integer`); break;
     case "int64": add(rangeOf(value, `(${INT64[0]})`, INT64[1]), {}, `${label}: int64`); break;
+    case "decimal":
+      if (schema.scale !== undefined) add(`(∃ k : Int, ${value} = (k : Rat) / ${10n ** BigInt(schema.scale)})`, {}, `${label}: at most ${schema.scale} decimal places`);
+      break;
     case "string": add(`(nfc ${value} = ${value})`, { nfc: true }, `${label}: NFC text`); break;
     case "enum": add(`(${(schema.values as readonly string[]).map(item => `${value} = ${text(item)}`).join(" ∨ ")})`, {}, `${label}: enum`); break;
     case "literal": add(`(${value} = ${schema.value === null ? "()" : operand(schema.value, scope).text})`, {}, `${label}: literal`); break;
@@ -458,10 +513,10 @@ function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
 }
 
 function newScope(schema: ObjectSchema<ObjectShape>): Scope {
-  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set() };
+  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set(), constants: new Set() };
 }
 
-interface Assembled { readonly binders: string; readonly named: readonly (Hypothesis & { readonly name: string })[]; readonly preamble: string; readonly assumptions: string[] }
+interface Assembled { readonly binders: string; readonly named: readonly (Hypothesis & { readonly name: string })[]; readonly preamble: string; readonly unpack: string; readonly assumptions: string[] }
 
 // The fields the models read become the variables of the theorem, and what the schema promises of them its hypotheses. An invariant of the
 // input that reads a field the models do not is left out, which only makes the theorem stronger.
@@ -484,7 +539,26 @@ function assemble(schema: ObjectSchema<ObjectShape>, scope: Scope, extra: readon
   const named = hypotheses.filter(item => item.nfc === undefined || scope.nfc).map((item, index) => ({ ...item, name: `h${index}` }));
   if (scope.nfc) declarations.push("(nfc : String → String)");
   const binders = [...declarations, ...named.map(item => `(${item.name} : ${item.prop})`)].join(" ");
-  return { binders, named, preamble: [...scope.helpers].map(name => HELPERS[name]).join(""), assumptions: named.map(item => item.label) };
+  // A decimal of a scale is a whole number of steps: the proof names that number, and cuts it at each written constant (a bound on the
+  // number of steps is a bound on it), on each pair's sum and difference, since the arithmetic over Rat cannot see that nothing lies between two steps.
+  const grids = named.filter(item => item.prop.startsWith("(∃ k : Int,")).map(item => ({ name: item.name, scale: BigInt(/ \/ (\d+)\)$/.exec(item.prop)![1]!) }));
+  const lines = grids.map(item => `obtain ⟨g_${item.name}, _⟩ := ${item.name}`);
+  const cut = (form: string, scale: bigint) => [...scope.constants].flatMap(constant => {
+    const [n, d] = constant.split("/").map(BigInt) as [bigint, bigint];
+    const scaled = n * scale;
+    const floor = scaled >= 0n ? scaled / d : -((-scaled + d - 1n) / d);
+    return [floor, floor - 1n].map(step => `have _ := int_cut ${form} ${step < 0n ? `(${step})` : step}`);
+  });
+  for (const group of new Set(grids.map(item => item.scale))) {
+    const same = grids.filter(item => item.scale === group).map(item => `g_${item.name}`);
+    for (const [index, one] of same.entries()) {
+      lines.push(...cut(one, group));
+      for (const other of same.slice(index + 1)) lines.push(...cut(`(${one} + ${other})`, group), ...cut(`(${one} - ${other})`, group));
+    }
+  }
+  if (grids.length > 0) scope.helpers.add("intCut");
+  const unpack = lines.slice(0, 400).map(line => `${line}\n  `).join("");
+  return { binders, named, preamble: [...scope.helpers].map(name => HELPERS[name]).join(""), unpack, assumptions: named.map(item => item.label) };
 }
 
 // What the hypotheses about the elements of `list` say of one element `x` of it, for the step of an induction.
@@ -519,14 +593,14 @@ function goalOf(left: unknown, right: unknown, scope: Scope): Goal {
 export function equivalenceSource(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
   const scope = newScope(schema);
   const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope));
-  const { binders, named, preamble, assumptions } = assemble(schema, scope);
+  const { binders, named, preamble, unpack, assumptions } = assemble(schema, scope);
   const facts = (list: string) => factsOver(named, list);
   const statement = goals.length === 0 ? "True" : goals.map(goal => goals.length === 1 ? goal.statement : `(${goal.statement})`).join(" ∧\n    ");
   const proof = goals.length === 0 ? "trivial"
     : goals.length === 1 ? goals[0]!.proof(facts)
     : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof(facts)}`).join("\n")}`;
   const lemmas = goals.some(goal => goal.folded) ? FOLD_CONGRUENCE : "";
-  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${proof}\n#print axioms equivalent\n`, assumptions };
+  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${unpack}${proof}\n#print axioms equivalent\n`, assumptions };
 }
 
 function run(lean: string, source: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly output: string; readonly missing: boolean }> {
@@ -571,15 +645,24 @@ async function checkSource(source: string, assumptions: readonly string[], optio
 }
 
 // The inputs of the schema chisel tries before asking Lean, each also with its zeros as -0.
-const sampledInputs = (schema: ObjectSchema<ObjectShape>, limit: number | undefined): unknown[] =>
-  domainOf(schema, limit ?? 256).values.flatMap(value => [value, negativeZeros(value)]);
+// The constants the models write are among the values tried, with their neighbours: a bound written as 0.5 is told from 0.52 only by 0.51.
+function constantsIn(value: unknown, seen = new WeakSet<object>()): unknown[] {
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "string" || isDecimal(value) || isRational(value)) return [value];
+  if (isTerm(value)) { const data = termData(value); return data.kind === "linear" ? [data.constant] : []; }
+  if (typeof value !== "object" || value === null || seen.has(value)) return [];
+  seen.add(value);
+  return Object.values(nodeOf(value) ?? value).flatMap(item => constantsIn(item, seen));
+}
+
+const sampledInputs = (schema: ObjectSchema<ObjectShape>, limit: number | undefined, models: readonly unknown[] = []): unknown[] =>
+  domainOf(schema, limit ?? 256, constantsIn(models)).values.flatMap(value => [value, negativeZeros(value)]);
 
 const attempt = (model: unknown, input: unknown): { readonly value: unknown } | undefined => { try { return { value: interpret(model, input) }; } catch { return undefined; } };
 
 // Whether two models answer alike for every input of `schema`. Chisel runs the models on the inputs it enumerates first (a difference
 // is `refuted`, with the input); otherwise Lean is asked, and anything it does not settle is `undetermined`.
 export async function proveEquivalent(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<LeanProofResult> {
-  for (const input of sampledInputs(schema, options.candidates)) {
+  for (const input of sampledInputs(schema, options.candidates, [left, right])) {
     const a = attempt(left, input);
     const b = attempt(right, input);
     if (a !== undefined && b !== undefined && !deepEqual(a.value, b.value)) return { status: "refuted", engine: "chisel", input, left: a.value, right: b.value };
@@ -618,7 +701,14 @@ const FOLD_INVARIANT = `theorem foldl_invariant {α β : Type} (P : β → Prop)
 `;
 
 // Numbers are compared as integers, as Lean's `Int` has one zero: `multiply(x, 0) == 0` holds at a negative `x` though chisel's `deepEqual` tells -0 from 0.
+const exact = (value: unknown): value is number | bigint => typeof value === "bigint" || (typeof value === "number" && Number.isFinite(value));
 const ordered = (operator: string, a: unknown, b: unknown): boolean => {
+  // A decimal and a rational are the exact fraction they hold in Lean, so they are told apart or alike by that value (`1.0` and `1.00` are one), not by their digits.
+  const fractional = (value: unknown) => isDecimal(value) || isRational(value);
+  if ((fractional(a) || fractional(b)) && (fractional(a) || exact(a)) && (fractional(b) || exact(b)) && (!isRational(a) || isRational(b)) && (!isRational(b) || isRational(a))) {
+    const order = fractionOf(a as never).comparedTo(fractionOf(b as never));
+    return operator === "==" ? order === 0 : operator === "!=" ? order !== 0 : operator === "<" ? order < 0 : operator === "<=" ? order <= 0 : operator === ">" ? order > 0 : order >= 0;
+  }
   if (typeof a === "number" && typeof b === "number" && (operator === "==" || operator === "!=")) return (a === b) === (operator === "==");
   if (operator === "==") return deepEqual(a, b);
   if (operator === "!=") return !deepEqual(a, b);
@@ -642,8 +732,14 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
   if (property.kind === "relation") {
     if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
     const ordering = property.operator !== "==" && property.operator !== "!=";
-    const side = (value: unknown) => ordering ? `(${expression(value, scope)} : Int)` : expression(value, scope);
-    statement = `${side(property.left)} ${OPERATORS[property.operator]}\n    ${side(property.right)}`;
+    const kinds = [exprKind(property.left, scope), exprKind(property.right, scope)] as const;
+    // JavaScript compares a rational with a rational only, so a mixed pair is no claim Lean may settle.
+    if (kinds.includes("rational") && kinds[0] !== kinds[1]) return refuse(`a relation between a ${kinds[0]} and a ${kinds[1]}, of which a rational is compared with a rational only`);
+    const rat = kinds.some(kind => kind === "decimal" || kind === "rational");
+    // A plain number a decimal is compared with is the exact decimal it is written as, which may be no integer.
+    const text = (value: unknown, other: Kind) => other === "decimal" && typeof value === "number" && Number.isFinite(value) ? fraction(value, scope) : expression(value, scope);
+    const side = (value: unknown, other: Kind) => ordering ? `(${text(value, other)} : ${rat ? "Rat" : "Int"})` : text(value, other);
+    statement = `${side(property.left, kinds[1])} ${OPERATORS[property.operator]}\n    ${side(property.right, kinds[0])}`;
     proof = () => TACTIC;
   } else if (property.kind === "fold") {
     if (element?.kind !== "fold") return refuse("a fold property of something that is not a plain fold (a fold whose step is chosen with step() is a choice among folds, which has no induction here)");
@@ -661,13 +757,13 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
     statement = `∀ y, y ∈ ${mapped} → ${every}`;
     proof = facts => `intro y hy; simp only [List.mem_map] at hy; obtain ⟨x, hx, rfl⟩ := hy; ${facts(list)} (try dsimp only); ${TACTIC}`;
   }
-  const { binders, named, preamble, assumptions } = assemble(schema, scope, extra);
+  const { binders, named, preamble, unpack, assumptions } = assemble(schema, scope, extra);
   const facts = (list: string) => factsOver(named, list);
-  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${proof(facts)}\n#print axioms property\n`, assumptions };
+  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${unpack}${proof(facts)}\n#print axioms property\n`, assumptions };
 }
 
 export async function proveProperty(property: Property, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<PropertyResult> {
-  for (const input of sampledInputs(schema, options.candidates)) {
+  for (const input of sampledInputs(schema, options.candidates, [property])) {
     if (property.kind === "relation") {
       if (property.given !== undefined && !holds(property.given, input)) continue;
       const a = attempt(property.left, input);
