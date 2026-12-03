@@ -11,7 +11,12 @@ scales are the order, the equality and the inequality of their counts at any com
 The source side is `Decimal.comparedTo` of decimal.js, an exact comparison of the values `units / 10^scale`, written by
 cross-multiplication so that no rational number is needed. What is not covered: the digits of a decimal (the translation reads them from
 the text of the value, `digitsOf` in `src/tla-decimal.ts`; the translation validation and `test/tla-decimal.test.ts` compare it with
-decimal.js's own arithmetic), and arithmetic on decimals (the translator refuses it, see lean/README.md).
+decimal.js's own arithmetic), the scale of a field (it comes from the field's schema), and the order TypeScript evaluates an expression in.
+
+Arithmetic: the sum and the difference of two decimals, written on their counts at a scale at least as fine as both, are the exact sum and
+difference (`add_agree`, `sub_agree`), the product of the counts at the sum of the scales is the exact product (`mul_agree`), and a result
+of a finer scale than the field that stores it is written only where its count divides exactly (`store_agree`), as TypeScript keeps a
+decimal whose trailing digits are zero. Division, rounding and `quotient` are not translated.
 -/
 namespace ChiselTla
 
@@ -95,5 +100,50 @@ theorem dec_cmp_agree (op : Op) (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb :
   · rw [← Int.not_lt, ← Int.not_lt]; exact not_congr hgt
   · exact hgt
   · rw [← Int.not_lt, ← Int.not_lt]; exact not_congr hlt
+
+/-- Two decimals are one value: their cross products agree, as `decimal.js` compares them. -/
+def Dec.eqv (a b : Dec) : Prop := a.units * 10 ^ b.scale = b.units * 10 ^ a.scale
+
+/-- The exact sum, difference and product of the values `units / 10^scale`. -/
+def Dec.add (a b : Dec) : Dec := ⟨a.units * 10 ^ b.scale + b.units * 10 ^ a.scale, a.scale + b.scale⟩
+def Dec.sub (a b : Dec) : Dec := ⟨a.units * 10 ^ b.scale - b.units * 10 ^ a.scale, a.scale + b.scale⟩
+def Dec.mul (a b : Dec) : Dec := ⟨a.units * b.units, a.scale + b.scale⟩
+
+/-- Counting a decimal at a finer scale keeps its value. -/
+theorem at_eqv (a : Dec) (m : Nat) (ha : a.scale ≤ m) : Dec.eqv ⟨a.at m, m⟩ a := by
+  unfold Dec.eqv Dec.at
+  show a.units * 10 ^ (m - a.scale) * 10 ^ a.scale = a.units * 10 ^ m
+  rw [Int.mul_assoc, ← Int.pow_add]; congr 2; omega
+
+/-- A sum written on the counts at a scale `m` at least as fine as both sides is the exact sum. -/
+theorem add_agree (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb : b.scale ≤ m) :
+    Dec.eqv ⟨a.at m + b.at m, m⟩ (Dec.add a b) := by
+  obtain ⟨h1, h2⟩ := at_cross a b m ha hb
+  unfold Dec.eqv Dec.add
+  show (a.at m + b.at m) * 10 ^ (a.scale + b.scale) = (a.units * 10 ^ b.scale + b.units * 10 ^ a.scale) * 10 ^ m
+  rw [Int.add_mul, h1, h2, Int.add_mul]
+
+theorem sub_agree (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb : b.scale ≤ m) :
+    Dec.eqv ⟨a.at m - b.at m, m⟩ (Dec.sub a b) := by
+  obtain ⟨h1, h2⟩ := at_cross a b m ha hb
+  unfold Dec.eqv Dec.sub
+  show (a.at m - b.at m) * 10 ^ (a.scale + b.scale) = (a.units * 10 ^ b.scale - b.units * 10 ^ a.scale) * 10 ^ m
+  rw [Int.sub_mul, h1, h2, Int.sub_mul]
+
+/-- A product is the product of the counts, at the sum of the scales. -/
+theorem mul_agree (a b : Dec) : Dec.eqv ⟨a.units * b.units, a.scale + b.scale⟩ (Dec.mul a b) := by
+  unfold Dec.eqv Dec.mul; rfl
+
+/-- Storing a result of scale `n` into a field of the coarser scale `t` is a division of the count by 10^(n-t), kept only when it is exact, as TypeScript
+keeps a decimal whose trailing digits are zero and refuses any other. -/
+theorem store_agree (u : Int) (n t : Nat) (ht : t ≤ n) (h : u % 10 ^ (n - t) = 0) :
+    Dec.eqv ⟨u / 10 ^ (n - t), t⟩ ⟨u, n⟩ := by
+  have hd : (10 : Int) ^ (n - t) ∣ u := Int.dvd_of_emod_eq_zero h
+  have hq : u / 10 ^ (n - t) * 10 ^ (n - t) = u := Int.ediv_mul_cancel hd
+  unfold Dec.eqv
+  show u / 10 ^ (n - t) * 10 ^ n = u * 10 ^ t
+  conv => rhs; rw [← hq]
+  rw [Int.mul_assoc, ← Int.pow_add]
+  congr 2; omega
 
 end ChiselTla

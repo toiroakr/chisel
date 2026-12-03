@@ -419,12 +419,26 @@ export class Compiler {
   stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map()); }
   commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map()); }
 
-  value(value: unknown, names: Names, result = false): string {
+  // `target` is the schema the value is stored under, which is what tells a decimal the scale to be counted in.
+  value(value: unknown, names: Names, result = false, target?: AnySchema): string {
     // Null is a model value (CONSTANT Null in the module), which TLC compares with every kind and finds equal only to itself; the proof engine has none, so there the empty set stands for it, as no value a machine holds is a set.
     if (value === null) return this.proving ? "{}" : "Null";
+    const stored = decimalScaleOf(target);
+    if (stored !== undefined || isDecimal(value) || (this.decimals && (isTerm(value) || nodeOf(value) !== undefined))) {
+      const exact = this.decimalValue(value, names);
+      if (exact !== undefined) {
+        if (stored === undefined) throw new SpecificationError("TLA+ translation cannot tell the scale a decimal is stored at: it is written where no field of a scale holds it");
+        if (exact.scale <= stored) return exact.text(stored);
+        // TypeScript keeps a result of more places than the field only when its trailing digits are zero, and refuses it otherwise. The same count
+        // is kept when the units divide, and where they do not TLC meets an empty CHOOSE, an evaluation error that leaves the check undetermined
+        // rather than carrying on with a value TypeScript would not have.
+        const units = exact.text(exact.scale), step = tlaInteger(10n ** BigInt(exact.scale - stored));
+        return `(IF (${units} % ${step}) = 0 THEN (${units} \\div ${step}) ELSE (CHOOSE refused \\in {} : TRUE))`;
+      }
+    }
     if (isTerm(value)) return this.term(termData(value), names);
     const node = nodeOf(value);
-    if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result)} ELSE ${this.value(node.no, names, result)})`;
+    if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result, target)} ELSE ${this.value(node.no, names, result, target)})`;
     if (node?.kind === "bind") {
       const data = isTerm(node.value) ? termData(node.value) : undefined;
       if (data?.kind !== "position" || data.measure !== "value" || this.schemaAt(data.path) !== node.schema || this.mayBeLeftOut(data.path)) {
@@ -436,7 +450,7 @@ export class Compiler {
       const outer = this.locals.get(node.name);
       this.locals.set(node.name, node.schema as AnySchema);
       try {
-        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result)})`;
+        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result, target)})`;
       } finally {
         if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer);
       }
@@ -457,7 +471,7 @@ export class Compiler {
       if (isTerm(node.value) || nodeOf(node.value)) throw new SpecificationError("TLA+ translation cannot preserve dynamic constructor validation");
       const parsed = node.schema.parse(node.value);
       if (!parsed.success) throw new SpecificationError("TLA+ translation cannot preserve invalid constructor");
-      return this.value(parsed.value, names, result);
+      return this.value(parsed.value, names, result, node.schema as AnySchema);
     }
     if (node?.kind === "operation") {
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
@@ -482,7 +496,10 @@ export class Compiler {
     // -0 and 0 are one integer to TLA+, and `deepEqual` tells them apart in an array or a record, so a translation could not keep both.
     if (typeof value === "number" && Object.is(value, -0)) throw new SpecificationError("TLA+ translation cannot write negative zero: TLA+ has one zero, and TypeScript compares -0 with 0 as different inside an array or a record");
     if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
-    if (Array.isArray(value)) return `<<${value.map(item => this.value(item, names)).join(", ")}>>`;
+    if (Array.isArray(value)) {
+      const element = result ? undefined : elementTarget(target);
+      return `<<${value.map(item => this.value(item, names, false, element)).join(", ")}>>`;
+    }
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
       const fields = Object.entries(value);
       if (isEffectRecord(value)) {
@@ -496,11 +513,53 @@ export class Compiler {
       }
       if (result && !fields.some(([key]) => key === "commands")) fields.push(["commands", []]);
       if (!fields.length) return "{{}}";
-      if (fields.every(([key]) => isIdentifier(key))) return `[${fields.map(([key, child]) => `${key} |-> ${this.value(child, names)}`).join(", ")}]`;
+      const effect = isEffectRecord(value);
+      const targetOf = (key: string): AnySchema | undefined => effect
+        ? key === "state" || key === "failure" ? this.stateSchema : undefined
+        : result
+        ? key === "state" ? this.stateSchema : key === "commands" ? arrayOf(this.commandSchema) : undefined
+        : fieldTarget(target, key, value as Record<string, unknown>);
+      if (fields.every(([key]) => isIdentifier(key))) return `[${fields.map(([key, child]) => `${key} |-> ${this.value(child, names, false, targetOf(key))}`).join(", ")}]`;
       const key = `field${this.next++}`;
-      return `[${key} \\in ${set(fields.map(([field]) => JSON.stringify(field)))} |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.value(child, names)}`).join(" [] ")}]`;
+      return `[${key} \\in ${set(fields.map(([field]) => JSON.stringify(field)))} |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.value(child, names, false, targetOf(field))}`).join(" [] ")}]`;
     }
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
+  }
+
+  // A decimal expression in units: a Decimal constant, a decimal field or linear term, the sum, difference or product of two such,
+  // or a choice between two such. Its natural scale is the finest of a sum's sides and the sum of a product's, so a count at that scale
+  // (or any finer one) is exact. Undefined where the operand is no decimal.
+  private decimalValue(operand: unknown, names: Names): { scale: number; text: (at: number) => string } | undefined {
+    if (isDecimal(operand)) {
+      const digits = digitsOf(operand);
+      return digits === undefined ? undefined : { scale: digits.places, text: at => tlaInteger(unitsAt(digits, at)!) };
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "operation" && (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply")) {
+      const left = this.decimalValue(node.left, names), right = this.decimalValue(node.right, names);
+      if (left === undefined && right === undefined) return undefined;
+      if (left === undefined || right === undefined) throw new SpecificationError(`TLA+ translation cannot preserve ${node.operator} of a decimal and something else: TypeScript refuses to mix the kinds`);
+      if (node.operator === "multiply") {
+        const scale = left.scale + right.scale;
+        return { scale, text: at => {
+          const product = `(${signed(left.text(left.scale))} * ${signed(right.text(right.scale))})`;
+          return at === scale ? product : `(${tlaInteger(10n ** BigInt(at - scale))} * ${product})`;
+        } };
+      }
+      const symbol = node.operator === "add" ? "+" : "-";
+      return { scale: Math.max(left.scale, right.scale), text: at => `(${signed(left.text(at))} ${symbol} ${signed(right.text(at))})` };
+    }
+    if (node?.kind === "choose") {
+      const yes = this.decimalValue(node.yes, names), no = this.decimalValue(node.no, names);
+      if (yes === undefined && no === undefined) return undefined;
+      if (yes === undefined || no === undefined) throw new SpecificationError("TLA+ translation cannot preserve a choice between a decimal and something else");
+      return { scale: Math.max(yes.scale, no.scale), text: at => `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${yes.text(at)} ELSE ${no.text(at)})` };
+    }
+    if (isTerm(operand)) {
+      const found = this.unitsOf(operand, names);
+      return found !== undefined && found.decimal ? { scale: found.scale, text: found.text } : undefined;
+    }
+    return undefined;
   }
 
   // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
@@ -807,6 +866,42 @@ export class Compiler {
     const read = path.slice(named === undefined ? 0 : 1).reduce((current, part) => `${current}${access(part)}`, root);
     return measure === "length" ? `Len(${read})` : read;
   }
+}
+
+// The scale of the decimal a schema holds (through an optional), where it has one.
+function decimalScaleOf(schema: AnySchema | undefined): number | undefined {
+  const inner = unwrapped(schema);
+  return inner?.kind === "decimal" ? (inner as unknown as { scale: number | undefined }).scale : undefined;
+}
+
+// The schema under every layer of optional.
+function unwrapped(schema: AnySchema | undefined): AnySchema | undefined {
+  let inner = schema;
+  while (inner?.kind === "optional") inner = (inner as unknown as { schema: AnySchema }).schema;
+  return inner;
+}
+
+function elementTarget(schema: AnySchema | undefined): AnySchema | undefined {
+  const inner = unwrapped(schema);
+  return inner?.kind === "array" ? (inner as ArraySchema<unknown>).element as AnySchema : undefined;
+}
+
+// A schema of an array of `element`, for the commands an update emits.
+function arrayOf(element: AnySchema): AnySchema {
+  return { kind: "array", element } as unknown as AnySchema;
+}
+
+// The schema a field of an object literal is stored under: the field of the object, of the case a sum's literal names, or the value of a record.
+function fieldTarget(schema: AnySchema | undefined, key: string, literal: Record<string, unknown>): AnySchema | undefined {
+  const inner = unwrapped(schema);
+  if (inner?.kind === "object") return (inner as ObjectSchema<ObjectShape>).shape[key] as AnySchema | undefined;
+  if (inner?.kind === "record") return (inner as unknown as { value: AnySchema }).value;
+  if (inner?.kind === "variants") {
+    const sum = inner as AnyVariantsSchema;
+    const tag = literal[sum.discriminant];
+    return typeof tag === "string" ? (sum.variants[tag]?.shape as ObjectShape | undefined)?.[key] as AnySchema | undefined : undefined;
+  }
+  return undefined;
 }
 
 // TLC reads integers of 32 bits only.
