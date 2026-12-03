@@ -6,7 +6,8 @@ import ChiselTla.RuntimeOutcomes
 
 The proofs of this development are about the semantics written in `ChiselTla/Core.lean`. This program checks that those semantics
 are the ones `src/rule.ts` has: it reads vectors made by `conformance/generate.ts`, each a rule, a state, a command and the answer
-the real `holds` gave, and evaluates the rule with `Rule.ts`.
+the real `holds` gave, and evaluates the rule with `Rule.ts`. Vectors of kind `outcomes` are another sort: the outcomes the real `runMachineOutcomes` listed
+for one command, compared in order with `tsOutcomes` of `ChiselTla/RuntimeOutcomes.lean`.
 
     lake exe conformance vectors.json
 -/

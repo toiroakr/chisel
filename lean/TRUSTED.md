@@ -80,5 +80,5 @@ These are outside what any theorem or the conformance run covers; the README sta
 
 ## The vector format
 
-`conformance/vectors.json` is `{ "version": 2, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
+`conformance/vectors.json` is `{ "version": 3, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
 Version 3 adds the vectors of kind `outcomes` (`{ kind, crashes, state, effects, emitted, expected }`). Change `VECTOR_VERSION` in `conformance/generate.ts` and `vectorVersion` in `Conformance.lean` together when the format changes.

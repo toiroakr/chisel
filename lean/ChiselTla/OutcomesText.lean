@@ -10,7 +10,7 @@ with `r.effects[i]` as the `i`-th element (counting from 1, as TLA+ does) and `r
 that the recursion is this text: the same outcomes in the same order (a TLA+ set has no order, so this is stronger than the module needs).
 
 What it does not prove: that the string `outcomesLines` writes is `byIndex` (it is a transliteration written by hand, and `test/tla.test.ts`
-evaluates the module's `Outcomes` in tla-ts and compares it with `outcomesOf`), and that `outcomesOf` is what `runMachineOutcomes` computes (`RuntimeOutcomes.lean` models that function and proves it equal), and that `Step(s, c)` of the module answers the `effects` and `commands`
+evaluates the module's `Outcomes` in tla-ts and compares it with `outcomesOf`), and that `outcomesOf` is what `runMachineOutcomes` computes (`RuntimeOutcomes.lean` proves a model of that function equal to it, in order without `crashes` and as a multiset with them; that the model is the function is checked only by the sampled `outcomes` vectors of `lake exe conformance`), and that `Step(s, c)` of the module answers the `effects` and `commands`
 that `Machine.outcomes` reads (that is `touts_sound` and `touts_complete`).
 -/
 namespace ChiselTla
