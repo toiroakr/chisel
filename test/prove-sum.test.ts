@@ -35,7 +35,7 @@ describe("an inductive proof of a state with a sum field", () => {
       initial: [{ count: 0, payment: card }],
       update: state => ({ state: { count: state.count, payment: { kind: "none" as const, limit: 1 } } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
-    expect(proof).toMatchObject({ status: "undetermined" });
+    expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "state contract", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
 
   it("does not claim a proof of a case whose own field breaks its bound", async () => {
@@ -43,6 +43,6 @@ describe("an inductive proof of a state with a sum field", () => {
       initial: [{ count: 0, payment: card }],
       update: state => ({ state: { count: state.count, payment: { kind: "card" as const, limit: -1, used: 0 } } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
-    expect(proof).toMatchObject({ status: "undetermined" });
+    expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "state contract", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
 });

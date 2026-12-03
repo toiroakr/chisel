@@ -322,7 +322,7 @@ def FieldKind.Good : FieldKind → Prop
   | .obj fs => FlatSchema.Good fs
   | .lit v => v.scalar = true ∧ ∀ n, v = .int n → safeInt n = true
   | .arr e _ _ => e.Good
-  | .sum cs => ∀ p ∈ cs, FlatSchema.Good p.2
+  | .sum cs => ∀ p ∈ cs, (∃ d rest, p.2 = (d, .lit (.tag p.1)) :: rest) ∧ FlatSchema.Good p.2
   | _ => True
 termination_by k => sizeOf k
 decreasing_by
@@ -458,11 +458,11 @@ theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.o
       simp only [FieldKind.ok, FieldKind.tok, Val.enc]
       constructor
       · rintro ⟨p, hp, h⟩
-        exact ⟨p, hp, _, rfl, (FlatSchema.sok_iff p.2 (hg p hp) r).mp h⟩
+        exact ⟨p, hp, _, rfl, (FlatSchema.sok_iff p.2 (hg p hp).2 r).mp h⟩
       · rintro ⟨p, hp, t, ht, h⟩
         have := ofRec_inj ht
         subst this
-        exact ⟨p, hp, (FlatSchema.sok_iff p.2 (hg p hp) r).mpr h⟩
+        exact ⟨p, hp, (FlatSchema.sok_iff p.2 (hg p hp).2 r).mpr h⟩
     | bool b => exact nonObj (.bool b) (by simp)
     | int n => exact nonObj (.int n) (by simp)
     | tag t => exact nonObj (.tag t) (by simp)
@@ -644,14 +644,27 @@ def payment : FieldKind :=
   .sum [("none", [("kind", .lit (.tag "none"))]), ("card", [("kind", .lit (.tag "card")), ("limit", .int)])]
 
 example : payment.Good := by
-  simp only [payment, FieldKind.Good, FlatSchema.Good]
+  simp only [payment, FieldKind.Good]
   intro p hp
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl <;> intro q hq <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-  · rcases hq with rfl; simp [FieldKind.Good, Val.scalar]
-  · rcases hq with rfl | rfl
-    · simp [FieldKind.Good, Val.scalar]
-    · simp [FieldKind.Good]
+  rcases hp with rfl | rfl
+  · refine ⟨⟨"kind", [], rfl⟩, ?_⟩
+    simp only [FlatSchema.Good]
+    intro q hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl; simp [FieldKind.Good, Val.scalar]
+  · refine ⟨⟨"kind", [("limit", .int)], rfl⟩, ?_⟩
+    simp only [FlatSchema.Good]
+    intro q hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl <;> simp [FieldKind.Good, Val.scalar]
+
+/-- A case that does not list its discriminant as a literal of its own tag is not `Good`, so `ok_iff` makes no claim of it. -/
+example : ¬ (FieldKind.sum [("a", [("n", .int)])]).Good := by
+  simp only [FieldKind.Good]
+  intro h
+  obtain ⟨⟨d, rest, hd⟩, _⟩ := h ("a", [("n", .int)]) (by simp)
+  simp at hd
 
 example : payment.ok (.obj [("kind", .tag "none")]) := by
   simp only [payment, FieldKind.ok]
