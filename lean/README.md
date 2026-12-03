@@ -132,13 +132,13 @@ least its size, `TX.parseWith fuel (TX.render t) = some t`** (`parseWith_render`
 a name of the state or the command is an identifier that is no word of the text (`TRUE`, `FALSE`, `Null`, `Len`, `IF`, `LET`) and no generated name, a form with a list of
 items has at least two (binary forms exactly two), a field is written `.f` for an identifier and `["f"]` for any other, an index is not written as a string.
 
-`conformance/generate.ts` runs the real `Compiler` on the rules and expressions it builds (a new `Compiler` for each, so the counter starts at 0) and writes each rule as
-JSON with the text the translator wrote to `conformance/pairs.json`; `lake exe validate conformance/pairs.json 2000` writes the text from the same JSON with `compRule`/`compExpr`
+`conformance/generate.ts` runs the real `Compiler` on the rules and expressions it builds (a new `Compiler` for each, so the counter starts at 0) and writes each rule or expression as
+JSON (`kind: "rule"` or `"expr"`) with the text the translator wrote to `conformance/pairs.json`; `lake exe validate conformance/pairs.json 2000` writes the text from the same JSON with `compRule`/`compExpr`
 and `TX.render`, compares it character by character with the translator's, evaluates `TX.wf`, and reads the translator's text back with `TX.parse`. It prints how many pairs it
 checked, how many differ and how many are outside the fragment, and exits 1 on any difference, any pair whose tree has no one reading, or fewer checked pairs than the
-number given (so a generator that stopped writing pairs the fragment holds cannot pass). A pair whose rule orders text, enums, booleans or decimals (the translator writes
-`Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, uses a relation, or holds an array or record literal is outside the
-fragment and is counted, not checked; so are the `Compiler.decimalComparison`, `hasKey`, `includes`, and the record and array literals and `Rank` table of `Compiler.value`.
+number given (so a generator that stopped writing pairs the fragment holds cannot pass). The generator leaves out, and prints how many, a rule or expression that orders text, enums, booleans or decimals (the translator writes
+`Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, uses a relation, or holds an array or record literal (so are the `Compiler.decimalComparison`,
+`hasKey`, `includes`, and the record and array literals and `Rank` table of `Compiler.value`); such a pair is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for one that reaches it.
 What this does not prove: that `compRule` and `compExpr` mean what `TForm.eval` and `TExpr.eval` say (their text is the one `Compiler` writes, checked on the pairs,
 but the equality of the meanings is not a theorem yet), and that the text a pair holds is the text of a rule the generator did not build.
 

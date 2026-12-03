@@ -134,16 +134,18 @@ def idxFrom : Int → Nat → List Int
 def tAllI (f : Int → Option Bool) : List Int → Option Bool
   | [] => some true
   | k :: ks =>
-    match f k, tAllI f ks with
-    | some a, some b => some (a && b)
-    | _, _ => none
+    match f k with
+    | some false => some false
+    | some true => tAllI f ks
+    | none => none
 
 def tAnyI (f : Int → Option Bool) : List Int → Option Bool
   | [] => some false
   | k :: ks =>
-    match f k, tAnyI f ks with
-    | some a, some b => some (a || b)
-    | _, _ => none
+    match f k with
+    | some true => some true
+    | some false => tAnyI f ks
+    | none => none
 
 def tMapI (f : Int → Option TVal) : List Int → Option (List TVal)
   | [] => some []
@@ -210,7 +212,7 @@ mutual
     | .letIn x v b =>
       match v.eval vs with
       | some w => b.eval ((x, w) :: vs)
-      | none => none
+      | none => b.eval (vs.filter fun e => e.1 ≠ x)
     | .quant true x of body =>
       match of.eval vs with
       | some (.seq xs) => (tAllI (fun k => tbool (body.eval ((x, .int k) :: vs))) (idxFrom 1 xs.length)).map TVal.bool

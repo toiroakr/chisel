@@ -69,12 +69,15 @@ def writable (s : String) : Bool :=
 /-- `tlaInteger`: TLC reads 32 bits. -/
 def tlaInt (n : Int) : Option TX := if tlcInt n then some (.int n) else none
 
+/-- A field that is no identifier is written `["f"]`, which has an escape only for what `writable` allows; any other is outside the fragment. -/
 def compPos (nm : Names) (ctx : Ctx) (p : Pos) : Option TX :=
+  if !p.path.all (fun f => isIdent f || writable f) then none else
   match p.root with
   | .state => some ((TX.var (.root nm.state)).projOf (stepsOf p.path))
   | .command => some ((TX.var (.root nm.command)).projOf (stepsOf p.path))
   | .local n => (lookup ctx n).map fun r => r.projOf (stepsOf p.path)
 
+/-- A string is taken as the caller has it, NFC and without an unpaired surrogate (`tlaString` refuses both); a Lean `String` holds no surrogate, and NFC is not checked here. -/
 def compLit : Val → Option TX
   | .bool b => some (.bool b)
   | .int n => tlaInt n
@@ -116,11 +119,19 @@ def signed : TX → TX
   | .int n => if n < 0 then .paren (.int n) else .int n
   | t => t
 
+/-- A term that is an integer wherever it is read: `Compiler.rule` writes an order of anything else through `Rank` or as `FALSE`. -/
+def integral : Term → Bool
+  | .lit (.int _) => true
+  | .length _ => true
+  | .linear _ _ => true
+  | _ => false
+
 mutual
   def compRule (nm : Names) (ctx : Ctx) : RuleN → Nat → Option (TX × Nat)
     | .cmp op l r, k => do
       let a ← compTerm nm ctx l
       let b ← compTerm nm ctx r
+      if !(op == .eq || op == .ne) && !(integral l && integral r) then none else
       some (.op (.cmp op) (.cons a (.cons b .nil)), k)
     | .not r, k => do
       let (t, k') ← compRule nm ctx r k

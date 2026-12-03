@@ -55,6 +55,7 @@ inductive Outcome where
   | differ (written : String)
   /-- The text agrees, but the tree has no one reading (`TX.wf`) or reading its text does not give the tree back. -/
   | unread (written : String)
+  | ambiguous (written : String)
 
 /-- The text the translator wrote for one pair, against the text written from the tree. -/
 def checkPair (j : Json) : Except String Outcome := do
@@ -72,12 +73,14 @@ def checkPair (j : Json) : Except String Outcome := do
   | some t =>
     let written := String.ofList t.render
     if written != text then pure (.differ written)
-    else if t.wf && TX.parse t.render == some t then pure .agree
+    else if !t.wf then pure (.ambiguous written)
+    else if TX.parse t.render == some t then pure .agree
     else pure (.unread written)
 
 def main (args : List String) : IO UInt32 := do
   let path :: rest := args | do IO.eprintln "usage: validate pairs.json [minimum]"; pure 2
-  let minimum := match rest with | [m] => m.toNat?.getD 0 | _ => 0
+  let some minimum := match rest with | [] => some 0 | [m] => m.toNat? | _ => none
+    | do IO.eprintln "usage: validate pairs.json [minimum], where minimum is a natural number"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
@@ -106,6 +109,9 @@ def main (args : List String) : IO UInt32 := do
       differ := differ + 1
       if differ ≤ 10 then
         IO.println s!"pair {i}: the translator wrote {(p.getObjValD "text").compress}, the tree writes {written.quote}: {(p.getObjValD "ast").compress}"
+    | .ok (.ambiguous written) =>
+      unread := unread + 1
+      if unread ≤ 10 then IO.println s!"pair {i}: the tree written as {written.quote} has no one reading (TX.wf is false)"
     | .ok (.unread written) =>
       unread := unread + 1
       if unread ≤ 10 then IO.println s!"pair {i}: reading {written.quote} does not give back the tree it was written from"

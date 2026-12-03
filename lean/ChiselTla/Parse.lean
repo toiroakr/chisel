@@ -73,7 +73,7 @@ def dropLit (lit cs : List Char) : Option (List Char) :=
 def parseName (cs : List Char) : Option (VName × List Char) :=
   match spanBy isIdentChar cs with
   | ([], _) => none
-  | (tok, rest) => some (classify tok, rest)
+  | (c :: t, rest) => if isLetter c then some (classify (c :: t), rest) else none
 
 /-- The separator at the head of `r`, and what follows it. -/
 def sepOf (r : List Char) : Option (Sep × List Char) :=
@@ -106,9 +106,11 @@ mutual
     | n + 1, '.' :: r =>
       match spanBy isIdentChar r with
       | ([], _) => none
-      | (f, r') => do
-        let (ps, rest) ← pPosts n r'
-        some (.dot (String.ofList f) ps, rest)
+      | (c :: t, r') => do
+        if isLetter c then
+          let (ps, rest) ← pPosts n r'
+          some (.dot (String.ofList (c :: t)) ps, rest)
+        else none
     | n + 1, '[' :: '"' :: r => do
       let (f, r') ← parseStr r
       match r' with

@@ -438,11 +438,16 @@ theorem parseName_render (x : VName) (hx : wfName x = true) (rest : List Char) (
     | elem n => simp [renderName]
     | idx n => simp [renderName]
     | loc n => simp [renderName]
+  have hc2 : ∀ a b, renderName x = a :: b → isLetter a = true := by
+    intro a b h
+    rw [h] at hct
+    simp only [List.cons_append, List.cons.injEq] at hct
+    rw [hct.1]; exact hlet
   simp only [parseName, hspan]
-  generalize renderName x = n at hne hcl ⊢
+  generalize renderName x = n at hne hcl hc2 ⊢
   cases n with
   | nil => exact absurd rfl hne
-  | cons a b => simp [hcl]
+  | cons a b => simp [hcl, hc2 a b rfl]
 
 mutual
   theorem rt_tx : ∀ (t : TX), RT t
@@ -649,7 +654,15 @@ mutual
       rw [pPosts]
       rw [hc] at hspan ⊢
       simp only [List.cons_append] at hspan ⊢
-      simp [hspan, ih, ← hc]
+      have hl : isLetter c = true := by
+        have := hw.1
+        simp [isIdent, hc] at this
+        exact this.1
+      simp [hspan, ih, hl]
+      have hf : String.ofList f.toList = f := String.ofList_toList
+      rw [hc] at hf
+      rw [String.ofList_cons] at hf
+      exact hf
     | .key f r, fuel, rest, hw, h, hs => by
       simp only [TXPosts.size] at hs
       obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩

@@ -319,18 +319,19 @@ const exprOrdersIntegersOnly = (value: unknown, scope: Map<string, Schema> = new
   }
 };
 const pairs: Json[] = [];
+let outsideFragment = 0;
 const fresh = () => new Compiler(stateSchema as never, commandSchema as never);
 const nameOf = { state: "S", command: "C" };
 const pairRules: Rule[] = [...rules, ...extraRules];
 for (const rule of pairRules) {
   let ast: Json, text: string;
-  if (!ordersIntegersOnly(rule)) continue;
+  if (!ordersIntegersOnly(rule)) { outsideFragment++; continue; }
   try { ast = ruleAstN(rule); text = fresh().rule(rule, names, "S"); } catch { continue; }
   pairs.push({ kind: "rule", names: nameOf, next: 0, ast, text });
 }
 for (const template of exprs) {
   let ast: Json, text: string;
-  if (!exprOrdersIntegersOnly(template)) continue;
+  if (!exprOrdersIntegersOnly(template)) { outsideFragment++; continue; }
   try { ast = exprAst(template, ruleAstN); text = fresh().value(template, names, false); } catch { continue; }
   pairs.push({ kind: "expr", names: nameOf, next: 0, ast, text });
 }
@@ -341,4 +342,5 @@ writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({
 const VECTOR_VERSION = 2;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${pairs.length} pairs written, ${outsideFragment} left out for ordering something but integers`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);
