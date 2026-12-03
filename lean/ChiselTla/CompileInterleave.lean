@@ -146,6 +146,8 @@ structure InterleaveN where
   initial : List Val
   /-- the commands the copies start with -/
   commands : List Val
+  /-- the fields of the state schema, in the order it declares them -/
+  keys : List String
 
 def IShape.fillsOf (sh : IShape) (cmds : TX) (step : TX) (inits sts : List TX) (invs : List TX) (trs : List (List TX)) : Fills :=
   [[], [], [], [], [cmds]] ++ (sh.rank.toList.map fun _ => []) ++ [[step], []]
@@ -172,6 +174,7 @@ def compInterleave (m : InterleaveN) : Option (IShape × Fills) := do
       copies := cmds.length
       maxCommands := m.maxCommands
       rank := rankOf ([body, tuple] ++ invs ++ (trs.flatMap (·.2)) ++ sts ++ ins ++ used)
+      keys := m.keys
       commandOK := ok.toList
       nStates := sts.length
       nInits := ins.length

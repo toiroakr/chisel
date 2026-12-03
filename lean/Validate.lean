@@ -147,7 +147,8 @@ partial def schemaN (j : Json) : Dec SchemaN := do
 def interleaveN (j : Json) : Dec InterleaveN := do
   pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), step := ← exprN (← field j "step"),
          invariantRules := ← rules (← field j "invariants"), transitions := ← trans (← field j "transitions"), schema := ← schemaN (← field j "schema"),
-         states := ← vals (← field j "states"), initial := ← vals (← field j "initial"), commands := ← vals (← field j "commands") }
+         states := ← vals (← field j "states"), initial := ← vals (← field j "initial"), commands := ← vals (← field j "commands"),
+         keys := ← (← arr (← field j "keys")).toList.mapM str }
 
 def inductionN (j : Json) : Dec InductionN := do
   let disc ← match (← field j "disc") with
@@ -165,7 +166,7 @@ def inductionN (j : Json) : Dec InductionN := do
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 3
+def pairVersion : Nat := 4
 
 inductive Outcome where
   | agree

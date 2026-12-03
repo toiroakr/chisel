@@ -705,6 +705,23 @@ const cargo = c.machine("cargo", {
 interleaveSpecifications.push(["cargo paired", c.specifyMachine(cargo, {
   transitions: [c.transition<LineValue>("a quantity never drops", { each: "lines", by: "line id" }, (before, after) => after.qty.$gte(before.qty))],
 }), ["keep", "keep"]]);
+// A state with a field that may be left out: one effect drops it, one adds it, and one names it in `writes` where the state may not hold it.
+const Memo = c.object({ n: c.int().min(0).max(1), flag: c.boolean().optional(), note: c.enum(["a", "b"] as const).optional() });
+type MemoState = c.Infer<typeof Memo>;
+for (const [label, effects] of [
+  ["drops", (state: c.TermOf<MemoState>) => [c.effect<MemoState>("drop", { n: state.n })]],
+  ["adds", (state: c.TermOf<MemoState>) => [c.effect<MemoState>("add", { n: state.n, flag: true })]],
+  ["names", (state: c.TermOf<MemoState>) => [c.effect<MemoState>("name", { n: state.n, flag: true }, { writes: ["flag"] })]],
+] as const) {
+  const memo = c.machine("memo", {
+    state: Memo, command: c.enum(["go"] as const), initial: [{ n: 0, flag: true, note: "a" }, { n: 1 }],
+    update: ((state: c.TermOf<MemoState>) => ({ effects: effects(state) })) as never,
+  });
+  interleaveSpecifications.push([`memo ${label} an optional field`, c.specifyMachine(memo, {
+    invariants: [c.invariant<MemoState>("n is a count", state => state.n.$gte(0))],
+    transitions: [c.transition<MemoState>("n does not fall", (before, after) => after.n.$gte(before.n))],
+  }), ["go", "go"]]);
+}
 let interleavingsOutside = 0;
 for (const [label, specification, copies] of interleaveSpecifications) {
   const machine = specification.machine;
@@ -725,6 +742,7 @@ for (const [label, specification, copies] of interleaveSpecifications) {
       states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
       initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
       commands: (copies as unknown[]).map(value => valAst(lowerDecimals(machine.command, value))),
+      keys: Object.keys((machine.state as any).shape),
     };
     pairs.push({ kind: "interleave", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
   } catch (error) { interleavingsOutside++; console.log(`interleavings ${label} outside: ${String(error).slice(0, 140)}`); }
@@ -777,7 +795,7 @@ for (const [label, specification] of inductionSpecifications) {
 }
 console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductionSpecifications.length} induction modules written, ${inductionsOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
-const PAIR_VERSION = 3;
+const PAIR_VERSION = 4;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 // `runMachineOutcomes` of src/machine.ts, run on machines whose one command declares n effects (some with a failure state) and emits commands

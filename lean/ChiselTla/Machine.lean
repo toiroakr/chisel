@@ -116,6 +116,8 @@ def EffDecl.translate (d : EffDecl) : TEffDecl where
 /-- A machine: its states and commands are finite and listed, and a step writes each field of the next state. -/
 structure Machine where
   states : List Rec
+  /-- The fields the state schema declares (`Keys` of the interleavings module): every state lists some of them, in this order. -/
+  keys : List String
   commands : List Rec
   initial : List Rec
   update : List (String × Expr)
@@ -143,6 +145,7 @@ structure Machine where
 
 structure TMachine where
   states : List TRec
+  keys : List String
   commands : List TRec
   initial : List TRec
   update : List (String × TExpr)
@@ -159,6 +162,7 @@ structure TMachine where
 /-- `toTla`: the sets of states and commands are listed, and each field of `Step` is the translated expression. -/
 def Machine.translate (m : Machine) : TMachine where
   states := m.states.map encFields
+  keys := m.keys
   commands := m.commands.map encFields
   initial := m.initial.map encFields
   update := m.update.map (fun p => (p.1, p.2.translate))
