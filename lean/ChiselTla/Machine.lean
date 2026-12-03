@@ -247,6 +247,13 @@ theorem Machine.effectsFor_none {m : Machine} (h : m.effectful = false) (c : Rec
       | some _ => simp at hm
   · exact h1
 
+/-- A command that declares effects makes the machine effectful. -/
+theorem Machine.effectful_of_effectsFor {m : Machine} {c : Rec} {ds : List EffDecl} (h : m.effectsFor c = some ds) :
+    m.effectful = true := by
+  cases hb : m.effectful with
+  | true => rfl
+  | false => rw [Machine.effectsFor_none hb] at h; simp at h
+
 def evalFields (e : Env) : List (String × Expr) → Option Rec
   | [] => some []
   | (k, x) :: rest =>

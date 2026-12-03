@@ -4,6 +4,7 @@ import ChiselTla.Agree
 import ChiselTla.Machine
 import ChiselTla.Sound
 import ChiselTla.Run
+import ChiselTla.OutcomesText
 import ChiselTla.Interleave
 import ChiselTla.Paired
 import ChiselTla.PairedStep
