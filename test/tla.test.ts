@@ -213,6 +213,21 @@ describe("TLA+ translation of executable machines", () => {
       expect(compiler.value("\u00e9", new Map())).toBe('"\u00e9"');
     });
 
+    it("computes -0 where TLA+ has one zero, and no verdict can tell the two apart", async () => {
+      const Small = c.int().min(-2).max(2);
+      const declare = (name: string, step: (value: never) => unknown) => c.machine(name, { state: Small, command: c.enum(["go"] as const), initial: [0],
+        update: value => ({ state: step(value as never) }) as never });
+      const specify = (machine: ReturnType<typeof declare>) => c.specifyMachine(machine, { invariants: [c.invariant<number>("is zero", value => value.$eq(0)), c.invariant<number>("not below zero", value => value.$gte(0))] });
+      const flipped = specify(declare("flipped", value => c.arithmetic("multiply", value, -1 as never)));
+      const kept = specify(declare("kept", value => value));
+      // chisel's own exploration tells the -0 that `multiply(0, -1)` computes from 0 (deepEqual compares with Object.is), TLA+ has one zero
+      expect(Object.is(0 * -1, -0)).toBe(true);
+      expect(c.checkMachine(kept)).toMatchObject({ status: "held", states: 1 });
+      expect(c.checkMachine(flipped)).toMatchObject({ status: "held", states: 2 });
+      // the rules read 0 and -0 as one value (`$eq`, `$gte`), the validation renders both as 0, so the verdict and the validation agree
+      for (const specification of [kept, flipped]) expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", states: 2, validation: { status: "validated", pairs: 1, of: 1 } });
+    });
+
     it("takes the field of a command as an operand of a difference", async () => {
       const declaration = c.machine("subtract", { state: c.int().min(0).max(4), command: c.object({ by: c.int().min(0).max(2) }), initial: [4],
         update: (value, command) => ({ state: c.choose(value.$gte(2), c.arithmetic("subtract", value, (command as never as { by: never }).by), value) }) as never });
