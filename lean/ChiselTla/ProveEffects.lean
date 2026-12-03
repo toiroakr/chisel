@@ -48,13 +48,13 @@ theorem evalEffs_agree {Γ : Schema} {e : Env} (h : e.Typed Γ) :
       by simp [List.map, tevalEffs, EffDecl.translate, ha', hf', hrs', encPair]⟩
 
 /-- The list `touts` computes, which `touts_complete` reads as a set. -/
-theorem touts_complete_list {m : Machine} {ds : List EffDecl} (hef : m.effects = some ds) {Γ : Schema} {s c : Rec}
+theorem touts_complete_list {m : Machine} {ds : List EffDecl} {Γ : Schema} {s c : Rec} (hef : m.effectsFor c = some ds)
     (htyped : Env.Typed Γ { state := s, command := c })
     (hd : ∀ d ∈ ds, d.typed Γ) (hf : ∀ d ∈ ds, d.fits { state := s, command := c })
     (hemit : ∃ ty, m.emit.ty Γ = some ty) (hfit : m.emit.fits { state := s, command := c })
     {os : List (Outcome Rec)} (hos : m.outcomes s c = some os) :
     m.translate.touts (encFields s) (encFields c) = some (os.map (Outcome.map encFields)) := by
-  have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
+  have hef' := translate_effectsFor m c
   have hemit' : m.translate.emit = m.emit.translate := rfl
   have hcr : m.translate.crashes = m.crashes := rfl
   have henc : (Env.enc { state := s, command := c } : TEnv) = { state := encFields s, command := encFields c, locals := [] } := rfl
@@ -83,7 +83,7 @@ theorem touts_complete_list {m : Machine} {ds : List EffDecl} (hef : m.effects =
 /-- Where TypeScript computes the outcomes of a command, so does TLA+, when the effects and the emission are typed and fit (the range
 premises `hf` and `hfit`: a typed linear term may leave the range of TLC's integers while TypeScript still computes it). `Outcomes(s, c)`
 is a set in TLA+ and a list here, which repeats an outcome that two effects share, so the correspondence is stated as the same members. -/
-theorem touts_complete {m : Machine} {ds : List EffDecl} (hef : m.effects = some ds) {Γ : Schema} {s c : Rec}
+theorem touts_complete {m : Machine} {ds : List EffDecl} {Γ : Schema} {s c : Rec} (hef : m.effectsFor c = some ds)
     (htyped : Env.Typed Γ { state := s, command := c })
     (hd : ∀ d ∈ ds, d.typed Γ) (hf : ∀ d ∈ ds, d.fits { state := s, command := c })
     (hemit : ∃ ty, m.emit.ty Γ = some ty) (hfit : m.emit.fits { state := s, command := c })
@@ -126,7 +126,7 @@ inductive PReachE (m : Machine) (C : FlatSchema) : Rec → Prop
 the state it leaves keeps them, the commands it emits are commands of the schema, and TypeScript holds the step to what `Machine.StepOk`
 says. -/
 theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
-    (hef : m.effects = some ds)
+    (hsh : m.shapes = []) (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hds : ∀ d ∈ ds, d.typed (gammaOf S C))
     (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
@@ -143,7 +143,7 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
       exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
-  obtain ⟨tos, htouts, hiff⟩ := touts_complete hef (gammaOf_typed hsok hc) hds (hfitEff s c hsok hc) hemit (hfitEmit s c hsok hc) hos
+  obtain ⟨tos, htouts, hiff⟩ := touts_complete (by rw [Machine.effectsFor_nil hsh]; exact hef) (gammaOf_typed hsok hc) hds (hfitEff s c hsok hc) hemit (hfitEmit s c hsok hc) hos
   have hmem : Outcome.map encFields o ∈ tos := (hiff _).mpr (List.mem_map_of_mem ho)
   obtain ⟨⟨hsT, hinvT⟩, hcmd⟩ := ob.out _ _ hs hc' hinvt _ htouts _ hmem
   have hsok' := (FlatSchema.sok_iff S hS o.state).mpr hsT
@@ -154,7 +154,7 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
       (fun q hq => ob.trans _ _ hs hc' hinvt _ htouts _ hmem q hq) (fun q hq hl => ?_)
     obtain ⟨pre, b, hpre, hb, hallow, hforce⟩ := ob.requires _ _ hs hc' hinvt _ htouts _ hmem q hq hl
     refine ⟨pre, b, hpre, hb, ?_⟩
-    have hisSome : m.translate.effects.isSome = true := by simp [show m.translate.effects = m.effects.map _ from rfl, hef]
+    have hisSome : m.translate.effectful = true := by rw [translate_effectful]; simp [Machine.effectful, hef]
     rw [hisSome]
     cases hst : o.stopped with
     | true =>
@@ -172,7 +172,7 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run of a machine with
 effects reaches. -/
 theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
-    (hef : m.effects = some ds)
+    (hsh : m.shapes = []) (hef : m.effects = some ds)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
     (hds : ∀ d ∈ ds, d.typed (gammaOf S C))
     (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
@@ -189,6 +189,6 @@ theorem prove_eff_sound {m : Machine} {S C : FlatSchema} {ds : List EffDecl} (ob
     exact (invariant_iff hsok (hinv r hr) (hfitInv _ hsok r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
   | step hprev hc hos ho ih =>
     obtain ⟨hsok, hholds⟩ := ih
-    exact (prove_eff_outcome ob hS hC hef hinv hds hemit hfitInv hfitEff hfitEmit hsok hholds hc hos ho).1
+    exact (prove_eff_outcome ob hS hC hsh hef hinv hds hemit hfitInv hfitEff hfitEmit hsok hholds hc hos ho).1
 
 end ChiselTla

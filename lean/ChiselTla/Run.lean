@@ -288,7 +288,7 @@ theorem tevalEffs_sound {e : Env} : ∀ (ds : List EffDecl) {tl : List (TRec × 
 
 /-- Every outcome of a command in a state: with no effects the one outcome of its step. -/
 def Machine.outcomes (m : Machine) (s c : Rec) : Option (List (Outcome Rec)) :=
-  match m.effects with
+  match m.effectsFor c with
   | none => (m.step s c).map (fun p => [⟨p.1, p.2, false, false⟩])
   | some ds =>
     match evalEffs { state := s, command := c } ds, m.emit.ts { state := s, command := c } with
@@ -296,7 +296,7 @@ def Machine.outcomes (m : Machine) (s c : Rec) : Option (List (Outcome Rec)) :=
     | _, _ => none
 
 def TMachine.touts (tm : TMachine) (t c : TRec) : Option (List (Outcome TRec)) :=
-  match tm.effects with
+  match tm.effectsFor c with
   | none => (tm.tstep t c).map (fun p => [⟨p.1, p.2, false, false⟩])
   | some ds =>
     match tevalEffs { state := t, command := c } ds, tm.emit.eval { state := t, command := c } with
@@ -307,11 +307,11 @@ def TMachine.touts (tm : TMachine) (t c : TRec) : Option (List (Outcome TRec)) :
 theorem touts_sound {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
     (h : m.translate.touts (encFields s) (encFields c) = some tos) :
     ∃ os, m.outcomes s c = some os ∧ os.map (Outcome.map encFields) = tos := by
-  have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
+  have hef' := translate_effectsFor m c
   have hemit : m.translate.emit = m.emit.translate := rfl
   have hcr : m.translate.crashes = m.crashes := rfl
   simp only [TMachine.touts, hef', hemit, hcr] at h
-  cases hef : m.effects with
+  cases hef : m.effectsFor c with
   | none =>
     simp only [hef, Option.map] at h
     cases ht : m.translate.tstep (encFields s) (encFields c) with
@@ -361,7 +361,7 @@ theorem touts_sound {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
 effect leaves, every state it leaves on failure and every command emitted must be taken, or the answer is refused and no effect is
 run (`follow` in `src/machine.ts`). `Machine.outcomes` lists what the plan says; this says that TypeScript accepts the plan. -/
 def Machine.PlanOk (m : Machine) (s c : Rec) : Prop :=
-  ∀ ds, m.effects = some ds → ∃ rs xs em, evalEffs { state := s, command := c } ds = some rs ∧
+  ∀ ds, m.effectsFor c = some ds → ∃ rs xs em, evalEffs { state := s, command := c } ds = some rs ∧
     (∀ p ∈ rs, p.1 ∈ m.states ∧ ∀ f, p.2 = some f → f ∈ m.states) ∧
     m.emit.ts { state := s, command := c } = some (.arr xs) ∧ emittedOf xs = some em ∧ ∀ e ∈ em, e ∈ m.commands
 
@@ -412,7 +412,7 @@ def Machine.CAccepts (m : Machine) (maxc : Nat) : Prop :=
 /-- What the module of `src/tla.ts` checks of a plan as the invariant `Plans` (an effectful machine only): where the plan of a command
 evaluates, every state an effect leaves, every state it leaves on failure and every command it emits is in the domain. -/
 def TMachine.PlanTOk (tm : TMachine) (t c : TRec) : Prop :=
-  ∀ tds rs xs em, tm.effects = some tds → tevalEffs { state := t, command := c } tds = some rs →
+  ∀ tds rs xs em, tm.effectsFor c = some tds → tevalEffs { state := t, command := c } tds = some rs →
     tm.emit.eval { state := t, command := c } = some (.seq xs) → temittedOf xs = some em →
     (∀ p ∈ rs, p.1 ∈ tm.states ∧ ∀ f, p.2 = some f → f ∈ tm.states) ∧ ∀ e ∈ em, e ∈ tm.commands
 
@@ -427,7 +427,7 @@ theorem plan_of_tplan {m : Machine} {s c : Rec} {tos : List (Outcome TRec)}
     (ht : m.translate.touts (encFields s) (encFields c) = some tos)
     (hp : m.translate.PlanTOk (encFields s) (encFields c)) : m.PlanOk s c := by
   intro ds hef
-  have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
+  have hef' := translate_effectsFor m c
   have hemit : m.translate.emit = m.emit.translate := rfl
   have hcr : m.translate.crashes = m.crashes := rfl
   simp only [TMachine.touts, hef', hemit, hcr, hef, Option.map] at ht
@@ -595,7 +595,7 @@ def TLAOk (tm : TMachine) (t tp : TRec) (q : List TRec) (d : Nat) (stopped : Boo
     (b = true ∨ f.eval { state := [], command := [], locals := [("before", TVal.ofRec tp), ("after", TVal.ofRec t)] } = some true)) ∧
   (∀ r ∈ tm.requires, d = 0 ∨ lookup tl tm.discriminant ≠ some (TVal.str r.1) ∨
     ∃ pre b, r.2.eval { state := tp, command := tl } = some pre ∧ TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b ∧
-      (if tm.effects.isSome && stopped then (pre = false → b = true) else pre = !b))
+      (if tm.effectful && stopped then (pre = false → b = true) else pre = !b))
 
 /-- What TLC holds a step to, the transitions and the preconditions of the commands the step runs, is what TypeScript holds it to
 (`Machine.StepOk`). This is the one place the two are related: `cheld_sound` reads the premises off a configuration TLC reaches, and
@@ -606,7 +606,7 @@ theorem Machine.stepOk_of_tla (m : Machine) (p s l : Rec) (st : Bool)
     (hreq : ∀ r ∈ m.translate.requires, lookup (encFields l) m.translate.discriminant = some (TVal.str r.1) →
       ∃ pre b, r.2.eval { state := encFields p, command := encFields l } = some pre ∧
         TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = some b ∧
-        (if m.translate.effects.isSome && st then (pre = false → b = true) else pre = !b)) :
+        (if m.translate.effectful && st then (pre = false → b = true) else pre = !b)) :
     m.StepOk p s l st := by
   have hsame : TVal.same (TVal.ofRec (encFields p)) (TVal.ofRec (encFields s)) = TVal.same (Val.obj p).enc (Val.obj s).enc := rfl
   refine ⟨?_, ?_⟩
@@ -633,9 +633,8 @@ theorem Machine.stepOk_of_tla (m : Machine) (p s l : Rec) (st : Bool)
     rw [hsame] at hb
     have hb' := same_sound _ _ hb
     rw [alike_eq] at hb'
-    have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
-      simp [Machine.translate, Option.isSome_map]
-    by_cases hcase' : (m.effects.isSome && st) = true
+    have hst : (m.translate.effectful && st) = (m.effectful && st) := by rw [translate_effectful]
+    by_cases hcase' : (m.effectful && st) = true
     · rw [hst, if_pos hcase'] at hcase
       simp only [Bool.and_eq_true] at hcase'
       refine ⟨fun hf => ?_, fun _ _ => hcase'.2⟩
@@ -673,11 +672,11 @@ theorem cheld_sound {m : Machine} {maxc : Nat} (hc : m.CComplete maxc)
   · exact h2
 
 /-- A machine without effects never stops. -/
-theorem creach_not_stopped {m : Machine} {maxc : Nat} (hne : m.effects = none)
+theorem creach_not_stopped {m : Machine} {maxc : Nat} (hne : m.effectful = false)
     {s p : Rec} {qs : List Rec} {d : Nat} {st : Bool} {l : Rec} (h : CReach m maxc s p qs d st l) : st = false := by
   have key : ∀ s c os o, m.outcomes s c = some os → o ∈ os → o.stopped = false := by
     intro s c os o hos ho
-    simp only [Machine.outcomes, hne] at hos
+    simp only [Machine.outcomes, Machine.effectsFor_none hne] at hos
     cases hst : m.step s c with
     | none => simp [hst] at hos
     | some ps =>
@@ -734,7 +733,7 @@ theorem cbroken_requires_sound {m : Machine} {maxc : Nat} (hacc : m.CAccepts max
     (hl : lookup tl m.translate.discriminant = some (TVal.str r.1))
     {pre b : Bool} (hpre : r.2.eval { state := tp, command := tl } = some pre)
     (hb : TVal.same (TVal.ofRec tp) (TVal.ofRec t) = some b)
-    (hbad : ¬ (if m.translate.effects.isSome && st then (pre = false → b = true) else pre = !b)) :
+    (hbad : ¬ (if m.translate.effectful && st then (pre = false → b = true) else pre = !b)) :
     ∃ s p qs d' st' l, CReach m maxc s p qs d' st' l ∧ 0 < d' ∧ ¬ m.StepOk p s l st' := by
   obtain ⟨s, p, qs, l, hs, hse, hpe, _, hle⟩ := creach_backward hacc hok ht
   subst hse
@@ -760,12 +759,11 @@ theorem cbroken_requires_sound {m : Machine} {maxc : Nat} (hacc : m.CAccepts max
   have hb' := same_sound _ _ hb
   rw [alike_eq] at hb'
   refine ⟨s, p, qs, d, st, l, hs, Nat.pos_of_ne_zero hd, fun hok' => ?_⟩
-  have hst : (m.translate.effects.isSome && st) = (m.effects.isSome && st) := by
-    simp [Machine.translate, Option.isSome_map]
+  have hst : (m.translate.effectful && st) = (m.effectful && st) := by rw [translate_effectful]
   obtain ⟨_, hreq⟩ := hok'
   obtain ⟨hr1, hr2⟩ := hreq (k, rule) hq hl'
   have hts : rule.ts { state := p, command := l } = pre := hpre'
-  by_cases hcase : (m.effects.isSome && st) = true
+  by_cases hcase : (m.effectful && st) = true
   · rw [hst, if_pos hcase] at hbad
     cases pre with
     | true => exact hbad (fun h => absurd h (by simp))
@@ -780,13 +778,9 @@ theorem cbroken_requires_sound {m : Machine} {maxc : Nat} (hacc : m.CAccepts max
     · exact hbad (by simp)
     · have hst1 : st = true := hr2 hts (hb'.trans rfl)
       subst hst1
-      by_cases hef : m.effects = none
+      by_cases hef : m.effectful = false
       · have := creach_not_stopped hef hs
         simp at this
-      · have hsome : m.effects.isSome = true := by
-          cases hm : m.effects with
-          | none => exact absurd hm hef
-          | some _ => rfl
-        exact hcase (by simp [hsome])
+      · exact hcase (by simpa using hef)
 
 end ChiselTla

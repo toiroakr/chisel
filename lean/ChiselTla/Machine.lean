@@ -126,6 +126,11 @@ structure Machine where
   emit : Expr := .term (.lit (.arr []))
   /-- The effects of a transition that declares them instead of a next state (`effects` in its answer). -/
   effects : Option (List EffDecl) := none
+  /-- What a transition declares for the commands it names, where it chooses its answer by the tag of the command (`choose` on the
+  command's discriminant: a direct state for one command, a list of effects for another, lists of different length): `effects` is
+  what it declares for every command not named here. `none` for a command is a transition that answers the next state, as with
+  no effects at all. -/
+  shapes : List (String × Option (List EffDecl)) := []
   /-- Whether the process may die before an effect and after it (`crashes` of the specification). -/
   crashes : Bool := false
   invariants : List Rule
@@ -144,6 +149,7 @@ structure TMachine where
   carry : List String
   emit : TExpr
   effects : Option (List TEffDecl)
+  shapes : List (String × Option (List TEffDecl))
   crashes : Bool
   invariants : List TForm
   transitions : List TForm
@@ -159,11 +165,87 @@ def Machine.translate (m : Machine) : TMachine where
   carry := m.carry
   emit := m.emit.translate
   effects := m.effects.map (fun ds => ds.map EffDecl.translate)
+  shapes := m.shapes.map (fun p => (p.1, p.2.map (fun ds => ds.map EffDecl.translate)))
   crashes := m.crashes
   invariants := m.invariants.map Rule.translate
   transitions := m.transitions.map Rule.translate
   discriminant := m.discriminant
   requires := m.requires.map (fun p => (p.1, p.2.translate))
+
+/-- What the transition declares for a command: what `shapes` gives its name, else `effects`. -/
+def Machine.effectsFor (m : Machine) (c : Rec) : Option (List EffDecl) :=
+  match lookup c m.discriminant with
+  | some (.tag k) => (lookup m.shapes k).getD m.effects
+  | _ => m.effects
+
+def TMachine.effectsFor (tm : TMachine) (c : TRec) : Option (List TEffDecl) :=
+  match lookup c tm.discriminant with
+  | some (.str k) => (lookup tm.shapes k).getD tm.effects
+  | _ => tm.effects
+
+/-- Whether any command's transition declares effects: `hasEffect` of `src/tla.ts`, which decides whether the module has `Outcomes`,
+`stopped` and the `Plans` invariant at all. -/
+def Machine.effectful (m : Machine) : Bool := m.effects.isSome || m.shapes.any (fun p => p.2.isSome)
+
+def TMachine.effectful (tm : TMachine) : Bool := tm.effects.isSome || tm.shapes.any (fun p => p.2.isSome)
+
+theorem translate_effectful (m : Machine) : m.translate.effectful = m.effectful := by
+  simp [TMachine.effectful, Machine.effectful, Machine.translate, List.any_map, Function.comp_def]
+
+theorem translate_effectsFor (m : Machine) (c : Rec) :
+    m.translate.effectsFor (encFields c) = (m.effectsFor c).map (fun ds => ds.map EffDecl.translate) := by
+  have hl : lookup (encFields c) m.discriminant = (lookup c m.discriminant).map Val.enc := by
+    rw [encFields_eq]; exact lookup_map Val.enc c m.discriminant
+  have hs : ∀ k, lookup m.translate.shapes k = (lookup m.shapes k).map (fun sh => sh.map (fun ds => ds.map EffDecl.translate)) :=
+    fun k => by
+      show lookup (m.shapes.map (fun p => (p.1, p.2.map (fun ds => ds.map EffDecl.translate)))) k = _
+      exact lookup_map (fun sh : Option (List EffDecl) => sh.map (fun ds => ds.map EffDecl.translate)) m.shapes k
+  show (match lookup (encFields c) m.discriminant with
+    | some (.str k) => (lookup m.translate.shapes k).getD m.translate.effects | _ => m.translate.effects) = _
+  rw [hl]
+  unfold Machine.effectsFor
+  rcases hv : lookup c m.discriminant with _ | v
+  · rfl
+  · cases v with
+    | tag k =>
+      have e : (Val.tag k).enc = TVal.str k := rfl
+      simp only [Option.map_some, e, hs]
+      cases hk : lookup m.shapes k <;> first | rfl | simp
+    | bool _ => rfl
+    | int _ => rfl
+    | null => rfl
+    | arr _ => rfl
+    | obj fs => cases fs <;> rfl
+
+theorem lookup_mem_pair {α : Type} : ∀ (r : List (String × α)) (f : String) (v : α), lookup r f = some v → (f, v) ∈ r
+  | [], f, v, h => by simp [lookup] at h
+  | (k, w) :: rest, f, v, h => by
+    by_cases hk : k = f
+    · subst hk; simp [lookup] at h; subst h; simp
+    · simp [lookup, hk] at h; exact List.mem_cons_of_mem _ (lookup_mem_pair rest f v h)
+
+/-- With no shapes every command has the effects of the machine. -/
+theorem Machine.effectsFor_nil {m : Machine} (h : m.shapes = []) (c : Rec) : m.effectsFor c = m.effects := by
+  unfold Machine.effectsFor; split <;> simp [h, lookup]
+
+/-- A machine none of whose commands declares effects has none for any command. -/
+theorem Machine.effectsFor_none {m : Machine} (h : m.effectful = false) (c : Rec) : m.effectsFor c = none := by
+  simp only [Machine.effectful, Bool.or_eq_false_iff, List.any_eq_false] at h
+  have h1 : m.effects = none := by
+    cases hh : m.effects with
+    | none => rfl
+    | some _ => simp [hh] at h
+  unfold Machine.effectsFor
+  split
+  · rename_i k _
+    cases hl : lookup m.shapes k with
+    | none => simp [h1]
+    | some sh =>
+      have hm := h.2 _ (lookup_mem_pair _ _ _ hl)
+      cases sh with
+      | none => rfl
+      | some _ => simp at hm
+  · exact h1
 
 def evalFields (e : Env) : List (String × Expr) → Option Rec
   | [] => some []
@@ -227,7 +309,7 @@ emits is read the same way (`Machine.PlanOk` takes it as one of the listed comma
 another order than `m.commands` lists is outside this restriction too: translated and validated, but not covered by the theorems. -/
 def Machine.Ordered (m : Machine) : Prop :=
   (∀ s ∈ m.states, ∃ s' ∈ m.states, m.update.map Prod.fst ++ m.carry.filter (fun k => k ∈ s.map Prod.fst) = s'.map Prod.fst) ∧
-  (∀ ds, m.effects = some ds → ∀ d ∈ ds,
+  (∀ c ds, m.effectsFor c = some ds → ∀ d ∈ ds,
     (∃ s' ∈ m.states, d.after.map Prod.fst = s'.map Prod.fst) ∧
     ∀ fl, d.failure = some fl → ∃ s' ∈ m.states, fl.map Prod.fst = s'.map Prod.fst)
 
