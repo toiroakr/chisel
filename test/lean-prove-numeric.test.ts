@@ -82,7 +82,7 @@ describe("proveEquivalent over decimals and rationals", () => {
     const cents = c.object({ price: c.decimal(2).min(new Decimal(0)) }) as never;
     const price = model("price", i => i.price);
     for (const constant of [Number.NaN, Number.POSITIVE_INFINITY]) {
-      await expect(proveProperty({ kind: "relation", left: price, operator: "<=", right: constant } as never, cents, { lean: "/nonexistent/lean" })).resolves.toBeDefined();
+      await expect(proveProperty({ kind: "relation", left: price, operator: "<=", right: constant } as never, cents, { lean: "/nonexistent/lean" })).resolves.toMatchObject({ status: "undetermined", reason: expect.stringContaining("Lean has no translation of the number") });
     }
   });
 
