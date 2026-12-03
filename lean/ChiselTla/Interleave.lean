@@ -77,7 +77,7 @@ theorem ieffsOf_enc : ∀ (ds : List EffDecl) (rs : List (Rec × Option Rec)),
 
 /-- What a command answers in a state, as `Step(s, c)` of the module is read by `Begin`. -/
 def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
-  match m.effects with
+  match m.effectsFor c with
   | none =>
     match evalUpd { state := s, command := c } m.update m.carry, m.emit.ts { state := s, command := c } with
     | some s', some (.arr xs) => (emittedOf xs).map (fun em => .now s' em)
@@ -88,7 +88,7 @@ def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
     | _, _ => none
 
 def TMachine.tians (tm : TMachine) (t c : TRec) : Option TIAns :=
-  match tm.effects with
+  match tm.effectsFor c with
   | none =>
     match tevalUpd { state := t, command := c } tm.update tm.carry, tm.emit.eval { state := t, command := c } with
     | some t', some (.seq xs) => (temittedOf xs).map (fun em => .now t' em)
@@ -117,12 +117,12 @@ theorem emit_sound {m : Machine} {s c : Rec} {xs : List TVal}
 theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
     (h : m.translate.tians (encFields s) (encFields c) = some ta) :
     ∃ a, m.ians s c = some a ∧ a.enc = ta := by
-  have hef' : m.translate.effects = m.effects.map (fun ds => ds.map EffDecl.translate) := rfl
+  have hef' := translate_effectsFor m c
   have hemit : m.translate.emit = m.emit.translate := rfl
   have hupd : m.translate.update = m.update.map (fun p => (p.1, p.2.translate)) := rfl
   have hcar : m.translate.carry = m.carry := rfl
   simp only [TMachine.tians, hef', hemit, hupd, hcar] at h
-  cases hef : m.effects with
+  cases hef : m.effectsFor c with
   | none =>
     simp only [hef, Option.map] at h
     cases hu : tevalUpd { state := encFields s, command := encFields c } (m.update.map (fun p => (p.1, p.2.translate))) m.carry with
