@@ -105,7 +105,7 @@ rules.push(state.objs.$all((element: Term) => element.id.$ne("z")), state.objs.$
   state.list.$all((element: Term) => state.list.$any((other: Term) => other.$gte(element))));
 
 // What the translator is given of the machine: the schemas of the state and of the command it reads fields of.
-const nSchema = c.int(), listSchema = c.array(c.int());
+const nSchema = c.int(), elementSchema = c.int(), listSchema = c.array(elementSchema);
 const stateSchema = c.object({
   flag: c.boolean(), n: nSchema, tag: c.string(), nothing: c.literal(null), inner: c.object({ x: c.int(), y: c.string() }),
   list: listSchema, words: c.array(c.string()), objs: c.array(c.object({ id: c.string(), v: c.int() })), empty: c.object({}), none: c.array(c.int()),
@@ -113,6 +113,20 @@ const stateSchema = c.object({
 const commandSchema = c.object({ type: c.string(), by: c.int() });
 const compiler = new Compiler(stateSchema as never, commandSchema as never);
 const names = new Map([["state", "S"], ["command", "C"]]);
+
+// Forms the sampled rules above do not reach: a connective of three or more rules (one flat `(a /\\ b /\\ c)` in the text), a rule of one,
+// linear terms with a coefficient other than 1, a negative one and a constant alone, a string to escape, a field that is not an identifier,
+// and quantifiers inside quantifiers (the counter of the names they bind).
+const odd = state as any;
+const extraRules: Rule[] = [
+  odd.n.$gt(0).$and(odd.n.$lt(9)).$and(command.by.$gte(1)) as Rule, odd.n.$gt(0).$or(odd.n.$lt(9)).$or(command.by.$gte(1)) as Rule,
+  odd.n.$gt(0).$and(odd.n.$lt(9).$or(command.by.$eq(1))).$and(odd.flag.$eq(true)) as Rule,
+  odd.n.$gt(0).$and(odd.n.$lt(9)).$not() as Rule,
+  odd.n.$plus(1).$gt(odd.inner.x) as Rule, odd.n.$minus(command.by).$lte(-3) as Rule, odd.n.$plus(odd.inner.x).$minus(2).$ne(0) as Rule,
+  odd.tag.$eq("a\"b\\c\n\t") as Rule, odd["a b"].$eq(1) as Rule, odd.inner["x-y"].$ne("q") as Rule,
+  odd.list.$all((outer: Term) => odd.list.$any((inner: Term) => inner.$gte(outer))).$and(odd.flag.$eq(true)) as Rule,
+  odd.objs.$any((o: Term) => (o as any).v.$gt(0).$and((o as any).id.$ne("z"))) as Rule,
+];
 
 // The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
 // true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
@@ -167,17 +181,17 @@ for (const rule of rules) {
 // real `interpret`. A run that throws (an element or a bound value its schema refuses, an overflow past the safe integers) is a vector with
 // no value, which the model of chisel must not give either.
 const arithSymbol: Record<string, string> = { add: "add", subtract: "sub", multiply: "mul" };
-const exprAst = (value: unknown): Json => {
+const exprAst = (value: unknown, rule: (rule: Rule) => Json = ruleAst): Json => {
   if (isTerm(value) || nodeOf(value) === undefined) return { t: "term", term: termAst(value) };
   const node = nodeOf(value)!;
   switch (node.kind) {
-    case "choose": return { t: "choose", c: ruleAst(node.condition), yes: exprAst(node.yes), no: exprAst(node.no) };
-    case "bind": return { t: "bind", name: node.name, value: termAst(node.value), body: exprAst(node.body) };
-    case "map": return { t: "map", of: termAst(node.values), name: node.name, body: exprAst(node.body) };
+    case "choose": return { t: "choose", c: rule(node.condition), yes: exprAst(node.yes, rule), no: exprAst(node.no, rule) };
+    case "bind": return { t: "bind", name: node.name, value: termAst(node.value), body: exprAst(node.body, rule) };
+    case "map": return { t: "map", of: termAst(node.values), name: node.name, body: exprAst(node.body, rule) };
     case "operation": {
       const op = arithSymbol[node.operator];
       if (op === undefined) throw new Error(`no expression form for ${node.operator}`);
-      return { t: "arith", op, l: exprAst(node.left), r: exprAst(node.right) };
+      return { t: "arith", op, l: exprAst(node.left, rule), r: exprAst(node.right, rule) };
     }
     default: throw new Error(`no expression form for ${node.kind}`);
   }
@@ -199,15 +213,15 @@ exprs.push(c.bind(nSchema, state.n as never, (v: Term) => c.arithmetic("add", v,
   c.bind(nSchema, state.inner.x as never, (v: Term) => c.arithmetic("multiply", v, state.n as never)),
   c.bind(nSchema, state.n as never, (v: Term) => c.bind(nSchema, command.by as never, (w: Term) => c.arithmetic("subtract", v, w))),
   c.bind(nSchema, state.n as never, (v: Term) => c.bind(nSchema, v as never, (w: Term) => c.arithmetic("add", v, w))));
-exprs.push(c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("add", x, 1 as never)),
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("multiply", x, state.n as never)),
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.choose(x.$gt(1), x, c.arithmetic("multiply", x, -1 as never))),
-  c.map(c.int(), c.int(), state.none as never, (x: Term) => c.arithmetic("add", x, 1 as never)),
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.arithmetic("subtract", x, command.by as never)),
+exprs.push(c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.arithmetic("add", x, 1 as never)),
+  c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.arithmetic("multiply", x, state.n as never)),
+  c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.choose(x.$gt(1), x, c.arithmetic("multiply", x, -1 as never))),
+  c.map(elementSchema, elementSchema, state.none as never, (x: Term) => c.arithmetic("add", x, 1 as never)),
+  c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.arithmetic("subtract", x, command.by as never)),
   // the translator writes a map only whose body takes the element or a constant, so these reach tla-ts and the ones above stay with the model
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => x as never),
-  c.map(c.int(), c.int(), state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
-  c.map(c.int(), c.int(), state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
+  c.map(elementSchema, elementSchema, state.list as never, (x: Term) => x as never),
+  c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
+  c.map(elementSchema, elementSchema, state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
 const exprVectors: Json[] = [];
 let exprRefusedByTla = 0, exprUndefined = 0, exprPastTlc = 0, exprNegativeZero = 0;
 for (const template of exprs) {
@@ -237,8 +251,96 @@ for (const template of exprs) {
   }
 }
 vectors.push(...exprVectors);
+
+// The text the real translator writes for each rule and expression, with the tree it was written from, for `lake exe validate`: that program
+// writes the text from the tree itself and compares the two. A new Compiler per pair, so that the counter of the names it binds starts at 0.
+const ruleAstN = (rule: Rule): Json => {
+  switch (rule.kind) {
+    case "compare": return { t: "cmp", op: rule.operator, l: termAst(rule.left), r: termAst(rule.right) };
+    case "not": return { t: "not", r: ruleAstN(rule.rule) };
+    case "and": case "or": return { t: rule.kind, rs: rule.rules.map(ruleAstN) };
+    case "all": case "any": return { t: rule.kind, of: termAst(rule.of), name: rule.element, each: ruleAstN(rule.each) };
+    default: throw new Error(`no rule form for ${rule.kind}`);
+  }
+};
+// The fragment `lean/ChiselTla/Syntax.lean` holds orders integers only (text, enums and booleans are ordered through `Rank` or not at all, and a
+// decimal in units), so a pair whose rule orders anything else is left out here, as the translator's `comparable` reads the kinds.
+type Schema = { kind: string; shape?: Record<string, Schema>; element?: Schema; schema?: Schema };
+const schemaAt = (root: Schema | undefined, path: readonly string[]): Schema | undefined =>
+  path.reduce<Schema | undefined>((schema, key) => {
+    let inner = schema;
+    while (inner?.kind === "optional") inner = inner.schema;
+    return inner?.kind === "object" ? inner.shape?.[key] : undefined;
+  }, root);
+const orderKind = (operand: unknown, scope: Map<string, Schema>): "integer" | "other" | undefined => {
+  if (!isTerm(operand)) return typeof operand === "number" || typeof operand === "bigint" ? "integer" : "other";
+  const data = termData(operand);
+  if (data.kind === "linear") return "integer";
+  if (data.measure === "length") return "integer";
+  const [head, ...rest] = data.path;
+  const root = head === "state" ? stateSchema : head === "command" ? commandSchema : scope.get(head!);
+  const found = schemaAt(root as Schema | undefined, rest);
+  return found === undefined ? undefined : found.kind === "integer" || found.kind === "int64" ? "integer" : "other";
+};
+const elementOf = (of: unknown, scope: Map<string, Schema>): Schema | undefined => {
+  if (!isTerm(of)) return undefined;
+  const data = termData(of);
+  if (data.kind !== "position") return undefined;
+  const [head, ...rest] = data.path;
+  let found = schemaAt((head === "state" ? stateSchema : head === "command" ? commandSchema : scope.get(head!)) as Schema | undefined, rest);
+  while (found?.kind === "optional") found = found.schema;
+  return found?.kind === "array" ? found.element : undefined;
+};
+const ordersIntegersOnly = (rule: Rule, scope: Map<string, Schema> = new Map()): boolean => {
+  switch (rule.kind) {
+    case "compare": {
+      if (rule.operator === "==" || rule.operator === "!=") return true;
+      const kinds = [orderKind(rule.left, scope), orderKind(rule.right, scope)].filter(kind => kind !== undefined);
+      return kinds.every(kind => kind === "integer");
+    }
+    case "not": return ordersIntegersOnly(rule.rule, scope);
+    case "and": case "or": return rule.rules.every(child => ordersIntegersOnly(child, scope));
+    case "all": case "any": {
+      const element = elementOf(rule.of, scope);
+      return ordersIntegersOnly(rule.each, element === undefined ? scope : new Map([...scope, [rule.element, element]]));
+    }
+    default: return false;
+  }
+};
+const exprOrdersIntegersOnly = (value: unknown, scope: Map<string, Schema> = new Map()): boolean => {
+  const node = nodeOf(value);
+  if (node === undefined) return true;
+  switch (node.kind) {
+    case "choose": return ordersIntegersOnly(node.condition, scope) && exprOrdersIntegersOnly(node.yes, scope) && exprOrdersIntegersOnly(node.no, scope);
+    case "bind": return exprOrdersIntegersOnly(node.body, new Map([...scope, [node.name, node.schema as Schema]]));
+    case "map": return exprOrdersIntegersOnly(node.body, new Map([...scope, [node.name, node.element as Schema]]));
+    case "operation": return exprOrdersIntegersOnly(node.left, scope) && exprOrdersIntegersOnly(node.right, scope);
+    default: return false;
+  }
+};
+const pairs: Json[] = [];
+let outsideFragment = 0;
+const fresh = () => new Compiler(stateSchema as never, commandSchema as never);
+const nameOf = { state: "S", command: "C" };
+const pairRules: Rule[] = [...rules, ...extraRules];
+for (const rule of pairRules) {
+  let ast: Json, text: string;
+  if (!ordersIntegersOnly(rule)) { outsideFragment++; continue; }
+  try { ast = ruleAstN(rule); text = fresh().rule(rule, names, "S"); } catch { continue; }
+  pairs.push({ kind: "rule", names: nameOf, next: 0, ast, text });
+}
+for (const template of exprs) {
+  let ast: Json, text: string;
+  if (!exprOrdersIntegersOnly(template)) { outsideFragment++; continue; }
+  try { ast = exprAst(template, ruleAstN); text = fresh().value(template, names, false); } catch { continue; }
+  pairs.push({ kind: "expr", names: nameOf, next: 0, ast, text });
+}
+// The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
+const PAIR_VERSION = 1;
+writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 const VECTOR_VERSION = 2;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${pairs.length} pairs written, ${outsideFragment} left out for ordering something but integers`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

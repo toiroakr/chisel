@@ -1,0 +1,113 @@
+import ChiselTla.Syntax
+
+/-!
+# Writing the tree as the text `tla-ts` reads
+
+`TX.render` is the text of a tree, as a list of characters (the exe turns it into a `String` at its border, so a proof never meets a
+`String` function). It is the text `Compiler` in `src/tla.ts` writes, form by form: every binary form in parentheses, the separators with
+a space either side, `..` and `\in` as the translator writes them. `Parse.lean` reads it back.
+-/
+namespace ChiselTla
+
+def isDigit (c : Char) : Bool := decide (48 ≤ c.toNat ∧ c.toNat ≤ 57)
+
+/-- `isIdentifier` of `src/tla.ts`: `^[A-Za-z][A-Za-z0-9_]*$`. -/
+def isLetter (c : Char) : Bool := decide ((97 ≤ c.toNat ∧ c.toNat ≤ 122) ∨ (65 ≤ c.toNat ∧ c.toNat ≤ 90))
+
+def isIdentChar (c : Char) : Bool := isLetter c || isDigit c || c == '_'
+
+def isIdent (s : String) : Bool :=
+  match s.toList with
+  | c :: rest => isLetter c && rest.all isIdentChar
+  | [] => false
+
+/-- The decimal digits of `n`, as `String(n)` writes them: no leading zero, `0` for 0. -/
+def digitsOf (n : Nat) : List Char :=
+  if n < 10 then [Char.ofNat (48 + n)] else digitsOf (n / 10) ++ [Char.ofNat (48 + n % 10)]
+decreasing_by omega
+
+def renderInt (z : Int) : List Char :=
+  if z < 0 then '-' :: digitsOf z.natAbs else digitsOf z.toNat
+
+def renderName : VName → List Char
+  | .root s => s.toList
+  | .elem n => "element".toList ++ digitsOf n
+  | .idx n => "index".toList ++ digitsOf n
+  | .loc n => "local".toList ++ digitsOf n
+
+/-- What a TLA+ string escapes: `\"`, `\\`, `\t`, `\n`, `\f` and `\r`. -/
+def escape (c : Char) : List Char :=
+  if c = '"' then ['\\', '"']
+  else if c = '\\' then ['\\', '\\']
+  else if c = '\t' then ['\\', 't']
+  else if c = '\n' then ['\\', 'n']
+  else if c = '\u000c' then ['\\', 'f']
+  else if c = '\r' then ['\\', 'r']
+  else [c]
+
+def renderString (s : String) : List Char := '"' :: (s.toList.flatMap escape ++ ['"'])
+
+def Op.text : Op → List Char
+  | .eq => ['=']
+  | .ne => ['#']
+  | .lt => ['<']
+  | .le => ['<', '=']
+  | .gt => ['>']
+  | .ge => ['>', '=']
+
+def Sep.text : Sep → List Char
+  | .cmp o => ' ' :: (o.text ++ [' '])
+  | .plus => " + ".toList
+  | .conj => " /\\ ".toList
+  | .disj => " \\/ ".toList
+  | .minus => " - ".toList
+  | .times => " * ".toList
+
+/-- The words and punctuation of the forms that begin with a word. They are named so that a proof reads them as the one text they are, and
+unfolds them only where it compares two of them. -/
+@[irreducible] def kwIF : List Char := "IF ".toList
+@[irreducible] def kwTHEN : List Char := " THEN ".toList
+@[irreducible] def kwELSE : List Char := " ELSE ".toList
+@[irreducible] def kwLET : List Char := "LET ".toList
+@[irreducible] def kwEQ : List Char := " == ".toList
+@[irreducible] def kwIN : List Char := " IN ".toList
+@[irreducible] def kwAll : List Char := "\\A ".toList
+@[irreducible] def kwAny : List Char := "\\E ".toList
+@[irreducible] def kwOver : List Char := " \\in 1..Len(".toList
+@[irreducible] def kwColon : List Char := "): ".toList
+@[irreducible] def kwBar : List Char := ") |-> ".toList
+
+def quantText (universal : Bool) : List Char := if universal then kwAll else kwAny
+
+mutual
+  def TX.render : TX → List Char
+    | .bool true => "TRUE".toList
+    | .bool false => "FALSE".toList
+    | .int n => renderInt n
+    | .str s => renderString s
+    | .null => "Null".toList
+    | .var n => renderName n
+    | .proj b ps => b.render ++ ps.render
+    | .len t => "Len(".toList ++ t.render ++ [')']
+    | .paren t => '(' :: (t.render ++ [')'])
+    | .ite c y n => '(' :: (kwIF ++ c.render ++ kwTHEN ++ y.render ++ kwELSE ++ n.render ++ [')'])
+    | .letIn x v b => '(' :: (kwLET ++ renderName x ++ kwEQ ++ v.render ++ kwIN ++ b.render ++ [')'])
+    | .quant u x o b => '(' :: (quantText u ++ renderName x ++ kwOver ++ o.render ++ kwColon ++ b.render ++ [')'])
+    | .comp x o b => '[' :: (renderName x ++ kwOver ++ o.render ++ kwBar ++ b.render ++ [']'])
+    | .op s xs => '(' :: (xs.render s.text ++ [')'])
+    | .not t => "~(".toList ++ t.render ++ [')']
+
+  def TXPosts.render : TXPosts → List Char
+    | .nil => []
+    | .dot f rest => '.' :: (f.toList ++ rest.render)
+    | .key f rest => '[' :: (renderString f ++ (']' :: rest.render))
+    | .at i rest => '[' :: (i.render ++ (']' :: rest.render))
+
+  /-- The items with `sep` between them. -/
+  def TXs.render (sep : List Char) : TXs → List Char
+    | .nil => []
+    | .cons h .nil => h.render
+    | .cons h t => h.render ++ sep ++ t.render sep
+end
+
+end ChiselTla

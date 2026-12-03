@@ -33,6 +33,13 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
   `src/tla-validate.ts`, which compares the translated `Step` with `evaluateCommand` for the reachable states and commands. A bug in the printer shows
   there, not in a theorem. `Machine.Complete`, `Machine.CComplete` and `Machine.IComplete` are the hypotheses this validation checks; a report whose
   `validation.status` is `sampled` checked a spread, which does not establish them, and `checkInterleavingsTla` attaches no validation record.
+- **The text of a fragment of rules and expressions** is also checked against a Lean render (`ChiselTla/Syntax.lean`: comparisons of integers and `==`/`!=`, `and`, `or`, `not`,
+  `all`, `any`, `choose`, `bind`, `map`, linear terms, `Len`, access paths, and integer, boolean, string and `Null` literals): `lake exe validate` compares
+  the text the real `Compiler` wrote for each pair `conformance/generate.ts` builds with the text `Compile.lean` and `Render.lean` write from the same tree, character by character, and
+  `parseWith_render` proves that the text of a tree with one reading is read back as that tree. Not covered: that the tree `compRule`/`compExpr` write means what
+  `TForm.eval`/`TExpr.eval` say (unproved), the pairs are the ones the generator builds (a sample, not every rule), and text, enum, boolean and decimal orders, relations
+  (`hasKey`, `includes`), decimal comparisons, array and record literals, and the `Rank` table of `Compiler.value`, which the generator leaves out of `pairs.json`
+  (it prints how many) and so are never compared.
 - **The outcomes of effects** are one definition (`outcomesOf`) for both sides; that it is what the `Outcomes` of `src/tla.ts` computes rests on
   `test/tla.test.ts` and on the validation of the step's effect records.
 - **Schema validation** (`Schema.parse`, NFC normalisation, invariants of a field) is the TypeScript the model assumes: the theorems take a state and a

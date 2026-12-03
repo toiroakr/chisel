@@ -7,3 +7,7 @@ name = "ChiselTla"
 [[lean_exe]]
 name = "conformance"
 root = "Conformance"
+
+[[lean_exe]]
+name = "validate"
+root = "Validate"
