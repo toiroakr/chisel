@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.3.8
+
+### Patch Changes
+
+- f0b5947: `proveMachine` takes a state with `c.record(...)` fields and proves a transition that pairs the entries of a record by their key (`each: "items"`). A record with no entry is written as the empty function, and `each` with `by` over a record is refused, because the entries of a record are paired by their key.
+
 ## 0.3.7
 
 ### Patch Changes
