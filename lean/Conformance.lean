@@ -59,9 +59,7 @@ def checkVector (j : Json) : Except String Verdict := do
   let st ← Json.fields (← Json.val (← Json.field j "state"))
   let cmd ← Json.fields (← Json.val (← Json.field j "command"))
   let expected ← Json.bool (← Json.field j "expected")
-  let table ← match j.getObjVal? "table" with
-    | .error _ => pure []
-    | .ok t => Json.strings t
+  let table ← Json.strings (← Json.field j "table")
   -- The table is the strings of the vector in code point order, which is what `Env` holds as a proof: a vector out of order is no vector.
   let env : Env ← if h : table.Pairwise (· < ·) then pure { state := st, command := cmd, table := table, table_sorted := h }
     else throw "the table of a vector is not in code point order"

@@ -48,7 +48,7 @@ These are outside what any theorem or the conformance run covers; the README sta
 - Null is the model value `Null` (`CONSTANT Null` in every module, `CONSTANT Null = Null` in its configuration): that TLC finds it equal to itself and different from a value of any
   other kind rests on TLC's reading of a model value, which the conformance vectors observe (null against booleans, integers, tags, sequences and records) but no theorem proves.
   `proveMachine` has no model value, writes null as the empty set and refuses to compare it with a sequence or a record.
-- An ordering of text goes through the table `Rank` that the translator writes (the strings of the module sorted with `compareText`); the model takes the table as given, sorted by `String.lt`, and the TypeScript that sorts it is trusted and exercised by the conformance vectors and a test.
+- An ordering of text goes through the table `Rank` that the translator writes (the strings of the module sorted with `compareText`); the model takes the table as given, sorted by `String.lt`, and the TypeScript that sorts it is trusted and checked by the translation validation (`src/tla-validate.ts`) and a test with U+FFFF and U+10000 in `test/tla.test.ts`; the conformance vectors build their own table, so they do not exercise `compareText`.
 - Text is compared as NFC by TypeScript and as written by TLC, so a string not in NFC and `-0` are refused; field order is restricted by `Machine.Ordered`.
 - A machine whose transition answers with different shapes by command, a command that emits a command in an interleaving, and an effect that writes a
   field the state does not have are outside the correspondence.

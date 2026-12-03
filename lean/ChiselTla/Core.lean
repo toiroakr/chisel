@@ -330,12 +330,13 @@ theorem enc_eq_int (v : Val) (n : Int) (h : v.enc = TVal.int n) : v = Val.int n 
   | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
   | _ => simp_all [Val.enc]
 
-/-- What is written as a string is that string. -/
+/-- What is written as a boolean is that boolean. -/
 theorem enc_eq_bool (v : Val) (b : Bool) (h : v.enc = TVal.bool b) : v = Val.bool b := by
   cases v with
   | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
   | _ => simp_all [Val.enc]
 
+/-- What is written as a string is that string. -/
 theorem enc_eq_str (v : Val) (k : String) (h : v.enc = TVal.str k) : v = Val.tag k := by
   cases v with
   | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h

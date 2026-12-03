@@ -50,7 +50,7 @@ describe("TLA+ translation of executable machines", () => {
       await agree(holding("booleans: < never holds", state => (state.flag as unknown as { $lt(other: unknown): { $not(): never } }).$lt(true).$not()), "held");
     });
     it("finds what code point order breaks", async () => {
-      await agree(holding("a value is not below itself", state => state.level.$lt("low")), "broken");
+      await agree(holding("no level is below low", state => state.level.$lt("low")), "broken");
       await agree(holding("lower case before upper case", state => state.level.$lt("High")), "broken");
       await agree(holding("booleans: > never holds", state => state.flag.$gt(false)), "broken");
     });
