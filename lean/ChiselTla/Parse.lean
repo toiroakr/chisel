@@ -77,7 +77,7 @@ def parseName (cs : List Char) : Option (VName × List Char) :=
 
 /-- The separator at the head of `r`, and what follows it. -/
 def sepOf (r : List Char) : Option (Sep × List Char) :=
-  let tries : List Sep := [.cmp .eq, .cmp .ne, .cmp .le, .cmp .lt, .cmp .ge, .cmp .gt, .plus, .conj, .disj, .minus, .times]
+  let tries : List Sep := [.cmp .eq, .cmp .ne, .cmp .le, .cmp .lt, .cmp .ge, .cmp .gt, .plus, .conj, .disj, .minus, .times, .mem]
   tries.findSome? fun s => (dropLit s.text r).map (s, ·)
 
 def Sep.binary : Sep → Bool
@@ -173,7 +173,7 @@ mutual
             if tok = "TRUE".toList then some (.bool true, r')
             else if tok = "FALSE".toList then some (.bool false, r')
             else if tok = "Null".toList then some (.null, r')
-            else if tok = "IF".toList || tok = "LET".toList then none
+            else if tok = "IF".toList || tok = "LET".toList || tok = "CHOOSE".toList then none
             else if tok = "Len".toList then
               match r' with
               | '(' :: r'' => do
@@ -309,6 +309,13 @@ mutual
       | none =>
       match dropLit kwAny cs with
       | some r => pQuant n false r
+      | none =>
+      match dropLit kwChoose cs with
+      | some r => do
+        let (t, r1) ← pTX n r
+        match r1 with
+        | ')' :: r2 => some (.rank t, r2)
+        | _ => none
       | none => none
 
   def pQuant : Nat → Bool → List Char → Option (TX × List Char)
@@ -321,7 +328,13 @@ mutual
       let (b, r5) ← pTX n r4
       match r5 with
       | ')' :: r6 => some (.quant universal x o b, r6)
-      | _ => none
+      | _ =>
+        if universal then none else do
+          let r6 ← dropLit kwEqual r5
+          let (rhs, r7) ← pTX n r6
+          match r7 with
+          | ')' :: r8 => some (.incl x o b rhs, r8)
+          | _ => none
 
   /-- After the first operand of a parenthesised form: the closing parenthesis, or a separator and the items it separates. -/
   def pTail : Nat → TX → List Char → Option (TX × List Char)

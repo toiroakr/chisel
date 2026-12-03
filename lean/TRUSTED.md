@@ -34,12 +34,12 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
   there, not in a theorem. `Machine.Complete`, `Machine.CComplete` and `Machine.IComplete` are the hypotheses this validation checks; a report whose
   `validation.status` is `sampled` checked a spread, which does not establish them, and `checkInterleavingsTla` attaches no validation record.
 - **The text of a fragment of rules and expressions** is also checked against a Lean render (`ChiselTla/Syntax.lean`: comparisons of integers and `==`/`!=`, `and`, `or`, `not`,
-  `all`, `any`, `choose`, `bind`, `map`, linear terms, `Len`, access paths, and integer, boolean, string and `Null` literals, sequences `<<…>>` and records `[f |-> v]`, `{{}}` and the `CASE` form of a record with a field that is no identifier): `lake exe validate` compares
+  `all`, `any`, `choose`, `bind`, `map`, linear terms, `Len`, access paths, and integer, boolean, string and `Null` literals, sequences `<<…>>` and records `[f |-> v]`, `{{}}` and the `CASE` form of a record with a field that is no identifier;
+  orders of text through `Rank` (`(CHOOSE i \in 1..Len(Rank): Rank[i] = x)`) and of booleans, comparisons with a decimal written in units of the finest scale, and the relations `hasKey` (`(k \in DOMAIN r)`) and `includes` (`\E` over the indices)): `lake exe validate` compares
   the text the real `Compiler` wrote for each pair `conformance/generate.ts` builds with the text `Compile.lean` and `Render.lean` write from the same tree, character by character, and
   `parseWith_render` proves that the text of a tree with one reading is read back as that tree. Not covered: that the tree `compRule`/`compExpr` write means what
-  `TForm.eval`/`TExpr.eval` say (unproved), the pairs are the ones the generator builds (a sample, not every rule), and text, enum, boolean and decimal orders, relations
-  (`hasKey`, `includes`), decimal comparisons, and the `Rank` table of `Compiler.value`, which the generator leaves out of `pairs.json`
-  (it prints how many) and so are never compared.
+  `TForm.eval`/`TExpr.eval` say (unproved), the pairs are the ones the generator builds (a sample, not every rule), and what the new forms mean (`TX.eval` gives `.rank` and `\in DOMAIN` a meaning, but nothing relates it to `TForm.eval`, the same gap as for every tree `compRule` writes),
+  the relations `startsWith`, `endsWith` and `contains` (the translator refuses them), and decimal comparisons whose scale the translator cannot tell (it refuses those too).
 - **The module `toTla` writes** is checked the same way for the machines `conformance/generate.ts` builds (the order machine of `examples/` with preconditions, an invariant and a transition,
   a machine with effects with and without `crashes`, one with effects and a precondition, and one with a quantifier in an invariant): `ChiselTla/Module.lean` is the module as a `Shape`
   (what the machine decides about the text outside the holes) and the trees in its holes (the elements of the state and command sets, `Step`, and the rule of each invariant, transition and precondition,
@@ -48,7 +48,8 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
   The text outside the holes (`Next`, `Outcomes`, `Plans`, `TypeOK`, `Budget`, `Init`, the header) is the same for every machine of its shape and is checked only as text: the module
   text has no meaning in the theorems (the budget theorems below are about `Budget.lean`, not about this line). That it is what `Machine.lean`, `Run.lean` and `Interleave.lean` model rests, as for the outcomes below, on the tests and on the translation validation.
   `readModule_render` needs the trees to fit the shape (`Fit`: as many trees as holes in each line), to have one reading (`TX.wf`) and a fuel at least the size of each tree. A shape is given to the reader,
-  not read from the text. Not covered: the module of `interleavingsToTla` and the induction module (`StateOK`, `CommandOK`, `Begin`, `Run`), a machine with a paired transition, a `Rank` table, a decimal, or a relation, which are outside the fragment of the rules.
+  not read from the text. The `Rank` line of the module is the strings of every tree of the module in code point order (`rankOf`, written only when a rule orders text), and the generator builds machines with an order of text, a relation and a decimal invariant.
+  Not covered: the module of `interleavingsToTla` and the induction module (`StateOK`, `CommandOK`, `Begin`, `Run`), which have their own text, and a machine with a paired transition (`Compiler.paired` writes `before[i]` and `after[j]`, which no tree of `Syntax.lean` has yet).
 - **The outcomes of effects** are one definition (`outcomesOf`) for both sides; that it is what the `Outcomes` of `src/tla.ts` computes rests on
   `test/tla.test.ts` and on the validation of the step's effect records.
 - **Schema validation** (`Schema.parse`, NFC normalisation, invariants of a field) is the TypeScript the model assumes: the theorems take a state and a

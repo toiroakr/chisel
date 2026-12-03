@@ -67,6 +67,8 @@ structure Shape where
   disc : List Char
   /-- the case each precondition is for; `last` is a variable of the module when there is one -/
   tags : List String
+  /-- the table `Rank` the module writes when a rule orders text: the strings of the module in code point order -/
+  rank : Option (List String)
   nStates : Nat
   nCommands : Nat
   nInits : Nat
@@ -100,6 +102,10 @@ def outcomesLines (crashes : Bool) : List String :=
 def plansLine : String :=
   "Plans == \\A c \\in IF pending = <<>> THEN CommandDomain ELSE {Head(pending)}: LET r == Step(state, c) IN \"effects\" \\in DOMAIN r => (\\A e \\in {r.effects[i]: i \\in 1..Len(r.effects)}: e.state \\in StateDomain /\\ (e.hasFailure => e.failure \\in StateDomain)) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain"
 
+/-- `Rank == <<"a", "b">>`, written as `rankLines` of `src/tla.ts` does. -/
+def rankLine (table : List String) : String :=
+  "Rank == <<" ++ ", ".intercalate (table.map fun t => String.ofList (renderString t)) ++ ">>"
+
 def Shape.variables (sh : Shape) : String :=
   "VARIABLES state, pending, previous, depth" ++ (if sh.effectful then ", stopped" else "") ++ (if sh.hasLast then ", last" else "")
 
@@ -130,8 +136,9 @@ def Shape.reqPattern (sh : Shape) (i : Nat) (tag : String) : Pattern :=
 def Shape.lines (sh : Shape) : List Pattern :=
   [ textLine ("---- MODULE " ++ sh.name ++ " ----"),
     textLine "EXTENDS Naturals, Integers, Sequences",
-    textLine "CONSTANT Null",
-    textLine sh.variables,
+    textLine "CONSTANT Null" ]
+  ++ sh.rank.toList.map (fun table => textLine (rankLine table))
+  ++ [ textLine sh.variables,
     textLine ("MaxCommands == " ++ toString sh.maxCommands),
     setPattern "StateDomain == " sh.nStates "",
     setPattern "CommandDomain == " sh.nCommands "",

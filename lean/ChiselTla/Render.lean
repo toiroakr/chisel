@@ -62,6 +62,7 @@ def Sep.text : Sep → List Char
   | .disj => " \\/ ".toList
   | .minus => " - ".toList
   | .times => " * ".toList
+  | .mem => " \\in DOMAIN ".toList
 
 /-- The words and punctuation of the forms that begin with a word. They are named so that a proof reads them as the one text they are, and
 unfolds them only where it compares two of them. -/
@@ -86,6 +87,7 @@ unfolds them only where it compares two of them. -/
 @[irreducible] def kwOr : List Char := " [] ".toList
 @[irreducible] def kwEmpty : List Char := "{{}}".toList
 @[irreducible] def kwField : List Char := "field".toList
+@[irreducible] def kwChoose : List Char := "CHOOSE i \\in 1..Len(Rank): Rank[i] = ".toList
 
 def quantText (universal : Bool) : List Char := if universal then kwAll else kwAny
 
@@ -110,6 +112,8 @@ mutual
     | .record fs => '[' :: (fs.renderRec ++ [']'])
     | .recCase n fs => '[' :: (kwField ++ digitsOf n ++ kwInSet ++ fs.renderKeys ++ kwCase ++ fs.renderBranches n ++ [']'])
     | .emptyObj => kwEmpty
+    | .rank t => '(' :: (kwChoose ++ t.render ++ [')'])
+    | .incl x o l r => '(' :: (kwAny ++ renderName x ++ kwOver ++ o.render ++ kwColon ++ l.render ++ kwEqual ++ r.render ++ [')'])
 
   /-- `f |-> a, g |-> b` -/
   def TXFields.renderRec : TXFields → List Char

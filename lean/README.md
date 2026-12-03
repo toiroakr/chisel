@@ -129,28 +129,29 @@ integers only). `Render.lean` writes it as characters, `Parse.lean` reads charac
 `Compile.lean` (`compRule`, `compExpr`) writes the tree `Compiler.rule` and `Compiler.value` write for a rule and an expression, with the same counter for
 `elementN`, `indexN` and `localN`, and n-ary `and`/`or` as one flat form. `RoundTrip.lean` proves the round trip: **for a tree with one reading (`TX.wf`) and any fuel at
 least its size, `TX.parseWith fuel (TX.render t) = some t`** (`parseWith_render`; axioms `propext`, `Classical.choice`, `Quot.sound`). `TX.wf` is a decidable condition:
-a name of the state or the command is an identifier that is no word of the text (`TRUE`, `FALSE`, `Null`, `Len`, `IF`, `LET`) and no generated name, a form with a list of
+a name of the state or the command is an identifier that is no word of the text (`TRUE`, `FALSE`, `Null`, `Len`, `IF`, `LET`, `CHOOSE`) and no generated name, a form with a list of
 items has at least two (binary forms exactly two), a field is written `.f` for an identifier and `["f"]` for any other, an index is not written as a string.
 
 `conformance/generate.ts` runs the real `Compiler` on the rules and expressions it builds (a new `Compiler` for each, so the counter starts at 0) and writes each rule or expression as
-JSON (`kind: "rule"` or `"expr"`) with the text the translator wrote to `conformance/pairs.json`; `lake exe validate conformance/pairs.json 2000` writes the text from the same JSON with `compRule`/`compExpr`
+JSON (`kind: "rule"` or `"expr"`) with the text the translator wrote to `conformance/pairs.json`; `lake exe validate conformance/pairs.json 3000` writes the text from the same JSON with `compRule`/`compExpr`
 and `TX.render`, compares it character by character with the translator's, evaluates `TX.wf`, and reads the translator's text back with `TX.parse`. It prints how many pairs it
 checked, how many differ and how many are outside the fragment, and exits 1 on any difference, any pair whose tree has no one reading, or fewer checked pairs than the
-number given (so a generator that stopped writing pairs the fragment holds cannot pass). The generator leaves out, and prints how many, a rule or expression that orders text, enums, booleans or decimals (the translator writes
-`Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, or uses a relation (so are the `Compiler.decimalComparison`,
-`hasKey`, `includes` and the `Rank` table of `Compiler.value`); such a pair is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for one that reaches it.
-`conformance/generate.ts` also writes, with `kind: "module"`, the module `toTla` writes for each of a few machines (`pairVersion` 2). `ChiselTla/Module.lean` is that module as a `Shape` (name,
+number given (so a generator that stopped writing pairs the fragment holds cannot pass). The generator reads each comparison as the translator does and writes the form it picks: a comparison with a decimal in it written in units of the finest scale (`RuleN.dec`, with the
+operands as constants, positions with their scale, or linear forms), an order of text, of an enum, through `Rank` (`RuleN.rank`, the tree `TX.rank` renders `(CHOOSE i \in 1..Len(Rank): Rank[i] = x)`), an order of booleans as `=` and `/\ FALSE` (`RuleN.order`),
+`hasKey` as `(k \in DOMAIN r)` (the separator `Sep.mem`) and `includes` as a `\E` over the indices with a bare equality as its body (`TX.incl`, with a fresh `elementN`). The decimal rules are read against a machine that holds decimals of several scales,
+since a machine that holds one makes the translator refuse a field whose scale it cannot tell. A rule the translator refuses, or whose form this does not write (`startsWith`, `endsWith`, `contains`), is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for a tree it cannot write.
+`conformance/generate.ts` also writes, with `kind: "module"`, the module `toTla` writes for each of a few machines (`pairVersion` 3). `ChiselTla/Module.lean` is that module as a `Shape` (name,
 effects, crashes, the field commands are told apart by, the case of each precondition, how many of each set element, invariant and transition) and the trees in its holes, each line a `Pattern` of
 text and holes; `CompileModule.lean` (`compModule`) writes it as `toTla` does, compiling `Step`, the invariants, the transitions, the preconditions and then the states, the commands and the initial states with one counter; `Compile.lean`
 writes the expressions a step holds (`record`, `list`, with the fields `Compiler.value` adds to an effect and to the answer of a step) and takes from the caller whether an order compares two integer fields (`ints`, which a wrong claim shows as a
-difference of text). `RoundTripModule.lean` proves `readModule_render`: for trees with one reading (`TX.wf`) that fit the shape (`Fit`: as many trees as holes in each line), with `fuel` at least the size of each tree, `readModule fuel sh (renderModule sh fills) = some fills`. `lake exe validate conformance/pairs.json 2000 5` requires five modules
-checked; the text outside the holes is checked as text only (a changed character in `Budget` makes every module differ). The modules of `interleavingsToTla` and of the induction proof, paired transitions, `Rank` and decimals are not in it.
+difference of text). `RoundTripModule.lean` proves `readModule_render`: for trees with one reading (`TX.wf`) that fit the shape (`Fit`: as many trees as holes in each line), with `fuel` at least the size of each tree, `readModule fuel sh (renderModule sh fills) = some fills`. `lake exe validate conformance/pairs.json 3000 8` requires eight modules
+checked; the text outside the holes is checked as text only (a changed character in `Budget` makes every module differ). A module whose trees hold an order of text also has the line `Rank == <<…>>` (`Shape.rank`, `rankOf`: every string of the trees once, in code point order), and the generator builds a machine with an order of an enum, one with relations and one with decimals. The modules of `interleavingsToTla` and of the induction proof, and paired transitions, are not in it.
 What this does not prove: that `compRule` and `compExpr` mean what `TForm.eval` and `TExpr.eval` say (their text is the one `Compiler` writes, checked on the pairs,
 but the equality of the meanings is not a theorem yet), and that the text a pair holds is the text of a rule the generator did not build.
 
 ```sh
 npx tsx lean/conformance/generate.ts lean/conformance/vectors.json lean/conformance/pairs.json   # from the repository root
-cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 2000 5
+cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 3000 8
 ```
 
 ## Does the model compute what chisel computes?

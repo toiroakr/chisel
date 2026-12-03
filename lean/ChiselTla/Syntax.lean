@@ -8,12 +8,14 @@ import ChiselTla.Core
 element as `seq[index]` instead. This file is the tree of the text itself, with the meaning TLC gives it:
 
 * `TX` has one constructor for each form the translator writes in the fragment of rules and expressions (comparisons, `/\`, `\/`, `~`,
-  `\A`, `\E`, `IF`, `LET`, `[i \in 1..Len(s) |-> b]`, `+`, `-`, `*`, `Len`, field and index access, and the literals of integers,
-  booleans, strings, `Null`, sequences `<<…>>` and records `[f |-> v]`, `[k \in {…} |-> CASE …]` and `{{}}`). Every binary form carries its own parentheses, so the tree is the reading of the text, with no
+  `\A`, `\E`, `CHOOSE`, `IF`, `LET`, `[i \in 1..Len(s) |-> b]`, `+`, `-`, `*`, `Len`, field and index access, and the literals of integers,
+  booleans, strings, `Null`, sequences `<<…>>` and records `[f |-> v]`, `[k \in {…} |-> CASE …]` and `{{}}`), `(k \in DOMAIN r)` (`Sep.mem`), the place of a string in the table `Rank`
+  (`TX.rank`) and `(\E x \in 1..Len(s): s[x] = v)` with a bare equality (`TX.incl`). Every binary form carries its own parentheses, so the tree is the reading of the text, with no
   precedence to get wrong; `Parse.lean` reads text into it and refuses a text that leans on a precedence.
 * `TX.eval` is what TLC computes: a record access of a field that is not there, an index outside a sequence, `+` or `*` of two integers
   whose result leaves 32 bits are undefined, which is TLC refusing. An order is defined between integers only, since `(l < r)` of two strings is a
-  precedence the translator never writes (it orders text through the table `Rank`, which is not in this fragment).
+  precedence the translator never writes (it orders text through the table `Rank`: `TX.rank` is the place of a string in the variable `Rank`, an order of the two places,
+  and `(k \in DOMAIN r)` and `(\E x \in 1..Len(s): s[x] = v)` are the forms of the relations `hasKey` and `includes`).
   Unlike the strict `TForm.eval`/`TExpr.eval` of `Core.lean`, it is lazy where TLC is: `\A` stops at the first `FALSE`, `\E` at the first `TRUE`, and a `LET`
   definition is read only where the body uses it.
 -/
@@ -37,6 +39,8 @@ inductive Sep where
   | disj
   | minus
   | times
+  /-- `(k \in DOMAIN r)`: whether the record `r` has the field `k` (`hasKey`) -/
+  | mem
   deriving DecidableEq, Repr
 
 mutual
@@ -74,6 +78,10 @@ mutual
     | recCase (n : Nat) (fields : TXFields)
     /-- `{{}}`: an object with no field -/
     | emptyObj
+    /-- `(CHOOSE i \in 1..Len(Rank): Rank[i] = t)`: the place of a string in the table `Rank` (how an order of text is written) -/
+    | rank (t : TX)
+    /-- `(\E x \in 1..Len(of): lhs = rhs)`: the body is a bare equality, as the translator writes `includes` -/
+    | incl (x : VName) (of lhs rhs : TX)
 
   inductive TXFields where
     | nil
@@ -114,6 +122,8 @@ mutual
     | .record a, .record b => a.beq b
     | .recCase n a, .recCase m b => n == m && a.beq b
     | .emptyObj, .emptyObj => true
+    | .rank a, .rank b => a.beq b
+    | .incl x a b c, .incl y d e f => x == y && a.beq d && b.beq e && c.beq f
     | _, _ => false
 
   def TXFields.beq : TXFields → TXFields → Bool
@@ -209,6 +219,8 @@ def Sep.apply : Sep → List TVal → Option TVal
   | .plus, xs => tsumOf xs
   | .minus, [.int a, .int b] => if tlcInt (a - b) then some (.int (a - b)) else none
   | .times, [.int a, .int b] => if tlcInt (a * b) then some (.int (a * b)) else none
+  | .mem, [.str k, .record fs] => some (.bool (lookup fs k).isSome)
+  | .mem, [.str _, .emptyObject] => some (.bool false)
   | _, _ => none
 
 mutual
@@ -259,6 +271,17 @@ mutual
     | .record fs => (fs.eval vs).map TVal.record
     | .recCase _ fs => (fs.eval vs).map TVal.record
     | .emptyObj => some .emptyObject
+    | .incl x of l r =>
+      match of.eval vs with
+      | some (.seq xs) =>
+        (tAnyI (fun k => match l.eval ((x, .int k) :: vs), r.eval ((x, .int k) :: vs) with
+          | some a, some b => a.same b
+          | _, _ => none) (idxFrom 1 xs.length)).map TVal.bool
+      | _ => none
+    | .rank t =>
+      match t.eval vs, lookupV vs (.root "Rank") with
+      | some (.str s), some (.seq table) => ((table.findIdx? fun e => e.same (.str s) == some true).map fun i => TVal.int (i + 1))
+      | _, _ => none
 
   /-- The fields of a record literal, each with its value; a `CASE` record is the same function. -/
   def TXFields.eval (vs : Vars) : TXFields → Option (List (String × TVal))

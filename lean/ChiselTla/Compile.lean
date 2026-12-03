@@ -8,12 +8,34 @@ expression, in the fragment of `Syntax.lean`: the same forms, in the same order,
 and a comprehension (`next` in `Compiler`, one counter for `element`, `index` and `local`). A form the fragment does not hold (an integer past TLC's 32 bits, a string
 TLA+ cannot write) has no text here: `none`. A record with a field that is no identifier takes a name `fieldN` from the same counter, before the values of its fields.
 
+A comparison is written the way the translator reads its operands: with a decimal in it, in units of the finest scale (`RuleN.dec`; the generator tells `compRule` which operands are decimals and at what scale,
+as it tells `ints`), an order of text through `Rank` (`RuleN.rank`), of booleans as equality (`RuleN.order`), and the relations `hasKey` and `includes` as `\in DOMAIN` and a `\E` over the indices.
+
 The rules are n-ary, as `Rule` of `src/rule.ts` is: `(a /\ b /\ c)` is one form, not two nested ones, so the text of the one and of the other differ.
 -/
 namespace ChiselTla
 
+/-- An operand of a comparison with a decimal, counted in units of a scale (`unitsOf` of `src/tla.ts`): what the generator read of it, and the scale it is counted at. -/
+inductive UnitsN where
+  /-- a constant: its units at its own number of places -/
+  | const (places : Nat) (units : Int)
+  /-- a position or a length, counted at the scale of its schema (0 for an integer and for a length) -/
+  | term (t : Term) (scale : Nat)
+  /-- `(w1 * a + w2 * b + k)`: each part with its coefficient and scale, then the constant with its places -/
+  | linear (parts : List (Int × Term × Nat)) (places : Nat) (units : Int)
+
 mutual
   inductive RuleN where
+    /-- a comparison with a decimal in it, written on integers in units of the finest scale (`decimalComparison`) -/
+    | dec (op : Op) (l r : UnitsN)
+    /-- an order of text, written through the table `Rank` -/
+    | rank (op : Op) (l r : Term)
+    /-- an order of booleans: `<=` and `>=` hold of equal ones, `<` and `>` of none -/
+    | order (op : Op) (l r : Term)
+    /-- `hasKey`: `(other \in DOMAIN subject)` -/
+    | hasKey (subject other : Term)
+    /-- `includes`: `(\E elementN \in 1..Len(subject): subject[elementN] = other)` -/
+    | includes (subject other : Term)
     /-- `ints` is what the caller knows of the operands: both are integers, where nothing in the term says so (a field of an integer schema) -/
     | cmp (op : Op) (l r : Term) (ints : Bool)
     | not (r : RuleN)
@@ -162,6 +184,31 @@ def signed : TX → TX
   | .int n => if n < 0 then .paren (.int n) else .int n
   | t => t
 
+def UnitsN.scale : UnitsN → Nat
+  | .const p _ => p
+  | .term _ sc => sc
+  | .linear parts p _ => parts.foldl (fun m x => max m x.2.2) p
+
+/-- The operand written at the scale `at`: its units, times the power of ten that carries them from their own scale. -/
+def compUnits (nm : Names) (ctx : Ctx) : UnitsN → Nat → Option TX
+  | .const p u, at' => tlaInt (u * 10 ^ (at' - p))
+  | .term t sc, at' => do
+    let (v, _) ← compTerm nm ctx t 0
+    if at' == sc then some v else
+      let w ← tlaInt (10 ^ (at' - sc))
+      some (.op .times (.cons w (.cons v .nil)))
+  | .linear parts p u, at' => do
+    let items ← parts.mapM fun (coef, t, sc) => do
+      let (v, _) ← compTerm nm ctx t 0
+      let w := coef * 10 ^ (at' - sc)
+      if w == 1 then some v else
+        let wt ← tlaInt w
+        some (.op .times (.cons wt (.cons v .nil)))
+    let c ← tlaInt (u * 10 ^ (at' - p))
+    match items with
+    | [] => some (.paren c)
+    | _ => some (.op .plus (txsOf (items ++ [c])))
+
 /-- A term that is an integer wherever it is read: `Compiler.rule` writes an order of anything else through `Rank` or as `FALSE`. -/
 def integral : Term → Bool
   | .lit (.int _) => true
@@ -176,6 +223,31 @@ mutual
       let (b, k2) ← compTerm nm ctx r k1
       if !(op == .eq || op == .ne) && !(ints || (integral l && integral r)) then none else
       some (.op (.cmp op) (.cons a (.cons b .nil)), k2)
+    | .dec op l r, k => do
+      let at' := max l.scale r.scale
+      let a ← compUnits nm ctx l at'
+      let b ← compUnits nm ctx r at'
+      some (.op (.cmp op) (.cons a (.cons b .nil)), k)
+    | .rank op l r, k => do
+      let (a, k1) ← compTerm nm ctx l k
+      let (b, k2) ← compTerm nm ctx r k1
+      some (.op (.cmp op) (.cons (.rank a) (.cons (.rank b) .nil)), k2)
+    | .order op l r, k => do
+      let (a, k1) ← compTerm nm ctx l k
+      let (b, k2) ← compTerm nm ctx r k1
+      let same := TX.op (.cmp .eq) (.cons a (.cons b .nil))
+      match op with
+      | .le | .ge => some (same, k2)
+      | .lt | .gt => some (.op .conj (.cons same (.cons (.bool false) .nil)), k2)
+      | _ => none
+    | .hasKey s o, k => do
+      let (a, k1) ← compTerm nm ctx s k
+      let (b, k2) ← compTerm nm ctx o k1
+      some (.op .mem (.cons b (.cons a .nil)), k2)
+    | .includes s o, k => do
+      let (a, k1) ← compTerm nm ctx s k
+      let (b, k2) ← compTerm nm ctx o k1
+      some (.incl (.elem k2) a (a.projOf (.at (.var (.elem k2)) .nil)) b, k2 + 1)
     | .not r, k => do
       let (t, k') ← compRule nm ctx r k
       some (.not t, k')
