@@ -76,6 +76,16 @@ unfolds them only where it compares two of them. -/
 @[irreducible] def kwOver : List Char := " \\in 1..Len(".toList
 @[irreducible] def kwColon : List Char := "): ".toList
 @[irreducible] def kwBar : List Char := ") |-> ".toList
+@[irreducible] def kwComma : List Char := ", ".toList
+@[irreducible] def kwEnd : List Char := ">>".toList
+@[irreducible] def kwArrow : List Char := " |-> ".toList
+@[irreducible] def kwInSet : List Char := " \\in {".toList
+@[irreducible] def kwCase : List Char := "} |-> CASE ".toList
+@[irreducible] def kwEqual : List Char := " = ".toList
+@[irreducible] def kwTo : List Char := " -> ".toList
+@[irreducible] def kwOr : List Char := " [] ".toList
+@[irreducible] def kwEmpty : List Char := "{{}}".toList
+@[irreducible] def kwField : List Char := "field".toList
 
 def quantText (universal : Bool) : List Char := if universal then kwAll else kwAny
 
@@ -96,6 +106,28 @@ mutual
     | .comp x o b => '[' :: (renderName x ++ kwOver ++ o.render ++ kwBar ++ b.render ++ [']'])
     | .op s xs => '(' :: (xs.render s.text ++ [')'])
     | .not t => "~(".toList ++ t.render ++ [')']
+    | .tuple xs => '<' :: '<' :: (xs.render kwComma ++ kwEnd)
+    | .record fs => '[' :: (fs.renderRec ++ [']'])
+    | .recCase n fs => '[' :: (kwField ++ digitsOf n ++ kwInSet ++ fs.renderKeys ++ kwCase ++ fs.renderBranches n ++ [']'])
+    | .emptyObj => kwEmpty
+
+  /-- `f |-> a, g |-> b` -/
+  def TXFields.renderRec : TXFields → List Char
+    | .nil => []
+    | .cons f v .nil => f.toList ++ kwArrow ++ v.render
+    | .cons f v t => f.toList ++ kwArrow ++ v.render ++ kwComma ++ t.renderRec
+
+  /-- `"a", "b"` -/
+  def TXFields.renderKeys : TXFields → List Char
+    | .nil => []
+    | .cons f _ .nil => renderString f
+    | .cons f _ t => renderString f ++ kwComma ++ t.renderKeys
+
+  /-- `field3 = "a" -> a [] field3 = "b" -> b` -/
+  def TXFields.renderBranches (n : Nat) : TXFields → List Char
+    | .nil => []
+    | .cons f v .nil => kwField ++ digitsOf n ++ kwEqual ++ renderString f ++ kwTo ++ v.render
+    | .cons f v t => kwField ++ digitsOf n ++ kwEqual ++ renderString f ++ kwTo ++ v.render ++ kwOr ++ t.renderBranches n
 
   def TXPosts.render : TXPosts → List Char
     | .nil => []

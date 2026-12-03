@@ -9,7 +9,7 @@ element as `seq[index]` instead. This file is the tree of the text itself, with 
 
 * `TX` has one constructor for each form the translator writes in the fragment of rules and expressions (comparisons, `/\`, `\/`, `~`,
   `\A`, `\E`, `IF`, `LET`, `[i \in 1..Len(s) |-> b]`, `+`, `-`, `*`, `Len`, field and index access, and the literals of integers,
-  booleans, strings and `Null`). Every binary form carries its own parentheses, so the tree is the reading of the text, with no
+  booleans, strings, `Null`, sequences `<<…>>` and records `[f |-> v]`, `[k \in {…} |-> CASE …]` and `{{}}`). Every binary form carries its own parentheses, so the tree is the reading of the text, with no
   precedence to get wrong; `Parse.lean` reads text into it and refuses a text that leans on a precedence.
 * `TX.eval` is what TLC computes: a record access of a field that is not there, an index outside a sequence, `+` or `*` of two integers
   whose result leaves 32 bits are undefined, which is TLC refusing. An order is defined between integers only, since `(l < r)` of two strings is a
@@ -66,6 +66,18 @@ mutual
     | op (sep : Sep) (items : TXs)
     /-- `~(t)` -/
     | not (t : TX)
+    /-- `<<a, b>>`, `<<>>` -/
+    | tuple (items : TXs)
+    /-- `[f |-> a, g |-> b]`: the fields of a record whose names are all identifiers (at least one) -/
+    | record (fields : TXFields)
+    /-- `[field3 \in {"a b", "c"} |-> CASE field3 = "a b" -> a [] field3 = "c" -> b]`: a record with a field that is no identifier; `n` is the counter of its name -/
+    | recCase (n : Nat) (fields : TXFields)
+    /-- `{{}}`: an object with no field -/
+    | emptyObj
+
+  inductive TXFields where
+    | nil
+    | cons (name : String) (v : TX) (t : TXFields)
 
   inductive TXs where
     | nil
@@ -98,6 +110,15 @@ mutual
     | .comp x a b, .comp y c d => x == y && a.beq c && b.beq d
     | .op s a, .op t b => s == t && a.beq b
     | .not a, .not b => a.beq b
+    | .tuple a, .tuple b => a.beq b
+    | .record a, .record b => a.beq b
+    | .recCase n a, .recCase m b => n == m && a.beq b
+    | .emptyObj, .emptyObj => true
+    | _, _ => false
+
+  def TXFields.beq : TXFields → TXFields → Bool
+    | .nil, .nil => true
+    | .cons f a as, .cons g b bs => f == g && a.beq b && as.beq bs
     | _, _ => false
 
   def TXs.beq : TXs → TXs → Bool
@@ -234,6 +255,18 @@ mutual
       | some vals => Sep.apply s vals
       | none => none
     | .not t => (tbool (t.eval vs)).map (fun b => .bool (!b))
+    | .tuple xs => (xs.eval vs).map TVal.seq
+    | .record fs => (fs.eval vs).map TVal.record
+    | .recCase _ fs => (fs.eval vs).map TVal.record
+    | .emptyObj => some .emptyObject
+
+  /-- The fields of a record literal, each with its value; a `CASE` record is the same function. -/
+  def TXFields.eval (vs : Vars) : TXFields → Option (List (String × TVal))
+    | .nil => some []
+    | .cons f h t =>
+      match h.eval vs, t.eval vs with
+      | some a, some r => some ((f, a) :: r)
+      | _, _ => none
 
   /-- The accesses, one after the other, from the value of the base. -/
   def TXPosts.eval (vs : Vars) (v : TVal) : TXPosts → Option TVal

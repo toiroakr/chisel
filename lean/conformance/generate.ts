@@ -126,6 +126,17 @@ const extraRules: Rule[] = [
   odd.tag.$eq("a\"b\\c\n\t") as Rule, odd["a b"].$eq(1) as Rule, odd.inner["x-y"].$ne("q") as Rule,
   odd.list.$all((outer: Term) => odd.list.$any((inner: Term) => inner.$gte(outer))).$and(odd.flag.$eq(true)) as Rule,
   odd.objs.$any((o: Term) => (o as any).v.$gt(0).$and((o as any).id.$ne("z"))) as Rule,
+  // literals: a record with a field that is no identifier is written as a CASE whose name `fieldN` is taken from the same counter, before the
+  // values of its fields, so the nested ones and the names a quantifier binds before them tell the order
+  odd.inner.$eq({ "x-y": 1, z: "b" }) as Rule, odd.inner.$ne({ "p q": [1, { "r s": null }] }) as Rule, odd.inner.$eq({ x: 1, y: "b" }) as Rule,
+  odd.words.$eq(["a\tb", "c\"d"]) as Rule, odd.list.$ne([[1], []]) as Rule, odd.empty.$eq({}) as Rule, odd.none.$eq([]) as Rule,
+  odd.nothing.$eq(null) as Rule, odd.flag.$ne(false) as Rule, odd.tag.$eq("") as Rule, odd.inner.$eq({ "q\"": -2, "\\": true }) as Rule,
+  odd.objs.$all((o: Term) => (o as any).id.$ne("z")).$and(odd.inner.$eq({ "p q": [{ "r s": 1 }] })) as Rule,
+  odd.flag.$eq(true).$and(odd.inner.$eq({ "a b": 1 })).$and(odd.inner.$ne({ "c d": { "e f": 2, g: [] } })) as Rule,
+];
+const literalExprs: unknown[] = [
+  c.choose(odd.flag.$eq(true), { "a b": 1 } as never, [] as never), c.choose(odd.n.$gt(0), { "x y": { "z w": null }, ok: [1, "a"] } as never, {} as never),
+  c.choose(odd.flag.$eq(true), [{ "a b": 1 }, { c: 2 }] as never, [{ "d e": 3 }] as never),
 ];
 
 // The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
@@ -329,7 +340,7 @@ for (const rule of pairRules) {
   try { ast = ruleAstN(rule); text = fresh().rule(rule, names, "S"); } catch { continue; }
   pairs.push({ kind: "rule", names: nameOf, next: 0, ast, text });
 }
-for (const template of exprs) {
+for (const template of [...exprs, ...literalExprs]) {
   let ast: Json, text: string;
   if (!exprOrdersIntegersOnly(template)) { outsideFragment++; continue; }
   try { ast = exprAst(template, ruleAstN); text = fresh().value(template, names, false); } catch { continue; }
