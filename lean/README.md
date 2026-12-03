@@ -63,8 +63,8 @@ write that changed the state (`iheld_sound`). A copy keeps a queue of commands, 
 or a transition is one of that machine (`ibroken_invariant_sound`, `ibroken_transition_sound`); these two take, besides the two hypotheses, `TOk` of every
 configuration TLC reaches (`StateOK`, `PlanOK`, `WritesKnown`, `QueueOK` and `Budget` held) and a false result of the translated invariant or transition. A report of `broken` by
 `StateOK` or `PlanOK` (a write left a value that is not a state, an effect declares a state the schema does not allow) is not covered by either theorem.
-An emitted value that is not a record leaves the answer of the command undefined in the model (`temittedOf`, as in `Run.lean`). An effect whose `writes` names a field the state does not
-have is outside the correspondence: `checkInterleavings` throws at the command's entry (no configuration follows, `WritesKnown s` is a premise of `IReach.start`),
+An emitted value that is not a record leaves the answer of the command undefined in the model (`temittedOf`, as in `Run.lean`). An effect whose `writes` names a field the state schema does not
+declare is outside the correspondence (a declared field the state does not hold now is inside it): `checkInterleavings` throws at the command's entry (no configuration follows, `WritesKnown m.keys` is a premise of `IReach.start`),
 the module's `WritesKnown` invariant is violated and `checkInterleavingsTla` reports `undetermined`. A declared `writes` counts as a write of each field it names
 even when the value it writes is the one the field holds, so such an effect advances the version and a copy that read the earlier version and declares
 `ifUnchanged` is refused although the shared state did not change (`wrote`, `Changed(p, e, k)` in the module).
