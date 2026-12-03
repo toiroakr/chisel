@@ -78,6 +78,14 @@ describe("proveEquivalent over decimals and rationals", () => {
     expect(() => equivalenceSource(mixed, mixed, ratios)).toThrow();
   });
 
+  it("does not throw on a non-finite number a model writes beside a decimal", async () => {
+    const cents = c.object({ price: c.decimal(2).min(new Decimal(0)) }) as never;
+    const price = model("price", i => i.price);
+    for (const constant of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(proveProperty({ kind: "relation", left: price, operator: "<=", right: constant } as never, cents, { lean: "/nonexistent/lean" })).resolves.toBeDefined();
+    }
+  });
+
   withLean("proves an ordered relation between decimals and refutes a false one by chisel's own run", async () => {
     const cents = c.object({ price: c.decimal(2).min(new Decimal(0)), tax: c.decimal(2).min(new Decimal(0)) }) as never;
     const sum = model("sum", i => c.arithmetic("add", i.price, i.tax));

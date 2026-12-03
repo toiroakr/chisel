@@ -701,7 +701,7 @@ const FOLD_INVARIANT = `theorem foldl_invariant {α β : Type} (P : β → Prop)
 `;
 
 // Numbers are compared as integers, as Lean's `Int` has one zero: `multiply(x, 0) == 0` holds at a negative `x` though chisel's `deepEqual` tells -0 from 0.
-const exact = (value: unknown): value is number | bigint => typeof value === "bigint" || typeof value === "number";
+const exact = (value: unknown): value is number | bigint => typeof value === "bigint" || (typeof value === "number" && Number.isFinite(value));
 const ordered = (operator: string, a: unknown, b: unknown): boolean => {
   // A decimal and a rational are the exact fraction they hold in Lean, so they are told apart or alike by that value (`1.0` and `1.00` are one), not by their digits.
   const fractional = (value: unknown) => isDecimal(value) || isRational(value);
