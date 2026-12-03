@@ -144,6 +144,9 @@ structure Env where
   state : List (String × Val)
   command : List (String × Val)
   locals : List (String × Val) := []
+  /-- Every string the module orders by `Rank`, in code point order (`String.lt`): what `Compiler` collects from the schemas and constants. -/
+  table : List String := []
+  table_sorted : table.Pairwise (· < ·) := by simp
 
 def Env.read (e : Env) : Pos → Option Val
   | ⟨.state, path⟩ => (Val.obj e.state).get path
@@ -327,6 +330,12 @@ theorem enc_eq_int (v : Val) (n : Int) (h : v.enc = TVal.int n) : v = Val.int n 
   | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
   | _ => simp_all [Val.enc]
 
+/-- What is written as a boolean is that boolean. -/
+theorem enc_eq_bool (v : Val) (b : Bool) (h : v.enc = TVal.bool b) : v = Val.bool b := by
+  cases v with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [h'] at h
+  | _ => simp_all [Val.enc]
+
 /-- What is written as a string is that string. -/
 theorem enc_eq_str (v : Val) (k : String) (h : v.enc = TVal.str k) : v = Val.tag k := by
   cases v with
@@ -348,11 +357,16 @@ structure TEnv where
   state : List (String × TVal)
   command : List (String × TVal)
   locals : List (String × TVal) := []
+  /-- The table `Rank` of the module, the module's table of the strings an order compares. -/
+  table : List String := []
+  table_sorted : table.Pairwise (· < ·) := by simp
 
 def Env.enc (e : Env) : TEnv where
   state := encFields e.state
   command := encFields e.command
   locals := encFields e.locals
+  table := e.table
+  table_sorted := e.table_sorted
 
 def TEnv.bind (e : TEnv) (n : String) (v : TVal) : TEnv := { e with locals := (n, v) :: e.locals }
 
@@ -499,14 +513,27 @@ def TVal.same (a b : TVal) : Option Bool :=
   else if a.tkind = .nul ∨ b.tkind = .nul then some false
   else none
 
-/-- `=` and `#` mean something of two values of one kind; an order of two integers. -/
-def Op.tla : Op → TVal → TVal → Option Bool
+/-- `Rank[s]`: where the string stands in the module's table, defined only for a string the table holds. -/
+def tagRank (U : List String) (s : String) : Option Nat := U.findIdx? (· == s)
+
+/-- `=` and `#` mean something of two values of one kind. An order is between two integers, between the ranks `Rank[a]` and `Rank[b]` of
+two strings (TLA+ orders integers only, so the module orders strings through the table of their code point order), or between two booleans,
+which have no order: `<` and `>` are `FALSE` and `<=` and `>=` hold when they are equal. -/
+def Op.tla (U : List String) : Op → TVal → TVal → Option Bool
   | .eq, a, b => a.same b
   | .ne, a, b => (a.same b).map (!·)
   | .lt, .int a, .int b => some (decide (a < b))
   | .le, .int a, .int b => some (decide (a ≤ b))
   | .gt, .int a, .int b => some (decide (a > b))
   | .ge, .int a, .int b => some (decide (a ≥ b))
+  | .lt, .str a, .str b => do let i ← tagRank U a; let j ← tagRank U b; some (decide (i < j))
+  | .le, .str a, .str b => do let i ← tagRank U a; let j ← tagRank U b; some (decide (i ≤ j))
+  | .gt, .str a, .str b => do let i ← tagRank U a; let j ← tagRank U b; some (decide (i > j))
+  | .ge, .str a, .str b => do let i ← tagRank U a; let j ← tagRank U b; some (decide (i ≥ j))
+  | .lt, .bool _, .bool _ => some false
+  | .le, .bool a, .bool b => some (a == b)
+  | .gt, .bool _, .bool _ => some false
+  | .ge, .bool a, .bool b => some (a == b)
   | _, _, _ => none
 
 /-- `\\A` over the elements: defined when the body is defined at every element. -/
@@ -528,7 +555,7 @@ def TForm.eval (e : TEnv) : TForm → Option Bool
   | .cmp op l r => do
     let a ← l.eval e
     let b ← r.eval e
-    op.tla a b
+    op.tla e.table a b
   | .not r => (r.eval e).map (!·)
   | .and a b =>
     -- `/\` is evaluated left to right and stops at FALSE, as TLC and tla-ts do: the right side is not read then.
@@ -653,11 +680,15 @@ def Term.fits (e : Env) : Term → Prop
   | .linear parts c => (tlinear e.enc parts c).isSome = true
   | _ => True
 
+/-- A string an order compares stands in the module's table of strings (`Rank`): the translator writes the table from the schemas and
+the constants of the machine, so a state or command of the machine holds only strings it has. -/
+def Term.ranked (e : Env) (t : Term) : Prop := ∀ s, t.ts e = some (.tag s) → s ∈ e.table
+
 /-- `Term.fits` of every term the rule reads, including the right side of an `and` or `or` that a short circuit would not evaluate. This is
 conservative: it asks more than what is evaluated, so a result stated under it holds for fewer states than the model defines, and
 never claims anything where a term is out of range. -/
 def Rule.fits : Env → Rule → Prop
-  | e, .cmp _ l r => l.fits e ∧ r.fits e
+  | e, .cmp op l r => l.fits e ∧ r.fits e ∧ ((op ≠ .eq ∧ op ≠ .ne) → l.ranked e ∧ r.ranked e)
   | e, .not r => r.fits e
   | e, .and a b => a.fits e ∧ b.fits e
   | e, .or a b => a.fits e ∧ b.fits e
@@ -690,7 +721,7 @@ def Expr.fits : Env → Expr → Prop
       | some (.int a), some (.int b) => tlcInt a = true ∧ tlcInt b = true ∧ tlcInt (op.apply a b) = true
       | _, _ => True
 
-/-- A rule `Compiler.rule` accepts: an order is between integers only (`comparable`), an equality between two
+/-- A rule `Compiler.rule` accepts: an order is between integers, between strings (through the table `Rank`) or between booleans (`comparable`), an equality between two
 values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
 refuses two sequences whose elements it must compare and the schema here does not say what the elements are), or an equality of which
 one side is null (the model value `Null` is compared with every value, a sequence and a record included), and every side is typed. -/
@@ -701,7 +732,10 @@ def Rule.okIn : Schema → Elems → Rule → Bool
       match l.ty Γ, r.ty Γ with
       | some a, some b => (a == b && a != .obj && a != .arr) || a == .null || b == .null
       | _, _ => false
-    | _ => l.ty Γ == some .int && r.ty Γ == some .int
+    | _ =>
+      match l.ty Γ, r.ty Γ with
+      | some a, some b => a == b && (a == .int || a == .tag || a == .bool)
+      | _, _ => false
   | Γ, El, .not r => r.okIn Γ El
   | Γ, El, .and a b => a.okIn Γ El && b.okIn Γ El
   | Γ, El, .or a b => a.okIn Γ El && b.okIn Γ El

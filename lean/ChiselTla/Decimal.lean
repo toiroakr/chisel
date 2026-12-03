@@ -82,8 +82,8 @@ theorem eq_at (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb : b.scale ≤ m) :
     exact Int.eq_of_mul_eq_mul_right (Int.ne_of_gt hp) this
 
 /-- What TLA+ answers of the two counts is what the decimals' comparison is: the agreement of the translation of a comparison with a decimal in it. -/
-theorem dec_cmp_agree (op : Op) (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb : b.scale ≤ m) :
-    op.tla (.int (a.at m)) (.int (b.at m)) = some (op.dec a b) := by
+theorem dec_cmp_agree (U : List String) (op : Op) (a b : Dec) (m : Nat) (ha : a.scale ≤ m) (hb : b.scale ≤ m) :
+    op.tla U (.int (a.at m)) (.int (b.at m)) = some (op.dec a b) := by
   have hlt := lt_at a b m ha hb
   have hgt := lt_at b a m hb ha
   have heq := eq_at a b m ha hb

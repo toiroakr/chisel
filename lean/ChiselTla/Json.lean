@@ -20,6 +20,7 @@ def str (j : Json) : Dec String := j.getStr?
 def int (j : Json) : Dec Int := j.getInt?
 def bool (j : Json) : Dec Bool := j.getBool?
 def arr (j : Json) : Dec (Array Json) := j.getArr?
+def strings (j : Json) : Dec (List String) := do (← arr j).toList.mapM str
 
 mutual
   partial def val (j : Json) : Dec Val := do

@@ -135,9 +135,10 @@ describe("what TLA+ cannot take is refused up front, with what to change", () =>
   it("a string with a control character TLA+ has no escape for", async () => {
     expect(await reason(stateMachine(c.enum(["a\u0001b", "c"] as const), "c", s => s.$ne("a\u0001b")))).toMatch(/control character U\+0001 has no TLA\+ escape/);
   });
-  it("an ordering of an enum or a boolean", async () => {
-    expect(await reason(stateMachine(c.enum(["a", "b"] as const), "a", s => s.$lt("b")))).toMatch(/cannot order an enum with <: TLA\+ orders integers only/);
-    expect(await reason(stateMachine(B, false, s => s.$gt(false)))).toMatch(/cannot order a boolean with >/);
+  it("an ordering of values of two kinds, or of what has no order", async () => {
+    expect(await reason(stateMachine(c.enum(["a", "b"] as const), "a", s => s.$lt(1)))).toMatch(/cannot order enum with integer by </);
+    expect(await reason(stateMachine(B, false, s => s.$gt(1)))).toMatch(/cannot order boolean with integer by >/);
+    expect(await reason(stateMachine(c.array(B).max(1), [], s => s.$lt(s)))).toMatch(/cannot order array with array by </);
   });
   it("a command whose fields may all be left out", async () => {
     expect(await reason(stateMachine(B, false, s => s.$eq(false), c.object({ n: c.int().min(0).max(1).optional() })))).toMatch(/fields may all be left out has the empty object.*case of a sum/);

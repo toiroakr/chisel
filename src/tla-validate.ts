@@ -152,7 +152,7 @@ export async function validateTranslation<State, Command>(
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
-  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Step(s, c)")];
+  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Rank"), lineOf(translated, "Step(s, c)")];
   const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
     `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`,

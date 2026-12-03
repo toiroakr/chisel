@@ -4,6 +4,7 @@ import { domainOf, integralBounds } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { childrenOf, nodeOf } from "./model.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
+import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import type { MachineSpecification } from "./machine-check.js";
@@ -93,6 +94,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
     "CONSTANT Null",
+    ...compiler.rankLines(),
     `VARIABLES state, pending, previous, depth${effectful ? ", stopped" : ""}${preconditions.length > 0 ? ", last" : ""}`,
     `MaxCommands == ${maxCommands}`,
     `StateDomain == ${stateSet}`,
@@ -117,7 +119,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
 function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
-  if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something that is not an integer: TLA+ orders integers only, so compare enums, booleans and strings with == or !=";
+  if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something TLA+ cannot order: compare it with == or !=";
   if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
   if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
   if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (values of different kinds); compare values of one kind";
@@ -257,6 +259,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     "CONSTANT Null",
     `VARIABLES ${variables.join(", ")}`,
     `Copies == <<${options.copies.map(command => compiler.commandValue(command)).join(", ")}>>`,
+    ...compiler.rankLines(),
     `Step(s, c) == ${step}`,
     `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0 /\\ unsupported = FALSE`,
     `        /\\ status = [p \\in 1..${copies} |-> "idle"] /\\ pc = [p \\in 1..${copies} |-> 0]`,
@@ -410,6 +413,8 @@ const signed = (text: string): string => text.startsWith("-") ? `(${text})` : te
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
   private next = 0;
+  private readonly strings = new Set<string>();
+  private ranked = false;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
   constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {
     this.decimals = holdsDecimal(stateSchema) || holdsDecimal(commandSchema);
@@ -489,6 +494,7 @@ export class Compiler {
     if (typeof value === "string") {
       // TypeScript compares text as NFC (`compareText`), TLC compares what is written: a text not in NFC would be told apart by TLC and not by TypeScript.
       if (value !== value.normalize("NFC")) throw new SpecificationError(`TLA+ translation compares text as written, and TypeScript compares it as NFC: write ${JSON.stringify(value)} in NFC (${JSON.stringify(value.normalize("NFC"))})`);
+      this.strings.add(value);
       return tlaString(value);
     }
     if (typeof value === "boolean") return String(value).toUpperCase();
@@ -739,9 +745,12 @@ export class Compiler {
       const operands = new Map([...names, ["", self]]);
       const exact = this.decimalComparison(rule, operands);
       if (exact !== undefined) return exact;
-      this.comparable(rule, names);
+      const order = this.comparable(rule, names);
       const operator = rule.operator === "==" ? "=" : rule.operator === "!=" ? "#" : rule.operator;
-      return `(${this.value(rule.left, operands)} ${operator} ${this.value(rule.right, operands)})`;
+      const left = this.value(rule.left, operands), right = this.value(rule.right, operands);
+      if (order === "text") return this.ranked = true, `((CHOOSE i \\in 1..Len(Rank): Rank[i] = ${left}) ${operator} (CHOOSE i \\in 1..Len(Rank): Rank[i] = ${right}))`;
+      if (order === "boolean") return operator === "<=" || operator === ">=" ? `(${left} = ${right})` : `((${left} = ${right}) /\\ FALSE)`;
+      return `(${left} ${operator} ${right})`;
     }
     if (rule.kind === "relation") {
       const operands = new Map([...names, ["", self]]);
@@ -818,7 +827,7 @@ export class Compiler {
   }
 
   // What TLC can compare: integers order, and for the proof engine a sequence or a record is never compared with null, which is the empty set there.
-  private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): void {
+  private comparable(rule: Extract<Rule, { kind: "compare" }>, names: Names): "integer" | "text" | "boolean" {
     const kindOf = (operand: unknown): string | undefined => {
       if (operand === null) return "null";
       if (isTerm(operand)) {
@@ -834,14 +843,26 @@ export class Compiler {
       return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : Array.isArray(operand) ? "array" : undefined;
     };
     const left = kindOf(rule.left), right = kindOf(rule.right);
+    let order: "integer" | "text" | "boolean" = "integer";
     if (rule.operator !== "==" && rule.operator !== "!=") {
-      const other = [left, right].find(kind => kind !== undefined && kind !== "integer");
-      if (other !== undefined) throw new SpecificationError(`TLA+ translation cannot order ${other === "enum" ? "an enum" : `a ${other}`} with ${rule.operator}: TLA+ orders integers only. Compare with == or !=, or check the machine with checkMachine`);
+      const text = (kind?: string) => kind === "string" || kind === "enum" ? "text" : kind;
+      const kinds = [text(left), text(right)].filter(kind => kind !== undefined), first = kinds[0];
+      if (kinds.some(kind => kind !== first || !(first === "integer" || (!this.proving && (first === "text" || first === "boolean"))))) {
+        throw new SpecificationError(`TLA+ translation cannot order ${left ?? "a value"} with ${right ?? "a value"} by ${rule.operator}: it orders integers, strings, enums and booleans of one kind. Compare with == or !=`);
+      }
+      if (first === "text" || first === "boolean") order = first;
     }
     const sequenceOrRecord = (kind: string | undefined) => kind === "array" || kind === "object" || kind === "variants";
     if (this.proving && ((left === "null" && sequenceOrRecord(right)) || (right === "null" && sequenceOrRecord(left)))) {
       throw new SpecificationError("TLA+ translation cannot compare a sequence or a record with null: null is the empty set there, and TLC refuses to compare a set with them. Compare with a case of a sum instead");
     }
+    return order;
+  }
+
+  rankLines(): string[] {
+    if (!this.ranked) return [];
+    const table = [...this.strings].sort(compareText);
+    return [`Rank == <<${table.map(item => tlaString(item)).join(", ")}>>`];
   }
 
   term(data: TermData, names: Names): string {
