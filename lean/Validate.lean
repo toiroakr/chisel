@@ -82,6 +82,16 @@ end
 
 def rules (j : Json) : Dec (List RuleN) := do (← arr j).toList.mapM ruleN
 
+/-- A transition: a rule, or `{ t: "paired", path, key, rule }` for one paired by the key of the elements of an array. -/
+def transN (j : Json) : Dec TransN := do
+  match j.getObjVal? "t" with
+  | .ok (.str "paired") =>
+    let path ← (← arr (← field j "path")).toList.mapM str
+    pure (.arr path (← str (← field j "key")) (← ruleN (← field j "rule")))
+  | _ => pure (.plain (← ruleN j))
+
+def trans (j : Json) : Dec (List TransN) := do (← arr j).toList.mapM transN
+
 def vals (j : Json) : Dec (List Val) := do (← arr j).toList.mapM val
 
 def machineN (j : Json) : Dec MachineN := do
@@ -95,7 +105,7 @@ def machineN (j : Json) : Dec MachineN := do
     pure (← str k, ← ruleN r)
   pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), effectful := ← bool (← field j "effectful"),
          crashes := ← bool (← field j "crashes"), disc := disc, step := ← exprN (← field j "step"),
-         invariantRules := ← rules (← field j "invariants"), transitions := ← rules (← field j "transitions"), requires := requires,
+         invariantRules := ← rules (← field j "invariants"), transitions := ← trans (← field j "transitions"), requires := requires,
          states := ← vals (← field j "states"), commands := ← vals (← field j "commands"), initial := ← vals (← field j "initial") }
 
 end ChiselTla.Json

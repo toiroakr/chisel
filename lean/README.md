@@ -144,14 +144,14 @@ since a machine that holds one makes the translator refuse a field whose scale i
 effects, crashes, the field commands are told apart by, the case of each precondition, how many of each set element, invariant and transition) and the trees in its holes, each line a `Pattern` of
 text and holes; `CompileModule.lean` (`compModule`) writes it as `toTla` does, compiling `Step`, the invariants, the transitions, the preconditions and then the states, the commands and the initial states with one counter; `Compile.lean`
 writes the expressions a step holds (`record`, `list`, with the fields `Compiler.value` adds to an effect and to the answer of a step) and takes from the caller whether an order compares two integer fields (`ints`, which a wrong claim shows as a
-difference of text). `RoundTripModule.lean` proves `readModule_render`: for trees with one reading (`TX.wf`) that fit the shape (`Fit`: as many trees as holes in each line), with `fuel` at least the size of each tree, `readModule fuel sh (renderModule sh fills) = some fills`. `lake exe validate conformance/pairs.json 3000 9` requires nine modules
-checked; the text outside the holes is checked as text only (a changed character in `Budget` makes every module differ). A module whose trees hold an order of text also has the line `Rank == <<…>>` (`Shape.rank`, `rankOf`: every string of the trees once, in code point order), and the generator builds machines with an order of an enum, with relations (one with both, a string only the relation writes), and with decimals. The modules of `interleavingsToTla` and of the induction proof, and paired transitions, are not in it.
+difference of text). `RoundTripModule.lean` proves `readModule_render`: for trees with one reading (`TX.wf`) that fit the shape (`Fit`: as many trees as holes in each line), with `fuel` at least the size of each tree, `readModule fuel sh (renderModule sh fills) = some fills`. `lake exe validate conformance/pairs.json 3000 10` requires ten modules
+checked; the text outside the holes is checked as text only (a changed character in `Budget` makes every module differ). A module whose trees hold an order of text also has the line `Rank == <<…>>` (`Shape.rank`, `rankOf`: every string of the trees once, in code point order), and the generator builds machines with an order of an enum, with relations (one with both, a string only the relation writes), with decimals, and with transitions paired by the key of an array (`TrKind.arr`: a line of 13 holes, `trPattern`; `compPaired` writes the trees, the rule compiled with `before` and `after` standing for the elements at `i` and `j`). The modules of `interleavingsToTla` and of the induction proof, and transitions paired by the keys of a record, are not in it.
 What this does not prove: that `compRule` and `compExpr` mean what `TForm.eval` and `TExpr.eval` say (their text is the one `Compiler` writes, checked on the pairs,
 but the equality of the meanings is not a theorem yet), and that the text a pair holds is the text of a rule the generator did not build.
 
 ```sh
 npx tsx lean/conformance/generate.ts lean/conformance/vectors.json lean/conformance/pairs.json   # from the repository root
-cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 3000 9
+cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 3000 10
 ```
 
 ## Does the model compute what chisel computes?

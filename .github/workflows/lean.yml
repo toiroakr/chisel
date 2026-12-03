@@ -87,7 +87,7 @@ jobs:
           lake exe conformance conformance/vectors.json
       - name: The text the translator writes is the text of the tree it means
         working-directory: lean
-        run: lake exe validate conformance/pairs.json 3000 9
+        run: lake exe validate conformance/pairs.json 3000 10
       - name: proveEquivalent and chisel equivalent run against this Lean
         env:
           CHISEL_LEAN: lean

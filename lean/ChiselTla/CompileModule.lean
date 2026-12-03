@@ -50,6 +50,15 @@ def rankOf (ts : List TX) : Option (List String) :=
   if found.2 == 0 then none else
     some (found.1.eraseDups.mergeSort fun a b => !(decide (b < a)))
 
+/-- A transition of a machine: one rule over `before` and `after`, or the rule a transition paired by the key `key` of the elements of the array at `path` holds
+of each pair (`before` and `after` are the root `local`s of its rule). -/
+inductive TransN where
+  | plain (r : RuleN)
+  | arr (path : List String) (key : String) (r : RuleN)
+
+def TransN.rule : TransN → RuleN
+  | .plain r | .arr _ _ r => r
+
 structure MachineN where
   name : String
   maxCommands : Nat
@@ -59,7 +68,7 @@ structure MachineN where
   disc : Option String
   step : ExprN
   invariantRules : List RuleN
-  transitions : List RuleN
+  transitions : List TransN
   /-- each case with the rule its precondition holds -/
   requires : List (String × RuleN)
   states : List Val
@@ -73,13 +82,35 @@ def compRuleList (nm : Names) : List RuleN → Nat → Option (List TX × Nat)
     let (b, k2) ← compRuleList nm rs k1
     some (a :: b, k2)
 
-def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (invs trs reqs : List TX) : Fills :=
+/-- The trees in the holes of the line `Compiler.paired` writes for an array: the collection of each state, the elements at `x`, `y`, `i` and `j`, the key of each, the rule. -/
+def compPaired (nm : Names) (path : List String) (key : String) (r : RuleN) (k : Nat) : Option (List TX × Nat) := do
+  if !(path.all fun f => isIdent f || writable f) || !(isIdent key || writable key) then none else
+  let coll (root : String) : TX := (TX.paren (.var (.root root))).projOf (stepsOf path)
+  let at' (c : TX) (v : String) : TX := c.projOf (.at (.var (.root v)) .nil)
+  let keyed (e : TX) : TX := e.projOf (stepsOf [key])
+  let b := coll nm.state
+  let a := coll nm.command
+  let (rule, k') ← compRule nm [("before", at' b "i"), ("after", at' a "j")] r k
+  some ([b, keyed (at' b "x"), keyed (at' b "y"), a, keyed (at' a "x"), keyed (at' a "y"), b, a,
+    keyed (at' b "i"), keyed (at' a "j"), at' b "i", at' a "j", rule], k')
+
+/-- Each transition's trees and the shape of its line. -/
+def compTrans (nm : Names) : List TransN → Nat → Option (List (TrKind × List TX) × Nat)
+  | [], k => some ([], k)
+  | t :: ts, k => do
+    let (x, k1) ← match t with
+      | .plain r => do let (a, k') ← compRule nm [] r k; some ((TrKind.plain, [a]), k')
+      | .arr path key r => do let (a, k') ← compPaired nm path key r k; some ((TrKind.arr, a), k')
+    let (y, k2) ← compTrans nm ts k1
+    some (x :: y, k2)
+
+def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (invs : List TX) (trs : List (List TX)) (reqs : List TX) : Fills :=
   [[], [], []] ++ (sh.rank.toList.map fun _ => []) ++ [[], [], states, commands, [step]]
   ++ (if sh.effectful then (outcomesLines sh.crashes).map (fun _ => []) else [])
   ++ [initial, [], [], [], []]
   ++ (if sh.effectful then [[]] else [])
   ++ invs.map (fun t => [t])
-  ++ trs.map (fun t => [t])
+  ++ trs
   ++ reqs.map (fun t => if sh.effectful then [t, t] else [t])
   ++ [[]]
 
@@ -88,7 +119,7 @@ has no field to tell the cases apart by (`disc` is none), and the cases are then
 def compModule (m : MachineN) : Option (Shape × Fills) := do
   let (body, k1) ← compExpr ⟨"s", "c"⟩ [] true m.step 0
   let (invs, k2) ← compRuleList ⟨"state", "command"⟩ m.invariantRules k1
-  let (trs, k3) ← compRuleList ⟨"previous", "state"⟩ m.transitions k2
+  let (trs, k3) ← compTrans ⟨"previous", "state"⟩ m.transitions k2
   let (reqs, k4) ← compRuleList ⟨"previous", "last"⟩ (m.requires.map (·.2)) k3
   let (sts, k5) ← compVals m.states k4
   let (cmds, k6) ← compVals m.commands k5
@@ -107,12 +138,12 @@ def compModule (m : MachineN) : Option (Shape × Fills) := do
       crashes := m.crashes
       disc := access
       tags := m.requires.map (·.1)
-      rank := rankOf ([body] ++ invs ++ trs ++ reqs ++ sts ++ cmds ++ ins)
+      rank := rankOf ([body] ++ invs ++ (trs.flatMap (·.2)) ++ reqs ++ sts ++ cmds ++ ins)
       nStates := sts.length
       nCommands := cmds.length
       nInits := ins.length
       nInvs := invs.length
-      nTrs := trs.length }
-  some (sh, sh.fillsOf sts cmds ins body invs trs reqs)
+      trs := trs.map (·.1) }
+  some (sh, sh.fillsOf sts cmds ins body invs (trs.map (·.2)) reqs)
 
 end ChiselTla
