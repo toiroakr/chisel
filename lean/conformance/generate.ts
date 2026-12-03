@@ -648,7 +648,10 @@ const schemaM = (machine: any, schema: Schema, prefix: readonly string[], root: 
   switch ((schema as any).kind) {
     case "integer": return { t: "int", invs };
     case "int64": return { t: "int64", invs };
-    case "decimal": return { t: "decimal", invs };
+    case "decimal":
+      // the schema formula is a whole count of units, so a decimal with no scale has no form (the translator refuses it)
+      if ((schema as any).scale === undefined) throw new Error("decimal() without a scale has no schema form");
+      return { t: "decimal", invs };
     case "boolean": return { t: "boolean", invs };
     case "string": return { t: "string", invs };
     case "enum": return { t: "enum", values: [...(schema as any).values], invs };
