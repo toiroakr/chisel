@@ -118,7 +118,7 @@ def tsLoopFull (run : List Bool → TsEnd × List (List Bool)) (maxOutcomes : Na
         let r := run t
         tsLoopFull run maxOutcomes fuel (next + 1) (tapes ++ r.2) (outs ++ [r.1])
 
-/-- `runMachineOutcomes m s c { crashes, maxCommands, maxOutcomes }`. -/
+/-- `runMachineOutcomes m s c { crashes, maxCommands, maxOutcomes }`, for positive limits: the real function refuses a limit that is not a positive safe integer (`positiveLimit`) with a `SpecificationError` before it runs anything, which this model does not represent (`lake exe conformance` refuses a vector with a zero limit). -/
 def tsRunOutcomes (m : TsMachine) (crashes : Bool) (maxCommands maxOutcomes : Nat) (s c : Int) : List TsEnd :=
   tsLoopFull (tsRunOne m crashes maxCommands s c) maxOutcomes (maxOutcomes + 2) 0 [[]] []
 

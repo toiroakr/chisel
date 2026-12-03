@@ -95,6 +95,7 @@ def checkRunVector (j : Json) : Except String Verdict := do
   let crashes ← Json.bool (← Json.field j "crashes")
   let maxCommands ← (← Json.field j "maxCommands").getNat?
   let maxOutcomes ← (← Json.field j "maxOutcomes").getNat?
+  if maxCommands == 0 || maxOutcomes == 0 then throw "a vector of kind run has a limit that is not positive, which runMachineOutcomes refuses (positiveLimit)"
   let s ← Json.int (← Json.field j "state")
   let c ← Json.int (← Json.field j "command")
   let decls ← (← Json.arr (← Json.field j "decls")).toList.mapM fun d => do
@@ -106,9 +107,10 @@ def checkRunVector (j : Json) : Except String Verdict := do
           | .error _ => pure none
         pure (after, failure)
       | .error _ => pure none
-    let direct ← match d.getObjVal? "state" with
-      | .ok n => Json.int n
-      | .error _ => pure 0
+    let direct ← match effects, d.getObjVal? "state" with
+      | none, .ok n => Json.int n
+      | none, .error e => throw s!"a declaration without effects has no state: {e}"
+      | some _, _ => pure 0
     pure (TsDecl.mk effects direct (← (← Json.arr (← Json.field d "emitted")).toList.mapM Json.int))
   let expected ← (← Json.arr (← Json.field j "expected")).toList.mapM readEnd
   let model := tsRunOutcomes ⟨decls, 0, 999⟩ crashes maxCommands maxOutcomes s c

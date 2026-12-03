@@ -7,8 +7,8 @@ import ChiselTla.Parse
 singleton set and two set comprehensions, `{[state |-> …, commands |-> …, stopped |-> …, died |-> …] : i \in 1..Len(r.effects)}`, under an
 `IF "effects" \in DOMAIN r`, and an `IF` written without parentheses where it ends a field. This file is the tree of that text (`ODef`), with:
 
-* `ODef.render`, the lines the translator writes (`outcomesLines`, in `Module.lean`, is now this rendering of `outcomesTree`, not a string written by hand);
-* `parseODef`, which reads the lines back, accepting only what `render` writes (every `IF` in a field is bare or in parentheses as the tree says, the spaces are
+* `ODef.lines`, the lines the translator writes (`outcomesLines`, in `Module.lean`, is now this rendering of `outcomesTree`, not a string written by hand);
+* `parseODef`, which reads the lines back, accepting only what `ODef.lines` writes (every `IF` in a field is bare or in parentheses as the tree says, the spaces are
   fixed, so a text has one reading);
 * `ODef.eval`, what TLC computes for it: a set is the list of its members in the order of the text (a TLA+ set has none, so this is stronger than TLC needs),
   an index outside `1..Len(r.effects)` is undefined, a field that is not there is undefined, and `IF` is lazy;

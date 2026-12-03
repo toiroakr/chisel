@@ -14,8 +14,9 @@ what the machine decides about the text outside the holes: its name, whether it 
 command (`last`), the field the commands are told apart by, how many of each there are. `renderModule` writes the lines (each pattern ends in its own newline, except `====`) and
 `readModule` reads them back for the same shape, so a text is accepted only if it is exactly what the shape and the trees write.
 
-The text outside the holes has no meaning in this file (`Budget.lean` gives `Budget` its own): `Next`, `Outcomes`, `Plans` and the rest are checked as text against the one `Compiler`
-writes (`lake exe validate`), and what they mean is the business of `Machine.lean`, `Run.lean` and `Interleave.lean`.
+The text outside the holes has no meaning in this file (`Budget.lean` gives `Budget` its own): `Next`, `Plans` and the rest are checked as text against the one `Compiler`
+writes (`lake exe validate`), and what they mean is the business of `Machine.lean`, `Run.lean` and `Interleave.lean`. `Outcomes` is the exception: its lines are the rendering of the
+tree `outcomesTree` (`OutcomesTree.lean`), which `validate` reads back with `parseODef` and whose meaning `OutcomesMeaning.lean` proves is `outcomesOf`.
 -/
 namespace ChiselTla
 
