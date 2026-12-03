@@ -9,7 +9,7 @@ import { holds, isDecimal, isTerm, rootTerm, termData } from "../../src/rule.js"
 import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
-import { Compiler, toTla } from "../../src/tla.js";
+import { Compiler, interleavingsToTla, toTla } from "../../src/tla.js";
 import { domainOf } from "../../src/domain.js";
 import { isEffectRecord } from "../../src/machine.js";
 import { orderSpecification } from "../../examples/order-machine.spec.js";
@@ -428,6 +428,8 @@ type Scope = {
   roots: Map<string, "state" | "command">; locals: Set<string>; self: "state" | "command";
   // what the machine knows of the names: the schema each root and each bound name stands for, and what a field read from the value itself reads
   schemas: Map<string, Schema | undefined>; selfSchema: Schema | undefined;
+  // where the value a rule reads itself stands in the command (a schema's own invariants, in `CommandOK`)
+  selfPrefix?: readonly string[];
 };
 const schemaOfPosition = (path: readonly string[], scope: Scope): Schema | undefined => {
   const [head, ...rest] = path;
@@ -449,7 +451,7 @@ const positionM = (path: readonly string[], scope: Scope): Json => {
   const [head, ...rest] = path;
   if (head !== undefined && scope.locals.has(head)) return { root: "local", name: head, path: rest };
   const root = head === undefined ? undefined : scope.roots.get(head);
-  return root !== undefined ? { root, path: rest } : { root: scope.self, path: [...path] };
+  return root !== undefined ? { root, path: rest } : { root: scope.self, path: [...(scope.selfPrefix ?? []), ...path] };
 };
 const termM = (operand: unknown, scope: Scope): Json => {
   if (!isTerm(operand)) return { t: "lit", v: valAst(operand) };
@@ -627,6 +629,95 @@ for (const [label, specification] of moduleSpecifications) {
   } catch (error) { modulesOutside++; console.log(`module ${label} outside: ${String(error).slice(0, 100)}`); }
 }
 console.log(`${moduleSpecifications.length - modulesOutside} of ${moduleSpecifications.length} machine modules written, ${modulesOutside} outside the fragment`);
+
+// The module `interleavingsToTla` writes (`kind: "interleave"`): the schema of the command as a formula (`CommandOK`) is written from `schemaM`, each invariant of a schema
+// as a rule that reads the value at the place the schema stands.
+const schemaM = (machine: any, schema: Schema, prefix: readonly string[]): Json => {
+  const invs = (schema as any).invariants.map((rule: Rule) => ruleM(rule, { ...scoped(machine, [], "command", "command"), selfSchema: schema, selfPrefix: prefix }));
+  const fieldsOf = (shape: Record<string, Schema>, tag: string[]): Json => Object.entries(shape).map(([key, child]) => {
+    if ((child as any).kind === "optional") throw new Error("optional fields are refused by the interleavings translation");
+    return [key, schemaM(machine, child, [...prefix, key])];
+  });
+  switch ((schema as any).kind) {
+    case "integer": return { t: "int", invs };
+    case "int64": return { t: "int64", invs };
+    case "decimal": return { t: "decimal", invs };
+    case "boolean": return { t: "boolean", invs };
+    case "string": return { t: "string", invs };
+    case "enum": return { t: "enum", values: [...(schema as any).values], invs };
+    case "literal": return { t: "literal", v: valAst((schema as any).value), invs };
+    case "object": return { t: "object", fields: fieldsOf((schema as any).shape, []), invs };
+    case "variants": {
+      const sum = schema as any;
+      return { t: "variants", disc: sum.discriminant, invs, cases: sum.variantTags.map((tag: string) => [tag, Object.entries(sum.variants[tag].shape).map(([key, child]) => {
+        if ((child as any).kind === "optional") throw new Error("optional fields are refused by the interleavings translation");
+        return [key, schemaM(machine, child as Schema, [...prefix, key])];
+      })]) };
+    }
+    default: throw new Error(`no schema form for ${(schema as any).kind}`);
+  }
+};
+const interleaveSpecifications: [string, any, unknown[]][] = [];
+const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean() });
+type Shop = c.Infer<typeof Stock>;
+const Buy = c.variants("type", { buy: c.object({ customer: c.enum(["a", "b"] as const), n: c.int().min(0).max(2) }), stop: c.object({}) });
+const shopCopies = [{ type: "buy", customer: "a", n: 1 }, { type: "buy", customer: "b", n: 0 }];
+for (const options of [{}, { ifUnchanged: true }, { writes: ["stock"] }]) {
+  const shop = c.machine("shop", {
+    state: Stock, command: Buy, initial: [{ stock: 1, a: false, b: false }],
+    update: ((state: c.TermOf<Shop>, command: any) => ({
+      effects: c.choose<readonly c.Effect<Shop>[]>(state.stock.$gte(1), [
+        c.effect<Shop>("take", { stock: state.stock.$minus(1), a: c.choose<boolean>(command.customer.$eq("a"), true, state.a), b: c.choose<boolean>(command.customer.$eq("b"), true, state.b) }, options),
+      ], []),
+    })) as never,
+  });
+  interleaveSpecifications.push([`shop ${JSON.stringify(options)}`, c.specifyMachine(shop, { invariants: [c.invariant<Shop>("the last unit is sold once", state => state.a.$eq(false).$or(state.b.$eq(false)))] }), shopCopies]);
+}
+const Tick = c.object({ n: c.int().min(0).max(3), level: c.enum(["low", "mid", "high"] as const) });
+type TickState = c.Infer<typeof Tick>;
+const ticking = c.machine("ticking", {
+  state: Tick, command: c.enum(["up", "down"] as const), initial: [{ n: 0, level: "low" }],
+  update: (state, command) => ({
+    state: { n: c.choose<number>(command.$eq("up").$and(state.n.$lt(3)), state.n.$plus(1), state.n), level: c.choose<string>(command.$eq("up"), "high", state.level) },
+  }),
+});
+interleaveSpecifications.push(["ticking with an order of text", c.specifyMachine(ticking, {
+  invariants: [c.invariant<TickState>("level is at most mid or counted", state => state.level.$lte("mid").$or(state.n.$gte(1)))],
+  transitions: [c.transition<TickState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
+}), ["up", "down"]]);
+const Cargo = c.object({ lines: c.array(Line).max(1) });
+const cargo = c.machine("cargo", {
+  state: Cargo, command: c.enum(["keep"] as const), initial: [{ lines: [{ "line id": "a", qty: 1, phase: "open" }] }],
+  update: state => ({ state: { lines: state.lines } }),
+});
+interleaveSpecifications.push(["cargo paired", c.specifyMachine(cargo, {
+  transitions: [c.transition<LineValue>("a quantity never drops", { each: "lines", by: "line id" }, (before, after) => after.qty.$gte(before.qty))],
+}), ["keep", "keep"]]);
+let interleavingsOutside = 0;
+for (const [label, specification, copies] of interleaveSpecifications) {
+  const machine = specification.machine;
+  try {
+    const tla = interleavingsToTla(specification, { copies: copies as never });
+    const ast = {
+      name: tla.name, maxCommands: 1000,
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
+      transitions: specification.transitions.map((item: { holds: Rule; each?: { path: readonly string[]; by?: string } }) => {
+        if (item.each === undefined) return ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"));
+        const collection = schemaAt(machine.state as Schema, item.each.path);
+        if (collection?.kind !== "array" || item.each.by === undefined) throw new Error("only transitions paired by the key of an array are written");
+        const both = bound(bound(scoped(machine, [], "state", "state"), "before", collection.element as Schema), "after", collection.element as Schema);
+        return { t: "paired", path: [...item.each.path], key: item.each.by, rule: ruleM(item.holds, both) };
+      }),
+      schema: schemaM(machine, machine.command as Schema, []),
+      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
+      commands: (copies as unknown[]).map(value => valAst(lowerDecimals(machine.command, value))),
+    };
+    pairs.push({ kind: "interleave", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
+  } catch (error) { interleavingsOutside++; console.log(`interleavings ${label} outside: ${String(error).slice(0, 140)}`); }
+}
+console.log(`${interleaveSpecifications.length - interleavingsOutside} of ${interleaveSpecifications.length} interleavings modules written, ${interleavingsOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
 const PAIR_VERSION = 3;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
