@@ -58,7 +58,7 @@ def compModule (m : MachineN) : Option (Shape × Fills) := do
   let (sts, k5) ← compVals m.states k4
   let (cmds, k6) ← compVals m.commands k5
   let (ins, _) ← compVals m.initial k6
-  if !(m.requires.isEmpty) && m.disc.isNone then none else
+  if m.commands.isEmpty || m.maxCommands == 0 then none else
   if !(m.name.toList.all isIdentChar) || m.name.isEmpty then none else
   if !(m.requires.all fun p => writable p.1) then none else
   let access : List Char := match m.disc with

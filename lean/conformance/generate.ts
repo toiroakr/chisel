@@ -270,7 +270,7 @@ vectors.push(...exprVectors);
 // writes the text from the tree itself and compares the two. A new Compiler per pair, so that the counter of the names it binds starts at 0.
 const ruleAstN = (rule: Rule): Json => {
   switch (rule.kind) {
-    case "compare": return { t: "cmp", op: rule.operator, l: termAst(rule.left), r: termAst(rule.right) };
+    case "compare": return { t: "cmp", op: rule.operator, l: termAst(rule.left), r: termAst(rule.right), ints: false };
     case "not": return { t: "not", r: ruleAstN(rule.rule) };
     case "and": case "or": return { t: rule.kind, rs: rule.rules.map(ruleAstN) };
     case "all": case "any": return { t: rule.kind, of: termAst(rule.of), name: rule.element, each: ruleAstN(rule.each) };

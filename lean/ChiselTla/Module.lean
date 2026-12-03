@@ -8,12 +8,12 @@ effects, `Init`, `Next`, and an invariant, a transition and a precondition for e
 for every machine (`Next`, `TypeOK`, `Budget`, `Plans`); the rest hold a tree of `Syntax.lean` in a hole: the elements of a set, the body of `Step`,
 the rule of an invariant, a transition or a precondition.
 
-A line is a `Pattern`, text with holes, and a module is the patterns its `Shape` gives (`modulePattern`) filled with trees (`fills`). The shape is
+A line is a `Pattern`, text with holes, and a module is the patterns its `Shape` gives (`Shape.lines`) filled with trees (`fills`). The shape is
 what the machine decides about the text outside the holes: its name, whether it has effects and crashes, whether a precondition reads the last
-command (`last`), the field the commands are told apart by, how many of each there are. `render` writes the lines separated by newlines and
+command (`last`), the field the commands are told apart by, how many of each there are. `renderModule` writes the lines (each pattern ends in its own newline, except `====`) and
 `readModule` reads them back for the same shape, so a text is accepted only if it is exactly what the shape and the trees write.
 
-The text outside the holes has no meaning in this development: `Next`, `Outcomes`, `Plans` and the rest are checked as text against the one `Compiler`
+The text outside the holes has no meaning in this file (`Budget.lean` gives `Budget` its own): `Next`, `Outcomes`, `Plans` and the rest are checked as text against the one `Compiler`
 writes (`lake exe validate`), and what they mean is the business of `Machine.lean`, `Run.lean` and `Interleave.lean`.
 -/
 namespace ChiselTla

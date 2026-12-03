@@ -26,7 +26,7 @@ mutual
   partial def ruleN (j : Json) : Dec RuleN := do
     match ← str (← field j "t") with
     | "cmp" => pure (.cmp (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r"))
-      (match j.getObjVal? "ints" with | .ok (.bool b) => b | _ => false))
+      (← bool (← field j "ints")))
     | "not" => pure (.not (← ruleN (← field j "r")))
     | "and" => pure (.and (← rulesN (← field j "rs")))
     | "or" => pure (.or (← rulesN (← field j "rs")))
