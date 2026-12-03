@@ -1,6 +1,7 @@
 import ChiselTla.RoundTrip
 import ChiselTla.Module
 import ChiselTla.ModuleInterleave
+import ChiselTla.ModuleInduction
 
 /-!
 # Reading the module back: `readModule sh fuel (renderModule sh fills) = some fills`
@@ -118,5 +119,61 @@ theorem readInterleave_render (sh : IShape) (fills : Fills) (fuel : Nat) (hf : F
     (hts : ∀ f ∈ fills, ∀ t ∈ f, t.wf = true ∧ t.size ≤ fuel) :
     readInterleave fuel sh (renderInterleave sh fills) = some fills :=
   readLines_renderLines fuel sh.lines fills (ilines_ok sh) hf hts
+
+theorem ok_two_lits : ∀ (p : Pattern) (a b : List Char), Pattern.ok (p ++ [.lit a, .lit b]) = Pattern.ok (p ++ [.lit a])
+  | [], a, b => by simp [Pattern.ok]
+  | .lit s :: p, a, b => by simp [Pattern.ok, ok_two_lits p a b]
+  | .hole :: [], a, b => by cases a <;> simp [Pattern.ok]
+  | .hole :: .lit s :: p, a, b => by cases s <;> simp [Pattern.ok, ok_two_lits p a b]
+  | .hole :: .hole :: p, a, b => by simp [Pattern.ok]
+
+theorem about_ok (sh : NShape) (body : Pattern) (h : Pattern.ok (body ++ [lits " PROOF BY DEF "]) = true) : Pattern.ok (sh.about body) = true := by
+  unfold NShape.about
+  simp only [lits, List.singleton_append, Pattern.ok, List.append_assoc, List.cons_append, List.nil_append] at h ⊢
+  rw [ok_two_lits body " PROOF BY DEF ".toList (sh.defs ++ "\n").toList]
+  exact h
+
+theorem transitionLine_ok (sh : NShape) : Pattern.ok sh.transitionLine = true :=
+  about_ok sh _ (by simp [Pattern.ok, lits])
+
+theorem requireLines_ok (sh : NShape) (tag : String) : ∀ b ∈ sh.requireLines tag, Pattern.ok b = true := by
+  intro b hb
+  simp only [NShape.requireLines, List.mem_cons, List.mem_nil_iff, or_false] at hb
+  rcases hb with rfl | rfl
+  · exact about_ok sh _ (by simp [Pattern.ok, lits])
+  · exact about_ok sh _ (by simp [Pattern.ok, lits])
+
+theorem nlines_ok (sh : NShape) : ∀ p ∈ sh.lines, Pattern.ok p = true := by
+  simp only [NShape.lines, List.forall_mem_append, List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true,
+    and_true, indexed, List.forall_mem_map, List.forall_mem_flatMap, List.mem_range]
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_, ?_⟩, ?_⟩, ?_, ?_, ?_⟩, ?_⟩, ?_, ?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  · exact textLine_ok _
+  · exact textLine_ok _
+  · simp [Pattern.ok, lits]
+  · intro x hx
+    split at hx
+    · obtain ⟨a, _, rfl⟩ := List.mem_map.mp hx
+      exact textLine_ok _
+    · simp at hx
+  · simp [Pattern.ok]
+  · simp [Pattern.ok]
+  · exact setPattern_ok _ _ _
+  · intro j _
+    simp [Pattern.ok, lits]
+  · simp [NShape.initialLine, Pattern.ok, lits]
+  · exact about_ok sh _ (by simp [Pattern.ok, lits])
+  · exact about_ok sh _ (by simp [Pattern.ok, lits])
+  · intro j _
+    exact about_ok sh _ (by simp [Pattern.ok, lits])
+  · intro j _
+    exact transitionLine_ok sh
+  · intro a _
+    exact requireLines_ok sh a
+  · simp [Pattern.ok, lits]
+
+theorem readInduction_render (sh : NShape) (fills : Fills) (fuel : Nat) (hf : Fit sh.lines fills)
+    (hts : ∀ f ∈ fills, ∀ t ∈ f, t.wf = true ∧ t.size ≤ fuel) :
+    readInduction fuel sh (renderInduction sh fills) = some fills :=
+  readLines_renderLines fuel sh.lines fills (nlines_ok sh) hf hts
 
 end ChiselTla

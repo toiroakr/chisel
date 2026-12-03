@@ -82,6 +82,8 @@ mutual
     | rank (t : TX)
     /-- `(\E x \in 1..Len(of): lhs = rhs)`: the body is a bare equality, as the translator writes `includes` -/
     | incl (x : VName) (of lhs rhs : TX)
+    /-- `Step(s, c)`: the call of the induction module, where a transition reads the state a step leaves as `Step(s, c).state` (its `Outcomes` read it as `r.state`) -/
+    | call
 
   inductive TXFields where
     | nil
@@ -124,6 +126,7 @@ mutual
     | .emptyObj, .emptyObj => true
     | .rank a, .rank b => a.beq b
     | .incl x a b c, .incl y d e f => x == y && a.beq d && b.beq e && c.beq f
+    | .call, .call => true
     | _, _ => false
 
   def TXFields.beq : TXFields → TXFields → Bool
@@ -229,6 +232,7 @@ mutual
     | .int n => some (.int n)
     | .str s => some (.str s)
     | .null => some .null
+    | .call => lookupV vs (.root "Step(s, c)")
     | .var n => lookupV vs n
     | .proj b ps =>
       match b.eval vs with

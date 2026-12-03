@@ -2,6 +2,7 @@ import ChiselTla.Json
 import ChiselTla.Compile
 import ChiselTla.CompileModule
 import ChiselTla.CompileInterleave
+import ChiselTla.CompileInduction
 import ChiselTla.RoundTrip
 import ChiselTla.RoundTripModule
 
@@ -128,6 +129,12 @@ partial def schemaN (j : Json) : Dec SchemaN := do
   | "enum" => pure (.leaf (.enum (← strings (← field j "values"))) invs)
   | "literal" => pure (.leaf (.literal (← val (← field j "v"))) invs)
   | "object" => pure (.object (← nested (← field j "fields")) invs)
+  | "optional" => pure (.optional (← schemaN (← field j "inner")))
+  | "array" =>
+    let upper ← match (← field j "upper") with
+      | .null => pure none
+      | n => pure (some (← n.getNat?))
+    pure (.array (← schemaN (← field j "element")) (← (← field j "lower").getNat?) upper invs)
   | "variants" =>
     let cases ← (← arr (← field j "cases")).toList.mapM fun e => do
       let pair ← arr e
@@ -141,6 +148,20 @@ def interleaveN (j : Json) : Dec InterleaveN := do
   pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), step := ← exprN (← field j "step"),
          invariantRules := ← rules (← field j "invariants"), transitions := ← trans (← field j "transitions"), schema := ← schemaN (← field j "schema"),
          states := ← vals (← field j "states"), initial := ← vals (← field j "initial"), commands := ← vals (← field j "commands") }
+
+def inductionN (j : Json) : Dec InductionN := do
+  let disc ← match (← field j "disc") with
+    | .null => pure none
+    | d => pure (some (← str d))
+  let requires ← (← arr (← field j "requires")).toList.mapM fun e => do
+    let pair ← arr e
+    let some k := pair[0]? | throw "a precondition has no case"
+    let some r := pair[1]? | throw "a precondition has no rule"
+    pure (← str k, ← ruleN r)
+  pure { effectful := ← bool (← field j "effectful"), crashes := ← bool (← field j "crashes"), disc := disc, step := ← exprN (← field j "step"),
+         stateSchema := ← schemaN (← field j "state"), commandSchema := ← schemaN (← field j "command"),
+         invariantRules := ← rules (← field j "invariants"), transitions := ← rules (← field j "transitions"), requires := requires,
+         initial := ← vals (← field j "initial") }
 
 end ChiselTla.Json
 
@@ -183,6 +204,18 @@ def checkInterleave (j : Json) (text : String) : Except String Outcome := do
     else if readInterleave (8 * written.length + 8) sh written.toList == some fills then pure .agree
     else pure (.unread written)
 
+/-- The text of the induction module the translator wrote, against the text written from the shape and the trees it is compiled to. -/
+def checkInduction (j : Json) (text : String) : Except String Outcome := do
+  let machine ← Json.inductionN (← Json.field j "ast")
+  match compInduction machine with
+  | none => pure .outside
+  | some (sh, fills) =>
+    let written := String.ofList (renderInduction sh fills)
+    if written != text then pure (.differ written)
+    else if !(sh.lines.length == fills.length && (sh.lines.zip fills).all fun (p, f) => f.length == Pattern.holes p) || !(fills.all fun f => f.all TX.wf) then pure (.ambiguous written)
+    else if readInduction (8 * written.length + 8) sh written.toList == some fills then pure .agree
+    else pure (.unread written)
+
 /-- The text the translator wrote for one pair, against the text written from the tree. -/
 def checkPair (j : Json) : Except String Outcome := do
   let nm : Names := ⟨← Json.str (← Json.field (← Json.field j "names") "state"), ← Json.str (← Json.field (← Json.field j "names") "command")⟩
@@ -195,6 +228,7 @@ def checkPair (j : Json) : Except String Outcome := do
     | "expr" => pure ((compExpr nm [] false (← Json.exprN (← Json.field j "ast")) start).map (·.1))
     | "module" => return ← checkModule j text
     | "interleave" => return ← checkInterleave j text
+    | "induction" => return ← checkInduction j text
     | k => throw s!"unknown kind {k}"
   match compiled with
   | none => pure .outside
@@ -206,15 +240,16 @@ def checkPair (j : Json) : Except String Outcome := do
     else pure (.unread written)
 
 def main (args : List String) : IO UInt32 := do
-  let path :: rest := args | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules [minimum interleavings]]]"; pure 2
-  let parsed : Option (Nat × Nat × Nat) := match rest with
-    | [] => some (0, 0, 0)
-    | [m] => m.toNat?.map (·, 0, 0)
-    | [m, n] => m.toNat?.bind fun a => n.toNat?.map fun b => (a, b, 0)
-    | [m, n, o] => m.toNat?.bind fun a => n.toNat?.bind fun b => o.toNat?.map fun c => (a, b, c)
+  let path :: rest := args | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules [minimum interleavings [minimum inductions]]]]"; pure 2
+  let parsed : Option (Nat × Nat × Nat × Nat) := match rest with
+    | [] => some (0, 0, 0, 0)
+    | [m] => m.toNat?.map (·, 0, 0, 0)
+    | [m, n] => m.toNat?.bind fun a => n.toNat?.map fun b => (a, b, 0, 0)
+    | [m, n, o] => m.toNat?.bind fun a => n.toNat?.bind fun b => o.toNat?.map fun c => (a, b, c, 0)
+    | [m, n, o, q] => m.toNat?.bind fun a => n.toNat?.bind fun b => o.toNat?.bind fun c => q.toNat?.map fun d => (a, b, c, d)
     | _ => none
-  let some (minimum, minimumModules, minimumInterleavings) := parsed
-    | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules [minimum interleavings]]], where each minimum is a natural number"; pure 2
+  let some (minimum, minimumModules, minimumInterleavings, minimumInductions) := parsed
+    | do IO.eprintln "usage: validate pairs.json [minimum [minimum modules [minimum interleavings [minimum inductions]]]], where each minimum is a natural number"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
@@ -233,6 +268,7 @@ def main (args : List String) : IO UInt32 := do
   let mut agree := 0
   let mut modules := 0
   let mut interleavings := 0
+  let mut inductions := 0
   let mut outside := 0
   let mut differ := 0
   let mut unread := 0
@@ -251,17 +287,18 @@ def main (args : List String) : IO UInt32 := do
       if p.getObjValD "kind" == Lean.Json.str "module" && (moduleText.splitOn "\nRank == ").length > 1 then rankModules := rankModules + 1
       if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
       if p.getObjValD "kind" == Lean.Json.str "interleave" then interleavings := interleavings + 1
+      if p.getObjValD "kind" == Lean.Json.str "induction" then inductions := inductions + 1
     | .ok .outside =>
       outside := outside + 1
       -- a pair whose tree holds one of the forms that are not the plain comparison and still has no text here shows what the fragment does not reach
       let ast := (p.getObjValD "ast").compress
-      if outside ≤ 4000 && (["dec", "rank", "order", "hasKey", "includes"].any fun f => (ast.splitOn s!"\"t\":\"{f}\"").length > 1) && p.getObjValD "kind" != Lean.Json.str "module" && p.getObjValD "kind" != Lean.Json.str "interleave" then
+      if outside ≤ 4000 && (["dec", "rank", "order", "hasKey", "includes"].any fun f => (ast.splitOn s!"\"t\":\"{f}\"").length > 1) && p.getObjValD "kind" != Lean.Json.str "module" && p.getObjValD "kind" != Lean.Json.str "interleave" && p.getObjValD "kind" != Lean.Json.str "induction" then
         IO.println s!"pair {i}: outside the fragment: {(p.getObjValD "text").compress}"
-      if p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "interleave" then IO.println s!"pair {i}: module {(p.getObjValD "label").compress} is outside the fragment"
+      if p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "interleave" || p.getObjValD "kind" == Lean.Json.str "induction" then IO.println s!"pair {i}: module {(p.getObjValD "label").compress} is outside the fragment"
     | .ok (.differ written) =>
       differ := differ + 1
       if differ ≤ 10 then
-        if p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "interleave" then
+        if p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "interleave" || p.getObjValD "kind" == Lean.Json.str "induction" then
           let theirs := ((p.getObjValD "text").getStr?.toOption.getD "").splitOn "\n"
           let ours := written.splitOn "\n"
           let first := (theirs.zip ours).find? fun (a, b) => a != b
@@ -277,7 +314,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e =>
       undecodable := undecodable + 1
       if undecodable ≤ 10 then IO.println s!"pair {i}: cannot read it: {e}"
-  IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules, {interleavings} whole interleavings modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
+  IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules, {interleavings} whole interleavings modules, {inductions} whole induction modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
   IO.println s!"forms written alike and read back: {", ".intercalate ((forms.zip formCounts).map fun (f, n) => s!"{f} {n}")}; {rankModules} modules with a Rank table"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
   if formCounts.any (· == 0) || rankModules == 0 then
@@ -291,5 +328,8 @@ def main (args : List String) : IO UInt32 := do
     return 1
   if interleavings < minimumInterleavings then
     IO.eprintln s!"only {interleavings} interleavings modules checked, fewer than the {minimumInterleavings} required"
+    return 1
+  if inductions < minimumInductions then
+    IO.eprintln s!"only {inductions} induction modules checked, fewer than the {minimumInductions} required"
     return 1
   return 0
