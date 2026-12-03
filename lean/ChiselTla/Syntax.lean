@@ -14,6 +14,8 @@ element as `seq[index]` instead. This file is the tree of the text itself, with 
 * `TX.eval` is what TLC computes: a record access of a field that is not there, an index outside a sequence, `+` or `*` of two integers
   whose result leaves 32 bits are undefined, which is TLC refusing. An order is defined between integers only, since `(l < r)` of two strings is a
   precedence the translator never writes (it orders text through the table `Rank`, which is not in this fragment).
+  Unlike the strict `TForm.eval`/`TExpr.eval` of `Core.lean`, it is lazy where TLC is: `\A` stops at the first `FALSE`, `\E` at the first `TRUE`, and a `LET`
+  definition is read only where the body uses it.
 -/
 namespace ChiselTla
 
