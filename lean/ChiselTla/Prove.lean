@@ -8,7 +8,7 @@ import ChiselTla.Run
 `proveMachine` of `src/tla.ts` has a prover show, for every value the schemas of the state and the command allow (`StateOK`,
 `CommandOK`, which `Compiler.schema` writes), that the initial states keep the invariants and that a step from a state that keeps
 them writes a state that keeps them, and that every command it emits is one the command schema allows. The schemas here are an object of
-integers, booleans, enums, strings and nested objects of them, each possibly with invariants (the other kinds are not modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
+integers, booleans, enums, strings and nested objects of them, each possibly with invariants, which for an object read its fields (the other kinds are not modelled yet). `Machine.update` and the invariants are the ones the rest of the proof reads.
 
 Design: `FlatSchema.sok` is what `Schema.parse` accepts of a record, `FlatSchema.tok` is what `Compiler.schema` writes, and
 they agree on a written value (`sok_iff_tok`), so that what the prover shows of every value of `tok` is true of every value
@@ -141,16 +141,94 @@ theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = 
   | .int64, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .lit w, v, h => by simp only [FieldKind.ok] at h; subst h; rfl
 
-/-- What an invariant of a field is typed by: the value is the local `self`, of the type of the field. -/
-def selfSchema (t : Ty) : Schema
-  | ⟨.local "self", []⟩ => some t
+/-- The fields a kind holds, where it is an object (with or without invariants of its own). -/
+def FieldKind.fields? : FieldKind → Option FlatSchema
+  | .obj fs => some fs
+  | .refined b _ => b.fields?
+  | _ => none
+
+theorem FieldKind.fields_of_ok : ∀ (sc : FieldKind) (fs : FlatSchema) (v : Val), sc.fields? = some fs → sc.ok v →
+    ∃ r, v = .obj r ∧ fs.sok r
+  | .obj fs', fs, v, h, hv => by
+    simp only [FieldKind.fields?, Option.some.injEq] at h
+    subst h
+    cases v <;> simp_all [FieldKind.ok]
+  | .refined b rs, fs, v, h, hv => by
+    simp only [FieldKind.fields?] at h
+    simp only [FieldKind.ok] at hv
+    exact FieldKind.fields_of_ok b fs v h hv.1
+  | .int, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .bool, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .enum _, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .str, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .optional _, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .int64, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .lit _, _, _, h, _ => by simp [FieldKind.fields?] at h
+
+/-- The kind a path of the state or the command reaches: every field on the way is required (a field that may be left out has no
+kind a rule can read, as `gammaOf` always left it out) and every one before the last is an object. -/
+def pathKind (S : FlatSchema) : List String → Option FieldKind
+  | [] => none
+  | [k] => (lookup S k).bind (fun sc => if sc.required then some sc else none)
+  | k :: k2 :: rest => (lookup S k).bind (fun sc => if sc.required then sc.fields?.bind (fun fs => pathKind fs (k2 :: rest)) else none)
+
+theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} (h : lookup S k = some sc) :
+    (k, sc) ∈ S := by
+  induction S with
+  | nil => simp [lookup] at h
+  | cons q rest ih =>
+    simp only [lookup] at h
+    split at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      rename_i hk
+      subst hk
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+theorem FlatSchema.typed_path : ∀ (path : List String) (S : FlatSchema) (r : Rec) (sc : FieldKind), S.sok r →
+    pathKind S path = some sc → ∃ v, (Val.obj r).get path = some v ∧ sc.ok v
+  | [], S, r, sc, _, h => by simp [pathKind] at h
+  | [k], S, r, sc, hr, h => by
+    simp only [pathKind, Option.bind_eq_some_iff] at h
+    obtain ⟨sc0, hsc, hty⟩ := h
+    by_cases hreq : sc0.required = true
+    · simp only [hreq, ite_true, Option.some.injEq] at hty
+      subst hty
+      have hr' := hr
+      unfold FlatSchema.sok at hr'
+      obtain ⟨hall, hex⟩ := hr'.2.2 (k, sc0) (S.mem_of_lookup hsc)
+      obtain ⟨v, hv⟩ := hex hreq
+      exact ⟨v, by simp [Val.get, hv], hall v hv⟩
+    · simp [hreq] at hty
+  | k :: k2 :: rest, S, r, sc, hr, h => by
+    simp only [pathKind, Option.bind_eq_some_iff] at h
+    obtain ⟨sc0, hsc, hty⟩ := h
+    by_cases hreq : sc0.required = true
+    · simp only [hreq, ite_true, Option.bind_eq_some_iff] at hty
+      obtain ⟨fs, hfs, hrest⟩ := hty
+      have hr' := hr
+      unfold FlatSchema.sok at hr'
+      obtain ⟨hall, hex⟩ := hr'.2.2 (k, sc0) (S.mem_of_lookup hsc)
+      obtain ⟨v, hv⟩ := hex hreq
+      obtain ⟨r', rfl, hr''⟩ := FieldKind.fields_of_ok sc0 fs v hfs (hall v hv)
+      obtain ⟨v', hv', hok⟩ := FlatSchema.typed_path (k2 :: rest) fs r' sc hr'' hrest
+      simp only at hv
+      exact ⟨v', by simp only [Val.get, hv, Option.bind_some]; exact hv', hok⟩
+    · simp [hreq] at hty
+
+/-- What an invariant of a field is typed by: the value is the local `self`, of the type of the field, and where the field is an object each field
+under it (at any depth, every one on the way required) is read through a path of `self`, as `pathKind` types a path of the state. -/
+def selfSchema (b : FieldKind) : Schema
+  | ⟨.local "self", []⟩ => some b.ty
+  | ⟨.local "self", p :: ps⟩ => b.fields?.bind (fun fs => (pathKind fs (p :: ps)).map FieldKind.ty)
   | _ => none
 
 mutual
 /-- The invariants of a field are typed, and within the range the typed fragment reads (`Rule.ok`, `Rule.fits`), which the agreement of the two
 sides needs (a typed linear term may leave the range of TLC's integers while TypeScript computes it). -/
 def FieldKind.Good : FieldKind → Prop
-  | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b.ty) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
+  | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
   | .optional b => b.Good
   | .obj fs => FlatSchema.Good fs
   | .lit v => v.scalar = true ∧ ∀ n, v = .int n → safeInt n = true
@@ -165,7 +243,7 @@ decreasing_by
   all_goals exact sizeOf_snd_lt ‹_›
 end
 
-theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSchema b.ty) (selfEnv v) := by
+theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSchema b) (selfEnv v) := by
   intro p t hp
   obtain ⟨root, path⟩ := p
   match root, path, hp with
@@ -176,7 +254,15 @@ theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSc
       subst hp
       exact ⟨v, by simp [selfEnv, Env.read, lookup, Val.get], FieldKind.ty_of_ok _ _ h⟩
     · simp [selfSchema, hn] at hp
-  | .local _, _ :: _, hp => simp [selfSchema] at hp
+  | .local n, k :: ks, hp =>
+    by_cases hn : n = "self"
+    · subst hn
+      simp only [selfSchema, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hp
+      obtain ⟨fs, hfs, sc, hsc, rfl⟩ := hp
+      obtain ⟨r, rfl, hr⟩ := FieldKind.fields_of_ok b fs v hfs h
+      obtain ⟨v', hv', hok⟩ := FlatSchema.typed_path (k :: ks) fs r sc hr hsc
+      exact ⟨v', by simpa [selfEnv, Env.read, lookup] using hv', FieldKind.ty_of_ok _ _ hok⟩
+    · simp [selfSchema, hn] at hp
   | .state, _, hp => simp [selfSchema] at hp
   | .command, _, hp => simp [selfSchema] at hp
 
@@ -320,6 +406,50 @@ example : nonneg.ok (.int 3) := by
   subst hr
   decide +kernel
 
+/-- `{lo: int(), hi: int()}.refine(v => v.lo <= v.hi)`: an invariant on a whole object reads the fields of `self` through a path (`selfSchema`
+types `self.lo` as an integer, as `pathKind` types `state.stock.onHand`), so it is `Good`, both sides accept `{lo: 1, hi: 2}`, and both refuse
+`{lo: 3, hi: 2}`. -/
+def ordered : FieldKind :=
+  .refined (.obj [("lo", .int), ("hi", .int)]) [Rule.cmp .le (.pos ⟨.local "self", ["lo"]⟩) (.pos ⟨.local "self", ["hi"]⟩)]
+
+example : ordered.Good := by
+  simp only [ordered, FieldKind.Good]
+  refine ⟨by simp [FieldKind.Good, FlatSchema.Good], fun r hr => ?_⟩
+  simp only [List.mem_singleton] at hr
+  subst hr
+  refine ⟨by decide +kernel, fun v hv => ?_⟩
+  have ht := selfEnv_typed hv
+  have hint : ∀ f, f = "lo" ∨ f = "hi" → ∀ s, (selfEnv v).read ⟨.local "self", [f]⟩ = some (.tag s) → s ∈ (selfEnv v).table := by
+    intro f hf s hs
+    obtain ⟨w, hw, hty⟩ := ht ⟨.local "self", [f]⟩ .int (by
+      rcases hf with rfl | rfl <;> simp [selfSchema, FieldKind.fields?, pathKind, lookup, FieldKind.required, FieldKind.ty])
+    rw [hw] at hs
+    cases hs
+    simp [Val.ty] at hty
+  simp only [Rule.fits, Term.fits, Term.ranked, Term.ts]
+  exact ⟨trivial, trivial, fun _ => ⟨hint "lo" (by simp), hint "hi" (by simp)⟩⟩
+
+example : ordered.ok (.obj [("lo", .int 1), ("hi", .int 2)]) := by
+  simp only [ordered, FieldKind.ok]
+  refine ⟨?_, ?_⟩
+  · simp only [FieldKind.ok, FlatSchema.sok]
+    refine ⟨by simp, by simp, ?_⟩
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl <;> refine ⟨fun v hv => ?_, fun _ => ⟨_, rfl⟩⟩ <;>
+      simp [lookup] at hv <;> subst hv <;> simp [FieldKind.ok, safeInt]
+  · intro r hr
+    simp at hr
+    subst hr
+    decide +kernel
+
+example : ¬ ordered.ok (.obj [("lo", .int 3), ("hi", .int 2)]) := by
+  simp only [ordered, FieldKind.ok]
+  rintro ⟨-, h⟩
+  have := h _ (List.mem_singleton_self _)
+  revert this
+  decide +kernel
+
 /-- `{kind: literal("order")}` holds `"order"` and nothing else, and `int64` holds 2^62 where an integer of the safe range does not. -/
 example : (FieldKind.lit (.tag "order")).ok (.tag "order") := by simp [FieldKind.ok]
 example : ¬ (FieldKind.lit (.tag "order")).ok (.tag "cart") := by simp [FieldKind.ok]
@@ -364,87 +494,11 @@ example : ¬ phaseNote.sok [("note", .tag "a")] := by
   obtain ⟨v, hv⟩ := hex (by simp [FieldKind.required])
   simp [lookup] at hv
 
-/-- The fields a kind holds, where it is an object (with or without invariants of its own). -/
-def FieldKind.fields? : FieldKind → Option FlatSchema
-  | .obj fs => some fs
-  | .refined b _ => b.fields?
-  | _ => none
-
-theorem FieldKind.fields_of_ok : ∀ (sc : FieldKind) (fs : FlatSchema) (v : Val), sc.fields? = some fs → sc.ok v →
-    ∃ r, v = .obj r ∧ fs.sok r
-  | .obj fs', fs, v, h, hv => by
-    simp only [FieldKind.fields?, Option.some.injEq] at h
-    subst h
-    cases v <;> simp_all [FieldKind.ok]
-  | .refined b rs, fs, v, h, hv => by
-    simp only [FieldKind.fields?] at h
-    simp only [FieldKind.ok] at hv
-    exact FieldKind.fields_of_ok b fs v h hv.1
-  | .int, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .bool, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .enum _, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .str, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .optional _, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .int64, _, _, h, _ => by simp [FieldKind.fields?] at h
-  | .lit _, _, _, h, _ => by simp [FieldKind.fields?] at h
-
-/-- The kind a path of the state or the command reaches: every field on the way is required (a field that may be left out has no
-kind a rule can read, as `gammaOf` always left it out) and every one before the last is an object. -/
-def pathKind (S : FlatSchema) : List String → Option FieldKind
-  | [] => none
-  | [k] => (lookup S k).bind (fun sc => if sc.required then some sc else none)
-  | k :: k2 :: rest => (lookup S k).bind (fun sc => if sc.required then sc.fields?.bind (fun fs => pathKind fs (k2 :: rest)) else none)
-
 /-- The kind each field of the state (`S`) and of the command (`C`) has, as `Rule.ok` reads them, at any depth. -/
 def gammaOf (S C : FlatSchema) : Schema
   | ⟨.state, path⟩ => (pathKind S path).map FieldKind.ty
   | ⟨.command, path⟩ => (pathKind C path).map FieldKind.ty
   | _ => none
-
-theorem FlatSchema.mem_of_lookup (S : FlatSchema) {k : String} {sc : FieldKind} (h : lookup S k = some sc) :
-    (k, sc) ∈ S := by
-  induction S with
-  | nil => simp [lookup] at h
-  | cons q rest ih =>
-    simp only [lookup] at h
-    split at h
-    · simp only [Option.some.injEq] at h
-      subst h
-      rename_i hk
-      subst hk
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih h)
-
-theorem FlatSchema.typed_path : ∀ (path : List String) (S : FlatSchema) (r : Rec) (sc : FieldKind), S.sok r →
-    pathKind S path = some sc → ∃ v, (Val.obj r).get path = some v ∧ sc.ok v
-  | [], S, r, sc, _, h => by simp [pathKind] at h
-  | [k], S, r, sc, hr, h => by
-    simp only [pathKind, Option.bind_eq_some_iff] at h
-    obtain ⟨sc0, hsc, hty⟩ := h
-    by_cases hreq : sc0.required = true
-    · simp only [hreq, ite_true, Option.some.injEq] at hty
-      subst hty
-      have hr' := hr
-      unfold FlatSchema.sok at hr'
-      obtain ⟨hall, hex⟩ := hr'.2.2 (k, sc0) (S.mem_of_lookup hsc)
-      obtain ⟨v, hv⟩ := hex hreq
-      exact ⟨v, by simp [Val.get, hv], hall v hv⟩
-    · simp [hreq] at hty
-  | k :: k2 :: rest, S, r, sc, hr, h => by
-    simp only [pathKind, Option.bind_eq_some_iff] at h
-    obtain ⟨sc0, hsc, hty⟩ := h
-    by_cases hreq : sc0.required = true
-    · simp only [hreq, ite_true, Option.bind_eq_some_iff] at hty
-      obtain ⟨fs, hfs, hrest⟩ := hty
-      have hr' := hr
-      unfold FlatSchema.sok at hr'
-      obtain ⟨hall, hex⟩ := hr'.2.2 (k, sc0) (S.mem_of_lookup hsc)
-      obtain ⟨v, hv⟩ := hex hreq
-      obtain ⟨r', rfl, hr''⟩ := FieldKind.fields_of_ok sc0 fs v hfs (hall v hv)
-      obtain ⟨v', hv', hok⟩ := FlatSchema.typed_path (k2 :: rest) fs r' sc hr'' hrest
-      simp only at hv
-      exact ⟨v', by simp only [Val.get, hv, Option.bind_some]; exact hv', hok⟩
-    · simp [hreq] at hty
 
 /-- `{stock: {onHand: int().min(0)}, note: {n: int()}.optional()}`: a rule reads `state.stock.onHand` as an integer, and nothing reads
 through the optional object, as TypeScript refuses a comparison with a field that may be left out. -/
