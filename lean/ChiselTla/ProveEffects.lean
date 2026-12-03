@@ -96,7 +96,7 @@ theorem touts_complete {m : Machine} {ds : List EffDecl} {Γ : Schema} {s c : Re
 the schemas allow and every outcome of a command there, the state it leaves keeps the schema and the invariants, the commands it emits are
 commands of the schema, the transitions hold of the change it makes, and the precondition of the command allows the change, and forces it
 unless an effect failed or the process died. -/
-structure EffObligations (m : Machine) (S C : FlatSchema) : Prop where
+structure EffObligations (m : Machine) (S C : RecSchema) : Prop where
   init : ∀ t ∈ m.translate.initial, S.tok t ∧
     ∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true
   out : ∀ t c, S.tok t → C.tok c →
@@ -117,23 +117,23 @@ structure EffObligations (m : Machine) (S C : FlatSchema) : Prop where
           TVal.same (TVal.ofRec t) (TVal.ofRec o.state) = some b ∧ (pre = true ∨ b = true) ∧ (o.stopped = true ∨ pre = false ∨ b = false)
 
 /-- The states a run of a machine with effects reaches when any command the command schema allows may be given. -/
-inductive PReachE (m : Machine) (C : FlatSchema) : Rec → Prop
+inductive PReachE (m : Machine) (C : RecSchema) : Rec → Prop
   | init {s : Rec} : s ∈ m.initial → PReachE m C s
   | step {s c : Rec} {os : List (Outcome Rec)} {o : Outcome Rec} : PReachE m C s → C.sok c → m.outcomes s c = some os →
       o ∈ os → PReachE m C o.state
 
 /-- Every command the command schema allows declares effects, each typed and fitting the states the schema allows. The effects may differ
 by the command's tag (`Machine.shapes`). -/
-def EffectsOk (m : Machine) (S C : FlatSchema) : Prop :=
+def EffectsOk (m : Machine) (S C : RecSchema) : Prop :=
   ∀ c, C.sok c → ∃ ds, m.effectsFor c = some ds ∧ (∀ d ∈ ds, d.typed (gammaOf S C)) ∧
     ∀ s, S.sok s → ∀ d ∈ ds, d.fits { state := s, command := c }
 
 /-- What the prover shows of an outcome of a command at a state that keeps the schema and the invariants is true of that outcome:
 the state it leaves keeps them, the commands it emits are commands of the schema, and TypeScript holds the step to what `Machine.StepOk`
 says (the effects of a command are those `Machine.effectsFor` gives, so they may differ by its tag). -/
-theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
+theorem prove_eff_outcome {m : Machine} {S C : RecSchema} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hef : EffectsOk m S C)
-    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S RecSchema.empty) = true)
     (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitEmit : ∀ s c, S.sok s → C.sok c → m.emit.fits { state := s, command := c })
@@ -141,8 +141,8 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} (ob : EffObligations 
     {os : List (Outcome Rec)} (hos : m.outcomes s c = some os) {o : Outcome Rec} (ho : o ∈ os) :
     (S.sok o.state ∧ ∀ r ∈ m.invariants, r.ts { state := o.state, command := [] } = true) ∧ (∀ e ∈ o.commands, C.sok e) ∧
       m.StepOk s o.state c o.stopped := by
-  have hs := (FlatSchema.sok_iff S hS s).mp hsok
-  have hc' := (FlatSchema.sok_iff C hC c).mp hc
+  have hs := (RecSchema.sok_iff S hS s).mp hsok
+  have hc' := (RecSchema.sok_iff C hC c).mp hc
   have hinvt : ∀ f ∈ m.translate.invariants, f.eval { state := encFields s, command := [], locals := [] } = some true :=
     fun f hf => by
       obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hf
@@ -151,10 +151,10 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} (ob : EffObligations 
   obtain ⟨tos, htouts, hiff⟩ := touts_complete hefc (gammaOf_typed hsok hc) hds (hfitEff s hsok) hemit (hfitEmit s c hsok hc) hos
   have hmem : Outcome.map encFields o ∈ tos := (hiff _).mpr (List.mem_map_of_mem ho)
   obtain ⟨⟨hsT, hinvT⟩, hcmd⟩ := ob.out _ _ hs hc' hinvt _ htouts _ hmem
-  have hsok' := (FlatSchema.sok_iff S hS o.state).mpr hsT
+  have hsok' := (RecSchema.sok_iff S hS o.state).mpr hsT
   refine ⟨⟨hsok', fun r0 hr0 => ?_⟩, fun e he => ?_, ?_⟩
   · exact (invariant_iff hsok' (hinv r0 hr0) (hfitInv _ hsok' r0 hr0)).mp (hinvT r0.translate (List.mem_map_of_mem hr0))
-  · exact (FlatSchema.sok_iff C hC e).mpr (hcmd (encFields e) (List.mem_map_of_mem he))
+  · exact (RecSchema.sok_iff C hC e).mpr (hcmd (encFields e) (List.mem_map_of_mem he))
   · refine m.stepOk_of_tla s o.state c o.stopped
       (fun q hq => ob.trans _ _ hs hc' hinvt _ htouts _ hmem q hq) (fun q hq hl => ?_)
     obtain ⟨pre, b, hpre, hb, hallow, hforce⟩ := ob.requires _ _ hs hc' hinvt _ htouts _ hmem q hq hl
@@ -176,9 +176,9 @@ theorem prove_eff_outcome {m : Machine} {S C : FlatSchema} (ob : EffObligations 
 
 /-- The prover's obligations are enough: what it shows of every record the schemas allow is true of every state a run of a machine with
 effects reaches (the effects of a command are those `Machine.effectsFor` gives, so they may differ by its tag; every command of the schema declares some). -/
-theorem prove_eff_sound {m : Machine} {S C : FlatSchema} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
+theorem prove_eff_sound {m : Machine} {S C : RecSchema} (ob : EffObligations m S C) (hS : S.Good) (hC : C.Good)
     (hef : EffectsOk m S C)
-    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S RecSchema.empty) = true)
     (hemit : ∃ ty, m.emit.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitEmit : ∀ s c, S.sok s → C.sok c → m.emit.fits { state := s, command := c }) :
@@ -187,7 +187,7 @@ theorem prove_eff_sound {m : Machine} {S C : FlatSchema} (ob : EffObligations m 
   induction hs with
   | init hmem =>
     obtain ⟨hok, hinvs⟩ := ob.init (encFields _) (List.mem_map_of_mem hmem)
-    have hsok := (FlatSchema.sok_iff S hS _).mpr hok
+    have hsok := (RecSchema.sok_iff S hS _).mpr hok
     refine ⟨hsok, fun r hr => ?_⟩
     exact (invariant_iff hsok (hinv r hr) (hfitInv _ hsok r hr)).mp (hinvs r.translate (List.mem_map_of_mem hr))
   | step hprev hc hos ho ih =>

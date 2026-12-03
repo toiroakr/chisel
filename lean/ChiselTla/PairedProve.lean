@@ -16,16 +16,16 @@ schemas `proveMachine` will take once `FlatSchema` has arrays, and `PairedRegula
 namespace ChiselTla
 
 /-- `\A s, c: StateOK(s) /\ CommandOK(c) /\ Inv(s) => (s = Step(s, c).state \/ Transition_i(s, Step(s, c).state))` for each paired transition. -/
-structure PairedStepObligations (m : Machine) (ps : List PairedRule) (S C : FlatSchema) : Prop where
+structure PairedStepObligations (m : Machine) (ps : List PairedRule) (S C : RecSchema) : Prop where
   trans : ∀ t c, S.tok t → C.tok c →
     (∀ f ∈ m.translate.invariants, f.eval { state := t, command := [], locals := [] } = some true) →
     ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       ∀ q ∈ ps, q.translate.clause t t'
 
 /-- What the prover shows of a paired transition is true of every step from a state a run reaches: `refusedBy` accepts it. -/
-theorem prove_paired_sound {m : Machine} {S C : FlatSchema} {ps : List PairedRule} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
+theorem prove_paired_sound {m : Machine} {S C : RecSchema} {ps : List PairedRule} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
     (pob : PairedStepObligations m ps S C)
-    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S []) = true)
+    (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S RecSchema.empty) = true)
     (hupdate : ∀ p ∈ m.update, ∃ ty, p.2.ty (gammaOf S C) = some ty)
     (hfitInv : ∀ s, S.sok s → ∀ r ∈ m.invariants, r.fits { state := s, command := [] })
     (hfitUpd : ∀ s c, S.sok s → C.sok c → ∀ p ∈ m.update, p.2.fits { state := s, command := c })
@@ -46,7 +46,7 @@ theorem prove_paired_sound {m : Machine} {S C : FlatSchema} {ps : List PairedRul
       exact (invariant_iff hsok (hinv r0 hr0) (hfitInv _ hsok r0 hr0)).mpr (hholds r0 hr0)
   obtain ⟨bs, as, hreg'⟩ := hreg q hq s r hsok hsok'
   exact (paired_clause_iff hreg').mp
-    (pob.trans (encFields s) (encFields c) ((FlatSchema.sok_iff S hS s).mp hsok) ((FlatSchema.sok_iff C hC c).mp hc) hinvt
+    (pob.trans (encFields s) (encFields c) ((RecSchema.sok_iff S hS s).mp hsok) ((RecSchema.sok_iff C hC c).mp hc) hinvt
       (encFields r) htr q hq)
 
 end ChiselTla
