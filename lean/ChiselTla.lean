@@ -10,6 +10,8 @@ import ChiselTla.Paired
 import ChiselTla.PairedStep
 import ChiselTla.PairedMachine
 import ChiselTla.PairedInterleave
+import ChiselTla.PairedRecord
+import ChiselTla.PairedRecordText
 import ChiselTla.PairedProve
 import ChiselTla.Prove
 import ChiselTla.ProveEffects
