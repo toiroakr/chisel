@@ -143,15 +143,25 @@ mutual
         match r' with
         | ')' :: r'' => some (.not t, r'')
         | _ => none
-      | '[' :: r => do
-        let (x, r1) ← parseName r
-        let r2 ← dropLit kwOver r1
-        let (o, r3) ← pTX n r2
-        let r4 ← dropLit kwBar r3
-        let (b, r5) ← pTX n r4
-        match r5 with
-        | ']' :: r6 => some (.comp x o b, r6)
-        | _ => none
+      | '[' :: r =>
+        match (do
+          let (x, r1) ← parseName r
+          let r2 ← dropLit kwOver r1
+          let (o, r3) ← pTX n r2
+          let r4 ← dropLit kwBar r3
+          let (b, r5) ← pTX n r4
+          match r5 with
+          | ']' :: r6 => some (.comp x o b, r6)
+          | _ => none) with
+        | some res => some res
+        | none => pBracket n r
+      | '<' :: '<' :: r => do
+        let (xs, r1) ← pTuple n r
+        some (.tuple xs, r1)
+      | '{' :: r =>
+        match dropLit kwEmpty ('{' :: r) with
+        | some r1 => some (.emptyObj, r1)
+        | none => none
       | '(' :: r => pParen n r
       | c :: _ =>
         if isDigit c then
@@ -175,6 +185,94 @@ mutual
             else some (.var (classify tok), r')
         else none
       | [] => none
+
+  /-- The items of a tuple, after `<<`, and the closing `>>`. -/
+  def pTuple : Nat → List Char → Option (TXs × List Char)
+    | 0, _ => none
+    | n + 1, r =>
+      match dropLit kwEnd r with
+      | some r' => some (.nil, r')
+      | none => do
+        let (xs, r1) ← pList n r
+        match dropLit kwEnd r1 with
+        | some r2 => some (xs, r2)
+        | none => none
+
+  /-- Items separated by a comma, up to what is neither. -/
+  def pList : Nat → List Char → Option (TXs × List Char)
+    | 0, _ => none
+    | n + 1, r => do
+      let (t, r1) ← pTX n r
+      match dropLit kwComma r1 with
+      | some r2 => do
+        let (rest, r3) ← pList n r2
+        some (.cons t rest, r3)
+      | none => some (.cons t .nil, r1)
+
+  /-- After `[`, where the form is no comprehension: a record whose fields are identifiers, or one written as a `CASE`. -/
+  def pBracket : Nat → List Char → Option (TX × List Char)
+    | 0, _ => none
+    | n + 1, r =>
+      match pFields n r with
+      | some (fs, ']' :: r') => some (.record fs, r')
+      | _ =>
+        match dropLit kwField r with
+        | none => none
+        | some r1 =>
+          match spanBy isDigit r1 with
+          | (ds, r2) =>
+            if canonical ds then do
+              let r3 ← dropLit kwInSet r2
+              let (keys, r4) ← pKeys n r3
+              let r5 ← dropLit kwCase r4
+              let (fs, r6) ← pBranches (readNat ds) n keys r5
+              match r6 with
+              | ']' :: r7 => some (.recCase (readNat ds) fs, r7)
+              | _ => none
+            else none
+
+  /-- `f |-> a, g |-> b`, up to what is no comma. -/
+  def pFields : Nat → List Char → Option (TXFields × List Char)
+    | 0, _ => none
+    | n + 1, r =>
+      match spanBy isIdentChar r with
+      | ([], _) => none
+      | (c :: t, r1) =>
+        if isLetter c then do
+          let r2 ← dropLit kwArrow r1
+          let (v, r3) ← pTX n r2
+          match dropLit kwComma r3 with
+          | some r4 => do
+            let (rest, r5) ← pFields n r4
+            some (.cons (String.ofList (c :: t)) v rest, r5)
+          | none => some (.cons (String.ofList (c :: t)) v .nil, r3)
+        else none
+
+  /-- `"a", "b"`, up to what is no comma. -/
+  def pKeys : Nat → List Char → Option (List String × List Char)
+    | 0, _ => none
+    | n + 1, '"' :: r => do
+      let (s, r1) ← parseStr r
+      match dropLit kwComma r1 with
+      | some r2 => do
+        let (ks, r3) ← pKeys n r2
+        some (String.ofList s :: ks, r3)
+      | none => some ([String.ofList s], r1)
+    | _, _ => none
+
+  /-- The branches of a `CASE`, one for each key, in their order. -/
+  def pBranches (k : Nat) : Nat → List String → List Char → Option (TXFields × List Char)
+    | 0, _, _ => none
+    | _ + 1, [], r => some (.nil, r)
+    | n + 1, f :: fs, r => do
+      let r1 ← dropLit (kwField ++ digitsOf k ++ kwEqual ++ renderString f ++ kwTo) r
+      let (v, r2) ← pTX n r1
+      match fs with
+      | [] => some (.cons f v .nil, r2)
+      | _ => do
+        let r3 ← dropLit kwOr r2
+        let (rest, r4) ← pBranches k n fs r3
+        some (.cons f v rest, r4)
 
   /-- After an opening parenthesis: a form of a first operand and what follows it, or one that begins with a word. The first is tried first,
   and a word that begins the other (`IF`, `LET`, and `\A` which is no name) is no name, so the first fails on it. -/

@@ -29,6 +29,13 @@ mutual
     | .letIn _ v b => 8 + v.size + b.size
     | .quant _ _ o b | .comp _ o b => 8 + o.size + b.size
     | .op _ xs => 8 + xs.size
+    | .tuple xs => 8 + xs.size
+    | .record fs | .recCase _ fs => 8 + fs.size
+    | .emptyObj => 8
+
+  def TXFields.size : TXFields → Nat
+    | .nil => 0
+    | .cons _ v t => 8 + v.size + t.size
 
   def TXs.size : TXs → Nat
     | .nil => 0
@@ -50,6 +57,27 @@ mutual
     | .letIn x v b => wfName x && v.wf && b.wf
     | .quant _ x o b | .comp x o b => wfName x && o.wf && b.wf
     | .op s xs => xs.wf && (if s.binary then xs.length == 2 else decide (2 ≤ xs.length))
+    | .tuple xs => xs.wf
+    | .record fs => fs.nonNil && fs.wfRec
+    | .recCase _ fs => fs.nonNil && fs.wfCase
+    | .emptyObj => true
+
+  def TXFields.nonNil : TXFields → Bool
+    | .nil => false
+    | _ => true
+
+  /-- A record of identifiers: each name an identifier, each value with one reading. -/
+  def TXFields.wfRec : TXFields → Bool
+    | .nil => true
+    | .cons f v t => isIdent f && v.wf && t.wfRec
+
+  def TXFields.wfCase : TXFields → Bool
+    | .nil => true
+    | .cons _ v t => v.wf && t.wfCase
+
+  def TXFields.keys : TXFields → List String
+    | .nil => []
+    | .cons f _ t => f :: t.keys
 
   def TXs.wf : TXs → Bool
     | .nil => true
@@ -220,6 +248,79 @@ theorem render_head (t : TX) (hw : t.wf = true) (hq : t.startsQuote = false) (cs
   | quant u x o b => exact ⟨_, _, rfl, by decide⟩
   | comp x o b => exact ⟨_, _, rfl, by decide⟩
   | op s xs => exact ⟨_, _, rfl, by decide⟩
+  | tuple xs => exact ⟨_, _, rfl, by decide⟩
+  | record fs => exact ⟨_, _, rfl, by decide⟩
+  | recCase n fs => exact ⟨_, _, rfl, by decide⟩
+  | emptyObj => exact ⟨'{', _, by simp only [TX.render]; unfold kwEmpty; rfl, by decide⟩
+
+theorem kwComma_eq : kwComma = [',', ' '] := by unfold kwComma; rfl
+theorem kwEnd_eq : kwEnd = ['>', '>'] := by unfold kwEnd; rfl
+theorem kwArrow_eq : kwArrow = [' ', '|', '-', '>', ' '] := by unfold kwArrow; rfl
+theorem kwInSet_eq : kwInSet = [' ', '\\', 'i', 'n', ' ', '{'] := by unfold kwInSet; rfl
+theorem kwCase_eq : kwCase = ['}', ' ', '|', '-', '>', ' ', 'C', 'A', 'S', 'E', ' '] := by unfold kwCase; rfl
+theorem kwField_eq : kwField = ['f', 'i', 'e', 'l', 'd'] := by unfold kwField; rfl
+theorem kwEmpty_eq : kwEmpty = ['{', '{', '}', '}'] := by unfold kwEmpty; rfl
+
+theorem stop_arrow (Z : List Char) : Stop (kwArrow ++ Z) := by rw [kwArrow_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_inset (Z : List Char) : Stop (kwInSet ++ Z) := by rw [kwInSet_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_comma (Z : List Char) : Stop (kwComma ++ Z) := by rw [kwComma_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_case (Z : List Char) : Stop (kwCase ++ Z) := by rw [kwCase_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_end (Z : List Char) : Stop (kwEnd ++ Z) := by rw [kwEnd_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_close (Z : List Char) : Stop (']' :: Z) := stop_cons _ _ (by decide) (by decide) (by decide)
+
+/-- Where a list of items ends, no comma follows. -/
+theorem noComma_cons (c : Char) (Z : List Char) (h : c ≠ ',') : dropLit kwComma (c :: Z) = none := by
+  have h' : ',' ≠ c := fun e => h e.symm
+  rw [kwComma_eq]; simp [dropLit, List.isPrefixOf, h']
+
+theorem noComma_end (Z : List Char) : dropLit kwComma (kwEnd ++ Z) = none := by
+  rw [kwEnd_eq, kwComma_eq]; simp [dropLit, List.isPrefixOf]
+
+theorem noComma_case (Z : List Char) : dropLit kwComma (kwCase ++ Z) = none := by
+  rw [kwCase_eq, kwComma_eq]; simp [dropLit, List.isPrefixOf]
+
+/-- Whatever a tree is the text of, it does not begin with `>`. -/
+theorem render_head_gt (t : TX) (hw : t.wf = true) (cs : List Char) :
+    ∃ c tl, t.render ++ cs = c :: tl ∧ c ≠ '>' := by
+  cases t with
+  | bool b => cases b <;> exact ⟨_, _, rfl, by decide⟩
+  | int n =>
+    simp only [TX.render, renderInt]
+    split
+    · exact ⟨'-', _, rfl, by decide⟩
+    · obtain ⟨c, cs', hc⟩ : ∃ c cs', digitsOf n.toNat = c :: cs' := by
+        have := digitsOf_ne_nil n.toNat
+        revert this; cases digitsOf n.toNat with
+        | nil => simp
+        | cons c cs' => intro _; exact ⟨c, cs', rfl⟩
+      have hall := digitsOf_all n.toNat
+      rw [hc] at hall ⊢
+      simp only [List.all_cons, Bool.and_eq_true] at hall
+      refine ⟨c, _, rfl, ?_⟩
+      rintro rfl; simp [isDigit] at hall
+  | str s => exact ⟨'"', (s.toList.flatMap escape ++ ['"']) ++ cs, rfl, by decide⟩
+  | null => exact ⟨_, _, rfl, by decide⟩
+  | var x =>
+    simp only [TX.wf] at hw
+    obtain ⟨c, tl, h1, h2⟩ := renderName_head x hw cs
+    refine ⟨c, tl, h1, ?_⟩
+    rintro rfl; simp [isIdentChar, isLetter, isDigit] at h2
+  | proj b ps =>
+    simp only [TX.wf, Bool.and_eq_true] at hw
+    obtain ⟨c, tl, h1, h2⟩ := render_head_gt b hw.1.1.2 (ps.render ++ cs)
+    exact ⟨c, tl, by simp [TX.render, ← h1], h2⟩
+  | len t => exact ⟨_, _, rfl, by decide⟩
+  | paren t => exact ⟨_, _, rfl, by decide⟩
+  | not t => exact ⟨_, _, rfl, by decide⟩
+  | ite c y n => exact ⟨_, _, rfl, by decide⟩
+  | letIn x v b => exact ⟨_, _, rfl, by decide⟩
+  | quant u x o b => exact ⟨_, _, rfl, by decide⟩
+  | comp x o b => exact ⟨_, _, rfl, by decide⟩
+  | op s xs => exact ⟨_, _, rfl, by decide⟩
+  | tuple xs => exact ⟨_, _, rfl, by decide⟩
+  | record fs => exact ⟨_, _, rfl, by decide⟩
+  | recCase n fs => exact ⟨_, _, rfl, by decide⟩
+  | emptyObj => exact ⟨'{', _, by simp only [TX.render]; unfold kwEmpty; rfl, by decide⟩
 
 theorem pAtom_succ (fuel : Nat) (h : 4 ≤ fuel) : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
 
@@ -248,11 +349,11 @@ theorem A_str (s : String) (fuel : Nat) (rest : List Char) (hs : 8 ≤ fuel + 4)
   simp only [TX.render, renderString, List.cons_append, List.append_assoc]
   simp [pAtom, h]
 
-theorem digit_not_special (c : Char) (hd : isDigit c = true) : c ≠ '"' ∧ c ≠ '-' ∧ c ≠ '~' ∧ c ≠ '[' ∧ c ≠ '(' := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp [isDigit] at hd
+theorem digit_not_special (c : Char) (hd : isDigit c = true) : c ≠ '"' ∧ c ≠ '-' ∧ c ≠ '~' ∧ c ≠ '[' ∧ c ≠ '(' ∧ c ≠ '<' ∧ c ≠ '{' := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp [isDigit] at hd
 
-theorem letter_not_special (c : Char) (hd : isLetter c = true) : c ≠ '"' ∧ c ≠ '-' ∧ c ≠ '~' ∧ c ≠ '[' ∧ c ≠ '(' := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp [isLetter] at hd
+theorem letter_not_special (c : Char) (hd : isLetter c = true) : c ≠ '"' ∧ c ≠ '-' ∧ c ≠ '~' ∧ c ≠ '[' ∧ c ≠ '(' ∧ c ≠ '<' ∧ c ≠ '{' := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp [isLetter] at hd
 
 theorem letter_not_digit (c : Char) (hd : isLetter c = true) : isDigit c = false := by
   simp only [isLetter, isDigit, decide_eq_true_eq, decide_eq_false_iff_not] at hd ⊢
@@ -272,8 +373,8 @@ theorem A_nat (m : Nat) (k : Nat) (rest : List Char) (hr : Tok rest) :
   rw [hc] at hall hspan hcan hnat ⊢
   simp only [List.cons_append] at hspan
   simp only [List.all_cons, Bool.and_eq_true] at hall
-  obtain ⟨h1, h2, h3, h4, h5⟩ := digit_not_special c hall.1
-  simp [pAtom, hspan, hcan, hnat, hall.1, h1, h2, h3, h4, h5]
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := digit_not_special c hall.1
+  simp [pAtom, hspan, hcan, hnat, hall.1, h1, h2, h3, h4, h5, h6, h7]
 
 theorem A_neg (m : Nat) (k : Nat) (rest : List Char) (hr : Tok rest) :
     pAtom (k + 1) ('-' :: (digitsOf m ++ rest)) = some (.int (-(m : Int)), rest) := by
@@ -367,11 +468,11 @@ theorem A_var (x : VName) (hx : wfName x = true) (fuel : Nat) (rest : List Char)
   have hspan := span_ident (renderName x) rest (renderName_all x hx) hr
   obtain ⟨n1, n2, n3, n4, n5, n6⟩ := renderName_not_word x hx
   have hcl := classify_render x hx
-  obtain ⟨s1, s2, s3, s4, s5⟩ := letter_not_special c hlet
+  obtain ⟨s1, s2, s3, s4, s5, s6, s7⟩ := letter_not_special c hlet
   have hd := letter_not_digit c hlet
   simp only [TX.render]
   rw [hct] at hspan ⊢
-  simp [pAtom, hspan, hlet, hd, s1, s2, s3, s4, s5, n1, n2, n3, n4, n5, n6, hcl, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_Len]
+  simp [pAtom, hspan, hlet, hd, s1, s2, s3, s4, s5, s6, s7, n1, n2, n3, n4, n5, n6, hcl, word_TRUE, word_FALSE, word_Null, word_IF, word_LET, word_Len]
 
 def RT (t : TX) : Prop :=
   (∀ fuel rest, t.wf = true → Stop rest → t.size ≤ fuel → pTX fuel (t.render ++ rest) = some (t, rest)) ∧
@@ -415,6 +516,62 @@ theorem pTail_text (s : Sep) (t0 : TX) (n : Nat) (Z rest : List Char) (xs' : TXs
 
 theorem TX.size_ge (t : TX) : 8 ≤ t.size := by
   cases t <;> simp [TX.size] <;> omega
+
+theorem stop_or (Z : List Char) : Stop (kwOr ++ Z) := by
+  unfold kwOr; exact stop_cons _ _ (by decide) (by decide) (by decide)
+
+theorem TXFields.size_ge (fs : TXFields) (h : fs.nonNil = true) : 8 ≤ fs.size := by
+  cases fs with
+  | nil => simp [TXFields.nonNil] at h
+  | cons f v t => simp [TXFields.size]; omega
+
+/-- An identifier, then something that is no identifier character, is read as a name. -/
+theorem parseName_idents (l : List Char) (hl : l.all isIdentChar = true) (c : Char) (cs : List Char) (hc : l = c :: cs)
+    (hlet : isLetter c = true) (Z : List Char) (hZ : Tok Z) : ∃ x, parseName (l ++ Z) = some (x, Z) := by
+  have hspan := span_ident l Z hl hZ
+  subst hc
+  simp only [List.cons_append] at hspan
+  exact ⟨classify (c :: cs), by simp [parseName, hspan, hlet]⟩
+
+theorem field_name (f : String) (hf : isIdent f = true) (Z : List Char) (hZ : Tok Z) :
+    ∃ c cs, f.toList = c :: cs ∧ isLetter c = true ∧ String.ofList (c :: cs) = f ∧ spanBy isIdentChar (f.toList ++ Z) = (c :: cs, Z) := by
+  obtain ⟨hne, hall⟩ := isIdent_spec f hf
+  obtain ⟨c, cs, hc, hl⟩ := isIdent_head f hf
+  refine ⟨c, cs, hc, hl, ?_, ?_⟩
+  · have := String.ofList_toList (s := f)
+    rw [hc] at this; exact this
+  · have := span_ident f.toList Z hall hZ
+    rw [hc] at this ⊢; exact this
+
+theorem rt_keys : ∀ (fs : TXFields) (fuel : Nat) (Z : List Char), fs.nonNil = true → fs.size ≤ fuel → dropLit kwComma Z = none →
+    pKeys fuel (fs.renderKeys ++ Z) = some (fs.keys, Z)
+  | .nil, _, _, hn, _, _ => by simp [TXFields.nonNil] at hn
+  | .cons f v .nil, fuel, Z, _, hs, hno => by
+    simp only [TXFields.size] at hs
+    obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by have := TX.size_ge v; omega⟩
+    have hstr := parseStr_escape f.toList Z
+    simp only [TXFields.renderKeys, renderString, List.cons_append, List.append_assoc]
+    simp [pKeys, hstr, hno, TXFields.keys]
+  | .cons f v (.cons g w t'), fuel, Z, _, hs, hno => by
+    simp only [TXFields.size] at hs
+    obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by have := TX.size_ge v; omega⟩
+    have hstr := parseStr_escape f.toList (kwComma ++ ((TXFields.cons g w t').renderKeys ++ Z))
+    have ih := rt_keys (.cons g w t') k Z (by simp [TXFields.nonNil]) (by simp only [TXFields.size]; have := TX.size_ge v; omega) hno
+    have hd := dropLit_self kwComma ((TXFields.cons g w t').renderKeys ++ Z)
+    simp only [TXFields.renderKeys, renderString, List.cons_append, List.append_assoc]
+    simp [pKeys, hstr, hd, ih, TXFields.keys]
+
+theorem list_head_gt (xs : TXs) (hw : xs.wf = true) (hl : xs.length ≥ 1) (cs : List Char) :
+    ∃ c tl, xs.render kwComma ++ cs = c :: tl ∧ c ≠ '>' := by
+  cases xs with
+  | nil => simp [TXs.length] at hl
+  | cons h t =>
+    simp only [TXs.wf, Bool.and_eq_true] at hw
+    cases t with
+    | nil => simpa [TXs.render] using render_head_gt h hw.1 cs
+    | cons h2 t2 =>
+      obtain ⟨c, tl, e, hne⟩ := render_head_gt h hw.1 (kwComma ++ ((TXs.cons h2 t2).render kwComma ++ cs))
+      exact ⟨c, tl, by simpa [TXs.render, List.append_assoc] using e, hne⟩
 
 theorem rt_of_atom (t : TX) (hA : ∀ fuel rest, t.wf = true → Tok rest → t.size ≤ fuel + 4 → pAtom fuel (t.render ++ rest) = some (t, rest)) :
     RT t := by
@@ -635,6 +792,175 @@ mutual
             (by rw [hst]; exact stop_cons _ _ (by decide) (by decide) (by decide)) (by omega)
           simp only [TX.render, TXs.render, List.cons_append, List.append_assoc, List.nil_append]
           simp [pAtom, pParen, hih, hT]
+
+    | .record fs => by
+      refine rt_of_atom _ (fun fuel rest hw hr hs => ?_)
+      simp only [TX.wf, Bool.and_eq_true] at hw
+      obtain ⟨hnn, hwf⟩ := hw
+      have hs' : 8 + fs.size ≤ fuel + 4 := by simpa [TX.size] using hs
+      have hge := TXFields.size_ge fs hnn
+      obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+      obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      have hF := rt_fields fs j rest hwf hnn (by omega)
+      cases fs with
+      | nil => simp [TXFields.nonNil] at hnn
+      | cons f v t =>
+        have hfid : isIdent f = true := by
+          simp only [TXFields.wfRec, Bool.and_eq_true] at hwf; exact hwf.1.1
+        obtain ⟨X, hX⟩ : ∃ X, (TXFields.cons f v t).renderRec = f.toList ++ (kwArrow ++ X) := by
+          cases t <;> simp [TXFields.renderRec, List.append_assoc]
+        obtain ⟨hne, hall⟩ := isIdent_spec f hfid
+        obtain ⟨c, cs, hc, hl, _, _⟩ := field_name f hfid [] (fun c hc => by simp at hc)
+        obtain ⟨x, hpn⟩ := parseName_idents f.toList hall c cs hc hl (kwArrow ++ (X ++ ']' :: rest)) (stop_arrow _).tok
+        have hov : dropLit kwOver (kwArrow ++ (X ++ ']' :: rest)) = none := by
+          rw [kwOver_eq, kwArrow_eq]; simp [dropLit, List.isPrefixOf]
+        rw [hX] at hF
+        simp only [List.append_assoc] at hF
+        simp only [TX.render, List.cons_append, List.append_assoc]
+        rw [hX]
+        simp only [List.append_assoc]
+        simp [pAtom, pBracket, hpn, hov, hF]
+    | .recCase n fs => by
+      refine rt_of_atom _ (fun fuel rest hw hr hs => ?_)
+      simp only [TX.wf, Bool.and_eq_true] at hw
+      obtain ⟨hnn, hwf⟩ := hw
+      have hs' : 8 + fs.size ≤ fuel + 4 := by simpa [TX.size] using hs
+      have hge := TXFields.size_ge fs hnn
+      obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+      obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      obtain ⟨i, rfl⟩ : ∃ i, j = i + 1 := ⟨j - 1, by omega⟩
+      have hkeys := rt_keys fs (i + 1) (kwCase ++ (fs.renderBranches n ++ ']' :: rest)) hnn (by omega) (noComma_case _)
+      have hbr := rt_branches n fs (i + 1) rest hwf hnn (by omega)
+      have hall : (kwField ++ digitsOf n).all isIdentChar = true := by
+        rw [kwField_eq]; exact digitName_all ['f', 'i', 'e', 'l', 'd'] n (by decide)
+      have hhead : kwField ++ digitsOf n = 'f' :: ('i' :: 'e' :: 'l' :: 'd' :: digitsOf n) := by rw [kwField_eq]; rfl
+      have hspanI := span_ident (kwField ++ digitsOf n) (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))) hall (stop_inset _).tok
+      obtain ⟨x, hpn⟩ := parseName_idents (kwField ++ digitsOf n) hall 'f' _ hhead (by decide)
+        (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))) (stop_inset _).tok
+      have hov : dropLit kwOver (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))) = none := by
+        rw [kwOver_eq, kwInSet_eq]; simp [dropLit, List.isPrefixOf]
+      have har : dropLit kwArrow (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))) = none := by
+        rw [kwArrow_eq, kwInSet_eq]; simp [dropLit, List.isPrefixOf]
+      have hfield := dropLit_self kwField (digitsOf n ++ (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))))
+      have hdig := span_digits n (kwInSet ++ (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))) (stop_inset _).tok
+      have hin := dropLit_self kwInSet (fs.renderKeys ++ (kwCase ++ (fs.renderBranches n ++ ']' :: rest)))
+      have hcs := dropLit_self kwCase (fs.renderBranches n ++ ']' :: rest)
+      have hcan := digitsOf_canonical n
+      have hnat := readNat_digitsOf n
+      simp only [List.append_assoc] at hspanI hpn
+      rw [hhead] at hspanI
+      simp only [TX.render, List.cons_append, List.append_assoc]
+      simp [pAtom, pBracket, pFields, hpn, hov, hspanI, har, hfield, hdig, hin, hcs, hcan, hnat, hkeys, hbr]
+
+    | .tuple xs => by
+      refine rt_of_atom _ (fun fuel rest hw hr hs => ?_)
+      simp only [TX.wf] at hw
+      have hs' : 8 + xs.size ≤ fuel + 4 := by simpa [TX.size] using hs
+      obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+      obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      cases xs with
+      | nil =>
+        simp only [TX.render, TXs.render, List.nil_append, List.cons_append]
+        rw [kwEnd_eq]
+        simp [pAtom, pTuple, dropLit, List.isPrefixOf, kwEnd_eq]
+      | cons h t =>
+        have hl : (TXs.cons h t).length ≥ 1 := by simp [TXs.length]
+        have hsz : (TXs.cons h t).size ≤ j := by simp only [TXs.size] at hs' ⊢; omega
+        have hlist := rt_list (.cons h t) j (kwEnd ++ rest) hw hl hsz (stop_end _) (noComma_end _)
+        obtain ⟨c, tl, e, hne⟩ := list_head_gt (.cons h t) hw hl (kwEnd ++ rest)
+        have hno : dropLit kwEnd ((TXs.cons h t).render kwComma ++ (kwEnd ++ rest)) = none := by
+          have h' : '>' ≠ c := fun e => hne e.symm
+          rw [e, kwEnd_eq]; simp [dropLit, List.isPrefixOf, h']
+        have hend := dropLit_self kwEnd rest
+        simp only [TX.render, List.cons_append, List.append_assoc]
+        simp [pAtom, pTuple, hno, hlist, hend]
+    | .emptyObj => rt_of_atom _ (fun fuel rest _ hr hs => by
+      have hs' : 8 ≤ fuel + 4 := by simpa [TX.size] using hs
+      obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+      simp only [TX.render]
+      rw [kwEmpty_eq]
+      simp [pAtom, dropLit, kwEmpty_eq, List.isPrefixOf])
+
+  theorem rt_list : ∀ (xs : TXs) (fuel : Nat) (rest : List Char), xs.wf = true → xs.length ≥ 1 → xs.size ≤ fuel → Stop rest →
+      dropLit kwComma rest = none → pList fuel (xs.render kwComma ++ rest) = some (xs, rest)
+    | .nil, _, _, _, hl, _, _, _ => by simp [TXs.length] at hl
+    | .cons h .nil, fuel, rest, hw, hl, hs, hst, hno => by
+      have h0 := TX.size_ge h
+      simp only [TXs.size] at hs
+      obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXs.wf, Bool.and_eq_true] at hw
+      have hih := (rt_tx h).1 k rest hw.1 hst (by omega)
+      simp [TXs.render, pList, hih, hno]
+    | .cons h (.cons h2 t2), fuel, rest, hw, hl, hs, hst, hno => by
+      have h0 := TX.size_ge h
+      have hs' : 8 + h.size + (8 + h2.size + t2.size) ≤ fuel := by simpa [TXs.size] using hs
+      obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXs.wf, Bool.and_eq_true] at hw
+      have hw2 : (TXs.cons h2 t2).wf = true := by simp only [TXs.wf, Bool.and_eq_true]; exact hw.2
+      have hih := (rt_tx h).1 k (kwComma ++ ((TXs.cons h2 t2).render kwComma ++ rest)) hw.1 (stop_comma _) (by omega)
+      have ih := rt_list (.cons h2 t2) k rest hw2 (by simp [TXs.length]) (by simp only [TXs.size]; omega) hst hno
+      have hd := dropLit_self kwComma ((TXs.cons h2 t2).render kwComma ++ rest)
+      simp only [TXs.render, List.append_assoc]
+      simp [pList, hih, hd, ih]
+
+  theorem rt_fields : ∀ (fs : TXFields) (fuel : Nat) (rest : List Char), fs.wfRec = true → fs.nonNil = true → fs.size ≤ fuel →
+      pFields fuel (fs.renderRec ++ ']' :: rest) = some (fs, ']' :: rest)
+    | .nil, _, _, _, hn, _ => by simp [TXFields.nonNil] at hn
+    | .cons f v .nil, fuel, rest, hw, _, hs => by
+      have h0 := TX.size_ge v
+      simp only [TXFields.size] at hs
+      obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXFields.wfRec, Bool.and_eq_true] at hw
+      obtain ⟨c, cs, hc, hl, hf, hspan⟩ := field_name f hw.1.1 (kwArrow ++ (v.render ++ ']' :: rest)) (stop_arrow _).tok
+      have hv := (rt_tx v).1 k (']' :: rest) hw.1.2 (stop_close _) (by omega)
+      have hd := dropLit_self kwArrow (v.render ++ ']' :: rest)
+      have hno := noComma_cons ']' rest (by decide)
+      simp only [TXFields.renderRec, List.append_assoc]
+      rw [hc] at hspan
+      rw [String.ofList_cons] at hf
+      simp only [List.cons_append] at hspan
+      simp [pFields, hc, hspan, hl, hd, hv, hno, hf]
+    | .cons f v (.cons g w t'), fuel, rest, hw, _, hs => by
+      have h0 := TX.size_ge v
+      have hs' : 8 + v.size + (TXFields.cons g w t').size ≤ fuel := by simpa [TXFields.size] using hs
+      obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXFields.wfRec, Bool.and_eq_true] at hw
+      obtain ⟨c, cs, hc, hl, hf, hspan⟩ := field_name f hw.1.1 (kwArrow ++ (v.render ++ (kwComma ++ ((TXFields.cons g w t').renderRec ++ ']' :: rest)))) (stop_arrow _).tok
+      have hv := (rt_tx v).1 k (kwComma ++ ((TXFields.cons g w t').renderRec ++ ']' :: rest)) hw.1.2 (stop_comma _) (by omega)
+      have hd := dropLit_self kwArrow (v.render ++ (kwComma ++ ((TXFields.cons g w t').renderRec ++ ']' :: rest)))
+      have hc2 := dropLit_self kwComma ((TXFields.cons g w t').renderRec ++ ']' :: rest)
+      have hw2 : (TXFields.cons g w t').wfRec = true := by simp only [TXFields.wfRec, Bool.and_eq_true]; exact hw.2
+      have ih := rt_fields (.cons g w t') k rest hw2 (by simp [TXFields.nonNil]) (by simp only [TXFields.size] at hs' ⊢; omega)
+      simp only [TXFields.renderRec, List.append_assoc]
+      rw [hc] at hspan
+      rw [String.ofList_cons] at hf
+      simp only [List.cons_append] at hspan
+      simp [pFields, hc, hspan, hl, hd, hv, hc2, ih, hf]
+
+  theorem rt_branches (k : Nat) : ∀ (fs : TXFields) (fuel : Nat) (rest : List Char), fs.wfCase = true → fs.nonNil = true → fs.size ≤ fuel →
+      pBranches k fuel fs.keys (fs.renderBranches k ++ ']' :: rest) = some (fs, ']' :: rest)
+    | .nil, _, _, _, hn, _ => by simp [TXFields.nonNil] at hn
+    | .cons f v .nil, fuel, rest, hw, _, hs => by
+      have h0 := TX.size_ge v
+      simp only [TXFields.size] at hs
+      obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXFields.wfCase, Bool.and_eq_true] at hw
+      have hv := (rt_tx v).1 n (']' :: rest) hw.1 (stop_close _) (by omega)
+      have hd := dropLit_self (kwField ++ digitsOf k ++ kwEqual ++ renderString f ++ kwTo) (v.render ++ ']' :: rest)
+      simp only [TXFields.renderBranches, TXFields.keys, List.append_assoc] at hd ⊢
+      simp [pBranches, hd, hv]
+    | .cons f v (.cons g w t'), fuel, rest, hw, _, hs => by
+      have h0 := TX.size_ge v
+      have hs' : 8 + v.size + (TXFields.cons g w t').size ≤ fuel := by simpa [TXFields.size] using hs
+      obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 1 := ⟨fuel - 1, by omega⟩
+      simp only [TXFields.wfCase, Bool.and_eq_true] at hw
+      have hv := (rt_tx v).1 n (kwOr ++ ((TXFields.cons g w t').renderBranches k ++ ']' :: rest)) hw.1 (stop_or _) (by omega)
+      have hd := dropLit_self (kwField ++ digitsOf k ++ kwEqual ++ renderString f ++ kwTo) (v.render ++ (kwOr ++ ((TXFields.cons g w t').renderBranches k ++ ']' :: rest)))
+      have ho := dropLit_self kwOr ((TXFields.cons g w t').renderBranches k ++ ']' :: rest)
+      have hw2 : (TXFields.cons g w t').wfCase = true := by simp only [TXFields.wfCase, Bool.and_eq_true]; exact hw.2
+      have ih := rt_branches k (.cons g w t') n rest hw2 (by simp [TXFields.nonNil]) (by simp only [TXFields.size] at hs' ⊢; omega)
+      simp only [TXFields.renderBranches, TXFields.keys, List.append_assoc] at hd ih ⊢
+      simp [pBranches, hd, hv, ho, ih]
 
   theorem rt_posts : ∀ (ps : TXPosts) (fuel : Nat) (rest : List Char), ps.wf = true → Stop rest → ps.size ≤ fuel →
       pPosts fuel (ps.render ++ rest) = some (ps, rest)

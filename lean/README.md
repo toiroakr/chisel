@@ -124,7 +124,7 @@ fragment below, by the check of the text itself (`lake exe validate`, next secti
 ## Is the text the translator writes the text of the tree it means?
 
 `ChiselTla/Syntax.lean` is the tree of the text (`TX`: comparisons, `/\`, `\/`, `~`, `\A`, `\E`, `IF`, `LET`, `[i \in 1..Len(s) |-> b]`, `+`, `-`, `*`, `Len`, field and
-index access, and integer, boolean, string and `Null` literals), every binary form in its own parentheses, with the meaning TLC gives it (`TX.eval`; an order is defined between
+index access, and integer, boolean, string and `Null` literals, sequences `<<a, b>>`, records `[f |-> v]` and `{{}}`, and a record with a field that is no identifier, written `[field3 \in {"a b"} |-> CASE field3 = "a b" -> v]` with `fieldN` from the same counter as the other generated names, taken before the values of its fields), every binary form in its own parentheses, with the meaning TLC gives it (`TX.eval`; an order is defined between
 integers only). `Render.lean` writes it as characters, `Parse.lean` reads characters back, refusing a text that leans on a precedence or on a missing space, and
 `Compile.lean` (`compRule`, `compExpr`) writes the tree `Compiler.rule` and `Compiler.value` write for a rule and an expression, with the same counter for
 `elementN`, `indexN` and `localN`, and n-ary `and`/`or` as one flat form. `RoundTrip.lean` proves the round trip: **for a tree with one reading (`TX.wf`) and any fuel at
@@ -137,8 +137,8 @@ JSON (`kind: "rule"` or `"expr"`) with the text the translator wrote to `conform
 and `TX.render`, compares it character by character with the translator's, evaluates `TX.wf`, and reads the translator's text back with `TX.parse`. It prints how many pairs it
 checked, how many differ and how many are outside the fragment, and exits 1 on any difference, any pair whose tree has no one reading, or fewer checked pairs than the
 number given (so a generator that stopped writing pairs the fragment holds cannot pass). The generator leaves out, and prints how many, a rule or expression that orders text, enums, booleans or decimals (the translator writes
-`Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, uses a relation, or holds an array or record literal (so are the `Compiler.decimalComparison`,
-`hasKey`, `includes`, and the record and array literals and `Rank` table of `Compiler.value`); such a pair is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for one that reaches it.
+`Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, or uses a relation (so are the `Compiler.decimalComparison`,
+`hasKey`, `includes` and the `Rank` table of `Compiler.value`); such a pair is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for one that reaches it.
 What this does not prove: that `compRule` and `compExpr` mean what `TForm.eval` and `TExpr.eval` say (their text is the one `Compiler` writes, checked on the pairs,
 but the equality of the meanings is not a theorem yet), and that the text a pair holds is the text of a rule the generator did not build.
 

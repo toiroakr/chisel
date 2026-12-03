@@ -5,8 +5,8 @@ import ChiselTla.Render
 
 `compRule` and `compExpr` write, as a tree of `TX`, what `Compiler.rule` and `Compiler.value` in `src/tla.ts` write for a rule and for a model
 expression, in the fragment of `Syntax.lean`: the same forms, in the same order, with the same counter for the names of a quantifier, a `LET`
-and a comprehension (`next` in `Compiler`, one counter for `element`, `index` and `local`). A form the fragment does not hold (a value that
-is not an integer, a boolean, a string or `Null`, an integer past TLC's 32 bits, a string TLA+ cannot write) has no text here: `none`.
+and a comprehension (`next` in `Compiler`, one counter for `element`, `index` and `local`). A form the fragment does not hold (an integer past TLC's 32 bits, a string
+TLA+ cannot write) has no text here: `none`. A record with a field that is no identifier takes a name `fieldN` from the same counter, before the values of its fields.
 
 The rules are n-ary, as `Rule` of `src/rule.ts` is: `(a /\ b /\ c)` is one form, not two nested ones, so the text of the one and of the other differ.
 -/
@@ -77,13 +77,46 @@ def compPos (nm : Names) (ctx : Ctx) (p : Pos) : Option TX :=
   | .command => some ((TX.var (.root nm.command)).projOf (stepsOf p.path))
   | .local n => (lookup ctx n).map fun r => r.projOf (stepsOf p.path)
 
-/-- A string is taken as the caller has it, NFC and without an unpaired surrogate (`tlaString` refuses both); a Lean `String` holds no surrogate, and NFC is not checked here. -/
-def compLit : Val → Option TX
-  | .bool b => some (.bool b)
-  | .int n => tlaInt n
-  | .tag s => if writable s then some (.str s) else none
-  | .null => some .null
-  | _ => none
+def txsOf : List TX → TXs
+  | [] => .nil
+  | x :: xs => .cons x (txsOf xs)
+
+mutual
+  /-- A value as `Compiler.value` writes it. A string is taken as the caller has it, NFC and without an unpaired surrogate (`tlaString` refuses
+  both); a Lean `String` holds no surrogate, and NFC is not checked here. A record is written `[f |-> v]` where every field is an identifier, and
+  otherwise as a `CASE` over its keys, whose name `fieldN` is taken before the values of its fields. -/
+  def compVal : Val → Nat → Option (TX × Nat)
+    | .bool b, k => some (.bool b, k)
+    | .int n, k => (tlaInt n).map (·, k)
+    | .tag s, k => if writable s then some (.str s, k) else none
+    | .null, k => some (.null, k)
+    | .arr xs, k => do
+      let (ts, k') ← compVals xs k
+      some (.tuple (txsOf ts), k')
+    | .obj [], k => some (.emptyObj, k)
+    | .obj fs, k =>
+      if fs.all (fun p => isIdent p.1) then do
+        let (r, k') ← compFields fs k
+        some (.record r, k')
+      else if fs.all (fun p => writable p.1) then do
+        let (r, k') ← compFields fs (k + 1)
+        some (.recCase k r, k')
+      else none
+
+  def compVals : List Val → Nat → Option (List TX × Nat)
+    | [], k => some ([], k)
+    | v :: vs, k => do
+      let (a, k1) ← compVal v k
+      let (r, k2) ← compVals vs k1
+      some (a :: r, k2)
+
+  def compFields : List (String × Val) → Nat → Option (TXFields × Nat)
+    | [], k => some (.nil, k)
+    | (f, v) :: fs, k => do
+      let (a, k1) ← compVal v k
+      let (r, k2) ← compFields fs k1
+      some (.cons f a r, k2)
+end
 
 def compPart (nm : Names) (ctx : Ctx) (p : Part) : Option TX := do
   let v ← compPos nm ctx p.pos
@@ -98,21 +131,17 @@ def compParts (nm : Names) (ctx : Ctx) : List Part → Option (List TX)
     let r ← compParts nm ctx rest
     some (a :: r)
 
-def txsOf : List TX → TXs
-  | [] => .nil
-  | x :: xs => .cons x (txsOf xs)
-
 /-- `(a + b + k)`: the parts, then the constant; a constant alone is `(k)`. -/
-def compTerm (nm : Names) (ctx : Ctx) : Term → Option TX
-  | .lit v => compLit v
-  | .pos p => compPos nm ctx p
-  | .length p => (compPos nm ctx p).map .len
-  | .linear parts k => do
+def compTerm (nm : Names) (ctx : Ctx) : Term → Nat → Option (TX × Nat)
+  | .lit v, n => compVal v n
+  | .pos p, n => (compPos nm ctx p).map (·, n)
+  | .length p, n => (compPos nm ctx p).map (.len ·, n)
+  | .linear parts k, n => do
     let items ← compParts nm ctx parts
     let c ← tlaInt k
     match items with
-    | [] => some (.paren c)
-    | _ => some (.op .plus (txsOf (items ++ [c])))
+    | [] => some (.paren c, n)
+    | _ => some (.op .plus (txsOf (items ++ [c])), n)
 
 /-- A negative literal is written in parentheses where it is an operand of an arithmetic expression (`signed`). -/
 def signed : TX → TX
@@ -129,10 +158,10 @@ def integral : Term → Bool
 mutual
   def compRule (nm : Names) (ctx : Ctx) : RuleN → Nat → Option (TX × Nat)
     | .cmp op l r, k => do
-      let a ← compTerm nm ctx l
-      let b ← compTerm nm ctx r
+      let (a, k1) ← compTerm nm ctx l k
+      let (b, k2) ← compTerm nm ctx r k1
       if !(op == .eq || op == .ne) && !(integral l && integral r) then none else
-      some (.op (.cmp op) (.cons a (.cons b .nil)), k)
+      some (.op (.cmp op) (.cons a (.cons b .nil)), k2)
     | .not r, k => do
       let (t, k') ← compRule nm ctx r k
       some (.not t, k')
@@ -149,12 +178,12 @@ mutual
       | [t] => some (.paren t, k')
       | _ => some (.op .disj (txsOf ts), k')
     | .all of n each, k => do
-      let bound ← compTerm nm ctx of
-      let (body, k') ← compRule nm ((n, bound.projOf (.at (.var (.elem k)) .nil)) :: ctx) each (k + 1)
+      let (bound, k1) ← compTerm nm ctx of (k + 1)
+      let (body, k') ← compRule nm ((n, bound.projOf (.at (.var (.elem k)) .nil)) :: ctx) each k1
       some (.quant true (.elem k) bound body, k')
     | .any of n each, k => do
-      let bound ← compTerm nm ctx of
-      let (body, k') ← compRule nm ((n, bound.projOf (.at (.var (.elem k)) .nil)) :: ctx) each (k + 1)
+      let (bound, k1) ← compTerm nm ctx of (k + 1)
+      let (body, k') ← compRule nm ((n, bound.projOf (.at (.var (.elem k)) .nil)) :: ctx) each k1
       some (.quant false (.elem k) bound body, k')
 
   def compRules (nm : Names) (ctx : Ctx) : RuleNs → Nat → Option (List TX × Nat)
@@ -166,20 +195,20 @@ mutual
 end
 
 def compExpr (nm : Names) (ctx : Ctx) : ExprN → Nat → Option (TX × Nat)
-  | .term t, k => (compTerm nm ctx t).map (·, k)
+  | .term t, k => compTerm nm ctx t k
   | .choose c y n, k => do
     let (a, k1) ← compRule nm ctx c k
     let (b, k2) ← compExpr nm ctx y k1
     let (d, k3) ← compExpr nm ctx n k2
     some (.ite a b d, k3)
   | .bind n v b, k => do
-    let bound ← compTerm nm ctx v
-    let (body, k') ← compExpr nm ((n, .var (.loc k)) :: ctx) b (k + 1)
+    let (bound, k1) ← compTerm nm ctx v (k + 1)
+    let (body, k') ← compExpr nm ((n, .var (.loc k)) :: ctx) b k1
     some (.letIn (.loc k) bound body, k')
   | .map of n b, k => do
-    let seq ← compTerm nm ctx of
-    let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx k)) .nil)) :: ctx) b (k + 1)
-    some (.comp (.idx k) seq body, k')
+    let (seq, k0) ← compTerm nm ctx of k
+    let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx k0)) .nil)) :: ctx) b (k0 + 1)
+    some (.comp (.idx k0) seq body, k')
   | .arith op l r, k => do
     let (a, k1) ← compExpr nm ctx l k
     let (b, k2) ← compExpr nm ctx r k1
