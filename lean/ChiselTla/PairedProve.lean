@@ -58,7 +58,7 @@ structure PairedRecObligations (m : Machine) (ps : List PairedRecRule) (S C : Re
     ∀ t', tevalUpd { state := t, command := c, locals := [] } m.translate.update m.translate.carry = some t' →
       ∀ q ∈ ps, q.translate.clause t t'
 
-/-- What the prover shows of a transition paired over a record is true of every step from a state a run reaches: `refusedBy` accepts it. -/
+/-- `FieldKind` has no record kind, so no `RecSchema` it builds holds a `c.record` field and `hreg` cannot be met by those schemas yet: the theorem is stated for the schemas `proveMachine` takes now (`c.record`), as `prove_paired_sound` is for arrays of records. What the prover shows of a transition paired over a record is true of every step from a state a run reaches: `refusedBy` accepts it. -/
 theorem prove_paired_rec_sound {m : Machine} {S C : RecSchema} {ps : List PairedRecRule} (ob : Obligations m S C) (hS : S.Good) (hC : C.Good)
     (pob : PairedRecObligations m ps S C)
     (hinv : ∀ r ∈ m.invariants, r.ok (gammaOf S RecSchema.empty) = true)

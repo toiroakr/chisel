@@ -6,6 +6,15 @@ describe("an inductive proof of a transition that pairs the entries of a record 
   const State = c.object({ items: c.record(Item) });
   const Command = c.object({ items: c.record(Item) });
   const neverLowers = c.transition<c.Infer<typeof Item>>("never lowers", { each: "items" }, (before, after) => after.n.$gte(before.n));
+  const refused = (proof: c.InductiveProof) => {
+    expect(proof.status).toBe("undetermined");
+    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands", "never lowers"]);
+    for (const item of proof.obligations) {
+      expect(item.status).toBe("undetermined");
+      expect(item.reason).toEqual(expect.any(String));
+      expect(item.reason).not.toBe("");
+    }
+  };
   const prove = (name: string, update: never) =>
     c.proveMachine(c.specifyMachine(c.machine(name, { state: State, command: Command, initial: [{ items: { a: { n: 1 } } }], update }), { transitions: [neverLowers] }));
 
@@ -19,14 +28,12 @@ describe("an inductive proof of a transition that pairs the entries of a record 
 
   it("does not claim a proof of a step that writes an entry below the one before", async () => {
     const proof = await prove("record lowered", (() => ({ state: { items: { a: { n: 0 } } } })) as never);
-    expect(proof.status).toBe("undetermined");
-    expect(proof.obligations.find(item => item.name === "never lowers")).toMatchObject({ status: "undetermined" });
+    refused(proof);
   }, 180_000);
 
   it("does not claim a proof of a step that copies a record the command may fill with lower entries", async () => {
     const proof = await prove("record copied", ((_state: unknown, command: { items: unknown }) => ({ state: { items: command.items } })) as never);
-    expect(proof.status).toBe("undetermined");
-    expect(proof.obligations.find(item => item.name === "never lowers")).toMatchObject({ status: "undetermined" });
+    refused(proof);
   }, 180_000);
 
   it("proves a step from and to a record with no entry: no key is paired", async () => {
