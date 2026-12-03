@@ -110,15 +110,56 @@ describe("copies interleaving on one shared state, in TLA+", () => {
     expect((await c.checkInterleavingsTla(specification, { copies: both })).status).toBe("held");
   });
 
-  it("stays undetermined for a command that emits commands, which the translation does not follow", async () => {
+  describe("a command that emits commands", () => {
     const Tally = c.object({ n: c.int().min(0).max(2) });
-    const emitting = c.machine("emitting", {
-      state: Tally, command: c.enum(["go", "more"] as const), initial: [{ n: 0 }],
-      update: ((_state: c.TermOf<c.Infer<typeof Tally>>, command: c.TermOf<"go" | "more">) => c.choose(command.$eq("go"),
-        { effects: [c.effect<c.Infer<typeof Tally>>("count", { n: 1 })], commands: ["more"] } as never,
-        { state: { n: 2 } } as never)) as never,
+    type Tallied = c.Infer<typeof Tally>;
+    const Go = c.enum(["go", "more", "again", "nope"] as const);
+    const emitting = (emitted: "more" | "again" | "nope") => c.machine("emitting", {
+      state: Tally, command: Go, initial: [{ n: 0 }],
+      update: ((state: c.TermOf<Tallied>, command: c.TermOf<"go" | "more" | "again" | "nope">) => c.choose(command.$eq("go"),
+        { effects: [c.effect<Tallied>("count", { n: 1 })], commands: [emitted] } as never,
+        c.choose(command.$eq("again"), { state: { n: state.n }, commands: ["again"] } as never, { state: { n: 2 } } as never))) as never,
     });
-    expect((await c.checkInterleavingsTla(c.specifyMachine(emitting), { copies: ["go", "go"] })).status).toBe("undetermined");
+    const both = async (specification: ReturnType<typeof c.specifyMachine<Tallied, never>>, options: { readonly copies: readonly never[]; readonly maxCommands?: number }) =>
+      [c.checkInterleavings(specification as never, options as never).status, (await c.checkInterleavingsTla(specification as never, options as never)).status];
+
+    it("runs the emitted command after the ones queued, as the native checker does", async () => {
+      expect(await both(c.specifyMachine(emitting("more")) as never, { copies: ["go", "go"] as never })).toStrictEqual(["held", "held"]);
+    });
+
+    it("appends an emitted command behind the ones already queued", async () => {
+      const Order = c.enum(["go", "p", "q"] as const);
+      const ordered = c.machine("ordered", {
+        state: Tally, command: Order, initial: [{ n: 0 }],
+        update: ((state: c.TermOf<Tallied>, command: c.TermOf<"go" | "p" | "q">) => c.choose(command.$eq("go"),
+          { state: { n: 0 }, commands: ["q"] } as never,
+          c.choose(command.$eq("p"), { state: { n: 1 } } as never,
+            c.choose(state.n.$eq(1), { state: { n: 2 } } as never, { state: { n: state.n } } as never)))) as never,
+      });
+      const reached2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
+      expect(await both(c.specifyMachine(ordered, { invariants: [reached2] }) as never, { copies: ["go", "p"] as never })).toStrictEqual(["broken", "broken"]);
+    });
+
+    it("finds a state only an emitted command reaches", async () => {
+      const never2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
+      const specification = c.specifyMachine(emitting("more"), { invariants: [never2] });
+      expect(await both(specification as never, { copies: ["go"] as never })).toStrictEqual(["broken", "broken"]);
+    });
+
+    it("stays undetermined where a copy runs past maxCommands, as the native checker does", async () => {
+      const specification = c.specifyMachine(emitting("again"));
+      expect(await both(specification as never, { copies: ["again"] as never, maxCommands: 3 })).toStrictEqual(["undetermined", "undetermined"]);
+    });
+
+    it("is broken where the emitted command is not a command of the machine", async () => {
+      const Narrow = c.enum(["go", "more"] as const);
+      const bad = c.machine("bad", {
+        state: Tally, command: Narrow, initial: [{ n: 0 }],
+        update: (() => ({ state: { n: 1 }, commands: ["nope"] })) as never,
+      });
+      expect(c.checkInterleavings(c.specifyMachine(bad), { copies: ["go"] }).status).toBe("broken");
+      expect((await c.checkInterleavingsTla(c.specifyMachine(bad), { copies: ["go"] })).status).toBe("broken");
+    });
   });
 });
 
@@ -182,7 +223,8 @@ describe("what an effect and an interleaving declaration are checked for", () =>
   it("wraps the conditional values of the TLA+ actions so they cannot swallow what follows", () => {
     const { source } = interleavingsToTla(c.specifyMachine(shop()), { copies: both });
     expect(source).toContain("version' = (IF");
-    expect(source).toContain("status' = (IF");
+    expect(source).toContain("/\\ (IF pc[p] + 1 = Len(plan[p]) THEN");
+    expect(source).toContain("ELSE (UNCHANGED <<status, queue, emits>>))");
   });
 
   it("reports a model evaluation error as a broken result instead of throwing", () => {

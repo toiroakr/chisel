@@ -13,30 +13,29 @@ namespace ChiselTla
 
 /-- Every state an interleaving reaches, and the state before the last write, is a state of the machine (`IReach.good`), so the
 regularity of each pair of states of the machine covers the pair a write leaves. -/
-theorem iheld_paired_sound {m : Machine} {cmds : List Rec} {ps : List PairedRule} (hreg : m.Regular)
-    (hinit : ∀ s ∈ m.initial, s ∈ m.states) (hc : m.IComplete cmds) (hall : m.PairedRegularAll ps)
-    (h : ∀ tc, TIReach m.translate (cmds.map encFields) tc → tc.unsupported = false →
-      ∀ r ∈ ps, r.translate.clause tc.previous tc.state) :
-    ∀ s v cs prev, IReach m cmds s v cs prev → ∀ r ∈ ps, r.ok prev s = true := by
+theorem iheld_paired_sound {m : Machine} {maxc : Nat} {cmds : List Rec} {ps : List PairedRule} (hreg : m.Regular)
+    (hinit : ∀ s ∈ m.initial, s ∈ m.states) (hc : m.IComplete maxc cmds) (hall : m.PairedRegularAll ps)
+    (h : ∀ tc, TIReach m.translate (cmds.map encFields) tc → ∀ r ∈ ps, r.translate.clause tc.previous tc.state) :
+    ∀ s v cs prev, IReach m maxc cmds s v cs prev → ∀ r ∈ ps, r.ok prev s = true := by
   intro s v cs prev hs r hr
-  obtain ⟨tc, htc, hs1, hp1, _, _, hu⟩ := ireach_forward hreg hinit hc hs
+  obtain ⟨tc, htc, hs1, hp1, _, _⟩ := ireach_forward hreg hinit hc hs
   obtain ⟨hsm, hpm, _⟩ := hs.good hinit
   obtain ⟨bs, as, hreg'⟩ := hall r hr prev hpm s hsm
-  have := h tc htc hu r hr
+  have := h tc htc r hr
   rw [hs1, hp1] at this
   exact (paired_clause_iff hreg').mp this
 
 /-- What `checkInterleavingsTla` reports as broken by a paired transition is true of the machine: some interleaving writes a
 state that is not the one before it and that `refusedBy` refuses. -/
-theorem ibroken_paired_sound {m : Machine} {cmds : List Rec} {ps : List PairedRule} (hreg : m.Regular)
+theorem ibroken_paired_sound {m : Machine} {maxc : Nat} {cmds : List Rec} {ps : List PairedRule} (hreg : m.Regular)
     (hinit : ∀ s ∈ m.initial, s ∈ m.states) (hall : m.PairedRegularAll ps)
-    (hok : ∀ tc, TIReach m.translate (cmds.map encFields) tc → TOk m.translate tc)
-    {tc : TCfg} (ht : TIReach m.translate (cmds.map encFields) tc) (hu : tc.unsupported = false)
+    (hok : ∀ tc, TIReach m.translate (cmds.map encFields) tc → TOk m.translate maxc tc)
+    {tc : TCfg} (ht : TIReach m.translate (cmds.map encFields) tc)
     {r : PairedRule} (hr : r ∈ ps)
     (hchanged : TVal.same (TVal.ofRec tc.previous) (TVal.ofRec tc.state) = some false)
     (hb : r.translate.eval (transEnvOf tc.previous tc.state) = some false) :
-    ∃ s v cs prev, IReach m cmds s v cs prev ∧ r.ok prev s = false := by
-  obtain ⟨s, v, cs, prev, hs, hs1, hp1, _⟩ := ireach_backward hreg hinit hok tc ht hu
+    ∃ s v cs prev, IReach m maxc cmds s v cs prev ∧ r.ok prev s = false := by
+  obtain ⟨s, v, cs, prev, hs, hs1, hp1, _⟩ := ireach_backward hreg hinit hok tc ht
   rw [hs1, hp1] at hb hchanged
   obtain ⟨hsm, hpm, _⟩ := hs.good hinit
   obtain ⟨bs, as, hreg'⟩ := hall r hr prev hpm s hsm

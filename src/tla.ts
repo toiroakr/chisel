@@ -45,6 +45,15 @@ function outcomesDefinition(crashes: boolean): string[] {
 // the domain, and TypeOK sees only the outcome TLC chose: so this asks it of every command `Next` takes (the head of the queue, if any).
 const PLAN_IN_DOMAIN = "Plans == \\A c \\in IF pending = <<>> THEN CommandDomain ELSE {Head(pending)}: LET r == Step(state, c) IN \"effects\" \\in DOMAIN r => (\\A e \\in {r.effects[i]: i \\in 1..Len(r.effects)}: e.state \\in StateDomain /\\ (e.hasFailure => e.failure \\in StateDomain)) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain";
 
+const moduleName = (kind: string, machineName: string) =>
+  `Chisel${kind}${machineName.replace(/[^A-Za-z0-9]+/g, " ").split(" ").filter(Boolean).map(part => part[0]!.toUpperCase() + part.slice(1)).join("") || "Machine"}`;
+
+const transitionsOf = <State, Command>(compiler: Compiler, specification: MachineSpecification<State, Command>, prefix: string) =>
+  specification.transitions.map((transition, index) => ({ name: `${prefix}${index}`,
+    formula: transition.each
+      ? compiler.paired(transition.holds, transition.each, schemaAtPath(specification.machine.state as never, transition.each.path)?.kind)
+      : compiler.condition(transition.holds, new Map([["before", "previous"], ["after", "state"]]), "state") }));
+
 export function toTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
@@ -61,16 +70,13 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   }
   if (commands.values.length === 0) throw new SpecificationError("TLA+ translation requires at least one command");
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
-  const name = `Chisel${machine.name.replace(/[^A-Za-z0-9]+/g, " ").split(" ").filter(Boolean).map(part => part[0]!.toUpperCase() + part.slice(1)).join("") || "Machine"}`;
+  const name = moduleName("", machine.name);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const properties = machine.invariants.map((invariant, index) => ({
     name: `Inv${index}`,
     formula: compiler.atTheState(() => compiler.condition(invariant.holds, new Map(), "state")),
   }));
-  const transitions = machine.transitions.map((transition, index) => ({ name: `Transition${index}`,
-    formula: transition.each
-      ? compiler.paired(transition.holds, transition.each, schemaAtPath(machine.state as never, transition.each.path)?.kind)
-      : compiler.condition(transition.holds, new Map([["before", "previous"], ["after", "state"]]), "state") }));
+  const transitions = transitionsOf(compiler, specification, "Transition");
   const discriminant = (machine.command as unknown as Partial<AnyVariantsSchema>).discriminant === undefined ? "" : access((machine.command as unknown as AnyVariantsSchema).discriminant);
   const effectful = hasEffect(machine.update);
   const preconditions = Object.entries(specification.requires).map(([tag, holds], index) => {
@@ -186,12 +192,14 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
     reason: `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
 }
 
-// Copies of the machine as processes sharing one state (see `checkInterleavings`). Only the
-// native checker follows the commands a command emits, so a translation that meets one is undetermined.
+// Copies of the machine as processes sharing one state (see `checkInterleavings`). Each copy keeps the
+// commands it still has to run, so the commands a command emits run after the ones queued before them,
+// as the native checker runs them.
 export async function checkInterleavingsTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly maxCopies?: number;
+  readonly maxCommands?: number;
   readonly domainLimit?: number;
 }): Promise<{ readonly status: "held" | "broken" | "undetermined"; readonly states: number; readonly reason?: string; readonly module?: TlaModule }> {
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
@@ -210,14 +218,15 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
   if (result.status === "success") return { status: "held", states: result.distinctStates, module };
   const violated = result.violation?.name ?? "";
-  if (result.status === "invariant-violation" && violated === "WritesKnown") return { status: "undetermined", states: result.distinctStates, module,
-    reason: "An effect writes a field the state does not have" };
-  if (result.status === "invariant-violation" && violated === "StateOK") return { status: "broken", states: result.distinctStates, module,
-    reason: "A write left a value that is not a state" };
-  if (result.status === "invariant-violation" && violated === "PlanOK") return { status: "broken", states: result.distinctStates, module,
-    reason: "An effect declares a state the state schema does not allow" };
-  if (result.status === "invariant-violation" && violated === "NoEmission") return { status: "undetermined", states: result.distinctStates, module,
-    reason: "TLA+ translation of interleavings does not follow the commands a command emits" };
+  const known = new Map<string, readonly ["broken" | "undetermined", string]>([
+    ["WritesKnown", ["undetermined", "An effect writes a field the state does not have"]],
+    ["StateOK", ["broken", "A write left a value that is not a state"]],
+    ["PlanOK", ["broken", "An effect declares a state the state schema does not allow"]],
+    ["Budget", ["undetermined", "A copy exceeded the commands it may run (maxCommands)"]],
+    ["QueueOK", ["broken", "A command emitted a command that is not one of the machine's commands"]],
+  ]);
+  const found = known.get(violated);
+  if (result.status === "invariant-violation" && found) return { status: found[0], states: result.distinctStates, module, reason: found[1] };
   if (result.status === "invariant-violation") return { status: "broken", states: result.distinctStates, module,
     reason: /^Inv\d+$/.test(violated) ? specification.invariants[Number(violated.slice(3))]?.name ?? violated
       : /^Trans\d+$/.test(violated) ? `${specification.name} moved the state in a way ${specification.transitions[Number(violated.slice(5))]?.name} does not allow` : violated };
@@ -229,6 +238,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly domainLimit?: number;
+  readonly maxCommands?: number;
 }): TlaModule {
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
@@ -237,7 +247,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
-  const name = `ChiselInterleave${machine.name.replace(/[^A-Za-z0-9]+/g, " ").split(" ").filter(Boolean).map(part => part[0]!.toUpperCase() + part.slice(1)).join("") || "Machine"}`;
+  const name = moduleName("Interleave", machine.name);
   const copies = options.copies.length;
   if (options.starts?.length === 0) throw new SpecificationError(`Machine ${machine.name} has no state to start from`);
   const initial = set((options.starts ?? machine.initial).map(value => compiler.stateValue(value)));
@@ -246,11 +256,10 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   if (!states.exhaustive) throw new SpecificationError("TLA+ translation of interleavings requires a finite, exhaustively enumerated state schema");
   const stateSet = set(states.values.map(value => compiler.stateValue(value)));
   const stateOK = `state \\in ${stateSet}`;
-  const transitions = specification.transitions.map((transition, index) => ({ name: `Trans${index}`,
-    formula: transition.each
-      ? compiler.paired(transition.holds, transition.each, schemaAtPath(machine.state as never, transition.each.path)?.kind)
-      : compiler.condition(transition.holds, new Map([["before", "previous"], ["after", "state"]]), "state") }));
-  const variables = ["state", "previous", "version", "status", "pc", "snap", "plan", "readVersion", "unsupported"];
+  const transitions = transitionsOf(compiler, specification, "Trans");
+  const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
+  const commandOK = compiler.schema(machine.command as AnySchema, "c");
+  const variables = ["state", "previous", "version", "status", "pc", "snap", "plan", "readVersion", "queue", "emits", "started"];
   const keep = (...changed: string[]) => `UNCHANGED <<${variables.filter(item => !changed.includes(item)).join(", ")}>>`;
   const set1 = (variable: string, value: string) => `${variable}' = [${variable} EXCEPT ![p] = ${value}]`;
   const source = [
@@ -261,28 +270,35 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `Copies == <<${options.copies.map(command => compiler.commandValue(command)).join(", ")}>>`,
     ...compiler.rankLines(),
     `Step(s, c) == ${step}`,
-    `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0 /\\ unsupported = FALSE`,
-    `        /\\ status = [p \\in 1..${copies} |-> "idle"] /\\ pc = [p \\in 1..${copies} |-> 0]`,
-    `        /\\ snap = [p \\in 1..${copies} |-> state] /\\ plan = [p \\in 1..${copies} |-> <<>>] /\\ readVersion = [p \\in 1..${copies} |-> 0]`,
+    `All(x) == [p \\in 1..${copies} |-> x]`,
+    `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0`,
+    `        /\\ status = All("idle") /\\ pc = All(0) /\\ snap = All(state) /\\ plan = All(<<>>) /\\ readVersion = All(0)`,
+    `        /\\ queue = [p \\in 1..${copies} |-> <<Copies[p]>>] /\\ emits = All(<<>>) /\\ started = All(0)`,
     "Seen(p) == IF pc[p] = 0 THEN snap[p] ELSE plan[p][pc[p]].state",
     "Changed(p, e, k) == IF e.hasWrites THEN (\\E i \\in 1..Len(e.writes): e.writes[i] = k) ELSE e.state[k] # Seen(p)[k]",
     "Patched(p, e) == [k \\in DOMAIN state |-> IF Changed(p, e, k) THEN e.state[k] ELSE state[k]]",
     "Wrote(p, e) == \\E k \\in DOMAIN state: Changed(p, e, k)",
+    "Pend(p) == queue[p] \\o emits[p]",
+    "Settle(p, q) == status' = [status EXCEPT ![p] = IF q = <<>> THEN \"finished\" ELSE \"idle\"] /\\ queue' = [queue EXCEPT ![p] = q]",
     "Begin(p) == /\\ status[p] = \"idle\"",
-    "            /\\ LET r == Step(state, Copies[p]) IN",
-    "               /\\ unsupported' = (unsupported \\/ r.commands # <<>>)",
+    "            /\\ LET r == Step(state, Head(queue[p])) IN LET q == Tail(queue[p]) \\o r.commands IN",
+    "               /\\ started' = [started EXCEPT ![p] = started[p] + 1]",
     "               /\\ IF \"effects\" \\in DOMAIN r THEN",
-    `                    (IF Len(r.effects) = 0 THEN (/\\ ${set1("status", '"finished"')} /\\ ${keep("status", "unsupported")})`,
-    `                     ELSE (/\\ ${set1("status", '"running"')} /\\ ${set1("snap", "state")} /\\ ${set1("plan", "r.effects")} /\\ ${set1("pc", "0")} /\\ ${set1("readVersion", "version")} /\\ ${keep("status", "snap", "plan", "pc", "readVersion", "unsupported")}))`,
-    `                  ELSE (/\\ previous' = state /\\ state' = r.state /\\ version' = (IF r.state # state THEN version + 1 ELSE version) /\\ ${set1("status", '"finished"')} /\\ ${keep("previous", "state", "version", "status", "unsupported")})`,
+    `                    (IF Len(r.effects) = 0 THEN (/\\ Settle(p, q) /\\ ${keep("status", "queue", "started")})`,
+    `                     ELSE (/\\ ${set1("status", '"running"')} /\\ ${set1("snap", "state")} /\\ ${set1("plan", "r.effects")} /\\ ${set1("pc", "0")} /\\ ${set1("readVersion", "version")} /\\ ${set1("queue", "Tail(queue[p])")} /\\ ${set1("emits", "r.commands")} /\\ ${keep("status", "snap", "plan", "pc", "readVersion", "queue", "emits", "started")}))`,
+    `                  ELSE (/\\ previous' = state /\\ state' = r.state /\\ version' = (IF r.state # state THEN version + 1 ELSE version) /\\ Settle(p, q) /\\ ${keep("previous", "state", "version", "status", "queue", "started")})`,
     "Run(p) == /\\ status[p] = \"running\"",
     "          /\\ LET e == plan[p][pc[p] + 1] IN",
-    `             IF e.ifUnchanged /\\ version # readVersion[p] THEN (/\\ ${set1("status", '"refused"')} /\\ ${keep("status")})`,
+    `             IF e.ifUnchanged /\\ version # readVersion[p] THEN (/\\ ${set1("status", '"refused"')} /\\ ${set1("queue", "<<>>")} /\\ ${set1("emits", "<<>>")} /\\ ${keep("status", "queue", "emits")})`,
     `             ELSE (/\\ previous' = state /\\ state' = Patched(p, e) /\\ version' = (IF Wrote(p, e) THEN version + 1 ELSE version)`,
-    `                   /\\ ${set1("pc", "pc[p] + 1")} /\\ status' = (IF pc[p] + 1 = Len(plan[p]) THEN [status EXCEPT ![p] = "finished"] ELSE status)`,
-    `                   /\\ ${keep("previous", "state", "version", "pc", "status")})`,
+    `                   /\\ ${set1("pc", "pc[p] + 1")}`,
+    `                   /\\ (IF pc[p] + 1 = Len(plan[p]) THEN (/\\ Settle(p, Pend(p)) /\\ ${set1("emits", "<<>>")})`,
+    `                      ELSE (UNCHANGED <<status, queue, emits>>))`,
+    `                   /\\ ${keep("previous", "state", "version", "pc", "status", "queue", "emits")})`,
     `Next == \\E p \\in 1..${copies}: Begin(p) \\/ Run(p)`,
-    "NoEmission == ~unsupported",
+    `Budget == \\A p \\in 1..${copies}: ~(status[p] = "idle" /\\ started[p] >= ${maxCommands})`,
+    `CommandOK(c) == ${commandOK}`,
+    `QueueOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])`,
     `StateOK == ${stateOK}`,
     `PlanOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): plan[p][i].state \\in ${stateSet}`,
     `WritesKnown == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in DOMAIN state`,
@@ -290,7 +306,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     "====",
   ].join("\n");
-  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT NoEmission INVARIANT WritesKnown INVARIANT StateOK INVARIANT PlanOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} CHECK_DEADLOCK FALSE`;
+  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT Budget INVARIANT QueueOK INVARIANT WritesKnown INVARIANT StateOK INVARIANT PlanOK ${properties.map(item => `INVARIANT ${item.name}`).join(" ")} ${transitions.map(item => `INVARIANT ${item.name}`).join(" ")} CHECK_DEADLOCK FALSE`;
   return { name, source, config, states: 0, commands: options.copies.length };
 }
 
