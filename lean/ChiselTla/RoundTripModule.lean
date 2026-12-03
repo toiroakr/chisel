@@ -92,7 +92,7 @@ theorem lines_ok (sh : Shape) : ∀ p ∈ sh.lines, Pattern.ok p = true := by
   simp [Shape.lines, List.forall_mem_append, List.mem_ite_nil_right, indexed, textLine_ok, setPattern_ok, reqPattern_ok,
     Pattern.ok, lits]
   intro a ha
-  rcases ha with ⟨_, x, _, rfl⟩ | rfl | ⟨x, _, rfl⟩ | rfl | rfl | ⟨_, rfl⟩ | ⟨x, _, rfl⟩ | ⟨x, _, rfl⟩ | ⟨x, y, _, rfl⟩ | rfl
+  rcases ha with ⟨_, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | ⟨_, _, rfl⟩ | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨x, y, _, rfl⟩ | rfl
   all_goals simp [textLine_ok, setPattern_ok, reqPattern_ok, Pattern.ok, lits]
 
 theorem readModule_render (sh : Shape) (fills : Fills) (fuel : Nat) (hf : Fit sh.lines fills)

@@ -15,6 +15,41 @@ the two roots of a rule (a transition's `before` is the root `state`, its `after
 -/
 namespace ChiselTla
 
+mutual
+  /-- The strings a tree writes as values, and how many places it orders text through `Rank`: what `Compiler` keeps in `strings` and `ranked`. -/
+  def TX.scan : TX → List String × Nat
+    | .str s => ([s], 0)
+    | .proj b ps => let x := b.scan; let y := ps.scan; (x.1 ++ y.1, x.2 + y.2)
+    | .len t | .paren t | .not t => t.scan
+    | .rank t => let x := t.scan; (x.1, x.2 + 1)
+    | .ite c y n => let a := c.scan; let b := y.scan; let d := n.scan; (a.1 ++ b.1 ++ d.1, a.2 + b.2 + d.2)
+    | .letIn _ v b => let x := v.scan; let y := b.scan; (x.1 ++ y.1, x.2 + y.2)
+    | .quant _ _ o b | .comp _ o b => let x := o.scan; let y := b.scan; (x.1 ++ y.1, x.2 + y.2)
+    | .incl _ o l r => let a := o.scan; let b := l.scan; let d := r.scan; (a.1 ++ b.1 ++ d.1, a.2 + b.2 + d.2)
+    | .op _ xs | .tuple xs => xs.scan
+    | .record fs | .recCase _ fs => fs.scan
+    | _ => ([], 0)
+
+  def TXs.scan : TXs → List String × Nat
+    | .nil => ([], 0)
+    | .cons h t => let x := h.scan; let y := t.scan; (x.1 ++ y.1, x.2 + y.2)
+
+  def TXFields.scan : TXFields → List String × Nat
+    | .nil => ([], 0)
+    | .cons _ v t => let x := v.scan; let y := t.scan; (x.1 ++ y.1, x.2 + y.2)
+
+  def TXPosts.scan : TXPosts → List String × Nat
+    | .nil => ([], 0)
+    | .dot _ r | .key _ r => r.scan
+    | .at i r => let x := i.scan; let y := r.scan; (x.1 ++ y.1, x.2 + y.2)
+end
+
+/-- The table `Rank` of a module whose trees are `ts`: none where no rule orders text, otherwise every string written, once each, in code point order. -/
+def rankOf (ts : List TX) : Option (List String) :=
+  let found := ts.foldl (fun (a : List String × Nat) t => let x := t.scan; (a.1 ++ x.1, a.2 + x.2)) ([], 0)
+  if found.2 == 0 then none else
+    some (found.1.eraseDups.mergeSort fun a b => !(decide (b < a)))
+
 structure MachineN where
   name : String
   maxCommands : Nat
@@ -39,7 +74,7 @@ def compRuleList (nm : Names) : List RuleN → Nat → Option (List TX × Nat)
     some (a :: b, k2)
 
 def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (invs trs reqs : List TX) : Fills :=
-  [[], [], [], [], [], states, commands, [step]]
+  [[], [], []] ++ (sh.rank.toList.map fun _ => []) ++ [[], [], states, commands, [step]]
   ++ (if sh.effectful then (outcomesLines sh.crashes).map (fun _ => []) else [])
   ++ [initial, [], [], [], []]
   ++ (if sh.effectful then [[]] else [])
@@ -72,6 +107,7 @@ def compModule (m : MachineN) : Option (Shape × Fills) := do
       crashes := m.crashes
       disc := access
       tags := m.requires.map (·.1)
+      rank := rankOf ([body] ++ invs ++ trs ++ reqs ++ sts ++ cmds ++ ins)
       nStates := sts.length
       nCommands := cmds.length
       nInits := ins.length

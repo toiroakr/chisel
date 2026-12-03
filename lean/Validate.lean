@@ -13,8 +13,8 @@ compares the two character by character. Where they agree, the text is the text 
 
     lake exe validate pairs.json [minimum]
 
-A pair whose form the fragment of `Syntax.lean` does not hold (a value that is not an integer, a boolean, a string or `Null`; an order of
-text, of booleans or of decimals; a relation) is counted as outside it, and not checked. With `minimum`, fewer checked pairs than that is a failure,
+A pair whose form the fragment of `Syntax.lean` does not hold (a value that is not an integer, a boolean, a string or `Null`; a relation
+other than `hasKey` and `includes`) is counted as outside it, and not checked. With `minimum`, fewer checked pairs than that is a failure,
 so that a generator that stopped writing pairs the fragment holds cannot pass for a run that found nothing to differ.
 -/
 open Lean (Json)
@@ -22,11 +22,27 @@ open ChiselTla
 
 namespace ChiselTla.Json
 
+/-- An operand counted in units: a constant (its places and units), a position or a length with its scale, or a linear form. -/
+def units (j : Json) : Dec UnitsN := do
+  match ← str (← field j "t") with
+  | "const" => pure (.const (← (← field j "places").getNat?) (← int (← field j "units")))
+  | "term" => pure (.term (← term (← field j "term")) (← (← field j "scale").getNat?))
+  | "linear" =>
+    let parts ← (← arr (← field j "parts")).toList.mapM fun e => do
+      pure (← int (← field e "c"), ← term (← field e "term"), ← (← field e "scale").getNat?)
+    pure (.linear parts (← (← field j "places").getNat?) (← int (← field j "units")))
+  | t => throw s!"unknown operand {t}"
+
 mutual
   partial def ruleN (j : Json) : Dec RuleN := do
     match ← str (← field j "t") with
     | "cmp" => pure (.cmp (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r"))
       (← bool (← field j "ints")))
+    | "dec" => pure (.dec (← op (← str (← field j "op"))) (← units (← field j "l")) (← units (← field j "r")))
+    | "rank" => pure (.rank (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r")))
+    | "order" => pure (.order (← op (← str (← field j "op"))) (← term (← field j "l")) (← term (← field j "r")))
+    | "hasKey" => pure (.hasKey (← term (← field j "subject")) (← term (← field j "other")))
+    | "includes" => pure (.includes (← term (← field j "subject")) (← term (← field j "other")))
     | "not" => pure (.not (← ruleN (← field j "r")))
     | "and" => pure (.and (← rulesN (← field j "rs")))
     | "or" => pure (.or (← rulesN (← field j "rs")))
@@ -84,7 +100,7 @@ def machineN (j : Json) : Dec MachineN := do
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 2
+def pairVersion : Nat := 3
 
 inductive Outcome where
   | agree
@@ -161,13 +177,25 @@ def main (args : List String) : IO UInt32 := do
   let mut differ := 0
   let mut unread := 0
   let mut undecodable := 0
+  -- how many of the pairs written alike hold each form of the fragment that is not the plain comparison, so that a generator that stops writing one cannot pass
+  let forms := ["dec", "rank", "order", "hasKey", "includes"]
+  let mut formCounts : List Nat := forms.map fun _ => 0
+  let mut rankModules := 0
   for (p, i) in pairs.toList.zipIdx do
     match checkPair p with
     | .ok .agree =>
       agree := agree + 1
+      let ast := (p.getObjValD "ast").compress
+      formCounts := (forms.zip formCounts).map fun (f, n) => if (ast.splitOn s!"\"t\":\"{f}\"").length > 1 then n + 1 else n
+      let moduleText := (p.getObjValD "text").getStr?.toOption.getD ""
+      if p.getObjValD "kind" == Lean.Json.str "module" && (moduleText.splitOn "\nRank == ").length > 1 then rankModules := rankModules + 1
       if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
     | .ok .outside =>
       outside := outside + 1
+      -- a pair whose tree holds one of the forms that are not the plain comparison and still has no text here shows what the fragment does not reach
+      let ast := (p.getObjValD "ast").compress
+      if outside ≤ 4000 && (["dec", "rank", "order", "hasKey", "includes"].any fun f => (ast.splitOn s!"\"t\":\"{f}\"").length > 1) && p.getObjValD "kind" != Lean.Json.str "module" then
+        IO.println s!"pair {i}: outside the fragment: {(p.getObjValD "text").compress}"
       if p.getObjValD "kind" == Lean.Json.str "module" then IO.println s!"pair {i}: module {(p.getObjValD "label").compress} is outside the fragment"
     | .ok (.differ written) =>
       differ := differ + 1
@@ -189,7 +217,11 @@ def main (args : List String) : IO UInt32 := do
       undecodable := undecodable + 1
       if undecodable ≤ 10 then IO.println s!"pair {i}: cannot read it: {e}"
   IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
+  IO.println s!"forms written alike and read back: {", ".intercalate ((forms.zip formCounts).map fun (f, n) => s!"{f} {n}")}; {rankModules} modules with a Rank table"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
+  if formCounts.any (· == 0) || rankModules == 0 then
+    IO.eprintln "a form of the fragment (decimal units, text order, boolean order, hasKey, includes, a Rank table) was written by no checked pair"
+    return 1
   if agree < minimum then
     IO.eprintln s!"only {agree} pairs checked, fewer than the {minimum} required"
     return 1

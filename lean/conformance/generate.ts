@@ -4,7 +4,9 @@
 import { writeFileSync } from "node:fs";
 import { check } from "tla-ts";
 import * as c from "../../src/index.js"; // registers what the rules read decimals with
-import { holds, isTerm, rootTerm, termData } from "../../src/rule.js";
+import Decimal from "decimal.js";
+import { holds, isDecimal, isTerm, rootTerm, termData } from "../../src/rule.js";
+import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
 import { Compiler, toTla } from "../../src/tla.js";
@@ -18,6 +20,7 @@ type Term = any; // a proxy: its keys are fields, and `$` keys are operators
 const valAst = (value: unknown): Json => {
   if (value === null) return null;
   if (typeof value === "boolean") return { t: "bool", v: value };
+  if (typeof value === "bigint") return { t: "int", v: Number(value) };
   if (typeof value === "number") return { t: "int", v: value };
   if (typeof value === "string") return { t: "tag", v: value };
   if (Array.isArray(value)) return { t: "arr", v: value.map(valAst) };
@@ -268,87 +271,156 @@ vectors.push(...exprVectors);
 
 // The text the real translator writes for each rule and expression, with the tree it was written from, for `lake exe validate`: that program
 // writes the text from the tree itself and compares the two. A new Compiler per pair, so that the counter of the names it binds starts at 0.
-const ruleAstN = (rule: Rule): Json => {
-  switch (rule.kind) {
-    case "compare": return { t: "cmp", op: rule.operator, l: termAst(rule.left), r: termAst(rule.right), ints: orderKind(rule.left, new Map()) === "integer" && orderKind(rule.right, new Map()) === "integer" };
-    case "not": return { t: "not", r: ruleAstN(rule.rule) };
-    case "and": case "or": return { t: rule.kind, rs: rule.rules.map(ruleAstN) };
-    case "all": case "any": return { t: rule.kind, of: termAst(rule.of), name: rule.element, each: ruleAstN(rule.each) };
-    default: throw new Error(`no rule form for ${rule.kind}`);
-  }
-};
-// The fragment `lean/ChiselTla/Syntax.lean` holds orders integers only (text, enums and booleans are ordered through `Rank` or not at all, and a
-// decimal in units), so a pair whose rule orders anything else is left out here, as the translator's `comparable` reads the kinds.
-type Schema = { kind: string; shape?: Record<string, Schema>; element?: Schema; schema?: Schema };
+// How the translator reads an operand (`comparable` and `unitsOf` of src/tla.ts), written again here from the schemas, so that a form it picks that this does not
+// shows as a pair whose text differs. `schemaOf` finds the schema of a path in the machine and in the names a quantifier binds; `term` and `pos` write a term and
+// a position as the Lean decoders read them.
+type Schema = { kind: string; shape?: Record<string, Schema>; element?: Schema; schema?: Schema; scale?: number };
 const schemaAt = (root: Schema | undefined, path: readonly string[]): Schema | undefined =>
   path.reduce<Schema | undefined>((schema, key) => {
     let inner = schema;
     while (inner?.kind === "optional") inner = inner.schema;
     return inner?.kind === "object" ? inner.shape?.[key] : undefined;
   }, root);
-const orderKind = (operand: unknown, scope: Map<string, Schema>): "integer" | "other" | undefined => {
-  if (!isTerm(operand)) return typeof operand === "number" || typeof operand === "bigint" ? "integer" : "other";
-  const data = termData(operand);
-  if (data.kind === "linear") return "integer";
-  if (data.measure === "length") return "integer";
-  const [head, ...rest] = data.path;
-  const root = head === "state" ? stateSchema : head === "command" ? commandSchema : scope.get(head!);
-  const found = schemaAt(root as Schema | undefined, rest);
-  return found === undefined ? undefined : found.kind === "integer" || found.kind === "int64" ? "integer" : "other";
+// `schemaOf` finds a schema in the machine and in the names a quantifier binds; `visible` only in the machine, since the translator does not know what a quantifier's element holds
+// (it reads such an order as one of integers, and a decimal there as no decimal), though the Lean side is told that the element is an integer where it is (`ints`).
+type Resolve = { schemaOf: (path: readonly string[]) => Schema | undefined; visible: (path: readonly string[]) => Schema | undefined; term: (operand: unknown) => Json; pos: (path: readonly string[]) => Json };
+const kindOf = (operand: unknown, r: Resolve): string | undefined => {
+  if (operand === null) return "null";
+  if (isTerm(operand)) {
+    const data = termData(operand);
+    if (data.kind !== "position") return undefined;
+    if (data.measure === "length") return "integer";
+    const schema = r.visible(data.path);
+    return schema === undefined ? undefined : schema.kind === "int64" ? "integer" : schema.kind;
+  }
+  return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : undefined;
 };
-const elementOf = (of: unknown, scope: Map<string, Schema>): Schema | undefined => {
+const integerAt = (operand: unknown, r: Resolve): boolean => {
+  if (!isTerm(operand)) return typeof operand === "number" || typeof operand === "bigint";
+  const data = termData(operand);
+  if (data.kind === "linear" || data.measure === "length") return true;
+  const found = r.schemaOf(data.path);
+  return found?.kind === "integer" || found?.kind === "int64";
+};
+type Units = { scale: number; decimal: boolean; json: Json };
+const unitsOfOperand = (operand: unknown, r: Resolve): Units | undefined => {
+  const constant = digitsOf(operand);
+  if (constant !== undefined && !isTerm(operand)) return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, json: { t: "const", places: constant.places, units: Number(constant.units) } };
+  if (!isTerm(operand)) return undefined;
+  const data = termData(operand);
+  const scaleOf = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
+    if (measure === "length") return { scale: 0, decimal: false };
+    const schema = r.visible(path);
+    if (schema?.kind === "integer" || schema?.kind === "int64") return { scale: 0, decimal: false };
+    return schema?.kind === "decimal" && schema.scale !== undefined ? { scale: schema.scale, decimal: true } : undefined;
+  };
+  if (data.kind === "position") {
+    const found = scaleOf(data.path, data.measure);
+    return found === undefined ? undefined : { ...found, json: { t: "term", term: r.term(operand), scale: found.scale } };
+  }
+  const offset = digitsOf(data.constant);
+  const parts = data.parts.map(part => ({ part, found: scaleOf(part.path, part.measure) }));
+  if (offset === undefined || parts.some(item => item.found === undefined)) return undefined;
+  return {
+    scale: Math.max(offset.places, ...parts.map(item => item.found!.scale)),
+    decimal: isDecimal(data.constant) || offset.places > 0 || parts.some(item => item.found!.decimal),
+    json: { t: "linear", places: offset.places, units: Number(offset.units), parts: parts.map(({ part, found }) => ({
+      c: part.coefficient, scale: found!.scale, term: part.measure === "length" ? { t: "length", pos: r.pos(part.path) } : { t: "pos", ...(r.pos(part.path) as object) },
+    })) },
+  };
+};
+// A comparison as one of the forms the translator writes: in units where a decimal is in it, through `Rank` for text, as equality for booleans, or on integers.
+const compareAst = (rule: Extract<Rule, { kind: "compare" }>, r: Resolve): Json => {
+  const left = unitsOfOperand(rule.left, r), right = unitsOfOperand(rule.right, r);
+  if (left !== undefined && right !== undefined && (left.decimal || right.decimal)) return { t: "dec", op: rule.operator, l: left.json, r: right.json };
+  if (rule.operator !== "==" && rule.operator !== "!=") {
+    const kinds = [kindOf(rule.left, r), kindOf(rule.right, r)].filter(kind => kind !== undefined).map(kind => kind === "string" || kind === "enum" ? "text" : kind);
+    if (kinds[0] === "text") return { t: "rank", op: rule.operator, l: r.term(rule.left), r: r.term(rule.right) };
+    if (kinds[0] === "boolean") return { t: "order", op: rule.operator, l: r.term(rule.left), r: r.term(rule.right) };
+  }
+  return { t: "cmp", op: rule.operator, l: r.term(rule.left), r: r.term(rule.right), ints: integerAt(rule.left, r) && integerAt(rule.right, r) };
+};
+const elementOf = (of: unknown, r: Resolve): Schema | undefined => {
   if (!isTerm(of)) return undefined;
   const data = termData(of);
   if (data.kind !== "position") return undefined;
-  const [head, ...rest] = data.path;
-  let found = schemaAt((head === "state" ? stateSchema : head === "command" ? commandSchema : scope.get(head!)) as Schema | undefined, rest);
+  let found = r.schemaOf(data.path);
   while (found?.kind === "optional") found = found.schema;
   return found?.kind === "array" ? found.element : undefined;
 };
-const ordersIntegersOnly = (rule: Rule, scope: Map<string, Schema> = new Map()): boolean => {
-  switch (rule.kind) {
-    case "compare": {
-      if (rule.operator === "==" || rule.operator === "!=") return true;
-      const kinds = [orderKind(rule.left, scope), orderKind(rule.right, scope)].filter(kind => kind !== undefined);
-      return kinds.every(kind => kind === "integer");
-    }
-    case "not": return ordersIntegersOnly(rule.rule, scope);
-    case "and": case "or": return rule.rules.every(child => ordersIntegersOnly(child, scope));
-    case "all": case "any": {
-      const element = elementOf(rule.of, scope);
-      return ordersIntegersOnly(rule.each, element === undefined ? scope : new Map([...scope, [rule.element, element]]));
-    }
-    default: return false;
-  }
+const relationAst = (rule: Extract<Rule, { kind: "relation" }>, r: Resolve): Json => {
+  if (rule.relation !== "hasKey" && rule.relation !== "includes") throw new Error(`no rule form for ${rule.relation}`);
+  return { t: rule.relation, subject: r.term(rule.subject), other: r.term(rule.other) };
 };
-const exprOrdersIntegersOnly = (value: unknown, scope: Map<string, Schema> = new Map()): boolean => {
-  const node = nodeOf(value);
-  if (node === undefined) return true;
-  switch (node.kind) {
-    case "choose": return ordersIntegersOnly(node.condition, scope) && exprOrdersIntegersOnly(node.yes, scope) && exprOrdersIntegersOnly(node.no, scope);
-    case "bind": return exprOrdersIntegersOnly(node.body, new Map([...scope, [node.name, node.schema as Schema]]));
-    case "map": return exprOrdersIntegersOnly(node.body, new Map([...scope, [node.name, node.element as Schema]]));
-    case "operation": return exprOrdersIntegersOnly(node.left, scope) && exprOrdersIntegersOnly(node.right, scope);
-    default: return false;
+// The roots of a machine written as rules read it, and the schema each name a quantifier binds holds.
+type Roots = { state: Schema; command: Schema };
+const resolveIn = (roots: Roots, scope: Map<string, Schema>): Resolve => {
+  const schemaOf = (path: readonly string[]): Schema | undefined => {
+    const [head, ...rest] = path;
+    const root = head === "state" ? roots.state : head === "command" ? roots.command : head === undefined ? undefined : scope.get(head);
+    return schemaAt(root, rest);
+  };
+  return { schemaOf, visible: path => (path[0] !== undefined && scope.has(path[0]) ? undefined : schemaOf(path)), term: termAst, pos: posAst };
+};
+const ruleAstN = (rule: Rule, roots: Roots = { state: stateSchema as Schema, command: commandSchema as Schema }, scope: Map<string, Schema> = new Map()): Json => {
+  const r = resolveIn(roots, scope);
+  switch (rule.kind) {
+    case "compare": return compareAst(rule, r);
+    case "relation": return relationAst(rule, r);
+    case "not": return { t: "not", r: ruleAstN(rule.rule, roots, scope) };
+    case "and": case "or": return { t: rule.kind, rs: rule.rules.map(child => ruleAstN(child, roots, scope)) };
+    case "all": case "any": {
+      const element = elementOf(rule.of, r);
+      return { t: rule.kind, of: termAst(rule.of), name: rule.element, each: ruleAstN(rule.each, roots, element === undefined ? scope : new Map([...scope, [rule.element, element]])) };
+    }
+    default: throw new Error(`no rule form for ${rule.kind}`);
   }
 };
 const pairs: Json[] = [];
-let outsideFragment = 0;
 const fresh = () => new Compiler(stateSchema as never, commandSchema as never);
 const nameOf = { state: "S", command: "C" };
 const pairRules: Rule[] = [...rules, ...extraRules];
 for (const rule of pairRules) {
   let ast: Json, text: string;
-  if (!ordersIntegersOnly(rule)) { outsideFragment++; continue; }
   try { ast = ruleAstN(rule); text = fresh().rule(rule, names, "S"); } catch { continue; }
   pairs.push({ kind: "rule", names: nameOf, next: 0, ast, text });
 }
 for (const template of [...exprs, ...literalExprs]) {
   let ast: Json, text: string;
-  if (!exprOrdersIntegersOnly(template)) { outsideFragment++; continue; }
-  try { ast = exprAst(template, ruleAstN); text = fresh().value(template, names, false); } catch { continue; }
+  try { ast = exprAst(template, rule => ruleAstN(rule)); text = fresh().value(template, names, false); } catch { continue; }
   pairs.push({ kind: "expr", names: nameOf, next: 0, ast, text });
 }
+// A comparison with a decimal in it is written in units of the finest scale, so its rules are read against a machine that holds decimals of several scales (a machine
+// that holds one makes the translator refuse a field whose scale it cannot tell, so they are not read together with the rules above).
+const moneyState = c.object({
+  price: c.decimal(2), cost: c.decimal(2), rate: c.decimal(4), qty: c.int(), name: c.string(), prices: c.array(c.decimal(2)), tags: c.array(c.string()), flag: c.boolean(),
+  inner: c.object({ x: c.int(), y: c.string() }),
+});
+const moneyCommand = c.object({ type: c.string(), tip: c.decimal(1), by: c.int() });
+const money = state as any, tip = command as any;
+const decimalRules: Rule[] = [
+  money.price.$lt(money.cost), money.price.$eq(money.cost), money.price.$ne(money.cost), money.price.$gte(money.rate), money.rate.$lte(money.price),
+  money.price.$gt(new Decimal("1.5")), money.price.$lte(2), money.price.$lt(0.25), money.price.$eq(new Decimal("0.30")), money.rate.$gt(0.0001), money.price.$ne(-1),
+  money.qty.$lt(money.price), money.price.$gte(money.qty), money.qty.$eq(3), tip.tip.$gt(money.price), money.price.$lt(tip.tip), tip.by.$lt(tip.tip),
+  money.price.$plus(money.cost).$lt(money.rate), money.price.$minus(tip.tip).$gte(-1), money.price.$plus(1).$eq(money.cost), money.price.$plus(money.qty).$gt(money.rate),
+  money.qty.$plus(2).$lt(money.price), money.prices.$length().$lt(money.price), money.price.$gt(money.prices.$length()),
+  money.prices.$all((p: Term) => p.$gt(0)), money.prices.$any((p: Term) => p.$lt(money.price)), money.prices.$all((p: Term) => p.$gte(new Decimal("0.5"))),
+  money.prices.$all((p: Term) => money.prices.$any((q: Term) => q.$gte(p))),
+  money.price.$lt(money.cost).$and(money.qty.$gt(0)), money.price.$lt(money.cost).$or(money.flag.$eq(true)), money.price.$gt(0).$not(),
+  // text, boolean and relations in the same machine
+  money.name.$lt("b"), money.name.$gte(money.inner.y), money.name.$gt("b").$and(money.price.$gt(0)), money.flag.$lt(true), money.flag.$gte(money.flag),
+  money.inner.$hasKey("x"), money.inner.$hasKey(money.name), money.tags.$includes("a"), money.tags.$includes(money.name),
+  money.tags.$includes("a").$and(money.inner.$hasKey("y")), money.inner.$hasKey("x").$not(),
+  money.tags.$all((t: Term) => money.tags.$includes(t)), money.tags.$any((t: Term) => money.inner.$hasKey(t)),
+];
+const moneyRoots: Roots = { state: moneyState as Schema, command: moneyCommand as Schema };
+const decimalRefusals: string[] = [];
+for (const rule of decimalRules) {
+  let ast: Json, text: string;
+  try { ast = ruleAstN(rule, moneyRoots); text = new Compiler(moneyState as never, moneyCommand as never).rule(rule, names, "S"); } catch (error) { decimalRefusals.push(String(error).slice(0, 140)); continue; }
+  pairs.push({ kind: "rule", names: nameOf, next: 0, ast, text });
+}
+console.log(`${decimalRules.length - decimalRefusals.length} of ${decimalRules.length} rules read against decimals written${decimalRefusals.length > 0 ? `; refused: ${decimalRefusals.join(" | ")}` : ""}`);
 // The module `toTla` writes for a machine, with the pieces of the machine it is written from. The names a rule reads differ by where it stands in the module
 // (`Step` reads `state` and `command` as `s` and `c`, an invariant reads fields of the state by their own names, a transition reads `before` and `after`,
 // a precondition reads the state and the command), and the Lean side names two roots only, so each rule is written with the root its names stand for.
@@ -362,13 +434,7 @@ const schemaOfPosition = (path: readonly string[], scope: Scope): Schema | undef
   if (head !== undefined && scope.schemas.has(head)) return schemaAt(scope.schemas.get(head), rest);
   return schemaAt(scope.selfSchema, path);
 };
-const integerOperand = (operand: unknown, scope: Scope): boolean => {
-  if (!isTerm(operand)) return typeof operand === "number" || typeof operand === "bigint";
-  const data = termData(operand);
-  if (data.kind === "linear" || data.measure === "length") return true;
-  const found = schemaOfPosition(data.path, scope);
-  return found?.kind === "integer" || found?.kind === "int64";
-};
+const resolveIn2 = (scope: Scope): Resolve => ({ schemaOf: path => schemaOfPosition(path, scope), visible: path => (path[0] !== undefined && scope.locals.has(path[0]) ? undefined : schemaOfPosition(path, scope)), term: operand => termM(operand, scope), pos: path => positionM(path, scope) });
 const elementOfPosition = (of: unknown, scope: Scope): Schema | undefined => {
   if (!isTerm(of)) return undefined;
   const data = termData(of);
@@ -400,7 +466,8 @@ const termM = (operand: unknown, scope: Scope): Json => {
 };
 const ruleM = (rule: Rule, scope: Scope): Json => {
   switch (rule.kind) {
-    case "compare": return { t: "cmp", op: rule.operator, l: termM(rule.left, scope), r: termM(rule.right, scope), ints: integerOperand(rule.left, scope) && integerOperand(rule.right, scope) };
+    case "compare": return compareAst(rule, resolveIn2(scope));
+    case "relation": return relationAst(rule, resolveIn2(scope));
     case "not": return { t: "not", r: ruleM(rule.rule, scope) };
     case "and": case "or": return { t: rule.kind, rs: rule.rules.map(child => ruleM(child, scope)) };
     case "all": case "any":
@@ -477,6 +544,45 @@ moduleSpecifications.push(["counter", c.specifyMachine(counter, {
   invariants: [c.invariant<CounterState>("tags are bits", state => state.tags.$all(tag => tag.$lte(1)))],
   transitions: [c.transition<CounterState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
 })]);
+// An order of text writes the table `Rank` of the strings of the module; a relation writes `\\in DOMAIN` and a `\\E` over the indices; a comparison with a decimal is written in units.
+const Rated = c.object({ level: c.enum(["low", "mid", "high"] as const), flag: c.boolean() });
+type RatedState = c.Infer<typeof Rated>;
+const rated = c.machine("rated", {
+  state: Rated, command: c.enum(["raise", "lower"] as const), initial: [{ level: "low", flag: false }],
+  update: (state, command) => ({ state: { level: c.choose<string>(command.$eq("raise"), "high", "low"), flag: state.flag } }),
+});
+moduleSpecifications.push(["ranked", c.specifyMachine(rated, {
+  invariants: [c.invariant<RatedState>("level is at most mid or flagged", state => state.level.$lte("mid").$or(state.flag.$eq(true)))],
+  requires: {},
+})]);
+const Linked = c.object({ tags: c.array(c.enum(["a", "b"] as const)).max(2), obj: c.object({ x: c.int().min(0).max(1) }) });
+type LinkedState = c.Infer<typeof Linked>;
+const linked = c.machine("linked", {
+  state: Linked, command: c.enum(["go"] as const), initial: [{ tags: [], obj: { x: 0 } }],
+  update: state => ({ state: { tags: state.tags, obj: state.obj } }),
+});
+moduleSpecifications.push(["relations", c.specifyMachine(linked, {
+  invariants: [c.invariant<LinkedState>("a tag or a key", state => (state.tags as any).$includes("a").$or((state.obj as any).$hasKey("x")))],
+})]);
+// a string only the relation writes, next to an order of text: the table `Rank` must hold it too
+const Tagged = c.object({ level: c.enum(["low", "mid", "high"] as const), tags: c.array(c.enum(["a", "b"] as const)).max(1) });
+type TaggedState = c.Infer<typeof Tagged>;
+const tagged = c.machine("tagged", {
+  state: Tagged, command: c.enum(["go"] as const), initial: [{ level: "low", tags: [] }],
+  update: state => ({ state: { level: state.level, tags: state.tags } }),
+});
+moduleSpecifications.push(["ranked relation", c.specifyMachine(tagged, {
+  invariants: [c.invariant<TaggedState>("a low level or a vip tag", state => state.level.$lte("mid").$or((state.tags as any).$includes("vip")))],
+})]);
+const Wallet = c.object({ balance: c.decimal(1).min(0).max(0.2), spent: c.decimal(2).min(0).max(0.02) });
+type WalletState = c.Infer<typeof Wallet>;
+const wallet = c.machine("wallet", {
+  state: Wallet, command: c.enum(["spend"] as const), initial: [{ balance: new Decimal("0.2"), spent: new Decimal("0") }],
+  update: state => ({ state: { balance: state.balance, spent: state.spent } }),
+});
+moduleSpecifications.push(["decimals", c.specifyMachine(wallet, {
+  invariants: [c.invariant<WalletState>("spent is within the balance", state => state.spent.$lte(state.balance))],
+})]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;
@@ -492,20 +598,20 @@ for (const [label, specification] of moduleSpecifications) {
       invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
       transitions: specification.transitions.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"))),
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
-      states: domainOf(machine.state as never, 10000).values.map(valAst),
-      commands: domainOf(machine.command as never, 10000).values.map(valAst),
-      initial: machine.initial.map(valAst),
+      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
+      commands: domainOf(machine.command as never, 10000).values.map(value => valAst(lowerDecimals(machine.command, value))),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
     };
     pairs.push({ kind: "module", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
   } catch (error) { modulesOutside++; console.log(`module ${label} outside: ${String(error).slice(0, 100)}`); }
 }
 console.log(`${moduleSpecifications.length - modulesOutside} of ${moduleSpecifications.length} machine modules written, ${modulesOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
-const PAIR_VERSION = 2;
+const PAIR_VERSION = 3;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 const VECTOR_VERSION = 2;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
-console.log(`${pairs.length} pairs written, ${outsideFragment} left out for ordering something but integers`);
+console.log(`${pairs.length} pairs written`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);

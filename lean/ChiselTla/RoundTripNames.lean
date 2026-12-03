@@ -8,7 +8,7 @@ set_option linter.unusedSimpArgs false
 namespace ChiselTla
 
 /-- The words the text gives a meaning of its own where an atom or a parenthesised form begins. -/
-def reserved : List String := ["TRUE", "FALSE", "Null", "Len", "IF", "LET"]
+def reserved : List String := ["TRUE", "FALSE", "Null", "Len", "IF", "LET", "CHOOSE"]
 
 /-- A name of the state or of the command: an identifier no word of the text and no generated name reads as. -/
 def wfRoot (s : String) : Bool := isIdent s && !(reserved.contains s) && classify s.toList == .root s
