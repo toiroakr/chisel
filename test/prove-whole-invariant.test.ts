@@ -22,7 +22,12 @@ describe("an inductive proof of a state and a command with an invariant on the w
       update: () => ({ state: { phase: "closed" as const, onHand: 4, reserved: 5 } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
     expect(proof.status).toBe("undetermined");
-    for (const item of proof.obligations) expect(item.status).not.toBe("proved");
+    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
+    for (const item of proof.obligations) {
+      expect(item.status).toBe("undetermined");
+      expect(item.reason).toEqual(expect.any(String));
+      expect(item.reason).not.toBe("");
+    }
   }, 180_000);
 
   // The state keeps `used <= cap` only because the command does: the step copies both fields of the command, so it is proved with the
