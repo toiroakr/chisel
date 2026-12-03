@@ -748,6 +748,28 @@ for (const [label, specification, copies] of interleaveSpecifications) {
   } catch (error) { interleavingsOutside++; console.log(`interleavings ${label} outside: ${String(error).slice(0, 140)}`); }
 }
 console.log(`${interleaveSpecifications.length - interleavingsOutside} of ${interleaveSpecifications.length} interleavings modules written, ${interleavingsOutside} outside the fragment`);
+// The line `Compiler.paired` writes for a transition over a record (`kind: "pairedRecord"`): `toTla` never reaches it (TLC cannot enumerate the keys of a record), `proveMachine` writes it into
+// the formulas of its theorems. The same entry with an enum, an integer, a field that is no identifier, and a path of two fields.
+{
+  const Entry = c.object({ n: c.int().min(0).max(2), phase: c.enum(["open", "shipped"] as const), "line id": c.enum(["a", "b"] as const) });
+  type EntryValue = c.Infer<typeof Entry>;
+  const Shelf = c.object({ entries: c.record(Entry), box: c.object({ things: c.record(c.object({ n: c.int().min(0).max(1) })) }) });
+  const shelf = c.machine("shelf", { state: Shelf, command: c.enum(["keep"] as const), initial: [{ entries: {}, box: { things: {} } }], update: state => ({ state }) });
+  const recordTransitions: [string, string[], Rule][] = [
+    ["n never drops", ["entries"], c.transition<EntryValue>("n never drops", { each: "entries" }, (before, after) => after.n.$gte(before.n)).holds],
+    ["shipped stays shipped", ["entries"], c.transition<EntryValue>("shipped stays shipped", { each: "entries" }, (before, after) => before.phase.$ne("shipped").$or(after.phase.$eq("shipped"))).holds],
+    ["same line", ["entries"], c.transition<EntryValue>("same line", { each: "entries" }, (before, after) => after["line id"].$eq(before["line id"])).holds],
+    ["a thing", ["box", "things"], c.transition<{ n: number }>("a thing", { each: "box.things" }, (before, after) => after.n.$gte(before.n).$and(after.n.$lte(1))).holds],
+  ];
+  const stateRoot = scoped(shelf, [], "state", "state");
+  for (const [, path, holds] of recordTransitions) {
+    const collection = schemaAt(shelf.state as Schema, path) as unknown as { value: Schema };
+    const both = bound(bound(stateRoot, "before", collection.value), "after", collection.value);
+    const text = new Compiler(shelf.state as never, shelf.command as never).paired(holds, { path }, "record");
+    pairs.push({ kind: "pairedRecord", names: { state: "previous", command: "state" }, next: 0, ast: { path, rule: ruleM(holds, both) }, text });
+  }
+}
+
 // The module `proveMachine` writes (`kind: "induction"`): the schemas of the state and of the command as formulas (with arrays and optional fields), a transition reading the state a step
 // leaves as the local `after` (`r.state` with effects, `Step(s, c).state` without), and a theorem for each precondition.
 const Note = c.object({ n: c.int().min(0).max(2), note: c.string().optional(), tags: c.array(c.enum(["a", "b"] as const)).max(2) });

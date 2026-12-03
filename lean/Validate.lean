@@ -6,6 +6,7 @@ import ChiselTla.CompileInduction
 import ChiselTla.RoundTrip
 import ChiselTla.RoundTripModule
 import ChiselTla.OutcomesTree
+import ChiselTla.PairedRecordText
 
 /-!
 # Is the text the translator writes the text of the tree it means?
@@ -233,6 +234,21 @@ def checkInduction (j : Json) (text : String) : Except String Outcome := do
     else if readInduction (8 * written.length + 8) sh written.toList == some fills then pure .agree
     else pure (.unread written)
 
+/-- The line `Compiler.paired` wrote for a record, against the line written from the collection, the entries and the rule. -/
+def checkPairedRecord (j : Json) (nm : Names) (start : Nat) (text : String) : Except String Outcome := do
+  let ast ← Json.field j "ast"
+  let path ← (← Json.arr (← Json.field ast "path")).toList.mapM Json.str
+  let rule ← Json.ruleN (← Json.field ast "rule")
+  match compPairedRecord nm path rule start with
+  | none => pure .outside
+  | some (fills, _) =>
+    let written := String.ofList (recPairedPattern.fill fills)
+    if written != text then pure (.differ written)
+    else if fills.length != Pattern.holes recPairedPattern || !(fills.all TX.wf) then pure (.ambiguous written)
+    else match recPairedPattern.read (8 * written.length + 8) written.toList with
+      | some (read, []) => if read == fills then pure .agree else pure (.unread written)
+      | _ => pure (.unread written)
+
 /-- The text the translator wrote for one pair, against the text written from the tree. -/
 def checkPair (j : Json) : Except String Outcome := do
   let nm : Names := ⟨← Json.str (← Json.field (← Json.field j "names") "state"), ← Json.str (← Json.field (← Json.field j "names") "command")⟩
@@ -246,6 +262,7 @@ def checkPair (j : Json) : Except String Outcome := do
     | "module" => return ← checkModule j text
     | "interleave" => return ← checkInterleave j text
     | "induction" => return ← checkInduction j text
+    | "pairedRecord" => return ← checkPairedRecord j nm start text
     | k => throw s!"unknown kind {k}"
   match compiled with
   | none => pure .outside
@@ -286,6 +303,7 @@ def main (args : List String) : IO UInt32 := do
   let mut modules := 0
   let mut interleavings := 0
   let mut inductions := 0
+  let mut pairedRecords := 0
   let mut outside := 0
   let mut differ := 0
   let mut unread := 0
@@ -310,6 +328,7 @@ def main (args : List String) : IO UInt32 := do
       if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
       if p.getObjValD "kind" == Lean.Json.str "interleave" then interleavings := interleavings + 1
       if p.getObjValD "kind" == Lean.Json.str "induction" then inductions := inductions + 1
+      if p.getObjValD "kind" == Lean.Json.str "pairedRecord" then pairedRecords := pairedRecords + 1
     | .ok .outside =>
       outside := outside + 1
       -- a pair whose tree holds one of the forms that are not the plain comparison and still has no text here shows what the fragment does not reach
@@ -339,7 +358,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e =>
       undecodable := undecodable + 1
       if undecodable ≤ 10 then IO.println s!"pair {i}: cannot read it: {e}"
-  IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules, {interleavings} whole interleavings modules, {inductions} whole induction modules), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
+  IO.println s!"{pairs.size} pairs: {agree} written alike and read back ({modules} of them whole modules, {interleavings} whole interleavings modules, {inductions} whole induction modules, {pairedRecords} lines paired over a record), {differ} differ, {unread} not read back, {outside} outside the fragment, {undecodable} unreadable"
   IO.println s!"forms written alike and read back: {", ".intercalate ((forms.zip formCounts).map fun (f, n) => s!"{f} {n}")}; {rankModules} modules with a Rank table"
   IO.println s!"Outcomes lines read as the tree outcomesTree: {outcomesPlain} modules without crashes, {outcomesCrashing} with crashes"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
@@ -360,5 +379,8 @@ def main (args : List String) : IO UInt32 := do
     return 1
   if inductions < minimumInductions then
     IO.eprintln s!"only {inductions} induction modules checked, fewer than the {minimumInductions} required"
+    return 1
+  if pairedRecords < 3 then
+    IO.eprintln s!"only {pairedRecords} lines paired over a record checked, fewer than the 3 required"
     return 1
   return 0

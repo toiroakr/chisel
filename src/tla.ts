@@ -442,7 +442,7 @@ export class Compiler {
   }
 
   // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
-  stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map()); }
+  stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map(), false, this.stateSchema); }
   commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map()); }
 
   // `target` is the schema the value is stored under, which is what tells a decimal the scale to be counted in.
@@ -539,7 +539,8 @@ export class Compiler {
         fields.push(["hasWrites", hasWrites]);
       }
       if (result && !fields.some(([key]) => key === "commands")) fields.push(["commands", []]);
-      if (!fields.length) return "{{}}";
+      // The empty function: a record with no entry has a domain, which {{}} (a set) has not.
+      if (!fields.length) return target?.kind === "record" ? "<<>>" : "{{}}";
       const effect = isEffectRecord(value);
       const targetOf = (key: string): AnySchema | undefined => effect
         ? key === "state" || key === "failure" ? this.stateSchema : undefined
@@ -639,6 +640,8 @@ export class Compiler {
   private pairing = false;
   // The schema of one element (or record value) a paired transition reads as `before` and `after`.
   private pairedElement: AnySchema | undefined;
+  // Nested records each bind a key of their own, as TLA+ refuses to bind a name twice.
+  private recordDepth = 0;
   private readonly decimals: boolean;
   private atState = false;
 
@@ -684,6 +687,8 @@ export class Compiler {
     const before = each.path.reduce((root, field) => `${root}${access(field)}`, `(${beforeRoot})`);
     const after = each.path.reduce((root, field) => `${root}${access(field)}`, `(${afterRoot})`);
     if (kind === "record") {
+      // refusedBy pairs the entries by the field `by` names when it is given, which no key of the record stands for.
+      if (each.by !== undefined) throw new SpecificationError("TLA+ translation pairs the entries of a record by their key: write each without by, or pair an array");
       const earlier = `${before}[key]`, later = `${after}[key]`;
       const rule = this.condition(condition, new Map([["before", earlier], ["after", later]]), later);
       return `(\\A key \\in (DOMAIN ${before} \\cap DOMAIN ${after}): ${earlier} = ${later} \\/ (${rule}))`;
@@ -726,6 +731,12 @@ export class Compiler {
         const child = (schema as ArraySchema<unknown>).element;
         const bounds = integralBounds(schema, "length");
         type = `(${value} \\in Seq(${this.carrier(child)}) /\\ Len(${value}) >= ${bounds.lower}${bounds.upper === undefined ? "" : ` /\\ Len(${value}) <= ${bounds.upper}`} /\\ \\A i \\in 1..Len(${value}): ${this.schema(child, `${value}[i]`)})`;
+        break;
+      }
+      case "record": {
+        const child = (schema as unknown as { value: AnySchema }).value;
+        const key = `k${this.recordDepth++}`;
+        try { type = `(DOMAIN ${value} \\subseteq STRING /\\ \\A ${key} \\in DOMAIN ${value}: ${this.schema(child, `${value}[${key}]`)})`; } finally { this.recordDepth--; }
         break;
       }
       default: throw new SpecificationError(`Inductive proof does not support ${schema.kind} schema`);
