@@ -29,6 +29,20 @@ inductive FieldKind where
   | optional (base : FieldKind)
   /-- A nested object: its fields are those of a record schema. -/
   | obj (fields : List (String × FieldKind))
+  /-- `c.int64()`: a whole number of 64 bits (what `Compiler.schema` writes as `value \in Int /\ value >= -2^63 /\ value <= 2^63 - 1`). -/
+  | int64
+  /-- `c.literal(v)`: the one value `v`, a boolean, a safe integer or a string (`value = v`). -/
+  | lit (v : Val)
+
+/-- A boolean, an integer or a string: the values a literal field can hold in a machine. -/
+def Val.scalar : Val → Bool
+  | .bool _ => true
+  | .int _ => true
+  | .tag _ => true
+  | _ => false
+
+/-- The range of a signed 64-bit integer. -/
+def int64Ok (z : Int) : Bool := decide (-9223372036854775808 ≤ z) && decide (z ≤ 9223372036854775807)
 
 def FieldKind.ty : FieldKind → Ty
   | .int => .int
@@ -38,6 +52,8 @@ def FieldKind.ty : FieldKind → Ty
   | .refined b _ => b.ty
   | .optional b => b.ty
   | .obj _ => .obj
+  | .int64 => .int
+  | .lit v => v.ty
 
 /-- Whether a record has to hold the field: only one that may be left out does not. -/
 def FieldKind.required : FieldKind → Bool
@@ -68,6 +84,8 @@ def FieldKind.ok : FieldKind → Val → Prop
   | .refined b rs, v => b.ok v ∧ ∀ r ∈ rs, r.ts (selfEnv v) = true
   | .optional b, v => b.ok v
   | .obj fs, .obj r => FlatSchema.sok fs r
+  | .int64, .int n => int64Ok n = true
+  | .lit v, w => w = v
   | _, _ => False
 termination_by k => sizeOf k
 
@@ -93,6 +111,8 @@ def FieldKind.tok : FieldKind → TVal → Prop
   | .refined b rs, w => b.tok w ∧ ∀ r ∈ rs, r.translate.eval (selfTEnv w) = some true
   | .optional b, w => b.tok w
   | .obj fs, w => ∃ t, w = TVal.ofRec t ∧ FlatSchema.tok fs t
+  | .int64, .int n => int64Ok n = true
+  | .lit v, w => w = v.enc
   | _, _ => False
 termination_by k => sizeOf k
 
@@ -118,6 +138,8 @@ theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = 
   | .enum _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .str, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
   | .obj _, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .int64, v, h => by cases v <;> simp_all [FieldKind.ok, FieldKind.ty, Val.ty]
+  | .lit w, v, h => by simp only [FieldKind.ok] at h; subst h; rfl
 
 /-- What an invariant of a field is typed by: the value is the local `self`, of the type of the field. -/
 def selfSchema (t : Ty) : Schema
@@ -131,6 +153,7 @@ def FieldKind.Good : FieldKind → Prop
   | .refined b rs => b.Good ∧ ∀ r ∈ rs, r.ok (selfSchema b.ty) = true ∧ ∀ v, b.ok v → r.fits (selfEnv v)
   | .optional b => b.Good
   | .obj fs => FlatSchema.Good fs
+  | .lit v => v.scalar = true ∧ ∀ n, v = .int n → safeInt n = true
   | _ => True
 termination_by k => sizeOf k
 
@@ -156,6 +179,12 @@ theorem selfEnv_typed {b : FieldKind} {v : Val} (h : b.ok v) : Env.Typed (selfSc
   | .local _, _ :: _, hp => simp [selfSchema] at hp
   | .state, _, hp => simp [selfSchema] at hp
   | .command, _, hp => simp [selfSchema] at hp
+
+/-- A scalar is the only value written as it is written: what the literal field relies on. -/
+theorem Val.enc_inj_scalar (v : Val) (hv : v.scalar = true) (v' : Val) (h : v'.enc = v.enc) : v' = v := by
+  cases v' with
+  | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> cases v <;> simp_all [Val.scalar, Val.enc, TVal.emptyObject, TVal.record]
+  | _ => cases v <;> simp_all [Val.scalar, Val.enc]
 
 theorem ofRec_inj {t t' : TRec} (h : TVal.ofRec t = TVal.ofRec t') : t = t' := by
   cases t <;> cases t' <;> simp_all [TVal.ofRec]
@@ -216,6 +245,14 @@ theorem FieldKind.ok_iff : ∀ (sc : FieldKind), sc.Good → ∀ (v : Val), sc.o
     cases v with
     | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
     | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .int64, _, v => by
+    cases v with
+    | obj fs => rcases enc_obj_cases fs with h | ⟨l, h⟩ <;> simp [FieldKind.ok, FieldKind.tok, h]
+    | _ => simp [FieldKind.ok, FieldKind.tok, Val.enc]
+  | .lit w, hg, v => by
+    simp only [FieldKind.Good] at hg
+    simp only [FieldKind.ok, FieldKind.tok]
+    exact ⟨fun h => by rw [h], Val.enc_inj_scalar w hg.1 v⟩
 termination_by sc => sizeOf sc
 
 theorem FlatSchema.sok_iff (S : FlatSchema) (hg0 : S.Good) (r : Rec) : S.sok r ↔ S.tok (encFields r) := by
@@ -283,6 +320,13 @@ example : nonneg.ok (.int 3) := by
   subst hr
   decide +kernel
 
+/-- `{kind: literal("order")}` holds `"order"` and nothing else, and `int64` holds 2^62 where an integer of the safe range does not. -/
+example : (FieldKind.lit (.tag "order")).ok (.tag "order") := by simp [FieldKind.ok]
+example : ¬ (FieldKind.lit (.tag "order")).ok (.tag "cart") := by simp [FieldKind.ok]
+example : FieldKind.int64.ok (.int 4611686018427387904) := by simp [FieldKind.ok, int64Ok]
+example : ¬ FieldKind.int.ok (.int 4611686018427387904) := by simp [FieldKind.ok, safeInt]
+example : ¬ FieldKind.int64.ok (.int 9223372036854775808) := by simp [FieldKind.ok, int64Ok]
+
 /-- `{phase: enum, note: enum.optional()}`: a record with the note and one without it are both records of the schema, one without
 `phase` is not, and nor is one holding a `note` the enum does not have. -/
 def phaseNote : FlatSchema := [("phase", .enum ["open", "closed"]), ("note", .optional (.enum ["a"]))]
@@ -341,6 +385,8 @@ theorem FieldKind.fields_of_ok : ∀ (sc : FieldKind) (fs : FlatSchema) (v : Val
   | .enum _, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .str, _, _, h, _ => by simp [FieldKind.fields?] at h
   | .optional _, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .int64, _, _, h, _ => by simp [FieldKind.fields?] at h
+  | .lit _, _, _, h, _ => by simp [FieldKind.fields?] at h
 
 /-- The kind a path of the state or the command reaches: every field on the way is required (a field that may be left out has no
 kind a rule can read, as `gammaOf` always left it out) and every one before the last is an object. -/
