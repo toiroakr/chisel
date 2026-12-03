@@ -22,6 +22,6 @@ describe("an inductive proof of a state with a nested object", () => {
       initial: [{ phase: "open" as const, stock: { onHand: 5, reserved: 2 } }],
       update: () => ({ state: { phase: "closed" as const, stock: { onHand: 0, reserved: 1 } } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
-    expect(proof.status).toBe("undetermined");
+    expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "reserved within on hand", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
 });

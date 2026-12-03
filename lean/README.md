@@ -82,7 +82,7 @@ The transitions paired by the keys of a record are not covered.
 
 Inductive proof (`ChiselTla/Prove.lean`): `proveMachine` has tla-ts show, over every record the schemas of the state and the command allow
 (`StateOK`, `CommandOK` of `Compiler.schema`), that the initial states keep the invariants, that `Step` from a state that keeps them writes one that does,
-and that every command it emits is a `CommandOK` one. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans, enums, strings and nested objects, each possibly with invariants), `FlatSchema.tok`
+and that every command it emits is a `CommandOK` one. `FlatSchema.sok` is what `Schema.parse` accepts (an object of integers, booleans, enums, strings and nested objects, each field possibly with invariants), `FlatSchema.tok`
 what `Compiler.schema` writes, and they agree on a written value (`FlatSchema.sok_iff`). `Schema.parse` checks the invariants of a field and `Compiler.schema` adds them to its
 predicate: a field with invariants is `FieldKind.refined`, whose rules read the value as the local `self`, and both predicates then refuse `-1` for `{n: int().min(0)}`
 (the examples after `FieldKind.ok_iff`). The agreement needs each rule of a field to be typed (`Rule.ok`) and within the range the typed fragment reads (`Rule.fits`) wherever the field
