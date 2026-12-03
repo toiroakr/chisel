@@ -1,0 +1,172 @@
+import ChiselTla.Parse
+
+/-!
+# The module `toTla` writes
+
+`toTla` in `src/tla.ts` writes one TLA+ module for a machine: a header, the sets of states and commands, `Step`, the `Outcomes` of a command with
+effects, `Init`, `Next`, and an invariant, a transition and a precondition for each one the machine declares. Most of its lines are the same text
+for every machine (`Next`, `TypeOK`, `Budget`, `Plans`); the rest hold a tree of `Syntax.lean` in a hole: the elements of a set, the body of `Step`,
+the rule of an invariant, a transition or a precondition.
+
+A line is a `Pattern`, text with holes, and a module is the patterns its `Shape` gives (`modulePattern`) filled with trees (`fills`). The shape is
+what the machine decides about the text outside the holes: its name, whether it has effects and crashes, whether a precondition reads the last
+command (`last`), the field the commands are told apart by, how many of each there are. `render` writes the lines separated by newlines and
+`readModule` reads them back for the same shape, so a text is accepted only if it is exactly what the shape and the trees write.
+
+The text outside the holes has no meaning in this development: `Next`, `Outcomes`, `Plans` and the rest are checked as text against the one `Compiler`
+writes (`lake exe validate`), and what they mean is the business of `Machine.lean`, `Run.lean` and `Interleave.lean`.
+-/
+namespace ChiselTla
+
+/-- One piece of a line: text, or a hole for a tree. -/
+inductive PItem where
+  | lit (s : List Char)
+  | hole
+
+abbrev Pattern := List PItem
+
+def Pattern.holes : Pattern → Nat
+  | [] => 0
+  | .lit _ :: p => Pattern.holes p
+  | .hole :: p => Pattern.holes p + 1
+
+/-- Every hole is followed by text that begins with a space, a comma, a brace or a parenthesis (nothing the end of a form can run on into), or, last in
+a line, by the newline. -/
+def Pattern.ok : Pattern → Bool
+  | [] => true
+  | .lit _ :: p => Pattern.ok p
+  | .hole :: .lit (c :: _) :: p => (c == ' ' || c == ',' || c == '}' || c == ')' || c == '\n') && Pattern.ok p
+  | .hole :: _ => false
+
+/-- The line with each hole filled by the next tree. -/
+def Pattern.fill : Pattern → List TX → List Char
+  | [], _ => []
+  | .lit s :: p, ts => s ++ Pattern.fill p ts
+  | .hole :: _, [] => []
+  | .hole :: p, t :: ts => t.render ++ Pattern.fill p ts
+
+/-- The trees the line holds, and what follows it, where it is the line `p`. -/
+def Pattern.read (fuel : Nat) : Pattern → List Char → Option (List TX × List Char)
+  | [], cs => some ([], cs)
+  | .lit s :: p, cs => do
+    let r ← dropLit s cs
+    Pattern.read fuel p r
+  | .hole :: p, cs => do
+    let (t, r) ← pTX fuel cs
+    let (ts, r') ← Pattern.read fuel p r
+    some (t :: ts, r')
+
+/-- What a machine decides about the text outside the holes. -/
+structure Shape where
+  name : String
+  maxCommands : Nat
+  /-- some command has an effect: `Outcomes`, `stopped` and `Plans` are written -/
+  effectful : Bool
+  crashes : Bool
+  /-- how a precondition reads the field the commands are told apart by (`.type`, `["a b"]`), empty where they have none -/
+  disc : List Char
+  /-- the case each precondition is for; `last` is a variable of the module when there is one -/
+  tags : List String
+  nStates : Nat
+  nCommands : Nat
+  nInits : Nat
+  nInvs : Nat
+  nTrs : Nat
+
+def Shape.hasLast (sh : Shape) : Bool := !sh.tags.isEmpty
+
+def nat (n : Nat) : List Char := digitsOf n
+
+/-- `{` then `n` holes separated by `, ` then `}`. -/
+def holesSep : Nat → Pattern
+  | 0 => []
+  | 1 => [.hole]
+  | n + 2 => .hole :: .lit ", ".toList :: holesSep (n + 1)
+
+def lits (s : String) : PItem := .lit s.toList
+
+def setPattern (pre : String) (n : Nat) (post : String) : Pattern :=
+  [lits (pre ++ "{")] ++ holesSep n ++ [lits ("}" ++ post ++ "\n")]
+
+/-- Written as in `outcomesDefinition` of `src/tla.ts`. -/
+def outcomesLines (crashes : Bool) : List String :=
+  [ "Outcomes(s, c) == LET r == Step(s, c) IN",
+    "  IF \"effects\" \\in DOMAIN r THEN",
+    "    {[state |-> IF Len(r.effects) = 0 THEN s ELSE r.effects[Len(r.effects)].state, commands |-> r.commands, stopped |-> FALSE, died |-> FALSE]}",
+    "    \\cup {[state |-> IF r.effects[i].hasFailure THEN r.effects[i].failure ELSE (IF i = 1 THEN s ELSE r.effects[i - 1].state), commands |-> <<>>, stopped |-> TRUE, died |-> FALSE] : i \\in 1..Len(r.effects)}" ]
+  ++ (if crashes then ["    \\cup {[state |-> IF i = 0 THEN s ELSE r.effects[i].state, commands |-> <<>>, stopped |-> TRUE, died |-> TRUE] : i \\in IF Len(r.effects) = 0 THEN {} ELSE 0..Len(r.effects)}"] else [])
+  ++ [ "  ELSE {[state |-> r.state, commands |-> r.commands, stopped |-> FALSE, died |-> FALSE]}" ]
+
+def plansLine : String :=
+  "Plans == \\A c \\in IF pending = <<>> THEN CommandDomain ELSE {Head(pending)}: LET r == Step(state, c) IN \"effects\" \\in DOMAIN r => (\\A e \\in {r.effects[i]: i \\in 1..Len(r.effects)}: e.state \\in StateDomain /\\ (e.hasFailure => e.failure \\in StateDomain)) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain"
+
+def Shape.variables (sh : Shape) : String :=
+  "VARIABLES state, pending, previous, depth" ++ (if sh.effectful then ", stopped" else "") ++ (if sh.hasLast then ", last" else "")
+
+def Shape.lastOf (sh : Shape) (command : String) : String :=
+  if sh.hasLast then " /\\ last' = " ++ command else ""
+
+def Shape.nextLines (sh : Shape) : List String :=
+  if sh.effectful then
+    [ "Next == \\/ (\\E c \\in CommandDomain: \\E r \\in Outcomes(state, c): /\\ pending = <<>> /\\ state' = r.state /\\ pending' = r.commands /\\ previous' = state /\\ depth' = 1 /\\ stopped' = r.stopped" ++ sh.lastOf "c" ++ ")",
+      "        \\/ (/\\ Len(pending) > 0 /\\ depth < MaxCommands /\\ \\E r \\in Outcomes(state, Head(pending)): /\\ state' = r.state /\\ pending' = (IF r.died THEN <<>> ELSE Tail(pending) \\o r.commands) /\\ previous' = state /\\ depth' = depth + 1 /\\ stopped' = r.stopped" ++ sh.lastOf "Head(pending)" ++ ")" ]
+  else
+    [ "Next == \\/ (\\E c \\in CommandDomain: /\\ pending = <<>> /\\ state' = Step(state, c).state /\\ pending' = Step(state, c).commands /\\ previous' = state /\\ depth' = 1" ++ sh.lastOf "c" ++ ")",
+      "        \\/ (/\\ Len(pending) > 0 /\\ depth < MaxCommands /\\ state' = Step(state, Head(pending)).state /\\ pending' = Tail(pending) \\o Step(state, Head(pending)).commands /\\ previous' = state /\\ depth' = depth + 1" ++ sh.lastOf "Head(pending)" ++ ")" ]
+
+def textLine (s : String) : Pattern := [lits (s ++ "\n")]
+
+def indexed (n : Nat) (f : Nat → Pattern) : List Pattern := (List.range n).map f
+
+/-- A precondition, as `preconditions` of `toTla` writes it: the rule `P` is `(rule)`. -/
+def Shape.reqPattern (sh : Shape) (i : Nat) (tag : String) : Pattern :=
+  let pre := "Req".toList ++ nat i ++ " == IF depth = 0 THEN TRUE ELSE IF last".toList ++ sh.disc ++ " = ".toList ++ renderString tag ++ " THEN ".toList
+  if sh.effectful then
+    [.lit (pre ++ "IF stopped THEN (~(".toList), .hole, lits ") => previous = state) ELSE ((", .hole, lits ") <=> previous # state) ELSE TRUE\n"]
+  else
+    [.lit (pre ++ "(".toList), .hole, lits ") <=> previous # state ELSE TRUE\n"]
+
+/-- The lines of the module, each as a pattern; the last, `====`, has no newline after it. -/
+def Shape.lines (sh : Shape) : List Pattern :=
+  [ textLine ("---- MODULE " ++ sh.name ++ " ----"),
+    textLine "EXTENDS Naturals, Integers, Sequences",
+    textLine "CONSTANT Null",
+    textLine sh.variables,
+    textLine ("MaxCommands == " ++ toString sh.maxCommands),
+    setPattern "StateDomain == " sh.nStates "",
+    setPattern "CommandDomain == " sh.nCommands "",
+    [lits "Step(s, c) == ", .hole, lits "\n"] ]
+  ++ (if sh.effectful then (outcomesLines sh.crashes).map textLine else [])
+  ++ [ setPattern "Init == /\\ state \\in " sh.nInits (" /\\ pending = <<>> /\\ previous = state /\\ depth = 0" ++ (if sh.effectful then " /\\ stopped = FALSE" else "") ++ (if sh.hasLast then " /\\ last = <<>>" else "")) ]
+  ++ sh.nextLines.map textLine
+  ++ [ textLine "TypeOK == /\\ state \\in StateDomain /\\ \\A i \\in 1..Len(pending): pending[i] \\in CommandDomain",
+       textLine "Budget == pending = <<>> \\/ depth < MaxCommands" ]
+  ++ (if sh.effectful then [textLine plansLine] else [])
+  ++ indexed sh.nInvs (fun i => [.lit ("Inv".toList ++ nat i ++ " == ".toList), .hole, lits "\n"])
+  ++ indexed sh.nTrs (fun i => [.lit ("Transition".toList ++ nat i ++ " == previous = state \\/ (".toList), .hole, lits ")\n"])
+  ++ (sh.tags.zipIdx.map fun (t, i) => sh.reqPattern i t)
+  ++ [ [lits "===="] ]
+
+/-- The trees of the lines, one list for each line, in the order of `Shape.lines`. -/
+abbrev Fills := List (List TX)
+
+/-- The text of the lines filled in. -/
+def renderLines : List Pattern → Fills → List Char
+  | [], _ => []
+  | _ :: _, [] => []
+  | p :: ps, f :: fs => Pattern.fill p f ++ renderLines ps fs
+
+def readLines (fuel : Nat) : List Pattern → List Char → Option Fills
+  | [], [] => some []
+  | [], _ :: _ => none
+  | p :: ps, cs => do
+    let (f, r) ← Pattern.read fuel p cs
+    let fs ← readLines fuel ps r
+    some (f :: fs)
+
+/-- The trees `cs` is the text of, for the module of `sh`. -/
+def readModule (fuel : Nat) (sh : Shape) (cs : List Char) : Option Fills := readLines fuel sh.lines cs
+
+def renderModule (sh : Shape) (fills : Fills) : List Char := renderLines sh.lines fills
+
+end ChiselTla

@@ -7,7 +7,10 @@ import * as c from "../../src/index.js"; // registers what the rules read decima
 import { holds, isTerm, rootTerm, termData } from "../../src/rule.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
-import { Compiler } from "../../src/tla.js";
+import { Compiler, toTla } from "../../src/tla.js";
+import { domainOf } from "../../src/domain.js";
+import { isEffectRecord } from "../../src/machine.js";
+import { orderSpecification } from "../../examples/order-machine.spec.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Term = any; // a proxy: its keys are fields, and `$` keys are operators
@@ -346,8 +349,159 @@ for (const template of [...exprs, ...literalExprs]) {
   try { ast = exprAst(template, ruleAstN); text = fresh().value(template, names, false); } catch { continue; }
   pairs.push({ kind: "expr", names: nameOf, next: 0, ast, text });
 }
+// The module `toTla` writes for a machine, with the pieces of the machine it is written from. The names a rule reads differ by where it stands in the module
+// (`Step` reads `state` and `command` as `s` and `c`, an invariant reads fields of the state by their own names, a transition reads `before` and `after`,
+// a precondition reads the state and the command), and the Lean side names two roots only, so each rule is written with the root its names stand for.
+type Scope = {
+  roots: Map<string, "state" | "command">; locals: Set<string>; self: "state" | "command";
+  // what the machine knows of the names: the schema each root and each bound name stands for, and what a field read from the value itself reads
+  schemas: Map<string, Schema | undefined>; selfSchema: Schema | undefined;
+};
+const schemaOfPosition = (path: readonly string[], scope: Scope): Schema | undefined => {
+  const [head, ...rest] = path;
+  if (head !== undefined && scope.schemas.has(head)) return schemaAt(scope.schemas.get(head), rest);
+  return schemaAt(scope.selfSchema, path);
+};
+const integerOperand = (operand: unknown, scope: Scope): boolean => {
+  if (!isTerm(operand)) return typeof operand === "number" || typeof operand === "bigint";
+  const data = termData(operand);
+  if (data.kind === "linear" || data.measure === "length") return true;
+  const found = schemaOfPosition(data.path, scope);
+  return found?.kind === "integer" || found?.kind === "int64";
+};
+const elementOfPosition = (of: unknown, scope: Scope): Schema | undefined => {
+  if (!isTerm(of)) return undefined;
+  const data = termData(of);
+  if (data.kind !== "position") return undefined;
+  let found = schemaOfPosition(data.path, scope);
+  while (found?.kind === "optional") found = found.schema;
+  return found?.kind === "array" ? found.element : undefined;
+};
+const bound = (scope: Scope, name: string, schema: Schema | undefined): Scope =>
+  ({ ...scope, locals: new Set([...scope.locals, name]), schemas: new Map([...scope.schemas, [name, schema]]) });
+const positionM = (path: readonly string[], scope: Scope): Json => {
+  const [head, ...rest] = path;
+  if (head !== undefined && scope.locals.has(head)) return { root: "local", name: head, path: rest };
+  const root = head === undefined ? undefined : scope.roots.get(head);
+  return root !== undefined ? { root, path: rest } : { root: scope.self, path: [...path] };
+};
+const termM = (operand: unknown, scope: Scope): Json => {
+  if (!isTerm(operand)) return { t: "lit", v: valAst(operand) };
+  const data = termData(operand);
+  if (data.kind === "linear") {
+    return { t: "linear", parts: data.parts.map(part => {
+      if (part.measure !== "value") throw new Error("a part measures its value");
+      return { c: part.coefficient, pos: positionM(part.path, scope) };
+    }), k: data.constant };
+  }
+  if (data.measure === "length") return { t: "length", pos: positionM(data.path, scope) };
+  if (data.measure !== "value") throw new Error(`measure ${data.measure}`);
+  return { t: "pos", ...(positionM(data.path, scope) as object) };
+};
+const ruleM = (rule: Rule, scope: Scope): Json => {
+  switch (rule.kind) {
+    case "compare": return { t: "cmp", op: rule.operator, l: termM(rule.left, scope), r: termM(rule.right, scope), ints: integerOperand(rule.left, scope) && integerOperand(rule.right, scope) };
+    case "not": return { t: "not", r: ruleM(rule.rule, scope) };
+    case "and": case "or": return { t: rule.kind, rs: rule.rules.map(child => ruleM(child, scope)) };
+    case "all": case "any":
+      return { t: rule.kind, of: termM(rule.of, scope), name: rule.element, each: ruleM(rule.each, bound(scope, rule.element, elementOfPosition(rule.of, scope))) };
+    default: throw new Error(`no rule form for ${rule.kind}`);
+  }
+};
+const stepM = (value: unknown, scope: Scope): Json => {
+  if (isTerm(value)) return { t: "term", term: termM(value, scope) };
+  const node = nodeOf(value);
+  if (node !== undefined) {
+    switch (node.kind) {
+      case "choose": return { t: "choose", c: ruleM(node.condition, scope), yes: stepM(node.yes, scope), no: stepM(node.no, scope) };
+      case "bind": return { t: "bind", name: node.name, value: termM(node.value, scope), body: stepM(node.body, bound(scope, node.name, node.schema as Schema)) };
+      case "map": return { t: "map", of: termM(node.values, scope), name: node.name, body: stepM(node.body, bound(scope, node.name, node.element as Schema)) };
+      case "operation": {
+        const op = arithSymbol[node.operator];
+        if (op === undefined) throw new Error(`no expression form for ${node.operator}`);
+        return { t: "arith", op, l: stepM(node.left, scope), r: stepM(node.right, scope) };
+      }
+      case "construct": return stepM(node.schema.parse(node.value).value, scope);
+      default: throw new Error(`no expression form for ${node.kind}`);
+    }
+  }
+  if (Array.isArray(value)) return { t: "list", items: value.map(item => stepM(item, scope)) };
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return { t: "rec", effect: isEffectRecord(value), fields: Object.entries(value).map(([key, child]) => [key, stepM(child, scope)]) };
+  }
+  return { t: "term", term: { t: "lit", v: valAst(value) } };
+};
+// `roots` are the names a rule reads, the root each stands for in the Lean tree and the schema it holds; `self` is the root, and the schema, of a field
+// read from the value itself.
+const scoped = (machine: any, roots: [string, "state" | "command", "state" | "command"][], self: "state" | "command", selfSchema: "state" | "command"): Scope => {
+  const schema = { state: machine.state as Schema, command: machine.command as Schema };
+  return { roots: new Map(roots.map(([name, root]) => [name, root])), locals: new Set(), self,
+    schemas: new Map(roots.map(([name, , held]) => [name, schema[held]])), selfSchema: schema[selfSchema] };
+};
+const moduleSpecifications: [string, any][] = [
+  ["order fulfillment", orderSpecification],
+];
+const Checkout = c.object({ reserved: c.boolean(), charged: c.boolean() });
+type CheckoutState = c.Infer<typeof Checkout>;
+const checkout = c.machine("checkout", {
+  state: Checkout, command: c.enum(["checkout"] as const), initial: [{ reserved: false, charged: false }],
+  update: state => ({
+    effects: [
+      c.effect<CheckoutState>("reserve", { reserved: true, charged: state.charged }, { failure: state }),
+      c.effect<CheckoutState>("charge", { reserved: true, charged: true }, { failure: state }),
+    ],
+  }),
+});
+const unpaid = c.invariant<CheckoutState>("a reservation is never left unpaid", state => state.reserved.$eq(false).$or(state.charged.$eq(true)));
+for (const crashes of [false, true]) moduleSpecifications.push([`checkout ${crashes}`, c.specifyMachine(checkout, { invariants: [unpaid], crashes })]);
+const Pay = c.variants("type", { pay: c.object({}), cancel: c.object({}) });
+type PayCommand = c.Infer<typeof Pay>;
+const paying = c.machine("paying", {
+  state: Checkout, command: Pay, initial: [{ reserved: false, charged: false }],
+  update: (state, command) => c.matchValue<typeof Pay, any>(Pay, command, {
+    pay: () => ({ effects: [c.effect<CheckoutState>("charge", { reserved: true, charged: true }, { failure: state })] }),
+    cancel: () => ({ effects: [c.effect<CheckoutState>("release", { reserved: false, charged: false })] }),
+  }),
+});
+moduleSpecifications.push(["paying", c.specifyMachine(paying, { requires: { pay: state => state.charged.$eq(false) } })]);
+void (null as unknown as PayCommand);
+const Counter = c.object({ n: c.int().min(0).max(3), tags: c.array(c.int().min(0).max(1)).max(2) });
+type CounterState = c.Infer<typeof Counter>;
+const counter = c.machine("counter", {
+  state: Counter, command: c.enum(["up", "down"] as const), initial: [{ n: 0, tags: [] }],
+  update: (state, command) => ({
+    state: { n: c.choose<number>(command.$eq("up").$and(state.n.$lt(3)), state.n.$plus(1), c.choose<number>(command.$eq("down").$and(state.n.$gt(0)), state.n.$minus(1), state.n)), tags: state.tags },
+  }),
+});
+moduleSpecifications.push(["counter", c.specifyMachine(counter, {
+  invariants: [c.invariant<CounterState>("tags are bits", state => state.tags.$all(tag => tag.$lte(1)))],
+  transitions: [c.transition<CounterState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
+})]);
+let modulesOutside = 0;
+for (const [label, specification] of moduleSpecifications) {
+  let tla: ReturnType<typeof toTla>;
+  try { tla = toTla(specification); } catch (error) { modulesOutside++; console.log(`module ${label} outside: toTla ${String(error).slice(0, 100)}`); continue; }
+  const machine = specification.machine;
+  const dispatch = (machine.command as { discriminant?: string }).discriminant;
+  try {
+    if (specification.transitions.some((item: { each?: unknown }) => item.each !== undefined)) throw new Error("paired");
+    const ast = {
+      name: tla.name, maxCommands: 1000, effectful: tla.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
+      disc: dispatch === undefined ? null : dispatch,
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
+      transitions: specification.transitions.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"))),
+      requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
+      states: domainOf(machine.state as never, 10000).values.map(valAst),
+      commands: domainOf(machine.command as never, 10000).values.map(valAst),
+      initial: machine.initial.map(valAst),
+    };
+    pairs.push({ kind: "module", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
+  } catch (error) { modulesOutside++; console.log(`module ${label} outside: ${String(error).slice(0, 100)}`); }
+}
+console.log(`${moduleSpecifications.length - modulesOutside} of ${moduleSpecifications.length} machine modules written, ${modulesOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
-const PAIR_VERSION = 1;
+const PAIR_VERSION = 2;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 const VECTOR_VERSION = 2;

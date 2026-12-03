@@ -40,6 +40,14 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
   `TForm.eval`/`TExpr.eval` say (unproved), the pairs are the ones the generator builds (a sample, not every rule), and text, enum, boolean and decimal orders, relations
   (`hasKey`, `includes`), decimal comparisons, and the `Rank` table of `Compiler.value`, which the generator leaves out of `pairs.json`
   (it prints how many) and so are never compared.
+- **The module `toTla` writes** is checked the same way for the machines `conformance/generate.ts` builds (the order machine of `examples/` with preconditions, an invariant and a transition,
+  a machine with effects with and without `crashes`, one with effects and a precondition, and one with a quantifier in an invariant): `ChiselTla/Module.lean` is the module as a `Shape`
+  (what the machine decides about the text outside the holes) and the trees in its holes (the elements of the state and command sets, `Step`, and the rule of each invariant, transition and precondition,
+  which `Syntax.lean` holds), `CompileModule.lean` writes it as `toTla` does (the same order of compilation, so the same counter for the generated names), and `lake exe validate` compares the text
+  with the translator's character by character and reads it back (`readModule`; `readModule_render` proves that a module whose trees have one reading is read back as the same trees).
+  The text outside the holes (`Next`, `Outcomes`, `Plans`, `TypeOK`, `Budget`, `Init`, the header) is the same for every machine of its shape and is checked only as text: it has no
+  meaning in the theorems, and that it is what `Machine.lean`, `Run.lean` and `Interleave.lean` model rests, as for the outcomes below, on the tests and on the translation validation. A shape is given to the reader,
+  not read from the text. Not covered: the module of `interleavingsToTla` and the induction module (`StateOK`, `CommandOK`, `Begin`, `Run`), a machine with a paired transition, a `Rank` table, a decimal, or a relation, which are outside the fragment of the rules.
 - **The outcomes of effects** are one definition (`outcomesOf`) for both sides; that it is what the `Outcomes` of `src/tla.ts` computes rests on
   `test/tla.test.ts` and on the validation of the step's effect records.
 - **Schema validation** (`Schema.parse`, NFC normalisation, invariants of a field) is the TypeScript the model assumes: the theorems take a state and a

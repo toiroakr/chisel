@@ -139,12 +139,18 @@ checked, how many differ and how many are outside the fragment, and exits 1 on a
 number given (so a generator that stopped writing pairs the fragment holds cannot pass). The generator leaves out, and prints how many, a rule or expression that orders text, enums, booleans or decimals (the translator writes
 `Rank`, a comparison of booleans as `=` and `/\ FALSE`, and units for decimals), compares with a decimal, or uses a relation (so are the `Compiler.decimalComparison`,
 `hasKey`, `includes` and the `Rank` table of `Compiler.value`); such a pair is not in `pairs.json`, and `Compile.lean` answers `none` (counted as outside the fragment) for one that reaches it.
+`conformance/generate.ts` also writes, with `kind: "module"`, the module `toTla` writes for each of a few machines (`pairVersion` 2). `ChiselTla/Module.lean` is that module as a `Shape` (name,
+effects, crashes, the field commands are told apart by, the case of each precondition, how many of each set element, invariant and transition) and the trees in its holes, each line a `Pattern` of
+text and holes; `CompileModule.lean` (`compModule`) writes it as `toTla` does, compiling `Step`, the invariants, the transitions, the preconditions and then the states, the commands and the initial states with one counter; `Compile.lean`
+writes the expressions a step holds (`record`, `list`, with the fields `Compiler.value` adds to an effect and to the answer of a step) and takes from the caller whether an order compares two integer fields (`ints`, which a wrong claim shows as a
+difference of text). `RoundTripModule.lean` proves `readModule_render`: for trees with one reading that fit the shape, `readModule fuel sh (renderModule sh fills) = some fills`. `lake exe validate pairs.json 2000 5` requires five modules
+checked; the text outside the holes is checked as text only (a changed character in `Budget` makes every module differ). The modules of `interleavingsToTla` and of the induction proof, paired transitions, `Rank` and decimals are not in it.
 What this does not prove: that `compRule` and `compExpr` mean what `TForm.eval` and `TExpr.eval` say (their text is the one `Compiler` writes, checked on the pairs,
 but the equality of the meanings is not a theorem yet), and that the text a pair holds is the text of a rule the generator did not build.
 
 ```sh
 npx tsx lean/conformance/generate.ts lean/conformance/vectors.json lean/conformance/pairs.json   # from the repository root
-cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 2000
+cd lean && mise exec -- lake build validate && mise exec -- lake exe validate conformance/pairs.json 2000 5
 ```
 
 ## Does the model compute what chisel computes?
