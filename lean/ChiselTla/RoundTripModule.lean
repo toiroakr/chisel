@@ -1,5 +1,6 @@
 import ChiselTla.RoundTrip
 import ChiselTla.Module
+import ChiselTla.ModuleInterleave
 
 /-!
 # Reading the module back: `readModule sh fuel (renderModule sh fills) = some fills`
@@ -102,5 +103,20 @@ theorem readModule_render (sh : Shape) (fills : Fills) (fuel : Nat) (hf : Fit sh
     (hts : ∀ f ∈ fills, ∀ t ∈ f, t.wf = true ∧ t.size ≤ fuel) :
     readModule fuel sh (renderModule sh fills) = some fills :=
   readLines_renderLines fuel sh.lines fills (lines_ok sh) hf hts
+
+theorem trPatternWith_ok (pre : String) (i : Nat) (k : TrKind) : Pattern.ok (trPatternWith pre i k) = true := by
+  cases k <;> simp [trPatternWith, Pattern.ok, lits]
+
+theorem ilines_ok (sh : IShape) : ∀ p ∈ sh.lines, Pattern.ok p = true := by
+  simp [IShape.lines, List.forall_mem_append, List.mem_ite_nil_right, indexed, textLine_ok, setPattern_ok, trPatternWith_ok,
+    Pattern.ok, lits]
+  intro a ha
+  rcases ha with ⟨_, _, rfl⟩ | rfl | rfl | rfl | ⟨_, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨x, y, _, rfl⟩ | rfl
+  all_goals simp [textLine_ok, setPattern_ok, trPatternWith_ok, Pattern.ok, lits]
+
+theorem readInterleave_render (sh : IShape) (fills : Fills) (fuel : Nat) (hf : Fit sh.lines fills)
+    (hts : ∀ f ∈ fills, ∀ t ∈ f, t.wf = true ∧ t.size ≤ fuel) :
+    readInterleave fuel sh (renderInterleave sh fills) = some fills :=
+  readLines_renderLines fuel sh.lines fills (ilines_ok sh) hf hts
 
 end ChiselTla

@@ -26,3 +26,5 @@ import ChiselTla.RoundTripBase
 import ChiselTla.RoundTripNames
 import ChiselTla.RoundTrip
 import ChiselTla.RoundTripModule
+import ChiselTla.ModuleInterleave
+import ChiselTla.CompileInterleave
