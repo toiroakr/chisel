@@ -27,6 +27,8 @@ inductive FieldKind where
   | refined (base : FieldKind) (rules : List Rule)
   /-- A field that may be left out of the record (`schema.optional()`): where it is there it is of the base kind. -/
   | optional (base : FieldKind)
+  /-- A nested object: its fields are those of a record schema. -/
+  | obj (fields : List (String × FieldKind))
 
 def FieldKind.ty : FieldKind → Ty
   | .int => .int
@@ -35,6 +37,7 @@ def FieldKind.ty : FieldKind → Ty
   | .str => .tag
   | .refined b _ => b.ty
   | .optional b => b.ty
+  | .obj _ => .obj
 
 /-- Whether a record has to hold the field: only one that may be left out does not. -/
 def FieldKind.required : FieldKind → Bool
@@ -47,6 +50,7 @@ def selfEnv (v : Val) : Env := { state := [], command := [], locals := [("self",
 
 def selfTEnv (w : TVal) : TEnv := { state := [], command := [], locals := [("self", w)] }
 
+mutual
 /-- What `Schema.parse` accepts. -/
 def FieldKind.ok : FieldKind → Val → Prop
   | .int, .int n => safeInt n = true
@@ -55,10 +59,24 @@ def FieldKind.ok : FieldKind → Val → Prop
   | .str, .tag _ => True
   | .refined b rs, v => b.ok v ∧ ∀ r ∈ rs, r.ts (selfEnv v) = true
   | .optional b, v => b.ok v
+  | .obj fs, .obj r => FieldKind.recOk fs r
   | _, _ => False
+termination_by k => sizeOf k
 
+/-- A record of the schema: each key once, none the schema does not declare, each field that is there of its kind and each
+required field there. -/
+def FieldKind.recOk (S : List (String × FieldKind)) (r : Rec) : Prop :=
+  (r.map Prod.fst).Nodup ∧ (∀ p ∈ r, p.1 ∈ S.map Prod.fst) ∧
+    ∀ p ∈ S, (∀ v, lookup r p.1 = some v → p.2.ok v) ∧ (p.2.required = true → ∃ v, lookup r p.1 = some v)
+termination_by sizeOf S
+decreasing_by
+  all_goals simp_wf
+  all_goals (have := List.sizeOf_lt_of_mem ‹_ ∈ S›; cases p; simp at *; omega)
+end
+
+mutual
 /-- What `Compiler.schema` writes: `value \in Int /\ value >= MIN /\ value <= MAX`, `value \in BOOLEAN`, `value \in {"a", "b"}`,
-`value \in STRING`, and for a field with invariants the type and the invariants. -/
+`value \in STRING`, for a field with invariants the type and the invariants, and for an object its domain and its fields. -/
 def FieldKind.tok : FieldKind → TVal → Prop
   | .int, .int n => safeInt n = true
   | .bool, .bool _ => True
@@ -66,7 +84,19 @@ def FieldKind.tok : FieldKind → TVal → Prop
   | .str, .str _ => True
   | .refined b rs, w => b.tok w ∧ ∀ r ∈ rs, r.translate.eval (selfTEnv w) = some true
   | .optional b, w => b.tok w
+  | .obj fs, w => ∃ t, w = TVal.ofRec t ∧ FieldKind.rectok fs t
   | _, _ => False
+termination_by k => sizeOf k
+
+/-- `DOMAIN value = {keys} /\ each field`. -/
+def FieldKind.rectok (S : List (String × FieldKind)) (t : TRec) : Prop :=
+  (t.map Prod.fst).Nodup ∧ (∀ p ∈ t, p.1 ∈ S.map Prod.fst) ∧
+    ∀ p ∈ S, (∀ w, lookup t p.1 = some w → p.2.tok w) ∧ (p.2.required = true → ∃ w, lookup t p.1 = some w)
+termination_by sizeOf S
+decreasing_by
+  all_goals simp_wf
+  all_goals (have := List.sizeOf_lt_of_mem ‹_ ∈ S›; cases p; simp at *; omega)
+end
 
 theorem FieldKind.ty_of_ok : ∀ (sc : FieldKind) (v : Val), sc.ok v → v.ty = sc.ty
   | .refined b _, v, h => FieldKind.ty_of_ok b v h.1
