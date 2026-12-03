@@ -20,9 +20,9 @@ describe("an inductive proof of a state with a literal and an int64 field", () =
 
   // tla-ts answers a false theorem with "Invalid string length" for every obligation (it also does for the nested-object test), so the reason
   // is not asserted; what tells a refuted step from an unrelated failure is that the same machine with only the write changed is "proved" above.
-  it("does not claim a proof of a step that writes a constant count below zero", async () => {
+  it.each(["a constant", "a computed decrement"])("does not claim a proof of a step that writes a count below zero as %s", async kind => {
     const declaration = c.machine("count broken", { state: State, command: c.enum(["add"] as const), initial,
-      update: state => ({ state: { kind: "order" as const, version: state.version, count: -1 } }) });
+      update: state => ({ state: { kind: "order" as const, version: state.version, count: kind === "a constant" ? -1 : state.count.$minus(1) } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "count is not negative", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
