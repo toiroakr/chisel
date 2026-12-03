@@ -7,6 +7,15 @@ describe("an inductive proof of a state with an array field", () => {
   const Command = c.object({ xs: c.array(c.int().min(0)).max(3) });
   const initial = [{ items: [1, 2] }];
   const invariants: never[] = [];
+  const refused = (proof: c.InductiveProof) => {
+    expect(proof.status).toBe("undetermined");
+    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
+    for (const item of proof.obligations) {
+      expect(item.status).toBe("undetermined");
+      expect(item.reason).toEqual(expect.any(String));
+      expect(item.reason).not.toBe("");
+    }
+  };
   const prove = (name: string, command: c.AnySchema, update: never) =>
     c.proveMachine(c.specifyMachine(c.machine(name, { state: State, command: command as never, initial, update }), { invariants }));
 
@@ -23,18 +32,18 @@ describe("an inductive proof of a state with an array field", () => {
   // Each broken machine differs from a proved one above only in what it writes or copies, which tells a refuted step from an unrelated failure.
   it("does not claim a proof of a step that writes more elements than the field allows", async () => {
     const proof = await prove("array too long", Command, (() => ({ state: { items: [1, 2, 3, 4] } })) as never);
-    expect(proof.status).toBe("undetermined");
+    refused(proof);
   }, 180_000);
 
   it("does not claim a proof of a step that writes an element the element schema refuses", async () => {
     const proof = await prove("array element", Command, (() => ({ state: { items: [-1] } })) as never);
-    expect(proof.status).toBe("undetermined");
+    refused(proof);
   }, 180_000);
 
   it("does not claim a proof of a step that copies an array whose elements the command may leave negative", async () => {
     const Loose = c.object({ xs: c.array(c.int()).max(3) });
     const proof = await prove("array loose", Loose, ((_state: unknown, command: { xs: unknown }) => ({ state: { items: command.xs } })) as never);
-    expect(proof.status).toBe("undetermined");
+    refused(proof);
   }, 180_000);
 
   it("proves an invariant on the length and on every element of an array field", async () => {
