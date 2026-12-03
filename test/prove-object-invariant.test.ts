@@ -27,6 +27,12 @@ describe("an inductive proof of a state with an invariant on a whole nested obje
     const declaration = c.machine("object broken", { state: State, command: c.enum(["close"] as const), initial,
       update: () => ({ state: { phase: "closed" as const, stock: { onHand: 4, reserved: 5 } } }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
-    expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "state contract", status: "undetermined", reason: expect.any(String) })]) });
+    expect(proof.status).toBe("undetermined");
+    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
+    for (const item of proof.obligations) {
+      expect(item.status).toBe("undetermined");
+      expect(item.reason).toEqual(expect.any(String));
+      expect(item.reason).not.toBe("");
+    }
   }, 180_000);
 });
