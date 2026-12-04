@@ -2,6 +2,7 @@
 // their descriptions and enum labels, the names and conditions of the properties, their notes) and is imported by the CLI only.
 import type { MachineSpecification } from "./machine-check.js";
 import { describeLiteral, describeRule } from "./rule.js";
+import type { Rule } from "./rule.js";
 import { isRule } from "./guard-scope.js";
 import { decimalLabel } from "./schema.js";
 import type { AnySchema, DecimalSchema } from "./schema.js";
@@ -18,7 +19,8 @@ const escape = (text: string): string => text.replaceAll("|", "\\|").replaceAll(
 const json = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? String(item) : item) ?? String(value);
 const code = (text: string): string => `\`${text.replaceAll("`", "'")}\``;
 
-const conditionOf = (holds: unknown): string => isRule(holds) ? code(describeRule(holds)) : "a model expression, not printed";
+const isReadable = (holds: unknown): holds is Rule => isRule(holds) || (holds as { kind?: unknown } | null)?.kind === "relation";
+const conditionOf = (holds: unknown): string => isReadable(holds) ? code(describeRule(holds)) : "a model expression, not printed";
 
 // A leaf's own type and the values it allows; a container's contents are listed as fields of their own.
 function leafOf(schema: AnySchema): { readonly type: string; readonly allowed: string[] } {
@@ -44,11 +46,11 @@ function fieldsOf(schema: AnySchema, path: string, optional = false): Field[] {
       const shape = (schema as unknown as { shape: Readonly<Record<string, AnySchema>> }).shape;
       const inner = Object.entries(shape).flatMap(([key, field]) => fieldsOf(field, path === "" ? key : `${path}.${key}`));
       const own = schema.invariants.map(rule => code(describeRule(rule))).join(", ");
-      return path === "" ? inner : [{ path, type: `object${suffix}`, allowed: own, description }, ...inner];
+      return path === "" && own === "" ? inner : [{ path, type: `object${suffix}`, allowed: own, description: path === "" ? "" : description }, ...inner];
     }
     case "optional": {
       const inner = (schema as unknown as { schema: AnySchema }).schema;
-      return fieldsOf(inner.description === undefined && description !== "" ? { ...inner, description } as AnySchema : inner, path, true);
+      return fieldsOf(description === "" ? inner : { ...inner, description } as AnySchema, path, true);
     }
     case "array": {
       const element = (schema as unknown as { element: AnySchema }).element;
@@ -63,7 +65,7 @@ function fieldsOf(schema: AnySchema, path: string, optional = false): Field[] {
     case "variants": {
       const { discriminant, variants } = schema as unknown as { discriminant: string; variants: Readonly<Record<string, AnySchema>> };
       const tags = Object.keys(variants);
-      return [{ path, type: `one of ${tags.map(code).join(", ")}, told apart by ${code(discriminant)}${suffix}`, allowed: "", description },
+      return [{ path, type: `one of ${tags.map(code).join(", ")}, told apart by ${code(discriminant)}${suffix}`, allowed: schema.invariants.map(rule => code(describeRule(rule))).join(", "), description },
         ...tags.flatMap(tag => fieldsOf(variants[tag]!, `${path}@${tag}`))];
     }
     default: {
@@ -77,7 +79,7 @@ function table(fields: readonly Field[]): string[] {
   const described = fields.some(field => field.description !== "");
   const head = ["Field", "Type", "Allowed values", ...(described ? ["Description"] : [])];
   return [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`,
-    ...fields.map(field => `| ${[code(field.path === "" ? "(the value)" : field.path), escape(field.type), escape(field.allowed === "" ? "any" : field.allowed), ...(described ? [escape(field.description)] : [])].join(" | ")} |`)];
+    ...fields.map(field => `| ${[escape(code(field.path === "" ? "(the value)" : field.path)), escape(field.type), escape(field.allowed === "" ? "any" : field.allowed), ...(described ? [escape(field.description)] : [])].join(" | ")} |`)];
 }
 
 const notesOf = (law: LawNotes): string[] => [

@@ -4,6 +4,9 @@ import { runCommand } from "@politty/zod";
 import type { RunResult } from "@politty/zod";
 import { describe, expect, it } from "vitest";
 import { cli } from "../src/cli.js";
+import * as c from "../src/runtime.js";
+import { machineDocs } from "../src/machine-docs.js";
+import { invariant, specifyMachine } from "../src/verification.js";
 import { basketSpecification } from "./fixtures/docs-machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -46,5 +49,32 @@ describe("chisel docs", () => {
     expect(stdoutOf(one)).toContain("# open counter");
     expect((await run(["docs", root("examples/open-machine.spec.ts"), "--name", "nope"])).exitCode).toBe(1);
     expect((await run(["docs", root("examples/order-cancellation.spec.ts")])).exitCode).toBe(1);
+  });
+});
+
+describe("machineDocs on declarations the first fixture does not hold", () => {
+  const Mark = c.object({ label: c.string().describe("inner").optional().describe("outer"), "a|b": c.int() }).refine("count is small", v => v["a|b"].$lte(5));
+  const Go = c.variants("type", { go: c.object({ code: c.string() }) });
+  const marked = c.machine("marked", {
+    state: Mark, command: Go, initial: [{ "a|b": 1 }],
+    update: state => ({ state: { label: state.label, "a|b": state["a|b"] } }),
+  });
+  const page = machineDocs(specifyMachine(marked, {
+    requires: { go: (_state, command) => command.code.$startsWith("x") },
+    invariants: [invariant<c.Infer<typeof Mark>>("positive", state => state["a|b"].$gt(0))],
+  }) as never);
+
+  it("keeps the description of the optional wrapper, not the inner one", () => {
+    expect(page).toContain("| outer |");
+    expect(page).not.toContain("inner");
+  });
+
+  it("prints the invariants written on the root object, and escapes a field name holding a pipe", () => {
+    expect(page).toContain("`(the value)` | object |");
+    expect(page).toContain("`a\\|b`");
+  });
+
+  it("prints a relation as the precondition", () => {
+    expect(page).toContain("`startsWith($.command.code, \"x\")`");
   });
 });
