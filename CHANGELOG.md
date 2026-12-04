@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.3.10
+
+### Patch Changes
+
+- 076a704: `specifyMachine` takes `reaches: [reach(name, state => …)]`, states the machine must be able to reach, and `checkMachine` reports each as `reached` (with the shortest commands to it), `unreached` (only after an exhaustive search) or `undetermined` (for example a `maxStates` or `maxDepth` cut-off, or a violation that ended the search first). `chisel model-check` prints each goal, exits 1 unless every goal is reached, and selects goals by name with `--only` / `--except`. `checkMachineTla`, `--engine tla` and `--simulate` refuse a machine with goals.
+- a9bc1c9: `replayMachine(machine, subject, { traces })` replays recorded runs (what `fromItf` reads from an ITF document: a Quint `--mbt` counterexample, a log) against the subject instead of the machine's own runs. The command of a step is named by `mbt::actionTaken` and `mbt::nondetPicks`. A trace the machine does not take, or after which the code reads another state, is `failed` (`failure.trace` is the trace, `failure.reason` names the step); a state or command the machine does not have is `undetermined`.
+- 857db0c: `proveMachine` (and `chisel prove-machine`) now reads a state or command field that is an array of objects, instead of answering `undetermined` with `Inductive proof cannot quantify an array of object`. The elements are quantified over the set of their records (`Seq([n: Int, tag: {"a", "b"}])`; a sum is a union of such sets, a nested object or array is written the same way). An element object with a field that may be left out, or a field name that is not an identifier, still answers `undetermined`, now with a reason that says so.
+
 ## 0.3.9
 
 ### Patch Changes
