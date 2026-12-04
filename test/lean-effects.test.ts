@@ -54,7 +54,7 @@ describe("the Lean backend reads a command that writes effects", () => {
   });
 
   it("does not prove a state contract it cannot read, with or without effects", async () => {
-    // The order of booleans is not read, so the rule on the state has no theorem; the written state "a" breaks it, which only the schema's parse sees.
+    // The order of booleans is not read, so the rule on the state has no theorem; the written state false breaks it, which only the schema's parse sees.
     for (const effects of [true, false]) {
       const declaration = c.machine("ordered", {
         state: c.boolean().refine((flag: any) => flag.$gte(true)), command: c.boolean(), initial: [true],

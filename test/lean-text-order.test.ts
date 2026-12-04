@@ -50,7 +50,7 @@ describe("the Lean backend reads the order of strings", () => {
   });
 
   withLean("reads an enum and a literal, and the other three operators", async () => {
-    const Levels = c.object({ level: c.enum(["low", "mid", "high"]), floor: c.string() });
+    const Levels = c.object({ level: c.enum(["low", "mid", "high"]), floor: c.literal("a") });
     const declaration = c.machine("levels", {
       state: Levels, command: c.boolean(), initial: [{ level: "mid", floor: "a" }], update: (state: c.TermOf<c.Infer<typeof Levels>>) => ({ state: { level: state.level, floor: state.floor } }),
     } as never);
