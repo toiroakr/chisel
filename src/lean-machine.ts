@@ -86,6 +86,12 @@ function leaves(value: unknown, pick: (record: Record<string, unknown>) => strin
 
 const refuse = (what: string): never => { throw new Refusal(what); };
 
+// The promises a next state or an emitted command must meet are goals: a rule the translation cannot read has to make the obligation undetermined.
+function strictly<T>(scope: LeanScope, run: () => T): T {
+  scope.strict = true;
+  try { return run(); } finally { scope.strict = false; }
+}
+
 // The effects an update writes: a list of `effect(...)` records written out, or a choice between such lists.
 function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly Record<string, unknown>[]) => string): string {
   if (Array.isArray(value)) {
@@ -193,13 +199,13 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     return `theorem initial ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
   } });
   plans.push({ name: "state contract", build: () => inductive("state_contract", (scope, state) => {
-    const after = promises(stateSchema, state, "state", scope).filter(item => item.nfc === undefined || scope.nfc);
+    const after = strictly(scope, () => promises(stateSchema, state, "state", scope)).filter(item => item.nfc === undefined || scope.nfc);
     return after.map(item => item.prop);
   }, { next: "declared" }) });
   plans.push({ name: "emitted commands", build: () => inductive("emitted_commands", scope => {
     const list = commandsOf(scope);
     const item = "e";
-    const after = promises(commandSchema, item, "command", scope).filter(entry => entry.nfc === undefined || scope.nfc);
+    const after = strictly(scope, () => promises(commandSchema, item, "command", scope)).filter(entry => entry.nfc === undefined || scope.nfc);
     return `∀ ${item}, ${item} ∈ ${list} → ${conjunction(after.map(entry => entry.prop))}`;
   }, { next: "none" }) });
   specification.invariants.forEach(item => plans.push({ name: item.name, build: () => inductive("invariant", (scope, state) =>

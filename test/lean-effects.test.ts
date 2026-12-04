@@ -53,6 +53,19 @@ describe("the Lean backend reads a command that writes effects", () => {
     expect(proof.status).toBe("undetermined");
   });
 
+  it("does not prove a state contract it cannot read, with or without effects", async () => {
+    // String order is not read, so the rule on the state has no theorem; the written state "a" breaks it, which only the schema's parse sees.
+    for (const effects of [true, false]) {
+      const declaration = c.machine("ordered", {
+        state: c.string().refine(text => text.$gte("m")), command: c.boolean(), initial: ["z"],
+        update: () => (effects ? { effects: [c.effect("write", "a")] } : { state: "a" }),
+      } as never);
+      const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [] }), { backend: "lean", ...nowhere, search: false });
+      expect(proof.obligations.find(item => item.name === "state contract")).toMatchObject({ status: "undetermined" });
+      expect(proof.obligations.find(item => item.name === "state contract")!.reason).toMatch(/Lean has no translation of the order of string values/);
+    }
+  });
+
   it("states a state every effect leaves when the process may die, and only then", async () => {
     // The first of two effects writes steps 3; a process dying after it ends there, which is the state before the last effect.
     const written = async (crashes: boolean) => {

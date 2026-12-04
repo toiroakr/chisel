@@ -49,6 +49,8 @@ interface Scope {
   helpers: Set<string>;
   // Every number the models and rules write, as `numerator/denominator`: the places a decimal of a scale is cut between two whole steps.
   readonly constants: Set<string>;
+  // What a state or a command must meet after a step is proved, not assumed: an invariant the translation cannot read is then refused, not left out.
+  strict?: boolean;
 }
 
 const OPERATORS: Readonly<Record<string, string>> = { "<": "<", "<=": "≤", ">": ">", ">=": "≥", "==": "=", "!=": "≠" };
@@ -442,7 +444,7 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
     for (const rule of (schema as { invariants?: readonly Rule[] }).invariants ?? []) {
       try { add(proposition(rule, scope), {}, `${label}: invariant`); } catch (error) {
         // A record's rule is refused, not left out: what a state must meet after a step is these promises, and a record has no weaker reading.
-        if (!(error instanceof Refusal) || schema.kind === "record") throw error;
+        if (!(error instanceof Refusal) || schema.kind === "record" || scope.strict === true) throw error;
       }
     }
   } finally { scope.self = before; }
@@ -487,7 +489,7 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
         scope.self = { text: value, schema };
         try {
           for (const rule of (among as { invariants?: readonly Rule[] }).invariants ?? []) {
-            try { add(`(${guard} → ${proposition(rule, scope)})`, {}, `${label}@${item}: invariant`); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+            try { add(`(${guard} → ${proposition(rule, scope)})`, {}, `${label}@${item}: invariant`); } catch (error) { if (!(error instanceof Refusal) || scope.strict === true) throw error; }
           }
         } finally { scope.self = viewed; }
         for (const [name, field] of Object.entries(among.shape as Record<string, AnySchema>)) {
