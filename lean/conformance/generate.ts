@@ -10,6 +10,7 @@ import { holds, isDecimal, isTerm, rootTerm, termData } from "../../src/rule.js"
 import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
+import { Rational, roundedAt, type Rounding } from "../../src/exact.js";
 import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
 import { domainOf, integralBounds } from "../../src/domain.js";
 import { isEffectRecord, MachineFailure, MachineLimitError, runMachineOutcomes } from "../../src/machine.js";
@@ -1015,7 +1016,30 @@ writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({
   console.log(`${runs} run vectors: ${Object.entries(seen).map(([label, count]) => `${count} outcomes with ${label}`).join(", ")}`);
 }
 
-const VECTOR_VERSION = 4;
+{
+  // `roundedAt` of src/exact.ts on n / d at 0, 1 and 2 places, in every mode: the signs, the exact ties, both parities and a fraction that reduces, and a zero divisor
+  // (a Rational refuses it). `lake exe conformance` compares them with the source model and with the formula the translator writes for TLC.
+  const modes: Rounding[] = ["half-up", "half-down", "half-even", "up", "down", "ceiling", "floor"];
+  let rounds = 0, ties = 0, refused = 0;
+  for (const mode of modes) for (const scale of [0, 1, 2]) for (let n = -13; n <= 13; n++) for (const d of [-8, -6, -4, -3, -2, -1, 0, 1, 2, 3, 4, 6, 8, 12]) {
+    let expected: number | undefined;
+    try {
+      const rounded = roundedAt(new Rational(BigInt(n), BigInt(d)), scale, mode);
+      expected = Number(rounded.numerator * 10n ** BigInt(scale) / rounded.denominator);
+      if (rounded.numerator * 10n ** BigInt(scale) % rounded.denominator !== 0n) throw new Error("units are not whole");
+      // a tie: twice the scaled fraction is odd (n * 10^scale / d is a half of a whole number)
+      const scaled = BigInt(n) * 10n ** BigInt(scale), divisor = BigInt(d < 0 ? -d : d);
+      if (scaled % divisor !== 0n && (2n * (scaled < 0n ? -scaled : scaled)) % divisor === 0n && ((2n * (scaled < 0n ? -scaled : scaled)) / divisor) % 2n === 1n) ties++;
+    } catch { if (d !== 0) throw new Error(`round vector: ${n} / ${d} at ${scale} places in ${mode} is refused`); }
+    if (expected === undefined) refused++;
+    vectors.push({ kind: "round", mode, n, d, scale, failed: expected === undefined, ...(expected === undefined ? {} : { expected }) });
+    rounds++;
+  }
+  if (ties === 0 || refused === 0) throw new Error("round vectors: no tie or no zero divisor, so they would not test it");
+  console.log(`${rounds} round vectors (${ties} on a tie, ${refused} with a zero divisor)`);
+}
+
+const VECTOR_VERSION = 5;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0, ${exprAbsent} left out for holding an absent value), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 console.log(`${pairs.length} pairs written`);

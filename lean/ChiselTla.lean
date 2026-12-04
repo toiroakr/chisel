@@ -18,6 +18,7 @@ import ChiselTla.ProveEffects
 import ChiselTla.Budget
 import ChiselTla.Records
 import ChiselTla.Decimal
+import ChiselTla.Round
 import ChiselTla.Syntax
 import ChiselTla.Render
 import ChiselTla.Compile

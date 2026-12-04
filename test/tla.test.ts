@@ -239,8 +239,8 @@ describe("TLA+ translation of executable machines", () => {
 
     it("refuses an operator it does not translate, and says which it does", () => {
       const declaration = c.machine("halve", { state: Count, command: c.enum(["go"] as const), initial: [4],
-        update: value => ({ state: c.arithmetic("divide", value, 2) }) as never });
-      expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("it translates add, subtract and multiply of whole numbers only");
+        update: value => ({ state: c.concat("a", "b") }) as never });
+      expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("it translates add, subtract, multiply, divide and round of whole numbers only");
     });
   });
 
