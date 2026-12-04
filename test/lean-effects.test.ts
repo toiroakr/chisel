@@ -47,6 +47,22 @@ describe("the Lean backend reads a command that writes effects", () => {
     }
   });
 
+  withLean("does not keep the state contract where an effect writes a state the schema refuses", async () => {
+    const proof = await v.proveMachine(specifies(deploy({ overshoot: true })), { backend: "lean", lean, search: false });
+    expect(proof.obligations.find(item => item.name === "state contract")).toMatchObject({ status: "undetermined" });
+    expect(proof.status).toBe("undetermined");
+  });
+
+  it("states a state every effect leaves when the process may die, and only then", async () => {
+    // The first of two effects writes steps 3; a process dying after it ends there, which is the state before the last effect.
+    const written = async (crashes: boolean) => {
+      const proof = await v.proveMachine(specifies(deploy({ rollback: true }), crashes), { backend: "lean", ...nowhere, search: false });
+      return proof.obligations.find(item => item.name === "done only at ten")!.source!;
+    };
+    expect(await written(false)).not.toContain('"running", («v_state»).2');
+    expect(await written(true)).toContain('"running", («v_state»).2');
+  });
+
   it("is broken, with the trace of checkMachine, where the last effect writes a state the invariant refuses", async () => {
     const declaration = c.machine("deploy", {
       state: Deploy, command: Command, initial: [{ phase: "idle", steps: 0 }],

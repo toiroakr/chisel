@@ -85,6 +85,13 @@ describe("the Lean backend reads a transition over the records of a field", () =
         { state }),
     } as never);
     const proof = await v.proveMachine(v.specifyMachine(writes, { invariants: [], transitions: [grows] }), { backend: "lean", lean });
+    expect(names(proof)).toStrictEqual([
+      "initial: proved", "state contract: proved", "emitted commands: proved",
+      "a line never loses quantity: keys at lines distinct initially: proved",
+      "a line never loses quantity: keys at lines stay distinct: proved",
+      "a line never loses quantity: proved",
+    ]);
+    expect(proof.status).toBe("proved");
   });
 
   it("names the construct of an each it does not read", async () => {

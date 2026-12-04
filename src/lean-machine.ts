@@ -146,7 +146,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
       const declared = effects.flatMap((item, index) => Object.hasOwn(item, "failure") ? [written[index]!, failures[index]!] : [written[index]!]);
       const final = written.length === 0 ? S : written[written.length - 1]!;
       return parts(which === "final" ? [final] : which === "declared" ? declared
-        : [final, ...failures, ...(specification.crashes ? written.slice(0, -1).map((_, index) => before(index)) : [])]);
+        : [final, ...failures, ...(specification.crashes ? written.map((_, index) => before(index)) : [])]);
     });
   }, scope);
 
