@@ -221,6 +221,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         if (error instanceof MachineLimitError) {
           // The steps completed before the limit may already break a property.
           const done = error.steps as MachineStep<State, Command>[];
+          done.forEach((item, count) => observe(item.after, start, drawn, [...steps, ...done.slice(0, count + 1)]));
           let found: ReturnType<typeof violationOf>;
           try { found = violationOf(specification, done); }
           catch (inner) { if (!(inner instanceof EvaluationLimit)) throw inner; }
@@ -229,9 +230,13 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
           break;
         }
         if (!(error instanceof MachineFailure)) throw error;
+        const done = error.steps as MachineStep<State, Command>[];
+        done.forEach((item, count) => observe(item.after, start, drawn, [...steps, ...done.slice(0, count + 1)]));
         return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message, tapes);
       }
       steps.push(...taken);
+      // Before the violation is read, so a state that is a goal and also breaks a property still reaches the goal.
+      taken.forEach((item, count) => observe(item.after, start, drawn, [...steps.slice(0, steps.length - taken.length), ...taken.slice(0, count + 1)]));
       let found: ReturnType<typeof violationOf>;
       try { found = violationOf(specification, taken); }
       catch (error) {
@@ -240,7 +245,6 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         break;
       }
       if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, tapes, found.law);
-      taken.forEach((item, count) => observe(item.after, start, drawn, [...steps.slice(0, steps.length - taken.length), ...taken.slice(0, count + 1)]));
       if (stuckAt(state) === true) return broken(run + 1, start, drawn, steps, STUCK, tapes);
     }
   }

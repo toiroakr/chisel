@@ -163,7 +163,9 @@ describe("chisel machines", () => {
     const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "50", "--steps", "20"]));
     expect(text).toMatch(/reach three: reached \[("inc"|"reset"|,)+\]/);
     expect(text).toContain("reach too far: undetermined");
-    expect((await run(["model-check", file, "--engine", "tla"])).exitCode).toBe(1);
+    const refused = await run(["model-check", file, "--engine", "tla"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error)).toContain("does not check the reaches of climber");
   });
 
   it("refuses simulation options where they mean nothing", async () => {

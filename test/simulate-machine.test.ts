@@ -165,6 +165,12 @@ describe("simulateMachine", () => {
       expect(report.reached).toMatchObject([{ name: "at 0", status: "reached", trace: { start: 0, commands: [], steps: [] } }]);
     });
 
+    it("reaches a goal in the very state that breaks an invariant", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3)], invariants: [c.invariant<number>("below 3", state => state.$lt(3))] }), options);
+      expect(report.status).toBe("broken");
+      expect(report.reached).toMatchObject([{ name: "at 3", status: "reached" }]);
+    });
+
     it("keeps the goals a violation ended the walk after", () => {
       const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(1)], invariants: [c.invariant<number>("below 3", state => state.$lt(3))] }), options);
       expect(report.status).toBe("broken");
@@ -196,11 +202,12 @@ describe("simulateMachine", () => {
       expect(report.reason).toContain("not enumerated in full");
     });
 
-    it("shrinks a stuck trace and replays it as a run the machine can take", () => {
+    it("shrinks a stuck trace to the five commands it takes", () => {
       const specification = v.specifyMachine(climber, { terminal: state => state.$eq(9) });
-      const long = v.simulateMachine(specification, { seed: 3, runs: 50, steps: 50 });
+      const long = v.simulateMachine(specification, { seed: 4, runs: 50, steps: 50 });
       expect(long.counterexample!.commands).toStrictEqual(["inc", "inc", "inc", "inc", "inc"]);
-      if (long.shrunk) expect(long.shrunk.to).toBe(5);
+      expect(long.shrunk).toMatchObject({ to: 5 });
+      expect(long.shrunk).toStrictEqual({ from: 38, to: 5 });
     });
 
     it("answers exactly as before for a machine with neither", () => {
