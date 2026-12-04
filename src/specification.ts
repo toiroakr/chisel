@@ -216,7 +216,12 @@ export interface AdequacyReport {
   };
   readonly adequate: boolean;
   readonly verdict: Verdict;
+  // The stages a light check left out; absent from a full one.
+  readonly skipped?: readonly SkippedStage[];
 }
+
+export const SKIPPABLE_STAGES = ["disregards", "pairs", "ways", "walks", "constructions", "stops"] as const;
+export type SkippedStage = (typeof SKIPPABLE_STAGES)[number];
 
 export type Verdict = "satisfied" | "not_satisfied" | "undetermined";
 
@@ -396,6 +401,10 @@ export function isSpecification(value: unknown): value is Specification {
 }
 
 export interface CheckOptions {
+  // `light` leaves out the stages that search or prove (the disregards check,
+  // pairs, arms and ways, fold rewrites, construction proofs, stops) and names
+  // them in `skipped`; it never answers `satisfied`.
+  readonly level?: "light" | "full";
   readonly pairs?: { readonly obligations?: number; readonly candidates?: number };
   // How far the disregards check goes, a policy of the caller rather than of
   // the check: past either limit a row is not tried and is reported as such.
@@ -429,7 +438,14 @@ export async function check(
   );
   const definition = specification.examples.behavior;
   const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
-  const progress = (phase: string) => options.progress?.(`${definition.name}: ${phase}`);
+  const light = options.level === "light";
+  // A light check enters the first phase only: the others are skipped.
+  let started = false;
+  const progress = (phase: string) => {
+    if (light && started) return;
+    started = true;
+    options.progress?.(`${definition.name}: ${phase}`);
+  };
   progress("例の行を実行中");
   const walkRows: WalkRow[] = [];
   const stopRows: StopRow[] = [];
@@ -685,13 +701,15 @@ export async function check(
         if (failure === undefined) {
           verifiedInputs.add(inputTag);
           walkRows.push({ name: row.name, given: row.given, deps: standIns(row), expected: row.expect });
-          const disregard = await disregardBroken(
-            implementation,
-            row,
-            actual,
-            standIns(row),
-            limits,
-          );
+          const disregard = light
+            ? ({ kind: "held" } as const)
+            : await disregardBroken(
+                implementation,
+                row,
+                actual,
+                standIns(row),
+                limits,
+              );
           if (disregard.kind === "broken") {
             failures.push(disregard.failure);
           } else if (disregard.kind === "not checked") {
@@ -877,10 +895,12 @@ export async function check(
       .filter(drawn => !disregardsBorder(definition, drawn))
       .map(writtenCoverage),
   );
-  const pairAnalysis = pairCoverage(definition, specification.implementation, positions, guardPartitions, specification.examples.rows, {
-    obligations: positiveLimit("pairs.obligations", options.pairs?.obligations, PAIR_LIMIT),
-    candidates: positiveLimit("pairs.candidates", options.pairs?.candidates, combinations),
-  });
+  const pairAnalysis = light
+    ? { measure: { status: "partial", obligations: [], notRead: ["light level: pairs skipped"] } as PairMeasure }
+    : pairCoverage(definition, specification.implementation, positions, guardPartitions, specification.examples.rows, {
+        obligations: positiveLimit("pairs.obligations", options.pairs?.obligations, PAIR_LIMIT),
+        candidates: positiveLimit("pairs.candidates", options.pairs?.candidates, combinations),
+      });
   const pairGap = pairAnalysis.measure.obligations.some(pair => pair.status === "gap" || pair.status === "answer owed");
   const adequate =
     !pairGap &&
@@ -900,13 +920,15 @@ export async function check(
     borders.every(border => border.points.every(point => point.status !== "gap")) &&
     borders.every(border => border.beside?.status !== "not told");
 
+  // A light check measures neither, so the plans it would read stay unmade.
   progress("分岐と道筋を計測中");
-  const plans = plansOf(specification.implementation, combinations, wayLimit);
-  const toBeChangedFirst = changesFrom(specification.implementation, plans, wayLimit);
+  const plans = light ? new Map<unknown, WayPlan>() : plansOf(specification.implementation, combinations, wayLimit);
+  const toBeChangedFirst = light ? [] : changesFrom(specification.implementation, plans, wayLimit);
   progress("foldの書き換えを確かめ中");
-  const walks = walksOf(specification.implementation, walkRows, (expected, actual) => answers(definition, expected as Expected<AnyBehavior>, actual), given => tagOf(definition.input, given));
-  const arms = measureArms(specification.implementation, armsMet, armsOwed, combinations, plans, usableFakes);
-  const rulesMeasure = measureRules(specification.implementation, waysMet, waysOwed, combinations, plans, usableFakes);
+  const walks = light ? [] : walksOf(specification.implementation, walkRows, (expected, actual) => answers(definition, expected as Expected<AnyBehavior>, actual), given => tagOf(definition.input, given));
+  const notMeasured: Measure & RulesMeasure = { status: "unavailable", reason: "not measured", notRead: [definition.name] };
+  const arms = light && specification.implementation !== undefined ? notMeasured : measureArms(specification.implementation, armsMet, armsOwed, combinations, plans, usableFakes);
+  const rulesMeasure = light && specification.implementation !== undefined ? notMeasured : measureRules(specification.implementation, waysMet, waysOwed, combinations, plans, usableFakes);
   const lines = [
     ...(arms.status === "unavailable" ? [] : arms.arms),
     ...(rulesMeasure.status === "unavailable" ? [] : rulesMeasure.rules),
@@ -926,10 +948,10 @@ export async function check(
       ? { status: "complete" }
       : { status: "partial", notRead: unreadComparisons };
   progress("構築を証明中");
-  const constructions: ProofReport = specification.implementation === undefined ? { status: "undetermined", decisions: [] } : verify(specification.implementation, { candidates: combinations, ways: wayLimit });
+  const constructions: ProofReport = specification.implementation === undefined || light ? { status: "undetermined", decisions: [] } : verify(specification.implementation, { candidates: combinations, ways: wayLimit });
   progress("停止を調べ中");
-  const stops = stopsOf(specification.implementation, stopRows, { candidates: combinations, proof: constructions });
-  const verdict: Verdict =
+  const stops = light ? [] : stopsOf(specification.implementation, stopRows, { candidates: combinations, proof: constructions });
+  const found: Verdict =
     !adequate || armGap || constructions.status === "refuted" || walks.some(walk => walk.status === "not told") || stops.some(stop => stop.status === "may stop")
       ? "not_satisfied"
       : constructions.status !== "verified" || comparisons.status === "partial" ||
@@ -944,6 +966,8 @@ export async function check(
           (arms.status === "unavailable" && arms.reason === "not applicable")
         ? "satisfied"
         : "undetermined";
+  // What was left out may hold a gap, so no light run certifies a build.
+  const verdict: Verdict = light && found === "satisfied" ? "undetermined" : found;
 
   return {
     specification: specification.name,
@@ -993,6 +1017,7 @@ export async function check(
     measures: { arms, rules: rulesMeasure, comparisons, pairs: pairAnalysis.measure, constructions },
     adequate: verdict === "satisfied",
     verdict,
+    ...(light ? { skipped: SKIPPABLE_STAGES } : {}),
   };
 }
 

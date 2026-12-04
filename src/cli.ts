@@ -91,6 +91,9 @@ const checkCommand = defineCommand({
     json: arg(z.boolean().default(false), {
       description: "レポートをJSONで出力する",
     }),
+    level: arg(z.enum(["light", "full"]).default("full"), {
+      description: "light skips the searching and proving stages and never answers satisfied; full (default) runs everything",
+    }),
     disregardCombinations: arg(z.coerce.number().int().positive().optional(), {
       description: "disregardsの確認で試す組み合わせの上限（既定は255）",
     }),
@@ -111,7 +114,7 @@ const checkCommand = defineCommand({
       ...(args.disregardCombinations === undefined ? {} : { combinations: args.disregardCombinations }),
       ...(args.disregardCandidates === undefined ? {} : { candidates: args.disregardCandidates }),
     };
-    if (!args.json) {
+    if (!args.json && args.level === "full") {
       // Said before the measurement, which may take long and does not change it.
       const changes = targets.flatMap(target => modelChanges(target.specification, { feasibility: feasibilityOptions(args) }));
       if (changes.length > 0) {
@@ -123,6 +126,7 @@ const checkCommand = defineCommand({
     const reports = await Promise.all(
       targets.map(target =>
         check(target.specification, {
+          level: args.level,
           disregards,
           feasibility: feasibilityOptions(args),
           pairs: pairOptions(args),
@@ -791,6 +795,9 @@ function formatReport(report: AdequacyReport): string {
     lines.push(`  ✗ ${failure.name}: ${failure.message}`);
   }
 
+  if (report.skipped !== undefined) {
+    lines.push(`  skipped stages (--level light): ${report.skipped.join(", ")}`);
+  }
   lines.push(`充足度: ${verdictLabels[report.verdict]} (${report.verdict})`);
   return lines.join("\n");
 }
