@@ -42,9 +42,9 @@ export interface MachineReplayReport<State, Command> {
   // How many sequences were replayed, each from a reset.
   readonly replayed: number;
   readonly states: number;
-  readonly reason?: string;
+  readonly reason?: string | undefined;
   // The first sequence after which the code and the machine disagree: its last step is where.
-  readonly failure?: { readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
+  readonly failure?: { readonly trace?: number; readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
 }
 
 interface Node<State, Command> {
@@ -84,6 +84,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     readonly maxCommands?: number;
     readonly maxOutcomes?: number;
     readonly domainLimit?: number;
+    readonly traces?: readonly { readonly states: readonly Record<string, unknown>[] }[];
   } = {}): Promise<MachineReplayReport<State, Command>> {
   if (!isMachine(target) && !isMachineSpecification(target)) throw new SpecificationError("replayMachine takes a machine or its specification");
   const specification = (isMachineSpecification(target) ? target : specifyMachine(target as Machine<State, Command>)) as MachineSpecification<State, Command>;
@@ -92,7 +93,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     if (typeof subject[name] !== "function") throw new SpecificationError(`The subject has no ${name} function`);
   }
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
-  const injectFaults = options.faults ?? true;
+  const injectFaults = options.faults ?? options.traces === undefined;
   const maxReplays = positiveLimit(options.maxReplays, 10000, "maxReplays");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
@@ -142,6 +143,52 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     catch (error) { return [{ error }]; }
   };
 
+  const refusedIn = (steps: readonly MachineStep<State, Command>[]) => steps.some(step => {
+    const precondition = specification.requires[tagOf(machine.command as never, step.command) as string];
+    return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
+  });
+
+  const replayAll = async (traces: readonly { readonly states: readonly Record<string, unknown>[] }[]): Promise<MachineReplayReport<State, Command>> => {
+    let total = 0;
+    let why = traces.length ? undefined : "no traces";
+    for (const [number, { states }] of traces.entries()) {
+      total += states.length;
+      const all = states.map(({ "mbt::actionTaken": _action, "mbt::nondetPicks": _picks, ...rest }) => machine.state.parse(rest));
+      const first = all[0];
+      if (!first?.success) { why ??= `Trace ${number} starts at no state`; continue; }
+      const start = first.value;
+      const ch: Node<State, Command>[] = [];
+      let at = "";
+      let bad: string | undefined;
+      try {
+        for (let i = 1; i < states.length; i++) {
+          const next = all[i]!;
+          at = `Trace ${number}, step ${i}`;
+          const action = states[i]!["mbt::actionTaken"];
+          const tag = (machine.command as { discriminant?: string }).discriminant;
+          const cmd = action ? machine.command.parse(tag === undefined ? action : { ...states[i]!["mbt::nondetPicks"] as object, [tag]: action }) : undefined;
+          if (!next.success || !cmd?.success) { why ??= `${at}: ${next.success ? show(action) : "state"} is not of the machine`; break; }
+          const { result, error } = outcomesOf(ch.at(-1)?.state ?? start, cmd.value)[0]!;
+          if (result === undefined) { why ??= `${at}: ${error}`; break; }
+          if (!deepEqual(result.state, next.value)) { bad = `the machine does not reach ${show(next.value)}`; break; }
+          ch.push({ state: next.value, start, faults: [], command: cmd.value, mayThrow: refusedIn(result.steps) });
+        }
+      } catch (e) {
+        if (!(e instanceof EvaluationLimit)) throw e;
+        why ??= `${at}: ${e.message}`;
+      }
+      const failure = await replay(start, ch);
+      if (failure !== undefined || bad !== undefined) {
+        return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
+      }
+    }
+    return { status: why === undefined ? "passed" : "undetermined", replayed: traces.length, states: total, ...(why === undefined ? {} : { reason: why }) };
+  };
+
+  if (options.traces !== undefined) {
+    return replayAll(options.traces);
+  }
+
   for (const start of machine.initial) {
     if (contains(start)) continue;
     if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`; continue; }
@@ -159,13 +206,8 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         const faults = faultsOf(outcome.result.steps);
         if (faults.length > 0 && !injectFaults) continue;
         let refused: boolean;
-        try {
-          refused = outcome.result.steps.some(step => {
-            const tag = tagOf(machine.command as never, step.command);
-            const precondition = tag === undefined ? undefined : specification.requires[tag];
-            return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
-          });
-        } catch (error) {
+        try { refused = refusedIn(outcome.result.steps); }
+        catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
           continue;
