@@ -6,6 +6,7 @@ import { notesOfLaw, violationOf } from "./machine-check.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { SpecificationError } from "./behavior.js";
+import { deepEqual } from "./equal.js";
 import type { AnySchema } from "./schema.js";
 import { checks, mulberry32 } from "./world.js";
 
@@ -21,12 +22,17 @@ export interface SimulationReport<State, Command> {
   // Present when the counterexample was cut down from the walk that found it: how many commands that walk drew and how many remain.
   // `exhausted` says the search for a shorter trace stopped at `shrinkLimit` replays, so a shorter one may exist.
   readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
+  // One entry per declared goal, absent when the machine declares none. A goal a walk entered is `reached`, with the commands of that walk up to the state
+  // (not shrunk); every other goal is `undetermined`, never `unreached`, since sampling cannot show that no run gets there.
+  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "undetermined"; readonly trace?: MachineTrace<State, Command> })[];
 }
+
+const STUCK = "Stuck in a state that is not terminal: no command changes it";
 
 // Replays `commands` from `start`, each effect failing or the process dying as `tapes` says (a choice past the tape is an effect that succeeds, which is as much a run of the machine as one that fails),
 // and answers the first property it breaks, with the steps up to there. The same reading as the walk, so a replay is a real run.
 function replayed<State, Command>(specification: MachineSpecification<State, Command>, start: State, commands: readonly Command[],
-  tapes: readonly (readonly boolean[])[], maxCommands: number): { readonly reason: string; readonly steps: readonly MachineStep<State, Command>[]; readonly ran: number } | undefined {
+  tapes: readonly (readonly boolean[])[], maxCommands: number, stuckAt: (state: State) => boolean | undefined): { readonly reason: string; readonly steps: readonly MachineStep<State, Command>[]; readonly ran: number } | undefined {
   let state = start;
   const steps: MachineStep<State, Command>[] = [];
   for (const [index, command] of commands.entries()) {
@@ -53,14 +59,14 @@ function replayed<State, Command>(specification: MachineSpecification<State, Com
       if (found !== undefined) return { reason: found.reason, steps, ran: index + 1 };
     } catch (error) { if (error instanceof EvaluationLimit) return undefined; throw error; }
   }
-  return undefined;
+  return commands.length > 0 && stuckAt(state) === true ? { reason: STUCK, steps, ran: commands.length } : undefined;
 }
 
 // Drops commands from a violating walk, one and then two at a time, keeping a drop when a replay from the start breaks with the same
 // reason (not only the same invariant: a failed effect or a death that causes it is part of the reason). Each command keeps the faults
 // it drew in the walk, so a replay is a run the walk could have taken; a replay that breaks sooner ends the trace there.
 function shrunkTrace<State, Command>(specification: MachineSpecification<State, Command>, start: State, commands: readonly Command[],
-  tapes: readonly (readonly boolean[])[], original: readonly MachineStep<State, Command>[], reason: string, maxCommands: number, limit: number): {
+  tapes: readonly (readonly boolean[])[], original: readonly MachineStep<State, Command>[], reason: string, maxCommands: number, limit: number, stuckAt: (state: State) => boolean | undefined): {
     readonly commands: readonly Command[]; readonly steps: readonly MachineStep<State, Command>[]; readonly exhausted: boolean } {
   let kept = commands.map((command, index) => ({ command, tape: tapes[index] ?? [] }));
   let steps = original;
@@ -77,7 +83,7 @@ function shrunkTrace<State, Command>(specification: MachineSpecification<State, 
       replays++;
       const rest = kept.filter((_, index) => !dropped.includes(index));
       let found;
-      try { found = replayed(specification, start, rest.map(item => item.command), rest.map(item => item.tape), maxCommands); }
+      try { found = replayed(specification, start, rest.map(item => item.command), rest.map(item => item.tape), maxCommands, stuckAt); }
       catch (error) { if (error instanceof SpecificationError) continue; throw error; }
       if (found?.reason !== reason) continue;
       kept = rest.slice(0, found.ran);
@@ -118,21 +124,58 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
   if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads`);
-  if (specification.terminal !== undefined) throw new SpecificationError(`Machine ${specification.name} declares terminal, which only checkMachine reads`);
   const reproduce = `Use seed=${seed} to reproduce`;
   const random = mulberry32(seed);
-  const commands = domainOf(specification.machine.command as AnySchema, domainLimit).values as Command[];
+  const domain = domainOf(specification.machine.command as AnySchema, domainLimit);
+  const commands = domain.values as Command[];
   let incomplete: string | undefined;
   let total = 0;
+  // A goal is looked at in every state a walk is in, so the first trace to one is the walk's own shortest.
+  const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined }));
+  const observe = (state: State, start: State, drawn: readonly Command[], steps: readonly MachineStep<State, Command>[]) => {
+    for (const goal of goals) {
+      if (goal.found) continue;
+      try { if (checks(goal.goal.holds, state)) goal.found = { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` }; }
+      catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
+    }
+  };
+  const reachedOf = (): Pick<SimulationReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(item => ({
+    name: item.goal.name, ...notesOfLaw(item.goal), ...item.found ? { status: "reached" as const, trace: item.found } : { status: "undetermined" as const } })) };
+  // Whether no command, run with every effect succeeding, changes a state that is not terminal; undefined where that could not be read to the end.
+  // A command the schema does not enumerate might be the way out, so a domain cut short claims nothing.
+  const probed = new Map<string, { readonly state: State; readonly stuck: boolean | undefined }[]>();
+  const stuckAt = (state: State): boolean | undefined => {
+    if (specification.terminal === undefined || !domain.exhaustive) return false;
+    const key = JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
+    const bucket = probed.get(key) ?? [];
+    probed.set(key, bucket);
+    const known = bucket.find(item => deepEqual(item.state, state));
+    if (known) return known.stuck;
+    let stuck: boolean | undefined = true;
+    try {
+      if (checks(specification.terminal, state) !== false) stuck = false;
+      else for (const command of commands) {
+        const result = runMachine(specification.machine, state, command, { maxCommands, fails: () => false });
+        if (!deepEqual(result.state, state)) { stuck = false; break; }
+      }
+    } catch (error) {
+      if (!(error instanceof EvaluationLimit || error instanceof MachineLimitError || error instanceof MachineFailure)) throw error;
+      incomplete ??= error.message;
+      stuck = undefined;
+    }
+    bucket.push({ state, stuck });
+    return stuck;
+  };
+  if (specification.terminal !== undefined && !domain.exhaustive) incomplete = "the command schema is not enumerated in full, so a state no command changes is not looked for";
   const report = (completed: number): SimulationReport<State, Command> => ({
-    status: "undetermined", runs: completed, steps: total, seed, reproduce,
+    status: "undetermined", runs: completed, steps: total, seed, reproduce, ...reachedOf(),
     reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
   });
   // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
   const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, tapes: readonly (readonly boolean[])[], law?: LawNotes): SimulationReport<State, Command> => {
-    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
+    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, ...reachedOf(), counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
     if (options.shrink === false || commands.length < 2) return base;
-    const result = shrunkTrace(specification, start, commands, tapes, steps, reason, maxCommands, shrinkLimit);
+    const result = shrunkTrace(specification, start, commands, tapes, steps, reason, maxCommands, shrinkLimit, stuckAt);
     if (result.commands.length === commands.length && !result.exhausted) return base;
     return { ...base, counterexample: { start, commands: result.commands, steps: result.steps, reason, ...notesOfLaw(law) },
       shrunk: { from: commands.length, to: result.commands.length, ...(result.exhausted ? { exhausted: true as const } : {}) } };
@@ -146,6 +189,8 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       continue;
     }
     if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`, [], failed);
+    observe(start, start, [], []);
+    if (stuckAt(start) === true) return broken(0, start, [], [], STUCK, []);
   }
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
@@ -195,6 +240,8 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         break;
       }
       if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, tapes, found.law);
+      taken.forEach((item, count) => observe(item.after, start, drawn, [...steps.slice(0, steps.length - taken.length), ...taken.slice(0, count + 1)]));
+      if (stuckAt(state) === true) return broken(run + 1, start, drawn, steps, STUCK, tapes);
     }
   }
   return report(runs);
