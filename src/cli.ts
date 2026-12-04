@@ -41,6 +41,7 @@ import type { MachineSpecification } from "./machine-check.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
 import { reportDocument } from "./report-json.js";
+import { diagnosticLine, diagnostics, findDiagnostic, formatDiagnostic, searchDiagnostics } from "./diagnostics.js";
 import type {
   AdequacyReport,
   BorderCoverage,
@@ -251,7 +252,7 @@ const verifyCommand = defineCommand({
     const proofs = implementations.map(implementation => ({ behavior: implementation.behavior.name, ...verify(implementation, { candidates: args.candidates, ways: args.ways }) }));
     if (args.json) console.log(JSON.stringify(proofs, jsonReplacer, 2));
     else for (const proof of proofs) for (const decision of proof.decisions) {
-      console.log(decision.status === "verified" ? `${proof.behavior}/${decision.decision}: verified` : `${resolve(args.file)}: error CHISEL001: ${proof.behavior}/${decision.decision}: ${decision.status}: ${decision.reason}`);
+      console.log(decision.status === "verified" ? `${proof.behavior}/${decision.decision}: verified` : diagnosticLine("CHISEL001", resolve(args.file), `${proof.behavior}/${decision.decision}: ${decision.status}: ${decision.reason}`));
     }
     if (proofs.some(proof => proof.status !== "verified")) throw new Error("構築の保証を証明できないimplementationがあります");
   },
@@ -309,9 +310,33 @@ const equivalentCommand = defineCommand({
       const detail = result.status === "proved" ? `proved by Lean (axioms: ${result.axioms.join(", ") || "none"}; signed zero ${result.signedZero}; ${result.scope})`
         : result.status === "refuted" ? `refuted: input ${JSON.stringify(result.input, jsonReplacer)} answers ${JSON.stringify(result.left, jsonReplacer)} and ${JSON.stringify(result.right, jsonReplacer)}`
         : `undetermined: ${result.reason}`;
-      console.log(`${resolve(args.file)}: ${result.status === "proved" ? "equivalent" : "error CHISEL002"}: ${args.left}/${args.right}/${tag}: ${detail}`);
+      const where = `${args.left}/${args.right}/${tag}: ${detail}`;
+      console.log(result.status === "proved" ? `${resolve(args.file)}: equivalent: ${where}` : diagnosticLine("CHISEL002", resolve(args.file), where));
     }
     if (results.some(item => item.result.status !== "proved")) throw new Error("Some case was not proved equivalent");
+  },
+});
+
+const docCommand = defineCommand({
+  name: "doc",
+  description: "Explain a diagnostic code: its meaning, an example that triggers it and the usual fix (`--search <term>` lists the codes that match)",
+  args: z.object({
+    code: arg(z.string().optional(), { positional: true, description: "The diagnostic code, such as CHISEL001" }),
+    search: arg(z.string().optional(), { description: "List the codes whose title, meaning or fix contains this text" }),
+  }),
+  run: args => {
+    const known = diagnostics.map(entry => entry.code).join(", ");
+    if (args.search !== undefined) {
+      if (args.code !== undefined) throw new UsageError("<code> cannot be used with --search");
+      const found = searchDiagnostics(args.search);
+      if (found.length === 0) throw new Error(`No diagnostic code matches "${args.search}". Known codes: ${known}`);
+      for (const entry of found) console.log(`${entry.code}  ${entry.title}`);
+      return;
+    }
+    if (args.code === undefined) throw new UsageError(`Missing required argument <code>. Known codes: ${known}`);
+    const entry = findDiagnostic(args.code);
+    if (entry === undefined) throw new UsageError(`Unknown diagnostic code ${args.code}. Known codes: ${known}`);
+    console.log(formatDiagnostic(entry));
   },
 });
 
@@ -577,6 +602,7 @@ export const cli = defineCommand({
     run: runCommand,
     verify: verifyCommand,
     equivalent: equivalentCommand,
+    doc: docCommand,
     "model-check": modelCheckCommand,
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
