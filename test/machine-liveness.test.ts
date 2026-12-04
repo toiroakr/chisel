@@ -49,6 +49,19 @@ describe("liveness", () => {
     expect(v.checkMachine(counter)).toMatchObject({ status: "held" });
     expect(v.checkMachine(counter, { maxStates: 5 })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("maxStates") });
   });
+  it("does not call a fair command disabled where maxDepth cut its transition off", () => {
+    const Step = c.variants("type", { up: c.object({}), stay: c.object({}) });
+    const counter = v.specifyMachine(
+      c.machine("counter", { state: c.int().min(0).max(3), command: Step, initial: [0],
+        update: (state, command) => c.matchValue<typeof Step, never>(Step, command, {
+          up: () => ({ state: c.choose(state.$lt(3), state.$plus(1), state), commands: [] }),
+          stay: () => ({ state, commands: [] }),
+        } as never) }),
+      { liveness: [v.leadsTo<number>("reaches the top", state => state.$eq(0), state => state.$eq(3))], fair: ["up"] });
+    expect(v.checkMachine(counter).status).toBe("held");
+    // At depth 1 the transition of up from 1 to 2 is dropped: 1 must not look as if up were disabled there.
+    expect(v.checkMachine(counter, { maxDepth: 1 }).status).toBe("undetermined");
+  });
   it("refuses fair without liveness and an unknown command", () => {
     const machine = c.machine("m", { state: c.int().min(0).max(1), command: Command, initial: [0],
       update: state => ({ state }) as never });
@@ -68,6 +81,15 @@ describe("model-check liveness", () => {
     const result = await run();
     expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("Liveness");
     expect(result.exitCode).toBe(1);
+  });
+  it("does not write a lasso as an ITF trace", async () => {
+    const result = await run("--out-itf", resolve(import.meta.dirname, "fixtures/never-written.itf.json"));
+    expect(result.exitCode).toBe(1);
+    expect(String(result.error)).toContain("--out-itf does not write the liveness counterexample");
+  });
+  it("selects a liveness property by name", async () => {
+    expect((await run("--only", "a submitted order is paid")).exitCode).toBe(1);
+    expect(String((await run("--only", "nothing")).error)).toContain("Unknown property nothing");
   });
   it("is refused with --engine tla", async () => {
     expect((await run("--engine", "tla")).exitCode).toBe(1);

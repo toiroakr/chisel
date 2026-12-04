@@ -22,7 +22,7 @@ export function findLasso<Payload>(graph: {
   // A node whose commands were not all read: it is never taken as a state where a fair command is disabled.
   readonly unread: readonly boolean[];
   readonly premise: readonly boolean[];
-  // false only where the conclusion is known not to hold.
+  // true only where the conclusion is known not to hold.
   readonly avoided: readonly boolean[];
   readonly fair: readonly string[];
 }): Lasso<Payload> | undefined {

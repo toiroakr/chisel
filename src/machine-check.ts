@@ -295,6 +295,8 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     let moves: boolean | undefined = false;
     const edges: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[] = [];
     graph[index] = edges;
+    // A transition dropped at maxDepth or maxStates may have been the one that takes a fair command.
+    let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
       for (const outcome of runMachineOutcomes(specification.machine, path.state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
         transitions++;
@@ -338,10 +340,12 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         if (known !== undefined) { edge(known); continue; }
         if (path.depth === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
+          omitted = true;
           continue;
         }
         if (stateCount === maxStates) {
           incomplete ??= `Reached maxStates (${maxStates}) before exploring every reachable state`;
+          omitted = true;
           continue;
         }
         remember(next);
@@ -349,7 +353,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         edge(queue.length - 1);
       }
     }
-    unreadNodes[index] = moves === undefined;
+    unreadNodes[index] = moves === undefined || omitted;
     if (moves === false && specification.terminal !== undefined && commands.exhaustive) {
       let terminal: boolean | undefined;
       try { terminal = checks(specification.terminal, path.state); }
