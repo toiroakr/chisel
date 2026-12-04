@@ -496,6 +496,12 @@ describe("reporting which reach goals the real implementation entered", () => {
     expect(report.reached![0]).toStrictEqual({ name: "shipped", status: "undetermined" });
   });
 
+  it("does not count a goal that holds only in the state the subject was reset to", async () => {
+    const atStart = v.specifyMachine(orders, { reaches: [v.reach<Order>("created", state => state.status.$eq("created"))] });
+    const report = await v.replayMachine(atStart, subjectOf().subject, { traces: [toPaid] });
+    expect(report.reached).toStrictEqual([{ name: "created", status: "unreached" }]);
+  });
+
   it("never changes the status: a goal no trace entered leaves a passed replay passed", async () => {
     const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid] });
     expect(report.status).toBe("passed");
