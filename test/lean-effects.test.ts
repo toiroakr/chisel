@@ -66,6 +66,15 @@ describe("the Lean backend reads a command that writes effects", () => {
     }
   });
 
+  it("leaves emitted commands proved where nothing is emitted, though a rule on the command is not read", async () => {
+    const declaration = c.machine("quiet", {
+      state: c.int().min(0).max(3), command: c.string().refine(text => text.$gte("m")), initial: [0],
+      update: (state: c.TermOf<number>) => ({ state }),
+    } as never);
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [] }), { backend: "lean", ...nowhere, search: false });
+    expect(proof.obligations.find(item => item.name === "emitted commands")!.reason).toMatch(/no lean executable/);
+  });
+
   it("states a state every effect leaves when the process may die, and only then", async () => {
     // The first of two effects writes steps 3; a process dying after it ends there, which is the state before the last effect.
     const written = async (crashes: boolean) => {

@@ -138,6 +138,12 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   // The states a leaf's command may end in. `final`: every effect succeeded (the last effect's state, or the state itself with none); `ends`: also each
   // effect failing (its failure state, else the state before it) and, with `crashes`, the process dying after each; `declared`: every state the
   // effects write, which `follow` reads against the schema before the first effect runs.
+  // Whether some leaf writes a command that may be emitted: with none, `emitted commands` is a vacuous goal and an unread rule on the command is no gap.
+  const emits = (() => {
+    let found = false;
+    try { leaves(machine.update, record => { if (record.commands !== undefined && !(Array.isArray(record.commands) && record.commands.length === 0)) found = true; return ""; }, fresh()); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    return found;
+  })();
   type Which = "final" | "ends" | "declared";
   const overEnds = (scope: LeanScope, which: Which, statement: (state: string) => string | readonly string[]): string => leaves(machine.update, record => {
     const parts = (states: readonly string[]) => conjunction([...new Set(states)].flatMap(state => { const written = statement(state); return typeof written === "string" ? [written] : written; }));
@@ -205,7 +211,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   plans.push({ name: "emitted commands", build: () => inductive("emitted_commands", scope => {
     const list = commandsOf(scope);
     const item = "e";
-    const after = strictly(scope, () => promises(commandSchema, item, "command", scope)).filter(entry => entry.nfc === undefined || scope.nfc);
+    const after = (emits ? strictly(scope, () => promises(commandSchema, item, "command", scope)) : promises(commandSchema, item, "command", scope)).filter(entry => entry.nfc === undefined || scope.nfc);
     return `∀ ${item}, ${item} ∈ ${list} → ${conjunction(after.map(entry => entry.prop))}`;
   }, { next: "none" }) });
   specification.invariants.forEach(item => plans.push({ name: item.name, build: () => inductive("invariant", (scope, state) =>
