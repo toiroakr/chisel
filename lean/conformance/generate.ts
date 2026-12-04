@@ -536,13 +536,13 @@ const stepM = (value: unknown, scope: Scope, target?: any, result = false): Json
     switch (node.kind) {
       case "choose": return { t: "choose", c: ruleM(node.condition, scope), yes: stepM(node.yes, scope, target, result), no: stepM(node.no, scope, target, result) };
       case "bind": return { t: "bind", name: node.name, value: termM(node.value, scope), body: stepM(node.body, bound(scope, node.name, node.schema as Schema), target, result) };
-      case "map": return { t: "map", of: termM(node.values, scope), name: node.name, body: stepM(node.body, bound(scope, node.name, node.element as Schema)) };
+      case "map": return { t: "map", of: termM(node.values, scope), name: node.name, body: stepM(node.body, bound(scope, node.name, node.element as Schema), (node as any).output) };
       case "operation": {
         const op = arithSymbol[node.operator];
         if (op === undefined) throw new Error(`no expression form for ${node.operator}`);
         return { t: "arith", op, l: stepM(node.left, scope), r: stepM(node.right, scope) };
       }
-      case "construct": return stepM(node.schema.parse(node.value).value, scope);
+      case "construct": return stepM(node.schema.parse(node.value).value, scope, node.schema);
       default: throw new Error(`no expression form for ${node.kind}`);
     }
   }

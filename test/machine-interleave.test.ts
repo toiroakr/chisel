@@ -400,7 +400,7 @@ describe("a state with a field that may be left out", () => {
       state: Flags, command: c.enum(["go"] as const), initial: [{}],
       update: (() => ({ effects: [c.effect<FlagsState>("set", { b: true })] })) as never,
     });
-    const specification = c.specifyMachine(flagging, { invariants: [c.invariant<FlagsState>("b is never true", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))] });
+    const specification = c.specifyMachine(flagging, { invariants: [c.invariant<FlagsState>("the state is never exactly { b: true }", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))] });
     expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
     expect((await c.checkInterleavingsTla(specification, { copies: ["go"] })).status).toBe("broken");
   });

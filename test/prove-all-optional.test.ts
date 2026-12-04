@@ -25,5 +25,15 @@ describe("an inductive proof of a state or a command whose fields may all be lef
     const declaration = c.machine("all optional command", { state: c.boolean(), command: c.object({ n: c.int().min(0).max(1).optional() }), initial: [false], update: state => ({ state }) });
     const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants: [c.invariant<boolean>("false", state => state.$eq(false))] }));
     expect(proof).toMatchObject({ status: "proved" });
+    expect((proof as { source?: string }).source ?? "").toContain("<<>>");
+  }, 60_000);
+
+  it("refuses to compare a record, which may be the empty function, with an array", async () => {
+    const Items = c.array(c.int().min(0).max(1)).max(1);
+    const Boxed = c.object({ table: c.record(Items), items: Items });
+    const declaration = c.machine("record against array", { state: Boxed, command: c.boolean(), initial: [{ table: {}, items: [] }], update: state => ({ state }) });
+    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof Boxed>>("differ", state => (state.table as never as { $ne(v: unknown): never }).$ne(state.items))] }));
+    expect(proof.status).toBe("undetermined");
+    expect(proof.reason).toContain("an object whose fields may all be left out with an array");
   }, 60_000);
 });

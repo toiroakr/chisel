@@ -55,6 +55,7 @@ function render(value: unknown, depth = 0, schema?: AnySchema): string {
     const shape = schema.kind === "object" ? sum.shape : typeof tag === "string" ? sum.variants?.[tag]?.shape : undefined;
     if (shape !== undefined) return renderFields(Object.entries(value as object).map(([name, item]) => [name, render(item, depth + 1, shape[name])] as const), depth, Object.keys(shape).length > 0 ? "<<>>" : "{{}}");
   }
+  if (schema?.kind === "record" && value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return "<<>>";
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "number" || typeof value === "bigint") return String(value);

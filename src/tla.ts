@@ -470,7 +470,7 @@ export class Compiler {
         throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
-      const bound = this.value(node.value, names);
+      const bound = this.value(node.value, names, false, node.schema as AnySchema);
       // The body reads the local under the schema it was bound under, which is what makes arithmetic on an integer local a whole number.
       const outer = this.locals.get(node.name);
       this.locals.set(node.name, node.schema as AnySchema);
@@ -489,7 +489,7 @@ export class Compiler {
       }
       const sequence = this.value(node.values, names);
       const index = `index${this.next++}`;
-      const body = this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]));
+      const body = this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]), false, node.output as AnySchema);
       return `[${index} \\in 1..Len(${sequence}) |-> ${body}]`;
     }
     if (node?.kind === "construct") {
@@ -965,6 +965,7 @@ const MIXED_EMPTY = "TLA+ translation cannot compare an object whose fields may 
 
 function mayHoldNoField(schema: AnySchema | undefined): boolean {
   const inner = unwrapped(schema);
+  if (inner?.kind === "record") return true;
   if (inner?.kind !== "object") return false;
   const fields = Object.values((inner as ObjectSchema<ObjectShape>).shape) as AnySchema[];
   return fields.length > 0 && fields.every(field => field.kind === "optional");
