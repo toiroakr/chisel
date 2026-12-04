@@ -136,6 +136,29 @@ describe("chisel machines", () => {
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "order fulfillment", status: "held" }]);
   });
 
+  it("simulates a machine with a seed, never answers held, and prints how to reproduce it", async () => {
+    const file = fixture("test/fixtures/simulate-counter.spec.ts");
+    const broken = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
+    expect(broken.exitCode).toBe(1);
+    expect(JSON.parse(stdoutOf(broken))).toMatchObject([{ name: "big counter", status: "broken", seed: 1, reproduce: "Use seed=1 to reproduce",
+      counterexample: { start: 0, reason: "Invariant below 3 failed" } }]);
+    expect(JSON.parse(stdoutOf(broken))[0].counterexample.commands.slice(-3)).toStrictEqual(["inc", "inc", "inc"]);
+    const same = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
+    expect(stdoutOf(same)).toBe(stdoutOf(broken));
+    const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "2", "--steps", "1"]));
+    expect(text).toContain("big counter: undetermined (2 runs, 2 steps)");
+    expect(text).toContain("sampled 2 runs, no violation");
+    expect(text).toContain("Use seed=1 to reproduce");
+  });
+
+  it("refuses simulation options where they mean nothing", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    expect((await run(["model-check", file, "--runs", "5"])).exitCode).toBe(1);
+    expect((await run(["model-check", file, "--seed", "1", "--engine", "tla"])).exitCode).toBe(1);
+    expect((await run(["model-check", file, "--seed", "-1"])).exitCode).toBe(2);
+    expect((await run(["model-check", file, "--simulate", "--max-states", "5"])).exitCode).toBe(1);
+  });
+
   it("prints what each command does in each state of the declared columns", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const text = stdoutOf(await run(["model-check", file]));

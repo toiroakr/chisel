@@ -116,7 +116,7 @@ export interface MachineReport<State, Command> {
   readonly matrix?: MachineMatrix<Command>;
 }
 
-function violation<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): string | undefined {
+export function violation<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): string | undefined {
   for (const step of steps) {
     const failed = step.performed?.find(item => item.outcome === "failed");
     const stopped = failed !== undefined || step.died !== undefined;
