@@ -18,6 +18,8 @@ export interface MachineSpecification<State, Command> {
   readonly invariants: readonly Invariant[];
   readonly transitions: readonly Transition[];
   readonly reaches: readonly Reach[];
+  // Where the machine may rest: a state that is not terminal and that no command changes is stuck (`checkMachine`).
+  readonly terminal?: unknown;
   readonly requires: Readonly<Record<string, unknown>>;
   readonly columns: readonly string[];
   readonly crashes: boolean;
@@ -52,6 +54,9 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   readonly transitions?: readonly Transition[];
   // States some run must reach (`reach(name, state => …)`): `checkMachine` reports each as reached, with the shortest commands to it, or not.
   readonly reaches?: readonly Reach[];
+  // The states the machine may end in (`state => state.phase.$eq("closed")`). With it, `checkMachine` reports as `broken`, with the shortest commands to it,
+  // a reachable state that is not terminal and that no command changes.
+  readonly terminal?: (state: TermOf<State>) => unknown;
   readonly requires?: Requires<State, Command>;
   readonly columns?: readonly (keyof State & string)[];
   // Also explore the process dying before the first effect of a command and after each effect.
@@ -91,7 +96,8 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     });
   }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
-    invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [], requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
+    invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
+    ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }) };
 }
 
@@ -183,14 +189,18 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     seen.set(key, [...seen.get(key) ?? [], state]);
     stateCount++;
   };
-  const trace = (index: number, command: Command, steps: readonly MachineStep<State, Command>[]) => {
-    const commands: Command[] = [command];
-    const allSteps: MachineStep<State, Command>[][] = [[...steps]];
+  const pathTo = (index: number) => {
+    const commands: Command[] = [];
+    const allSteps: MachineStep<State, Command>[][] = [];
     for (let current: number | undefined = index; current !== undefined; current = queue[current]!.parent) {
       const item = queue[current]!;
       if (item.parent !== undefined) { commands.unshift(item.command!); allSteps.unshift([...item.steps]); }
     }
     return { commands, steps: allSteps.flat() };
+  };
+  const trace = (index: number, command: Command, steps: readonly MachineStep<State, Command>[]) => {
+    const path = pathTo(index);
+    return { commands: [...path.commands, command], steps: [...path.steps, ...steps] };
   };
   let incomplete: string | undefined;
   const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, unread: false }));
@@ -246,6 +256,8 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   let transitions = 0;
   for (let index = 0; index < queue.length; index++) {
     const path = queue[index]!;
+    // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
+    let moves: boolean | undefined = false;
     for (const [commandIndex, command] of commandList.entries()) {
       for (const outcome of runMachineOutcomes(specification.machine, path.state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
         transitions++;
@@ -258,6 +270,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
+          moves = undefined;
           continue;
         }
         if (broken || (failure && !(failure instanceof MachineLimitError))) return {
@@ -268,9 +281,12 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         };
         if (failure instanceof MachineLimitError) {
           incomplete ??= failure.message;
+          moves = undefined;
           continue;
         }
         if (result === undefined) continue;
+        const clean = steps.every(step => step.died === undefined && !step.performed?.some(item => item.outcome === "failed"));
+        if (clean && !deepEqual(path.state, result.state) && moves === false) moves = true;
         if (specification.columns.length > 0) {
           const tag = tagOf(specification.machine.command as never, command);
           const precondition = tag === undefined ? undefined : specification.requires[tag];
@@ -292,6 +308,16 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         remember(next);
         queue.push({ state: next, depth: path.depth + 1, start: path.start, parent: index, command, steps });
       }
+    }
+    if (moves === false && specification.terminal !== undefined && commands.exhaustive) {
+      let terminal: boolean | undefined;
+      try { terminal = checks(specification.terminal, path.state); }
+      catch (error) {
+        if (!(error instanceof EvaluationLimit)) throw error;
+        incomplete ??= error.message;
+      }
+      if (terminal === false) return { status: "broken", states: stateCount, transitions,
+        counterexample: { start: path.start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) };
     }
   }
   if (!commands.exhaustive) incomplete ??= `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
