@@ -38,6 +38,7 @@ import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, isMachineSpecification } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
+import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
@@ -351,6 +352,19 @@ const docCommand = defineCommand({
   },
 });
 
+const docsCommand = defineCommand({
+  name: "docs",
+  description: "Write Markdown for each machine in a file: its state, commands, invariants, transitions, goals and liveness, from what the declarations already hold",
+  args: z.object({
+    file: fileArg,
+    name: arg(z.string().optional(), { description: "Only the machine specification with this name" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit for loading the module (milliseconds)" }),
+  }),
+  run: async args => {
+    console.log((await loadSpecifications(args.file, args.name)).map(machineDocs).join("\n").trimEnd());
+  },
+});
+
 const modelCheckCommand = defineCommand({
   name: "model-check",
   description: "有限コマンド領域の全到達状態を検査する",
@@ -651,6 +665,7 @@ export const cli = defineCommand({
     verify: verifyCommand,
     equivalent: equivalentCommand,
     doc: docCommand,
+    docs: docsCommand,
     "model-check": modelCheckCommand,
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
