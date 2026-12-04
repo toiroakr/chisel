@@ -49,9 +49,8 @@ interface Plan {
 function leaves(value: unknown, pick: (record: Record<string, unknown>) => string, scope: LeanScope): string {
   const node = nodeOf(value);
   if (node === undefined) {
-    if (isEffectRecord(value)) return refuse("a command with effects (an effect is a choice of outcomes the Lean backend does not read)");
+    if (isEffectRecord(value)) return refuse("an update that is an effect, not a record with a state or effects");
     if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("an update that is not a record with a state");
-    if (Object.hasOwn(value as object, "effects")) return refuse("a command with effects (an effect is a choice of outcomes the Lean backend does not read)");
     return pick(value as Record<string, unknown>);
   }
   if (node.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${leaves(node.yes, pick, scope)} else ${leaves(node.no, pick, scope)})`;
@@ -64,6 +63,17 @@ function leaves(value: unknown, pick: (record: Record<string, unknown>) => strin
 }
 
 const refuse = (what: string): never => { throw new Refusal(what); };
+
+// The effects an update writes: a list of `effect(...)` records written out, or a choice between such lists.
+function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly Record<string, unknown>[]) => string): string {
+  if (Array.isArray(value)) {
+    if (!value.every(item => isEffectRecord(item))) return refuse("an effect that is not written out as effect(...) (a choice or a bound value in the list of effects)");
+    return build(value as Record<string, unknown>[]);
+  }
+  const node = nodeOf(value);
+  if (node?.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${effectLists(node.yes, scope, build)} else ${effectLists(node.no, scope, build)})`;
+  return refuse("effects that are neither a list written out nor a choice between such lists");
+}
 
 export async function proveMachineWithLean<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions = {}): Promise<LeanMachineProof> {
   const machine = specification.machine;
@@ -91,12 +101,54 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     return list(record.commands ?? []);
   }, scope);
 
-  // A theorem over a state and command that keep the schemas' promises and the invariants, and the state the command leads to.
-  const inductive = (name: string, statement: (scope: LeanScope) => string | readonly string[], withInvariants = true, withNext = true): string => {
+  // Whether some leaf of the update writes `effects`: the state a command ends in is then one of several (each effect may fail), not one expression.
+  const effectful = (() => {
+    let found = false;
+    try { leaves(machine.update, record => { if (Object.hasOwn(record, "effects")) found = true; return ""; }, fresh()); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    return found;
+  })();
+  // The states a leaf's command may end in. `final`: every effect succeeded (the last effect's state, or the state itself with none); `ends`: also each
+  // effect failing (its failure state, else the state before it) and, with `crashes`, the process dying after each; `declared`: every state the
+  // effects write, which `follow` reads against the schema before the first effect runs.
+  type Which = "final" | "ends" | "declared";
+  const overEnds = (scope: LeanScope, which: Which, statement: (state: string) => string | readonly string[]): string => leaves(machine.update, record => {
+    const parts = (states: readonly string[]) => conjunction([...new Set(states)].flatMap(state => { const written = statement(state); return typeof written === "string" ? [written] : written; }));
+    if (!Object.hasOwn(record, "effects")) {
+      if (!Object.hasOwn(record, "state")) return refuse("an update that writes no state");
+      return parts([constructed(stateSchema, record.state, scope)]);
+    }
+    return effectLists(record.effects, scope, effects => {
+      const written = effects.map(item => constructed(stateSchema, item.state, scope));
+      const before = (index: number) => index === 0 ? S : written[index - 1]!;
+      const failures = effects.map((item, index) => Object.hasOwn(item, "failure") ? constructed(stateSchema, item.failure, scope) : before(index));
+      const declared = effects.flatMap((item, index) => Object.hasOwn(item, "failure") ? [written[index]!, failures[index]!] : [written[index]!]);
+      const final = written.length === 0 ? S : written[written.length - 1]!;
+      return parts(which === "final" ? [final] : which === "declared" ? declared
+        : [final, ...failures, ...(specification.crashes ? written.slice(0, -1).map((_, index) => before(index)) : [])]);
+    });
+  }, scope);
+
+  interface Run {
+    // The state the command starts in keeps the invariants (default true).
+    readonly invariants?: boolean;
+    // Which states the statement speaks of: none, the one a command without effects leads to (every state with effects, as `which` says).
+    readonly next?: "none" | Which;
+    // Further facts about the state the command starts in.
+    readonly assume?: (scope: LeanScope) => LeanHypothesis[];
+  }
+
+  // A theorem over a state and command that keep the schemas' promises and the invariants, and the state(s) the command leads to.
+  const inductive = (name: string, statement: (scope: LeanScope, state: string) => string | readonly string[], run: Run = {}): string => {
     const scope = fresh();
-    const extra = withInvariants ? invariantsOn(scope, S) : [];
-    const next = withNext ? nextOf(scope) : undefined;
-    const written = statement(scope);
+    const extra = [...(run.invariants === false ? [] : invariantsOn(scope, S)), ...(run.assume?.(scope) ?? [])];
+    const which = run.next ?? "ends";
+    if (which !== "none" && effectful) {
+      const goal = overEnds(scope, which, state => statement(scope, state));
+      const { binders, preamble, unpack } = assemble(input, scope, extra);
+      return `${preamble}theorem ${name} ${binders} :\n    ${goal} := by\n  ${unpack}${STEP}\n#print axioms ${name}\n`;
+    }
+    const next = which === "none" ? undefined : nextOf(scope);
+    const written = statement(scope, N);
     const parts = typeof written === "string" ? [written] : written;
     const goal = conjunction(parts);
     const proof = parts.length > 1 ? `(refine ⟨${parts.map(() => "?_").join(", ")}⟩) <;> (${STEP})` : STEP;
@@ -115,28 +167,28 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     });
     return `theorem initial ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
   } });
-  plans.push({ name: "state contract", build: () => inductive("state_contract", scope => {
-    const after = promises(stateSchema, N, "state", scope).filter(item => item.nfc === undefined || scope.nfc);
+  plans.push({ name: "state contract", build: () => inductive("state_contract", (scope, state) => {
+    const after = promises(stateSchema, state, "state", scope).filter(item => item.nfc === undefined || scope.nfc);
     return after.map(item => item.prop);
-  }) });
+  }, { next: "declared" }) });
   plans.push({ name: "emitted commands", build: () => inductive("emitted_commands", scope => {
     const list = commandsOf(scope);
     const item = "e";
     const after = promises(commandSchema, item, "command", scope).filter(entry => entry.nfc === undefined || scope.nfc);
     return `∀ ${item}, ${item} ∈ ${list} → ${conjunction(after.map(entry => entry.prop))}`;
-  }, true, false) });
-  specification.invariants.forEach(item => plans.push({ name: item.name, build: () => inductive("invariant", scope =>
-    withSelf({ text: N, schema: stateSchema }, scope, () => proposition(item.holds as never, scope))) }));
+  }, { next: "none" }) });
+  specification.invariants.forEach(item => plans.push({ name: item.name, build: () => inductive("invariant", (scope, state) =>
+    withSelf({ text: state, schema: stateSchema }, scope, () => proposition(item.holds as never, scope))) }));
   specification.transitions.forEach(item => plans.push({ name: item.name, build: () => {
     if (item.each !== undefined) return refuse("a transition over the records of a field (`each`)");
-    return inductive("transition", scope => withLocal("before", { text: S, schema: stateSchema }, scope, () =>
-      withLocal("after", { text: N, schema: stateSchema }, scope, () => `(${S} = ${N} ∨ ${proposition(item.holds as never, scope)})`)));
+    return inductive("transition", (scope, state) => withLocal("before", { text: S, schema: stateSchema }, scope, () =>
+      withLocal("after", { text: state, schema: stateSchema }, scope, () => `(${S} = ${state} ∨ ${proposition(item.holds as never, scope)})`)));
   } }));
   for (const [tag, rule] of Object.entries(specification.requires)) {
     const guard = () => `(${leanTag(commandSchema, C)} = ${JSON.stringify(tag)})`;
     const pre = (scope: LeanScope) => withLocal("state", { text: S, schema: stateSchema }, scope, () => withLocal("command", { text: C, schema: commandSchema }, scope, () => proposition(rule as never, scope)));
-    plans.push({ name: `${tag} precondition allows the change`, build: () => inductive("allows", scope => `(${guard()} → (${S} = ${N} ∨ ${pre(scope)}))`) });
-    plans.push({ name: `${tag} precondition forces the change`, build: () => inductive("forces", scope => `(${guard()} → (¬ ${pre(scope)} ∨ ¬ (${S} = ${N})))`) });
+    plans.push({ name: `${tag} precondition allows the change`, build: () => inductive("allows", (scope, state) => `(${guard()} → (${S} = ${state} ∨ ${pre(scope)}))`) });
+    plans.push({ name: `${tag} precondition forces the change`, build: () => inductive("forces", (scope, state) => `(${guard()} → (¬ ${pre(scope)} ∨ ¬ (${S} = ${state})))`, { next: "final" }) });
   }
 
   // A violation the bounded checker finds is a real run: `broken` says so with the trace, and no Lean is asked.

@@ -118,11 +118,12 @@ describe("proveMachine with the Lean backend", () => {
   });
 
   it("names what the translation does not read, per obligation, instead of proving it", async () => {
+    // A command with effects is read now: with no `lean` the obligation is undetermined for that, not for want of a translation.
     const declaration = c.machine("effectful", { state: c.int().min(0).max(3), command: c.boolean(), initial: [0],
       update: (state: c.TermOf<number>) => ({ effects: [c.effect("write", state.$plus(1))] }) } as never);
     const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [c.invariant<number>("small", state => state.$lte(3))] }), { backend: "lean", ...nowhere, search: false });
     expect(proof.status).toBe("undetermined");
-    expect(proof.obligations.find(item => item.name === "small")?.reason).toMatch(/Lean has no translation of a command with effects/);
+    expect(proof.obligations.find(item => item.name === "small")?.reason).toMatch(/no lean executable was found/);
   });
 
   it("states each obligation as a theorem over the schema's values", async () => {
