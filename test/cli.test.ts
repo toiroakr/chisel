@@ -1012,6 +1012,15 @@ describe("chisel prove-machine --backend lean", () => {
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "open counter", backend: "lean", status: "proved", obligations: expect.arrayContaining([expect.objectContaining({ name: "initial", status: "proved" })]) }]);
   }, 60_000);
 
+  it("prints the counterexample to induction of an invariant that is not inductive", async () => {
+    const file = fixture("examples/non-inductive-machine.spec.ts");
+    const text = await run(["prove-machine", file, "--backend", "lean", "--lean", "/nonexistent/lean"]);
+    expect(text.exitCode).toBe(1);
+    expect(stdoutOf(text)).toMatch(/counterexample to induction: state 1, command false → 3 breaks never three \(state not reached\)/);
+    const json = await run(["prove-machine", file, "--backend", "lean", "--lean", "/nonexistent/lean", "--json"]);
+    expect(JSON.parse(stdoutOf(json))).toMatchObject([{ status: "undetermined", induction: { invariant: "never three", state: 1, next: 3, reached: false } }]);
+  });
+
   it("rejects a backend it does not have", async () => {
     expect((await run(["prove-machine", spec, "--backend", "coq"])).exitCode).toBe(2);
   });

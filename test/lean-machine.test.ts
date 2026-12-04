@@ -77,6 +77,38 @@ describe("proveMachine with the Lean backend", () => {
     expect(proof.obligations.filter(item => item.status === "undetermined").map(item => item.name)).toStrictEqual(["never three"]);
   });
 
+  describe("the counterexample to induction", () => {
+    // From 0 in steps of 2 the state is never 3, but 1 (which satisfies "not 3") steps to 3.
+    const evens = () => c.machine("evens", { state: c.int().min(0).max(10), command: c.boolean(), initial: [0],
+      update: state => ({ state: c.choose(state.$lte(8), state.$plus(2), state) }) });
+    const notThree = c.invariant<number>("never three", state => state.$ne(3));
+
+    it("carries a state that satisfies every invariant, a command, and the state it ends in, marked not reached", async () => {
+      const proof = await v.proveMachine(v.specifyMachine(evens(), { invariants: [notThree] }), { backend: "lean", ...nowhere });
+      expect(proof.status).toBe("undetermined");
+      if (proof.status !== "undetermined") return;
+      expect(proof.induction).toMatchObject({ invariant: "never three", state: 1, next: 3, reached: false });
+      expect(proof.induction?.reason).toMatch(/strengthening|strengthen/);
+    });
+
+    it("is not given where the invariant is already inductive", async () => {
+      const proof = await v.proveMachine(v.specifyMachine(evens(), { invariants: [notThree, c.invariant<number>("never one", state => state.$ne(1))] }), { backend: "lean", ...nowhere });
+      expect(proof.status).toBe("undetermined");
+      if (proof.status === "undetermined") expect(proof.induction).toBeUndefined();
+    });
+
+    it("says the state is not known to be reached where the bounded search was skipped", async () => {
+      const proof = await v.proveMachine(v.specifyMachine(evens(), { invariants: [notThree] }), { backend: "lean", search: false, ...nowhere });
+      if (proof.status !== "undetermined") throw new Error(proof.status);
+      expect(proof.induction).toMatchObject({ state: 1, reached: "unknown" });
+    });
+
+    withLean("is proved once the invariant is strengthened by one more", async () => {
+      const proof = await v.proveMachine(v.specifyMachine(evens(), { invariants: [notThree, c.invariant<number>("never one", state => state.$ne(1))] }), { backend: "lean", lean });
+      expect(proof.status).toBe("proved");
+    });
+  });
+
   withLean("reads emitted commands written as a choice between lists", async () => {
     const Command = c.variants("type", { tick: c.object({}), tock: c.object({}) });
     const declaration = c.machine("ticker", { state: c.int().min(0).max(5), command: Command, initial: [0],

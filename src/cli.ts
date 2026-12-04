@@ -592,6 +592,7 @@ const proveMachineCommand = defineCommand({
       console.log(`${report.name}: ${report.status}`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
       if ("counterexample" in report) console.log(`  counterexample: ${JSON.stringify({ start: report.counterexample.start, commands: report.counterexample.commands }, jsonReplacer)}`);
+      if ("induction" in report && report.induction) console.log(`  counterexample to induction: state ${JSON.stringify(report.induction.state, jsonReplacer)}, command ${JSON.stringify(report.induction.command, jsonReplacer)} → ${JSON.stringify(report.induction.next, jsonReplacer)} breaks ${report.induction.invariant} (${report.induction.reached === false ? "state not reached" : "state not known to be reached"}); ${report.induction.reason}`);
       for (const obligation of report.obligations) console.log(`  ${obligation.name}: ${obligation.status}${obligation.reason ? ` — ${obligation.reason}` : ""}`);
     }
     if (reports.some(report => report.status !== "proved")) throw new Error("証明できないmachineがあります");

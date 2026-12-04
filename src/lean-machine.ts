@@ -1,6 +1,11 @@
 import { checkMachine } from "./machine-check.js";
+import { domainOf } from "./domain.js";
+import { EvaluationLimit } from "./exact.js";
+import { MachineFailure, MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
+import type { MachineStep } from "./machine.js";
+import { checks } from "./world.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
-import type { Transition } from "./world.js";
+import type { Invariant, Transition } from "./world.js";
 import { isEffectRecord } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { leanInternals } from "./lean-prove.js";
@@ -21,6 +26,21 @@ export interface LeanMachineOptions extends LeanOptions {
   readonly concurrency?: number;
   // The bounded checker is run first, and a violation it finds is `broken` with its trace (default true).
   readonly search?: boolean;
+  // How many states, and how many commands, the search for a counterexample to induction enumerates (default 10000 each).
+  readonly domainLimit?: number;
+}
+
+// A state that satisfies every invariant and a command whose next state breaks `invariant`: why Lean could not close that invariant's obligation.
+// It says nothing of the state being reachable: `reached` is `false` only where the bounded checker (which ran first) explored every state and found it nowhere,
+// and `"unknown"` where it was cut off or skipped. Either way the invariant may be true of every run and only too weak to be preserved:
+// strengthen it with one more `invariant`, or the machine is wrong.
+export interface InductionCounterexample {
+  readonly invariant: string;
+  readonly state: unknown;
+  readonly command: unknown;
+  readonly next: unknown;
+  readonly reached: false | "unknown";
+  readonly reason: string;
 }
 
 export interface LeanObligation {
@@ -35,7 +55,7 @@ export interface LeanObligation {
 export type LeanMachineProof =
   | { readonly status: "proved"; readonly backend: "lean"; readonly obligations: readonly LeanObligation[]; readonly axioms: readonly string[] }
   | { readonly status: "broken"; readonly backend: "lean"; readonly obligations: readonly LeanObligation[]; readonly counterexample: MachineTrace<unknown, unknown>; readonly reason: string }
-  | { readonly status: "undetermined"; readonly backend: "lean"; readonly obligations: readonly LeanObligation[]; readonly reason: string };
+  | { readonly status: "undetermined"; readonly backend: "lean"; readonly obligations: readonly LeanObligation[]; readonly reason: string; readonly induction?: InductionCounterexample };
 
 const conjunction = (parts: readonly string[]) => parts.length === 0 ? "True" : parts.join(" ∧ ");
 const CLOSED = "first | decide | (simp; done) | grind";
@@ -281,8 +301,10 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   }
 
   // A violation the bounded checker finds is a real run: `broken` says so with the trace, and no Lean is asked.
+  let reachability: "held" | "undetermined" | "skipped" = "skipped";
   if (options.search !== false) {
     const found = checkMachine(specification);
+    reachability = found.status === "held" ? "held" : "undetermined";
     if (found.status === "broken" && found.counterexample !== undefined) {
       return { status: "broken", backend: "lean", obligations: [], counterexample: found.counterexample as MachineTrace<unknown, unknown>, reason: found.counterexample.reason };
     }
@@ -310,11 +332,38 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(Number.isInteger(options.concurrency) && options.concurrency! > 0 ? options.concurrency! : 4, plans.length)) }, worker));
   const open = results.find(item => item.status !== "proved");
-  if (open !== undefined) return { status: "undetermined", backend: "lean", obligations: results, reason: `${open.name}: ${open.reason}` };
+  if (open !== undefined) {
+    const induction = inductionOf(specification, results, reachability, options);
+    return { status: "undetermined", backend: "lean", obligations: results, reason: `${open.name}: ${open.reason}`, ...(induction === undefined ? {} : { induction }) };
+  }
   return { status: "proved", backend: "lean", obligations: results, axioms: [...new Set(results.flatMap(item => item.axioms ?? []))] };
 }
 
 function leanTag(schema: AnySchema, command: string): string {
   if (schema.kind !== "variants") return refuse("a precondition of a command that is not a sum");
   return project(command, 0, fieldsOf(schema)!.length);
+}
+
+// The invariants Lean left open are searched for a state that satisfies all of them and a command that leaves one: the bounded checker's enumeration, not Lean's.
+function inductionOf(specification: MachineSpecification<unknown, unknown>, results: readonly LeanObligation[], reachability: "held" | "undetermined" | "skipped", options: LeanMachineOptions): InductionCounterexample | undefined {
+  const open = specification.invariants.filter(item => results.some(result => result.name === item.name && result.status !== "proved"));
+  if (open.length === 0) return undefined;
+  const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const holds = (invariant: Invariant, state: unknown) => {
+    try { return checks(invariant.holds, state); } catch (error) { if (error instanceof EvaluationLimit) return undefined; throw error; }
+  };
+  const states = domainOf(specification.machine.state as never, limit).values.filter(state => specification.invariants.every(item => holds(item, state) === true));
+  const commands = domainOf(specification.machine.command as never, limit).values;
+  for (const state of states) for (const command of commands) {
+    for (const outcome of runMachineOutcomes(specification.machine, state, command, { crashes: specification.crashes })) {
+      if (outcome.error instanceof MachineLimitError) continue;
+      const steps = outcome.result?.steps ?? (outcome.error instanceof MachineFailure ? outcome.error.steps as readonly MachineStep<unknown, unknown>[] : []);
+      for (const step of steps) for (const invariant of open) {
+        if (holds(invariant, step.after) !== false) continue;
+        const reached = reachability === "held" ? false : "unknown";
+        return { invariant: invariant.name, state, command, next: step.after, reached, reason: `${invariant.name} holds in the state and fails after the command; the state is ${reached === false ? "not a settled state of any run the bounded search explored" : "not known to be reached (the bounded search was cut off or skipped)"}, so either the invariant needs strengthening with one more invariant or the machine is wrong` };
+      }
+    }
+  }
+  return undefined;
 }

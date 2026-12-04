@@ -10,7 +10,7 @@ export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
 export type { TlaModule, InductiveProof } from "./tla.js";
-export type { LeanMachineOptions, LeanMachineProof, LeanObligation } from "./lean-machine.js";
+export type { InductionCounterexample, LeanMachineOptions, LeanMachineProof, LeanObligation } from "./lean-machine.js";
 export { proveEquivalent, proveProperty } from "./lean-prove.js";
 export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
 export { selfTerm } from "./rule.js";
