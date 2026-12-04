@@ -44,6 +44,18 @@ describe("mutating a machine", () => {
     expect(mutant(edge, "> becomes >=").status).toBe("gap");
     expect(mutant(edge, "constant 2 becomes 3").status).toBe("equivalent");
   });
+  it("flips an equality guard", () => {
+    const Toggle = c.variants("type", { toggle: c.object({}) });
+    const machine = v.specifyMachine(c.machine("toggle", { state: c.object({ on: c.boolean() }), command: Toggle, initial: [{ on: false }],
+      update: (state) => ({ state: c.choose(state.on.$eq(false), { on: true as const }, state) }) as never }), {});
+    const report = v.checkMachine(machine, { mutate: true });
+    expect(mutant(report, "== becomes !=")).toMatchObject({ status: "gap", counterexample: { commands: [{ type: "toggle" }] } });
+  });
+  it("samples a mutant of a machine with a terminal state instead of throwing", () => {
+    const rested = v.specifyMachine(order().machine, { terminal: state => state.placed.$eq(true) });
+    const report = v.checkMachine(rested, { mutate: true, maxStates: 2 });
+    expect(report.mutants!.length).toBeGreaterThan(0);
+  });
   it("deletes a guard and flips an equality", () => {
     const report = v.checkMachine(order(), { mutate: true });
     expect(mutant(report, "delete the guard").status).toBe("gap");
@@ -55,6 +67,7 @@ describe("mutating a machine", () => {
     expect(report.mutants!.length).toBeGreaterThan(0);
     expect(report.mutants!.some(item => item.status === "gap")).toBe(false);
     expect(report.mutants!.every(item => item.status === "undetermined" || item.status === "killed")).toBe(true);
+    expect(report.mutants!.every(item => item.status === "undetermined")).toBe(true);
     expect(report.mutants!.find(item => item.status === "undetermined")!.reason).toMatch(/not killed in \d+ runs/);
   });
   it("is undetermined when the commands cannot be enumerated", () => {
@@ -101,5 +114,8 @@ describe("model-check --mutate", () => {
     const reports = JSON.parse(result.logs.entries.map(entry => entry.message).filter(text => text.startsWith("[")).join("\n"));
     expect(Array.isArray(reports[0].mutants)).toBe(true);
     expect(reports[0].mutants.length).toBeGreaterThan(0);
+    expect(reports[0].mutants.every((item: { status: string; description: string }) => ["killed", "equivalent", "gap", "undetermined"].includes(item.status) && item.description.length > 0)).toBe(true);
+    const hasGap = reports[0].mutants.some((item: { status: string }) => item.status === "gap");
+    expect(result.exitCode).toBe(hasGap ? 1 : 0);
   });
 });

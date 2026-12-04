@@ -460,7 +460,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
         const after = outcomesOf(mutant, path.state, command);
         if (before.some(outcome => outcome.limit) || after.some(outcome => outcome.limit)) return { status: "undetermined", reason: `A run of ${String(tagOf(original.machine.command as never, command) ?? "a command")} reached maxCommands (${maxCommands}) or maxOutcomes (${maxOutcomes})` };
         if (!deepEqual(before, after)) return { status: "differs", counterexample: { start: path.start, commands: [...path.commands, command],
-          steps: [...path.steps, ...after.flatMap(outcome => outcome.steps ?? [])],
+          steps: [...path.steps, ...after.find((outcome, at) => !deepEqual(outcome, before[at]))?.steps ?? []],
           reason: `The mutant answers ${JSON.stringify(after.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}, the original ${JSON.stringify(before.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}` } };
         for (const outcome of before) {
           if (outcome.state !== undefined && !add({ state: outcome.state, start: path.start, commands: [...path.commands, command], steps: [...path.steps, ...outcome.steps ?? []] })) {
@@ -492,7 +492,9 @@ function withMutants<State, Command>(specification: MachineSpecification<State, 
       return { description: mutation.description, status: "undetermined", reason: difference.reason };
     }
     const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
-    const sampled = simulateMachine(mutant, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
+    // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
+    const { terminal: _terminal, ...sampledSpecification } = mutant;
+    const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
     if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description: mutation.description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
     return { description: mutation.description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
   });

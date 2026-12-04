@@ -16,7 +16,7 @@ export interface Mutation {
 const FLIPPED: Readonly<Record<Operator, Operator>> = { ">": ">=", ">=": ">", "<": "<=", "<=": "<", "==": "!=", "!=": "==" };
 
 const shifted = (value: unknown, by: 1 | -1): unknown =>
-  typeof value === "bigint" ? value + BigInt(by) : typeof value === "number" && Number.isInteger(value) ? value + by : undefined;
+  typeof value === "bigint" ? value + BigInt(by) : typeof value === "number" && Number.isSafeInteger(value) ? value + by : undefined;
 
 // The rules one small change away from `rule`: a comparison flipped (`>` to `>=`, `==` to `!=`),
 // a whole-number constant moved by one, or a conjunct left out of an `and`.
