@@ -572,6 +572,12 @@
             "$ref": "#/$defs/walk"
           }
         },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "enum": ["disregards", "pairs", "ways", "walks", "constructions", "stops"]
+          }
+        },
         "stops": {
           "type": "array",
           "items": {
