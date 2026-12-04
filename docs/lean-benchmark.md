@@ -84,12 +84,13 @@ This is the cost of keeping the proof of the TLA+ translation (`lean/`), not of 
 
 | Step | Time |
 | --- | --- |
-| `lake build` from nothing (5,039 lines, 32 jobs) | 19 s wall, 12.5 s user, 4.8 s system, 505 MB at most in memory |
-| `lake build` with nothing changed | 0.5 s |
-| generating the conformance vectors (52,728 vectors from 6,591 rules, a 35 MB file) | 52 s wall |
-| `lake build conformance` from nothing | 12 s |
-| `lake exe conformance` over the vectors (0 differ from chisel, 0 differ from tla-ts) | 4.5 s |
-| the `Lean proof` job in CI (a run on `main`) | 74 s: install Lean 9 s, build 8 s, conformance 41 s, the `proveEquivalent` test 2 s |
+| `lake build` from nothing (12,707 lines, 80 jobs) | 23 s wall, 44 s user, 11 s system, 669 MB at most in memory |
+| `lake build` with nothing changed | 0.2 s |
+| generating the conformance vectors (55,695 vectors from 6,591 rules, a 39 MB file) | 138 s wall, 200 s user (load average 12 on 8 cores during the run, so the wall time moved with it, so the wall time is not comparable with the earlier 52 s) |
+| `lake build conformance` from nothing (35 jobs) | 12 s |
+| `lake exe conformance` over the vectors (0 differ from chisel, 0 differ from tla-ts) | 3.3 s |
+| `lake exe validate` over the 4,267 pairs (0 differ) | 1.7 s |
+| the `Lean proof` job in CI (a run on `main`) | 245 s: install Lean 9 s, build 29 s, conformance (generating the vectors and running them) 192 s, `validate` under 1 s, the `proveEquivalent` test 3 s |
 
 ## Choosing
 
@@ -97,6 +98,6 @@ The recommendation that follows from these numbers, and how chisel routes by def
 
 - **Default: the native verifier and `proveMachine`.** `verify` and the native enumeration need nothing installed and are the cheapest proof for a finite domain (milliseconds up to a few thousand inputs). `proveMachine` is the proof of machine invariants that does not depend on the number of states and answers where the state space is not finite, and it needs no Lean either. Neither of them asks the caller for anything.
 - **Lean is opt-in.** Reach for `proveEquivalent` or `proveProperty` when the domain is large or has no bound (a claim about every integer, or a list of every length), or when a kernel-checked answer is wanted. A call that reaches Lean costs about 0.3 to 0.5 s of CPU, nearly all of it starting `lean`, so it is not worth it for a small finite domain (a sampled counterexample or an unsupported construct returns before Lean starts), and a `lean` has to be available (`options.lean` or `CHISEL_LEAN`); without one the answer is `undetermined`, never a proof.
-- **No Mathlib.** The statements `proveEquivalent` and `proveProperty` write are closed by tactics of the Lean core (`omega`, `split`, `simp`, `grind`, and the induction the translation writes; the generated source has no `import Mathlib`), and the proof of the TLA+ translation (`lean/`, 19 s to build from nothing) does not depend on a library either, so a Lean installation is all that is needed.
+- **No Mathlib.** The statements `proveEquivalent` and `proveProperty` write are closed by tactics of the Lean core (`omega`, `split`, `simp`, `grind`, and the induction the translation writes; the generated source has no `import Mathlib`), and the proof of the TLA+ translation (`lean/`, 23 s to build from nothing) does not depend on a library either, so a Lean installation is all that is needed.
 - A machine invariant over a finite machine: `checkMachine`; over a state space that is not finite: `proveMachine`; `checkMachineTla` when a second checker (`tla-ts`, with its runtime translation validation) is wanted; `lean/` is a separate soundness argument for the translation, not something this checker runs behind.
 - Whatever the engine, an `undetermined` names what it could not read, and none of them reports a proof from a failed search.
