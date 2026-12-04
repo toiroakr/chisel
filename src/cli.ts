@@ -409,9 +409,9 @@ const modelCheckCommand = defineCommand({
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
     const goal = machines.find(declaration => declaration.reaches.length > 0);
-    if (goal && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
+    if (goal && args.engine === "tla") throw new Error(`--engine tla does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
     const resting = machines.find(declaration => declaration.terminal !== undefined);
-    if (resting && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
+    if (resting && args.engine === "tla") throw new Error(`--engine tla does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
     if (simulating) {
@@ -429,6 +429,10 @@ const modelCheckCommand = defineCommand({
         if (report.counterexample) {
           console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
           printNotes(report.counterexample);
+        }
+        for (const reached of report.reached ?? []) {
+          console.log(`  reach ${reached.name}: ${reached.status}${reached.trace ? ` ${JSON.stringify(reached.trace.commands, jsonReplacer)}` : ""}`);
+          printNotes(reached, "    ");
         }
         console.log(`  ${report.reproduce}`);
       }

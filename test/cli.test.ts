@@ -154,6 +154,20 @@ describe("chisel machines", () => {
     expect(text).toContain("Use seed=1 to reproduce");
   });
 
+  it("simulates a machine with goals and a terminal, reporting a goal reached and a stuck state", async () => {
+    const file = fixture("test/fixtures/simulate-goals.spec.ts");
+    const result = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "20", "--json"]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "climber", status: "broken", reason: "Stuck in a state that is not terminal: no command changes it",
+      reached: [{ name: "three", status: "reached", trace: { reason: "Reached three" } }, { name: "too far", status: "undetermined" }] }]);
+    const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "50", "--steps", "20"]));
+    expect(text).toMatch(/reach three: reached \[("inc"|"reset"|,)+\]/);
+    expect(text).toContain("reach too far: undetermined");
+    const refused = await run(["model-check", file, "--engine", "tla"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error)).toContain("does not check the reaches of climber");
+  });
+
   it("refuses simulation options where they mean nothing", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     expect((await run(["model-check", file, "--runs", "5"])).exitCode).toBe(1);

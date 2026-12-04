@@ -137,4 +137,82 @@ describe("simulateMachine", () => {
       expect(report.counterexample!.commands).toStrictEqual(["inc", "inc", "inc"]);
     });
   });
+
+  describe("goals and stuck states", () => {
+    // Climbs to 5 and stays there: from 5, neither command changes the state.
+    const climber = c.machine("climber", {
+      state: c.int().min(0).max(1_000_000), command: c.enum(["inc", "reset"] as const), initial: [0],
+      update: (state, command) => ({ state: c.choose(state.$gte(5), state, c.choose(command.$eq("inc"), state.$plus(1), 0)) }),
+    });
+    const at = (value: number) => v.reach<number>(`at ${value}`, state => state.$eq(value));
+    const options = { seed: 1, runs: 50, steps: 20 };
+
+    it("reports a goal a walk entered as reached, with the commands of that walk, and never as unreached", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3), at(999_999)] }), options);
+      expect(report.status).toBe("undetermined");
+      expect(report.reached).toMatchObject([
+        { name: "at 3", status: "reached", trace: { start: 0, reason: "Reached at 3" } },
+        { name: "at 999999", status: "undetermined" },
+      ]);
+      const trace = report.reached![0]!.trace!;
+      expect(trace.steps.at(-1)).toMatchObject({ after: 3 });
+      expect(trace.commands).toHaveLength(trace.steps.length);
+      expect(report.reached![1]).not.toHaveProperty("trace");
+    });
+
+    it("reads a goal an initial state holds as reached with no commands", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(0)] }), options);
+      expect(report.reached).toMatchObject([{ name: "at 0", status: "reached", trace: { start: 0, commands: [], steps: [] } }]);
+    });
+
+    it("reaches a goal in the very state that breaks an invariant", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3)], invariants: [c.invariant<number>("below 3", state => state.$lt(3))] }), options);
+      expect(report.status).toBe("broken");
+      expect(report.reached).toMatchObject([{ name: "at 3", status: "reached" }]);
+    });
+
+    it("keeps the goals a violation ended the walk after", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(1)], invariants: [c.invariant<number>("below 3", state => state.$lt(3))] }), options);
+      expect(report.status).toBe("broken");
+      expect(report.reached).toMatchObject([{ name: "at 1", status: "reached" }]);
+    });
+
+    it("reports a walk into a state that is not terminal and that no command changes as broken, with the trace", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { terminal: state => state.$eq(9) }), options);
+      expect(report.status).toBe("broken");
+      expect(report.reason).toBe("Stuck in a state that is not terminal: no command changes it");
+      expect(report.counterexample).toMatchObject({ start: 0, commands: ["inc", "inc", "inc", "inc", "inc"], reason: report.reason });
+      expect(report.counterexample!.steps.at(-1)).toMatchObject({ before: 4, after: 5 });
+      expect(report).not.toHaveProperty("reached");
+    });
+
+    it("does not call a terminal state stuck, nor a state a command still changes", () => {
+      const rested = v.simulateMachine(v.specifyMachine(climber, { terminal: state => state.$eq(5) }), options);
+      expect(rested).toMatchObject({ status: "undetermined", reason: "sampled 50 runs, no violation" });
+    });
+
+    it("reports an initial state that is stuck, with no commands", () => {
+      const idle = c.machine("idle", { state: c.int().min(0).max(1), command: c.enum(["noop"] as const), initial: [0], update: state => ({ state }) });
+      expect(v.simulateMachine(v.specifyMachine(idle, { terminal: state => state.$eq(1) }), options).counterexample).toMatchObject({ start: 0, commands: [] });
+    });
+
+    it("claims no stuck state when the commands cannot all be enumerated", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { terminal: state => state.$eq(9) }), { ...options, domainLimit: 1 });
+      expect(report.status).toBe("undetermined");
+      expect(report.reason).toContain("not enumerated in full");
+    });
+
+    it("shrinks a stuck trace to the five commands it takes", () => {
+      const specification = v.specifyMachine(climber, { terminal: state => state.$eq(9) });
+      const long = v.simulateMachine(specification, { seed: 4, runs: 50, steps: 50 });
+      expect(long.counterexample!.commands).toStrictEqual(["inc", "inc", "inc", "inc", "inc"]);
+      expect(long.shrunk).toMatchObject({ to: 5 });
+      expect(long.shrunk).toStrictEqual({ from: 38, to: 5 });
+    });
+
+    it("answers exactly as before for a machine with neither", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, {}), options);
+      expect(report).toStrictEqual({ status: "undetermined", runs: 50, steps: 1000, seed: 1, reproduce: "Use seed=1 to reproduce", reason: "sampled 50 runs, no violation" });
+    });
+  });
 });
