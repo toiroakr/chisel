@@ -566,6 +566,12 @@
             "$ref": "#/$defs/modelChange"
           }
         },
+        "measuredPastLimit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pastLimit"
+          }
+        },
         "walks": {
           "type": "array",
           "items": {
@@ -1109,6 +1115,17 @@
         "conditions",
         "ways"
       ],
+      "additionalProperties": false
+    },
+    "pastLimit": {
+      "type": "object",
+      "description": "A decision measured by check --to-the-end although it has more ways than the limit.",
+      "properties": {
+        "decision": { "type": "string" },
+        "ways": { "type": "integer" },
+        "limit": { "type": "integer" }
+      },
+      "required": ["decision", "ways", "limit"],
       "additionalProperties": false
     },
     "modelChange": {

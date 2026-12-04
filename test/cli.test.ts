@@ -409,6 +409,17 @@ describe("chisel check and generate with the limit of the ways listed", () => {
     expect(stdoutOf(result)).toMatch(/^  道筋 +計測しない \(not measured, to be changed first\): 多い（先に変更する）$/m);
   });
 
+  it("measures the decision past the limit with --to-the-end and says so, while --strict still fails without it", async () => {
+    const lifted = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5", "--to-the-end"]);
+    const stdout = stdoutOf(lifted);
+
+    expect(stdout).not.toContain("to be changed first");
+    expect(stdout).not.toContain("--feasibility-ways");
+    expect(stdout).toMatch(/^  ↻ measured to the end with --to-the-end: \S+ has 11 ways, past the limit of 5$/m);
+    expect(stdout).toMatch(/\(complete\)$/m);
+    expect((await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5", "--strict"])).exitCode).toBe(1);
+  });
+
   it("says what to change in the model before the report", async () => {
     const result = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5"]);
     const stdout = stdoutOf(result);
