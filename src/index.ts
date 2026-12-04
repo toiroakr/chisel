@@ -137,6 +137,7 @@ export {
 export type { ModelChange, ModelChangePart } from "./changes.js";
 export type {
   AdequacyReport,
+  PastLimit,
   CheckOptions,
   ArmCoverage,
   BehaviorWith,

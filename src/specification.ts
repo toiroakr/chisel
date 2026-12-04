@@ -22,7 +22,7 @@ import type {
 } from "./behavior.js";
 import type { ArmTaken, ComparisonReached, RulesDecision, WayTaken } from "./behavior.js";
 import type { Step, Way } from "./ways.js";
-import { WAY_LIMIT, describeWay, eachWayOf, sameSteps } from "./ways.js";
+import { UNLIMITED_WAYS, WAY_LIMIT, describeWay, eachWayOf, sameSteps } from "./ways.js";
 import { changeOf } from "./changes.js";
 import { isOutOfRoom } from "./exact.js";
 import { foldsOf, runWalk, tells, tookSecond, walks as walkRewrites, walksOf } from "./rewrites.js";
@@ -192,6 +192,9 @@ export interface AdequacyReport {
   // with what to change in the model so that it is measured (Souther's
   // `toBeChangedFirst`).
   readonly toBeChangedFirst: readonly ModelChange[];
+  // With `toTheEnd`, the decisions measured although they have more ways than
+  // the limit `feasibility.ways` would have allowed.
+  readonly measuredPastLimit: readonly PastLimit[];
   // Each fold a model writes put to Souther's two rewrites (ADR-0126): the
   // walk stopping after its first step, and every step handed the seed. A
   // rewrite no answered row tells apart is `not told`, which makes the report
@@ -419,6 +422,11 @@ export interface CheckOptions {
     readonly combinations?: number;
     readonly ways?: number;
   };
+  // Lifts the limit on the ways listed for the measurement (Souther's
+  // `--to-the-end`): a decision with more ways than `feasibility.ways` is
+  // measured as written instead of left to be changed first, and named in
+  // `measuredPastLimit`. Only the caller's time limit stops it.
+  readonly toTheEnd?: boolean;
   // Told each phase of the check as it enters it, for saying on stderr what a
   // long measurement is on.
   readonly progress?: (phase: string) => void;
@@ -438,7 +446,8 @@ export async function check(
     FEASIBILITY_COMBINATION_LIMIT,
   );
   const definition = specification.examples.behavior;
-  const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
   const light = options.level === "light";
   // A light check enters the first phase only: the others are skipped.
   let started = false;
@@ -926,6 +935,7 @@ export async function check(
   progress("分岐と道筋を計測中");
   const plans = light ? new Map<unknown, WayPlan>() : plansOf(specification.implementation, combinations, wayLimit);
   const toBeChangedFirst = light ? [] : changesFrom(specification.implementation, plans, wayLimit);
+  const measuredPastLimit = light || options.toTheEnd !== true ? [] : pastLimitOf(specification.implementation, plans, limitGiven);
   progress("foldの書き換えを確かめ中");
   const walks = light ? [] : walksOf(specification.implementation, walkRows, (expected, actual) => answers(definition, expected as Expected<AnyBehavior>, actual), given => tagOf(definition.input, given));
   const notMeasured: Measure & RulesMeasure = { status: "unavailable", reason: "not measured", notRead: [definition.name] };
@@ -992,6 +1002,7 @@ export async function check(
     fakeIssues: fakeIssues.map(item => item.issue),
     fakeWarnings: fakeWarningsOf(definition.dependencies, specification.fakes),
     toBeChangedFirst,
+    measuredPastLimit,
     walks,
     stops,
     evidence: {
@@ -1030,7 +1041,8 @@ export async function check(
 // a row, so it can be said before the measurement and is not changed by it.
 export function modelChanges(specification: Specification, options: CheckOptions = {}): readonly ModelChange[] {
   const combinations = positiveLimit("feasibility.combinations", options.feasibility?.combinations, FEASIBILITY_COMBINATION_LIMIT);
-  const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
   return changesFrom(specification.implementation, plansOf(specification.implementation, combinations, wayLimit), wayLimit);
 }
 
@@ -1044,6 +1056,24 @@ function changesFrom(
     if (decision.kind !== "rules" || plans.get(decision)?.kind !== "too many") return [];
     const change = changeOf(decision as RulesDecision<unknown, unknown, unknown>, wayLimit);
     return change === undefined ? [] : [change];
+  });
+}
+
+export interface PastLimit {
+  readonly decision: string;
+  readonly ways: number;
+  readonly limit: number;
+}
+
+function pastLimitOf(
+  implementation: AnyImplementation | undefined,
+  plans: ReadonlyMap<unknown, WayPlan>,
+  limit: number,
+): readonly PastLimit[] {
+  if (implementation === undefined || implementation.pipeline !== undefined || implementation.external !== undefined) return [];
+  return decisionsWithCases(implementation).flatMap(([decision]) => {
+    const plan = plans.get(decision);
+    return decision.kind === "rules" && plan?.kind === "ways" && plan.ways.length > limit ? [{ decision: decision.id, ways: plan.ways.length, limit }] : [];
   });
 }
 
@@ -2760,7 +2790,7 @@ function reachOf(
   const prefixes: (readonly Way["steps"][number][])[] = [];
   let unlisted = false;
   let followed = 0;
-  for (const way of eachWayOf(decision)) {
+  for (const way of eachWayOf(decision, wayLimit >= UNLIMITED_WAYS ? Infinity : WAY_LIMIT)) {
     followed += 1;
     if (followed > wayLimit) {
       return [{ kind: "undecided", reason: tooManyWays(wayLimit) }];
@@ -3226,7 +3256,7 @@ function planFor(
       continue;
     }
     const ways: Way[] = [];
-    for (const way of eachWayOf(decision)) {
+    for (const way of eachWayOf(decision, wayLimit >= UNLIMITED_WAYS ? Infinity : WAY_LIMIT)) {
       ways.push(way);
       if (ways.length > wayLimit) {
         break;

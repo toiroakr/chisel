@@ -409,6 +409,17 @@ describe("chisel check and generate with the limit of the ways listed", () => {
     expect(stdoutOf(result)).toMatch(/^  道筋 +計測しない \(not measured, to be changed first\): 多い（先に変更する）$/m);
   });
 
+  it("measures the decision past the limit with --to-the-end and says so, while --strict still fails without it", async () => {
+    const lifted = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5", "--to-the-end"]);
+    const stdout = stdoutOf(lifted);
+
+    expect(stdout).not.toContain("to be changed first");
+    expect(stdout).not.toContain("--feasibility-ways");
+    expect(stdout).toMatch(/^  ↻ measured to the end with --to-the-end: \S+ has 11 ways, past the limit of 5$/m);
+    expect(stdout).toMatch(/\(complete\)$/m);
+    expect((await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5", "--strict"])).exitCode).toBe(1);
+  });
+
   it("says what to change in the model before the report", async () => {
     const result = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5"]);
     const stdout = stdoutOf(result);
@@ -555,6 +566,12 @@ describe("cli entry point (subprocess)", () => {
     expect(result.stdout).toMatch(/order cancellation \(cancel-order\)/);
     expect(result.stdout).toMatch(/充足度: 不完全/);
     expect(result.stderr).toMatch(/充足度が不完全なspecificationがあります/);
+  }, 30_000);
+
+  it("says a run of --to-the-end cut by --timeout is undetermined, and exits 1", () => {
+    const result = spawnSync("npx", ["tsx", "src/cli.ts", "check", "test/fixtures/many-ways.ts", "--to-the-end", "--timeout", "1"], { cwd: repoRoot, encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("--to-the-end was cut by --timeout: the measurement is undetermined, never satisfied");
   }, 30_000);
 
   it("exits 2 for an unknown property name, as for any other wrong command line", () => {

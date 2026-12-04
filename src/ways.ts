@@ -41,13 +41,17 @@ export interface IterationNode {
 // arms are left unmeasured instead.
 export const WAY_LIMIT = 10_000;
 
+// The limit `check --to-the-end` measures with: every way is listed, and only
+// the caller's time limit stops it.
+export const UNLIMITED_WAYS = Number.MAX_SAFE_INTEGER;
+
 export function waysOf(decision: RulesDecision<unknown, unknown, unknown>): readonly Way[] {
   return [...eachWayOf(decision)];
 }
 
 // The ways through the guards one at a time, in the order waysOf lists them,
 // so a caller can stop before building them all.
-export function* eachWayOf(decision: RulesDecision<unknown, unknown, unknown>): Generator<Way> {
+export function* eachWayOf(decision: RulesDecision<unknown, unknown, unknown>, wayLimit = WAY_LIMIT): Generator<Way> {
   if (decision.expression !== undefined) {
     const parts = independentParts(decision.expression);
     if (parts === undefined) for (const path of modelPaths(decision.expression)) yield { steps: path.steps, choices: path.choices, exit: "otherwise" };
@@ -56,7 +60,7 @@ export function* eachWayOf(decision: RulesDecision<unknown, unknown, unknown>): 
     const entries: IterationEntry[] = [];
     let listed = true;
     for (const entry of iterationEntries(decision.expression)) {
-      if (entries.length >= WAY_LIMIT) { listed = false; break; }
+      if (entries.length >= wayLimit) { listed = false; break; }
       entries.push(entry);
     }
     for (const iteration of new Set(iterationsOf(decision.expression))) {

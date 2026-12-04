@@ -108,6 +108,9 @@ const checkCommand = defineCommand({
     feasibilityWays: arg(z.coerce.number().int().positive().optional(), {
       description: "decisionごとにたどる道筋の上限。超えたdecisionは計測しない（既定は10000）",
     }),
+    toTheEnd: arg(z.boolean().default(false), {
+      description: "Lift the limit on the ways: measure a decision with more ways than --feasibility-ways as written, --feasibility-combinations and the worker heap still apply (a run cut by --timeout is undetermined, never satisfied)",
+    }),
   }),
   run: async args => {
     const targets = await loadTargets(args.file, args.behavior);
@@ -117,7 +120,7 @@ const checkCommand = defineCommand({
     };
     if (!args.json && args.level === "full") {
       // Said before the measurement, which may take long and does not change it.
-      const changes = targets.flatMap(target => modelChanges(target.specification, { feasibility: feasibilityOptions(args) }));
+      const changes = targets.flatMap(target => modelChanges(target.specification, { feasibility: feasibilityOptions(args), toTheEnd: args.toTheEnd }));
       if (changes.length > 0) {
         const text = formatChanges(changes);
         if (!isMainThread && workerData?.chisel === true) parentPort!.postMessage({ kind: "early", message: text });
@@ -130,6 +133,7 @@ const checkCommand = defineCommand({
           level: args.level,
           disregards,
           feasibility: feasibilityOptions(args),
+          toTheEnd: args.toTheEnd,
           pairs: pairOptions(args),
           progress: postProgress,
         }),
@@ -774,6 +778,7 @@ function formatReport(report: AdequacyReport): string {
     ...formatEnsures(report.ensures),
     `  構築の保証           ${report.measures.constructions.status}`,
     ...report.measures.constructions.decisions.map(proof => `    ${proof.decision}: ${proof.status} — ${proof.reason}`),
+    ...report.measuredPastLimit.map(past => `  ↻ measured to the end with --to-the-end: ${past.decision} has ${past.ways} ways, past the limit of ${past.limit}`),
     ...formatWalks(report.walks),
     ...formatStops(report.stops),
   ];
@@ -1153,7 +1158,7 @@ if (!isMainThread && workerData?.chisel === true) {
   const timeout = Number(assigned?.slice("--timeout=".length) ?? (at >= 0 ? argv[at + 1] : fallback));
   const result = await runIsolated(argv, Number.isSafeInteger(timeout) && timeout > 0 ? timeout : fallback, { early: line => console.log(line) });
   for (const entry of result.logs) (entry.stream === "stderr" ? console.error : console.log)(entry.message);
-  if (result.error) console.error(`Error: ${result.error}`);
+  if (result.error) console.error(`Error: ${result.error}${argv.includes("--to-the-end") && result.error.startsWith("Execution exceeded") ? ". --to-the-end was cut by --timeout: the measurement is undetermined, never satisfied; raise --timeout to measure on" : ""}`);
   process.exitCode = result.exitCode;
 }
 
