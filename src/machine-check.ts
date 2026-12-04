@@ -188,6 +188,8 @@ export interface MachineTrace<State, Command> extends LawNotes {
   readonly reason: string;
   // A lasso: the commands from this index on repeat forever.
   readonly loop?: number;
+  // The index of the state (0 is `start`, n the state after steps[n - 1]) the lasso returns to: a command that emits others takes more than one step, so `loop` alone does not say it.
+  readonly loopState?: number;
 }
 
 // "unknown" is a cell no command run reached, such as one cut off by a limit.
@@ -502,6 +504,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       return { status: "broken", states: stateCount, transitions,
         counterexample: { start: queue[lasso.start]!.start, commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
           steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
+          loopState: prefix.steps.length + lasso.approach.flatMap(edge => edge.payload.steps).length,
           reason: `${label} ${property.name} broken: ${what} if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
             (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing },
         ...reachedOf(false) };

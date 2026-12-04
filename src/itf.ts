@@ -10,6 +10,11 @@ export interface ItfTraceLike {
   readonly start: unknown;
   readonly steps: readonly { readonly after: unknown }[];
   readonly reason?: string;
+  // The state the run returns to (a lasso, as `checkMachine` finds for liveness), written as ITF's `loop`.
+  readonly loopState?: number;
+  // Without `loopState`: the command index of the loop, taken as the state index only when every command is one step.
+  readonly commands?: readonly unknown[];
+  readonly loop?: number;
 }
 
 export interface ItfOptions {
@@ -25,6 +30,7 @@ export interface ItfDocument {
   readonly "#meta": { readonly format: "ITF"; readonly "format-description": string; readonly source?: string; readonly status: "violation"; readonly description?: string };
   readonly vars: readonly string[];
   readonly states: readonly ({ readonly "#meta": { readonly index: number } } & Readonly<Record<string, unknown>>)[];
+  readonly loop?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -79,11 +85,15 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
     return record;
   });
   const description = options.description ?? trace.reason;
+  const loop = trace.loopState ?? (trace.loop !== undefined && trace.commands?.length === trace.steps.length ? trace.loop : undefined);
+  if (trace.loop !== undefined && loop === undefined) throw new SpecificationError("The trace has a loop but not the state it returns to (loopState), and its commands are not one step each");
+  if (loop !== undefined && (!Number.isInteger(loop) || loop < 0 || loop >= states.length)) throw new SpecificationError(`The loop ${loop} is no state of a trace of ${states.length} states`);
   return {
     "#meta": { format: "ITF", "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
       ...(options.source === undefined ? {} : { source: options.source }), status: "violation",
       ...(description === undefined ? {} : { description }) },
     vars,
+    ...(loop === undefined ? {} : { loop }),
     states: fields.map((state, index) => ({ "#meta": { index },
       ...Object.fromEntries(vars.flatMap(name => state[name] === undefined ? [] : [[name, tagged(state[name], `state ${index}.${name}`)] as const])) })),
   };
@@ -108,13 +118,15 @@ function untagged(value: unknown, path: string, integers: "safe" | "bigint"): un
 
 // Reads a document `toItf` writes (or Quint writes, where it holds only the tags above) back to states.
 // Integers read as numbers where they are safe and as bigints otherwise, or all as bigints with `integers: "bigint"`.
-export function fromItf(input: string | unknown, options: { readonly integers?: "safe" | "bigint" } = {}): { readonly vars: readonly string[]; readonly states: readonly Record<string, unknown>[] } {
+export function fromItf(input: string | unknown, options: { readonly integers?: "safe" | "bigint" } = {}): { readonly vars: readonly string[]; readonly states: readonly Record<string, unknown>[]; readonly loop?: number } {
   const document = typeof input === "string" ? JSON.parse(input) as unknown : input;
   if (!isRecord(document) || !isRecord(document["#meta"]) || document["#meta"].format !== "ITF") throw new SpecificationError("Not an ITF document: #meta.format is not \"ITF\"");
   const { vars, states } = document;
   if (!Array.isArray(vars) || !vars.every(name => typeof name === "string")) throw new SpecificationError("An ITF document lists its vars as strings");
   if (!Array.isArray(states)) throw new SpecificationError("An ITF document holds its states as a list");
-  return { vars: vars as string[], states: states.map((state, index) => {
+  const loop = document["loop"];
+  if (loop !== undefined && (!Number.isInteger(loop) || (loop as number) < 0 || (loop as number) >= states.length)) throw new SpecificationError(`The ITF loop ${String(loop)} is no index of the ${states.length} states`);
+  return { vars: vars as string[], ...(loop === undefined ? {} : { loop: loop as number }), states: states.map((state, index) => {
     if (!isRecord(state)) throw new SpecificationError(`ITF state ${index} is not an object`);
     return Object.fromEntries(Object.entries(state).filter(([key]) => key !== "#meta")
       .map(([key, item]) => [key, untagged(item, `state ${index}.${key}`, options.integers ?? "safe")]));

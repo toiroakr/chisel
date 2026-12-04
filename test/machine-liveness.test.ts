@@ -3,7 +3,10 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { cli } from "../src/cli.js";
 import { runCommand } from "@politty/zod";
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { checkout as fixture } from "./fixtures/liveness.spec.js";
 
 const Command = c.variants("type", { retry: c.object({}), cancel: c.object({}) });
 const Phase = c.enum(["submitted", "paid", "cancelled"] as const);
@@ -218,10 +221,20 @@ describe("model-check liveness", () => {
     expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("Liveness");
     expect(result.exitCode).toBe(1);
   });
-  it("does not write a lasso as an ITF trace", async () => {
-    const result = await run("--out-itf", resolve(import.meta.dirname, "fixtures/never-written.itf.json"));
-    expect(result.exitCode).toBe(1);
-    expect(String(result.error)).toContain("--out-itf does not write the liveness counterexample");
+  it("writes a lasso as an ITF trace with its loop", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "itf-loop-"));
+    try {
+      const out = join(dir, "lasso.json");
+      const result = await run("--out-itf", out);
+      expect(result.exitCode).toBe(1);
+      expect(String(result.error)).not.toContain("--out-itf");
+      const document = JSON.parse(await readFile(out, "utf8")) as { loop?: number; states: unknown[] };
+      const counterexample = v.checkMachine(fixture).counterexample!;
+      expect(document.loop).toBe(counterexample.loopState);
+      expect(document.loop).toBe(0);
+      expect(v.fromItf(document).loop).toBe(0);
+      expect(v.fromItf(document).states).toHaveLength(counterexample.steps.length + 1);
+    } finally { await rm(dir, { recursive: true }); }
   });
   it("selects a liveness property by name", async () => {
     expect((await run("--only", "a submitted order is paid")).exitCode).toBe(1);
