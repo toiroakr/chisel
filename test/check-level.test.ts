@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
 import { runCommand } from "@politty/zod";
 import * as c from "../src/index.js";
 import { cli } from "../src/cli.js";
@@ -6,7 +7,7 @@ import { specification as verified } from "../examples/verified.spec.js";
 import { validate } from "./support/json-schema.js";
 import schema from "../schema/report.schema.json" with { type: "json" };
 
-const fixture = (path: string) => new URL(`../${path}`, import.meta.url).pathname;
+const fixture = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 const stages = ["disregards", "pairs", "ways", "walks", "constructions", "stops"];
 
 describe("check --level", () => {
@@ -44,7 +45,7 @@ describe("check --level", () => {
     const light = await c.check(specification, { level: "light" });
     expect(full.stops.map(stop => stop.status)).toStrictEqual(["may stop"]);
     expect(light.stops).toStrictEqual([]);
-    expect(light.verdict).not.toBe("satisfied");
+    expect(light.verdict).toBe("not_satisfied");
   });
 
   it("is a CLI option: light prints the skipped stages and exits 0 under --strict only where full would not certify", async () => {

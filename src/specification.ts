@@ -403,7 +403,8 @@ export function isSpecification(value: unknown): value is Specification {
 export interface CheckOptions {
   // `light` leaves out the stages that search or prove (the disregards check,
   // pairs, arms and ways, fold rewrites, construction proofs, stops) and names
-  // them in `skipped`; it never answers `satisfied`.
+  // them in `skipped`, leaves the border points no row met undecided and never
+  // answers `satisfied`.
   readonly level?: "light" | "full";
   readonly pairs?: { readonly obligations?: number; readonly candidates?: number };
   // How far the disregards check goes, a policy of the caller rather than of
@@ -853,6 +854,7 @@ export async function check(
       if (coordinates.some(value => point.contains(value))) {
         return { ...base, status: "met" as const };
       }
+      if (light) return { ...base, status: "undecided" as const, reason: "not searched at the light level" };
       return { ...base, ...unmetStatus(pointFeasibility(drawn, point, specification.implementation!, combinations, wayLimit, usableFakes)) };
     });
     const owed = drawn.border.points.flatMap((point, index) => (point.status === "owed" ? [points[index]!] : []));
