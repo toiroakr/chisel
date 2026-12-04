@@ -23,7 +23,7 @@ export interface SimulationReport<State, Command> {
   readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
 }
 
-// Replays `commands` from `start`, each effect failing or the process dying as `tapes` says (a choice past the tape does not happen),
+// Replays `commands` from `start`, each effect failing or the process dying as `tapes` says (a choice past the tape is an effect that succeeds, which is as much a run of the machine as one that fails),
 // and answers the first property it breaks, with the steps up to there. The same reading as the walk, so a replay is a real run.
 function replayed<State, Command>(specification: MachineSpecification<State, Command>, start: State, commands: readonly Command[],
   tapes: readonly (readonly boolean[])[], maxCommands: number): { readonly reason: string; readonly steps: readonly MachineStep<State, Command>[]; readonly ran: number } | undefined {
@@ -65,11 +65,10 @@ function shrunkTrace<State, Command>(specification: MachineSpecification<State, 
   let kept = commands.map((command, index) => ({ command, tape: tapes[index] ?? [] }));
   let steps = original;
   let replays = 0;
-  const candidates = (length: number) => {
-    const found: number[][] = [];
-    for (let first = 0; first < length; first++) found.push([first]);
-    for (let first = 0; first < length; first++) for (let second = first + 1; second < length; second++) found.push([first, second]);
-    return found;
+  // Lazy, since the pairs are quadratic in the walk and `limit` stops the search long before a long walk's list would be built.
+  const candidates = function* (length: number): Generator<number[]> {
+    for (let first = 0; first < length; first++) yield [first];
+    for (let first = 0; first < length; first++) for (let second = first + 1; second < length; second++) yield [first, second];
   };
   for (let progress = true; progress;) {
     progress = false;
