@@ -770,6 +770,19 @@ export class Compiler {
     if (schema.kind === "string") return "STRING";
     if (schema.kind === "enum") return set((schema as EnumSchema<string>).values.map(item => this.value(item, new Map())));
     if (schema.kind === "literal") return set([this.value((schema as LiteralSchema<string | number | boolean | null>).value, new Map())]);
+    if (schema.kind === "array") return `Seq(${this.carrier((schema as ArraySchema<unknown>).element)})`;
+    if (schema.kind === "object" || schema.kind === "variants") {
+      const cases = schema.kind === "object" ? [[[] as string[], (schema as ObjectSchema<ObjectShape>).shape as ObjectShape] as const]
+        : (schema as AnyVariantsSchema).variantTags.map(tag => [[(schema as AnyVariantsSchema).discriminant], (schema as AnyVariantsSchema).variants[tag]!.shape as ObjectShape] as const);
+      const sets = cases.map(([always, shape], index) => {
+        const fields = Object.entries(shape);
+        if (![...always, ...fields.map(([name]) => name)].every(isIdentifier) || fields.some(([, child]) => child.kind === "optional")) throw new SpecificationError("Inductive proof cannot quantify an array of objects whose fields include one that may be left out or one TLA+ cannot name");
+        const tag = schema.kind === "variants" ? [`${always[0]}: {${JSON.stringify((schema as AnyVariantsSchema).variantTags[index])}}`] : [];
+        const parts = [...tag, ...fields.map(([name, child]) => `${name}: ${this.carrier(child)}`)];
+        return parts.length === 0 ? "{{{}}}" : `[${parts.join(", ")}]`;
+      });
+      return sets.join(" \\cup ");
+    }
     throw new SpecificationError(`Inductive proof cannot quantify an array of ${schema.kind}`);
   }
 
