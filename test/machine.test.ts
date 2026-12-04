@@ -68,7 +68,7 @@ describe("executable state machine", () => {
   });
 
   it("checks every reachable state and both commands", () => {
-    expect(v.checkMachine(example())).toEqual({ status: "held", states: 3, transitions: 6 });
+    expect(v.checkMachine(example())).toStrictEqual({ status: "held", states: 3, transitions: 6 });
   });
 
   it("returns the shortest command sequence to a broken invariant", () => {
