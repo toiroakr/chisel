@@ -40,8 +40,8 @@ describe("check with toTheEnd", () => {
     expect(validate(schema as never, reportDocument([lifted], { id: "x", name: "x" }))).toStrictEqual([]);
   });
 
-  it("names nothing as past the limit where the decision was within it, and an unmeasured run is undetermined", async () => {
+  it("names nothing as past the limit where the decision was within it, and an unmeasured run is not satisfied", async () => {
     expect((await c.check(specification, { toTheEnd: true })).measuredPastLimit).toStrictEqual([]);
-    expect((await c.check(specification, { feasibility: { ways: 4 } })).verdict).toBe("undetermined");
+    expect((await c.check(specification, { feasibility: { ways: 4 } })).verdict).toBe("not_satisfied");
   });
 });
