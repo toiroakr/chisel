@@ -12,6 +12,8 @@ import type { AnySchema } from "./schema.js";
 import { checks, pairable, refusedBy } from "./world.js";
 import type { Invariant, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
+import { mutationsOf } from "./mutate.js";
+import { simulateMachine } from "./simulate.js";
 
 export interface MachineSpecification<State, Command> {
   readonly kind: "machine-specification";
@@ -165,6 +167,23 @@ export interface MachineReport<State, Command> {
   readonly matrix?: MachineMatrix<Command>;
   // One entry per declared goal. `unreached` only after the search was exhaustive; a cut-off search, or a violation that ended it, leaves it `undetermined`.
   readonly reached?: readonly { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly trace?: MachineTrace<State, Command> }[];
+  // Only with `mutate`: one entry per change tried (the original must be `held`, or it is empty and `reason` says why).
+  readonly mutants?: readonly MutantReport<State, Command>[];
+  // Mutants left untried past `maxMutants`.
+  readonly mutantsOmitted?: number;
+}
+
+// A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
+export interface MutantReport<State, Command> {
+  readonly description: string;
+  // killed: a property fails (`broken`); equivalent: the mutant reaches the same states by the same transitions as the original, so no gap;
+  // gap: it differs and every property still holds; undetermined: a limit cut the search, never a gap.
+  readonly status: "killed" | "equivalent" | "gap" | "undetermined";
+  readonly reason?: string;
+  // Killed: the commands that break a property; gap: the shortest commands after which the mutant does something the original does not.
+  readonly counterexample?: MachineTrace<State, Command>;
+  // The random runs tried on an undetermined mutant, none of which broke a property: "not killed in N runs", which says nothing of a gap.
+  readonly runs?: number;
 }
 
 export function violation<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): string | undefined {
@@ -200,7 +219,15 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
   readonly domainLimit?: number;
+  // Also change the machine's guards one at a time (a comparison flipped, a constant moved by one, a guard deleted) and say, for each change,
+  // whether a property fails (killed), the machine is unchanged (equivalent), or every property still holds (gap). Off by default.
+  readonly mutate?: boolean;
+  readonly maxMutants?: number;
 } = {}): MachineReport<State, Command> {
+  if (options.mutate) {
+    const { mutate: _mutate, maxMutants, ...rest } = options;
+    return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
+  }
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -396,4 +423,80 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   return incomplete === undefined
     ? { status: "held", states: stateCount, transitions, ...matrix(), ...reachedOf(true) }
     : { status: "undetermined", states: stateCount, transitions, reason: incomplete, ...matrix(), ...reachedOf(false) };
+}
+
+// The first command, after the shortest commands, at which the mutant does something other than the original, or whether there is none:
+// both are walked over the original's reachable states, so a difference anywhere is first seen at the earliest state it shows.
+function firstDifference<State, Command>(original: MachineSpecification<State, Command>, mutant: MachineSpecification<State, Command>,
+  options: { readonly maxStates?: number; readonly maxCommands?: number; readonly maxOutcomes?: number; readonly domainLimit?: number }):
+  { readonly status: "same" } | { readonly status: "differs"; readonly counterexample: MachineTrace<State, Command> } | { readonly status: "undetermined"; readonly reason: string } {
+  const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
+  const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
+  const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
+  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if (!commands.exhaustive) return { status: "undetermined", reason: "Command schema could not be exhaustively enumerated" };
+  const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
+  const seen = new Map<string, State[]>();
+  const queue: { state: State; start: State; commands: readonly Command[]; steps: readonly MachineStep<State, Command>[] }[] = [];
+  const add = (item: (typeof queue)[number]) => {
+    const others = seen.get(keyOf(item.state)) ?? [];
+    if (others.some(other => deepEqual(other, item.state))) return true;
+    if (queue.length === maxStates) return false;
+    seen.set(keyOf(item.state), [...others, item.state]);
+    queue.push(item);
+    return true;
+  };
+  const outcomesOf = (specification: MachineSpecification<State, Command>, state: State, command: Command) =>
+    [...runMachineOutcomes(specification.machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })].map(outcome => ({
+      ...outcome.result === undefined ? {} : { state: outcome.result.state, steps: outcome.result.steps },
+      ...outcome.error === undefined ? {} : { error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) },
+      ...outcome.error instanceof MachineLimitError ? { limit: true } : {} }));
+  for (const start of original.machine.initial) if (!add({ state: start, start, commands: [], steps: [] })) return { status: "undetermined", reason: `Reached maxStates (${maxStates})` };
+  try {
+    for (let index = 0; index < queue.length; index++) {
+      const path = queue[index]!;
+      for (const command of commands.values as Command[]) {
+        const before = outcomesOf(original, path.state, command);
+        const after = outcomesOf(mutant, path.state, command);
+        if (before.some(outcome => outcome.limit) || after.some(outcome => outcome.limit)) return { status: "undetermined", reason: `A run of ${String(tagOf(original.machine.command as never, command) ?? "a command")} reached maxCommands (${maxCommands}) or maxOutcomes (${maxOutcomes})` };
+        if (!deepEqual(before, after)) return { status: "differs", counterexample: { start: path.start, commands: [...path.commands, command],
+          steps: [...path.steps, ...after.find((outcome, at) => !deepEqual(outcome, before[at]))?.steps ?? []],
+          reason: `The mutant answers ${JSON.stringify(after.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}, the original ${JSON.stringify(before.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}` } };
+        for (const outcome of before) {
+          if (outcome.state !== undefined && !add({ state: outcome.state, start: path.start, commands: [...path.commands, command], steps: [...path.steps, ...outcome.steps ?? []] })) {
+            return { status: "undetermined", reason: `Reached maxStates (${maxStates}) before exploring every reachable state` };
+          }
+        }
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof EvaluationLimit)) throw error;
+    return { status: "undetermined", reason: error.message };
+  }
+  return { status: "same" };
+}
+
+function withMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
+  options: Parameters<typeof checkMachine>[1] & object, maxMutants: number): MachineReport<State, Command> {
+  if (report.status === "broken") return { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
+  const all = mutationsOf(specification.machine.update);
+  const mutants = all.slice(0, maxMutants).map((mutation): MutantReport<State, Command> => {
+    const mutant: MachineSpecification<State, Command> = { ...specification, machine: { ...specification.machine, update: mutation.update as never } };
+    const checked = checkMachine(mutant, options);
+    if (checked.status === "broken") return { description: mutation.description, status: "killed", ...checked.counterexample === undefined ? {} : { counterexample: checked.counterexample },
+      ...checked.counterexample === undefined ? {} : { reason: checked.counterexample.reason } };
+    if (checked.status === "held" && report.status === "held") {
+      const difference = firstDifference(specification, mutant, options);
+      if (difference.status === "same") return { description: mutation.description, status: "equivalent" };
+      if (difference.status === "differs") return { description: mutation.description, status: "gap", reason: difference.counterexample.reason, counterexample: difference.counterexample };
+      return { description: mutation.description, status: "undetermined", reason: difference.reason };
+    }
+    const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
+    // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
+    const { terminal: _terminal, ...sampledSpecification } = mutant;
+    const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
+    if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description: mutation.description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
+    return { description: mutation.description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
+  });
+  return { ...report, mutants, ...all.length > maxMutants ? { mutantsOmitted: all.length - maxMutants } : {} };
 }
