@@ -26,11 +26,11 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 
 ## Read a `model-check` verdict
 
-`chisel model-check <file>` (add `--json` for the report, `--engine tla` for TLC, `--mutate` to look for weak invariants) prints one status per machine and exits 1 unless every one is `held`:
+`chisel model-check <file>` (add `--json` for the report, `--engine tla` for TLC, `--mutate` to change each guard once and list the changes no property rejects) prints one status per machine and exits 1 unless every one is `held` (with `--mutate`, a mutation `gap` also exits 1):
 
 - `held`: every reachable state, within the search limits, keeps every property. The search finished.
 - `broken`: a property failed. The report carries the shortest command sequence that reaches it (the counterexample). Fix the machine or the property.
-- `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (`--max-states`, `--max-depth`, `domainLimit`, `maxCommands`, `maxOutcomes`), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
+- `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (the CLI flags `--max-states` and `--max-depth`, or the `checkMachine` options `domainLimit`, `maxCommands` and `maxOutcomes`), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
 - `mismatch` (`--engine tla` only): the TLA+ translation disagreed with the TypeScript it came from, so neither answer is trusted.
 
 `chisel prove-machine` answers `proved` or `undetermined`. `simulateMachine` (`--simulate`) answers `broken` or `undetermined`, never `held`, since sampling proves nothing.

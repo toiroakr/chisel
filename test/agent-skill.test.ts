@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
 import * as verification from "../src/verification.js";
 
 const root = resolve(import.meta.dirname, "..");
@@ -24,14 +25,47 @@ describe("the agent skill", () => {
     for (const [, name] of section.matchAll(/`(\w+)`/g)) expect(Object.keys(verification), name).toContain(name);
   });
 
-  it("explains each verdict model-check can print, as the code names them", () => {
-    for (const status of ["held", "broken", "undetermined", "mismatch"]) expect(skill).toContain(`- \`${status}\``);
+  const workflow = c.machine("two steps", {
+    state: c.int().min(0).max(2), command: c.enum(["go", "finish"] as const), initial: [0],
+    update: (state, command) => ({
+      state: c.choose(state.$lt(2), state.$plus(1), state),
+      commands: c.choose(command.$eq("go"), ["finish" as const], [] as const),
+    }),
+  });
+  const specified = (limit: number) => verification.specifyMachine(workflow, { invariants: [verification.invariant<number>("below", state => state.$lte(limit))] });
+
+  it("explains each verdict checkMachine answers, with the status the code returns for it", () => {
+    const answered = {
+      held: verification.checkMachine(specified(2)).status,
+      broken: verification.checkMachine(specified(1)).status,
+      undetermined: verification.checkMachine(specified(2), { maxStates: 1 }).status,
+    };
+    for (const [status, got] of Object.entries(answered)) {
+      expect(got).toBe(status);
+      expect(skill).toContain(`- \`${status}\``);
+    }
+    expect(skill).toContain("- `mismatch`");
     expect(skill).toMatch(/`undetermined`[^\n]*never means `held`/);
   });
 
-  it("says how to run a replay with the statuses replayMachine returns", () => {
+  it("says how to run a replay with the statuses replayMachine returns", async () => {
+    let at = 0;
+    const subject = (step: (state: number, command: unknown) => number) => ({
+      reset: (state: number) => { at = state; },
+      run: (command: unknown) => { at = step(at, command); },
+      read: () => at,
+    });
+    const correct = subject((state, command) => c.runMachine(workflow, state, command as never).state as number);
+    const results = {
+      passed: (await verification.replayMachine(workflow, correct as never)).status,
+      failed: (await verification.replayMachine(workflow, subject(state => state) as never)).status,
+      undetermined: (await verification.replayMachine(workflow, correct as never, { maxReplays: 1 })).status,
+    };
+    for (const [status, got] of Object.entries(results)) {
+      expect(got).toBe(status);
+      expect(skill).toContain(`\`${status}\``);
+    }
     expect(skill).toContain("replayMachine(machine, subject)");
-    for (const status of ["passed", "failed", "undetermined"]) expect(skill).toContain(`\`${status}\``);
     for (const part of ["reset", "run", "read"]) expect(skill).toContain(`\`${part}(`);
   });
 
