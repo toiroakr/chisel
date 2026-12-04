@@ -135,6 +135,8 @@ function tyText(schema: AnySchema): string {
     case "literal": return schema.value === null ? "Unit" : kindOf(schema) === "string" ? "String" : kindOf(schema) === "int" ? "Int" : "Bool";
     case "array": return `(List ${tyText(schema.element)})`;
     case "optional": return `(Option ${tyText(schema.schema)})`;
+    // The entries in some order: the order is not part of a record, so no rule or model reads it (`==` of two records is refused).
+    case "record": return `(List (String × ${tyText(schema.value)}))`;
     case "object": case "variants": {
       const fields = fieldsOf(schema)!;
       return fields.length === 0 ? "Unit" : fields.length === 1 ? tyText(fields[0]!.schema) : `(${fields.map(field => tyText(field.schema)).join(" × ")})`;
@@ -175,7 +177,7 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
 function place(path: readonly string[], measure: string, scope: Scope): Operand & { readonly schema: AnySchema } {
   const at = bindingAt(path, scope);
   if (measure === "length") {
-    if (at.schema.kind !== "string" && at.schema.kind !== "rawString" && at.schema.kind !== "array") return refuse(`the length of a ${at.schema.kind}`);
+    if (at.schema.kind !== "string" && at.schema.kind !== "rawString" && at.schema.kind !== "array" && at.schema.kind !== "record") return refuse(`the length of a ${at.schema.kind}`);
     return { text: `(${at.text}.length : Int)`, kind: "int", schema: at.schema };
   }
   if (measure !== "value") return refuse(`the measure ${measure}`);
@@ -220,6 +222,7 @@ function proposition(rule: Rule, scope: Scope): string {
       if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
       else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
       else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
+      for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
       if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
       if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind) && !CARRIED.has(left.kind)) {
         return refuse(`the order of ${left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
@@ -251,7 +254,13 @@ function proposition(rule: Rule, scope: Scope): string {
           if (kindOf(list.schema.element) !== other.kind) return refuse(`includes of a ${other.kind} in a list of ${list.schema.element.kind} values, which JavaScript does not find alike`);
           return `(${other.text} ∈ ${list.text})`;
         }
-        default: return refuse(`the relation ${rule.relation} (a record has no translation)`);
+        case "hasKey": {
+          const keys = place(termData(rule.subject).kind === "position" ? (termData(rule.subject) as { path: readonly string[] }).path : refuse("hasKey on an expression"), "value", scope);
+          if (keys.schema.kind !== "record") return refuse("hasKey on something that is not a record");
+          if (other.kind !== "string") return refuse("hasKey of a key that is not text");
+          return `(${other.text} ∈ List.map Prod.fst ${keys.text})`;
+        }
+        default: return refuse(`the relation ${rule.relation}`);
       }
     }
   }
@@ -259,10 +268,21 @@ function proposition(rule: Rule, scope: Scope): string {
 
 type FoldNode = Extract<NonNullable<ReturnType<typeof nodeOf>>, { kind: "fold" }>;
 
+function carriesRecord(schema: AnySchema): boolean {
+  switch (schema.kind) {
+    case "record": return true;
+    case "array": return carriesRecord(schema.element);
+    case "optional": return carriesRecord(schema.schema);
+    case "object": case "variants": return (fieldsOf(schema) ?? []).some(field => carriesRecord(field.schema));
+    default: return false;
+  }
+}
+
 function containsText(schema: AnySchema): boolean {
   switch (schema.kind) {
     case "string": case "rawString": return true;
     case "array": return containsText(schema.element);
+    case "record": return containsText(schema.value);
     case "optional": return containsText(schema.schema);
     case "object": case "variants": return (fieldsOf(schema) ?? []).some(field => containsText(field.schema));
     default: return false;
@@ -292,6 +312,12 @@ function foldParts(node: FoldNode, scope: Scope): { step: string; initial: strin
 
 function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
   if (schema.kind === "optional") return value === undefined ? "none" : `(some ${constructed(schema.schema, value, scope)})`;
+  // A choice between values written out (a record, an object) is a choice of their Lean values; `expression` reads only numbers and places.
+  const chosen = nodeOf(value);
+  const written = (branch: unknown) => typeof branch === "object" && branch !== null && !isTerm(branch) && nodeOf(branch) === undefined;
+  if (chosen?.kind === "choose" && (written(chosen.yes) || written(chosen.no))) {
+    return `(if ${proposition(chosen.condition, scope)} then ${constructed(schema, chosen.yes, scope)} else ${constructed(schema, chosen.no, scope)})`;
+  }
   if (isTerm(value) || nodeOf(value) !== undefined) return parsed(schema, expression(value, scope), scope);
   switch (schema.kind) {
     case "object": case "variants": {
@@ -312,6 +338,11 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
     case "array":
       if (!Array.isArray(value)) return refuse("a constructed array that is not a list");
       return `([${value.map(item => constructed(schema.element, item, scope)).join(", ")}] : ${tyText(schema)})`;
+    case "record": {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("a constructed record that is not a record");
+      const entries = Object.entries(value as Record<string, unknown>).map(([key, entry]) => entry === undefined ? refuse("a record entry written as undefined") : `(${text(key)}, ${constructed(schema.value, entry, scope)})`);
+      return `([${entries.join(", ")}] : ${tyText(schema)})`;
+    }
     case "string": return typeof value === "string" ? text(value.normalize("NFC")) : refuse("a constructed text that is not a string");
     case "rawString": return typeof value === "string" ? text(value) : refuse("a constructed text that is not a string");
     case "enum": return typeof value === "string" ? text(value) : refuse("a constructed enum that is not a string");
@@ -409,7 +440,10 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
   scope.self = { text: value, schema };
   try {
     for (const rule of (schema as { invariants?: readonly Rule[] }).invariants ?? []) {
-      try { add(proposition(rule, scope), {}, `${label}: invariant`); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+      try { add(proposition(rule, scope), {}, `${label}: invariant`); } catch (error) {
+        // A record's rule is refused, not left out: what a state must meet after a step is these promises, and a record has no weaker reading.
+        if (!(error instanceof Refusal) || schema.kind === "record") throw error;
+      }
     }
   } finally { scope.self = before; }
   switch (schema.kind) {
@@ -425,6 +459,11 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
     case "array": {
       const name = fresh("e", scope);
       for (const inner of promises(schema.element, name, `${label}[]`, scope)) out.push({ ...inner, prop: `(∀ ${name}, ${name} ∈ ${value} → ${inner.prop})`, over: value });
+      break;
+    }
+    case "record": {
+      const name = fresh("e", scope);
+      for (const inner of promises(schema.value, `${name}.2`, `${label}{}`, scope)) out.push({ ...inner, prop: `(∀ ${name}, ${name} ∈ ${value} → ${inner.prop})` });
       break;
     }
     case "optional": {

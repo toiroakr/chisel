@@ -499,7 +499,7 @@ function recordsAt(item: Transition, state: unknown): (readonly [unknown, unknow
   return records;
 }
 
-const RULE_KINDS = new Set(["compare", "all", "any", "and", "or", "not"]);
+const RULE_KINDS = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
 
 // A rule is read as a guard reads it; anything else is evaluated as a model
 // expression and must answer a boolean.
