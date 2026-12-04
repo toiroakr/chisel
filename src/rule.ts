@@ -289,6 +289,8 @@ function condition(rule: Rule): Rule & Condition {
   return rule as Rule & Condition;
 }
 
+export const conditionOf = (rule: Rule): Rule => condition(rule);
+
 // A key no object schema field is expected to take: deps terms live beside the
 // input fields in the scope a guard is evaluated against, not in a separate one,
 // so a comparison reached records the dependency values with the input.

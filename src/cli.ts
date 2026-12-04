@@ -36,7 +36,7 @@ import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, isMachineSpecification } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
-import type { MachineMatrix, MachineReport } from "./machine-check.js";
+import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
@@ -334,6 +334,7 @@ const modelCheckCommand = defineCommand({
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
+    mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
     only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition, reach goal or liveness property with this name (repeatable; not with --except)" }),
     except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition, reach goal and liveness property but the one with this name (repeatable; not with --only)" }),
   }),
@@ -352,6 +353,7 @@ const modelCheckCommand = defineCommand({
       throw new Error("--validation-limit is only used with --engine tla");
     }
     const simulating = args.simulate || args.seed !== undefined;
+    if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
@@ -384,6 +386,7 @@ const modelCheckCommand = defineCommand({
       ...(args.maxDepth === undefined ? {} : { maxDepth: args.maxDepth }),
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
+      ...(args.mutate ? { mutate: true } : {}),
     };
     const reports = (await Promise.all(machines.map(async declaration => {
       if (args.engine === "chisel") {
@@ -415,6 +418,11 @@ const modelCheckCommand = defineCommand({
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if (report.reason) console.log(`  ${report.reason}`);
       if ("counterexample" in report && report.counterexample) console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+      for (const item of "mutants" in report ? report.mutants as readonly MutantReport<unknown, unknown>[] ?? [] : []) {
+        console.log(`  mutant ${item.status}: ${item.description}${item.reason !== undefined && item.status !== "killed" ? ` (${item.reason})` : ""}`);
+        if (item.status === "gap" && item.counterexample) console.log(`    ${JSON.stringify(item.counterexample.commands, jsonReplacer)}`);
+      }
+      if ("mutantsOmitted" in report) console.log(`  ${report.mutantsOmitted} more changes were not tried`);
       for (const goal of goalsOf(report)) console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify(goal.trace.commands, jsonReplacer)}` : ""}`);
       if ("trace" in report && report.trace) console.log(`  ${JSON.stringify(report.trace)}`);
       const matrix = "matrix" in report ? report.matrix as MachineMatrix<unknown> | undefined : undefined;
@@ -424,7 +432,7 @@ const modelCheckCommand = defineCommand({
         for (const cell of row.cells) console.log(`    ${JSON.stringify(cell.command, jsonReplacer)}: changes ${cell.changes}${cell.precondition === undefined ? "" : `, precondition ${cell.precondition}`}`);
       }
     }
-    if (reports.some(report => report.status !== "held" || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
+    if (reports.some(report => report.status !== "held" || ("mutants" in report && (report.mutants as readonly MutantReport<unknown, unknown>[]).some(item => item.status === "gap")) || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
   },
 });
 

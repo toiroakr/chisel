@@ -35,6 +35,7 @@ export type Node =
 function expression<T>(node: Node): Expression<T> {
   return Object.freeze({ [EXPRESSION]: Object.freeze(node) });
 }
+export const expressionOf = expression;
 const LOCAL = "#local:";
 let nextLocal = 0;
 // A local's name says what it holds, for reports (localLabel): a dependency's
