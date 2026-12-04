@@ -596,7 +596,7 @@ A command without effects has no point to die at, and a command that stopped by 
 
 ADR-015 has no tag for these values, so `toItf` throws a `SpecificationError` naming the place, instead of writing something close: a decimal (written as a string it would read back as text), a number that is not a safe integer (including `-0`), `null`, a temporal value, any class instance, `undefined` inside a list, and a field whose name starts with `#` (ITF reads it as a tag). A state field that `vars` leaves out throws too, so no field is lost without notice, and so does a name in `vars` that no state holds.
 
-`chisel model-check <file> --out-itf <file>` writes the counterexample of every machine the chisel engine found broken (and of its interleavings): to the file given when exactly one is broken, otherwise with a counter and the machine name before the extension (`out.0.order_fulfillment.itf.json`). `--engine tla` refuses the flag, since a TLC counterexample is text, not typed values.
+`chisel model-check <file> --out-itf <file>` writes the counterexample of every machine the chisel engine found broken (and of its interleavings): to the file given when exactly one is broken, otherwise with a counter and the machine name before the extension (`out.0.order_fulfillment.json` for `--out-itf out.json`). `--engine tla` refuses the flag, since a TLC counterexample is text, not typed values.
 
 ### Running a machine in production
 
