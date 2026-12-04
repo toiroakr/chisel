@@ -96,7 +96,7 @@ describe("round and divide in a machine, against real TLC", () => {
 
     it("divides by zero, which TypeScript refuses and TLC cannot evaluate", async () => {
       const specification = stepping("by zero", state => c.divide(state.n, state.d, 1, "floor"), { n: 1, d: 0, q: D("0"), tick: false });
-      expect(v.checkMachine(specification).status).not.toBe("held");
+      expect(v.checkMachine(specification).status).toBe("broken");
       expect((await v.checkMachineTla(specification, BIG)).status).toBe("undetermined");
     }, 120_000);
 
@@ -105,12 +105,19 @@ describe("round and divide in a machine, against real TLC", () => {
       expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("quotient on its own");
     });
 
+    it("refuses a scale whose power of ten TLC cannot read, however large", () => {
+      for (const places of [10, 5000, 1_000_000]) {
+        const declaration = c.machine("fine", { state: c.decimal(2).min(D("0")).max(D("1")), command: c.boolean(), initial: [D("0")], update: (state: any) => ({ state: c.round(state, places, "floor") }) as never });
+        expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("cannot round to");
+      }
+    });
+
     it("keeps an inexact division of whole numbers undetermined, as TypeScript's 3.5 is no integer", async () => {
       const Count = c.object({ n: c.int().min(0).max(9), tick: c.boolean() });
       const machine = c.machine("inexact", { state: Count, command: c.boolean(), initial: [{ n: 7, tick: false }],
         update: (state: any) => ({ state: { tick: c.choose(state.tick.$eq(true), false, true), n: c.arithmetic("divide", state.n, 2) } }) as never });
       const specification = v.specifyMachine(machine);
-      expect(v.checkMachine(specification).status).not.toBe("held");
+      expect(v.checkMachine(specification).status).toBe("broken");
       expect((await v.checkMachineTla(specification, BIG)).status).toBe("undetermined");
     }, 120_000);
   });

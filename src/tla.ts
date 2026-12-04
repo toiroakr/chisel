@@ -605,6 +605,8 @@ export class Compiler {
   // other in `%`, and TypeScript's Rational keeps its denominator positive). A zero divisor, as a Rational refuses it, is an evaluation error in TLC.
   private roundedValue(node: { readonly left: unknown; readonly right: unknown; readonly mode?: string }, names: Names): { scale: number; text: (at: number) => string } {
     const scale = node.right as number, mode = node.mode ?? "half-even";
+    // 10^10 is past TLC's 32 bits, so a larger scale is refused here, before a power of ten is built that a very large scale would make a RangeError.
+    if (scale >= 10) throw new SpecificationError(`TLA+ translation cannot round to ${scale} places: 10^${scale} is past the integers TLC reads (32 bits)`);
     const exact = (operand: unknown): { scale: number; text: string } => {
       const decimal = this.decimalValue(operand, names);
       if (decimal !== undefined) return { scale: decimal.scale, text: decimal.text(decimal.scale) };

@@ -135,6 +135,7 @@ def checkRoundVector (j : Json) : Except String Verdict := do
   let d ← Json.int (← Json.field j "d")
   let scale ← Json.int (← Json.field j "scale")
   let expected : Option Int ← if (← Json.bool (← Json.field j "failed")) then pure none else some <$> Json.int (← Json.field j "expected")
+  if scale < 0 then throw s!"a round vector has a negative scale: {scale}"
   let scaled := n * 10 ^ scale.toNat
   pure { model := roundOfFraction mode scaled d == expected && roundTla mode scaled d == expected, chisel := true, tla := none }
 

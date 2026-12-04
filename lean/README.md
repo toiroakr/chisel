@@ -59,7 +59,7 @@ A reader refuses a file with another version or none (`lake exe conformance` pri
 
 | Link | Theorem | What it says |
 | --- | --- | --- |
-| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand; checked against the real functions by the vectors (55,695 vectors, 0 differ) |
+| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand; checked against the real functions by the vectors (63,633 vectors, 0 differ) |
 | TypeScript to TLA+, one expression | `Expr.sound` (`Sound.lean`), `Rule.sound` | wherever the translated TLA+ is defined, TypeScript computes the value it writes |
 | and the other way | `Expr.agreeIn`, `Rule.agreeIn` (`Agree.lean`) | for a tree the translator accepts (`tyIn`, `okIn`) over a state and a command that keep the schemas' promise (`Env.Typed`) and within TLC's integers (`fits`), the TLA+ is defined and has that value |
 | a whole machine | `reach_iff`, `held_iff` (`Machine.lean`), `held_sound`, `broken_sound` (`Sound.lean`), `cheld_sound` (`Run.lean`) | the states TLC reaches are the writings of the states TypeScript reaches; held and broken verdicts of TLC are true of the TypeScript machine |
@@ -79,7 +79,7 @@ These theorems depend on `propext`, `Classical.choice` and `Quot.sound` only (`#
 | conditional expressions | `Expr.choose` | `Expr.agreeIn` | 311 |
 | addition and subtraction | `Expr.arith` with `Arith.add`/`sub`, and `Term.linear` | `Expr.agreeIn`, `Term.agree` | `arith:add` 625, `arith:sub` 536 (`mul` 589 more) |
 
-Beyond the subset: multiplication, rounding a quotient into a decimal (`Round.lean`: `round_agree` proves the formula TLC evaluates answers what `roundedAt` answers, in every mode), `bind`, `map`, `all`/`any`, arrays, optional fields, null, strings and enums, decimals (`Decimal.lean`), objects written with expressions (`Expr.recCons`), effects, queues and interleavings. What the issue's own acceptance criteria 3 and 5 ask for is in the same files: a changed operator is caught at run time by the translation validation (`test/tla-validation.test.ts`: "finds a translation that swaps <= for <, naming the state and command where they differ" and "reports a mismatch as such, not as undetermined"), a changed character of the text is a pair that differs (`lake exe validate`; TRUSTED.md records the character changes that were tried), and every refused construct is listed in TRUSTED.md.
+Beyond the subset: multiplication, rounding a quotient into a decimal (`Round.lean`: `round_agree` proves the formula TLC evaluates answers what the model of `roundedAt` (`roundOfFraction`) answers, in every mode; the `round` vectors tie that model to the real `roundedAt`), `bind`, `map`, `all`/`any`, arrays, optional fields, null, strings and enums, decimals (`Decimal.lean`), objects written with expressions (`Expr.recCons`), effects, queues and interleavings. What the issue's own acceptance criteria 3 and 5 ask for is in the same files: a changed operator is caught at run time by the translation validation (`test/tla-validation.test.ts`: "finds a translation that swaps <= for <, naming the state and command where they differ" and "reports a mismatch as such, not as undetermined"), a changed character of the text is a pair that differs (`lake exe validate`; TRUSTED.md records the character changes that were tried), and every refused construct is listed in TRUSTED.md.
 
 What each claim holds for, so that none is read wider than it is:
 
@@ -166,7 +166,7 @@ use, and `failOutcomesRec_eq` that the failure outcomes read from the records ar
 
 Not covered yet: quantifiers and `map` in a machine's own rules (an array field of a schema is named now, but `prove_sound` and the theorems after it keep `Rule.ok`, which names no elements; a scope cut), the element of an element (needs a schema that is a tree of kinds; a scope cut), and the
 constructs the model leaves out: a static `construct` (the translator parses its value with the schema and writes the result as a literal; the model has no node for it, so it has no
-agreement theorem) and `fold`, `call`, temporal values, `quotient`, `divide`, `round` and a `construct` of a dynamic value (the translator refuses them).
+agreement theorem) and `fold`, `call`, temporal values, `quotient` on its own and a `construct` of a dynamic value (the translator refuses them).
 The rendering of rules and expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, and, for the
 fragment below, by the check of the text itself (`lake exe validate`, next section).
 
