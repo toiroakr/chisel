@@ -2,6 +2,7 @@ import { checkMachine } from "./machine-check.js";
 import { domainOf } from "./domain.js";
 import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
+import type { MachineStep } from "./machine.js";
 import { checks } from "./world.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
 import type { Invariant, Transition } from "./world.js";
@@ -355,11 +356,12 @@ function inductionOf(specification: MachineSpecification<unknown, unknown>, resu
   const commands = domainOf(specification.machine.command as never, limit).values;
   for (const state of states) for (const command of commands) {
     for (const outcome of runMachineOutcomes(specification.machine, state, command, { crashes: specification.crashes })) {
-      if (outcome.error instanceof MachineFailure || outcome.error instanceof MachineLimitError || outcome.result === undefined) continue;
-      for (const step of outcome.result.steps) for (const invariant of open) {
+      if (outcome.error instanceof MachineLimitError) continue;
+      const steps = outcome.result?.steps ?? (outcome.error instanceof MachineFailure ? outcome.error.steps as readonly MachineStep<unknown, unknown>[] : []);
+      for (const step of steps) for (const invariant of open) {
         if (holds(invariant, step.after) !== false) continue;
         const reached = reachability === "held" ? false : "unknown";
-        return { invariant: invariant.name, state, command, next: step.after, reached, reason: `${invariant.name} holds in the state and fails after the command; the state is ${reached === false ? "not reached by any run the bounded search explored" : "not known to be reached (the bounded search was cut off or skipped)"}, so either the invariant needs strengthening with one more invariant or the machine is wrong` };
+        return { invariant: invariant.name, state, command, next: step.after, reached, reason: `${invariant.name} holds in the state and fails after the command; the state is ${reached === false ? "not a settled state of any run the bounded search explored" : "not known to be reached (the bounded search was cut off or skipped)"}, so either the invariant needs strengthening with one more invariant or the machine is wrong` };
       }
     }
   }
