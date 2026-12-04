@@ -380,7 +380,7 @@ describe("a state with a field that may be left out", () => {
     expect((await c.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
   });
 
-  it("is undetermined in TLA+, not held or broken, for a state that may hold no field at all", async () => {
+  it("holds in TLA+ as in TypeScript for a state that may hold no field at all", async () => {
     const Flag = c.object({ flag: c.boolean().optional() });
     type FlagState = c.Infer<typeof Flag>;
     const flagging = c.machine("flagging", {
@@ -390,8 +390,19 @@ describe("a state with a field that may be left out", () => {
     const specification = c.specifyMachine(flagging);
     expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("held");
     const report = await c.checkInterleavingsTla(specification, { copies: ["go"] });
-    expect(report.status).toBe("undetermined");
-    expect(report.reason).toContain("tla-ts could not complete the check");
+    expect(report.status).toBe("held");
+  });
+
+  it("finds in TLA+ as in TypeScript that an effect leaves a state that may hold no field in a state an invariant refuses", async () => {
+    const Flags = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
+    type FlagsState = c.Infer<typeof Flags>;
+    const flagging = c.machine("flagging", {
+      state: Flags, command: c.enum(["go"] as const), initial: [{}],
+      update: (() => ({ effects: [c.effect<FlagsState>("set", { b: true })] })) as never,
+    });
+    const specification = c.specifyMachine(flagging, { invariants: [c.invariant<FlagsState>("the state is never exactly { b: true }", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))] });
+    expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
+    expect((await c.checkInterleavingsTla(specification, { copies: ["go"] })).status).toBe("broken");
   });
 
   it("still refuses an optional field of the command", () => {

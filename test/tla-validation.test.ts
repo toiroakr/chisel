@@ -140,7 +140,4 @@ describe("what TLA+ cannot take is refused up front, with what to change", () =>
     expect(await reason(stateMachine(B, false, s => s.$gt(1)))).toMatch(/cannot order boolean with integer by >/);
     expect(await reason(stateMachine(c.array(B).max(1), [], s => s.$lt(s)))).toMatch(/cannot order array with array by </);
   });
-  it("a command whose fields may all be left out", async () => {
-    expect(await reason(stateMachine(B, false, s => s.$eq(false), c.object({ n: c.int().min(0).max(1).optional() })))).toMatch(/fields may all be left out has the empty object.*case of a sum/);
-  });
 });
