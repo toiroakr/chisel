@@ -213,6 +213,20 @@ describe("temporal formulas in the other engines", () => {
   });
 });
 
+describe("lasso of a command that emits another", () => {
+  it("writes the state index, which is not the command index", () => {
+    const Cmd = c.variants("type", { go: c.object({}), tick: c.object({}) });
+    const machine = v.specifyMachine(c.machine("emit", { state: c.object({ n: c.int().min(0).max(2) }), command: Cmd, initial: [{ n: 0 }],
+      update: (state, command) => c.matchValue<typeof Cmd, never>(Cmd, command, {
+        go: () => ({ state: { n: c.choose(state.n.$eq(0), 1 as const, state.n) }, commands: [{ type: "tick" }] }),
+        tick: () => ({ state: { n: c.choose(state.n.$eq(1), 2 as const, state.n) } }) } as never) }),
+      { liveness: [v.eventually<{ n: number }>("never", s => s.n.$eq(9 as never))], fair: ["go" as never] });
+    const trace = v.checkMachine(machine).counterexample!;
+    expect([trace.loop, trace.loopState, trace.steps.length]).toStrictEqual([1, 2, 4]);
+    expect(v.toItf(trace).loop).toBe(2);
+  });
+});
+
 describe("model-check liveness", () => {
   const file = resolve(import.meta.dirname, "fixtures/liveness.spec.ts");
   const run = (...argv: string[]) => runCommand(cli, ["model-check", file, ...argv], { captureLogs: true });
