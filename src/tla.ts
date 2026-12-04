@@ -507,9 +507,17 @@ export class Compiler {
         // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
         return `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
       }
+      if (node.operator === "divide" && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+        // JavaScript divides to a fraction (7 / 2 is 3.5), which no integer holds, so only an exact quotient is written and TLC meets the rest as an
+        // empty CHOOSE. `\div` floors and takes a negative divisor; a zero divisor is an evaluation error in TLC as `Division by zero` is a throw in TypeScript.
+        const left = signed(this.value(node.left, names)), right = signed(this.value(node.right, names));
+        return `(IF ((${left} \\div ${right}) * ${right}) = ${left} THEN (${left} \\div ${right}) ELSE (CHOOSE refused \\in {} : TRUE))`;
+      }
+      if (node.operator === "quotient") throw new SpecificationError("TLA+ translation cannot preserve quotient on its own: it is a rational, which no field holds. Write it as the operand of round, or as divide(left, right, scale, mode)");
+      if (node.operator === "round" || node.operator === "divide") throw new SpecificationError(`TLA+ translation cannot preserve ${node.operator} here: it writes round and divide where a decimal field of a scale stores the result, over whole numbers and decimals of a known scale, and divide of two whole numbers that is exact`);
       throw new SpecificationError(symbol === undefined
-        ? `TLA+ translation cannot preserve ${node.operator}: it translates add, subtract and multiply of whole numbers only`
-        : `TLA+ translation cannot preserve ${node.operator} of anything but whole numbers: both sides must be integer fields, integers or the length of an array, since TLA+ has one kind of integer and TypeScript refuses a number with a bigint, a decimal or a rational`);
+        ? `TLA+ translation cannot preserve ${node.operator}: it translates add, subtract, multiply, divide and round of whole numbers only`
+        :`TLA+ translation cannot preserve ${node.operator} of anything but whole numbers: both sides must be integer fields, integers or the length of an array, since TLA+ has one kind of integer and TypeScript refuses a number with a bigint, a decimal or a rational`);
     }
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
     if (typeof value === "string") {
@@ -564,6 +572,7 @@ export class Compiler {
       return digits === undefined ? undefined : { scale: digits.places, text: at => tlaInteger(unitsAt(digits, at)!) };
     }
     const node = nodeOf(operand);
+    if (node?.kind === "operation" && node.operator === "round") return this.roundedValue(node, names);
     if (node?.kind === "operation" && (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply")) {
       const left = this.decimalValue(node.left, names), right = this.decimalValue(node.right, names);
       if (left === undefined && right === undefined) return undefined;
@@ -591,6 +600,39 @@ export class Compiler {
     return undefined;
   }
 
+  // `round(x, scale, mode)`, where x is a quotient of two exact numbers or one: the units of `scale` that `roundedAt` in `src/exact.ts` gives, written on the
+  // integers N and D with x * 10^scale = N / D, as a floor division q = N \div D and a remainder r = N % D of the divisor made positive (TLC takes no
+  // other in `%`, and TypeScript's Rational keeps its denominator positive). A zero divisor, as a Rational refuses it, is an evaluation error in TLC.
+  private roundedValue(node: { readonly left: unknown; readonly right: unknown; readonly mode?: string }, names: Names): { scale: number; text: (at: number) => string } {
+    const scale = node.right as number, mode = node.mode ?? "half-even";
+    const exact = (operand: unknown): { scale: number; text: string } => {
+      const decimal = this.decimalValue(operand, names);
+      if (decimal !== undefined) return { scale: decimal.scale, text: decimal.text(decimal.scale) };
+      if (this.wholeNumber(operand, names)) return { scale: 0, text: this.value(operand, names) };
+      throw new SpecificationError("TLA+ translation cannot preserve round of anything but a whole number or a decimal of a known scale, or the quotient of two such");
+    };
+    const times = (text: string, places: number) => places === 0 ? signed(text) : `(${tlaInteger(10n ** BigInt(places))} * ${signed(text)})`;
+    const inner = nodeOf(node.left);
+    let numerator: string, denominator: string;
+    if (inner?.kind === "operation" && inner.operator === "quotient") {
+      const left = exact(inner.left), right = exact(inner.right);
+      numerator = times(left.text, right.scale + scale);
+      denominator = times(right.text, left.scale);
+    } else {
+      const value = exact(node.left);
+      numerator = times(value.text, scale);
+      denominator = tlaInteger(10n ** BigInt(value.scale));
+    }
+    const [n, d, a, b, q, r] = ["n", "d", "a", "b", "q", "r"].map(name => `${name}${this.next++}`);
+    const up = `(IF ${a} >= 0 THEN (${q} + 1) ELSE ${q})`, down = `(IF ${a} >= 0 THEN ${q} ELSE (${q} + 1))`;
+    const tie = mode === "half-up" ? up : mode === "half-down" ? down : `(IF (${q} % 2) = 0 THEN ${q} ELSE (${q} + 1))`;
+    const chosen = mode === "floor" ? q : mode === "ceiling" ? `(${q} + 1)` : mode === "up" ? up : mode === "down" ? down
+      : `(IF (2 * ${r}) < ${b} THEN ${q} ELSE (IF (2 * ${r}) > ${b} THEN (${q} + 1) ELSE ${tie}))`;
+    const text = `(LET ${n} == ${numerator} IN LET ${d} == ${denominator} IN LET ${a} == (IF ${d} < 0 THEN (0 - ${n}) ELSE ${n}) IN LET ${b} == (IF ${d} < 0 THEN (0 - ${d}) ELSE ${d}) IN `
+      + `LET ${q} == (${a} \\div ${b}) IN LET ${r} == (${a} % ${b}) IN (IF ${r} = 0 THEN ${q} ELSE ${chosen}))`;
+    return { scale, text: at => at === scale ? text : `(${tlaInteger(10n ** BigInt(at - scale))} * ${text})` };
+  }
+
   // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
   // integer fields, or arithmetic and a choice of such.
   private wholeNumber(operand: unknown, names: Names): boolean {
@@ -601,7 +643,7 @@ export class Compiler {
       return data.measure === "length" || this.wholeSchema(this.schemaRead(data.path, names));
     }
     const node = nodeOf(operand);
-    if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
+    if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply" || node.operator === "divide") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
     return false;
   }

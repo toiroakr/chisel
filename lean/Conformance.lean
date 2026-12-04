@@ -1,6 +1,7 @@
 import ChiselTla.Json
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
+import ChiselTla.Round
 
 /-!
 # Does the model compute what chisel computes?
@@ -116,7 +117,29 @@ def checkRunVector (j : Json) : Except String Verdict := do
   let model := tsRunOutcomes ⟨decls, 0, 999⟩ crashes maxCommands maxOutcomes s c
   pure { model := model == expected, chisel := true, tla := none }
 
+def roundingOf (s : String) : Except String Rounding := match s with
+  | "half-up" => pure .halfUp
+  | "half-down" => pure .halfDown
+  | "half-even" => pure .halfEven
+  | "up" => pure .up
+  | "down" => pure .down
+  | "ceiling" => pure .ceiling
+  | "floor" => pure .floor
+  | o => throw s!"unknown rounding {o}"
+
+/-- A vector of `roundedAt`: the units of `scale` places that `n / d` rounds to (or the refusal of a zero `d`), against the model of the source and
+the formula the translator writes for TLC (`ChiselTla/Round.lean`). -/
+def checkRoundVector (j : Json) : Except String Verdict := do
+  let mode ← roundingOf (← Json.str (← Json.field j "mode"))
+  let n ← Json.int (← Json.field j "n")
+  let d ← Json.int (← Json.field j "d")
+  let scale ← Json.int (← Json.field j "scale")
+  let expected : Option Int ← if (← Json.bool (← Json.field j "failed")) then pure none else some <$> Json.int (← Json.field j "expected")
+  let scaled := n * 10 ^ scale.toNat
+  pure { model := roundOfFraction mode scaled d == expected && roundTla mode scaled d == expected, chisel := true, tla := none }
+
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjValAs? String "kind").toOption == some "round" then return ← checkRoundVector j
   if (j.getObjValAs? String "kind").toOption == some "run" then return ← checkRunVector j
   if (j.getObjValAs? String "kind").toOption == some "outcomes" then return ← checkOutcomesVector j
   if (j.getObjVal? "expr").isOk then return ← checkExprVector j
@@ -135,7 +158,7 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 4
+def vectorVersion : Nat := 5
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2

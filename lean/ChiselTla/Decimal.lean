@@ -16,7 +16,7 @@ decimal.js's own arithmetic), the scale of a field (it comes from the field's sc
 Arithmetic: the sum and the difference of two decimals, written on their counts at a scale at least as fine as both, are the exact sum and
 difference (`add_agree`, `sub_agree`), the product of the counts at the sum of the scales is the exact product (`mul_agree`), and a result
 of a finer scale than the field that stores it is written only where its count divides exactly (`store_agree`), as TypeScript keeps a
-decimal whose trailing digits are zero. Division, rounding and `quotient` are not translated.
+decimal whose trailing digits are zero. Rounding a quotient into a decimal is in `Round.lean`; `quotient` on its own is not translated.
 -/
 namespace ChiselTla
 
