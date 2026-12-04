@@ -308,7 +308,12 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   // The translation is compared with TypeScript where the commands are enumerable, as checkMachineTla does; the module then lists both domains.
   let validation: TranslationValidation | undefined;
   // Appended, not part of the module: the Lean reading of whole interleaving modules expects the lines the checker runs and no others.
-  const domains = domainLines(specification, options);
+  let domains: string[];
+  try { domains = domainLines(specification, options); }
+  catch (error) {
+    if (error instanceof SpecificationError) return { status: "undetermined", states: 0, reason: error.message, module };
+    throw error;
+  }
   if (domains.length > 0) {
     const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
     const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), { ...module, source: [module.source, ...domains].join("\n") });
