@@ -118,6 +118,16 @@ inductive Expr where
   | map (of : Term) (name : String) (body : Expr)
   /-- `arithmetic(op, l, r)` of two integers. -/
   | arith (op : Arith) (l r : Expr)
+  /-- `{}`: the object with no field, which `interpret` returns for a plain object of no key.
+
+  An object whose fields are expressions is `recCons name x (recCons … emptyRec)` rather than a node holding a `List (String × Expr)`: a
+  nested inductive has no `induction` tactic, so every proof over `Expr` would have to be rewritten as a mutual theorem, and none of the
+  functions below reduces by `decide` any more. -/
+  | emptyRec
+  /-- `{ name: x, ...rest }` of a plain object written with expressions as its values (`interpret` reads each value and
+  `Object.fromEntries`s them). `rest` is the object of the fields after this one. A name written twice is a value no object has, so it has none
+  here (TLC refuses `[a |-> 1, a |-> 2]` as `Non-unique fields in constructor`). -/
+  | recCons (name : String) (x : Expr) (rest : Expr)
 
 /-! ## Records -/
 
@@ -262,6 +272,11 @@ def Expr.ts (e : Env) : Expr → Option Val
     match l.ts e, r.ts e with
     | some (.int a), some (.int b) => if safeInt (op.apply a b) then some (.int (op.apply a b)) else none
     | _, _ => none
+  | .emptyRec => some (.obj [])
+  | .recCons k x rest =>
+    match x.ts e, rest.ts e with
+    | some v, some (.obj fs) => if (lookup fs k).isNone then some (.obj ((k, v) :: fs)) else none
+    | _, _ => none
 
 /-! ## The target: TLA+ -/
 
@@ -353,6 +368,31 @@ theorem encFields_eq (fs : List (String × Val)) :
   | nil => rfl
   | cons p rest ih => obtain ⟨k, v⟩ := p; simp [encFields, ih]
 
+theorem lookup_encFields (fs : List (String × Val)) (k : String) :
+    lookup (encFields fs) k = (lookup fs k).map Val.enc := by
+  rw [encFields_eq]; exact lookup_map Val.enc fs k
+
+/-- What is written as `{{}}` is the object with no field. -/
+theorem enc_eq_emptyObject (v : Val) (h : v.enc = TVal.emptyObject) : v = Val.obj [] := by
+  cases v with
+  | obj fs =>
+    cases fs with
+    | nil => rfl
+    | cons f fs' => simp [Val.enc, ofRec_encFields_cons] at h
+  | _ => simp_all [Val.enc]
+
+/-- What is written as a record is an object, whose fields are written as the record's. -/
+theorem enc_eq_record (v : Val) (fs : List (String × TVal)) (h : v.enc = TVal.record fs) :
+    ∃ gs, v = Val.obj gs ∧ encFields gs = fs := by
+  cases v with
+  | obj gs =>
+    cases gs with
+    | nil => simp [Val.enc, TVal.ofRec, encFields] at h
+    | cons g gs' =>
+      refine ⟨g :: gs', rfl, ?_⟩
+      simpa [Val.enc, ofRec_encFields_cons] using h
+  | _ => simp_all [Val.enc]
+
 structure TEnv where
   state : List (String × TVal)
   command : List (String × TVal)
@@ -407,6 +447,10 @@ inductive TExpr where
   | comprehension (of : TTerm) (name : String) (body : TExpr)
   /-- `(l + r)`, `(l - r)`, `(l * r)` -/
   | arith (op : Arith) (l r : TExpr)
+  /-- `{{}}`, what `Compiler.value` writes for an object with no field. -/
+  | emptyRec
+  /-- `[name |-> x, …]`: the field `name` and then the fields of `rest`. -/
+  | recCons (name : String) (x : TExpr) (rest : TExpr)
 
 /-- The terms of the sum `Compiler.term` writes, `(t1 + t2 + ... + k)`, in the order it writes them: a part weighed by 1 is its value, any
 other is `(coef * value)`, a coefficient written as a literal and a product that TLC computes, both within 32 bits. `+` and `*` of TLA+ are defined on integers only. -/
@@ -601,6 +645,12 @@ def TExpr.eval (e : TEnv) : TExpr → Option TVal
     match l.eval e, r.eval e with
     | some (.int a), some (.int b) => if tlcInt (op.apply a b) then some (.int (op.apply a b)) else none
     | _, _ => none
+  | .emptyRec => some .emptyObject
+  | .recCons k x rest =>
+    match x.eval e, rest.eval e with
+    | some w, some .emptyObject => some (.record [(k, w)])
+    | some w, some (.record fs) => if (lookup fs k).isNone then some (.record ((k, w) :: fs)) else none
+    | _, _ => none
 
 /-! ## The translation: `Compiler` in `src/tla.ts` -/
 
@@ -624,6 +674,8 @@ def Expr.translate : Expr → TExpr
   | .bind n t b => .letIn n t.translate b.translate
   | .map of n b => .comprehension of.translate n b.translate
   | .arith op l r => .arith op l.translate r.translate
+  | .emptyRec => .emptyRec
+  | .recCons k x rest => .recCons k x.translate rest.translate
 
 /-! ## What the schemas promise -/
 
@@ -720,6 +772,8 @@ def Expr.fits : Env → Expr → Prop
       match l.ts e, r.ts e with
       | some (.int a), some (.int b) => tlcInt a = true ∧ tlcInt b = true ∧ tlcInt (op.apply a b) = true
       | _, _ => True
+  | _, .emptyRec => True
+  | e, .recCons _ x rest => x.fits e ∧ rest.fits e
 
 /-- A rule `Compiler.rule` accepts: an order is between integers, between strings (through the table `Rank`) or between booleans (`comparable`), an equality between two
 values of one kind that is not a record (a record and the empty object `{{}}` cannot be compared in TLA+) nor an array (TLC
@@ -752,6 +806,18 @@ def Rule.okIn : Schema → Elems → Rule → Bool
 /-- What a machine's schemas give: no array whose elements are named, so no quantifier. -/
 def Rule.ok (Γ : Schema) (r : Rule) : Bool := r.okIn Γ noElems
 
+/-- An object written with expressions as its values, as `Compiler.value` writes one as a record literal: the fields chained to `emptyRec`.
+Another expression in the place of `rest` would be a record spliced into another, which no text writes. -/
+def Expr.isRec : Expr → Bool
+  | .emptyRec => true
+  | .recCons _ _ rest => rest.isRec
+  | _ => false
+
+/-- The names of the fields of such an object, in the order they are written. -/
+def Expr.recNames : Expr → List String
+  | .recCons k _ rest => k :: rest.recNames
+  | _ => []
+
 /-- Both branches of a choice have one kind. A `bind` is read with the kind of its value, `arith` is of two integers, and a `map` of an
 array whose elements are named is an array. -/
 def Expr.tyIn : Schema → Elems → Expr → Option Ty
@@ -775,6 +841,14 @@ def Expr.tyIn : Schema → Elems → Expr → Option Ty
     | none => none
   | Γ, El, .arith _ l r =>
     if l.tyIn Γ El = some .int ∧ r.tyIn Γ El = some .int then some .int else none
+  -- An object has one kind, `obj`, whatever its fields hold; each field is typed, and no name is written twice (a name written twice has no value).
+  | _, _, .emptyRec => some .obj
+  | Γ, El, .recCons k x rest =>
+    if rest.isRec && !rest.recNames.contains k then
+      match x.tyIn Γ El, rest.tyIn Γ El with
+      | some _, some .obj => some .obj
+      | _, _ => none
+    else none
 
 def Expr.ty (Γ : Schema) (x : Expr) : Option Ty := x.tyIn Γ noElems
 

@@ -198,7 +198,16 @@ for (const rule of rules) {
 // real `interpret`. A run that throws (an element or a bound value its schema refuses, an overflow past the safe integers) is a vector with
 // no value, which the model of chisel must not give either.
 const arithSymbol: Record<string, string> = { add: "add", subtract: "sub", multiply: "mul" };
+// A plain object whose values are (or hold) terms or nodes is a record of expressions, which `interpret` reads value by value; one that holds none is a value.
+const holdsExpression = (value: unknown): boolean =>
+  isTerm(value) || nodeOf(value) !== undefined ||
+  (Array.isArray(value) ? value.some(holdsExpression)
+    : value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).some(holdsExpression));
 const exprAst = (value: unknown, rule: (rule: Rule) => Json = ruleAst): Json => {
+  if (!isTerm(value) && nodeOf(value) === undefined && holdsExpression(value)) {
+    if (Array.isArray(value)) throw new Error("no expression form for an array of expressions");
+    return { t: "rec", effect: false, fields: Object.entries(value as object).map(([key, child]) => [key, exprAst(child, rule)]) };
+  }
   if (isTerm(value) || nodeOf(value) === undefined) return { t: "term", term: termAst(value) };
   const node = nodeOf(value)!;
   switch (node.kind) {
@@ -216,6 +225,11 @@ const exprAst = (value: unknown, rule: (rule: Rule) => Json = ruleAst): Json => 
 const holdsNegativeZero = (value: unknown): boolean =>
   Object.is(value, -0) || (Array.isArray(value) && value.some(holdsNegativeZero)) ||
   (value !== null && typeof value === "object" && Object.values(value).some(holdsNegativeZero));
+// A field of a record that reads a name the state does not hold stays in the object `interpret` returns, as `{ a: undefined }`; the model has no value
+// for a read of an absent name, so the whole record has none there and no claim is made: the generator leaves such a run out of the vectors.
+const holdsUndefined = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.some(holdsUndefined)) ||
+  (value !== null && typeof value === "object" && Object.values(value).some(holdsUndefined));
 const exprs: unknown[] = [];
 const ints = [state.n, command.by, state.inner.x, 0, 1, -2, 7, 2147483647];
 for (const left of ints) for (const right of ints) for (const operator of ["add", "subtract", "multiply"] as const) exprs.push(c.arithmetic(operator, left as never, right as never));
@@ -239,8 +253,24 @@ exprs.push(c.map(elementSchema, elementSchema, state.list as never, (x: Term) =>
   c.map(elementSchema, elementSchema, state.list as never, (x: Term) => x as never),
   c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
   c.map(elementSchema, elementSchema, state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
+// Objects whose values are expressions: terms, literals, arithmetic, a choice, a bind, a map, objects inside objects, a name that is no identifier, a field
+// that is left out, and a choice between two objects.
+const part = state as any, by = command as any;
+exprs.push(
+  { a: part.n, b: by.by }, { a: part.n, b: 1 }, { b: by.by, a: part.n }, { a: part.n, b: { c: part.inner.x, d: c.arithmetic("add", part.n, by.by) } },
+  { a: {}, b: part.n }, { a: part.inner, b: part.list }, { n: part.n, n2: part.n }, { "x y": part.n, ok: part.flag }, { a: part.missing }, { a: part.n, b: part.missing },
+  { a: part.n.$plus(1), b: part.n.$minus(by.by) }, { a: c.arithmetic("add", 2147483647, 1) }, { a: c.arithmetic("multiply", 67108864, 134217728) },
+  { a: c.choose(part.n.$gt(0), part.n, by.by), b: c.choose(part.flag.$eq(true), { c: part.n }, { c: by.by }) },
+  c.choose(part.flag.$eq(true), { a: part.n }, { a: by.by }), c.choose(part.n.$gt(0), { a: part.n, b: 1 }, { a: 0, b: by.by }), c.choose(part.flag.$eq(true), { a: part.n }, { b: part.n }),
+  c.choose(part.n.$gt(0), { a: part.n }, part.inner as never),
+  { a: c.bind(nSchema, part.n as never, (v: Term) => c.arithmetic("add", v, v)), b: c.bind(nSchema, part.n as never, (v: Term) => ({ w: v, z: by.by })) },
+  c.bind(nSchema, part.n as never, (v: Term) => ({ w: v, z: c.arithmetic("multiply", v, v) })),
+  { a: c.map(elementSchema, elementSchema, part.list as never, (x: Term) => c.arithmetic("add", x, 1 as never)) },
+  c.map(elementSchema, c.object({ w: c.int() }), part.list as never, (x: Term) => ({ w: x })),
+  { outer: { inner: { deep: part.n, flat: by.by }, other: part.flag }, last: 2 },
+);
 const exprVectors: Json[] = [];
-let exprRefusedByTla = 0, exprUndefined = 0, exprPastTlc = 0, exprNegativeZero = 0;
+let exprRefusedByTla = 0, exprUndefined = 0, exprPastTlc = 0, exprNegativeZero = 0, exprAbsent = 0;
 for (const template of exprs) {
   let ast: Json;
   try { ast = exprAst(template); } catch { skipped++; continue; }
@@ -251,6 +281,7 @@ for (const template of exprs) {
     try { expected = interpret(template, { state: s, command: cm }); } catch { failed = true; }
     // The model's integers are whole numbers with no sign of zero, so an answer holding -0 (which chisel tells from 0) cannot be a vector.
     if (!failed && holdsNegativeZero(expected)) { exprNegativeZero++; continue; }
+    if (!failed && holdsUndefined(expected)) { exprAbsent++; continue; }
     const vector: { [key: string]: Json } = { expr: ast, state: valAst(s), command: valAst(cm), failed };
     if (!failed) vector.expected = valAst(expected);
     // An answer past TLC's integers cannot be written as a TLA+ value, so the translated expression is not compared there.
@@ -604,6 +635,30 @@ moduleSpecifications.push(["paired lines", c.specifyMachine(cart, {
     c.transition<{ id: "x"; n: number }>("a count never drops", { each: "box.items", by: "id" }, (before, after) => after.n.$gte(before.n)),
   ],
 })]);
+// An update that writes a new nested record: its fields are terms, arithmetic and a choice, the record itself is one of two in a choice, and a record sits in a record.
+const Stocked = c.object({ phase: c.enum(["open", "closed"] as const), stock: c.object({ onHand: c.int().min(0).max(2), reserved: c.int().min(0).max(2) }) });
+type StockedState = c.Infer<typeof Stocked>;
+const stocked = c.machine("stocked", {
+  state: Stocked, command: c.object({ by: c.int().min(0).max(1) }), initial: [{ phase: "open", stock: { onHand: 2, reserved: 1 } }],
+  update: (state, command) => ({
+    state: {
+      phase: c.choose<string>(command.by.$eq(1), "closed", "open"),
+      stock: c.choose<any>(command.by.$eq(1), { onHand: command.by.$plus(1), reserved: command.by }, { reserved: c.choose<number>(state.stock.reserved.$gt(0), 0, state.stock.reserved), onHand: state.stock.onHand }),
+    },
+  }),
+});
+moduleSpecifications.push(["constructed record", c.specifyMachine(stocked, {
+  invariants: [c.invariant<StockedState>("reserved within on hand", state => state.stock.reserved.$lte(state.stock.onHand))],
+})]);
+const Nested = c.object({ box: c.object({ inner: c.object({ n: c.int().min(0).max(2), "odd key": c.boolean() }), count: c.int().min(0).max(2) }) });
+type NestedState = c.Infer<typeof Nested>;
+const nesting = c.machine("nesting", {
+  state: Nested, command: c.enum(["go"] as const), initial: [{ box: { inner: { n: 0, "odd key": false }, count: 0 } }],
+  update: state => ({ state: { box: { count: state.box.count, inner: { "odd key": state.box.inner["odd key"], n: c.choose<number>(state.box.inner.n.$lt(2), state.box.inner.n.$plus(1), 0) } } } }),
+});
+moduleSpecifications.push(["constructed nested records", c.specifyMachine(nesting, {
+  invariants: [c.invariant<NestedState>("the count is at most two", state => state.box.count.$lte(2))],
+})]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;
@@ -918,6 +973,6 @@ writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({
 
 const VECTOR_VERSION = 4;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0, ${exprAbsent} left out for holding an absent value), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 console.log(`${pairs.length} pairs written`);
 if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);
