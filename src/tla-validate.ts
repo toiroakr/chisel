@@ -37,7 +37,7 @@ export type ValidationOutcome =
 // A value as TLA+ writes it: a record by its field names, a sequence for an array, the model value `Null` for null.
 // A decimal is the integer count of units of the scale of the schema that holds it, counted here with the decimal's own arithmetic
 // (the translator reads the digits of its text instead), so that a fault in either shows as a pair that disagrees.
-function render(value: unknown, depth = 0, schema?: AnySchema): string {
+export function render(value: unknown, depth = 0, schema?: AnySchema): string {
   if (value === null) return "Null";
   if (schema?.kind === "optional") return render(value, depth, (schema as unknown as { schema: AnySchema }).schema);
   if (schema?.kind === "decimal" && isDecimal(value)) {

@@ -106,7 +106,8 @@ describe("ITF trace export", () => {
       expect(JSON.parse(await readFile(interleaved, "utf8")).states).toHaveLength(5);
       const tla = await runCommand(cli, ["model-check", file, "--engine", "tla", "--out-itf", out], { captureLogs: true });
       expect(tla.exitCode).toBe(1);
-      expect(String(tla.error)).toContain("--out-itf is only used with --engine chisel");
+      expect(String(tla.error)).not.toContain("--out-itf");
+      expect(document.states.length).toBe(3);
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });
