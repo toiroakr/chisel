@@ -592,6 +592,14 @@ checkMachine(specifyMachine(checkout, { invariants: [leak], crashes: true }));  
 
 A command without effects has no point to die at, and a command that stopped by dying is held to its precondition as a command that stopped at a failed effect is. `runMachine` takes `dies: point => point.completed === 1` to follow such a run, and `chisel run-machine ... --die-after 1` does the same. In TLA+ a death is one more outcome of the command, so `--engine tla` and `prove-machine` read it too.
 
+### Counterexamples as ITF traces
+
+`toItf(counterexample, { vars?, source?, description? })` (from `@toiroakr/chisel/verification`) writes the counterexample of `checkMachine` as an [Informal Systems Trace Format](https://apalache-mc.org/docs/adr/015adr-trace.html) document, which Quint, Apalache and the trace viewers read. `#meta.format` is `"ITF"` and `#meta.status` `"violation"`; `vars` lists the state fields (every field any state holds, sorted, by default; a state that is no object is the one variable `state`); `states` holds the start state and the state after each step, so it has one more entry than the trace has steps, each with its `#meta.index`. Tags follow what Quint 0.35.0 writes: an integer (a `number` that is a safe integer, or a `bigint`) is `{"#bigint": "1"}`, a list is a JSON array, a record a JSON object, strings and booleans are as they are, and a field left out stays out. `fromItf(text)` reads such a document back to states (integers as numbers where they are safe, as bigints otherwise, or all as bigints with `{ integers: "bigint" }`).
+
+ADR-015 has no tag for these values, so `toItf` throws a `SpecificationError` naming the place, instead of writing something close: a decimal (written as a string it would read back as text), a number that is not a safe integer (including `-0`), `null`, a temporal value, any class instance, `undefined` inside a list, and a field whose name starts with `#` (ITF reads it as a tag). A state field that `vars` leaves out throws too, so no field is lost without notice, and so does a name in `vars` that no state holds.
+
+`chisel model-check <file> --out-itf <file>` writes the counterexample of every machine the chisel engine found broken (and of its interleavings): to the file given when exactly one is broken, otherwise with a counter and the machine name before the extension (`out.0.order_fulfillment.json` for `--out-itf out.json`). `--engine tla` refuses the flag, since a TLC counterexample is text, not typed values.
+
 ### Running a machine in production
 
 `runMachine` only follows the machine; `driveMachine` runs it. The transition that `checkMachine`, `model-check` and `prove-machine` read decides each next effect, and the `perform` you pass makes the outside world reach the state the effect names, so production code holds no second copy of the order of the steps or of what a failure leaves:

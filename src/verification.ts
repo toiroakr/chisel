@@ -12,3 +12,5 @@ export type { TlaModule, InductiveProof } from "./tla.js";
 export { proveEquivalent, proveProperty } from "./lean-prove.js";
 export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
 export { selfTerm } from "./rule.js";
+export { toItf, fromItf } from "./itf.js";
+export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";

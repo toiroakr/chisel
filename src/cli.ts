@@ -6,7 +6,7 @@ import { runIsolated } from "./isolated.js";
 
 import { realpathSync } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { arg, defineCommand, runCommand as executeCommand } from "@politty/zod";
 import { tsImport } from "tsx/esm/api";
@@ -38,6 +38,7 @@ import { checkMachine, isMachineSpecification } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
 import type { MachineMatrix } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
+import { toItf, type ItfTraceLike } from "./itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
 import { reportDocument } from "./report-json.js";
 import type {
@@ -332,8 +333,12 @@ const modelCheckCommand = defineCommand({
     runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
+    outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
   }),
   run: async args => {
+    if (args.engine === "tla" && args.outItf !== undefined) {
+      throw new Error("--out-itf is only used with --engine chisel: the TLA+ counterexample is text, which has no stable ITF tags");
+    }
     if (args.engine === "tla" && args.maxStates !== undefined) {
       throw new Error("--max-statesは--engine tlaでは使えません");
     }
@@ -387,6 +392,14 @@ const modelCheckCommand = defineCommand({
           return { name: `${declaration.name} (interleavings)`, ...interleaved };
         })()])];
     }))).flat();
+    if (args.outItf !== undefined) {
+      const broken = reports.flatMap(report => "counterexample" in report && report.counterexample ? [{ name: report.name, trace: report.counterexample as ItfTraceLike }] : []);
+      const extension = extname(args.outItf);
+      for (const [index, { name, trace }] of broken.entries()) {
+        const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
+        await writeFile(file, `${JSON.stringify(toItf(trace, { source: name }), null, 2)}\n`);
+      }
+    }
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
