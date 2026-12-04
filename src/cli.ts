@@ -109,7 +109,7 @@ const checkCommand = defineCommand({
       description: "decisionごとにたどる道筋の上限。超えたdecisionは計測しない（既定は10000）",
     }),
     toTheEnd: arg(z.boolean().default(false), {
-      description: "Lift the limit on the ways: measure a decision with more ways than --feasibility-ways as written, bounded only by --timeout (a run cut by it is undetermined, never satisfied)",
+      description: "Lift the limit on the ways: measure a decision with more ways than --feasibility-ways as written, --feasibility-combinations and the worker heap still apply (a run cut by --timeout is undetermined, never satisfied)",
     }),
   }),
   run: async args => {

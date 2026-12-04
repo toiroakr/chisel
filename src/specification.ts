@@ -1041,7 +1041,8 @@ export async function check(
 // a row, so it can be said before the measurement and is not changed by it.
 export function modelChanges(specification: Specification, options: CheckOptions = {}): readonly ModelChange[] {
   const combinations = positiveLimit("feasibility.combinations", options.feasibility?.combinations, FEASIBILITY_COMBINATION_LIMIT);
-  const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
+  const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
   return changesFrom(specification.implementation, plansOf(specification.implementation, combinations, wayLimit), wayLimit);
 }
 
@@ -2789,7 +2790,7 @@ function reachOf(
   const prefixes: (readonly Way["steps"][number][])[] = [];
   let unlisted = false;
   let followed = 0;
-  for (const way of eachWayOf(decision)) {
+  for (const way of eachWayOf(decision, wayLimit >= UNLIMITED_WAYS ? Infinity : WAY_LIMIT)) {
     followed += 1;
     if (followed > wayLimit) {
       return [{ kind: "undecided", reason: tooManyWays(wayLimit) }];
