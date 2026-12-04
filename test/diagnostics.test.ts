@@ -51,6 +51,11 @@ describe("chisel doc", () => {
       for (const heading of ["Meaning", "Example", "Fix"]) expect(stdoutOf(result)).toContain(`\n${heading}\n`);
       expect(stdoutOf(result)).toContain("write the case with `model(id, builder)`");
     }
+    const equivalent = await run(["doc", "CHISEL002"]);
+    expect(equivalent.exitCode).toBe(0);
+    expect(stdoutOf(equivalent)).toContain("CHISEL002: Two implementations are not proved equivalent");
+    for (const heading of ["Meaning", "Example", "Fix"]) expect(stdoutOf(equivalent)).toContain(`\n${heading}\n`);
+    expect(stdoutOf(equivalent)).toContain("install Lean 4");
   });
 
   it("lists the codes that match --search and fails when none does", async () => {
@@ -62,6 +67,12 @@ describe("chisel doc", () => {
     const none = await run(["doc", "--search", "no such text"]);
     expect(none.exitCode).toBe(1);
     expect(String(none.error)).toContain("Known codes: CHISEL001, CHISEL002");
+  });
+
+  it("does not search by code or command, and refuses a code given with --search", async () => {
+    expect(searchDiagnostics("CHISEL001")).toStrictEqual([]);
+    const both = await run(["doc", "CHISEL001", "--search", "lean"]);
+    expect(both.error?.name).toBe("UsageError");
   });
 
   it("refuses an unknown code, or none, naming the known codes", async () => {

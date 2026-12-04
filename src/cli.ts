@@ -327,6 +327,7 @@ const docCommand = defineCommand({
   run: args => {
     const known = diagnostics.map(entry => entry.code).join(", ");
     if (args.search !== undefined) {
+      if (args.code !== undefined) throw new UsageError("<code> cannot be used with --search");
       const found = searchDiagnostics(args.search);
       if (found.length === 0) throw new Error(`No diagnostic code matches "${args.search}". Known codes: ${known}`);
       for (const entry of found) console.log(`${entry.code}  ${entry.title}`);

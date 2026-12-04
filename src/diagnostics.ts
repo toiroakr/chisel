@@ -17,7 +17,7 @@ const entries = [
     title: "A construction guarantee is not proved",
     command: "verify",
     meaning:
-      "`chisel verify` could not prove one decision of an implementation: its status after the code is `refuted` (an input was found that breaks a construction or an invariant; the counterexample is in the reason) or `undetermined` (nothing was found, but nothing was proved either, for example because the decision is an opaque callback or a search limit was reached). Both fail the command with exit code 1, and an undetermined decision is never reported as verified.",
+      "`chisel verify` could not prove one decision of an implementation: its status after the code is `refuted` (an input was found that breaks a construction or an invariant; use `verify --json` to see the counterexample) or `undetermined` (nothing was found, but nothing was proved either, for example because the decision is an opaque callback or a search limit was reached). Both fail the command with exit code 1, and an undetermined decision is never reported as verified.",
     example: [
       "export const implementation = c.implement(invoice, {",
       "  cases: {",
@@ -61,7 +61,7 @@ export function findDiagnostic(code: string): Diagnostic | undefined {
 
 export function searchDiagnostics(term: string): readonly Diagnostic[] {
   const needle = term.trim().toLowerCase();
-  return diagnostics.filter(entry => [entry.code, entry.title, entry.command, entry.meaning, entry.fix].some(text => text.toLowerCase().includes(needle)));
+  return diagnostics.filter(entry => [entry.title, entry.meaning, entry.fix].some(text => text.toLowerCase().includes(needle)));
 }
 
 export function formatDiagnostic(entry: Diagnostic): string {
