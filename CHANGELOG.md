@@ -1,5 +1,18 @@
 # @toiroakr/chisel
 
+## 0.4.0
+
+### Minor Changes
+
+- b76f773: `@toiroakr/chisel/full` no longer exports the machine verification tools: `specifyMachine`, `isMachineSpecification`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `toTla`, `checkMachineTla`, `checkInterleavingsTla` and `proveMachine`, with their types (`MachineSpecification`, `MachineReport`, `MachineTrace`, `Reach`, `SimulationReport`, `InterleavingReport`, `InterleavingStep`, `InterleavingTrace`, `MachineSubject`, `MachineReplayReport`, `ReplayFault`, `ReplayStep`, `TlaModule`, `InductiveProof`). Import them from `@toiroakr/chisel/verification`, which now also exports `replayMachine` and its types. The full entry bundle shrinks from 739,834 to about 625,000 characters.
+
+### Patch Changes
+
+- 48f8cad: `specifyMachine(machine, { terminal: state => … })` names the states a machine may rest in, and `checkMachine` then reports as `broken`, with the shortest commands to it, a reachable state that is not terminal and in which no command changes the state. Without `terminal` nothing changes. `checkMachineTla`, `simulateMachine`, `model-check --engine tla` and `--simulate` refuse a machine that declares it.
+- 6615acc: `checkMachineTla` and `checkInterleavingsTla` now translate a `fold` over an array field of the state or command as a `LET RECURSIVE` operator. The accumulator must be an integer or a boolean with no invariant of its own (a bounded accumulator stays undetermined), and `checkMachineTla` compares the translation with TypeScript by translation validation (`checkInterleavingsTla` does not, as for every other expression). `proveMachine` still reports a fold as undetermined, since TLAPS has no recursive operators.
+- 01c3d13: The TLA+ translation writes `-0` as `0` where it is an operand of a comparison, and a text not in NFC in its NFC form where it is not inside an array, a record, a `map` body or a `hasKey`/`includes` constant, where it used to refuse them. `-0` as a state, inside an array or a record or as such a constant, and non-NFC text in those places, are still refused, since TypeScript tells them apart there.
+- 1881c6a: The TLA+ translation writes `round` and `divide` into a decimal field of a scale, in every rounding mode, and `divide` of two whole numbers where the quotient is exact. A rounding is a floor division and a remainder of the sign-normalised numerator and denominator, which TLC computes as `roundedAt` does; a zero divisor, an inexact whole-number division and an intermediate past 32 bits stay `undetermined`. `quotient` on its own is still refused, with a message that says to write it as the operand of `round` or as `divide`.
+
 ## 0.3.10
 
 ### Patch Changes
