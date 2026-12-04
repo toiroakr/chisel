@@ -51,13 +51,20 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     status: "undetermined", runs: completed, steps: total, seed, reproduce,
     reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
   });
-  const broken = (completed: number, start: State, steps: readonly MachineStep<State, Command>[], reason: string): SimulationReport<State, Command> => ({
+  // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
+  const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string): SimulationReport<State, Command> => ({
     status: "broken", runs: completed, steps: total, seed, reason, reproduce,
-    counterexample: { start, commands: steps.map(step => step.command), steps, reason },
+    counterexample: { start, commands, steps, reason },
   });
   for (const start of specification.machine.initial) {
-    const failed = specification.invariants.find(item => !checks(item.holds, start));
-    if (failed) return broken(0, start, [], `Initial state violates ${failed.name}`);
+    let failed;
+    try { failed = specification.invariants.find(item => !checks(item.holds, start)); }
+    catch (error) {
+      if (!(error instanceof EvaluationLimit)) throw error;
+      incomplete ??= error.message;
+      continue;
+    }
+    if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`);
   }
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
@@ -68,9 +75,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     const start = pick(specification.machine.initial);
     let state = start;
     const steps: MachineStep<State, Command>[] = [];
+    const drawn: Command[] = [];
     for (let step = 0; step < length; step++) {
       const command = pick(commands);
       total++;
+      drawn.push(command);
       let taken: readonly MachineStep<State, Command>[];
       try {
         const result = runMachine(specification.machine, state, command, { maxCommands,
@@ -78,9 +87,18 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         taken = result.steps;
         state = result.state;
       } catch (error) {
-        if (error instanceof MachineLimitError) { incomplete ??= error.message; break; }
+        if (error instanceof MachineLimitError) {
+          // The steps completed before the limit may already break a property.
+          const done = error.steps as MachineStep<State, Command>[];
+          let reason: string | undefined;
+          try { reason = violation(specification, done); }
+          catch (inner) { if (!(inner instanceof EvaluationLimit)) throw inner; }
+          if (reason !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], reason);
+          incomplete ??= error.message;
+          break;
+        }
         if (!(error instanceof MachineFailure)) throw error;
-        return broken(run + 1, start, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message);
+        return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message);
       }
       steps.push(...taken);
       let reason: string | undefined;
@@ -90,7 +108,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         incomplete ??= error.message;
         break;
       }
-      if (reason !== undefined) return broken(run + 1, start, steps, reason);
+      if (reason !== undefined) return broken(run + 1, start, drawn, steps, reason);
     }
   }
   return report(runs);

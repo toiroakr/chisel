@@ -341,9 +341,12 @@ const modelCheckCommand = defineCommand({
     }
     const simulating = args.simulate || args.seed !== undefined;
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
+    if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = await loadSpecifications(args.file, args.name);
     if (simulating) {
+      const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
+      if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
       const reports = machines.map(declaration => ({ name: declaration.name, ...simulateMachine(declaration, {
         ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.runs === undefined ? {} : { runs: args.runs }),
         ...(args.steps === undefined ? {} : { steps: args.steps }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),

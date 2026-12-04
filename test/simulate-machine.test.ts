@@ -13,7 +13,9 @@ describe("simulateMachine", () => {
     const report = c.simulateMachine(specify(3), { seed: 1, runs: 50, steps: 10 });
     expect(report.status).toBe("broken");
     expect(report.reason).toBe("Invariant below 3 failed");
+    expect(report.counterexample!.start).toBe(0);
     expect(report.counterexample!.commands.slice(-3)).toStrictEqual(["inc", "inc", "inc"]);
+    expect(report.counterexample!.commands).toHaveLength(report.counterexample!.steps.length);
     expect(report.counterexample!.steps.at(-1)).toMatchObject({ command: "inc", before: 2, after: 3 });
     expect(report.reproduce).toBe("Use seed=1 to reproduce");
     expect(report.seed).toBe(1);
@@ -59,7 +61,7 @@ describe("simulateMachine", () => {
       ] }),
     });
     const leak = c.invariant<S>("no unpaid reservation", s => s.reserved.$eq(false).$or(s.charged.$eq(true)));
-    const safe = c.simulateMachine(c.specifyMachine(checkout, { invariants: [leak] }), { seed: 1, runs: 100, steps: 3 });
+    const safe = c.simulateMachine(c.specifyMachine(checkout, { invariants: [leak] }), { seed: 1, runs: 100, steps: 3, faultRate: 0 });
     expect(safe.status).toBe("undetermined");
     const crashing = c.simulateMachine(c.specifyMachine(checkout, { invariants: [leak], crashes: true }), { seed: 1, runs: 100, steps: 3 });
     expect(crashing.status).toBe("broken");
