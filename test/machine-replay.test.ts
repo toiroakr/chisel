@@ -461,3 +461,58 @@ describe("calibrating the replay of recorded traces", () => {
     await expect(v.replayMachine(flow, subjectOf().subject, { traces: [], calibrate: "yes" as never })).rejects.toThrow("calibrate must be a boolean");
   });
 });
+
+describe("reporting which reach goals the real implementation entered", () => {
+  const paid: Order = { status: "paid", charged: true };
+  const shipped: Order = { status: "shipped", charged: true };
+  const goals = v.specifyMachine(orders, {
+    requires: { pay: state => state.status.$eq("created"), ship: state => state.status.$eq("paid") },
+    reaches: [v.reach<Order>("shipped", state => state.status.$eq("shipped")), v.reach<Order>("charged but created", state => state.charged.$eq(true).$and(state.status.$eq("created")))],
+  });
+  const trace = (states: Order[], actions: string[]) => {
+    const document = toItf({ start: states[0], steps: states.slice(1).map(after => ({ after })) });
+    return fromItf({ ...document, vars: [...document.vars, "mbt::actionTaken"],
+      states: document.states.map((state, index) => index === 0 ? state : { ...state, "mbt::actionTaken": actions[index - 1] }) });
+  };
+  const toPaid = trace([created, paid], ["pay"]);
+  const toShipped = trace([created, paid, shipped], ["pay", "ship"]);
+
+  it("names the trace and step where a goal first held, and leaves the other unreached when the replay ran to its end", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid, toShipped] });
+    expect(report.status).toBe("passed");
+    expect(report.reached).toStrictEqual([{ name: "shipped", status: "reached", trace: 1, step: 2 }, { name: "charged but created", status: "unreached" }]);
+  });
+
+  it("reports the goal unreached when only the trace that does not enter it is replayed", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid] });
+    expect(report.reached![0]).toStrictEqual({ name: "shipped", status: "unreached" });
+  });
+
+  it("reads the states the subject answers, not the states the trace holds", async () => {
+    const { subject } = subjectOf();
+    const stuck: v.MachineSubject<Order, OrderCommand> = { ...subject, read: async () => ({ ...(await subject.read()), status: "paid" }) };
+    const report = await v.replayMachine(goals, stuck, { traces: [toShipped] });
+    expect(report.status).toBe("failed");
+    expect(report.reached![0]).toStrictEqual({ name: "shipped", status: "undetermined" });
+  });
+
+  it("never changes the status: a goal no trace entered leaves a passed replay passed", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid] });
+    expect(report.status).toBe("passed");
+  });
+
+  it("leaves an unfound goal undetermined where the replay is undetermined", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid, fromItf(toItf({ start: created, steps: [{ after: paid }] }))] });
+    expect(report.status).toBe("undetermined");
+    expect(report.reached![0]!.status).toBe("undetermined");
+  });
+
+  it("reads the explored sequences too, with the step as the number of commands and no trace", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, {});
+    expect(report.reached).toStrictEqual([{ name: "shipped", status: "reached", step: 2 }, { name: "charged but created", status: "reached", step: 1 }]);
+  });
+
+  it("adds nothing for a machine that declares no goal", async () => {
+    expect(await v.replayMachine(flow, subjectOf().subject, { traces: [toShipped] })).toStrictEqual({ status: "passed", replayed: 1, states: 3 });
+  });
+});
