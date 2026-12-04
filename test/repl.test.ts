@@ -97,3 +97,16 @@ describe("chisel repl", () => {
     expect(importers.map(file => file.slice(root.length))).toStrictEqual(["src/cli.ts"]);
   });
 });
+
+describe("chisel repl, the way a line is read", () => {
+  it("undoes an init, reads #<index> as an initial state, and keeps --fail inside a command text", async () => {
+    const { out, err } = await session(["init", 'init {"phase":"issued","ordered":2,"received":1}', "back", "init #5", "toString", "constructor"]);
+    expect(JSON.parse(out[2]!).phase).toBe("draft");
+    expect(err).toStrictEqual(["error: No initial state #5; there are 1", "error: Unknown command toString. Type help", "error: Unknown command constructor. Type help"]);
+  });
+
+  it("reads options from the end of a step only", async () => {
+    const { err } = await session(["init", 'step {"type":"x --fail a"}']);
+    expect(err[0]).not.toContain("--fail");
+  });
+});

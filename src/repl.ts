@@ -23,7 +23,7 @@ export function encodeExecution(declaration: AnyMachine, result: MachineExecutio
 }
 
 const HELP = [
-  "init [<index>|<state json>]   pick the initial state (several initial states are listed by index)",
+  "init [#<index>|<state json>]  pick the initial state (several initial states are listed by index)",
   "step <command> [--fail a,b] [--die-after n]   run one command and print the next state and the steps",
   "commands                      list the commands the current state accepts, by their preconditions",
   "back                          go back to the state before the last init or step",
@@ -90,21 +90,31 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
       if (argument === "") {
         if (choices.length !== 1) {
           choices.forEach((state, index) => { const encoded = encode(machine.state, state); out(`${index}: ${compact(encoded.success ? encoded.value : state)}`); });
-          throw new ReplError(`${choices.length} initial states: pick one with init <index>`);
+          throw new ReplError(`${choices.length} initial states: pick one with init #<index>`);
         }
-        history = [choices[0]];
-      } else if (/^\d+$/.test(argument)) {
-        const chosen = choices[Number(argument)];
+        history.push(choices[0]);
+      } else if (/^#\d+$/.test(argument)) {
+        const chosen = choices[Number(argument.slice(1))];
         if (chosen === undefined) throw new ReplError(`No initial state ${argument}; there are ${choices.length}`);
-        history = [chosen];
-      } else history = [stateOf(json(argument, "The state"))];
+        history.push(chosen);
+      } else history.push(stateOf(json(argument, "The state")));
       showState(current());
     },
     step: argument => {
       const state = current();
       const flags = { fail: new Set<string>(), die: undefined as number | undefined };
-      const text = argument.replace(/\s--fail\s+(\S+)/, (_all, names: string) => { for (const name of names.split(",")) if (name.trim()) flags.fail.add(name.trim()); return ""; })
-        .replace(/\s--die-after\s+(\d+)/, (_all, count: string) => { flags.die = Number(count); return ""; }).trim();
+      // Options are read from the end only, so a command whose text holds "--fail" is left as written.
+      let text = argument;
+      for (;;) {
+        const fail = /\s--fail\s+(\S+)$/.exec(text);
+        const die = /\s--die-after\s+(\d+)$/.exec(text);
+        const found = fail ?? die;
+        if (found === null) break;
+        if (fail !== null) for (const name of fail[1]!.split(",")) { if (name.trim()) flags.fail.add(name.trim()); }
+        else flags.die = Number(die![1]);
+        text = text.slice(0, found.index);
+      }
+      text = text.trim();
       if (text === "") throw new ReplError("step needs a command, such as step {\"type\":\"submit\"}");
       const command = commandOf(text);
       const result = runMachine(machine, state, command, {
@@ -144,14 +154,14 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
       const goal = goals.find(item => item.name === argument);
       if (goal === undefined) throw new ReplError(`${argument === "" ? "reach needs a goal" : `No reach goal ${argument}`}. Declared: ${goals.map(item => item.name).join(", ")}`);
       // The search starts from the session's state: the specification is checked as if the machine began there, with its own invariants left out.
-      const { interleavings: _interleavings, ...declared } = specification;
+      const { interleavings: _interleavings, terminal: _terminal, ...declared } = specification;
       const from: MachineSpecification<unknown, unknown> = { ...declared, machine: { ...machine, initial: [state] }, invariants: [], transitions: [], reaches: [goal], liveness: [], fair: [] };
       const report = checkMachine(from, { ...(target.maxCommands === undefined ? {} : { maxCommands: target.maxCommands }) });
       const found = report.reached?.[0];
       if (found?.status === "reached") {
         const path = found.trace?.commands ?? [];
         out(path.length === 0 ? `${goal.name}: reached now` : `${goal.name}: reached after ${path.map(encodedCommand).join(" ")}`);
-      } else out(`${goal.name}: ${found?.status ?? report.status}${report.reason ? ` (${report.reason})` : ""}`);
+      } else out(`${goal.name}: ${found?.status ?? report.status}${report.reason ?? report.counterexample?.reason ? ` (${report.reason ?? report.counterexample?.reason})` : ""}`);
     },
     help: () => out(HELP),
   };
@@ -162,7 +172,7 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
     if (line === "quit" || line === "exit") break;
     const space = line.search(/\s/);
     const name = space === -1 ? line : line.slice(0, space);
-    const handler = commands[name];
+    const handler = Object.hasOwn(commands, name) ? commands[name] : undefined;
     try {
       if (handler === undefined) throw new ReplError(`Unknown command ${name}. Type help`);
       handler(space === -1 ? "" : line.slice(space + 1).trim());

@@ -611,6 +611,12 @@ const runMachineCommand = defineCommand({
   },
 });
 
+// A file that exports no machine of a kind is no failure for repl, which takes either; any other error (a syntax error, a failing import) is the user's to see.
+function missingExport(error: unknown): never[] {
+  if (error instanceof Error && /machine(?: specification)?\u304c\u3042\u308a\u307e\u305b\u3093$/.test(error.message)) return [];
+  throw error;
+}
+
 const replCommand = defineCommand({
   name: "repl",
   description: "Keep a machine's state in a session and step it with the commands read from stdin",
@@ -621,8 +627,8 @@ const replCommand = defineCommand({
   }),
   run: async args => {
     // A specification gives the repl its preconditions, invariants and reach goals; a machine exported without one still runs.
-    const specifications = (await loadSpecifications(args.file).catch(() => [])).filter(item => args.name === undefined || item.name === args.name || item.machine.name === args.name);
-    const bare = (await loadMachines(args.file).catch(() => [])).filter(item => (args.name === undefined || item.name === args.name) && !specifications.some(declared => declared.machine === item));
+    const specifications = (await loadSpecifications(args.file).catch(missingExport)).filter(item => args.name === undefined || item.name === args.name || item.machine.name === args.name);
+    const bare = (await loadMachines(args.file).catch(missingExport)).filter(item => (args.name === undefined || item.name === args.name) && !specifications.some(declared => declared.machine === item));
     const targets = [...specifications.map(item => ({ machine: item.machine, specification: item })), ...bare.map(item => ({ machine: item }))];
     if (targets.length === 0) throw new Error(`${args.file} exports no machine${args.name === undefined ? "" : ` named ${args.name}`}`);
     if (targets.length !== 1) throw new Error("More than one machine matches. Select one with --name");
