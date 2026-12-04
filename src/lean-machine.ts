@@ -1,5 +1,6 @@
 import { checkMachine } from "./machine-check.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
+import type { Transition } from "./world.js";
 import { isEffectRecord } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { leanInternals } from "./lean-prove.js";
@@ -39,6 +40,27 @@ export type LeanMachineProof =
 const conjunction = (parts: readonly string[]) => parts.length === 0 ? "True" : parts.join(" ∧ ");
 const CLOSED = "first | decide | (simp; done) | grind";
 const STEP = "first | ((try dsimp only); (repeat' split) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
+
+// The statement over every state a command with effects may end in is a conjunction with a case split inside each part.
+const STEP_EACH_END = "first | ((try dsimp only); (repeat' (first | split | apply And.intro)) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
+
+// Two records of one list that share a key are one record, when the keys of the list are distinct.
+const KEY_UNIQUE = `theorem key_unique {α β : Type} (f : α → β) (l : List α) (h : (l.map f).Nodup) (a b : α) (ha : a ∈ l) (hb : b ∈ l) (hk : f a = f b) : a = b := by
+  induction l with
+  | nil => simp at ha
+  | cons x t ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at h
+    simp only [List.mem_cons] at ha hb
+    rcases ha with rfl | ha <;> rcases hb with rfl | hb
+    · rfl
+    · exact absurd ⟨b, hb, hk.symm⟩ h.1
+    · exact absurd ⟨a, ha, hk⟩ h.1
+    · exact ih h.2 ha hb
+`;
+
+// A statement about the records of a field, in each case the update splits into: the state is unchanged, or each record that is in both is the same
+// or the condition holds. A record the update maps comes from one of the old ones, and any other list is read through the distinct keys.
+const PAIRED = "have key := key_unique _ _ ‹(List.map _ _).Nodup›; (repeat' (first | split | apply And.intro)) <;> first | (exact Or.inl rfl) | (right; intro a ha b hb hk; (try dsimp only at hb); first | (simp only [List.mem_map] at hb; obtain ⟨x, hx, rfl⟩ := hb; have := key a x ha hx hk; subst this; dsimp only at *; first | omega | grind) | (have := key a b ha hb hk; simp_all) | grind) | skip";
 
 interface Plan {
   readonly name: string;
@@ -135,6 +157,9 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     readonly next?: "none" | Which;
     // Further facts about the state the command starts in.
     readonly assume?: (scope: LeanScope) => LeanHypothesis[];
+    // A proof of the statement in place of the general one, and the lemmas it uses.
+    readonly tactic?: string;
+    readonly lemmas?: string;
   }
 
   // A theorem over a state and command that keep the schemas' promises and the invariants, and the state(s) the command leads to.
@@ -145,16 +170,16 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     if (which !== "none" && effectful) {
       const goal = overEnds(scope, which, state => statement(scope, state));
       const { binders, preamble, unpack } = assemble(input, scope, extra);
-      return `${preamble}theorem ${name} ${binders} :\n    ${goal} := by\n  ${unpack}${STEP}\n#print axioms ${name}\n`;
+      return `${run.lemmas ?? ""}${preamble}theorem ${name} ${binders} :\n    ${goal} := by\n  ${unpack}${run.tactic ?? STEP_EACH_END}\n#print axioms ${name}\n`;
     }
     const next = which === "none" ? undefined : nextOf(scope);
     const written = statement(scope, N);
     const parts = typeof written === "string" ? [written] : written;
     const goal = conjunction(parts);
-    const proof = parts.length > 1 ? `(refine ⟨${parts.map(() => "?_").join(", ")}⟩) <;> (${STEP})` : STEP;
+    const proof = run.tactic ?? (parts.length > 1 ? `(refine ⟨${parts.map(() => "?_").join(", ")}⟩) <;> (${STEP})` : STEP);
     const { binders, preamble, unpack } = assemble(input, scope, extra);
     const nextBinders = next === undefined ? "" : ` (${N} : ${stateTy}) (hn : ${N} = ${next})`;
-    return `${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${next === undefined ? "" : "subst hn\n  "}${proof}\n#print axioms ${name}\n`;
+    return `${run.lemmas ?? ""}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${next === undefined ? "" : "subst hn\n  "}${proof}\n#print axioms ${name}\n`;
   };
 
   const plans: Plan[] = [];
@@ -179,11 +204,63 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   }, { next: "none" }) });
   specification.invariants.forEach(item => plans.push({ name: item.name, build: () => inductive("invariant", (scope, state) =>
     withSelf({ text: state, schema: stateSchema }, scope, () => proposition(item.holds as never, scope))) }));
-  specification.transitions.forEach(item => plans.push({ name: item.name, build: () => {
-    if (item.each !== undefined) return refuse("a transition over the records of a field (`each`)");
-    return inductive("transition", (scope, state) => withLocal("before", { text: S, schema: stateSchema }, scope, () =>
-      withLocal("after", { text: state, schema: stateSchema }, scope, () => `(${S} = ${state} ∨ ${proposition(item.holds as never, scope)})`)));
-  } }));
+  // A transition over the records of a field (`each`): the records of the state before and after are paired by the key that names them (`by`, or a
+  // record's own keys), and each pair that changed is held to the condition. Two records with one key cannot be paired, which breaks it, so the
+  // pairing holds only while the keys stay distinct: that is proved first, by induction (the keys of the initial states, and a step keeps them).
+  const pairingOf = (item: Transition) => {
+    const each = item.each!;
+    const at = each.path.join(".");
+    let schema = stateSchema;
+    let list = (state: string) => state;
+    for (const key of each.path) {
+      if (schema.kind !== "object") return refuse(`a transition over the records at ${at}, reached through a field of kind ${schema.kind} (only the fields of objects are walked)`);
+      const fields = fieldsOf(schema)!;
+      const index = fields.findIndex(field => field.name === key);
+      if (index < 0) return refuse(`a transition over the records at ${at}, where the state has no field ${key}`);
+      const before = list;
+      list = state => project(before(state), index, fields.length);
+      schema = fields[index]!.schema;
+    }
+    if (schema.kind === "record") {
+      if (each.by !== undefined) return refuse(`a transition over the records at ${at} paired by ${each.by} (a record is paired by its keys)`);
+      return { at, list, key: (record: string) => `(${record}).1`, element: (record: string) => `(${record}).2`, schema: schema.value as AnySchema };
+    }
+    if (schema.kind !== "array") return refuse(`a transition over ${at}, which is a ${schema.kind}, not an array or a record`);
+    const element = schema.element as AnySchema;
+    if (element.kind !== "object") return refuse(`a transition over the elements at ${at}, which are a ${element.kind} (only objects are paired)`);
+    const fields = fieldsOf(element)!;
+    const index = fields.findIndex(field => field.name === each.by);
+    if (index < 0) return refuse(`a transition over the elements at ${at} paired by ${each.by}, which they do not declare`);
+    const keyKind = fields[index]!.schema.kind;
+    if (!["string", "enum", "integer", "int64"].includes(keyKind)) return refuse(`a transition over the elements at ${at} paired by ${each.by}, a ${keyKind} (a key is read as text or a whole number)`);
+    return { at, list, key: (record: string) => project(record, index, fields.length), element: (record: string) => record, schema: element };
+  };
+  specification.transitions.forEach(item => {
+    if (item.each === undefined) {
+      plans.push({ name: item.name, build: () => inductive("transition", (scope, state) => withLocal("before", { text: S, schema: stateSchema }, scope, () =>
+        withLocal("after", { text: state, schema: stateSchema }, scope, () => `(${S} = ${state} ∨ ${proposition(item.holds as never, scope)})`))) });
+      return;
+    }
+    const distinct = (state: string) => { const found = pairingOf(item); return `(List.Nodup (List.map (fun r => ${found.key("r")}) ${found.list(state)}))`; };
+    const named = (what: string) => `${item.name}: ${what}`;
+    plans.push({ name: named(`keys at ${item.each.path.join(".")} distinct initially`), build: () => {
+      const scope = fresh();
+      const goals = machine.initial.map(value => distinct(constructed(stateSchema, value, scope)));
+      return `theorem initial_keys ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial_keys\n`;
+    } });
+    const assume = (): ((scope: LeanScope) => LeanHypothesis[]) => () => [{ prop: distinct(S), label: `the keys at ${item.each!.path.join(".")} are distinct` }];
+    plans.push({ name: named(`keys at ${item.each.path.join(".")} stay distinct`), build: () => inductive("keys_distinct", (_scope, state) => distinct(state), { assume: assume() }) });
+    plans.push({ name: item.name, build: () => {
+      const found = pairingOf(item);
+      return inductive("transition", (scope, state) => {
+        const a = `ra${scope.counter++}`, b = `rb${scope.counter++}`;
+        const element = found.schema;
+        const condition = withLocal("before", { text: found.element(a), schema: element }, scope, () =>
+          withLocal("after", { text: found.element(b), schema: element }, scope, () => proposition(item.holds as never, scope)));
+        return `(${S} = ${state} ∨ (∀ ${a}, ${a} ∈ ${found.list(S)} → ∀ ${b}, ${b} ∈ ${found.list(state)} → ${found.key(a)} = ${found.key(b)} → (${found.element(a)} = ${found.element(b)} ∨ ${condition})))`;
+      }, { assume: assume(), tactic: PAIRED, lemmas: KEY_UNIQUE });
+    } });
+  });
   for (const [tag, rule] of Object.entries(specification.requires)) {
     const guard = () => `(${leanTag(commandSchema, C)} = ${JSON.stringify(tag)})`;
     const pre = (scope: LeanScope) => withLocal("state", { text: S, schema: stateSchema }, scope, () => withLocal("command", { text: C, schema: commandSchema }, scope, () => proposition(rule as never, scope)));
