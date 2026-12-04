@@ -48,8 +48,8 @@ describe("reach goals", () => {
     const report = v.checkMachine(v.specifyMachine(orderMachine, { reaches: [v.reach<{ phase: string }>("approved", state => state.phase.$eq("approved"))] }));
     expect(report.reached).toMatchObject([{ name: "approved", status: "reached", trace: { commands: [{ type: "submit" }], steps: [{ after: { phase: "approved" } }] } }]);
   });
-  it("is refused by the TLA+ engine", async () => {
-    await expect(v.checkMachineTla(counter(3, [v.reach<number>("one", state => state.$eq(1))]))).rejects.toThrow("reaches");
+  it("is read by the TLA+ engine", async () => {
+    expect((await v.checkMachineTla(counter(3, [v.reach<number>("one", state => state.$eq(1))]))).reached).toMatchObject([{ name: "one", status: "reached" }]);
   });
 });
 
@@ -74,7 +74,9 @@ describe("model-check goals", () => {
     expect(result.exitCode).toBe(0);
     expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).not.toContain("reach nine");
   });
-  it("refuses goals with --engine tla", async () => {
-    expect((await run("--engine", "tla")).exitCode).toBe(1);
+  it("reads goals with --engine tla, and fails on an unreached one", async () => {
+    const result = await run("--engine", "tla");
+    expect(result.exitCode).toBe(1);
+    expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("reach nine: unreached");
   });
 });

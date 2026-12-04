@@ -163,9 +163,10 @@ describe("chisel machines", () => {
     const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "50", "--steps", "20"]));
     expect(text).toMatch(/reach three: reached \[("inc"|"reset"|,)+\]/);
     expect(text).toContain("reach too far: undetermined");
-    const refused = await run(["model-check", file, "--engine", "tla"]);
-    expect(refused.exitCode).toBe(1);
-    expect(String(refused.error)).toContain("does not check the reaches of climber");
+    // The state is too wide for the TLA+ engine, which says so instead of refusing the goals.
+    const wide = await run(["model-check", file, "--engine", "tla"]);
+    expect(wide.exitCode).toBe(1);
+    expect(stdoutOf(wide)).toContain("reach three: undetermined");
   });
 
   it("refuses simulation options where they mean nothing", async () => {

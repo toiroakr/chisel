@@ -7,7 +7,9 @@ import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
+import { notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
+import type { LawNotes } from "./world.js";
 import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
@@ -22,6 +24,11 @@ export interface TlaModule {
   readonly config: string;
   readonly states: number;
   readonly commands: number;
+  // What `checkMachineTla` checks apart from the invariants: the config of one run per declared goal, and of the stuck-state check.
+  readonly goals?: {
+    readonly reaches: readonly { readonly name: string; readonly config: string }[];
+    readonly stuck?: { readonly config: string; readonly quiet: string };
+  };
 }
 
 type Names = ReadonlyMap<string, string>;
@@ -79,6 +86,10 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     formula: compiler.atTheState(() => compiler.condition(invariant.holds, new Map(), "state")),
   }));
   const transitions = transitionsOf(compiler, specification, "Transition");
+  const reaches = specification.reaches.map((goal, index) => ({ name: `Goal${index}`, law: goal.name,
+    formula: compiler.atTheState(() => compiler.condition(goal.holds as Rule, new Map(), "state")) }));
+  const stuck = specification.terminal === undefined || hasEffect(machine.update) ? undefined
+    : compiler.atTheState(() => compiler.condition(specification.terminal as Rule, new Map(), "state"));
   const discriminant = (machine.command as unknown as Partial<AnyVariantsSchema>).discriminant === undefined ? "" : access((machine.command as unknown as AnyVariantsSchema).discriminant);
   const effectful = hasEffect(machine.update);
   const preconditions = Object.entries(specification.requires).map(([tag, holds], index) => {
@@ -117,10 +128,18 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
+    ...reaches.map(item => `${item.name} == ~(${item.formula})`),
+    ...(stuck === undefined ? [] : [`Stuck == pending # <<>> \\/ (${stuck}) \\/ \\E c \\in CommandDomain: Step(state, c).state # state \\/ Step(state, c).commands # <<>>`,
+      "Quiet == pending # <<>> \\/ \\A c \\in CommandDomain: Step(state, c).commands = <<>>"]),
     "====",
   ].join("\n");
-  const config = `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${[...properties, ...transitions, ...preconditions].map(item => `INVARIANT ${item.name}`).join(" ")} INVARIANT Budget${effectful ? " INVARIANT Plans" : ""} CHECK_DEADLOCK FALSE`;
-  return { name, source, config, states: states.values.length, commands: commands.values.length };
+  const configOf = (checked: string) => `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${checked} INVARIANT Budget${effectful ? " INVARIANT Plans" : ""} CHECK_DEADLOCK FALSE`;
+  const config = configOf([...properties, ...transitions, ...preconditions].map(item => `INVARIANT ${item.name}`).join(" "));
+  const goals = reaches.length === 0 && stuck === undefined ? {} : { goals: {
+    reaches: reaches.map(item => ({ name: item.law, config: configOf(`INVARIANT ${item.name}`) })),
+    ...(stuck === undefined ? {} : { stuck: { config: configOf("INVARIANT Stuck"), quiet: configOf("INVARIANT Quiet") } }),
+  } };
+  return { name, source, config, states: states.values.length, commands: commands.values.length, ...goals };
 }
 
 // What tla-ts says when TLC stops on a value it cannot take, in the terms of the machine.
@@ -140,21 +159,75 @@ export interface TlaReport {
   readonly generatedStates: number;
   readonly reason?: string;
   readonly trace?: readonly { readonly action?: string; readonly state: string; readonly pending: string }[];
+  // One entry per declared goal. `unreached` only when TLC explored every state; the trace of a `reached` goal is the shortest one TLC found.
+  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly reason?: string; readonly trace?: TlaReport["trace"] })[];
   readonly validation?: TranslationValidation;
   readonly mismatches?: readonly TranslationMismatch[];
   readonly module?: TlaModule;
 }
 
-export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: {
+type TlaOptions<State, Command> = {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
   // The most (state, command) pairs the translation is compared with TypeScript on; a spread over more is sampled. 20000 by default.
   readonly validationLimit?: number;
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
-} = {}): Promise<TlaReport> {
-  if (machine.reaches.length > 0) throw new SpecificationError(`Machine ${machine.name} declares reaches, which only checkMachine reads`);
+};
+
+const traceOf = (violation: NonNullable<Awaited<ReturnType<typeof checkTla>>["violation"]> | undefined): Pick<TlaReport, "trace"> =>
+  violation === undefined ? {} : { trace: violation.trace.map(step => ({
+    ...(step.action === undefined ? {} : { action: step.action }),
+    state: formatValue(step.state.state!), pending: formatValue(step.state.pending!),
+  })) };
+
+export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command> = {}): Promise<TlaReport> {
   if (machine.liveness.length > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads: the TLA+ translation runs the commands a command emits as steps of their own, so a state predicate would also be read between a command and the commands it emits`);
-  if (machine.terminal !== undefined) throw new SpecificationError(`Machine ${machine.name} declares terminal, which only checkMachine reads`);
+  const report = await checkInvariantsTla(machine, options);
+  if (machine.reaches.length === 0 && machine.terminal === undefined) return report;
+  const module = report.module;
+  const goals = module?.goals;
+  // Only a translation TypeScript agrees with is run again for the goals.
+  const trusted = module !== undefined && goals !== undefined && report.validation !== undefined;
+  const run = async (config: string) => {
+    try { return await checkTla({ source: module!.source, config }); }
+    catch (error) { return `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
+  };
+  const effectful = hasEffect(machine.machine.update);
+  const reached = await Promise.all(machine.reaches.map(async (goal, index) => {
+    const notes = notesOfLaw(goal);
+    if (!trusted) return { name: goal.name, ...notes, status: "undetermined" as const, reason: report.reason ?? "The TLA+ translation was not checked" };
+    const result = await run(goals!.reaches[index]!.config);
+    if (typeof result === "string") return { name: goal.name, ...notes, status: "undetermined" as const, reason: result };
+    if (result.status === "invariant-violation" && result.violation?.name === `Goal${index}`) return { name: goal.name, ...notes, status: "reached" as const, ...traceOf(result.violation) };
+    // Every effect of a command is a state the native checker looks at; TLA+ takes a command in one step, so a goal only one of them meets would be missed.
+    if (result.status === "success" && !effectful) return { name: goal.name, ...notes, status: "unreached" as const };
+    return { name: goal.name, ...notes, status: "undetermined" as const, reason: result.status === "success"
+      ? "The goal may hold between the effects of a command, which TLA+ does not step through; check the machine with checkMachine"
+      : result.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
+        : `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}` };
+  }));
+  let result: TlaReport = reached.length === 0 ? report : { ...report, reached };
+  if (machine.terminal !== undefined && report.status === "held") {
+    const stuck = goals?.stuck;
+    if (effectful || stuck === undefined) result = { ...result, status: "undetermined", reason: "terminal is not read for a machine with effects: a failed effect or a death is a run the TLA+ step does not settle; check the machine with checkMachine" };
+    else {
+      const found = await run(stuck.config);
+      if (typeof found === "string") result = { ...result, status: "undetermined", reason: found };
+      else if (found.status === "invariant-violation" && found.violation?.name === "Stuck") result = { ...result, status: "broken", states: found.distinctStates, generatedStates: found.generatedStates,
+        reason: "Stuck in a state that is not terminal: no command changes it", ...traceOf(found.violation) };
+      else if (found.status === "success") {
+        // A command that emits others may change the state only through them, which the one-step reading above does not see.
+        const quiet = await run(stuck.quiet);
+        if (typeof quiet !== "string" && quiet.status !== "success") result = { ...result, status: "undetermined", reason: "terminal is not read for a command that emits commands: whether the state changes is only known once they have run; check the machine with checkMachine" };
+        else if (typeof quiet === "string") result = { ...result, status: "undetermined", reason: quiet };
+      } else result = { ...result, status: "undetermined", reason: found.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
+        : `tla-ts could not complete the check: ${explained(`${found.status}${found.failure ? `: ${found.failure.message}` : ""}`)}` };
+    }
+  }
+  return result;
+}
+
+async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>): Promise<TlaReport> {
   let module: TlaModule;
   try { module = toTla(machine, options); }
   catch (error) {
@@ -188,10 +261,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
       : /^Req\d+$/.test(violated)
         ? `${Object.keys(machine.requires)[Number(violated.slice(3))]}: its precondition disagrees with whether it changes the state`
         : result.violation?.name ?? "An invariant was violated",
-    ...(result.violation === undefined ? {} : { trace: result.violation.trace.map(step => ({
-      ...(step.action === undefined ? {} : { action: step.action }),
-      state: formatValue(step.state.state!), pending: formatValue(step.state.pending!),
-    })) }), module };
+    ...traceOf(result.violation), module };
   return { status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates, validation,
     reason: `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
 }

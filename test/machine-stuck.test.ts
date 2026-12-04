@@ -63,8 +63,8 @@ describe("stuck states", () => {
       } as never) });
     expect(v.checkMachine(v.specifyMachine(stuck, { terminal: state => state.done.$eq(true) })).counterexample?.reason).toContain("Stuck");
   });
-  it("is refused by the TLA+ engine and sampled by simulation", async () => {
-    await expect(v.checkMachineTla(order())).rejects.toThrow("terminal");
+  it("is read by the TLA+ engine and sampled by simulation", async () => {
+    expect(await v.checkMachineTla(order())).toMatchObject({ status: "broken", reason: "Stuck in a state that is not terminal: no command changes it" });
     expect(v.simulateMachine(order(), { seed: 1, runs: 20, steps: 5 })).toMatchObject({ status: "broken", reason: "Stuck in a state that is not terminal: no command changes it" });
   });
 });
@@ -78,8 +78,10 @@ describe("model-check stuck states", () => {
     expect(printed(result)).toContain("Stuck in a state that is not terminal");
     expect(result.exitCode).toBe(1);
   });
-  it("refuses --engine tla and samples it with --simulate", async () => {
-    expect(String((await run("--engine", "tla")).error)).toContain("--engine tla does not check the terminal of order");
+  it("reads it with --engine tla and samples it with --simulate", async () => {
+    const tla = await run("--engine", "tla");
+    expect(printed(tla)).toContain("Stuck in a state that is not terminal");
+    expect(tla.exitCode).toBe(1);
     expect(printed(await run("--simulate", "--seed", "1"))).toContain("Stuck in a state that is not terminal");
   });
 });
