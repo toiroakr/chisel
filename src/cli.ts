@@ -32,6 +32,8 @@ import { verify } from "./proof.js";
 import { proveEquivalent } from "./lean-prove.js";
 import type { LeanProofResult } from "./lean-prove.js";
 import { isMachine, runMachine } from "./machine.js";
+import { encodeExecution, runRepl } from "./repl.js";
+import { createInterface } from "node:readline";
 import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, isMachineSpecification } from "./machine-check.js";
@@ -605,13 +607,35 @@ const runMachineCommand = defineCommand({
     const result = runMachine(declaration, decodedState.value, decodedCommand.value,
       { ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }), fails: effect => failing.has(effect.name),
         ...(args.dieAfter === undefined ? {} : { dies: point => point.completed === args.dieAfter }) });
-    const output = encode(object({ state: declaration.state, steps: array(object({
-      command: declaration.command, before: declaration.state, after: declaration.state,
-      performed: array(object({ name: string(), outcome: enumOf(["succeeded", "failed"] as const) })).optional(),
-      died: object({ after: int() }).optional(),
-    })) }), result);
-    if (!output.success) throw new Error(output.issues.map(issue => `${issue.path}: ${issue.message}`).join("\n"));
-    console.log(JSON.stringify(output.value, undefined, 2));
+    console.log(JSON.stringify(encodeExecution(declaration, result), undefined, 2));
+  },
+});
+
+// A file that exports no machine of a kind is no failure for repl, which takes either; any other error (a syntax error, a failing import) is the user's to see.
+function missingExport(error: unknown): never[] {
+  if (error instanceof Error && /machine(?: specification)?\u304c\u3042\u308a\u307e\u305b\u3093$/.test(error.message)) return [];
+  throw error;
+}
+
+const replCommand = defineCommand({
+  name: "repl",
+  description: "Keep a machine's state in a session and step it with the commands read from stdin",
+  args: z.object({
+    file: fileArg,
+    name: arg(z.string().optional(), { description: "The machine to run" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The limit on emitted commands run after one step (default 1000)" }),
+  }),
+  run: async args => {
+    // A specification gives the repl its preconditions, invariants and reach goals; a machine exported without one still runs.
+    const specifications = (await loadSpecifications(args.file).catch(missingExport)).filter(item => args.name === undefined || item.name === args.name || item.machine.name === args.name);
+    const bare = (await loadMachines(args.file).catch(missingExport)).filter(item => (args.name === undefined || item.name === args.name) && !specifications.some(declared => declared.machine === item));
+    const targets = [...specifications.map(item => ({ machine: item.machine, specification: item })), ...bare.map(item => ({ machine: item }))];
+    if (targets.length === 0) throw new Error(`${args.file} exports no machine${args.name === undefined ? "" : ` named ${args.name}`}`);
+    if (targets.length !== 1) throw new Error("More than one machine matches. Select one with --name");
+    const { machine, specification } = targets[0] as { machine: Machine<unknown, unknown>; specification?: MachineSpecification<unknown, unknown> };
+    const failures = await runRepl({ machine, ...(specification === undefined ? {} : { specification }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) },
+      createInterface({ input: process.stdin }), text => console.log(text), text => console.error(text));
+    if (failures > 0) throw new Error(`${failures} command(s) of the session failed`);
   },
 });
 
@@ -631,6 +655,7 @@ export const cli = defineCommand({
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
     "run-machine": runMachineCommand,
+    repl: replCommand,
   },
 });
 
@@ -1155,6 +1180,11 @@ function isRunAsScript(): boolean {
 if (!isMainThread && workerData?.chisel === true) {
   const result = await executeCommand(cli, workerData.argv, { captureLogs: true });
   parentPort!.postMessage({ exitCode: result.error?.name === "UsageError" ? 2 : result.exitCode, logs: result.logs.entries.map(entry => ({ stream: entry.stream, message: entry.message })), ...(result.error ? { error: result.error.message } : {}) });
+} else if (isRunAsScript() && process.argv[2] === "repl") {
+  // A session reads stdin for as long as the user types, so it runs here and not in a worker that a timeout ends.
+  const result = await executeCommand(cli, process.argv.slice(2));
+  if (result.error) console.error(`Error: ${result.error.message}`);
+  process.exitCode = result.error?.name === "UsageError" ? 2 : result.exitCode;
 } else if (isRunAsScript()) {
   const argv = process.argv.slice(2);
   const at = argv.indexOf("--timeout");

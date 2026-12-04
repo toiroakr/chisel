@@ -50,6 +50,7 @@ await replayMachine(orderFlow, subject); // { status: "passed", replayed: 6, sta
 chisel model-check examples/order-machine.spec.ts
 chisel model-check examples/order-machine.spec.ts --engine tla
 chisel run-machine examples/order-machine.ts --state '{...}' --command '{"type":"submit"}'
+printf 'init\nstep {"type":"submit"}\nback\n' | chisel repl examples/order-machine.spec.ts   # a session that keeps the state; commands, invariants, reach <goal>
 chisel prove-machine examples/open-machine.spec.ts
 ```
 
