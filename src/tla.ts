@@ -238,6 +238,14 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   return result;
 }
 
+function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
+  return `The TLA+ translation does not agree with the TypeScript evaluation: ${mismatches.map(item => item.what === "step"
+    ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
+    : item.what === "accepts what TypeScript refuses"
+      ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript refuses the transition and the translation accepts it`
+      : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;
+}
+
 async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>): Promise<TlaReport> {
   let module: TlaModule;
   try { module = toTla(machine, options); }
@@ -249,11 +257,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
   const validated = await (options.validate ?? ((specification, built) => validateTranslation(specification, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(machine, module);
   if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, generatedStates: 0, reason: explained(validated.reason), module };
   if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
-    reason: `The TLA+ translation does not agree with the TypeScript evaluation: ${validated.mismatches.map(item => item.what === "step"
-      ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
-      : item.what === "accepts what TypeScript refuses"
-        ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript refuses the transition and the translation accepts it`
-        : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}` };
+    reason: mismatchReason(validated.mismatches) };
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, generatedStates: 0,
@@ -286,7 +290,11 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   readonly maxCopies?: number;
   readonly maxCommands?: number;
   readonly domainLimit?: number;
-}): Promise<{ readonly status: "held" | "broken" | "undetermined"; readonly states: number; readonly reason?: string; readonly module?: TlaModule }> {
+  // As for checkMachineTla: the most (state, command) pairs the translation is compared with TypeScript on.
+  readonly validationLimit?: number;
+  readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
+}): Promise<{ readonly status: "held" | "broken" | "undetermined" | "mismatch"; readonly states: number; readonly reason?: string; readonly validation?: TranslationValidation;
+  readonly mismatches?: readonly TranslationMismatch[]; readonly module?: TlaModule }> {
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
   if (options.copies.length > maxCopies) {
     return { status: "undetermined", states: 0, reason: `${options.copies.length} copies exceed maxCopies (${maxCopies})` };
@@ -297,11 +305,28 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     if (error instanceof SpecificationError) return { status: "undetermined", states: 0, reason: error.message };
     throw error;
   }
+  // The translation is compared with TypeScript where the commands are enumerable, as checkMachineTla does; the module then lists both domains.
+  let validation: TranslationValidation | undefined;
+  // Appended, not part of the module: the Lean reading of whole interleaving modules expects the lines the checker runs and no others.
+  let domains: string[];
+  try { domains = domainLines(specification, options); }
+  catch (error) {
+    if (error instanceof SpecificationError) return { status: "undetermined", states: 0, reason: error.message, module };
+    throw error;
+  }
+  if (domains.length > 0) {
+    const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
+    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), { ...module, source: [module.source, ...domains].join("\n") });
+    if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
+    if (validated.kind === "mismatch") return { status: "mismatch", states: 0, validation: validated.validation, mismatches: validated.mismatches, module, reason: mismatchReason(validated.mismatches) };
+    validation = validated.validation;
+  }
+  const seen = validation === undefined ? {} : { validation };
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
-  catch (error) { return { status: "undetermined", states: 0, module,
+  catch (error) { return { status: "undetermined", states: 0, module, ...seen,
     reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
-  if (result.status === "success") return { status: "held", states: result.distinctStates, module };
+  if (result.status === "success") return { status: "held", states: result.distinctStates, module, ...seen };
   const violated = result.violation?.name ?? "";
   const known = new Map<string, readonly ["broken" | "undetermined", string]>([
     ["WritesKnown", ["undetermined", "An effect writes a field the state does not have"]],
@@ -311,12 +336,30 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     ["QueueOK", ["broken", "A command emitted a command that is not one of the machine's commands"]],
   ]);
   const found = known.get(violated);
-  if (result.status === "invariant-violation" && found) return { status: found[0], states: result.distinctStates, module, reason: found[1] };
-  if (result.status === "invariant-violation") return { status: "broken", states: result.distinctStates, module,
+  if (result.status === "invariant-violation" && found) return { status: found[0], states: result.distinctStates, module, ...seen, reason: found[1] };
+  if (result.status === "invariant-violation") return { status: "broken", states: result.distinctStates, module, ...seen,
     reason: /^Inv\d+$/.test(violated) ? specification.invariants[Number(violated.slice(3))]?.name ?? violated
       : /^Trans\d+$/.test(violated) ? `${specification.name} moved the state in a way ${specification.transitions[Number(violated.slice(5))]?.name} does not allow` : violated };
-  return { status: "undetermined", states: result.distinctStates, module,
+  return { status: "undetermined", states: result.distinctStates, module, ...seen,
     reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
+}
+
+// The pairs the translation is compared on are drawn from the states reachable from the machine's initial states, which are the starts where the check runs from them.
+function validatedFrom<State, Command>(specification: MachineSpecification<State, Command>, starts: readonly State[] | undefined): MachineSpecification<State, Command> {
+  if (starts === undefined) return specification;
+  const initial = starts.map(value => { const parsed = specification.machine.state.parse(value); return parsed.success ? parsed.value : value; });
+  return { ...specification, machine: { ...specification.machine, initial } };
+}
+
+// The two domain lines `validateTranslation` compares with TypeScript's enumeration; none where the commands cannot be enumerated.
+function domainLines<State, Command>(specification: MachineSpecification<State, Command>, options: { readonly domainLimit?: number }): string[] {
+  const machine = specification.machine;
+  const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const commands = domainOf(machine.command as never, limit);
+  const states = domainOf(machine.state as never, limit);
+  if (!commands.exhaustive || !states.exhaustive || commands.values.length === 0) return [];
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  return [`StateDomain == ${set(states.values.map(value => compiler.stateValue(value)))}`, `CommandDomain == ${set(commands.values.map(value => compiler.commandValue(value)))}`];
 }
 
 export function interleavingsToTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
@@ -327,7 +370,6 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
 }): TlaModule {
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
-  if (hasOptional(machine.command as AnySchema)) throw new SpecificationError("TLA+ translation does not support optional command fields: TLA+ has no absent field to compare with. Write the absence as a case of a sum (a variants schema whose case lacks the field)");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
@@ -507,16 +549,6 @@ function hasEffect(value: unknown): boolean {
 
 function set(values: readonly string[]): string {
   return `{${values.join(", ")}}`;
-}
-
-function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean {
-  if (schema.kind === "optional") return true;
-  if (visited.has(schema)) return false;
-  visited.add(schema);
-  if (schema.kind === "object") return Object.values((schema as ObjectSchema<ObjectShape>).shape).some(child => hasOptional(child, visited));
-  if (schema.kind === "variants") return (Object.values((schema as AnyVariantsSchema).variants) as AnySchema[]).some(child => hasOptional(child, visited));
-  if (schema.kind === "array") return hasOptional((schema as ArraySchema<unknown>).element, visited);
-  return false;
 }
 
 // What the proof engine reads (tla-ts, which holds integers of any size) of a carried temporal count, past the 32 bits `tlaInteger` keeps for TLC.
