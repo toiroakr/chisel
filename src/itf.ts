@@ -13,7 +13,7 @@ export interface ItfTraceLike {
 }
 
 export interface ItfOptions {
-  // The state fields to write, in the order `vars` lists them. By default every field the start state holds, sorted.
+  // The state fields to write, in the order `vars` lists them. By default every field any state holds, sorted.
   readonly vars?: readonly string[];
   // Written as `#meta.source`.
   readonly source?: string;
@@ -63,9 +63,12 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
   const whole = states.map(isRecord);
   if (whole.some(Boolean) && !whole.every(Boolean)) throw new SpecificationError("ITF writes a state as variables, but some states are objects and some are not");
   const objects = whole[0]!;
-  const vars = options.vars ?? (objects ? Object.keys(states[0] as object).sort() : ["state"]);
+  const vars = options.vars ?? (objects ? [...new Set(states.flatMap(state => Object.entries(state as object).filter(([, value]) => value !== undefined).map(([key]) => key)))].sort() : ["state"]);
   if (!objects && vars.length !== 1) throw new SpecificationError("A state that is not an object is one variable: vars must name exactly one");
   if (new Set(vars).size !== vars.length) throw new SpecificationError("vars names a variable twice");
+  if (objects) for (const name of vars) {
+    if (!states.some(state => (state as Record<string, unknown>)[name] !== undefined)) throw new SpecificationError(`vars names ${JSON.stringify(name)}, which no state holds`);
+  }
   for (const name of vars) if (name.startsWith("#")) throw new SpecificationError(`ITF reads a name starting with # as a tag, so the variable ${JSON.stringify(name)} cannot be written`);
   const fields = states.map((state, index): Record<string, unknown> => {
     if (!objects) return { [vars[0]!]: state };

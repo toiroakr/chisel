@@ -365,8 +365,8 @@ const modelCheckCommand = defineCommand({
     if (args.outItf !== undefined) {
       const broken = reports.flatMap(report => "counterexample" in report && report.counterexample ? [{ name: report.name, trace: report.counterexample as ItfTraceLike }] : []);
       const extension = extname(args.outItf);
-      for (const { name, trace } of broken) {
-        const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
+      for (const [index, { name, trace }] of broken.entries()) {
+        const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
         await writeFile(file, `${JSON.stringify(toItf(trace, { source: name }), null, 2)}\n`);
       }
     }

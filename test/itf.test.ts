@@ -55,7 +55,14 @@ describe("ITF trace export", () => {
     expect(() => toItf({ start: { v: 1 }, steps: [{ after: { v: 1, extra: 2 } }] }, { vars: ["v"] })).toThrow("would be lost");
     expect(() => toItf({ start: 1, steps: [{ after: { v: 1 } }] })).toThrow("some states are objects");
     expect(() => fromItf(JSON.stringify({ "#meta": { format: "ITF" }, vars: ["a"], states: [{ a: { "#tup": [] } }] }))).toThrow("#tup");
+    expect(() => toItf({ start: { v: 1 }, steps: [] }, { vars: ["v", "typo"] })).toThrow('"typo", which no state holds');
     expect(() => fromItf("{}")).toThrow("Not an ITF document");
+  });
+
+  it("lists a field only some states hold", () => {
+    const document = toItf({ start: { phase: "a" }, steps: [{ after: { phase: "b", extra: true } }] });
+    expect(document.vars).toStrictEqual(["extra", "phase"]);
+    expect(document.states.map(state => "extra" in state)).toStrictEqual([false, true]);
   });
 
   it("is written by model-check --out-itf", async () => {
@@ -74,6 +81,7 @@ describe("ITF trace export", () => {
       expect(JSON.parse(await readFile(interleaved, "utf8")).states).toHaveLength(5);
       const tla = await runCommand(cli, ["model-check", file, "--engine", "tla", "--out-itf", out], { captureLogs: true });
       expect(tla.exitCode).toBe(1);
+      expect(String(tla.error)).toContain("--out-itf is only used with --engine chisel");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });
