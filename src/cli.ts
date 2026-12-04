@@ -464,7 +464,7 @@ const modelCheckCommand = defineCommand({
           const declaration = machines.find(item => item.name === report.name);
           if (!("trace" in report) || report.trace === undefined || declaration === undefined) throw new Error(`--out-itf: ${report.name} has no TLC trace to write, so nothing was written`);
           const replayed = await itfTraceOfTla(declaration, report.trace as readonly TlaTraceStep[], { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...("reason" in report && report.reason ? { reason: report.reason } : {}) });
-          if (replayed.status === "refused") throw new Error(`--out-itf: ${report.name}: ${replayed.reason}; nothing was written`);
+          if (replayed.status === "refused") throw new Error(`--out-itf: ${report.name}: ${replayed.reason}; nothing was written. The check found: ${("reason" in report && report.reason) || report.status}`);
           broken.push({ name: report.name, trace: replayed.trace });
         }
       }

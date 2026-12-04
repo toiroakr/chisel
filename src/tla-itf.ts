@@ -83,11 +83,14 @@ export async function itfTraceOfTla<State, Command>(specification: MachineSpecif
   }
   const tag = (machine.command as { discriminant?: string }).discriminant;
   // Quint's `mbt::actionTaken` names the command of a step, which is what `replayMachine` reads a trace by; a state that is no object has no field to carry it.
+  const isObject = (state: unknown): state is object => typeof state === "object" && state !== null && !Array.isArray(state) && Object.getPrototypeOf(state) === Object.prototype;
+  const nameable = (command: Command) => tag === undefined ? typeof command === "string" : typeof (command as Record<string, unknown>)[tag] === "string";
+  if (states.every(isObject) && taken.some(command => command !== undefined && !nameable(command))) return refused("a command is neither a string nor a variant with a string tag, so mbt::actionTaken cannot name it and replayMachine could not replay the trace");
   const named = (state: State, command: Command | undefined): State => {
-    if (command === undefined || typeof state !== "object" || state === null || Array.isArray(state) || Object.getPrototypeOf(state) !== Object.prototype) return state;
-    if (tag === undefined) return typeof command === "string" ? { ...state, "mbt::actionTaken": command } as State : state;
+    if (command === undefined || !isObject(state)) return state;
+    if (tag === undefined) return { ...state, "mbt::actionTaken": command } as State;
     const { [tag]: action, ...picks } = command as Record<string, unknown>;
-    return typeof action === "string" ? { ...state, "mbt::actionTaken": action, ...(Object.keys(picks).length === 0 ? {} : { "mbt::nondetPicks": picks }) } as State : state;
+    return { ...state, "mbt::actionTaken": action, ...(Object.keys(picks).length === 0 ? {} : { "mbt::nondetPicks": picks }) } as State;
   };
   return { status: "replayed", trace: { start: states[0], steps: states.slice(1).map((after, index) => ({ after: named(after, taken[index + 1]) })), ...(options.reason === undefined ? {} : { reason: options.reason }) } };
 }

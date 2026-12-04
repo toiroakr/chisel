@@ -104,10 +104,11 @@ describe("ITF trace export", () => {
       const interleaved = join(directory, "shop.itf.json");
       await runCommand(cli, ["model-check", shop, "--name", "unguarded shop", "--out-itf", interleaved], { captureLogs: true });
       expect(JSON.parse(await readFile(interleaved, "utf8")).states).toHaveLength(5);
-      const tla = await runCommand(cli, ["model-check", file, "--engine", "tla", "--out-itf", out], { captureLogs: true });
+      const tlaOut = join(directory, "tla.itf.json");
+      const tla = await runCommand(cli, ["model-check", file, "--engine", "tla", "--out-itf", tlaOut], { captureLogs: true });
       expect(tla.exitCode).toBe(1);
       expect(String(tla.error)).not.toContain("--out-itf");
-      expect(document.states.length).toBe(3);
+      expect(JSON.parse(await readFile(tlaOut, "utf8")).states.length).toBe(3);
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });

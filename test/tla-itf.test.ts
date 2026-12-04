@@ -65,7 +65,9 @@ describe("model-check --engine tla --out-itf", () => {
     await inDirectory(async directory => {
       const out = join(directory, "none.json");
       const held = fixture("matrix-columns.spec.ts");
-      await runCommand(cli, ["model-check", held, "--engine", "tla", "--out-itf", out], { captureLogs: true });
+      const result = await runCommand(cli, ["model-check", held, "--engine", "tla", "--out-itf", out], { captureLogs: true });
+      expect(String(result.error ?? "")).not.toContain("--out-itf");
+      expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toMatch(/: held/);
       await expect(stat(out)).rejects.toThrow();
     });
   });
@@ -130,5 +132,15 @@ describe("itfTraceOfTla", () => {
     const report = await v.checkMachineTla(effectful);
     expect(report.status).toBe("broken");
     expect(await v.itfTraceOfTla(effectful, report.trace!)).toMatchObject({ status: "refused", reason: expect.stringContaining("declares effects") });
+  });
+
+  it("is refused when an object state's command is no string or tagged variant, which mbt::actionTaken cannot name", async () => {
+    const stepped = v.specifyMachine(c.machine("stepped", {
+      state: c.object({ n: c.int().min(0).max(3) }), command: c.int().min(1).max(2), initial: [{ n: 0 }],
+      update: (state, command) => ({ state: { n: c.choose<number>(state.n.$plus(command as never).$gt(3), 3, state.n.$plus(command as never)) } }),
+    }), { invariants: [c.invariant<{ n: number }>("n at most one", state => state.n.$lte(1))] });
+    const report = await v.checkMachineTla(stepped);
+    expect(report.status).toBe("broken");
+    expect(await v.itfTraceOfTla(stepped, report.trace!)).toMatchObject({ status: "refused", reason: expect.stringContaining("mbt::actionTaken cannot name") });
   });
 });
