@@ -1,5 +1,15 @@
 # @toiroakr/chisel
 
+## 0.3.9
+
+### Patch Changes
+
+- ec42846: `checkMachineTla`, `toTla` and `checkInterleavingsTla` now take a state whose fields are all optional, and `checkMachineTla` and `toTla` a command whose fields are all optional (`checkInterleavingsTla` still refuses an optional command field). The state with no field is written as the empty function `<<>>` instead of the set `{{}}`, which TLC could not compare with a record, so such a machine is checked and no longer answers `undetermined`. A comparison of such an object (or of a record) with an array still answers `undetermined`, since `<<>>` is also the empty array; a read of a field the state does not hold still answers `undetermined` with the explanation of an absent field.
+- 5149f31: `checkMachine` takes `maxDepth` (and `chisel model-check --max-depth`): a violation within that many commands is `broken` with the shortest trace, a violation among the successors of the states at that depth is still `broken`, a search with new states left past it is `undetermined` ("No violation within N commands"), and a state space no deeper than the bound is `held`.
+- f74b8fe: `toItf(trace, { vars?, source?, description? })` writes a `checkMachine` counterexample (or an interleaving one) as an Informal Systems Trace Format document (`#meta.format` is `ITF`, one more state than the trace has steps, integers as `{"#bigint": "…"}`), `fromItf` reads one back, and `chisel model-check --out-itf <file>` writes each counterexample of the chisel engine. A value ITF has no tag for (a decimal, a non-integer number, null, a temporal value) throws instead of being written as something close. Both are exported from `@toiroakr/chisel/verification`.
+- b451903: Add `simulateMachine(specification, { runs, steps, seed })` and `chisel model-check <file> --simulate [--seed N] [--runs N] [--steps N]`: a seeded random simulation for machines too large to enumerate. It answers `broken` with a trace or `undetermined`, never `held`, and prints `Use seed=<n> to reproduce`.
+- 3339fe2: `chisel model-check` takes `--only <name>` (repeatable) and `--except <name>` (repeatable, not together with `--only`) to check just some of a machine's invariants and transitions, or all but some, with either engine. A name no selected machine declares exits 2 and lists the known names, and a machine that holds none of the `--only` names is left out of the report.
+
 ## 0.3.8
 
 ### Patch Changes
