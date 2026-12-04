@@ -46,6 +46,8 @@ export interface MachineReplayReport<State, Command> {
   // The first sequence after which the code and the machine disagree: its last step is where.
   // Present only with `calibrate`, and only where the replay did not fail.
   readonly calibration?: ReplayCalibration<State>;
+  // Present only where the machine declares `reaches`: whether the states the subject was read back to entered each goal. Never changes `status`.
+  readonly reached?: readonly ReplayReach[];
   readonly failure?: { readonly trace?: number; readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
 }
 
@@ -67,6 +69,16 @@ export interface ReplayCalibration<State> {
   readonly gaps: readonly CalibrationGap<State>[];
   readonly skipped: readonly { readonly trace: number; readonly reason: string }[];
   readonly reason?: string;
+}
+
+// `reached`: a state the subject was read back to held the goal, in trace `trace` (absent without `traces`) after `step` commands
+// (the state the subject was reset to is not read back, so a goal holding only there is not counted); `unreached`: the replay ran
+// to its end and none did; `undetermined`: the replay failed or stopped early, or a goal could not be evaluated, so one may yet be entered.
+export interface ReplayReach {
+  readonly name: string;
+  readonly status: "reached" | "unreached" | "undetermined";
+  readonly trace?: number;
+  readonly step?: number;
 }
 
 const same = (a: unknown, b: unknown) => deepEqual(a, b);
@@ -171,6 +183,21 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   const remember = (state: State) => known.set(bucketOf(state), [...known.get(bucketOf(state)) ?? [], state]);
   let incomplete: string | undefined;
   let replayed = 0;
+  const goals = specification.reaches.map(goal => ({ goal, found: undefined as { trace?: number; step: number } | undefined, unread: false }));
+  let inTrace: number | undefined;
+  const observe = (state: State, step: number) => {
+    for (const goal of goals) {
+      if (goal.found) continue;
+      try { if (checks(goal.goal.holds, state)) goal.found = { ...inTrace === undefined ? {} : { trace: inTrace }, step }; }
+      catch (error) {
+        if (!(error instanceof EvaluationLimit)) throw error;
+        goal.unread = true;
+      }
+    }
+  };
+  const withReach = (report: MachineReplayReport<State, Command>): MachineReplayReport<State, Command> => goals.length === 0 ? report : { ...report,
+    reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
+      ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread ? "unreached" as const : "undetermined" as const } })) };
 
   const labelOf = (command: Command) => tagOf(machine.command as never, command) ?? (typeof command === "string" ? command : show(command));
   const chainTo = (index: number | undefined, last?: Node<State, Command>): Node<State, Command>[] => {
@@ -194,6 +221,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       const step: ReplayStep<State, Command> = { command: item.command!, faults: item.faults, expected: item.state,
         ...(read.success ? { actual: read.value } : {}), ...(threw === undefined ? {} : { threw }) };
       steps.push(step);
+      if (read.success) observe(read.value, steps.length);
       if (threw !== undefined && !item.mayThrow) return fail(`${labelOf(item.command!)} threw ${show(threw)} although the machine runs it`);
       if (!read.success) return fail(`After ${sequence()} the subject reads a state the machine does not allow: ${read.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
       if (!deepEqual(item.state, read.value)) return fail(`After ${sequence()} the machine reaches ${show(item.state)} but the subject reads ${show(read.value)}`);
@@ -275,6 +303,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         own = `${at}: ${e.message}`;
         why ??= own;
       }
+      inTrace = number;
       const failure = await replay(start, ch);
       if (failure !== undefined || bad !== undefined) {
         return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
@@ -288,7 +317,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   };
 
   if (options.traces !== undefined) {
-    return replayAll(options.traces);
+    return withReach(await replayAll(options.traces));
   }
 
   for (const start of machine.initial) {
@@ -315,12 +344,12 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           continue;
         }
         if (replayed === maxReplays) {
-          return { status: "undetermined", replayed, states: nodes.length, reason: `Reached maxReplays (${maxReplays}) before replaying every sequence` };
+          return withReach({ status: "undetermined", replayed, states: nodes.length, reason: `Reached maxReplays (${maxReplays}) before replaying every sequence` });
         }
         replayed++;
         const next: Node<State, Command> = { state: outcome.result.state, start: path.start, parent: index, command, faults, mayThrow: faults.length > 0 || refused };
         const failure = await replay(path.start, chainTo(index, next));
-        if (failure !== undefined) return { status: "failed", replayed, states: nodes.length, failure };
+        if (failure !== undefined) return withReach({ status: "failed", replayed, states: nodes.length, failure });
         if (contains(next.state)) continue;
         if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every reachable state`; continue; }
         remember(next.state);
@@ -329,7 +358,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     }
   }
   if (!commands.exhaustive) incomplete ??= `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
-  return incomplete === undefined
+  return withReach(incomplete === undefined
     ? { status: "passed", replayed, states: nodes.length }
-    : { status: "undetermined", replayed, states: nodes.length, reason: incomplete };
+    : { status: "undetermined", replayed, states: nodes.length, reason: incomplete });
 }
