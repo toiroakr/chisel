@@ -53,7 +53,8 @@ export function leadsTo<T>(name: string, premise: (state: TermOf<T>) => unknown,
 }
 
 export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown, notes?: LawNotes): Reach {
-  return { kind: "reach", name, holds: condition(selfTerm<T>()), ...lawNotes(name, notes) };
+  const kept = lawNotes(name, notes);
+  return { kind: "reach", name, holds: condition(selfTerm<T>()), ...kept };
 }
 
 // The key every command carries as a literal: the tag that tells the commands apart.

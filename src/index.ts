@@ -177,7 +177,7 @@ export type { ReportSource, Weakening } from "./report-json.js";
 export { compose, isComposition } from "./composition.js";
 
 export { explore, invariant, transition, world } from "./world.js";
-export type { Draw, ExploredStep, ExploreReport, Invariant, Operation, Transition, World } from "./world.js";
+export type { Draw, ExploredStep, ExploreReport, Invariant, LawNotes, Operation, Transition, World } from "./world.js";
 export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
 export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
 export type { Composition } from "./composition.js";

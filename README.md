@@ -611,6 +611,9 @@ A command without effects has no point to die at, and a command that stopped by 
 An invariant has a name and an expression; a later change that breaks it cannot tell which decision it protects. `invariant`, `transition` and `reach` take a last argument `{ authority, limits }`, two optional non-empty strings: the decision or contract that established the law, and what it does not claim.
 
 ```ts
+import { invariant } from "@toiroakr/chisel/verification";
+
+type Order = { ordered: number; received: number };
 const cap = invariant<Order>("cannot receive more than ordered", order => order.received.$lte(order.ordered), {
   authority: "ADR-12: the supplier contract caps a delivery at the order",
   limits: "says nothing about returns or about stock held elsewhere",

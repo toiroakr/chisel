@@ -67,7 +67,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       incomplete ??= error.message;
       continue;
     }
-    if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`);
+    if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`, failed);
   }
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";

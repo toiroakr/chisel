@@ -7,6 +7,7 @@ export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { MachineSpecification, MachineReport, MachineTrace, Reach, LeadsTo } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
+export type { LawNotes } from "./world.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
 export type { TlaModule, InductiveProof } from "./tla.js";
 export { proveEquivalent, proveProperty } from "./lean-prove.js";

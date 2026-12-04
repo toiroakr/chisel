@@ -32,7 +32,15 @@ describe("what a law claims and what it does not", () => {
     expect(none.reached).toStrictEqual([{ name: "twelve", status: "unreached", ...notes }]);
   });
   it("carries them for a transition paired by `each`, and a sampled run", () => {
-    expect(v.transition<number>("same", { each: "x" }, (before, after) => after.$eq(before), notes)).toMatchObject(notes);
+    const Item = c.object({ id: c.enum(["a"] as const), n: c.int().min(0).max(1) });
+    const Board = c.object({ items: c.array(Item).max(1) });
+    const board = c.machine("board", { state: Board, command: c.enum(["lower"] as const), initial: [{ items: [{ id: "a", n: 1 }] }],
+      update: () => ({ effects: [c.effect<c.Infer<typeof Board>>("lower", { items: [{ id: "a" as const, n: 0 }] })] }) });
+    const paired = v.specifyMachine(board, {
+      transitions: [v.transition<c.Infer<typeof Item>>("an item never decreases", { each: "items", by: "id" }, (before, after) => after.n.$gte(before.n), notes)] });
+    expect(v.checkMachine(paired).counterexample).toMatchObject({ reason: expect.stringContaining("an item never decreases"), ...notes });
+    const initialSample = simulateMachine(counter({ invariants: [v.invariant<number>("positive", state => state.$gt(0), notes)] }), { seed: 1, runs: 1, steps: 1 });
+    expect(initialSample.counterexample).toMatchObject({ reason: "Initial state violates positive", ...notes });
     const sampled = simulateMachine(counter({ invariants: [v.invariant<number>("below three", state => state.$lt(3), notes)] }), { seed: 1, runs: 5, steps: 6 });
     expect(sampled.counterexample).toMatchObject(notes);
   });
@@ -46,6 +54,9 @@ describe("what a law claims and what it does not", () => {
   it("refuses an empty or non-string note", () => {
     expect(() => v.invariant<number>("a", state => state.$lt(3), { authority: "" })).toThrow("authority");
     expect(() => v.reach<number>("a", state => state.$lt(3), { limits: 3 as never })).toThrow("limits");
+    expect(() => v.invariant<number>("a", state => state.$lt(3), null as never)).toThrow("notes must be an object");
+    expect(() => v.invariant<number>("a", state => state.$lt(3), { authorty: "x" } as never)).toThrow("unknown note authorty");
+    expect(() => v.invariant<number>("a", () => { throw new Error("callback"); }, { authority: "" })).toThrow("authority");
   });
   it("prints them under the name in the text report of model-check", async () => {
     const result = await runCommand(cli, ["model-check", resolve(import.meta.dirname, "fixtures/law-notes.spec.ts")], { captureLogs: true });

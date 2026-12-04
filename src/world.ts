@@ -49,6 +49,10 @@ export const notesOf = (law: LawNotes | undefined): LawNotes =>
   ({ ...(law?.authority === undefined ? {} : { authority: law.authority }), ...(law?.limits === undefined ? {} : { limits: law.limits }) });
 
 export function lawNotes(name: string, notes: LawNotes | undefined): LawNotes {
+  if (notes === undefined) return {};
+  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) throw new SpecificationError(`${name}: notes must be an object with authority and limits`);
+  const unknown = Object.keys(notes).find(key => key !== "authority" && key !== "limits");
+  if (unknown !== undefined) throw new SpecificationError(`${name}: unknown note ${unknown}; a law carries authority and limits`);
   const kept: { authority?: string; limits?: string } = {};
   for (const key of ["authority", "limits"] as const) {
     const text = notes?.[key];
@@ -76,7 +80,8 @@ export interface Transition extends LawNotes {
 
 // Holds of every state the world reaches.
 export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check, notes?: LawNotes): Invariant {
-  return { kind: "invariant", name, holds: condition(selfTerm<T>()), ...lawNotes(name, notes) };
+  const kept = lawNotes(name, notes);
+  return { kind: "invariant", name, holds: condition(selfTerm<T>()), ...kept };
 }
 
 // Holds between the state before an operation and the state after it, as
@@ -100,8 +105,8 @@ export function transition(
   third?: ((before: never, after: never) => Check) | LawNotes,
   fourth?: LawNotes,
 ): Transition {
-  const condition = (typeof second === "function" ? second : third) as (before: never, after: never) => Check;
   const notes = lawNotes(name, (typeof second === "function" ? third : fourth) as LawNotes | undefined);
+  const condition = (typeof second === "function" ? second : third) as (before: never, after: never) => Check;
   const holds = condition(rootTerm("before") as never, rootTerm("after") as never);
   if (typeof second === "function") return { kind: "transition", name, holds, ...notes };
   if (second.each.length === 0) throw new SpecificationError(`Transition ${name} names no field to pair records in`);
