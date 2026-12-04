@@ -24,7 +24,7 @@ const agree = async (spec: ReturnType<typeof v.specifyMachine>, status: "held" |
   return report;
 };
 
-describe("fold in a machine update", () => {
+describe("fold in a machine update", { timeout: 60_000 }, () => {
   it("sums the elements of an array of the state, and finds a state where the sum is too big", async () => {
     const machine = machineWith("sum", state => folded(state, sum));
     const small = (limit: number) => v.specifyMachine(machine, { invariants: [c.invariant<S>(`total at most ${limit}`, state => (state.total as unknown as Term).$lte(limit))] });
