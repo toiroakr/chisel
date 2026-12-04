@@ -38,6 +38,7 @@ import { checkMachine, isMachineSpecification } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
+import type { LawNotes } from "./world.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
 import { reportDocument } from "./report-json.js";
@@ -405,7 +406,10 @@ const modelCheckCommand = defineCommand({
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
         console.log(`  ${report.reason}`);
-        if (report.counterexample) console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+        if (report.counterexample) {
+          console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+          printNotes(report.counterexample);
+        }
         console.log(`  ${report.reproduce}`);
       }
       throw new Error("A machine has a counterexample or an undetermined result");
@@ -446,13 +450,19 @@ const modelCheckCommand = defineCommand({
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if (report.reason) console.log(`  ${report.reason}`);
-      if ("counterexample" in report && report.counterexample) console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+      if ("counterexample" in report && report.counterexample) {
+        console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+        printNotes(report.counterexample as LawNotes);
+      }
       for (const item of "mutants" in report ? report.mutants as readonly MutantReport<unknown, unknown>[] ?? [] : []) {
         console.log(`  mutant ${item.status}: ${item.description}${item.reason !== undefined && item.status !== "killed" ? ` (${item.reason})` : ""}`);
         if (item.status === "gap" && item.counterexample) console.log(`    ${JSON.stringify(item.counterexample.commands, jsonReplacer)}`);
       }
       if ("mutantsOmitted" in report) console.log(`  ${report.mutantsOmitted} more changes were not tried`);
-      for (const goal of goalsOf(report)) console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify(goal.trace.commands, jsonReplacer)}` : ""}`);
+      for (const goal of goalsOf(report)) {
+        console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify(goal.trace.commands, jsonReplacer)}` : ""}`);
+        printNotes(goal, "    ");
+      }
       if ("trace" in report && report.trace) console.log(`  ${JSON.stringify(report.trace)}`);
       const matrix = "matrix" in report ? report.matrix as MachineMatrix<unknown> | undefined : undefined;
       if (matrix) for (const row of matrix.rows) {
@@ -624,6 +634,10 @@ async function loadMachines(file: string, name?: string): Promise<readonly Machi
   return selected;
 }
 
+const printNotes = (notes: LawNotes, indent = "  ") => {
+  if (notes.authority !== undefined) console.log(`${indent}authority: ${notes.authority}`);
+  if (notes.limits !== undefined) console.log(`${indent}limits: ${notes.limits}`);
+};
 const goalsOf = (report: object): NonNullable<MachineReport<unknown, unknown>["reached"]> => "reached" in report ? report.reached as NonNullable<MachineReport<unknown, unknown>["reached"]> : [];
 
 // Thrown for a command line that is wrong only once the file is read; the entry points answer it with exit code 2, as politty does for a flag it refuses.

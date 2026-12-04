@@ -2,8 +2,9 @@ import { domainOf } from "./domain.js";
 import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachine } from "./machine.js";
 import type { MachineStep } from "./machine.js";
-import { violation } from "./machine-check.js";
+import { notesOfLaw, violationOf } from "./machine-check.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
+import type { LawNotes } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import type { AnySchema } from "./schema.js";
 import { checks, mulberry32 } from "./world.js";
@@ -54,9 +55,9 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
   });
   // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
-  const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string): SimulationReport<State, Command> => ({
+  const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, law?: LawNotes): SimulationReport<State, Command> => ({
     status: "broken", runs: completed, steps: total, seed, reason, reproduce,
-    counterexample: { start, commands, steps, reason },
+    counterexample: { start, commands, steps, reason, ...notesOfLaw(law) },
   });
   for (const start of specification.machine.initial) {
     let failed;
@@ -92,10 +93,10 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         if (error instanceof MachineLimitError) {
           // The steps completed before the limit may already break a property.
           const done = error.steps as MachineStep<State, Command>[];
-          let reason: string | undefined;
-          try { reason = violation(specification, done); }
+          let found: ReturnType<typeof violationOf>;
+          try { found = violationOf(specification, done); }
           catch (inner) { if (!(inner instanceof EvaluationLimit)) throw inner; }
-          if (reason !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], reason);
+          if (found !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], found.reason, found.law);
           incomplete ??= error.message;
           break;
         }
@@ -103,14 +104,14 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message);
       }
       steps.push(...taken);
-      let reason: string | undefined;
-      try { reason = violation(specification, taken); }
+      let found: ReturnType<typeof violationOf>;
+      try { found = violationOf(specification, taken); }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
         break;
       }
-      if (reason !== undefined) return broken(run + 1, start, drawn, steps, reason);
+      if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, found.law);
     }
   }
   return report(runs);

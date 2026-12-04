@@ -9,8 +9,8 @@ import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
-import { checks, pairable, refusedBy } from "./world.js";
-import type { Invariant, Transition } from "./world.js";
+import { checks, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
+import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutationsOf } from "./mutate.js";
 import { simulateMachine } from "./simulate.js";
@@ -34,7 +34,7 @@ export interface MachineSpecification<State, Command> {
 }
 
 // A state the machine must be able to reach: a named predicate over the state, held by some reachable state.
-export interface Reach {
+export interface Reach extends LawNotes {
   readonly kind: "reach";
   readonly name: string;
   readonly holds: unknown;
@@ -52,8 +52,8 @@ export function leadsTo<T>(name: string, premise: (state: TermOf<T>) => unknown,
   return { kind: "leadsTo", name, premise: premise(selfTerm<T>()), conclusion: conclusion(selfTerm<T>()) };
 }
 
-export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown): Reach {
-  return { kind: "reach", name, holds: condition(selfTerm<T>()) };
+export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown, notes?: LawNotes): Reach {
+  return { kind: "reach", name, holds: condition(selfTerm<T>()), ...lawNotes(name, notes) };
 }
 
 // The key every command carries as a literal: the tag that tells the commands apart.
@@ -137,7 +137,7 @@ export function isMachineSpecification(value: unknown): value is MachineSpecific
     Array.isArray(candidate.invariants) && Array.isArray(candidate.transitions);
 }
 
-export interface MachineTrace<State, Command> {
+export interface MachineTrace<State, Command> extends LawNotes {
   readonly start: State;
   readonly commands: readonly Command[];
   readonly steps: readonly MachineStep<State, Command>[];
@@ -166,7 +166,7 @@ export interface MachineReport<State, Command> {
   readonly counterexample?: MachineTrace<State, Command>;
   readonly matrix?: MachineMatrix<Command>;
   // One entry per declared goal. `unreached` only after the search was exhaustive; a cut-off search, or a violation that ended it, leaves it `undetermined`.
-  readonly reached?: readonly { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly trace?: MachineTrace<State, Command> }[];
+  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly trace?: MachineTrace<State, Command> })[];
   // Only with `mutate`: one entry per change tried (the original must be `held`, or it is empty and `reason` says why).
   readonly mutants?: readonly MutantReport<State, Command>[];
   // Mutants left untried past `maxMutants`.
@@ -186,7 +186,15 @@ export interface MutantReport<State, Command> {
   readonly runs?: number;
 }
 
+// The authority and limits of a declared law, as its report carries them.
+export const notesOfLaw = notesOf;
+
 export function violation<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): string | undefined {
+  return violationOf(specification, steps)?.reason;
+}
+
+// What `violation` says, with the invariant or transition broken, so a report can name what it protects.
+export function violationOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): { readonly reason: string; readonly law?: Invariant | Transition } | undefined {
   for (const step of steps) {
     const failed = step.performed?.find(item => item.outcome === "failed");
     const stopped = failed !== undefined || step.died !== undefined;
@@ -195,18 +203,18 @@ export function violation<State, Command>(specification: MachineSpecification<St
       : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
     const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
     const broken = specification.invariants.find(invariant => !checks(invariant.holds, step.after));
-    if (broken) return after(`Invariant ${broken.name} failed`);
+    if (broken) return { reason: after(`Invariant ${broken.name} failed`), law: broken };
     for (const transition of specification.transitions) {
       const reason = refusedBy(transition, specification.name, step.before, step.after);
-      if (reason !== undefined) return after(reason);
+      if (reason !== undefined) return { reason: after(reason), law: transition };
     }
     const precondition = tag === undefined ? undefined : specification.requires[tag];
     if (precondition !== undefined) {
       const held = checks(precondition, { state: step.before, command: step.command });
       const changed = !deepEqual(step.before, step.after);
-      if (!held && changed) return after(`${tag} changed the state although its precondition was false`);
+      if (!held && changed) return { reason: after(`${tag} changed the state although its precondition was false`) };
       // A command that stopped at a failed effect may have written nothing yet.
-      if (held && !changed && !stopped) return `${tag} left the state unchanged although its precondition held`;
+      if (held && !changed && !stopped) return { reason: `${tag} left the state unchanged although its precondition held` };
     }
   }
   return undefined;
@@ -274,7 +282,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     }
   };
   const reachedOf = (exhaustive: boolean): Pick<MachineReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(goal => ({
-    name: goal.goal.name, ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread ? "unreached" as const : "undetermined" as const } })) };
+    name: goal.goal.name, ...notesOfLaw(goal.goal), ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread ? "unreached" as const : "undetermined" as const } })) };
   for (const start of specification.machine.initial) {
     let broken: Invariant | undefined;
     try { broken = specification.invariants.find(invariant => !checks(invariant.holds, start)); }
@@ -284,7 +292,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       continue;
     }
     if (broken) return { status: "broken", states: 0, transitions: 0,
-      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}` }, ...reachedOf(false) };
+      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) };
     if (contains(start)) continue;
     if (stateCount === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`;
@@ -331,8 +339,8 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         const failure = outcome.error;
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
           (failure instanceof MachineFailure || failure instanceof MachineLimitError ? failure.steps as MachineStep<State, Command>[] : []);
-        let broken: string | undefined;
-        try { broken = violation(specification, steps); }
+        let broken: ReturnType<typeof violationOf>;
+        try { broken = violationOf(specification, steps); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
@@ -342,7 +350,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         if (broken || (failure && !(failure instanceof MachineLimitError))) return {
           status: "broken", states: stateCount, transitions,
           counterexample: { start: path.start, ...trace(index, command, steps),
-            reason: broken ?? (failure instanceof Error ? failure.message : String(failure)) },
+            reason: broken?.reason ?? (failure instanceof Error ? failure.message : String(failure)), ...notesOfLaw(broken?.law) },
           ...reachedOf(false),
         };
         if (failure instanceof MachineLimitError) {
