@@ -331,6 +331,8 @@ function exprKind(value: unknown, scope: Scope): Kind {
   if (typeof value === "number" || typeof value === "bigint") return "int";
   if (isDecimal(value)) return "decimal";
   if (isRational(value)) return "rational";
+  const carried = carriedUnits(value);
+  if (carried !== undefined) return carried.kind;
   if (isTerm(value)) return operand(value, scope).kind;
   const node = nodeOf(value);
   if (node?.kind === "choose") { const yes = exprKind(node.yes, scope); return yes === exprKind(node.no, scope) ? yes : "other"; }
@@ -343,7 +345,7 @@ function exprKind(value: unknown, scope: Scope): Kind {
 }
 
 function expression(value: unknown, scope: Scope): string {
-  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isDecimal(value) || isRational(value) || isTerm(value)) return operand(value, scope).text;
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isDecimal(value) || isRational(value) || isTerm(value) || carriedUnits(value) !== undefined) return operand(value, scope).text;
   if (Array.isArray(value)) return `[${value.map(item => expression(item, scope)).join(", ")}]`;
   const node = nodeOf(value);
   if (node === undefined) return refuse("a value that is not a number, a place or a model node");
@@ -368,7 +370,7 @@ function expression(value: unknown, scope: Scope): string {
       if (node.operator === "between") return refuse("between of temporal values (it counts whole units toward zero)");
       const left = expression(node.left, scope);
       if (exprKind(node.left, scope) !== "instant") return refuse(`${node.operator} of a ${exprKind(node.left, scope)}, which is not carried as an exact count of units`);
-      const length = Object.hasOwn(instantUnit, node.unit) ? instantUnit[node.unit] : undefined;
+      const length = instantUnit(node.unit);
       if (length === undefined) return refuse(`${node.operator} of an instant by ${node.unit}, which has no fixed length in nanoseconds`);
       return `(${left} ${node.operator === "plus" ? "+" : "-"} ${expression(node.right, scope)} * ${integer(length)})`;
     }

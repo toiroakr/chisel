@@ -74,7 +74,13 @@ describe("proveMachine of a machine that carries an instant", () => {
 
   it("refuses a move that has no fixed length, naming the unit", async () => {
     const proof = await v.proveMachine(v.specifyMachine(span("months", state => c.plus(state.to as never, 1, "months" as never)), { invariants: [ordered] }));
-    expect(proof.status).toBe("undetermined");
+    expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining("months") });
+  }, 170_000);
+
+  it("moves an instant written in the model, not only one read from the state", async () => {
+    const fixed = span("fixed", state => c.choose(state.to.$lt(LATE), c.plus(START, 1, "hours"), state.to));
+    const proof = await v.proveMachine(v.specifyMachine(fixed, { invariants: [c.invariant<Sp>("from is not after 2100", state => state.from.$lte(LATE))] }));
+    expect(proof, JSON.stringify(proof).slice(0, 500)).toMatchObject({ status: "proved" });
   }, 170_000);
 });
 
@@ -128,6 +134,7 @@ describe("proveMachine with the Lean backend of a machine that carries an instan
   withLean("is broken, with the trace, where the order fails", async () => {
     const proof = await v.proveMachine(v.specifyMachine(span("earlier", (state, command) => command.when), { invariants: [ordered] }), { backend: "lean", lean });
     expect(proof.status).toBe("broken");
+    if (proof.status === "broken") expect(proof.counterexample.commands).toHaveLength(1);
   });
 
   withLean("proves a move by an hour that a guard keeps among the instants", async () => {

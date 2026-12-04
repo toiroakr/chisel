@@ -631,7 +631,7 @@ export class Compiler {
   // An instant moved by a whole number of clock units, as its nanoseconds. A time of day wraps at midnight, a date or date-time is not carried, and `between` counts toward zero where `\\div` floors.
   private moved(node: { readonly operator: string; readonly left: unknown; readonly right: unknown; readonly unit: string }, names: Names): string {
     if (node.operator === "between") throw new SpecificationError("Inductive proof does not support between of temporal values (it counts whole units toward zero, which TLA+ `\\div` does not)");
-    const length = Object.hasOwn(instantUnit, node.unit) ? instantUnit[node.unit] : undefined;
+    const length = instantUnit(node.unit);
     if (length === undefined) throw new SpecificationError(`Inductive proof does not support ${node.operator} of a temporal value by ${node.unit}: only an instant moves by hours, minutes, seconds or milliseconds, units of a fixed length`);
     if (!this.isInstant(node.left, names)) throw new SpecificationError(`Inductive proof does not support ${node.operator} of anything but an instant (a time of day wraps at midnight, and a date or date-time is not carried)`);
     if (!this.wholeNumber(node.right, names)) throw new SpecificationError(`Inductive proof does not support ${node.operator} of an instant by anything but a whole number`);
