@@ -96,6 +96,19 @@ describe("always", () => {
     expect(report.counterexample?.loop).toBeUndefined();
     expect(report.counterexample?.reason).toContain("Always below 3 broken");
   });
+  it("is found in an outcome that maxDepth keeps out of the queue", () => {
+    const report = v.checkMachine(counter(3, v.always<number>("below 2", state => state.$lt(2))), { maxDepth: 1 });
+    expect(report.status).toBe("broken");
+    expect(names(report.counterexample?.commands)).toStrictEqual(["up", "up"]);
+  });
+  it("is checked on a specification built without strongFair", () => {
+    const { strongFair: _omitted, ...legacy } = counter(3, v.eventually<number>("reaches 3", state => state.$eq(3)), { fair: true });
+    expect(v.checkMachine(legacy as never).status).toBe("held");
+  });
+  it("refuses an unknown fair tag even when every formula is always", () => {
+    const wide = c.machine("wide", { state: c.int().min(0).max(3), command: c.enum(["go"] as const), initial: [0], update: state => ({ state }) as never });
+    expect(() => v.checkMachine(v.specifyMachine(wide, { liveness: [v.always<number>("x", s => s.$lte(3))], fair: ["nope" as never] }))).toThrow("declares no command nope");
+  });
   it("is still found where the commands could not all be listed", () => {
     const wide = v.specifyMachine(
       c.machine("wide", { state: c.int().min(0).max(3), command: c.int().min(0).max(1000000), initial: [0], update: (_state, command) => ({ state: c.choose(command.$gt(0), 3, 0) }) as never }),

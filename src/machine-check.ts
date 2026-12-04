@@ -365,6 +365,8 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   } };
   let transitions = 0;
   const liveness = specification.liveness.length > 0;
+  const alwaysFormulas = specification.liveness.filter((formula): formula is Always => formula.kind === "always");
+  let brokenAlways: { readonly name: string; readonly found: { readonly start: State; readonly commands: readonly Command[]; readonly steps: readonly MachineStep<State, Command>[] } } | undefined;
   const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
   const unreadNodes: boolean[] = [];
   const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
@@ -412,6 +414,16 @@ export function checkMachine<State, Command>(specification: MachineSpecification
             precondition === undefined ? undefined : checks(precondition, { state: path.state, command }));
         }
         const next = result.state;
+        // An outcome the depth or state limit keeps from the queue is still a settled state `always` must hold in.
+        if (alwaysFormulas.length > 0 && brokenAlways === undefined) {
+          for (const formula of alwaysFormulas) {
+            try { if (checks(formula.holds, next) === false) { brokenAlways = { name: formula.name, found: { start: path.start, ...trace(index, command, steps) } }; break; } }
+            catch (error) {
+              if (!(error instanceof EvaluationLimit)) throw error;
+              incomplete ??= error.message;
+            }
+          }
+        }
         const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !deepEqual(path.state, next), unchanged: deepEqual(path.state, next), payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
         steps.forEach((step, count) => observe(step.after, path.start, () => trace(index, command, steps.slice(0, count + 1))));
@@ -453,33 +465,35 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         return undefined;
       }
     };
-    for (const property of specification.liveness) {
-      // A state breaking it is a finite run, found whether or not every command could be listed.
-      if (property.kind === "always") {
-        const bad = queue.findIndex((_item, node) => known(property.holds, node) === false);
-        if (bad === -1) continue;
-        return { status: "broken", states: stateCount, transitions,
-          counterexample: { start: queue[bad]!.start, ...pathTo(bad), reason: `Always ${property.name} broken: it does not hold after these commands, which is a finite run, so there is no loop` },
-          ...reachedOf(false) };
-      }
-      if (!commands.exhaustive) continue;
-      const unknown = [...specification.fair, ...specification.strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
+    const fair = specification.fair ?? [];
+    const strongFair = specification.strongFair ?? [];
+    if (commands.exhaustive) {
+      const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
       if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
+    }
+    // A state breaking `always` is a finite run, found whether or not every command could be listed.
+    const initialBad = alwaysFormulas.flatMap(formula => queue.flatMap((item, node) => item.parent === undefined && known(formula.holds, node) === false ? [{ name: formula.name, node }] : []))[0];
+    const early = initialBad ? { name: initialBad.name, found: { start: queue[initialBad.node]!.start, ...pathTo(initialBad.node) } } : brokenAlways;
+    if (early) return { status: "broken", states: stateCount, transitions,
+      counterexample: { ...early.found, reason: `Always ${early.name} broken: it does not hold after these commands, which is a finite run, so there is no loop` }, ...reachedOf(false) };
+    for (const property of specification.liveness) {
+      if (property.kind === "always") continue;
+      if (!commands.exhaustive) continue;
       const condition = property.kind === "leadsTo" ? property.conclusion : property.holds;
       const initial = (node: number) => queue[node]!.parent === undefined;
       const premise = property.kind === "leadsTo" ? queue.map((_item, node) => known(property.premise, node) === true) : queue.map((_item, node) => initial(node));
       const avoided = queue.map((_item, node) => known(condition, node) === false);
       const search = (fair: readonly string[], strong: readonly string[]) =>
         findLasso({ edges: graph, unread: unreadNodes, fair, strong, premise, avoided, anywhere: property.kind === "infinitelyOften" });
-      const lasso = search(specification.fair, specification.strongFair);
+      const lasso = search(fair, strongFair);
       if (lasso === undefined) continue;
       const prefix = pathTo(lasso.start);
       const walked = [...lasso.approach, ...lasso.cycle];
       const stalled = lasso.cycle.every(edge => edge.unchanged);
       // The commands whose fairness alone would remove this run: weak first, since strong fairness asks more of the machine.
       const tags = [...new Set(commandList.map(command => nameOf(command)).filter((tag): tag is string => tag !== undefined))];
-      const weak = tags.filter(tag => !specification.fair.includes(tag) && !specification.strongFair.includes(tag) && search([...specification.fair, tag], specification.strongFair) === undefined);
-      const stronger = weak.length > 0 ? [] : tags.filter(tag => !specification.strongFair.includes(tag) && search(specification.fair.filter(other => other !== tag), [...specification.strongFair, tag]) === undefined);
+      const weak = tags.filter(tag => !fair.includes(tag) && !strongFair.includes(tag) && search([...fair, tag], strongFair) === undefined);
+      const stronger = weak.length > 0 ? [] : tags.filter(tag => !strongFair.includes(tag) && search(fair.filter(other => other !== tag), [...strongFair, tag]) === undefined);
       const removing = weak.length > 0
         ? `; it holds if ${weak.map(tag => `${tag}`).join(" or ")} is declared in fair (weak fairness)`
         : stronger.length > 0 ? `; it holds if ${stronger.join(" or ")} is declared in strongFair (strong fairness), weak fairness is not enough` : "";
@@ -489,7 +503,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         counterexample: { start: queue[lasso.start]!.start, commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
           steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
           reason: `${label} ${property.name} broken: ${what} if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
-            (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && specification.fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing },
+            (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing },
         ...reachedOf(false) };
     }
   }
