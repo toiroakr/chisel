@@ -446,7 +446,18 @@ export class Compiler {
   commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map(), false, this.commandSchema); }
 
   // `target` is the schema the value is stored under, which is what tells a decimal the scale to be counted in.
+  // How many arrays and records enclose the value being written: TypeScript tells -0 from 0 and text from its NFC form only through `deepEqual`
+  // inside one (a rule's constant is kept as written there), so only inside one is a literal that TLA+ would read as another refused.
+  private nested = 0;
+
   value(value: unknown, names: Names, result = false, target?: AnySchema): string {
+    const collection = Array.isArray(value) || (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && nodeOf(value) === undefined && !result && !isEffectRecord(value));
+    if (!collection) return this.written(value, names, result, target);
+    this.nested++;
+    try { return this.written(value, names, result, target); } finally { this.nested--; }
+  }
+
+  private written(value: unknown, names: Names, result: boolean, target?: AnySchema): string {
     // Null is a model value (CONSTANT Null in the module), which TLC compares with every kind and finds equal only to itself; the proof engine has none, so there the empty set stands for it, as no value a machine holds is a set.
     if (value === null) return this.proving ? "{}" : "Null";
     const stored = decimalScaleOf(target);
@@ -549,15 +560,20 @@ export class Compiler {
     }
     if (node) throw new SpecificationError(`TLA+ translation does not support ${node.kind}${"operator" in node ? ` ${node.operator}` : ""}`);
     if (typeof value === "string") {
-      // TypeScript compares text as NFC (`compareText`), TLC compares what is written: a text not in NFC would be told apart by TLC and not by TypeScript.
-      if (value !== value.normalize("NFC")) throw new SpecificationError(`TLA+ translation compares text as written, and TypeScript compares it as NFC: write ${JSON.stringify(value)} in NFC (${JSON.stringify(value.normalize("NFC"))})`);
-      this.strings.add(value);
-      return tlaString(value);
+      // A rule compares text as NFC (`compareText`) and a field holds it in NFC, so at a scalar the NFC form is the one TypeScript reads; TLC compares what
+      // is written, so a text in another form is written in NFC. Inside an array or a record `deepEqual` compares a rule's constant as written, which TLC could not.
+      const folded = value.normalize("NFC");
+      if (folded !== value && this.nested > 0) throw new SpecificationError(`TLA+ translation compares text as written inside an array or a record, and TypeScript compares a rule's constant there as written but a field's value as NFC: write ${JSON.stringify(value)} in NFC (${JSON.stringify(folded)})`);
+      this.strings.add(folded);
+      return tlaString(folded);
     }
     if (typeof value === "boolean") return String(value).toUpperCase();
     if (typeof value === "bigint") return tlaInteger(value);
-    // -0 and 0 are one integer to TLA+, and `deepEqual` tells them apart in an array or a record, so a translation could not keep both.
-    if (typeof value === "number" && Object.is(value, -0)) throw new SpecificationError("TLA+ translation cannot write negative zero: TLA+ has one zero, and TypeScript compares -0 with 0 as different inside an array or a record");
+    // -0 and 0 are one integer to TLA+: a rule compares them as equal at a scalar, so there it is written as 0, and `deepEqual` tells them apart in an array or a record, where a translation could not keep both.
+    if (typeof value === "number" && Object.is(value, -0)) {
+      if (this.nested > 0) throw new SpecificationError("TLA+ translation cannot write negative zero inside an array or a record: TLA+ has one zero, and TypeScript compares -0 with 0 as different there");
+      return "0";
+    }
     if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
     if (Array.isArray(value)) {
       const element = result ? undefined : elementTarget(target);

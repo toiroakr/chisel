@@ -207,11 +207,38 @@ describe("TLA+ translation of executable machines", () => {
       expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
     });
 
-    it("refuses what TypeScript and TLA+ would read differently: negative zero and text not in NFC", () => {
+    it("folds -0 and text not in NFC where a rule compares them as scalars, and refuses them inside an array or a record, where deepEqual tells them apart", () => {
       const compiler = new Compiler(c.object({}) as never, c.object({}) as never);
-      expect(() => compiler.value([-0], new Map())).toThrow("negative zero");
-      expect(() => compiler.value("e\u0301", new Map())).toThrow("in NFC");
+      expect(compiler.value(-0, new Map())).toBe("0");
+      expect(compiler.value("e\u0301", new Map())).toBe('"\u00e9"');
       expect(compiler.value("\u00e9", new Map())).toBe('"\u00e9"');
+      expect(() => compiler.value([-0], new Map())).toThrow("negative zero inside an array or a record");
+      expect(() => compiler.value({ a: -0 }, new Map())).toThrow("negative zero inside an array or a record");
+      expect(() => compiler.value(["e\u0301"], new Map())).toThrow("in NFC");
+      expect(compiler.value([0], new Map())).toBe("<<0>>");
+    });
+
+    it("keeps the refusal where TypeScript and TLC would disagree: a list holding -0 is not the list holding 0 to TypeScript, and is one to TLC", async () => {
+      const State = c.array(c.int().min(-1).max(1)).max(1);
+      type Term = { $eq(other: unknown): never };
+      const specify = (initial: number) => v.specifyMachine(c.machine("zero list", { state: State, command: c.boolean(), initial: [[initial]], update: state => ({ state }) }),
+        { invariants: [c.invariant<number[]>("is zero list", state => (state as never as Term).$eq([0]))] });
+      expect(v.checkMachine(specify(-0))).toMatchObject({ status: "broken" });
+      expect(() => v.toTla(specify(-0))).toThrow("negative zero inside an array or a record");
+      expect(v.toTla(specify(0)).source).toContain("<<0>>");
+    });
+
+    it("writes a scalar -0 as 0, and the verdict of TypeScript and TLC is the same", async () => {
+      const Small = c.int().min(-1).max(1);
+      const specify = (invariant: string, bound: number) => v.specifyMachine(c.machine("scalar zero", { state: Small, command: c.enum(["go"] as const), initial: [-0],
+        update: value => ({ state: c.choose(value.$eq(0), -0 as never, value) }) as never }),
+        { invariants: [c.invariant<number>(invariant, value => value.$eq(bound))] });
+      for (const bound of [0, 1]) {
+        const specification = specify(`is ${bound}`, bound);
+        const native = v.checkMachine(specification);
+        expect(native.status).toBe(bound === 0 ? "held" : "broken");
+        expect(await v.checkMachineTla(specification)).toMatchObject({ status: native.status, validation: { status: "validated" } });
+      }
     });
 
     it("computes -0 where TLA+ has one zero, and no verdict can tell the two apart", async () => {
