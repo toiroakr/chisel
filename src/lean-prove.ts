@@ -6,6 +6,7 @@ import { interpret, nodeOf } from "./model.js";
 import type { ObjectSchema, ObjectShape } from "./schema.js";
 import { holds, isDecimal, isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
+import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 
 // Proof obligations written in Lean 4 from the models chisel already reads, and discharged by a `lean` the caller has. Lean is never a
 // dependency of the package: without a `lean` on the path the answer is `undetermined`, as for any construct the translation does not
@@ -31,7 +32,7 @@ class Refusal extends Error {}
 
 const refuse = (what: string): never => { throw new Refusal(what); };
 
-type Kind = "int" | "decimal" | "rational" | "bool" | "string" | "unit" | "other";
+type Kind = "int" | "decimal" | "rational" | "bool" | "string" | "unit" | "instant" | "time" | "jsDate" | "other";
 interface Binding { readonly text: string; readonly schema: AnySchema }
 interface Operand { readonly text: string; readonly kind: Kind }
 interface Scope {
@@ -102,6 +103,7 @@ function kindOf(schema: AnySchema): Kind {
     case "decimal": return "decimal";
     case "rational": return "rational";
     case "boolean": return "bool";
+    case "instant": case "time": case "jsDate": return schema.kind;
     case "string": case "rawString": case "enum": return "string";
     case "literal": return schema.value === null ? "unit" : typeof schema.value === "string" ? "string" : typeof schema.value === "number" ? "int" : "bool";
     default: return "other";
@@ -127,6 +129,8 @@ function tyText(schema: AnySchema): string {
     case "integer": case "int64": return "Int";
     case "decimal": case "rational": return "Rat";
     case "boolean": return "Bool";
+    case "instant": case "time": case "jsDate": return "Int";
+    case "date": case "datetime": return refuse(refusedCalendar(schema.kind));
     case "string": case "rawString": case "enum": return "String";
     case "literal": return schema.value === null ? "Unit" : kindOf(schema) === "string" ? "String" : kindOf(schema) === "int" ? "Int" : "Bool";
     case "array": return `(List ${tyText(schema.element)})`;
@@ -185,6 +189,8 @@ function operand(value: unknown, scope: Scope, exact = false): Operand {
   if (typeof value === "string") return { text: text(exact ? value : value.normalize("NFC")), kind: "string" };
   if (isDecimal(value)) return { text: fraction(value, scope), kind: "decimal" };
   if (isRational(value)) return { text: fraction(value, scope), kind: "rational" };
+  const carried = carriedUnits(value);
+  if (carried !== undefined) return { text: integer(carried.units), kind: carried.kind };
   if (isTerm(value)) {
     const data = termData(value);
     if (data.kind === "position") return place(data.path, data.measure, scope);
@@ -215,7 +221,7 @@ function proposition(rule: Rule, scope: Scope): string {
       else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
       else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
       if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
-      if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind)) {
+      if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind) && !CARRIED.has(left.kind)) {
         return refuse(`the order of ${left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
       }
       const [a, b] = left.kind === right.kind ? [left, right] : [asRat(left), asRat(right)];
@@ -311,6 +317,8 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
     case "enum": return typeof value === "string" ? text(value) : refuse("a constructed enum that is not a string");
     case "integer": case "int64": return typeof value === "number" || typeof value === "bigint" ? integer(value) : refuse("a constructed integer that is not a number");
     case "boolean": return typeof value === "boolean" ? String(value) : refuse("a constructed boolean that is not a boolean");
+    case "instant": case "time": case "jsDate": { const units = carriedUnits(value); return units?.kind === schema.kind ? integer(units.units) : refuse(`a constructed ${schema.kind} that is not one`); }
+    case "date": case "datetime": return refuse(refusedCalendar(schema.kind));
     case "decimal": return isDecimal(value) || (typeof value === "number" && Number.isFinite(value)) ? fraction(value, scope) : refuse("a constructed decimal that is not a decimal");
     case "rational": return isRational(value) ? fraction(value, scope) : refuse("a constructed rational that is not a rational");
     case "literal": return value === null ? "()" : operand(value, scope).text;
@@ -323,18 +331,21 @@ function exprKind(value: unknown, scope: Scope): Kind {
   if (typeof value === "number" || typeof value === "bigint") return "int";
   if (isDecimal(value)) return "decimal";
   if (isRational(value)) return "rational";
+  const carried = carriedUnits(value);
+  if (carried !== undefined) return carried.kind;
   if (isTerm(value)) return operand(value, scope).kind;
   const node = nodeOf(value);
   if (node?.kind === "choose") { const yes = exprKind(node.yes, scope); return yes === exprKind(node.no, scope) ? yes : "other"; }
   if (node?.kind === "bind") return withLocal(node.name, { text: "_", schema: node.schema as AnySchema }, scope, () => exprKind(node.body, scope));
   if (node?.kind === "fold") return kindOf(node.output as AnySchema);
   if (node?.kind === "construct") return kindOf(node.schema as AnySchema);
+  if (node?.kind === "temporal") return node.operator === "between" ? "other" : exprKind(node.left, scope);
   if (node?.kind === "operation") return node.operator === "quotient" ? "rational" : node.operator === "round" ? "decimal" : node.operator === "concat" ? "string" : exprKind(node.left, scope);
   return "other";
 }
 
 function expression(value: unknown, scope: Scope): string {
-  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isDecimal(value) || isRational(value) || isTerm(value)) return operand(value, scope).text;
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean" || typeof value === "string" || isDecimal(value) || isRational(value) || isTerm(value) || carriedUnits(value) !== undefined) return operand(value, scope).text;
   if (Array.isArray(value)) return `[${value.map(item => expression(item, scope)).join(", ")}]`;
   const node = nodeOf(value);
   if (node === undefined) return refuse("a value that is not a number, a place or a model node");
@@ -352,6 +363,16 @@ function expression(value: unknown, scope: Scope): string {
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       if (symbol === undefined) return refuse(`the operation ${node.operator}`);
       return `(${expression(node.left, scope)} ${symbol} ${expression(node.right, scope)})`;
+    }
+    case "temporal": {
+      // Only an instant moves by an exact whole number of nanoseconds: a time of day wraps at midnight and a date or date-time is not carried.
+      // `between` counts whole units toward zero, which is not what a carried number's division says without a proof of each sign.
+      if (node.operator === "between") return refuse("between of temporal values (it counts whole units toward zero)");
+      const left = expression(node.left, scope);
+      if (exprKind(node.left, scope) !== "instant") return refuse(`${node.operator} of a ${exprKind(node.left, scope)}, which is not carried as an exact count of units`);
+      const length = instantUnit(node.unit);
+      if (length === undefined) return refuse(`${node.operator} of an instant by ${node.unit}, which has no fixed length in nanoseconds`);
+      return `(${left} ${node.operator === "plus" ? "+" : "-"} ${expression(node.right, scope)} * ${integer(length)})`;
     }
     case "bind": {
       const bound = parsed(node.schema as AnySchema, expression(node.value, scope), scope);
@@ -394,6 +415,7 @@ function promises(schema: AnySchema, value: string, label: string, scope: Scope)
   switch (schema.kind) {
     case "integer": add(rangeOf(value, `(-${SAFE})`, `${SAFE}`), {}, `${label}: safe integer`); break;
     case "int64": add(rangeOf(value, `(${INT64[0]})`, INT64[1]), {}, `${label}: int64`); break;
+    case "instant": case "time": case "jsDate": add(rangeOf(value, integer(carriedRange[schema.kind][0]), integer(carriedRange[schema.kind][1])), {}, `${label}: ${schema.kind}`); break;
     case "decimal":
       if (schema.scale !== undefined) add(`(∃ k : Int, ${value} = (k : Rat) / ${10n ** BigInt(schema.scale)})`, {}, `${label}: at most ${schema.scale} decimal places`);
       break;
@@ -467,7 +489,7 @@ function rootsRead(value: unknown, into: Set<string>, locals: ReadonlySet<string
   }
   switch (node.kind) {
     case "choose": ruleRoots(node.condition, into, locals); rootsRead(node.yes, into, locals); rootsRead(node.no, into, locals); break;
-    case "operation": rootsRead(node.left, into, locals); rootsRead(node.right, into, locals); break;
+    case "operation": case "temporal": rootsRead(node.left, into, locals); rootsRead(node.right, into, locals); break;
     case "bind": rootsRead(node.value, into, locals); rootsRead(node.body, into, new Set([...locals, node.name])); break;
     case "map": rootsRead(node.values, into, locals); rootsRead(node.body, into, new Set([...locals, node.name])); break;
     case "fold": rootsRead(node.values, into, locals); rootsRead(node.initial, into, locals); rootsRead(node.body, into, new Set([...locals, node.name, node.accumulator])); break;

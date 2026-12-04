@@ -117,7 +117,7 @@ function epochDays(date: TemporalTypes.PlainDate): bigint {
   const iso = date.withCalendar("iso8601");
   return BigInt(iso.with({ year: 1970, month: 1, day: 1 }).until(iso, { largestUnit: "days" }).days);
 }
-function nanosecondOfDay(time: TemporalTypes.PlainTime): bigint {
+export function nanosecondOfDay(time: TemporalTypes.PlainTime): bigint {
   return ((((BigInt(time.hour) * 60n + BigInt(time.minute)) * 60n + BigInt(time.second)) * 1000n + BigInt(time.millisecond)) * 1000n + BigInt(time.microsecond)) * 1000n + BigInt(time.nanosecond);
 }
 export type { Value as TemporalValue };
