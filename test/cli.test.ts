@@ -190,6 +190,41 @@ describe("chisel machines", () => {
     expect(String(tla.error)).toMatch(/--max-depth is not used with --engine tla/);
   });
 
+  it("selects the invariants to check with --only and --except", async () => {
+    const file = fixture("test/fixtures/select-properties.spec.ts");
+    const all = await run(["model-check", file, "--name", "counter"]);
+    expect(all.exitCode).toBe(1);
+    expect(stdoutOf(all)).toContain("Invariant stays below two failed");
+    const only = await run(["model-check", file, "--name", "counter", "--only", "never negative", "--only", "never decreases"]);
+    expect(only.exitCode).toBe(0);
+    expect(stdoutOf(only)).toContain("counter: held");
+    const broken = await run(["model-check", file, "--name", "counter", "--only", "stays below two"]);
+    expect(broken.exitCode).toBe(1);
+    expect(stdoutOf(broken)).toContain("Invariant stays below two failed");
+    const except = await run(["model-check", file, "--name", "counter", "--except", "stays below two"]);
+    expect(except.exitCode).toBe(0);
+    expect(stdoutOf(except)).toContain("counter: held");
+    const tla = await run(["model-check", file, "--name", "counter", "--engine", "tla", "--except", "stays below two"]);
+    expect(tla.exitCode).toBe(0);
+    expect(stdoutOf(tla)).toContain("counter: held");
+  }, 30_000);
+
+  it("leaves out a machine that holds none of the --only names", async () => {
+    const file = fixture("test/fixtures/select-properties.spec.ts");
+    const json = JSON.parse(stdoutOf(await run(["model-check", file, "--only", "stays at zero or more", "--json"])));
+    expect(json.map((report: { name: string }) => report.name)).toStrictEqual(["second counter"]);
+  });
+
+  it("refuses an unknown name, listing the known ones, and --only with --except", async () => {
+    const file = fixture("test/fixtures/select-properties.spec.ts");
+    const unknown = await run(["model-check", file, "--only", "nothing"]);
+    expect(unknown.exitCode).toBe(1);
+    expect(String(unknown.error)).toContain("Unknown property nothing. Known invariants and transitions: stays below two, never negative, never decreases, stays at zero or more");
+    const both = await run(["model-check", file, "--only", "never negative", "--except", "stays below two"]);
+    expect(both.exitCode).toBe(1);
+    expect(String(both.error)).toContain("--only and --except cannot be used together");
+  });
+
   it("refuses --validation-limit for an engine that has no translation to validate", async () => {
     const result = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--validation-limit", "5"]);
     expect(result.exitCode).toBe(1);
@@ -520,6 +555,12 @@ describe("cli entry point (subprocess)", () => {
     expect(result.stdout).toMatch(/order cancellation \(cancel-order\)/);
     expect(result.stdout).toMatch(/充足度: 不完全/);
     expect(result.stderr).toMatch(/充足度が不完全なspecificationがあります/);
+  }, 30_000);
+
+  it("exits 2 for an unknown property name, as for any other wrong command line", () => {
+    const result = spawnSync("npx", ["tsx", "src/cli.ts", "model-check", "test/fixtures/select-properties.spec.ts", "--only", "nothing"], { cwd: repoRoot, encoding: "utf8" });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Unknown property nothing");
   }, 30_000);
 });
 

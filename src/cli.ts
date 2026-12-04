@@ -334,11 +334,14 @@ const modelCheckCommand = defineCommand({
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
+    only: arg(z.array(z.string()).default([]), { description: "Check only the invariant or transition with this name (repeatable; not with --except)" }),
+    except: arg(z.array(z.string()).default([]), { description: "Check every invariant and transition but the one with this name (repeatable; not with --only)" }),
   }),
   run: async args => {
     if (args.engine === "tla" && args.outItf !== undefined) {
       throw new Error("--out-itf is only used with --engine chisel: the TLA+ counterexample is text, which has no stable ITF tags");
     }
+    if (args.only.length > 0 && args.except.length > 0) throw new UsageError("--only and --except cannot be used together");
     if (args.engine === "tla" && args.maxStates !== undefined) {
       throw new Error("--max-statesは--engine tlaでは使えません");
     }
@@ -352,7 +355,7 @@ const modelCheckCommand = defineCommand({
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
-    const machines = await loadSpecifications(args.file, args.name);
+    const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
@@ -573,6 +576,25 @@ async function loadMachines(file: string, name?: string): Promise<readonly Machi
   const selected = declarations.filter(declaration => declaration.name === name);
   if (selected.length === 0) throw new Error(`machine ${name}がありません。選択できるmachine: ${declarations.map(item => item.name).join(", ")}`);
   return selected;
+}
+
+// Thrown for a command line that is wrong only once the file is read; the entry points answer it with exit code 2, as politty does for a flag it refuses.
+class UsageError extends Error {
+  override name = "UsageError";
+}
+
+// Invariant and transition names are unique within a machine, so one name picks one property. A machine that holds none of the
+// --only names is left out, since it would otherwise be reported held having checked nothing.
+function selectedProperties(machines: readonly MachineSpecification<unknown, unknown>[], only: readonly string[], except: readonly string[]): readonly MachineSpecification<unknown, unknown>[] {
+  const requested = [...only, ...except];
+  if (requested.length === 0) return machines;
+  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions].map(item => item.name);
+  const known = [...new Set(machines.flatMap(namesOf))];
+  const unknown = requested.filter(name => !known.includes(name));
+  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants and transitions: ${known.join(", ")}`);
+  const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
+  return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
+    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept) }));
 }
 
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {
@@ -1056,7 +1078,7 @@ function isRunAsScript(): boolean {
 
 if (!isMainThread && workerData?.chisel === true) {
   const result = await executeCommand(cli, workerData.argv, { captureLogs: true });
-  parentPort!.postMessage({ exitCode: result.exitCode, logs: result.logs.entries.map(entry => ({ stream: entry.stream, message: entry.message })), ...(result.error ? { error: result.error.message } : {}) });
+  parentPort!.postMessage({ exitCode: result.error?.name === "UsageError" ? 2 : result.exitCode, logs: result.logs.entries.map(entry => ({ stream: entry.stream, message: entry.message })), ...(result.error ? { error: result.error.message } : {}) });
 } else if (isRunAsScript()) {
   const argv = process.argv.slice(2);
   const at = argv.indexOf("--timeout");
