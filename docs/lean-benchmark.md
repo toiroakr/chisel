@@ -86,7 +86,7 @@ This is the cost of keeping the proof of the TLA+ translation (`lean/`), not of 
 | --- | --- |
 | `lake build` from nothing (12,707 lines, 80 jobs) | 23 s wall, 44 s user, 11 s system, 669 MB at most in memory |
 | `lake build` with nothing changed | 0.2 s |
-| generating the conformance vectors (55,695 vectors from 6,591 rules, a 39 MB file) | 138 s wall |
+| generating the conformance vectors (55,695 vectors from 6,591 rules, a 39 MB file) | 138 s wall, 200 s user (load average 12 on 8 cores during the run, so the wall time moved with it, so the wall time is not comparable with the earlier 52 s) |
 | `lake build conformance` from nothing (35 jobs) | 12 s |
 | `lake exe conformance` over the vectors (0 differ from chisel, 0 differ from tla-ts) | 3.3 s |
 | `lake exe validate` over the 4,267 pairs (0 differ) | 1.7 s |
