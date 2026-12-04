@@ -26,7 +26,7 @@ describe("liveness", () => {
     expect(report.counterexample).toMatchObject({ start: { phase: "submitted" }, loop: 0 });
     expect(report.counterexample?.commands.length).toBeGreaterThan(0);
     expect(report.counterexample?.reason).toContain("Liveness a submitted order is settled broken");
-    expect(report.counterexample?.reason).toContain("declare the command in fair");
+    expect(report.counterexample?.reason).toContain("it holds if retry is declared in fair");
   });
   it("holds once the retried command is fair", () => {
     expect(v.checkMachine(checkout({ fair: true }))).toMatchObject({ status: "held" });
@@ -71,6 +71,129 @@ describe("liveness", () => {
   it("is refused by the TLA+ engine and by simulation", async () => {
     await expect(v.checkMachineTla(checkout())).rejects.toThrow("liveness");
     expect(() => v.simulateMachine(checkout())).toThrow("liveness");
+  });
+});
+
+const Step = c.variants("type", { up: c.object({}), stay: c.object({}) });
+// `up` counts to `top`, `stay` changes nothing: a run may stay for ever unless `up` is fair.
+const counter = (top: number, formula: v.Temporal, options: { readonly fair?: boolean } = {}) => v.specifyMachine(
+  c.machine("counter", { state: c.int().min(0).max(top), command: Step, initial: [0],
+    update: (state, command) => c.matchValue<typeof Step, never>(Step, command, {
+      up: () => ({ state: c.choose(state.$lt(top), state.$plus(1), state), commands: [] }),
+      stay: () => ({ state, commands: [] }),
+    } as never) }),
+  { liveness: [formula], ...(options.fair === true ? { fair: ["up" as const] } : {}) });
+const names = (commands: readonly unknown[] | undefined) => (commands ?? []).map(command => (command as { type: string }).type);
+
+describe("always", () => {
+  it("holds where every settled state holds it", () => {
+    expect(v.checkMachine(counter(3, v.always<number>("at most 3", state => state.$lte(3)))).status).toBe("held");
+  });
+  it("fails with the finite run to a state that breaks it, which has no loop", () => {
+    const report = v.checkMachine(counter(3, v.always<number>("below 3", state => state.$lt(3))));
+    expect(report.status).toBe("broken");
+    expect(names(report.counterexample?.commands)).toStrictEqual(["up", "up", "up"]);
+    expect(report.counterexample?.loop).toBeUndefined();
+    expect(report.counterexample?.reason).toContain("Always below 3 broken");
+  });
+  it("is still found where the commands could not all be listed", () => {
+    const wide = v.specifyMachine(
+      c.machine("wide", { state: c.int().min(0).max(3), command: c.int().min(0).max(1000000), initial: [0], update: (_state, command) => ({ state: c.choose(command.$gt(0), 3, 0) }) as never }),
+      { liveness: [v.always<number>("below 3", state => state.$lt(3))] });
+    expect(v.checkMachine(wide, { domainLimit: 5 }).status).toBe("broken");
+  });
+});
+
+describe("eventually", () => {
+  const reaches = (options?: { readonly fair?: boolean }) => counter(3, v.eventually<number>("reaches 3", state => state.$eq(3)), options);
+  it("fails when a run may stay where it is, and names the fairness that removes it", () => {
+    const report = v.checkMachine(reaches());
+    expect(report.status).toBe("broken");
+    expect(report.counterexample).toMatchObject({ start: 0, loop: 0 });
+    expect(report.counterexample?.reason).toContain("Eventually reaches 3 broken: it never holds");
+    expect(report.counterexample?.reason).toContain("leave the state as it is");
+    expect(report.counterexample?.reason).toContain("it holds if up is declared in fair (weak fairness)");
+  });
+  it("holds once the command is fair", () => {
+    expect(v.checkMachine(reaches({ fair: true })).status).toBe("held");
+  });
+  it("reads only the initial states: a later state that never reaches it is not a counterexample", () => {
+    const wanders = counter(3, v.eventually<number>("is 1 at the start", state => state.$eq(0)));
+    expect(v.checkMachine(wanders).status).toBe("held");
+  });
+  it("fails for good where every fair run skips it, with no fairness left to name", () => {
+    const skipping = v.specifyMachine(
+      c.machine("skipping", { state: c.int().min(0).max(2), command: Step, initial: [0],
+        update: (state, command) => c.matchValue<typeof Step, never>(Step, command, {
+          up: () => ({ state: c.choose(state.$lt(2), 2, state), commands: [] }),
+          stay: () => ({ state, commands: [] }),
+        } as never) }),
+      { liveness: [v.eventually<number>("passes 1", state => state.$eq(1))], fair: ["up"] });
+    const report = v.checkMachine(skipping);
+    expect(report.status).toBe("broken");
+    expect(report.counterexample?.reason).not.toContain("it holds if");
+  });
+});
+
+describe("infinitelyOften", () => {
+  const Lamp = c.variants("type", { flip: c.object({}), smash: c.object({}) });
+  const lamp = (options: { readonly absorbing?: boolean; readonly fair?: boolean }) => v.specifyMachine(
+    c.machine("lamp", { state: c.object({ on: c.boolean(), broken: c.boolean() }), command: Lamp, initial: [{ on: false, broken: false }],
+      update: (state, command) => c.matchValue<typeof Lamp, never>(Lamp, command, {
+        flip: () => ({ state: { on: c.choose(state.broken.$eq(false), c.choose(state.on.$eq(true), false, true), state.on), broken: state.broken }, commands: [] }),
+        smash: () => ({ state: options.absorbing === true ? { on: false, broken: c.choose(state.on.$eq(true), true, state.broken) } : { on: state.on, broken: state.broken }, commands: [] }),
+      } as never) }),
+    { liveness: [v.infinitelyOften<{ on: boolean }>("the lamp is on", state => state.on.$eq(true))], ...(options.fair === true ? { fair: ["flip" as const] } : {}) });
+  it("fails without fairness, with the stuttering run named", () => {
+    const report = v.checkMachine(lamp({}));
+    expect(report.status).toBe("broken");
+    expect(report.counterexample?.reason).toContain("InfinitelyOften the lamp is on broken: it holds only finitely often");
+    expect(report.counterexample?.reason).toContain("flip is declared in fair");
+  });
+  it("holds when a fair flip alternates the lamp, whatever it passes through", () => {
+    expect(v.checkMachine(lamp({ fair: true }))).toMatchObject({ status: "held" });
+  });
+  it("fails even with fairness where a lamp that is on can be smashed, the way in passing through a state that holds it", () => {
+    const report = v.checkMachine(lamp({ absorbing: true, fair: true }));
+    expect(report.status).toBe("broken");
+    expect(names(report.counterexample?.commands)).toContain("smash");
+    expect(report.counterexample?.loop).toBeGreaterThan(0);
+    expect(report.counterexample?.steps.some(step => (step.after as { on: boolean }).on)).toBe(true);
+  });
+});
+
+describe("strong fairness", () => {
+  const Command2 = c.variants("type", { toggle: c.object({}), fire: c.object({}) });
+  // `fire` is enabled only while the lamp is on, so a run that toggles for ever disables it half the time.
+  const gate = (options: { readonly fair: readonly ("toggle" | "fire")[]; readonly strong: readonly ("toggle" | "fire")[] }) => v.specifyMachine(
+    c.machine("gate", { state: c.object({ on: c.boolean(), done: c.boolean() }), command: Command2, initial: [{ on: false, done: false }],
+      update: (state, command) => c.matchValue<typeof Command2, never>(Command2, command, {
+        toggle: () => ({ state: { on: c.choose(state.on.$eq(true), false, true), done: state.done }, commands: [] }),
+        fire: () => ({ state: { on: state.on, done: c.choose(state.on.$eq(true), true, state.done) }, commands: [] }),
+      } as never) }),
+    { liveness: [v.eventually<{ done: boolean }>("fired", state => state.done.$eq(true))], fair: options.fair, strongFair: options.strong });
+  it("is not enough as weak fairness: the run toggles for ever and fire is disabled in every other state", () => {
+    const report = v.checkMachine(gate({ fair: ["toggle", "fire"], strong: [] }));
+    expect(report.status).toBe("broken");
+    expect(names(report.counterexample?.commands.slice(report.counterexample.loop))).toContain("toggle");
+    expect(report.counterexample?.reason).toContain("it holds if fire is declared in strongFair (strong fairness), weak fairness is not enough");
+  });
+  it("holds when fire is strongly fair", () => {
+    expect(v.checkMachine(gate({ fair: ["toggle"], strong: ["fire"] })).status).toBe("held");
+  });
+  it("is refused for a command the machine does not have, and without a formula", () => {
+    const machine = c.machine("m", { state: c.int().min(0).max(1), command: Command, initial: [0], update: state => ({ state }) as never });
+    expect(() => v.specifyMachine(machine, { strongFair: ["retry"] })).toThrow("strongFair without liveness");
+    expect(() => v.specifyMachine(machine, { liveness: [v.always<number>("x", s => s.$eq(0))], strongFair: ["nope" as never] })).toThrow("declares no command nope");
+  });
+});
+
+describe("temporal formulas in the other engines", () => {
+  it("are refused by the TLA+ engine and by simulation, each with its reason", async () => {
+    for (const formula of [v.always<number>("a", s => s.$lte(3)), v.eventually<number>("b", s => s.$eq(3)), v.infinitelyOften<number>("c", s => s.$eq(3))]) {
+      await expect(v.checkMachineTla(counter(3, formula))).rejects.toThrow("liveness");
+      expect(() => v.simulateMachine(counter(3, formula))).toThrow("liveness");
+    }
   });
 });
 

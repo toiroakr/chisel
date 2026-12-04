@@ -1,11 +1,11 @@
 import "./decimal-js.js";
 import "./checks.js";
-export { specifyMachine, isMachineSpecification, checkMachine, reach, leadsTo } from "./machine-check.js";
+export { specifyMachine, isMachineSpecification, checkMachine, reach, leadsTo, always, eventually, infinitelyOften } from "./machine-check.js";
 export { simulateMachine } from "./simulate.js";
 export type { SimulationReport } from "./simulate.js";
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
-export type { MachineSpecification, MachineReport, MachineTrace, Reach, LeadsTo } from "./machine-check.js";
+export type { MachineSpecification, MachineReport, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
