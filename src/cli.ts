@@ -408,10 +408,6 @@ const modelCheckCommand = defineCommand({
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
-    const goal = machines.find(declaration => declaration.reaches.length > 0);
-    if (goal && args.engine === "tla") throw new Error(`--engine tla does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
-    const resting = machines.find(declaration => declaration.terminal !== undefined);
-    if (resting && args.engine === "tla") throw new Error(`--engine tla does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
     if (simulating) {
@@ -484,7 +480,7 @@ const modelCheckCommand = defineCommand({
       }
       if ("mutantsOmitted" in report) console.log(`  ${report.mutantsOmitted} more changes were not tried`);
       for (const goal of goalsOf(report)) {
-        console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify(goal.trace.commands, jsonReplacer)}` : ""}`);
+        console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify("commands" in goal.trace ? goal.trace.commands : goal.trace, jsonReplacer)}` : ""}${"reason" in goal && typeof goal.reason === "string" ? ` (${goal.reason})` : ""}`);
         printNotes(goal, "    ");
       }
       if ("trace" in report && report.trace) console.log(`  ${JSON.stringify(report.trace)}`);
@@ -691,7 +687,7 @@ const printNotes = (notes: LawNotes, indent = "  ") => {
   if (notes.authority !== undefined) console.log(`${indent}authority: ${notes.authority}`);
   if (notes.limits !== undefined) console.log(`${indent}limits: ${notes.limits}`);
 };
-const goalsOf = (report: object): NonNullable<MachineReport<unknown, unknown>["reached"]> => "reached" in report ? report.reached as NonNullable<MachineReport<unknown, unknown>["reached"]> : [];
+const goalsOf = (report: object): readonly (LawNotes & { readonly name: string; readonly status: string; readonly trace?: { readonly commands: readonly unknown[] } | readonly unknown[] })[] => "reached" in report ? report.reached as NonNullable<MachineReport<unknown, unknown>["reached"]> : [];
 
 // Thrown for a command line that is wrong only once the file is read; the entry points answer it with exit code 2, as politty does for a flag it refuses.
 class UsageError extends Error {
