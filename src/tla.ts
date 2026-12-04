@@ -12,6 +12,7 @@ import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isDecimal, isTerm, termData } from "./rule.js";
+import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { Rule, TermData } from "./rule.js";
 
@@ -437,6 +438,8 @@ function hasOptional(schema: AnySchema, visited = new Set<AnySchema>()): boolean
   return false;
 }
 
+// What the proof engine reads (tla-ts, which holds integers of any size) of a carried temporal count, past the 32 bits `tlaInteger` keeps for TLC.
+const wide = (value: bigint): string => value < 0n ? `(${value})` : `${value}`;
 const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
 export class Compiler {
@@ -471,6 +474,8 @@ export class Compiler {
   private written(value: unknown, names: Names, result: boolean, target?: AnySchema): string {
     // Null is a model value (CONSTANT Null in the module), which TLC compares with every kind and finds equal only to itself; the proof engine has none, so there the empty set stands for it, as no value a machine holds is a set.
     if (value === null) return this.proving ? "{}" : "Null";
+    // The proof carries an instant, a time of day and a Date as one whole number (temporal-units.ts); the model checker's module is written as before.
+    if (this.proving) { const carried = carriedUnits(value); if (carried !== undefined) return wide(carried.units); }
     const stored = decimalScaleOf(target);
     if (stored !== undefined || isDecimal(value) || (this.decimals && (isTerm(value) || nodeOf(value) !== undefined))) {
       const exact = this.decimalValue(value, names);
@@ -549,6 +554,10 @@ export class Compiler {
       if (!parsed.success) throw new SpecificationError("TLA+ translation cannot preserve invalid constructor");
       return this.value(parsed.value, names, result, node.schema as AnySchema);
     }
+    if (node?.kind === "temporal") {
+      if (!this.proving) throw new SpecificationError(`TLA+ translation does not support temporal ${node.operator}`);
+      return this.moved(node, names);
+    }
     if (node?.kind === "operation") {
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
       // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
@@ -617,6 +626,26 @@ export class Compiler {
       return `[${key} \\in ${set(fields.map(([field]) => JSON.stringify(field)))} |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.value(child, names, false, targetOf(field))}`).join(" [] ")}]`;
     }
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
+  }
+
+  // An instant moved by a whole number of clock units, as its nanoseconds. A time of day wraps at midnight, a date or date-time is not carried, and `between` counts toward zero where `\\div` floors.
+  private moved(node: { readonly operator: string; readonly left: unknown; readonly right: unknown; readonly unit: string }, names: Names): string {
+    if (node.operator === "between") throw new SpecificationError("Inductive proof does not support between of temporal values (it counts whole units toward zero, which TLA+ `\\div` does not)");
+    const length = Object.hasOwn(instantUnit, node.unit) ? instantUnit[node.unit] : undefined;
+    if (length === undefined) throw new SpecificationError(`Inductive proof does not support ${node.operator} of a temporal value by ${node.unit}: only an instant moves by hours, minutes, seconds or milliseconds, units of a fixed length`);
+    if (!this.isInstant(node.left, names)) throw new SpecificationError(`Inductive proof does not support ${node.operator} of anything but an instant (a time of day wraps at midnight, and a date or date-time is not carried)`);
+    if (!this.wholeNumber(node.right, names)) throw new SpecificationError(`Inductive proof does not support ${node.operator} of an instant by anything but a whole number`);
+    return `(${this.value(node.left, names)} ${node.operator === "plus" ? "+" : "-"} ${signed(this.value(node.right, names))} * ${wide(length)})`;
+  }
+
+  private isInstant(operand: unknown, names: Names): boolean {
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      return data.kind === "position" && data.measure === "value" && this.schemaRead(data.path, names)?.kind === "instant";
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "temporal") return node.operator !== "between" && this.isInstant(node.left, names);
+    return carriedUnits(operand)?.kind === "instant";
   }
 
   // A decimal expression in units: a Decimal constant, a decimal field or linear term, the sum, difference or product of two such,
@@ -823,6 +852,11 @@ export class Compiler {
         if ((schema as unknown as { scale: number | undefined }).scale === undefined) throw new SpecificationError("Inductive proof does not support decimal() without a scale: write decimal(2) or the like, so that a value is a whole count of units");
         type = `(${value} \\in Int /\\ ${value} >= -2147483648 /\\ ${value} <= 2147483647)`; break;
       }
+      case "instant": case "time": case "jsDate": {
+        const [low, high] = carriedRange[schema.kind];
+        type = `(${value} \\in Int /\\ ${value} >= ${wide(low)} /\\ ${value} <= ${wide(high)})`; break;
+      }
+      case "date": case "datetime": throw new SpecificationError(`Inductive proof does not support ${refusedCalendar(schema.kind)}`);
       case "boolean": type = `${value} \\in BOOLEAN`; break;
       case "string": type = `${value} \\in STRING`; break;
       case "enum": type = `${value} \\in ${set((schema as EnumSchema<string>).values.map(item => this.value(item, new Map())))}`; break;
@@ -878,6 +912,7 @@ export class Compiler {
 
   private carrier(schema: AnySchema): string {
     if (schema.kind === "integer" || schema.kind === "int64" || (schema.kind === "decimal" && (schema as unknown as { scale: number | undefined }).scale !== undefined)) return "Int";
+    if (CARRIED.has(schema.kind)) return "Int";
     if (schema.kind === "boolean") return "BOOLEAN";
     if (schema.kind === "string") return "STRING";
     if (schema.kind === "enum") return set((schema as EnumSchema<string>).values.map(item => this.value(item, new Map())));
@@ -1009,8 +1044,9 @@ export class Compiler {
         if (schema === undefined) return undefined;
         if (schema.kind === "literal" && (schema as LiteralSchema<string | number | boolean | null>).value === null) return "null";
         if (schema.kind === "object" && Object.keys((schema as ObjectSchema<ObjectShape>).shape).length === 0) return "empty object";
-        return schema.kind === "int64" ? "integer" : schema.kind;
+        return schema.kind === "int64" || (this.proving && CARRIED.has(schema.kind)) ? "integer" : schema.kind;
       }
+      if (this.proving && carriedUnits(operand) !== undefined) return "integer";
       return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : Array.isArray(operand) ? "array" : undefined;
     };
     const left = kindOf(rule.left), right = kindOf(rule.right);
