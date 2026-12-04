@@ -43,9 +43,9 @@ describe("reach goals", () => {
   it("refuses a name used twice", () => {
     expect(() => counter(3, [c.reach<number>("a", state => state.$eq(1)), c.reach<number>("a", state => state.$eq(2))])).toThrow("more than once");
   });
-  it("checks the goals of the order machine", () => {
-    const report = c.checkMachine(c.specifyMachine(orderMachine, { reaches: [c.reach<{ phase: string }>("closed", state => state.phase.$eq("closed"))] }));
-    expect(report.reached?.[0]?.name).toBe("closed");
+  it("reaches a state a command only passes through, with the commands up to it", () => {
+    const report = c.checkMachine(c.specifyMachine(orderMachine, { reaches: [c.reach<{ phase: string }>("approved", state => state.phase.$eq("approved"))] }));
+    expect(report.reached).toMatchObject([{ name: "approved", status: "reached", trace: { commands: [{ type: "submit" }], steps: [{ after: { phase: "approved" } }] } }]);
   });
   it("is refused by the TLA+ engine", async () => {
     await expect(c.checkMachineTla(counter(3, [c.reach<number>("one", state => state.$eq(1))]))).rejects.toThrow("reaches");
@@ -63,7 +63,15 @@ describe("model-check goals", () => {
   });
   it("selects a goal by name", async () => {
     const result = await run("--only", "five");
+    const output = result.logs.entries.map(entry => String(entry.message)).join("\n");
     expect(result.exitCode).toBe(0);
+    expect(output).toContain("reach five");
+    expect(output).not.toContain("reach nine");
+  });
+  it("leaves a goal out with --except", async () => {
+    const result = await run("--except", "nine");
+    expect(result.exitCode).toBe(0);
+    expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).not.toContain("reach nine");
   });
   it("refuses goals with --engine tla", async () => {
     expect((await run("--engine", "tla")).exitCode).toBe(1);

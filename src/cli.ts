@@ -596,7 +596,7 @@ function selectedProperties(machines: readonly MachineSpecification<unknown, unk
   const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches].map(item => item.name);
   const known = [...new Set(machines.flatMap(namesOf))];
   const unknown = requested.filter(name => !known.includes(name));
-  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants and transitions: ${known.join(", ")}`);
+  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions and reach goals: ${known.join(", ")}`);
   const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
   return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
     .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept) }));

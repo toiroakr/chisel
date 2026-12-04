@@ -197,7 +197,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   // A state is looked at as it is first found, so the first trace to a goal is a shortest one.
   const observe = (state: State, start: State, how: () => { commands: readonly Command[]; steps: readonly MachineStep<State, Command>[] }) => {
     for (const goal of goals) {
-      if (goal.found || goal.unread) continue;
+      if (goal.found) continue;
       try { if (checks(goal.goal.holds, state)) goal.found = { start, ...how(), reason: `Reached ${goal.goal.name}` }; }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
@@ -278,8 +278,9 @@ export function checkMachine<State, Command>(specification: MachineSpecification
             precondition === undefined ? undefined : checks(precondition, { state: path.state, command }));
         }
         const next = result.state;
+        // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
+        steps.forEach((step, count) => observe(step.after, path.start, () => trace(index, command, steps.slice(0, count + 1))));
         if (contains(next)) continue;
-        observe(next, path.start, () => trace(index, command, steps));
         if (path.depth === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           continue;
