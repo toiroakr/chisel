@@ -3,6 +3,7 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { check as checkTla } from "tla-ts";
 import { interleavingsToTla } from "../src/tla.js";
+import { validateTranslation } from "../src/tla-validate.js";
 
 const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean() });
 type Shop = c.Infer<typeof Stock>;
@@ -406,13 +407,61 @@ describe("a state with a field that may be left out", () => {
     expect((await v.checkInterleavingsTla(specification, { copies: ["go"] })).status).toBe("broken");
   });
 
-  it("still refuses an optional field of the command", () => {
-    const Opt = c.object({ n: c.int().min(0).max(1) });
-    const optional = c.machine("optional", {
-      state: Opt, command: c.variants("type", { go: c.object({ note: c.boolean().optional() }) }), initial: [{ n: 0 }],
-      update: state => ({ effects: [c.effect<c.Infer<typeof Opt>>("keep", { n: state.n })] }),
+  const Opt = c.object({ n: c.int().min(0).max(1) });
+  const withNote = () => c.machine("optional", {
+    state: Opt, command: c.variants("type", { go: c.object({ note: c.boolean().optional() }) }), initial: [{ n: 0 }],
+    update: state => ({ effects: [c.effect<c.Infer<typeof Opt>>("keep", { n: state.n })] }),
+  });
+
+  it("takes an optional field of the command, as checkMachineTla does, with and without the field", async () => {
+    const specification = v.specifyMachine(withNote());
+    const copies = [{ type: "go" as const }, { type: "go" as const, note: true }];
+    expect(v.checkInterleavings(specification, { copies }).status).toBe("held");
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held" });
+    const report = await v.checkInterleavingsTla(specification, { copies });
+    expect(report).toMatchObject({ status: "held", validation: { status: "validated" } });
+    expect(report.module?.source).toContain("CommandDomain == {[type |-> \"go\"], [type |-> \"go\", note |-> FALSE], [type |-> \"go\", note |-> TRUE]}");
+  });
+
+  it("still finds a broken invariant when the command has an optional field", async () => {
+    const Count = c.object({ n: c.int().min(0).max(2) });
+    const bump = c.machine("bump", {
+      state: Count, command: c.variants("type", { go: c.object({ note: c.boolean().optional() }) }), initial: [{ n: 0 }],
+      update: state => ({ effects: [c.effect<c.Infer<typeof Count>>("add", { n: state.n.$plus(1) })] }),
     });
-    expect(() => interleavingsToTla(v.specifyMachine(optional), { copies: [{ type: "go" }] })).toThrow("optional command fields");
+    const limit = c.invariant<c.Infer<typeof Count>>("at most one", state => state.n.$lte(1));
+    const specification = v.specifyMachine(bump, { invariants: [limit] });
+    const copies = [{ type: "go" as const }, { type: "go" as const, note: true }];
+    expect(v.checkInterleavings(specification, { copies }).status).toBe("broken");
+    expect((await v.checkInterleavingsTla(specification, { copies })).status).toBe("broken");
+  });
+
+  it("reports a deliberately wrong translation of the interleaving Step as a mismatch and checks nothing else", async () => {
+    const Flag = c.object({ on: c.boolean() });
+    const flip = c.machine("flip", {
+      state: Flag, command: c.enum(["go"] as const), initial: [{ on: false }],
+      update: ((state: any) => ({ effects: [c.effect<c.Infer<typeof Flag>>("set", { on: c.choose<boolean>(state.on.$eq(false), true, false) })] })) as never,
+    });
+    const specification = v.specifyMachine(flip);
+    const options = { copies: ["go" as const] };
+    const sound = await v.checkInterleavingsTla(specification, options);
+    expect(sound.reason).toBeUndefined();
+    expect(sound).toMatchObject({ status: "held", validation: { status: "validated" } });
+    expect(sound.module?.source).toMatch(/Step\(s, c\) == .*TRUE/);
+    const report = await v.checkInterleavingsTla(specification, { ...options, validate: (declared, module) =>
+      validateTranslation(declared, { ...module, source: module.source.replace(/Step\(s, c\) == .*/, line => line.replace(/TRUE/g, "FALSE")) }) });
+    expect(report.status).toBe("mismatch");
+    expect(report.reason).toMatch(/does not agree with the TypeScript evaluation: at state/);
+    expect(report.mismatches?.[0]).toMatchObject({ what: "step" });
+    expect(report.states).toBe(0);
+  });
+
+  it("answers undetermined, not held, when the translation could not be compared", async () => {
+    const specification = v.specifyMachine(withNote());
+    const report = await v.checkInterleavingsTla(specification, { copies: [{ type: "go" }],
+      validate: async () => ({ kind: "unvalidated", reason: "the translation could not be validated: boom" }) });
+    expect(report).toMatchObject({ status: "undetermined" });
+    expect(report.reason).toContain("boom");
   });
 });
 
