@@ -145,11 +145,13 @@ function violation<State, Command>(specification: MachineSpecification<State, Co
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly maxStates?: number;
+  readonly maxDepth?: number;
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
   readonly domainLimit?: number;
 } = {}): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
+  const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
@@ -157,7 +159,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   const commandList = commands.values as Command[];
   const seen = new Map<string, State[]>();
   let stateCount = 0;
-  const queue: { state: State; start: State; parent?: number; command?: Command; steps: readonly MachineStep<State, Command>[] }[] = [];
+  const queue: { state: State; depth: number; start: State; parent?: number; command?: Command; steps: readonly MachineStep<State, Command>[] }[] = [];
   const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
   const contains = (state: State) => (seen.get(keyOf(state)) ?? []).some(other => deepEqual(other, state));
   const remember = (state: State) => {
@@ -191,7 +193,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       continue;
     }
     remember(start);
-    queue.push({ state: start, start, steps: [] });
+    queue.push({ state: start, depth: 0, start, steps: [] });
   }
   const tabulated = new Map<string, { state: Record<string, unknown>; cells: { changes: Set<boolean>; precondition: Set<boolean> }[] }>();
   const tabulate = (state: State, commandIndex: number, changed: boolean, precondition: boolean | undefined) => {
@@ -245,12 +247,16 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         }
         const next = result.state;
         if (contains(next)) continue;
+        if (path.depth === maxDepth) {
+          incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
+          continue;
+        }
         if (stateCount === maxStates) {
           incomplete ??= `Reached maxStates (${maxStates}) before exploring every reachable state`;
           continue;
         }
         remember(next);
-        queue.push({ state: next, start: path.start, parent: index, command, steps });
+        queue.push({ state: next, depth: path.depth + 1, start: path.start, parent: index, command, steps });
       }
     }
   }

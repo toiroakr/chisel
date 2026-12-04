@@ -88,6 +88,32 @@ describe("executable state machine", () => {
     });
   });
 
+  describe("maxDepth", () => {
+    const Counter = c.int().min(0).max(20);
+    const counter = (limit: number) => c.specifyMachine(
+      c.machine("counter", { state: Counter, command: c.enum(["inc"] as const), initial: [0],
+        update: state => ({ state: c.choose(state.$lt(limit), state.$plus(1), state) }) }),
+      { invariants: [c.invariant<number>("below seven", state => state.$lt(7))] });
+    it("finds the shortest trace of a violation within the bound", () => {
+      const report = c.checkMachine(counter(20), { maxDepth: 10 });
+      expect(report.status).toBe("broken");
+      expect(report.counterexample?.commands).toHaveLength(7);
+    });
+    it("is undetermined, never held, when states remain past the bound", () => {
+      expect(c.checkMachine(counter(20), { maxDepth: 5 })).toMatchObject({
+        status: "undetermined", reason: "No violation within 5 commands; states remain beyond that depth" });
+    });
+    it("is held when the whole state space is shallower than the bound", () => {
+      const shallow = c.specifyMachine(counter(3).machine, { invariants: [c.invariant<number>("below ten", state => state.$lt(10))] });
+      expect(c.checkMachine(shallow, { maxDepth: 10 })).toMatchObject({ status: "held", states: 4 });
+      expect(c.checkMachine(shallow, { maxDepth: 3 })).toMatchObject({ status: "held", states: 4 });
+      expect(c.checkMachine(shallow, { maxDepth: 2 })).toMatchObject({ status: "undetermined" });
+    });
+    it("refuses a bound that is not a positive safe integer", () => {
+      expect(() => c.checkMachine(counter(3), { maxDepth: 0 })).toThrow("maxDepth");
+    });
+  });
+
   it("rejects an array pairing without a key and duplicate property names", () => {
     const Item = c.object({ id: c.int().min(0).max(1) });
     const State = c.object({ items: c.array(Item).max(1) });
