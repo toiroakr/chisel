@@ -15,7 +15,7 @@ describe("simulateMachine", () => {
     expect(report.status).toBe("broken");
     expect(report.reason).toBe("Invariant below 3 failed");
     expect(report.counterexample!.start).toBe(0);
-    expect(report.counterexample!.commands.slice(-3)).toStrictEqual(["inc", "inc", "inc"]);
+    expect(report.counterexample!.commands).toStrictEqual(["inc", "inc", "inc"]);
     expect(report.counterexample!.commands).toHaveLength(report.counterexample!.steps.length);
     expect(report.counterexample!.steps.at(-1)).toMatchObject({ command: "inc", before: 2, after: 3 });
     expect(report.reproduce).toBe("Use seed=1 to reproduce");
@@ -23,11 +23,11 @@ describe("simulateMachine", () => {
   });
 
   it("gives the same trace for the same seed and another for another seed", () => {
-    const first = v.simulateMachine(specify(6), { seed: 7, runs: 200, steps: 20 });
-    const again = v.simulateMachine(specify(6), { seed: 7, runs: 200, steps: 20 });
+    const first = v.simulateMachine(specify(6), { seed: 7, runs: 200, steps: 20, shrink: false });
+    const again = v.simulateMachine(specify(6), { seed: 7, runs: 200, steps: 20, shrink: false });
     expect(first.status).toBe("broken");
     expect(again).toStrictEqual(first);
-    const other = v.simulateMachine(specify(6), { seed: 8, runs: 200, steps: 20 });
+    const other = v.simulateMachine(specify(6), { seed: 8, runs: 200, steps: 20, shrink: false });
     expect(other.status).toBe("broken");
     expect(other.counterexample!.steps).not.toStrictEqual(first.counterexample!.steps);
   });
@@ -67,5 +67,74 @@ describe("simulateMachine", () => {
     const crashing = v.simulateMachine(v.specifyMachine(checkout, { invariants: [leak], crashes: true }), { seed: 1, runs: 100, steps: 3 });
     expect(crashing.status).toBe("broken");
     expect(crashing.reason).toContain("died after effect 1 (reserve)");
+  });
+
+  describe("shrinking", () => {
+    it("cuts a walk of 50 down to the three commands the violation needs, and says from what length", () => {
+      const walked = v.simulateMachine(specify(3), { seed: 1, runs: 50, steps: 50, shrink: false });
+      expect(walked.counterexample!.commands.length).toBeGreaterThan(3);
+      expect(walked.shrunk).toBeUndefined();
+      const report = v.simulateMachine(specify(3), { seed: 1, runs: 50, steps: 50 });
+      expect(report.counterexample!.commands).toStrictEqual(["inc", "inc", "inc"]);
+      expect(report.counterexample!.steps.map(step => [step.before, step.after])).toStrictEqual([[0, 1], [1, 2], [2, 3]]);
+      expect(report.shrunk).toStrictEqual({ from: walked.counterexample!.commands.length, to: 3 });
+      expect(report.reason).toBe(walked.reason);
+    });
+
+    it("never changes which invariant fails", () => {
+      const both = v.specifyMachine(counter, { invariants: [below(4), c.invariant<number>("not 2", state => state.$ne(2))] });
+      for (let seed = 1; seed <= 20; seed++) {
+        const walked = v.simulateMachine(both, { seed, runs: 50, steps: 30, shrink: false });
+        const report = v.simulateMachine(both, { seed, runs: 50, steps: 30 });
+        expect(report.reason).toBe(walked.reason);
+        expect(report.counterexample!.reason).toBe(walked.reason);
+        expect(report.counterexample!.commands.length).toBeLessThanOrEqual(walked.counterexample!.commands.length);
+      }
+    });
+
+    it("keeps a trace that is already as short as it can be and does not say it was shrunk", () => {
+      const report = v.simulateMachine(specify(1), { seed: 1, runs: 50, steps: 10 });
+      expect(report.counterexample!.commands).toStrictEqual(["inc"]);
+      expect(report.shrunk).toBeUndefined();
+    });
+
+    it("keeps the faults a violation turns on, so the shrunk trace is a run the machine can take", () => {
+      const state = c.object({ reserved: c.boolean(), charged: c.boolean() });
+      type S = c.Infer<typeof state>;
+      const none: S = { reserved: false, charged: false };
+      const checkout = c.machine("checkout", {
+        state, command: c.enum(["checkout"] as const), initial: [none],
+        update: current => ({ effects: [
+          c.effect<S>("reserve", { reserved: true, charged: current.charged }, { failure: current }),
+          c.effect<S>("charge", { reserved: true, charged: true }, { failure: current }),
+        ] }),
+      });
+      const leak = c.invariant<S>("no unpaid reservation", s => s.reserved.$eq(false).$or(s.charged.$eq(true)));
+      const specification = v.specifyMachine(checkout, { invariants: [leak], crashes: true });
+      const options = { runs: 100, steps: 12, faultRate: 0.05 };
+      // A seed whose walk dies only after some commands that finished, so there is something to drop.
+      const seed = Array.from({ length: 50 }, (_, index) => index + 1).find(next =>
+        v.simulateMachine(specification, { ...options, seed: next, shrink: false }).counterexample!.commands.length > 1)!;
+      expect(seed).toBeDefined();
+      const report = v.simulateMachine(specification, { ...options, seed });
+      expect(report.status).toBe("broken");
+      expect(report.counterexample!.commands).toStrictEqual(["checkout"]);
+      expect(report.counterexample!.steps.at(-1)).toMatchObject({ died: { after: 1 } });
+      expect(report.reason).toContain("died after effect 1 (reserve)");
+    });
+
+    it("says the search stopped at the replay limit when it did", () => {
+      const report = v.simulateMachine(specify(3), { seed: 1, runs: 50, steps: 50, shrinkLimit: 1 });
+      expect(report.shrunk).toMatchObject({ exhausted: true });
+      expect(report.shrunk!.to).toBeGreaterThan(3);
+      expect(() => v.simulateMachine(specify(3), { shrinkLimit: 0 })).toThrow("shrinkLimit must be a positive safe integer");
+    });
+
+    it("does not shrink what checkMachine found, which is already the shortest", () => {
+      const report = v.checkMachine(specify(3));
+      expect(report.status).toBe("broken");
+      expect(report).not.toHaveProperty("shrunk");
+      expect(report.counterexample!.commands).toStrictEqual(["inc", "inc", "inc"]);
+    });
   });
 });

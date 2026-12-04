@@ -18,6 +18,76 @@ export interface SimulationReport<State, Command> {
   readonly reason: string;
   readonly reproduce: string;
   readonly counterexample?: MachineTrace<State, Command>;
+  // Present when the counterexample was cut down from the walk that found it: how many commands that walk drew and how many remain.
+  // `exhausted` says the search for a shorter trace stopped at `shrinkLimit` replays, so a shorter one may exist.
+  readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
+}
+
+// Replays `commands` from `start`, each effect failing or the process dying as `tapes` says (a choice past the tape does not happen),
+// and answers the first property it breaks, with the steps up to there. The same reading as the walk, so a replay is a real run.
+function replayed<State, Command>(specification: MachineSpecification<State, Command>, start: State, commands: readonly Command[],
+  tapes: readonly (readonly boolean[])[], maxCommands: number): { readonly reason: string; readonly steps: readonly MachineStep<State, Command>[]; readonly ran: number } | undefined {
+  let state = start;
+  const steps: MachineStep<State, Command>[] = [];
+  for (const [index, command] of commands.entries()) {
+    const tape = tapes[index]!;
+    let used = 0;
+    const choose = () => tape[used++] === true;
+    let taken: readonly MachineStep<State, Command>[];
+    try {
+      const result = runMachine(specification.machine, state, command, { maxCommands, fails: choose, ...(specification.crashes ? { dies: choose } : {}) });
+      taken = result.steps;
+      state = result.state;
+    } catch (error) {
+      const done = error instanceof MachineLimitError || error instanceof MachineFailure ? error.steps as MachineStep<State, Command>[] : undefined;
+      if (done === undefined) throw error;
+      if (error instanceof MachineFailure) return { reason: error.message, steps: [...steps, ...done], ran: index + 1 };
+      try {
+        const found = violationOf(specification, done);
+        return found === undefined ? undefined : { reason: found.reason, steps: [...steps, ...done], ran: index + 1 };
+      } catch (inner) { if (inner instanceof EvaluationLimit) return undefined; throw inner; }
+    }
+    steps.push(...taken);
+    try {
+      const found = violationOf(specification, taken);
+      if (found !== undefined) return { reason: found.reason, steps, ran: index + 1 };
+    } catch (error) { if (error instanceof EvaluationLimit) return undefined; throw error; }
+  }
+  return undefined;
+}
+
+// Drops commands from a violating walk, one and then two at a time, keeping a drop when a replay from the start breaks with the same
+// reason (not only the same invariant: a failed effect or a death that causes it is part of the reason). Each command keeps the faults
+// it drew in the walk, so a replay is a run the walk could have taken; a replay that breaks sooner ends the trace there.
+function shrunkTrace<State, Command>(specification: MachineSpecification<State, Command>, start: State, commands: readonly Command[],
+  tapes: readonly (readonly boolean[])[], original: readonly MachineStep<State, Command>[], reason: string, maxCommands: number, limit: number): {
+    readonly commands: readonly Command[]; readonly steps: readonly MachineStep<State, Command>[]; readonly exhausted: boolean } {
+  let kept = commands.map((command, index) => ({ command, tape: tapes[index] ?? [] }));
+  let steps = original;
+  let replays = 0;
+  const candidates = (length: number) => {
+    const found: number[][] = [];
+    for (let first = 0; first < length; first++) found.push([first]);
+    for (let first = 0; first < length; first++) for (let second = first + 1; second < length; second++) found.push([first, second]);
+    return found;
+  };
+  for (let progress = true; progress;) {
+    progress = false;
+    for (const dropped of candidates(kept.length)) {
+      if (replays === limit) return { commands: kept.map(item => item.command), steps, exhausted: true };
+      replays++;
+      const rest = kept.filter((_, index) => !dropped.includes(index));
+      let found;
+      try { found = replayed(specification, start, rest.map(item => item.command), rest.map(item => item.tape), maxCommands); }
+      catch (error) { if (error instanceof SpecificationError) continue; throw error; }
+      if (found?.reason !== reason) continue;
+      kept = rest.slice(0, found.ran);
+      steps = found.steps;
+      progress = true;
+      break;
+    }
+  }
+  return { commands: kept.map(item => item.command), steps, exhausted: false };
 }
 
 // Samples random runs of a machine, for a state space too large to enumerate with `checkMachine`.
@@ -29,6 +99,10 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   readonly seed?: number;
   readonly maxCommands?: number;
   readonly domainLimit?: number;
+  // Cut the counterexample down by dropping commands, one and then two at a time, while a replay breaks the same property. Default true.
+  readonly shrink?: boolean;
+  // The most replays the search for a shorter trace makes. Default 10000.
+  readonly shrinkLimit?: number;
   // The chance that an effect fails (and, for a machine that declares `crashes`, that the process dies at a point), from 0 to 1. Default 0.2.
   readonly faultRate?: number;
 } = {}): SimulationReport<State, Command> {
@@ -41,6 +115,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
   }
+  const shrinkLimit = positiveLimit(options.shrinkLimit, 10000, "shrinkLimit");
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
   if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which only checkMachine reads`);
@@ -55,10 +130,14 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
   });
   // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
-  const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, law?: LawNotes): SimulationReport<State, Command> => ({
-    status: "broken", runs: completed, steps: total, seed, reason, reproduce,
-    counterexample: { start, commands, steps, reason, ...notesOfLaw(law) },
-  });
+  const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, tapes: readonly (readonly boolean[])[], law?: LawNotes): SimulationReport<State, Command> => {
+    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
+    if (options.shrink === false || commands.length < 2) return base;
+    const result = shrunkTrace(specification, start, commands, tapes, steps, reason, maxCommands, shrinkLimit);
+    if (result.commands.length === commands.length && !result.exhausted) return base;
+    return { ...base, counterexample: { start, commands: result.commands, steps: result.steps, reason, ...notesOfLaw(law) },
+      shrunk: { from: commands.length, to: result.commands.length, ...(result.exhausted ? { exhausted: true as const } : {}) } };
+  };
   for (const start of specification.machine.initial) {
     let failed;
     try { failed = specification.invariants.find(item => !checks(item.holds, start)); }
@@ -67,7 +146,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       incomplete ??= error.message;
       continue;
     }
-    if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`, failed);
+    if (failed) return broken(0, start, [], [], `Initial state violates ${failed.name}`, [], failed);
   }
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
@@ -79,14 +158,19 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     let state = start;
     const steps: MachineStep<State, Command>[] = [];
     const drawn: Command[] = [];
+    // What each failing effect and death of each drawn command answered, so a replay can take the same choices.
+    const tapes: boolean[][] = [];
     for (let step = 0; step < length; step++) {
       const command = pick(commands);
       total++;
       drawn.push(command);
+      const tape: boolean[] = [];
+      tapes.push(tape);
+      const choose = () => { const answer = random() < faultRate; tape.push(answer); return answer; };
       let taken: readonly MachineStep<State, Command>[];
       try {
         const result = runMachine(specification.machine, state, command, { maxCommands,
-          fails: () => random() < faultRate, ...(specification.crashes ? { dies: () => random() < faultRate } : {}) });
+          fails: choose, ...(specification.crashes ? { dies: choose } : {}) });
         taken = result.steps;
         state = result.state;
       } catch (error) {
@@ -96,12 +180,12 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
           let found: ReturnType<typeof violationOf>;
           try { found = violationOf(specification, done); }
           catch (inner) { if (!(inner instanceof EvaluationLimit)) throw inner; }
-          if (found !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], found.reason, found.law);
+          if (found !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], found.reason, tapes, found.law);
           incomplete ??= error.message;
           break;
         }
         if (!(error instanceof MachineFailure)) throw error;
-        return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message);
+        return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message, tapes);
       }
       steps.push(...taken);
       let found: ReturnType<typeof violationOf>;
@@ -111,7 +195,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         incomplete ??= error.message;
         break;
       }
-      if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, found.law);
+      if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, tapes, found.law);
     }
   }
   return report(runs);

@@ -142,7 +142,10 @@ describe("chisel machines", () => {
     expect(broken.exitCode).toBe(1);
     expect(JSON.parse(stdoutOf(broken))).toMatchObject([{ name: "big counter", status: "broken", seed: 1, reproduce: "Use seed=1 to reproduce",
       counterexample: { start: 0, reason: "Invariant below 3 failed" } }]);
-    expect(JSON.parse(stdoutOf(broken))[0].counterexample.commands.slice(-3)).toStrictEqual(["inc", "inc", "inc"]);
+    expect(JSON.parse(stdoutOf(broken))[0].counterexample.commands).toStrictEqual(["inc", "inc", "inc"]);
+    const long = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "50", "--json"]);
+    expect(JSON.parse(stdoutOf(long))[0]).toMatchObject({ shrunk: { to: 3 }, counterexample: { commands: ["inc", "inc", "inc"] } });
+    expect(stdoutOf(await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "50"]))).toMatch(/shrunk from \d+ to 3 commands/);
     const same = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
     expect(stdoutOf(same)).toBe(stdoutOf(broken));
     const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "2", "--steps", "1"]));
