@@ -181,6 +181,8 @@ export type { Draw, ExploredStep, ExploreReport, Invariant, Operation, Transitio
 export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
 export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
 export { specifyMachine, isMachineSpecification, checkMachine } from "./machine-check.js";
+export { simulateMachine } from "./simulate.js";
+export type { SimulationReport } from "./simulate.js";
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { MachineSpecification, MachineReport, MachineTrace } from "./machine-check.js";

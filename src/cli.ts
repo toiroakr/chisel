@@ -35,6 +35,7 @@ import { isMachine, runMachine } from "./machine.js";
 import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, isMachineSpecification } from "./machine-check.js";
+import { simulateMachine } from "./simulate.js";
 import type { MachineMatrix } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
@@ -325,6 +326,10 @@ const modelCheckCommand = defineCommand({
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "到達状態の上限（既定10000）" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
+    simulate: arg(z.boolean().default(false), { description: "Sample random command sequences instead of enumerating every reachable state (--seed also turns it on); answers broken or undetermined, never held" }),
+    seed: arg(z.coerce.number().int().min(0).max(4294967295).optional(), { description: "With --simulate, the seed of the random source (default 1); the same seed draws the same runs" }),
+    runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
+    steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
   }),
   run: async args => {
@@ -334,7 +339,24 @@ const modelCheckCommand = defineCommand({
     if (args.engine !== "tla" && args.validationLimit !== undefined) {
       throw new Error("--validation-limit is only used with --engine tla");
     }
+    const simulating = args.simulate || args.seed !== undefined;
+    if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
+    if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = await loadSpecifications(args.file, args.name);
+    if (simulating) {
+      const reports = machines.map(declaration => ({ name: declaration.name, ...simulateMachine(declaration, {
+        ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.runs === undefined ? {} : { runs: args.runs }),
+        ...(args.steps === undefined ? {} : { steps: args.steps }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
+        ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) }) }));
+      if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
+      else for (const report of reports) {
+        console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
+        console.log(`  ${report.reason}`);
+        if (report.counterexample) console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+        console.log(`  ${report.reproduce}`);
+      }
+      throw new Error("A machine has a counterexample or an undetermined result");
+    }
     const options = {
       ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
