@@ -43,6 +43,7 @@ import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
+import { itfTraceOfTla, type TlaTraceStep } from "./tla-itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
 import { reportDocument } from "./report-json.js";
 import { diagnosticLine, diagnostics, findDiagnostic, formatDiagnostic, searchDiagnostics } from "./diagnostics.js";
@@ -389,9 +390,6 @@ const modelCheckCommand = defineCommand({
     except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition, reach goal and liveness property but the one with this name (repeatable; not with --only)" }),
   }),
   run: async args => {
-    if (args.engine === "tla" && args.outItf !== undefined) {
-      throw new Error("--out-itf is only used with --engine chisel: the TLA+ counterexample is text, which has no stable ITF tags");
-    }
     if (args.only.length > 0 && args.except.length > 0) throw new UsageError("--only and --except cannot be used together");
     if (args.engine === "tla" && args.maxStates !== undefined) {
       throw new Error("--max-statesは--engine tlaでは使えません");
@@ -459,7 +457,17 @@ const modelCheckCommand = defineCommand({
         })()])];
     }))).flat();
     if (args.outItf !== undefined) {
-      const broken = reports.flatMap(report => "counterexample" in report && report.counterexample ? [{ name: report.name, trace: report.counterexample as ItfTraceLike }] : []);
+      const broken: { name: string; trace: ItfTraceLike }[] = [];
+      for (const report of reports) {
+        if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike });
+        else if (args.engine === "tla" && report.status === "broken") {
+          const declaration = machines.find(item => item.name === report.name);
+          if (!("trace" in report) || report.trace === undefined || declaration === undefined) throw new Error(`--out-itf: ${report.name} has no TLC trace to write, so nothing was written`);
+          const replayed = await itfTraceOfTla(declaration, report.trace as readonly TlaTraceStep[], { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...("reason" in report && report.reason ? { reason: report.reason } : {}) });
+          if (replayed.status === "refused") throw new Error(`--out-itf: ${report.name}: ${replayed.reason}; nothing was written. The check found: ${("reason" in report && report.reason) || report.status}`);
+          broken.push({ name: report.name, trace: replayed.trace });
+        }
+      }
       const extension = extname(args.outItf);
       for (const [index, { name, trace }] of broken.entries()) {
         const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;

@@ -15,6 +15,8 @@ export { proveEquivalent, proveProperty } from "./lean-prove.js";
 export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
 export { selfTerm } from "./rule.js";
 export { toItf, fromItf } from "./itf.js";
+export { itfTraceOfTla } from "./tla-itf.js";
+export type { TlaItfTrace, TlaTraceStep } from "./tla-itf.js";
 export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
 export { replayMachine } from "./replay.js";
 export type { MachineSubject, MachineReplayReport, ReplayFault, ReplayStep, ReplayCalibration, CalibrationGap, ReplayReach } from "./replay.js";
