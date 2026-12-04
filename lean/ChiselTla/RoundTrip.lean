@@ -28,6 +28,7 @@ mutual
     | .ite c y n => 8 + c.size + y.size + n.size
     | .letIn _ v b => 8 + v.size + b.size
     | .quant _ _ o b | .comp _ o b => 8 + o.size + b.size
+    | .fold _ _ _ o x b => 8 + o.size + x.size + b.size
     | .op _ xs => 8 + xs.size
     | .tuple xs => 8 + xs.size
     | .record fs | .recCase _ fs => 8 + fs.size
@@ -59,6 +60,7 @@ mutual
     | .ite c y n => c.wf && y.wf && n.wf
     | .letIn x v b => wfName x && v.wf && b.wf
     | .quant _ x o b | .comp x o b => wfName x && o.wf && b.wf
+    | .fold _ _ _ o x b => o.wf && x.wf && b.wf
     | .op s xs => xs.wf && (if s.binary then xs.length == 2 else decide (2 ≤ xs.length))
     | .tuple xs => xs.wf
     | .record fs => fs.nonNil && fs.wfRec
@@ -260,6 +262,7 @@ theorem render_head (t : TX) (hw : t.wf = true) (hq : t.startsQuote = false) (cs
   | letIn x v b => exact ⟨_, _, rfl, by decide⟩
   | quant u x o b => exact ⟨_, _, rfl, by decide⟩
   | comp x o b => exact ⟨_, _, rfl, by decide⟩
+  | fold f a i o x b => exact ⟨_, _, rfl, by decide⟩
   | op s xs => exact ⟨_, _, rfl, by decide⟩
   | tuple xs => exact ⟨_, _, rfl, by decide⟩
   | record fs => exact ⟨_, _, rfl, by decide⟩
@@ -332,6 +335,7 @@ theorem render_head_gt (t : TX) (hw : t.wf = true) (cs : List Char) :
   | letIn x v b => exact ⟨_, _, rfl, by decide⟩
   | quant u x o b => exact ⟨_, _, rfl, by decide⟩
   | comp x o b => exact ⟨_, _, rfl, by decide⟩
+  | fold f a i o x b => exact ⟨_, _, rfl, by decide⟩
   | op s xs => exact ⟨_, _, rfl, by decide⟩
   | tuple xs => exact ⟨_, _, rfl, by decide⟩
   | record fs => exact ⟨_, _, rfl, by decide⟩
@@ -516,6 +520,10 @@ theorem kwIN_eq : kwIN = ' ' :: 'I' :: 'N' :: [' '] := by unfold kwIN; rfl
 theorem kwColon_eq : kwColon = ')' :: ':' :: [' '] := by unfold kwColon; rfl
 theorem kwChoose_eq : kwChoose = ['C', 'H', 'O', 'O', 'S', 'E', ' ', 'i', ' ', '\\', 'i', 'n', ' ', '1', '.', '.', 'L', 'e', 'n', '(', 'R', 'a', 'n', 'k', ')', ':', ' ', 'R', 'a', 'n', 'k', '[', 'i', ']', ' ', '=', ' '] := by unfold kwChoose; rfl
 theorem kwEqual_eq : kwEqual = [' ', '=', ' '] := by unfold kwEqual; rfl
+theorem kwRecursive_eq : kwRecursive = ['R', 'E', 'C', 'U', 'R', 'S', 'I', 'V', 'E', ' '] := by unfold kwRecursive; rfl
+theorem kwFoldThen_eq : kwFoldThen = [')', ')', ' ', 'T', 'H', 'E', 'N', ' '] := by unfold kwFoldThen; rfl
+theorem kwFoldNext_eq : kwFoldNext = [',', ' ', '('] := by unfold kwFoldNext; rfl
+theorem kwFoldOne_eq : kwFoldOne = [',', ' ', '1', ')', ')'] := by unfold kwFoldOne; rfl
 theorem kwBar_eq : kwBar = ')' :: ' ' :: '|' :: '-' :: '>' :: [' '] := by unfold kwBar; rfl
 
 theorem stop_over (Z : List Char) : Stop (kwOver ++ Z) := by rw [kwOver_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
@@ -525,6 +533,9 @@ theorem stop_eq (Z : List Char) : Stop (kwEQ ++ Z) := by rw [kwEQ_eq]; exact sto
 theorem stop_in (Z : List Char) : Stop (kwIN ++ Z) := by rw [kwIN_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
 theorem stop_colon (Z : List Char) : Stop (kwColon ++ Z) := by rw [kwColon_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
 theorem stop_equal (Z : List Char) : Stop (kwEqual ++ Z) := by rw [kwEqual_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_foldThen (Z : List Char) : Stop (kwFoldThen ++ Z) := by rw [kwFoldThen_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_foldNext (Z : List Char) : Stop (kwFoldNext ++ Z) := by rw [kwFoldNext_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
+theorem stop_foldOne (Z : List Char) : Stop (kwFoldOne ++ Z) := by rw [kwFoldOne_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
 theorem stop_bar (Z : List Char) : Stop (kwBar ++ Z) := by rw [kwBar_eq]; exact stop_cons _ _ (by decide) (by decide) (by decide)
 
 theorem pTail_text (s : Sep) (t0 : TX) (n : Nat) (Z rest : List Char) (xs' : TXs)
@@ -634,6 +645,46 @@ theorem parseName_render (x : VName) (hx : wfName x = true) (rest : List Char) (
   cases n with
   | nil => exact absurd rfl hne
   | cons a b => simp [hcl, hc2 a b rfl]
+
+theorem kwNoArgs_eq : kwNoArgs = ['(', '_', ',', ' ', '_', ')', ' '] := by unfold kwNoArgs; rfl
+theorem kwFoldDef_eq : kwFoldDef = [')', ' ', '=', '=', ' ', 'I', 'F', ' ', '('] := by unfold kwFoldDef; rfl
+theorem tok_noArgs (Z : List Char) : Tok (kwNoArgs ++ Z) := by rw [kwNoArgs_eq]; intro c hc; simp at hc; subst hc; decide
+theorem tok_foldDef (Z : List Char) : Tok (kwFoldDef ++ Z) := by rw [kwFoldDef_eq]; intro c hc; simp at hc; subst hc; decide
+theorem tok_comma (Z : List Char) : Tok (kwComma ++ Z) := (stop_comma Z).tok
+theorem word_local : "local".toList = ['l', 'o', 'c', 'a', 'l'] := rfl
+
+/-- The text of a recursive fold, read once the three parts it holds are: each is read wherever what follows it stops. -/
+theorem pFold_text (f a i m : Nat) (o x b : TX) (rest : List Char)
+    (ho : ∀ Z, Stop Z → pTX m (o.render ++ Z) = some (o, Z))
+    (hx : ∀ Z, Stop Z → pTX m (x.render ++ Z) = some (x, Z))
+    (hb : ∀ Z, Stop Z → pTX m (b.render ++ Z) = some (b, Z)) :
+    pFold (m + 1) (kwRecursive ++ (renderName (.loc f) ++ (kwNoArgs ++ (renderName (.loc f) ++ ('(' :: (renderName (.loc a) ++ (kwComma ++ (renderName (.idx i) ++ (kwFoldDef ++ (renderName (.idx i) ++ (kwFoldLen ++ (o.render ++ (kwFoldThen ++ (renderName (.loc a) ++ (kwFoldElse ++ (renderName (.loc f) ++ ('(' :: (b.render ++ (kwFoldNext ++ (renderName (.idx i) ++ (kwFoldStep ++ (renderName (.loc f) ++ ('(' :: (x.render ++ (kwFoldOne ++ rest))))))))))))))))))))))))) = some (.fold f a i o x b, rest) := by
+  have pf : ∀ r, Tok r → parseName (renderName (.loc f) ++ r) = some (.loc f, r) := fun r hr => parseName_render _ rfl r hr
+  have pa : ∀ r, Tok r → parseName (renderName (.loc a) ++ r) = some (.loc a, r) := fun r hr => parseName_render _ rfl r hr
+  have pi : ∀ r, Tok r → parseName (renderName (.idx i) ++ r) = some (.idx i, r) := fun r hr => parseName_render _ rfl r hr
+  have sf : ∀ r, dropLit (renderName (.loc f)) (renderName (.loc f) ++ r) = some r := fun r => dropLit_self _ r
+  have sa : ∀ r, dropLit (renderName (.loc a)) (renderName (.loc a) ++ r) = some r := fun r => dropLit_self _ r
+  have si : ∀ r, dropLit (renderName (.idx i)) (renderName (.idx i) ++ r) = some r := fun r => dropLit_self _ r
+  have sp : ∀ r, dropLit ['('] ('(' :: r) = some r := fun r => dropLit_self ['('] r
+  have hoo : ∀ r, Stop (kwFoldThen ++ r) → pTX m (o.render ++ (kwFoldThen ++ r)) = some (o, kwFoldThen ++ r) := fun r h => ho _ h
+  have hbb : ∀ r, Stop (kwFoldNext ++ r) → pTX m (b.render ++ (kwFoldNext ++ r)) = some (b, kwFoldNext ++ r) := fun r h => hb _ h
+  have hxx : ∀ r, Stop (kwFoldOne ++ r) → pTX m (x.render ++ (kwFoldOne ++ r)) = some (x, kwFoldOne ++ r) := fun r h => hx _ h
+  simp [pFold, dropLit_self, pf, pa, pi, sf, sa, si, sp, hoo, hbb, hxx, tok_noArgs, tok_comma, tok_foldDef, stop_foldThen, stop_foldNext, stop_foldOne]
+
+/-- `RECURSIVE` is read as a name, which is then followed by a space and another name, not by ` == `: `LET x == v IN b` is not what `(LET RECURSIVE …` is. -/
+theorem parseName_recursive (f : Nat) (T : List Char) :
+    parseName (kwRecursive ++ (renderName (.loc f) ++ T)) = some (.root "RECURSIVE", ' ' :: (renderName (.loc f) ++ T)) := by
+  have h := span_ident ['R', 'E', 'C', 'U', 'R', 'S', 'I', 'V', 'E'] (' ' :: (renderName (.loc f) ++ T)) (by decide)
+    (by intro c hc; simp at hc; subst hc; decide)
+  rw [kwRecursive_eq]
+  simp only [List.cons_append, List.nil_append] at h ⊢
+  simp only [parseName, h]
+  have hc : classify ['R', 'E', 'C', 'U', 'R', 'S', 'I', 'V', 'E'] = .root "RECURSIVE" := by decide
+  have hl : isLetter 'R' = true := by decide
+  simp [hc, hl]
+
+theorem noEq_local (f : Nat) (T : List Char) : dropLit kwEQ (' ' :: (renderName (.loc f) ++ T)) = none := by
+  simp [kwEQ_eq, dropLit, List.isPrefixOf, renderName, word_local]
 
 mutual
   theorem rt_tx : ∀ (t : TX), RT t
@@ -854,6 +905,31 @@ mutual
       have h4 := ihb.1 k (']' :: rest) hwb (stop_cons _ _ (by decide) (by decide) (by decide)) (by omega)
       simp only [TX.render, List.cons_append, List.append_assoc, List.nil_append]
       simp [pAtom, hname, h1, h2, h3, h4]
+    | .fold f a i o x b => by
+      have iho := rt_tx o
+      have ihx := rt_tx x
+      have ihb := rt_tx b
+      have ho0 := TX.size_ge o
+      have hx0 := TX.size_ge x
+      have hb0 := TX.size_ge b
+      refine rt_of_atom _ (fun fuel rest hw hr hs => ?_)
+      simp only [TX.wf, Bool.and_eq_true] at hw
+      obtain ⟨⟨hwo, hwx⟩, hwb⟩ := hw
+      have hs' : 8 + o.size + x.size + b.size ≤ fuel + 4 := by simpa [TX.size] using hs
+      obtain ⟨k, rfl⟩ := pAtom_succ fuel (by omega)
+      obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      obtain ⟨m, rfl⟩ : ∃ m, j = m + 1 := ⟨j - 1, by omega⟩
+      have hgen : pTX (m + 1) (kwLET ++ (kwRecursive ++ (renderName (.loc f) ++ (kwNoArgs ++ (renderName (.loc f) ++ ('(' :: (renderName (.loc a) ++ (kwComma ++ (renderName (.idx i) ++ (kwFoldDef ++ (renderName (.idx i) ++ (kwFoldLen ++ (o.render ++ (kwFoldThen ++ (renderName (.loc a) ++ (kwFoldElse ++ (renderName (.loc f) ++ ('(' :: (b.render ++ (kwFoldNext ++ (renderName (.idx i) ++ (kwFoldStep ++ (renderName (.loc f) ++ ('(' :: (x.render ++ (kwFoldOne ++ rest)))))))))))))))))))))))))) = none := by
+        have := pTX_word (m + 1) ['L', 'E', 'T'] (' ' :: (kwRecursive ++ (renderName (.loc f) ++ (kwNoArgs ++ (renderName (.loc f) ++ ('(' :: (renderName (.loc a) ++ (kwComma ++ (renderName (.idx i) ++ (kwFoldDef ++ (renderName (.idx i) ++ (kwFoldLen ++ (o.render ++ (kwFoldThen ++ (renderName (.loc a) ++ (kwFoldElse ++ (renderName (.loc f) ++ ('(' :: (b.render ++ (kwFoldNext ++ (renderName (.idx i) ++ (kwFoldStep ++ (renderName (.loc f) ++ ('(' :: (x.render ++ (kwFoldOne ++ rest))))))))))))))))))))))))))
+          (Or.inr (Or.inl rfl)) (by intro c hc; simp at hc; subst hc; decide)
+        rw [kwLET_eq]; simpa using this
+      have hif : dropLit kwIF (kwLET ++ (kwRecursive ++ (renderName (.loc f) ++ (kwNoArgs ++ (renderName (.loc f) ++ ('(' :: (renderName (.loc a) ++ (kwComma ++ (renderName (.idx i) ++ (kwFoldDef ++ (renderName (.idx i) ++ (kwFoldLen ++ (o.render ++ (kwFoldThen ++ (renderName (.loc a) ++ (kwFoldElse ++ (renderName (.loc f) ++ ('(' :: (b.render ++ (kwFoldNext ++ (renderName (.idx i) ++ (kwFoldStep ++ (renderName (.loc f) ++ ('(' :: (x.render ++ (kwFoldOne ++ rest)))))))))))))))))))))))))) = none := by
+        rw [kwIF_eq, kwLET_eq]; simp [dropLit]
+      have h1 := dropLit_self kwLET (kwRecursive ++ (renderName (.loc f) ++ (kwNoArgs ++ (renderName (.loc f) ++ ('(' :: (renderName (.loc a) ++ (kwComma ++ (renderName (.idx i) ++ (kwFoldDef ++ (renderName (.idx i) ++ (kwFoldLen ++ (o.render ++ (kwFoldThen ++ (renderName (.loc a) ++ (kwFoldElse ++ (renderName (.loc f) ++ ('(' :: (b.render ++ (kwFoldNext ++ (renderName (.idx i) ++ (kwFoldStep ++ (renderName (.loc f) ++ ('(' :: (x.render ++ (kwFoldOne ++ rest)))))))))))))))))))))))))
+      have h3 := pFold_text f a i m o x b rest (fun Z hZ => iho.1 m Z hwo hZ (by omega)) (fun Z hZ => ihx.1 m Z hwx hZ (by omega))
+        (fun Z hZ => ihb.1 m Z hwb hZ (by omega))
+      simp only [TX.render, List.cons_append, List.append_assoc, List.nil_append]
+      simp [pAtom, pParen, hgen, hif, h1, parseName_recursive, noEq_local, h3]
     | .op s xs => by
       refine rt_of_atom _ (fun fuel rest hw hr hs => ?_)
       simp only [TX.wf, Bool.and_eq_true] at hw

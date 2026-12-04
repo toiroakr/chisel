@@ -493,6 +493,34 @@ export class Compiler {
       const body = this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]), false, node.output as AnySchema);
       return `[${index} \\in 1..Len(${sequence}) |-> ${body}]`;
     }
+    if (node?.kind === "fold") {
+      if (this.proving) throw new SpecificationError("TLA+ translation cannot write a fold for the inductive proof: TLAPS does not support recursive operators (the prover reports `Recursive operators not supported by TLAPS`), so only checkMachineTla and checkInterleavingsTla read it");
+      const data = isTerm(node.values) ? termData(node.values) : undefined;
+      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+      // TypeScript checks the accumulator against its schema after every step and the translation would see only the last one, so the schema must
+      // refuse nothing a step of the kind can answer: an integer or a boolean with no invariant of its own.
+      const kind = (node.output as AnySchema).kind;
+      const plain = (kind === "integer" || kind === "boolean") && (node.output as AnySchema).invariants.length === 0;
+      if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element || !plain || node.name === node.accumulator) {
+        throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
+      }
+      const sequence = this.value(node.values, names);
+      const initial = this.value(node.initial, names, false, node.output as AnySchema);
+      const operator = `local${this.next++}`, accumulator = `local${this.next++}`, index = `index${this.next++}`;
+      const inner = new Map([...names, [node.name, `${sequence}[${index}]`], [node.accumulator, accumulator]]);
+      const outers = [node.name, node.accumulator].map(name => [name, this.locals.get(name)] as const);
+      this.locals.set(node.name, node.element as AnySchema);
+      this.locals.set(node.accumulator, node.output as AnySchema);
+      try {
+        if (!this.foldKind(node.initial, kind as "integer" | "boolean", names) || !this.foldKind(node.body, kind as "integer" | "boolean", inner)) {
+          throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
+        }
+        const body = this.value(node.body, inner, false, node.output as AnySchema);
+        return `(LET RECURSIVE ${operator}(_, _) ${operator}(${accumulator}, ${index}) == IF (${index} > Len(${sequence})) THEN ${accumulator} ELSE ${operator}(${body}, (${index} + 1)) IN ${operator}(${initial}, 1))`;
+      } finally {
+        for (const [name, outer] of outers) if (outer === undefined) this.locals.delete(name); else this.locals.set(name, outer);
+      }
+    }
     if (node?.kind === "construct") {
       if (isTerm(node.value) || nodeOf(node.value)) throw new SpecificationError("TLA+ translation cannot preserve dynamic constructor validation");
       const parsed = node.schema.parse(node.value);
@@ -648,6 +676,18 @@ export class Compiler {
     if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply" || node.operator === "divide") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
     return false;
+  }
+
+  // Whether a fold's initial value or step answers the kind its accumulator holds: a whole number, or a boolean written as a constant, a field or a choice between such.
+  private foldKind(value: unknown, kind: "integer" | "boolean", names: Names): boolean {
+    if (kind === "integer") return this.wholeNumber(value, names);
+    const node = nodeOf(value);
+    if (node?.kind === "choose") return this.foldKind(node.yes, kind, names) && this.foldKind(node.no, kind, names);
+    if (node) return false;
+    if (typeof value === "boolean") return true;
+    if (!isTerm(value)) return false;
+    const data = termData(value);
+    return data.kind === "position" && data.measure === "value" && this.schemaRead(data.path, names)?.kind === "boolean";
   }
 
   // An integer, or a literal that is a safe whole number.

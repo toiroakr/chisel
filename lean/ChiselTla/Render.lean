@@ -85,6 +85,15 @@ unfolds them only where it compares two of them. -/
 @[irreducible] def kwEqual : List Char := " = ".toList
 @[irreducible] def kwTo : List Char := " -> ".toList
 @[irreducible] def kwOr : List Char := " [] ".toList
+@[irreducible] def kwRecursive : List Char := "RECURSIVE ".toList
+@[irreducible] def kwNoArgs : List Char := "(_, _) ".toList
+@[irreducible] def kwFoldDef : List Char := ") == IF (".toList
+@[irreducible] def kwFoldLen : List Char := " > Len(".toList
+@[irreducible] def kwFoldThen : List Char := ")) THEN ".toList
+@[irreducible] def kwFoldElse : List Char := " ELSE ".toList
+@[irreducible] def kwFoldNext : List Char := ", (".toList
+@[irreducible] def kwFoldStep : List Char := " + 1)) IN ".toList
+@[irreducible] def kwFoldOne : List Char := ", 1))".toList
 @[irreducible] def kwEmpty : List Char := "{{}}".toList
 @[irreducible] def kwField : List Char := "field".toList
 @[irreducible] def kwChoose : List Char := "CHOOSE i \\in 1..Len(Rank): Rank[i] = ".toList
@@ -107,6 +116,10 @@ mutual
     | .letIn x v b => '(' :: (kwLET ++ renderName x ++ kwEQ ++ v.render ++ kwIN ++ b.render ++ [')'])
     | .quant u x o b => '(' :: (quantText u ++ renderName x ++ kwOver ++ o.render ++ kwColon ++ b.render ++ [')'])
     | .comp x o b => '[' :: (renderName x ++ kwOver ++ o.render ++ kwBar ++ b.render ++ [']'])
+    | .fold f a i o x b =>
+      '(' :: (kwLET ++ kwRecursive ++ renderName (.loc f) ++ kwNoArgs ++ renderName (.loc f) ++ '(' :: (renderName (.loc a) ++ kwComma ++ renderName (.idx i)
+        ++ kwFoldDef ++ renderName (.idx i) ++ kwFoldLen ++ o.render ++ kwFoldThen ++ renderName (.loc a) ++ kwFoldElse ++ renderName (.loc f)
+        ++ '(' :: (b.render ++ kwFoldNext ++ renderName (.idx i) ++ kwFoldStep ++ renderName (.loc f) ++ '(' :: (x.render ++ kwFoldOne))))
     | .op s xs => '(' :: (xs.render s.text ++ [')'])
     | .not t => "~(".toList ++ t.render ++ [')']
     | .tuple xs => '<' :: '<' :: (xs.render kwComma ++ kwEnd)

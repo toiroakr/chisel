@@ -66,6 +66,9 @@ mutual
     | quant (universal : Bool) (x : VName) (of body : TX)
     /-- `[x \in 1..Len(of) |-> body]` -/
     | comp (x : VName) (of body : TX)
+    /-- `(LET RECURSIVE localF(_, _) localF(localA, indexI) == IF (indexI > Len(of)) THEN localA ELSE localF(body, (indexI + 1)) IN localF(init, 1))`:
+    the body at each element, read as `of[indexI]` by the text, with the accumulator the steps before it left in `localA`, from `init`. -/
+    | fold (f a i : Nat) (of init body : TX)
     /-- `(a = b)`, `(a + b + c)`, `(a /\ b /\ c)`: the items with the separator of `sep` between them -/
     | op (sep : Sep) (items : TXs)
     /-- `~(t)` -/
@@ -118,6 +121,7 @@ mutual
     | .letIn x a b, .letIn y c d => x == y && a.beq c && b.beq d
     | .quant u x a b, .quant v y c d => u == v && x == y && a.beq c && b.beq d
     | .comp x a b, .comp y c d => x == y && a.beq c && b.beq d
+    | .fold f a i o x b, .fold g c j p y d => f == g && a == c && i == j && o.beq p && x.beq y && b.beq d
     | .op s a, .op t b => s == t && a.beq b
     | .not a, .not b => a.beq b
     | .tuple a, .tuple b => a.beq b
@@ -182,6 +186,11 @@ def tAnyI (f : Int → Option Bool) : List Int → Option Bool
     | some true => some true
     | some false => tAnyI f ks
     | none => none
+
+/-- `LET RECURSIVE`'s fold: the accumulator is a definition TLC reads only where the body uses it, so one it could not compute is no name. -/
+def tFoldI (f : Option TVal → Int → Option TVal) : Option TVal → List Int → Option TVal
+  | acc, [] => acc
+  | acc, k :: ks => tFoldI f (f acc k) ks
 
 def tMapI (f : Int → Option TVal) : List Int → Option (List TVal)
   | [] => some []
@@ -263,6 +272,14 @@ mutual
     | .comp x of body =>
       match of.eval vs with
       | some (.seq xs) => (tMapI (fun k => body.eval ((x, .int k) :: vs)) (idxFrom 1 xs.length)).map TVal.seq
+      | _ => none
+    | .fold _ a i of init body =>
+      match of.eval vs with
+      | some (.seq xs) =>
+        tFoldI (fun acc k =>
+          body.eval ((.idx i, .int k) :: (match acc with
+            | some w => (.loc a, w) :: vs
+            | none => vs.filter fun e => e.1 ≠ .loc a))) (init.eval vs) (idxFrom 1 xs.length)
       | _ => none
     | .op .conj xs => (xs.evalConj vs).map TVal.bool
     | .op .disj xs => (xs.evalDisj vs).map TVal.bool

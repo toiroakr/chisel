@@ -95,6 +95,7 @@ partial def expr (j : Json) : Dec Expr := do
   | "choose" => pure (.choose (← rule (← field j "c")) (← expr (← field j "yes")) (← expr (← field j "no")))
   | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← expr (← field j "body")))
   | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← expr (← field j "body")))
+  | "fold" => pure (.fold (← term (← field j "of")) (← expr (← field j "init")) (← str (← field j "acc")) (← str (← field j "name")) (← expr (← field j "body")))
   | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← expr (← field j "l")) (← expr (← field j "r")))
   | "rec" =>
     if (← bool (← field j "effect")) then throw "an effect record has no form in the model"

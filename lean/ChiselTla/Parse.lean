@@ -298,15 +298,18 @@ mutual
         | _ => none
       | none =>
       match dropLit kwLET cs with
-      | some r => do
-        let (x, r1) ← parseName r
-        let r2 ← dropLit kwEQ r1
-        let (v, r3) ← pTX n r2
-        let r4 ← dropLit kwIN r3
-        let (b, r5) ← pTX n r4
-        match r5 with
-        | ')' :: r6 => some (.letIn x v b, r6)
-        | _ => none
+      | some r =>
+        match (do
+          let (x, r1) ← parseName r
+          let r2 ← dropLit kwEQ r1
+          let (v, r3) ← pTX n r2
+          let r4 ← dropLit kwIN r3
+          let (b, r5) ← pTX n r4
+          match r5 with
+          | ')' :: r6 => some (.letIn x v b, r6)
+          | _ => none) with
+        | some res => some res
+        | none => pFold n r
       | none =>
       match dropLit kwAll cs with
       | some r => pQuant n true r
@@ -321,6 +324,46 @@ mutual
         | ')' :: r2 => some (.rank t, r2)
         | _ => none
       | none => none
+
+  /-- After `(LET `: a recursive fold, whose names are the generated `localF`, `localA` and `indexI`, each repeated as the text repeats it. -/
+  def pFold : Nat → List Char → Option (TX × List Char)
+    | 0, _ => none
+    | n + 1, r => do
+      let r1 ← dropLit kwRecursive r
+      let (fx, r2) ← parseName r1
+      match fx with
+      | .loc f => do
+        let r3 ← dropLit kwNoArgs r2
+        let r4 ← dropLit (renderName (.loc f)) r3
+        let r5 ← dropLit ['('] r4
+        let (ax, r6) ← parseName r5
+        match ax with
+        | .loc a => do
+          let r7 ← dropLit kwComma r6
+          let (ix, r8) ← parseName r7
+          match ix with
+          | .idx i => do
+            let r9 ← dropLit kwFoldDef r8
+            let r10 ← dropLit (renderName (.idx i)) r9
+            let r11 ← dropLit kwFoldLen r10
+            let (o, r12) ← pTX n r11
+            let r13 ← dropLit kwFoldThen r12
+            let r14 ← dropLit (renderName (.loc a)) r13
+            let r15 ← dropLit kwFoldElse r14
+            let r16 ← dropLit (renderName (.loc f)) r15
+            let r17 ← dropLit ['('] r16
+            let (b, r18) ← pTX n r17
+            let r19 ← dropLit kwFoldNext r18
+            let r20 ← dropLit (renderName (.idx i)) r19
+            let r21 ← dropLit kwFoldStep r20
+            let r22 ← dropLit (renderName (.loc f)) r21
+            let r23 ← dropLit ['('] r22
+            let (x, r24) ← pTX n r23
+            let r25 ← dropLit kwFoldOne r24
+            some (.fold f a i o x b, r25)
+          | _ => none
+        | _ => none
+      | _ => none
 
   def pQuant : Nat → Bool → List Char → Option (TX × List Char)
     | 0, _, _ => none

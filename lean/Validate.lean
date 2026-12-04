@@ -66,6 +66,7 @@ mutual
     | "choose" => pure (.choose (← ruleN (← field j "c")) (← exprN (← field j "yes")) (← exprN (← field j "no")))
     | "bind" => pure (.bind (← str (← field j "name")) (← term (← field j "value")) (← exprN (← field j "body")))
     | "map" => pure (.map (← term (← field j "of")) (← str (← field j "name")) (← exprN (← field j "body")))
+    | "fold" => pure (.fold (← term (← field j "of")) (← exprN (← field j "init")) (← str (← field j "acc")) (← str (← field j "name")) (← exprN (← field j "body")))
     | "arith" => pure (.arith (← arith (← str (← field j "op"))) (← exprN (← field j "l")) (← exprN (← field j "r")))
     | "rec" => pure (.record (← bool (← field j "effect")) (← exprFields (← field j "fields")))
     | "list" => pure (.list (← exprItems (← field j "items")))

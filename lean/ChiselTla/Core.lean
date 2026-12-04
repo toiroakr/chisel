@@ -116,6 +116,8 @@ inductive Expr where
   | bind (name : String) (value : Term) (body : Expr)
   /-- `map(of, name => body)`: the body at each element of an array. -/
   | map (of : Term) (name : String) (body : Expr)
+  /-- `fold(of, init, (acc, name) => body)`: the body at each element of an array, with the accumulator the steps before it left, from `init`. -/
+  | fold (of : Term) (init : Expr) (acc : String) (name : String) (body : Expr)
   /-- `arithmetic(op, l, r)` of two integers. -/
   | arith (op : Arith) (l r : Expr)
   /-- `{}`: the object with no field, which `interpret` returns for a plain object of no key.
@@ -257,6 +259,14 @@ def sMap (f : Val → Option Val) : List Val → Option (List Val)
     | some a, some r => some (a :: r)
     | _, _ => none
 
+/-- The accumulator after each element, defined when every step is. -/
+def sFold (f : Val → Val → Option Val) : Val → List Val → Option Val
+  | a, [] => some a
+  | a, x :: xs =>
+    match f a x with
+    | some b => sFold f b xs
+    | none => none
+
 def Expr.ts (e : Env) : Expr → Option Val
   | .term t => t.ts e
   | .choose c y n => if c.ts e then y.ts e else n.ts e
@@ -268,6 +278,10 @@ def Expr.ts (e : Env) : Expr → Option Val
     match of.ts e with
     | some (.arr xs) => (sMap (fun x => b.ts (e.bind n x)) xs).map Val.arr
     | _ => none
+  | .fold of init a n b =>
+    match of.ts e, init.ts e with
+    | some (.arr xs), some v0 => sFold (fun acc x => b.ts ((e.bind a acc).bind n x)) v0 xs
+    | _, _ => none
   | .arith op l r =>
     match l.ts e, r.ts e with
     | some (.int a), some (.int b) => if safeInt (op.apply a b) then some (.int (op.apply a b)) else none
@@ -445,6 +459,8 @@ inductive TExpr where
   | letIn (name : String) (value : TTerm) (body : TExpr)
   /-- `[i \\in 1..Len(of) |-> body]` -/
   | comprehension (of : TTerm) (name : String) (body : TExpr)
+  /-- `LET RECURSIVE F(_, _) F(acc, i) == IF i > Len(of) THEN acc ELSE F(body, i + 1) IN F(init, 1)`: the body at each element, with the accumulator so far. -/
+  | fold (of : TTerm) (init : TExpr) (acc : String) (name : String) (body : TExpr)
   /-- `(l + r)`, `(l - r)`, `(l * r)` -/
   | arith (op : Arith) (l r : TExpr)
   /-- `{{}}`, what `Compiler.value` writes for an object with no field. -/
@@ -628,6 +644,13 @@ def tMap (f : TVal → Option TVal) : List TVal → Option (List TVal)
     | some a, some r => some (a :: r)
     | _, _ => none
 
+def tFold (f : TVal → TVal → Option TVal) : TVal → List TVal → Option TVal
+  | a, [] => some a
+  | a, x :: xs =>
+    match f a x with
+    | some b => tFold f b xs
+    | none => none
+
 def TExpr.eval (e : TEnv) : TExpr → Option TVal
   | .term t => t.eval e
   | .ite c y n => do
@@ -641,6 +664,10 @@ def TExpr.eval (e : TEnv) : TExpr → Option TVal
     match of.eval e with
     | some (.seq xs) => (tMap (fun x => b.eval (e.bind n x)) xs).map TVal.seq
     | _ => none
+  | .fold of init a n b =>
+    match of.eval e, init.eval e with
+    | some (.seq xs), some w0 => tFold (fun acc x => b.eval ((e.bind a acc).bind n x)) w0 xs
+    | _, _ => none
   | .arith op l r =>
     match l.eval e, r.eval e with
     | some (.int a), some (.int b) => if tlcInt (op.apply a b) then some (.int (op.apply a b)) else none
@@ -673,6 +700,7 @@ def Expr.translate : Expr → TExpr
   | .choose c y n => .ite c.translate y.translate n.translate
   | .bind n t b => .letIn n t.translate b.translate
   | .map of n b => .comprehension of.translate n b.translate
+  | .fold of init a n b => .fold of.translate init.translate a n b.translate
   | .arith op l r => .arith op l.translate r.translate
   | .emptyRec => .emptyRec
   | .recCons k x rest => .recCons k x.translate rest.translate
@@ -753,6 +781,15 @@ def Rule.fits : Env → Rule → Prop
     | some (.arr xs) => ∀ x ∈ xs, each.fits (e.bind n x)
     | _ => True
 
+/-- What a fold's step must satisfy at each element, with the accumulator the steps before it left: the step's own, then those of the rest. -/
+def foldFits (fits : Val → Val → Prop) (step : Val → Val → Option Val) : Val → List Val → Prop
+  | _, [] => True
+  | a, x :: xs =>
+    fits a x ∧
+      match step a x with
+      | some b => foldFits fits step b xs
+      | none => True
+
 /-- The same for an expression: the terms it reads, the bodies of `bind` and `map` at the value and at each element, and the operands and the result of an
 arithmetic, which TLC refuses past 32 bits where TypeScript still computes it up to the safe integers. -/
 def Expr.fits : Env → Expr → Prop
@@ -767,6 +804,12 @@ def Expr.fits : Env → Expr → Prop
     match of.ts e with
     | some (.arr xs) => ∀ x ∈ xs, b.fits (e.bind n x)
     | _ => True
+  | e, .fold of init a n b =>
+    init.fits e ∧
+      match of.ts e, init.ts e with
+      | some (.arr xs), some v0 =>
+        foldFits (fun acc x => b.fits ((e.bind a acc).bind n x)) (fun acc x => b.ts ((e.bind a acc).bind n x)) v0 xs
+      | _, _ => True
   | e, .arith op l r =>
     l.fits e ∧ r.fits e ∧
       match l.ts e, r.ts e with
@@ -839,6 +882,14 @@ def Expr.tyIn : Schema → Elems → Expr → Option Ty
       | some _ => some .arr
       | none => none
     | none => none
+  -- The accumulator is an integer or a boolean and every step answers one of the same kind, so no step leaves what its schema takes.
+  | Γ, El, .fold of init a n b =>
+    match of.elem El, init.tyIn Γ El with
+    | some t, some ta =>
+      match b.tyIn ((Γ.bound a ta).bound n t) ((El.bound a).bound n) with
+      | some tb => if tb = ta ∧ (ta = .int ∨ ta = .bool) then some ta else none
+      | none => none
+    | _, _ => none
   | Γ, El, .arith _ l r =>
     if l.tyIn Γ El = some .int ∧ r.tyIn Γ El = some .int then some .int else none
   -- An object has one kind, `obj`, whatever its fields hold; each field is typed, and no name is written twice (a name written twice has no value).

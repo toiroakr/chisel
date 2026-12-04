@@ -59,7 +59,7 @@ A reader refuses a file with another version or none (`lake exe conformance` pri
 
 | Link | Theorem | What it says |
 | --- | --- | --- |
-| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand; checked against the real functions by the vectors (63,633 vectors, 0 differ) |
+| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand; checked against the real functions by the vectors (63,761 vectors, 0 differ) |
 | TypeScript to TLA+, one expression | `Expr.sound` (`Sound.lean`), `Rule.sound` | wherever the translated TLA+ is defined, TypeScript computes the value it writes |
 | and the other way | `Expr.agreeIn`, `Rule.agreeIn` (`Agree.lean`) | for a tree the translator accepts (`tyIn`, `okIn`) over a state and a command that keep the schemas' promise (`Env.Typed`) and within TLC's integers (`fits`), the TLA+ is defined and has that value |
 | a whole machine | `reach_iff`, `held_iff` (`Machine.lean`), `held_sound`, `broken_sound` (`Sound.lean`), `cheld_sound` (`Run.lean`) | the states TLC reaches are the writings of the states TypeScript reaches; held and broken verdicts of TLC are true of the TypeScript machine |
@@ -166,7 +166,7 @@ use, and `failOutcomesRec_eq` that the failure outcomes read from the records ar
 
 Not covered yet: quantifiers and `map` in a machine's own rules (an array field of a schema is named now, but `prove_sound` and the theorems after it keep `Rule.ok`, which names no elements; a scope cut), the element of an element (needs a schema that is a tree of kinds; a scope cut), and the
 constructs the model leaves out: a static `construct` (the translator parses its value with the schema and writes the result as a literal; the model has no node for it, so it has no
-agreement theorem) and `fold`, `call`, temporal values, `quotient` on its own and a `construct` of a dynamic value (the translator refuses them).
+agreement theorem; `fold` over an array of integers or booleans is covered, with an integer or boolean accumulator) and `call`, temporal values, `quotient` on its own and a `construct` of a dynamic value (the translator refuses them).
 The rendering of rules and expressions into the text tla-ts reads is covered by the translation validation in `src/tla-validate.ts`, and, for the
 fragment below, by the check of the text itself (`lake exe validate`, next section).
 
@@ -209,7 +209,7 @@ The theorems are about the semantics in `ChiselTla/Core.lean`, which were writte
 `conformance/generate.ts` builds about 6,000 rules with the term API a user writes them with (comparisons of every pair of
 operands and operator, connectives, `all` and `any`, linear terms, lengths, absent fields, records with their keys in another order),
 evaluates them against several states and commands with the real `holds`, and writes the answers; `lake exe conformance` evaluates
-the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. It also builds about 2,000 vectors of model expressions (`choose`, `bind`, `map`, the add, subtract and multiply of whole numbers, and objects whose fields are expressions, nested, chosen between, with a name that is no identifier; a run holding an absent value is left out, since `interpret` answers `undefined` there and the model nothing, including products past the safe integers) and runs them with the real `interpret`: `Expr.ts` must give the value chisel computed, or none where `interpret` throws, and `TExpr.eval` of the translation must agree with tla-ts evaluating the translated text against that value (not compared where the answer is past TLC's 32 bits or the translator refuses the expression; `fold`, `call`, text and temporal expressions are not among them, and a run answering `-0` is left out). Writing these vectors showed that the translator wrote `x * -2`, a precedence conflict in TLA+, which it now writes `x * (-2)`. Changing the model (an absent side,
+the same rules with `Rule.ts` and reports every vector on which the model and chisel differ. It also builds about 2,000 vectors of model expressions (`choose`, `bind`, `map`, `fold`, the add, subtract and multiply of whole numbers, and objects whose fields are expressions, nested, chosen between, with a name that is no identifier; a run holding an absent value is left out, since `interpret` answers `undefined` there and the model nothing, including products past the safe integers) and runs them with the real `interpret`: `Expr.ts` must give the value chisel computed, or none where `interpret` throws, and `TExpr.eval` of the translation must agree with tla-ts evaluating the translated text against that value (not compared where the answer is past TLC's 32 bits or the translator refuses the expression; `call`, text and temporal expressions are not among them, and a run answering `-0` is left out). Writing these vectors showed that the translator wrote `x * -2`, a precedence conflict in TLA+, which it now writes `x * (-2)`. Changing the model (an absent side,
 the order of strings, the equality of records, a quantifier of an empty array) makes it report differences.
 
 The TLA+ side is checked the same way. For every rule the translator accepts (`Compiler.rule`, exported only for this script), the
@@ -226,7 +226,7 @@ cd lean && mise exec -- lake build conformance && mise exec -- lake exe conforma
 ```
 
 The conformance vectors are rules (`holds` and the formula printed for it) and expressions (`choose`, `bind`, `map`, objects of expressions and the arithmetic of
-whole numbers, run with `interpret` and compared with the model and, where the translator writes them, with tla-ts). `fold`, `call`, text, temporal
+whole numbers, run with `interpret` and compared with the model and, where the translator writes them, with tla-ts). `call`, text, temporal
 expressions and arrays of expressions are not among them, and are outside the Lean expression model altogether (`Expr` has no form for them); the translation validation
 compares the translated `Step` with `evaluateCommand` for every reachable state, and the soundness of the arithmetic (`Expr.sound`) is about
 the forms the model has.
