@@ -225,8 +225,8 @@ const exprAst = (value: unknown, rule: (rule: Rule) => Json = ruleAst): Json => 
 const holdsNegativeZero = (value: unknown): boolean =>
   Object.is(value, -0) || (Array.isArray(value) && value.some(holdsNegativeZero)) ||
   (value !== null && typeof value === "object" && Object.values(value).some(holdsNegativeZero));
-// A field of a record that reads a name the state does not hold is `undefined` in `interpret`, which `object().parse` then drops; the model has no value
-// for a read of an absent name, so the whole record has none there and no claim is made: such a run is left out of the vectors.
+// A field of a record that reads a name the state does not hold stays in the object `interpret` returns, as `{ a: undefined }`; the model has no value
+// for a read of an absent name, so the whole record has none there and no claim is made: the generator leaves such a run out of the vectors.
 const holdsUndefined = (value: unknown): boolean =>
   value === undefined || (Array.isArray(value) && value.some(holdsUndefined)) ||
   (value !== null && typeof value === "object" && Object.values(value).some(holdsUndefined));
