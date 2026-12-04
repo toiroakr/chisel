@@ -573,9 +573,10 @@ export class Compiler {
     }
     if (typeof value === "boolean") return String(value).toUpperCase();
     if (typeof value === "bigint") return tlaInteger(value);
-    // -0 and 0 are one integer to TLA+: a rule compares them as equal at a scalar, so there it is written as 0, and `deepEqual` tells them apart in an array or a record, where a translation could not keep both.
+    // -0 and 0 are one integer to TLA+: a rule compares them as equal at a scalar, so inside a rule it is written as 0. `deepEqual` tells them apart in an array or a record
+    // and where a state is compared with the one before, so there a translation could not keep both.
     if (typeof value === "number" && Object.is(value, -0)) {
-      if (this.nested > 0) throw new SpecificationError("TLA+ translation cannot write negative zero inside an array or a record: TLA+ has one zero, and TypeScript compares -0 with 0 as different there");
+      if (this.nested > 0 || this.reading === 0) throw new SpecificationError("TLA+ translation cannot write negative zero except as an operand of a comparison: TLA+ has one zero, and TypeScript tells -0 from 0 inside an array or a record and when it compares a state with the one before");
       return "0";
     }
     if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
@@ -890,7 +891,16 @@ export class Compiler {
     throw new SpecificationError(`Inductive proof cannot quantify an array of ${schema.kind}`);
   }
 
+  // How many rules enclose the value being written: only a comparison reads -0 as 0. A -0 that becomes a state is a change to `deepEqual`
+  // (`checkMachine` counts a step from 0 to -0 as a change, TLC sees none), so there it is refused.
+  private reading = 0;
+
   rule(rule: Rule, names: Names, self = "s"): string {
+    this.reading++;
+    try { return this.ruled(rule, names, self); } finally { this.reading--; }
+  }
+
+  private ruled(rule: Rule, names: Names, self: string): string {
     if (rule.kind === "compare") {
       const operands = new Map([...names, ["", self]]);
       const exact = this.decimalComparison(rule, operands);
