@@ -410,6 +410,7 @@ const modelCheckCommand = defineCommand({
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
         console.log(`  ${report.reason}`);
+        if (report.shrunk) console.log(`  shrunk from ${report.shrunk.from} to ${report.shrunk.to} commands${report.shrunk.exhausted ? " (stopped at the replay limit, so a shorter trace may exist)" : ""}`);
         if (report.counterexample) {
           console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
           printNotes(report.counterexample);
