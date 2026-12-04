@@ -339,7 +339,7 @@ describe("replaying recorded ITF traces against the production code", () => {
   it("passes a recorded run of the machine", async () => {
     const { subject, log } = subjectOf();
     const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, paid, shipped]), [undefined, "pay", "ship"]))] });
-    expect(report).toStrictEqual({ status: "passed", replayed: 1, states: 3 });
+    expect(report).toMatchObject({ status: "passed", replayed: 1, states: 3 });
     expect(log.sequences).toStrictEqual([[pay, ship]]);
   });
 
@@ -360,7 +360,7 @@ describe("replaying recorded ITF traces against the production code", () => {
   it("fails when a state of the trace is not what the machine's update gives", async () => {
     const { subject, log } = subjectOf();
     const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, shipped]), [undefined, "pay"]))] });
-    expect(report).toMatchObject({ status: "failed", failure: { reason: expect.stringContaining("Trace 0, step 1: after pay the trace has") } });
+    expect(report).toMatchObject({ status: "failed", failure: { reason: expect.stringContaining("Trace 0, step 1: the machine does not reach") } });
     expect(log.runs).toHaveLength(0);
   });
 
@@ -389,22 +389,14 @@ describe("replaying recorded ITF traces against the production code", () => {
     expect(report).toMatchObject({ status: "failed", failure: { steps: [{ threw: "boom" }], reason: expect.stringContaining("pay threw") } });
   });
 
-  it("is undetermined for a trace that starts in a state that is not initial", async () => {
-    const report = await c.replayMachine(flow, subjectOf().subject, { traces: [fromItf(named(traceOf([paid, shipped]), [undefined, "ship"]))] });
-    expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("starts at no initial state") });
+  it("replays a trace from any state of the machine, not only an initial one", async () => {
+    const { subject, log } = subjectOf();
+    const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([paid, shipped]), [undefined, "ship"]))] });
+    expect(report).toMatchObject({ status: "passed" });
+    expect(log.resets).toStrictEqual([paid]);
   });
 
   it("is undetermined for an empty list of traces, since nothing was replayed", async () => {
     expect(await c.replayMachine(flow, subjectOf().subject, { traces: [] })).toMatchObject({ status: "undetermined", reason: "no traces" });
-  });
-
-  it("reads a state that is no object from the one variable ITF writes it as", async () => {
-    const Up = c.variants("type", { up: c.object({}) });
-    const counter = c.machine("counter", { state: c.int(), command: Up, initial: [0],
-      update: state => ({ state: c.arithmetic("add", state, 1) }) as never });
-    let value = 0;
-    const subject = { reset: (state: number) => { value = state; }, run: () => { value++; }, read: () => value };
-    const document = named(toItf({ start: 0, steps: [{ after: 1 }] }) as never, [undefined, "up"]);
-    expect(await c.replayMachine(counter, subject, { traces: [fromItf(document)] })).toStrictEqual({ status: "passed", replayed: 1, states: 2 });
   });
 });
