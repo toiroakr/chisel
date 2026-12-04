@@ -17,14 +17,32 @@ import { orderSpecification } from "../../examples/order-machine.spec.js";
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Term = any; // a proxy: its keys are fields, and `$` keys are operators
 
-const valAst = (value: unknown): Json => {
+// An object whose fields may all be left out stands for the empty value as `<<>>`, the empty function (`Compiler.value` with a schema as its target): TLC reads it
+// as equal to the empty sequence, so the model writes it as the empty sequence. An object that declares no field at all stays `{{}}`.
+const underOptional = (schema: any): any => { let inner = schema; while (inner?.kind === "optional") inner = inner.schema; return inner; };
+const emptyFunction = (schema: any): boolean => {
+  const inner = underOptional(schema);
+  return inner?.kind === "record" || (inner?.kind === "object" && Object.keys(inner.shape).length > 0);
+};
+const childTarget = (schema: any, key: string, literal: Record<string, unknown>): any => {
+  const inner = underOptional(schema);
+  if (inner?.kind === "object") return inner.shape[key];
+  if (inner?.kind === "record") return inner.value;
+  if (inner?.kind === "variants") { const tag = literal[inner.discriminant]; return typeof tag === "string" ? inner.variants[tag]?.shape[key] : undefined; }
+  return undefined;
+};
+const valAst = (value: unknown, target?: any): Json => {
   if (value === null) return null;
   if (typeof value === "boolean") return { t: "bool", v: value };
   if (typeof value === "bigint") return { t: "int", v: Number(value) };
   if (typeof value === "number") return { t: "int", v: value };
   if (typeof value === "string") return { t: "tag", v: value };
-  if (Array.isArray(value)) return { t: "arr", v: value.map(valAst) };
-  if (typeof value === "object") return { t: "obj", v: Object.entries(value as object).filter(([, item]) => item !== undefined).map(([key, item]) => [key, valAst(item)]) };
+  if (Array.isArray(value)) { const inner = underOptional(target); return { t: "arr", v: value.map(item => valAst(item, inner?.kind === "array" ? inner.element : undefined)) }; }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as object).filter(([, item]) => item !== undefined);
+    if (entries.length === 0 && emptyFunction(target)) return { t: "arr", v: [] };
+    return { t: "obj", v: entries.map(([key, item]) => [key, valAst(item, childTarget(target, key, value as Record<string, unknown>))]) };
+  }
   throw new Error(`no value form for ${String(value)}`);
 };
 
@@ -511,13 +529,13 @@ const ruleM = (rule: Rule, scope: Scope): Json => {
     default: throw new Error(`no rule form for ${rule.kind}`);
   }
 };
-const stepM = (value: unknown, scope: Scope): Json => {
+const stepM = (value: unknown, scope: Scope, target?: any, result = false): Json => {
   if (isTerm(value)) return { t: "term", term: termM(value, scope) };
   const node = nodeOf(value);
   if (node !== undefined) {
     switch (node.kind) {
-      case "choose": return { t: "choose", c: ruleM(node.condition, scope), yes: stepM(node.yes, scope), no: stepM(node.no, scope) };
-      case "bind": return { t: "bind", name: node.name, value: termM(node.value, scope), body: stepM(node.body, bound(scope, node.name, node.schema as Schema)) };
+      case "choose": return { t: "choose", c: ruleM(node.condition, scope), yes: stepM(node.yes, scope, target, result), no: stepM(node.no, scope, target, result) };
+      case "bind": return { t: "bind", name: node.name, value: termM(node.value, scope), body: stepM(node.body, bound(scope, node.name, node.schema as Schema), target, result) };
       case "map": return { t: "map", of: termM(node.values, scope), name: node.name, body: stepM(node.body, bound(scope, node.name, node.element as Schema)) };
       case "operation": {
         const op = arithSymbol[node.operator];
@@ -528,11 +546,16 @@ const stepM = (value: unknown, scope: Scope): Json => {
       default: throw new Error(`no expression form for ${node.kind}`);
     }
   }
-  if (Array.isArray(value)) return { t: "list", items: value.map(item => stepM(item, scope)) };
+  const stateSchema = scope.schemas.get("state");
+  if (Array.isArray(value)) return { t: "list", items: value.map(item => stepM(item, scope, underOptional(target)?.kind === "array" ? underOptional(target).element : undefined)) };
   if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    return { t: "rec", effect: isEffectRecord(value), fields: Object.entries(value).map(([key, child]) => [key, stepM(child, scope)]) };
+    const effect = isEffectRecord(value);
+    const entries = Object.entries(value);
+    if (entries.length === 0 && !effect && !result && emptyFunction(target)) return { t: "list", items: [] };
+    const targetOf = (key: string): any => effect || result ? (key === "state" || (effect && key === "failure") ? stateSchema : undefined) : childTarget(target, key, value as Record<string, unknown>);
+    return { t: "rec", effect, fields: entries.map(([key, child]) => [key, stepM(child, scope, targetOf(key))]) };
   }
-  return { t: "term", term: { t: "lit", v: valAst(value) } };
+  return { t: "term", term: { t: "lit", v: valAst(value, target) } };
 };
 // `roots` are the names a rule reads, the root each stands for in the Lean tree and the schema it holds; `self` is the root, and the schema, of a field
 // read from the value itself.
@@ -659,6 +682,18 @@ const nesting = c.machine("nesting", {
 moduleSpecifications.push(["constructed nested records", c.specifyMachine(nesting, {
   invariants: [c.invariant<NestedState>("the count is at most two", state => state.box.count.$lte(2))],
 })]);
+// A state whose fields may all be left out has the empty object as a value, written `<<>>` (the empty function; `{{}}` is a set TLC cannot compare with a record), and so has a command.
+const Flags = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
+type FlagsState = c.Infer<typeof Flags>;
+const flagging = c.machine("flagging", {
+  state: Flags, command: c.boolean(), initial: [{}, { b: true }],
+  update: (_state, command) => ({ state: c.choose<any>((command as any).$eq(true), { a: 1 }, {}) }),
+});
+moduleSpecifications.push(["an all-optional state", c.specifyMachine(flagging, {
+  invariants: [c.invariant<FlagsState>("not a one", state => (state as any).$ne({ a: 1 }))],
+})]);
+const flagged = c.machine("flagged", { state: c.boolean(), command: c.object({ n: c.int().min(0).max(1).optional() }), initial: [false], update: state => ({ state }) });
+moduleSpecifications.push(["an all-optional command", c.specifyMachine(flagged)]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;
@@ -669,7 +704,7 @@ for (const [label, specification] of moduleSpecifications) {
     const ast = {
       name: tla.name, maxCommands: 1000, effectful: tla.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
       disc: dispatch === undefined ? null : dispatch,
-      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"), undefined, true),
       invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
       transitions: specification.transitions.map((item: { holds: Rule; each?: { path: readonly string[]; by?: string } }) => {
         if (item.each === undefined) return ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"));
@@ -679,9 +714,9 @@ for (const [label, specification] of moduleSpecifications) {
         return { t: "paired", path: [...item.each.path], key: item.each.by, rule: ruleM(item.holds, both) };
       }),
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
-      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
-      commands: domainOf(machine.command as never, 10000).values.map(value => valAst(lowerDecimals(machine.command, value))),
-      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
+      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value), machine.state)),
+      commands: domainOf(machine.command as never, 10000).values.map(value => valAst(lowerDecimals(machine.command, value), machine.command)),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value), machine.state)),
     };
     pairs.push({ kind: "module", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
   } catch (error) { modulesOutside++; console.log(`module ${label} outside: ${String(error).slice(0, 100)}`); }
@@ -778,13 +813,21 @@ for (const [label, effects] of [
   }), ["go", "go"]]);
 }
 let interleavingsOutside = 0;
+// The same state under interleavings: it holds no field in some states.
+for (const [label, written] of [["drops", {}], ["adds", { b: true }]] as const) {
+  const flagInterleaved = c.machine("flaginterleaved", {
+    state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1 }, {}],
+    update: (() => ({ effects: [c.effect<FlagsState>(label, written)] })) as never,
+  });
+  interleaveSpecifications.push([`flags ${label} an all-optional state`, c.specifyMachine(flagInterleaved), ["go", "go"]]);
+}
 for (const [label, specification, copies] of interleaveSpecifications) {
   const machine = specification.machine;
   try {
     const tla = interleavingsToTla(specification, { copies: copies as never });
     const ast = {
       name: tla.name, maxCommands: 1000,
-      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"), undefined, true),
       invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
       transitions: specification.transitions.map((item: { holds: Rule; each?: { path: readonly string[]; by?: string } }) => {
         if (item.each === undefined) return ruleM(item.holds, scoped(machine, [["before", "state", "state"], ["after", "command", "state"]], "command", "state"));
@@ -794,9 +837,9 @@ for (const [label, specification, copies] of interleaveSpecifications) {
         return { t: "paired", path: [...item.each.path], key: item.each.by, rule: ruleM(item.holds, both) };
       }),
       schema: schemaM(machine, machine.command as Schema, []),
-      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value))),
-      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
-      commands: (copies as unknown[]).map(value => valAst(lowerDecimals(machine.command, value))),
+      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value), machine.state)),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value), machine.state)),
+      commands: (copies as unknown[]).map(value => valAst(lowerDecimals(machine.command, value), machine.command)),
       keys: Object.keys((machine.state as any).shape),
     };
     pairs.push({ kind: "interleave", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
@@ -855,7 +898,7 @@ for (const [label, specification] of inductionSpecifications) {
     const ast = {
       effectful: proved.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
       disc: dispatch === undefined ? null : dispatch,
-      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state")),
+      step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"), undefined, true),
       state: schemaM(machine, machine.state as Schema, [], "state", true),
       command: schemaM(machine, machine.command as Schema, [], "command", true),
       invariants: specification.invariants.map((item: { holds: Rule }) => ruleM(item.holds, scoped(machine, [], "state", "state"))),
@@ -865,7 +908,7 @@ for (const [label, specification] of inductionSpecifications) {
         return ruleM(item.holds, bound(scoped(machine, [["before", "state", "state"]], "state", "state"), "after", machine.state as Schema));
       }),
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
-      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value))),
+      initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value), machine.state)),
     };
     pairs.push({ kind: "induction", label, names: { state: "s", command: "c" }, next: null, ast, text: proved.source });
   } catch (error) { inductionsOutside++; console.log(`induction ${label} outside: ${String(error).slice(0, 140)}`); }

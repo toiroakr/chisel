@@ -126,8 +126,7 @@ function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
   if (/should be an integer/.test(message)) return "an ordering (<, <=, >, >=) of something TLA+ cannot order: compare it with == or !=";
-  if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
-  if (/Attempted to compare record:[\s\S]*with non-record/.test(message)) return "an object whose fields may all be left out has the empty object as a value, which TLA+ writes as {{}} and cannot compare with a record: give the object a field that is always there, or write the absence as a case of a sum (a variants schema whose case lacks the fields)";
+  if (/Attempted to select (the )?(nonexistent )?field|nonexistent field|select field .* from a non-record|function with integer domain to the non-integer argument/.test(message)) return "a field that may be left out was read where it is absent: TLA+ has no absent field, so write the absence as a case of a sum (a variants schema whose case lacks the field), or do not read it";
   if (/Attempted to check equality/.test(message)) return "a comparison of values TLC cannot compare (values of different kinds); compare values of one kind";
   return message;
 }
@@ -443,7 +442,7 @@ export class Compiler {
 
   // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
   stateValue(value: unknown): string { return this.value(lowerDecimals(this.stateSchema, value), new Map(), false, this.stateSchema); }
-  commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map()); }
+  commandValue(value: unknown): string { return this.value(lowerDecimals(this.commandSchema, value), new Map(), false, this.commandSchema); }
 
   // `target` is the schema the value is stored under, which is what tells a decimal the scale to be counted in.
   value(value: unknown, names: Names, result = false, target?: AnySchema): string {
@@ -540,7 +539,8 @@ export class Compiler {
       }
       if (result && !fields.some(([key]) => key === "commands")) fields.push(["commands", []]);
       // The empty function: a record with no entry has a domain, which {{}} (a set) has not.
-      if (!fields.length) return target?.kind === "record" ? "<<>>" : "{{}}";
+      // An object whose fields are all optional has this value too; only an object declaring no field at all stays the set {{}}.
+      if (!fields.length) return emptyFunction(target) ? "<<>>" : "{{}}";
       const effect = isEffectRecord(value);
       const targetOf = (key: string): AnySchema | undefined => effect
         ? key === "state" || key === "failure" ? this.stateSchema : undefined
@@ -789,6 +789,9 @@ export class Compiler {
       const subject = this.value(rule.subject, operands), other = this.value(rule.other, operands);
       if (rule.relation === "hasKey") return `(${other} \\in DOMAIN ${subject})`;
       if (rule.relation === "includes") {
+        const held = this.shapeOf(rule.subject, names), looked = this.shapeOf(rule.other, names);
+        const element = held !== undefined && "schema" in held ? unwrapped(held.schema) : undefined;
+        if (element?.kind === "array" && looked !== undefined && ("schema" in looked ? schemasMix((element as ArraySchema<unknown>).element as AnySchema, looked.schema) : literalMixes((element as ArraySchema<unknown>).element as AnySchema, looked.value))) throw new SpecificationError(MIXED_EMPTY);
         // A fresh index: an enclosing quantifier of a paired transition may already bind i.
         const index = `element${this.next++}`;
         return `(\\E ${index} \\in 1..Len(${subject}): ${subject}[${index}] = ${other})`;
@@ -875,6 +878,7 @@ export class Compiler {
       return typeof operand === "number" || typeof operand === "bigint" ? "integer" : typeof operand === "string" ? "string" : typeof operand === "boolean" ? "boolean" : Array.isArray(operand) ? "array" : undefined;
     };
     const left = kindOf(rule.left), right = kindOf(rule.right);
+    if ((rule.operator === "==" || rule.operator === "!=") && this.mixesArrayWithEmptyObject(rule.left, rule.right, names)) throw new SpecificationError(MIXED_EMPTY);
     let order: "integer" | "text" | "boolean" = "integer";
     if (rule.operator !== "==" && rule.operator !== "!=") {
       const text = (kind?: string) => kind === "string" || kind === "enum" ? "text" : kind;
@@ -889,6 +893,29 @@ export class Compiler {
       throw new SpecificationError("TLA+ translation cannot compare a sequence or a record with null: null is the empty set there, and TLC refuses to compare a set with them. Compare with a case of a sum instead");
     }
     return order;
+  }
+
+  // What an operand holds as far as the comparison can tell: the schema of a position it reads, or the value it is written as. Null and anything it cannot read hold none.
+  private shapeOf(operand: unknown, names: Names): { schema: AnySchema } | { value: unknown } | undefined {
+    if (operand === null) return undefined;
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      if (data.kind !== "position" || data.measure !== "value") return undefined;
+      const schema = this.schemaRead(data.path, names);
+      return schema === undefined ? undefined : { schema };
+    }
+    return { value: operand };
+  }
+
+  // The empty object is `<<>>`, the empty sequence's text, and TLC finds the two equal where TypeScript's deepEqual does not: so a comparison of two values is
+  // refused where, at any depth, an array of one meets an object of the other that may hold no field.
+  private mixesArrayWithEmptyObject(left: unknown, right: unknown, names: Names): boolean {
+    const a = this.shapeOf(left, names), b = this.shapeOf(right, names);
+    if (a === undefined || b === undefined) return false;
+    if ("schema" in a && "schema" in b) return schemasMix(a.schema, b.schema);
+    if ("schema" in a && "value" in b) return literalMixes(a.schema, b.value);
+    if ("value" in a && "schema" in b) return literalMixes(b.schema, a.value);
+    return false;
   }
 
   rankLines(): string[] {
@@ -932,6 +959,58 @@ function unwrapped(schema: AnySchema | undefined): AnySchema | undefined {
   let inner = schema;
   while (inner?.kind === "optional") inner = (inner as unknown as { schema: AnySchema }).schema;
   return inner;
+}
+
+const MIXED_EMPTY = "TLA+ translation cannot compare an object whose fields may all be left out with an array: the object with no field and the empty array are both <<>> in TLA+ and compare equal, which TypeScript tells apart. Compare values of one kind";
+
+function mayHoldNoField(schema: AnySchema | undefined): boolean {
+  const inner = unwrapped(schema);
+  if (inner?.kind !== "object") return false;
+  const fields = Object.values((inner as ObjectSchema<ObjectShape>).shape) as AnySchema[];
+  return fields.length > 0 && fields.every(field => field.kind === "optional");
+}
+
+// The shapes of the fields under each name an object, a sum's cases or a record hold.
+function fieldsUnder(schema: AnySchema): ObjectShape[] {
+  if (schema.kind === "object") return [(schema as ObjectSchema<ObjectShape>).shape];
+  if (schema.kind === "variants") { const sum = schema as AnyVariantsSchema; return sum.variantTags.map(tag => sum.variants[tag]!.shape as ObjectShape); }
+  return [];
+}
+
+// Whether, at some depth, an array of one schema lines up with an object of the other that may hold no field.
+function schemasMix(a: AnySchema | undefined, b: AnySchema | undefined): boolean {
+  const x = unwrapped(a), y = unwrapped(b);
+  if (x === undefined || y === undefined) return false;
+  if ((x.kind === "array" && mayHoldNoField(y)) || (y.kind === "array" && mayHoldNoField(x))) return true;
+  if (x.kind === "array" && y.kind === "array") return schemasMix((x as ArraySchema<unknown>).element as AnySchema, (y as ArraySchema<unknown>).element as AnySchema);
+  const valueOf = (schema: AnySchema) => schema.kind === "record" ? [(schema as unknown as { value: AnySchema }).value] : undefined;
+  const xs = valueOf(x), ys = valueOf(y);
+  if (xs !== undefined && ys !== undefined) return schemasMix(xs[0], ys[0]);
+  if (xs !== undefined) return fieldsUnder(y).some(shape => Object.values(shape).some(child => schemasMix(xs[0], child as AnySchema)));
+  if (ys !== undefined) return fieldsUnder(x).some(shape => Object.values(shape).some(child => schemasMix(child as AnySchema, ys[0])));
+  const shapesY = fieldsUnder(y);
+  return fieldsUnder(x).some(left => shapesY.some(right => Object.keys(left).some(key => key in right && schemasMix(left[key] as AnySchema, right[key] as AnySchema))));
+}
+
+// The same for a schema against a value written as a literal.
+function literalMixes(schema: AnySchema | undefined, value: unknown): boolean {
+  const inner = unwrapped(schema);
+  if (inner === undefined) return false;
+  if (Array.isArray(value)) {
+    if (mayHoldNoField(inner)) return true;
+    return inner.kind === "array" && value.some(item => literalMixes((inner as ArraySchema<unknown>).element as AnySchema, item));
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (inner.kind === "record") return entries.some(([, item]) => literalMixes((inner as unknown as { value: AnySchema }).value, item));
+    return entries.some(([key, item]) => fieldsUnder(inner).some(shape => key in shape && literalMixes(shape[key] as AnySchema, item)));
+  }
+  return false;
+}
+
+function emptyFunction(schema: AnySchema | undefined): boolean {
+  const inner = unwrapped(schema);
+  return inner?.kind === "record" || (inner?.kind === "object" && Object.keys((inner as ObjectSchema<ObjectShape>).shape).length > 0);
 }
 
 function elementTarget(schema: AnySchema | undefined): AnySchema | undefined {

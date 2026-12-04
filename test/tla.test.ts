@@ -243,12 +243,69 @@ describe("TLA+ translation of executable machines", () => {
     });
   });
 
-  it("explains an object whose fields may all be left out, which TLA+ cannot write as a record", async () => {
-    const State = c.object({ flag: c.boolean().optional() });
-    const declaration = c.machine("optional", { state: State, command: c.boolean(), initial: [{}], update: state => ({ state }) });
-    expect(await c.checkMachineTla(c.specifyMachine(declaration, {
-      invariants: [c.invariant<c.Infer<typeof State>>("flag", state => state.flag.$eq(false))],
-    }))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("fields may all be left out has the empty object") });
+  describe("an object whose fields may all be left out", () => {
+    const State = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
+    type StateValue = c.Infer<typeof State>;
+    const adding = (invariants: ReturnType<typeof c.invariant<StateValue>>[]) => c.specifyMachine(c.machine("optional state", {
+      state: State, command: c.boolean(), initial: [{}],
+      update: (_state, command) => ({ state: c.choose((command as never as { $eq(v: boolean): never }).$eq(true), { a: 1 }, {}) }) as never,
+    }), { invariants });
+
+    it("writes the empty object as the empty function, which TLA+ compares with a record", async () => {
+      const specification = adding([c.invariant<StateValue>("not b", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))]);
+      const { source } = c.toTla(specification);
+      expect(source).toContain("StateDomain == {<<>>, [b |-> FALSE]");
+      expect(source).not.toContain("{{}}");
+      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 4, of: 4 } });
+    });
+
+    it("does not claim held a write that breaks an invariant, and says it is broken", async () => {
+      const specification = adding([c.invariant<StateValue>("not a", state => (state as never as { $ne(v: unknown): never }).$ne({ a: 1 }))]);
+      expect(c.checkMachine(specification)).toMatchObject({ status: "broken" });
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "broken", validation: { status: "validated" } });
+    });
+
+    it("takes a command whose fields may all be left out", async () => {
+      const Command = c.object({ n: c.int().min(0).max(1).optional() });
+      const declaration = c.machine("optional command", { state: c.boolean(), command: Command, initial: [false], update: state => ({ state }) });
+      const specification = c.specifyMachine(declaration);
+      expect(c.toTla(specification).source).toContain("CommandDomain == {<<>>, [n |-> 0], [n |-> 1]}");
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
+    });
+
+    it("refuses to compare the object with no field with an array, at any depth, which TLA+ reads as the same value", async () => {
+      const Box = c.object({ a: c.int().min(0).max(1).optional() });
+      const Items = c.array(c.int().min(0).max(1)).max(1);
+      type Terms = Record<string, any>;
+      const cases: [string, c.AnySchema, unknown, (state: Terms) => unknown][] = ([
+        ["an object against an array field", c.object({ box: Box, items: Items }), { box: {}, items: [] }, s => s.box.$ne(s.items)],
+        ["the same with $eq", c.object({ box: Box, items: Items }), { box: {}, items: [] }, s => s.box.$eq(s.items)],
+        ["an object against the literal []", c.object({ box: Box }), { box: {} }, s => s.box.$ne([])],
+        ["an array that may be left out", c.object({ box: Box, items: Items.optional() }), { box: {}, items: [] }, s => s.box.$ne(s.items)],
+        ["objects holding one and the other", c.object({ p: c.object({ box: Box }), q: c.object({ box: Items }) }), { p: { box: {} }, q: { box: [] } }, s => s.p.$ne(s.q)],
+        ["an object against a literal holding an array", c.object({ p: c.object({ box: Box }) }), { p: { box: {} } }, s => s.p.$ne({ box: [] })],
+        ["arrays of the one and of the other", c.object({ boxes: c.array(Box).max(1), lists: c.array(Items).max(1) }), { boxes: [{}], lists: [[]] }, s => s.boxes.$ne(s.lists)],
+        ["an array of arrays that includes the object", c.object({ box: Box, lists: c.array(Items).max(1) }), { box: {}, lists: [[]] }, s => s.lists.$includes(s.box)],
+      ] as [string, c.AnySchema, unknown, (state: Terms) => unknown][]);
+      for (const [label, schema, initial, rule] of cases) {
+        const declaration = c.machine("mixed", { state: schema, command: c.boolean(), initial: [initial as never], update: state => ({ state }) });
+        const specification = c.specifyMachine(declaration, { invariants: [c.invariant<Terms>("mixed", rule as never)] });
+        const report = await c.checkMachineTla(specification);
+        expect([label, report.status]).toStrictEqual([label, "undetermined"]);
+        expect([label, report.reason]).toStrictEqual([label, expect.stringContaining("an object whose fields may all be left out with an array")]);
+      }
+    });
+
+    it("answers undetermined, not held or broken, where the literal {} is compared with the state", async () => {
+      const specification = adding([c.invariant<StateValue>("empty", state => (state as never as { $ne(v: unknown): never }).$ne({}))]);
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined" });
+    });
+
+    it("still explains a read of a field of the state that holds none", async () => {
+      const specification = adding([c.invariant<StateValue>("flag", state => state.b.$eq(false))]);
+      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
+    });
   });
 
   describe("a field that may be left out, in an object with a field that is always there", () => {

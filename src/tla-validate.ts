@@ -53,7 +53,7 @@ function render(value: unknown, depth = 0, schema?: AnySchema): string {
     const sum = schema as unknown as { discriminant?: string; variants?: Record<string, { shape: Record<string, AnySchema> }>; shape?: Record<string, AnySchema> };
     const tag = sum.discriminant === undefined ? undefined : (value as Record<string, unknown>)[sum.discriminant];
     const shape = schema.kind === "object" ? sum.shape : typeof tag === "string" ? sum.variants?.[tag]?.shape : undefined;
-    if (shape !== undefined) return renderFields(Object.entries(value as object).map(([name, item]) => [name, render(item, depth + 1, shape[name])] as const), depth);
+    if (shape !== undefined) return renderFields(Object.entries(value as object).map(([name, item]) => [name, render(item, depth + 1, shape[name])] as const), depth, Object.keys(shape).length > 0 ? "<<>>" : "{{}}");
   }
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
@@ -63,8 +63,9 @@ function render(value: unknown, depth = 0, schema?: AnySchema): string {
 }
 
 // A record from its field names and the text of each value.
-function renderFields(fields: readonly (readonly [string, string])[], depth: number): string {
-  if (fields.length === 0) return "{{}}";
+// With no field to write it is the empty function when the schema declares fields (all of them optional), the set {{}} when it declares none.
+function renderFields(fields: readonly (readonly [string, string])[], depth: number, empty = "{{}}"): string {
+  if (fields.length === 0) return empty;
   if (fields.every(([name]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name))) return `[${fields.map(([name, text]) => `${name} |-> ${text}`).join(", ")}]`;
   const key = `key${depth}`;
   return `[${key} \\in {${fields.map(([name]) => JSON.stringify(name)).join(", ")}} |-> CASE ${fields.map(([name, text]) => `${key} = ${JSON.stringify(name)} -> ${text}`).join(" [] ")}]`;

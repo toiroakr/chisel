@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+
+describe("an inductive proof of a state or a command whose fields may all be left out", () => {
+  const State = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
+  type StateValue = c.Infer<typeof State>;
+  const notA = (value: number) => c.invariant<StateValue>("not a", state => (state as never as { $ne(v: unknown): never }).$ne({ a: value }));
+  const choosing = (to: Record<string, unknown>, initial: StateValue[]) => c.machine("all optional", {
+    state: State, command: c.boolean(), initial,
+    update: (_state, command) => ({ state: c.choose((command as never as { $eq(v: boolean): never }).$eq(true), to, {}) }) as never,
+  });
+
+  it("proves a write that keeps the invariant, from the state with no field and from one with fields", async () => {
+    const proof = await c.proveMachine(c.specifyMachine(choosing({ b: true }, [{}, { a: 0 }]), { invariants: [notA(1)] }));
+    expect(proof).toMatchObject({ status: "proved" });
+  }, 60_000);
+
+  it("does not claim a proof of an invariant a write breaks", async () => {
+    const specification = c.specifyMachine(choosing({ a: 1 }, [{}]), { invariants: [notA(1)] });
+    expect(c.checkMachine(specification)).toMatchObject({ status: "broken" });
+    expect((await c.proveMachine(specification)).status).not.toBe("proved");
+  }, 180_000);
+
+  it("proves a machine whose command may hold no field", async () => {
+    const declaration = c.machine("all optional command", { state: c.boolean(), command: c.object({ n: c.int().min(0).max(1).optional() }), initial: [false], update: state => ({ state }) });
+    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants: [c.invariant<boolean>("false", state => state.$eq(false))] }));
+    expect(proof).toMatchObject({ status: "proved" });
+  }, 60_000);
+});
