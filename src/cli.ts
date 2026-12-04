@@ -559,14 +559,16 @@ const proveMachineCommand = defineCommand({
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
-    const reports = await Promise.all(declarations.map(async declaration => ({
+    // Lean runs one declaration at a time, so the backend's own limit on parallel `lean` processes holds for the whole file.
+    const prove = async (declaration: (typeof declarations)[number]) => ({
       name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration)),
-    })));
-    if (args.json) console.log(JSON.stringify(reports, undefined, 2));
+    });
+    const reports = args.backend === "lean" ? await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([])) : await Promise.all(declarations.map(prove));
+    if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status}`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
-      if ("counterexample" in report) console.log(`  counterexample: ${JSON.stringify({ start: report.counterexample.start, commands: report.counterexample.commands })}`);
+      if ("counterexample" in report) console.log(`  counterexample: ${JSON.stringify({ start: report.counterexample.start, commands: report.counterexample.commands }, jsonReplacer)}`);
       for (const obligation of report.obligations) console.log(`  ${obligation.name}: ${obligation.status}${obligation.reason ? ` — ${obligation.reason}` : ""}`);
     }
     if (reports.some(report => report.status !== "proved")) throw new Error("証明できないmachineがあります");

@@ -82,9 +82,13 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     return constructed(stateSchema, record.state, scope);
   }, scope);
   const commandsOf = (scope: LeanScope) => leaves(machine.update, record => {
-    const emitted = record.commands ?? [];
-    if (!Array.isArray(emitted)) return refuse("emitted commands that are not a list");
-    return `([${emitted.map(item => constructed(commandSchema, item, scope)).join(", ")}] : List ${commandTy})`;
+    const list = (emitted: unknown): string => {
+      if (Array.isArray(emitted)) return `([${emitted.map(item => constructed(commandSchema, item, scope)).join(", ")}] : List ${commandTy})`;
+      const node = nodeOf(emitted);
+      if (node?.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${list(node.yes)} else ${list(node.no)})`;
+      return refuse("emitted commands that are neither a list nor a choice between lists");
+    };
+    return list(record.commands ?? []);
   }, scope);
 
   // A theorem over a state and command that keep the schemas' promises and the invariants, and the state the command leads to.
@@ -163,7 +167,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
         : { name: plan.name, status: "undetermined", reason: checked.status === "proved" ? `the proof rests on axioms beyond Lean's standard ones: ${stray.join(", ")}` : checked.reason, ms: Date.now() - started, source };
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(options.concurrency ?? 4, plans.length)) }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number.isInteger(options.concurrency) && options.concurrency! > 0 ? options.concurrency! : 4, plans.length)) }, worker));
   const open = results.find(item => item.status !== "proved");
   if (open !== undefined) return { status: "undetermined", backend: "lean", obligations: results, reason: `${open.name}: ${open.reason}` };
   return { status: "proved", backend: "lean", obligations: results, axioms: [...new Set(results.flatMap(item => item.axioms ?? []))] };

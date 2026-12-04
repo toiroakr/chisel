@@ -4,7 +4,7 @@ Issue #212 asked for what Quint's Veil backend does: an invariant proved for eve
 
 ## What it does
 
-`proveMachine(specification, { backend: "lean" })` (and `chisel prove-machine <file> --backend lean [--lean <path>]`, or `$CHISEL_LEAN`) writes each obligation of the induction as a Lean theorem over the machine's schemas, using the translation of `src/lean-prove.ts` (the rule and model trees chisel already reads, with the schemas' promises as hypotheses), runs one `lean` per obligation, and reads `#print axioms`:
+`proveMachine(specification, { backend: "lean" })` (and `chisel prove-machine <file> --backend lean [--lean <path>]`, or `$CHISEL_LEAN`) writes each obligation of the induction as a Lean theorem over the machine's schemas, using the translation of `src/lean-prove.ts` (the rule and model trees chisel already reads, with the schemas' promises as hypotheses), runs one `lean` per obligation it can translate (an obligation the translation refuses is `undetermined` without asking Lean), and reads `#print axioms`:
 
 | Obligation | Statement (for every state `s` and command `c` the schemas allow and that keeps every invariant) |
 | --- | --- |
@@ -15,7 +15,7 @@ Issue #212 asked for what Quint's Veil backend does: an invariant proved for eve
 | each transition | `s = next ∨ transition(s, next)` |
 | each `requires` | the command changes the state only if the precondition holds, and holds only if it changes it (two obligations) |
 
-The result is `proved` only when every obligation closes with axioms among `propext`, `Classical.choice`, `Quot.sound` (a `sorryAx`, `Lean.ofReduceBool` or an unreadable axiom list is `undetermined`), `undetermined` with the first obligation that did not close and its reason (the Lean error, `Lean has no translation of …`, or `no lean executable was found`), and `broken` with the trace when `checkMachine` (run first, `search: false` turns it off) finds a violation. Nothing is enumerated: a state `int().min(0).max(10_000_000_000_000)` takes 1.6 s.
+The result is `proved` only when every obligation closes with axioms among `propext`, `Classical.choice`, `Quot.sound` (a `sorryAx`, `Lean.ofReduceBool` or an unreadable axiom list is `undetermined`), `undetermined` with the first obligation that did not close and its reason (the Lean error, `Lean has no translation of …`, or `no lean executable was found`), and `broken` with the trace when `checkMachine` (run first, `search: false` turns it off) finds a violation. The Lean obligations enumerate nothing; the bounded `checkMachine` that runs first for the `broken` answer does, up to its own limits (`search: false` skips it; the CLI always runs it). Nothing is enumerated by the proof itself: a state `int().min(0).max(10_000_000_000_000)` takes 1.6 s.
 
 ## Spike: which machines close, and how long
 

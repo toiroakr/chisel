@@ -40,8 +40,7 @@ describe("proveMachine with the Lean backend", () => {
     expect(proof.reason).toBe("Invariant at most 10 failed");
   });
 
-  it("proves the order machine's invariant, a transition and the preconditions", async () => {
-    if (!hasLean) return;
+  withLean("proves the order machine's invariant, a transition and the preconditions", async () => {
     const approved = (state: c.TermOf<c.Infer<typeof orderMachine.state>>) => state.phase.$eq("approved");
     const specification = v.specifyMachine(orderMachine, {
       invariants: [c.invariant<c.Infer<typeof orderMachine.state>>("received within ordered", state => state.received.$lte(state.ordered))],
@@ -54,7 +53,7 @@ describe("proveMachine with the Lean backend", () => {
       "allocate precondition allows the change: proved", "allocate precondition forces the change: proved",
     ]);
     expect(proof.status).toBe("proved");
-  }, 120_000);
+  });
 
   withLean("is undetermined, naming the obligation, where the state contract cannot be kept", async () => {
     const Account = c.object({ balance: c.int().min(0) });
@@ -78,9 +77,24 @@ describe("proveMachine with the Lean backend", () => {
     expect(proof.obligations.filter(item => item.status === "undetermined").map(item => item.name)).toStrictEqual(["never three"]);
   });
 
+  withLean("reads emitted commands written as a choice between lists", async () => {
+    const Command = c.variants("type", { tick: c.object({}), tock: c.object({}) });
+    const declaration = c.machine("ticker", { state: c.int().min(0).max(5), command: Command, initial: [0],
+      update: (state: c.TermOf<number>) => ({ state: c.choose(state.$lt(5), state.$plus(1), state), commands: c.choose(state.$lt(5), [{ type: "tock" as const }], []) }) } as never);
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [c.invariant<number>("small", state => state.$lte(5))] }), { backend: "lean", lean });
+    expect(proof.obligations.find(item => item.name === "emitted commands")?.status).toBe("proved");
+    expect(proof.status).toBe("proved");
+  });
+
+  it("falls back to four parallel runs for a concurrency that is not a positive integer", async () => {
+    const proof = await v.proveMachine(v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] }), { backend: "lean", concurrency: Number.NaN, ...nowhere });
+    expect(proof.obligations).toHaveLength(4);
+  });
+
   it("is undetermined, never proved, where there is no lean", async () => {
     const proof = await v.proveMachine(v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] }), { backend: "lean", ...nowhere });
     expect(proof.status).toBe("undetermined");
+    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands", `at most ${LIMIT}`]);
     expect(proof.obligations.every(item => item.status === "undetermined" && /no lean executable/.test(item.reason ?? ""))).toBe(true);
   });
 

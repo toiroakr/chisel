@@ -988,6 +988,7 @@ describe("chisel prove-machine --backend lean", () => {
     const result = await run(["prove-machine", spec, "--backend", "lean", "--lean", "/nonexistent/lean"]);
     expect(result.exitCode).toBe(1);
     expect(stdoutOf(result)).toMatch(/open counter: undetermined\n.*no lean executable was found/);
+    for (const name of ["initial", "state contract", "emitted commands", "nonnegative"]) expect(stdoutOf(result)).toMatch(new RegExp(`  ${name}: undetermined — .*no lean executable was found`));
   });
 
   withLean("proves the open machine for every integer and exits 0", async () => {
