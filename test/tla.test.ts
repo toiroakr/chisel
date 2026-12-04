@@ -207,11 +207,52 @@ describe("TLA+ translation of executable machines", () => {
       expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
     });
 
-    it("refuses what TypeScript and TLA+ would read differently: negative zero and text not in NFC", () => {
+    it("folds -0 and text not in NFC where a rule compares them as scalars, and refuses them inside an array or a record, where deepEqual tells them apart", () => {
       const compiler = new Compiler(c.object({}) as never, c.object({}) as never);
-      expect(() => compiler.value([-0], new Map())).toThrow("negative zero");
-      expect(() => compiler.value("e\u0301", new Map())).toThrow("in NFC");
+      expect(() => compiler.value(-0, new Map())).toThrow("negative zero except as an operand of a comparison");
+      expect(compiler.value("e\u0301", new Map())).toBe('"\u00e9"');
       expect(compiler.value("\u00e9", new Map())).toBe('"\u00e9"');
+      expect(() => compiler.value([-0], new Map())).toThrow("negative zero except as an operand of a comparison");
+      expect(() => compiler.value({ a: -0 }, new Map())).toThrow("negative zero except as an operand of a comparison");
+      expect(() => compiler.value(["e\u0301"], new Map())).toThrow("in NFC");
+      expect(compiler.value([0], new Map())).toBe("<<0>>");
+    });
+
+    it("refuses -0 in a map body and a non-NFC constant of includes, where TypeScript compares exactly", () => {
+      const Item = c.int().min(-1).max(1);
+      const mapped = v.specifyMachine(c.machine("mapped zero", { state: c.array(Item).max(1), command: c.boolean(), initial: [[0]],
+        update: state => ({ state: c.map(Item, Item, state as never, () => -0 as never) }) as never }));
+      expect(() => v.toTla(mapped)).toThrow("negative zero except as an operand of a comparison");
+      type Term = { $includes(other: unknown): never };
+      const Name = c.enum(["\u00e9"] as const);
+      const including = (constant: string) => v.specifyMachine(c.machine("includes text", { state: c.array(Name).max(1), command: c.boolean(), initial: [["\u00e9"]], update: state => ({ state }) }),
+        { invariants: [c.invariant<string[]>("holds it", state => (state as never as Term).$includes(constant))] });
+      expect(() => v.toTla(including("e\u0301"))).toThrow("in NFC");
+      expect(v.toTla(including("\u00e9")).source).toContain("\u00e9");
+    });
+
+    it("keeps the refusal where TypeScript and TLC would disagree: a list holding -0 is not the list holding 0 to TypeScript, and is one to TLC", async () => {
+      const State = c.array(c.int().min(-1).max(1)).max(1);
+      type Term = { $eq(other: unknown): never };
+      const specify = (initial: number) => v.specifyMachine(c.machine("zero list", { state: State, command: c.boolean(), initial: [[initial]], update: state => ({ state }) }),
+        { invariants: [c.invariant<number[]>("is zero list", state => (state as never as Term).$eq([0]))] });
+      expect(v.checkMachine(specify(-0))).toMatchObject({ status: "broken" });
+      expect(() => v.toTla(specify(-0))).toThrow("negative zero except as an operand of a comparison");
+      expect(v.toTla(specify(0)).source).toContain("<<0>>");
+    });
+
+    it("writes -0 as 0 as an operand of a comparison, where TypeScript and TLC give the same verdict, and refuses it as a state", async () => {
+      const Small = c.int().min(-1).max(1);
+      const machine = c.machine("scalar zero", { state: Small, command: c.enum(["go"] as const), initial: [0], update: value => ({ state: value }) as never });
+      for (const bound of [0, 1]) {
+        const specification = v.specifyMachine(machine, { invariants: [c.invariant<number>(`is ${bound}`, value => value.$eq(bound === 0 ? -0 : 1))] });
+        const native = v.checkMachine(specification);
+        expect(native.status).toBe(bound === 0 ? "held" : "broken");
+        expect(await v.checkMachineTla(specification)).toMatchObject({ status: native.status, validation: { status: "validated" } });
+      }
+      // a step from 0 to -0 is a change to checkMachine (deepEqual), and none to TLC
+      const stepped = c.machine("zero state", { state: Small, command: c.enum(["go"] as const), initial: [0], update: () => ({ state: -0 }) as never });
+      expect(() => v.toTla(v.specifyMachine(stepped))).toThrow("negative zero except as an operand of a comparison");
     });
 
     it("computes -0 where TLA+ has one zero, and no verdict can tell the two apart", async () => {
