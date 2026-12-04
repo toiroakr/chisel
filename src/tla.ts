@@ -26,7 +26,8 @@ export interface TlaModule {
   readonly commands: number;
   // What `checkMachineTla` checks apart from the invariants: the config of one run per declared goal, and of the stuck-state check.
   readonly goals?: {
-    readonly reaches: readonly { readonly name: string; readonly config: string }[];
+    readonly reaches: readonly { readonly name: string; readonly config?: string; readonly refused?: string }[];
+    readonly refusedStuck?: string;
     readonly stuck?: { readonly config: string; readonly quiet: string };
   };
 }
@@ -86,10 +87,16 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     formula: compiler.atTheState(() => compiler.condition(invariant.holds, new Map(), "state")),
   }));
   const transitions = transitionsOf(compiler, specification, "Transition");
+  // A goal or a terminal the translation refuses is left out of the module with its reason, so the invariants are still checked.
+  const refusal = (read: () => string): { readonly formula: string } | { readonly refused: string } => {
+    try { return { formula: read() }; }
+    catch (error) { if (error instanceof SpecificationError) return { refused: error.message }; throw error; }
+  };
   const reaches = specification.reaches.map((goal, index) => ({ name: `Goal${index}`, law: goal.name,
-    formula: compiler.atTheState(() => compiler.condition(goal.holds as Rule, new Map(), "state")) }));
-  const stuck = specification.terminal === undefined || hasEffect(machine.update) ? undefined
-    : compiler.atTheState(() => compiler.condition(specification.terminal as Rule, new Map(), "state"));
+    ...refusal(() => compiler.atTheState(() => compiler.condition(goal.holds as Rule, new Map(), "state"))) }));
+  const stuckRead = specification.terminal === undefined || hasEffect(machine.update) ? undefined
+    : refusal(() => compiler.atTheState(() => compiler.condition(specification.terminal as Rule, new Map(), "state")));
+  const stuck = stuckRead !== undefined && "formula" in stuckRead ? stuckRead.formula : undefined;
   const discriminant = (machine.command as unknown as Partial<AnyVariantsSchema>).discriminant === undefined ? "" : access((machine.command as unknown as AnyVariantsSchema).discriminant);
   const effectful = hasEffect(machine.update);
   const preconditions = Object.entries(specification.requires).map(([tag, holds], index) => {
@@ -128,16 +135,17 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
-    ...reaches.map(item => `${item.name} == ~(${item.formula})`),
+    ...reaches.flatMap(item => "formula" in item ? [`${item.name} == ~(${item.formula})`] : []),
     ...(stuck === undefined ? [] : [`Stuck == pending # <<>> \\/ (${stuck}) \\/ \\E c \\in CommandDomain: Step(state, c).state # state \\/ Step(state, c).commands # <<>>`,
       "Quiet == pending # <<>> \\/ \\A c \\in CommandDomain: Step(state, c).commands = <<>>"]),
     "====",
   ].join("\n");
   const configOf = (checked: string) => `CONSTANT Null = Null INIT Init NEXT Next INVARIANT TypeOK ${checked} INVARIANT Budget${effectful ? " INVARIANT Plans" : ""} CHECK_DEADLOCK FALSE`;
   const config = configOf([...properties, ...transitions, ...preconditions].map(item => `INVARIANT ${item.name}`).join(" "));
-  const goals = reaches.length === 0 && stuck === undefined ? {} : { goals: {
-    reaches: reaches.map(item => ({ name: item.law, config: configOf(`INVARIANT ${item.name}`) })),
-    ...(stuck === undefined ? {} : { stuck: { config: configOf("INVARIANT Stuck"), quiet: configOf("INVARIANT Quiet") } }),
+  const goals = reaches.length === 0 && stuckRead === undefined ? {} : { goals: {
+    reaches: reaches.map(item => ({ name: item.law, ...("formula" in item ? { config: configOf(`INVARIANT ${item.name}`) } : { refused: item.refused }) })),
+    ...(stuck === undefined ? (stuckRead !== undefined && "refused" in stuckRead ? { refusedStuck: stuckRead.refused } : {})
+      : { stuck: { config: configOf("INVARIANT Stuck"), quiet: configOf("INVARIANT Quiet") } }),
   } };
   return { name, source, config, states: states.values.length, commands: commands.values.length, ...goals };
 }
@@ -187,7 +195,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const module = report.module;
   const goals = module?.goals;
   // Only a translation TypeScript agrees with is run again for the goals.
-  const trusted = module !== undefined && goals !== undefined && report.validation !== undefined;
+  const trusted = report.status !== "mismatch" && module !== undefined && goals !== undefined && report.validation !== undefined;
   const run = async (config: string) => {
     try { return await checkTla({ source: module!.source, config }); }
     catch (error) { return `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
@@ -196,7 +204,9 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const reached = await Promise.all(machine.reaches.map(async (goal, index) => {
     const notes = notesOfLaw(goal);
     if (!trusted) return { name: goal.name, ...notes, status: "undetermined" as const, reason: report.reason ?? "The TLA+ translation was not checked" };
-    const result = await run(goals!.reaches[index]!.config);
+    const planned = goals!.reaches[index]!;
+    if (planned.config === undefined) return { name: goal.name, ...notes, status: "undetermined" as const, reason: planned.refused ?? "The goal was not translated" };
+    const result = await run(planned.config);
     if (typeof result === "string") return { name: goal.name, ...notes, status: "undetermined" as const, reason: result };
     if (result.status === "invariant-violation" && result.violation?.name === `Goal${index}`) return { name: goal.name, ...notes, status: "reached" as const, ...traceOf(result.violation) };
     // Every effect of a command is a state the native checker looks at; TLA+ takes a command in one step, so a goal only one of them meets would be missed.
@@ -209,7 +219,8 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   let result: TlaReport = reached.length === 0 ? report : { ...report, reached };
   if (machine.terminal !== undefined && report.status === "held") {
     const stuck = goals?.stuck;
-    if (effectful || stuck === undefined) result = { ...result, status: "undetermined", reason: "terminal is not read for a machine with effects: a failed effect or a death is a run the TLA+ step does not settle; check the machine with checkMachine" };
+    if (goals?.refusedStuck !== undefined) result = { ...result, status: "undetermined", reason: goals.refusedStuck };
+    else if (effectful || stuck === undefined) result = { ...result, status: "undetermined", reason: "terminal is not read for a machine with effects: a failed effect or a death is a run the TLA+ step does not settle; check the machine with checkMachine" };
     else {
       const found = await run(stuck.config);
       if (typeof found === "string") result = { ...result, status: "undetermined", reason: found };

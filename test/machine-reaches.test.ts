@@ -59,7 +59,9 @@ describe("model-check goals", () => {
   it("prints each goal and fails when one is unreached", async () => {
     const result = await run();
     expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("reach five: reached");
-    expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("reach nine: unreached");
+    const output = result.logs.entries.map(entry => String(entry.message)).join("\n");
+    expect(output).toContain("reach five: reached");
+    expect(output).toContain("reach nine: unreached");
     expect(result.exitCode).toBe(1);
   });
   it("selects a goal by name", async () => {

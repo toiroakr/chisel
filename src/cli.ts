@@ -480,7 +480,7 @@ const modelCheckCommand = defineCommand({
       }
       if ("mutantsOmitted" in report) console.log(`  ${report.mutantsOmitted} more changes were not tried`);
       for (const goal of goalsOf(report)) {
-        console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify("commands" in goal.trace ? goal.trace.commands : goal.trace, jsonReplacer)}` : ""}`);
+        console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify("commands" in goal.trace ? goal.trace.commands : goal.trace, jsonReplacer)}` : ""}${"reason" in goal && typeof goal.reason === "string" ? ` (${goal.reason})` : ""}`);
         printNotes(goal, "    ");
       }
       if ("trace" in report && report.trace) console.log(`  ${JSON.stringify(report.trace)}`);

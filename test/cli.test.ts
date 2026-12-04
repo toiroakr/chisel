@@ -166,7 +166,7 @@ describe("chisel machines", () => {
     // The state is too wide for the TLA+ engine, which says so instead of refusing the goals.
     const wide = await run(["model-check", file, "--engine", "tla"]);
     expect(wide.exitCode).toBe(1);
-    expect(stdoutOf(wide)).toContain("reach three: undetermined");
+    expect(stdoutOf(wide)).toMatch(/reach three: undetermined \(.*finite, exhaustively enumerated/);
   });
 
   it("refuses simulation options where they mean nothing", async () => {
