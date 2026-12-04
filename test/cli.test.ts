@@ -163,6 +163,7 @@ describe("chisel machines", () => {
     expect(bounded.exitCode).toBe(1);
     expect(stdoutOf(bounded)).toMatch(/No violation within 1 commands/);
     const tla = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--engine", "tla", "--max-depth", "1"]);
+    expect(tla.exitCode).toBe(1);
     expect(String(tla.error)).toMatch(/--max-depth is not used with --engine tla/);
   });
 

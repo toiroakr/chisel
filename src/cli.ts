@@ -323,7 +323,7 @@ const modelCheckCommand = defineCommand({
     engine: arg(z.enum(["chisel", "tla"]).default("chisel"), { description: "状態探索エンジン（chisel / tla）" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込と検査の実行上限（ミリ秒）" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "到達状態の上限（既定10000）" }),
-    maxDepth: arg(z.coerce.number().int().positive().optional(), { description: "The longest command sequence to explore (default unbounded)" }),
+    maxDepth: arg(z.coerce.number().int().positive().optional(), { description: "The longest command sequence to explore, one more command is still checked from the states at that depth (default unbounded; not applied to interleavings)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),

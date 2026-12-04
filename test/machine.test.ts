@@ -103,6 +103,11 @@ describe("executable state machine", () => {
       expect(c.checkMachine(counter(20), { maxDepth: 5 })).toMatchObject({
         status: "undetermined", reason: "No violation within 5 commands; states remain beyond that depth" });
     });
+    it("expands the states at the bound, so a violation one command past it is still broken", () => {
+      const report = c.checkMachine(c.specifyMachine(counter(20).machine, { invariants: [c.invariant<number>("below six", state => state.$lt(6))] }), { maxDepth: 5 });
+      expect(report.status).toBe("broken");
+      expect(report.counterexample?.commands).toHaveLength(6);
+    });
     it("is held when the whole state space is shallower than the bound", () => {
       const shallow = c.specifyMachine(counter(3).machine, { invariants: [c.invariant<number>("below ten", state => state.$lt(10))] });
       expect(c.checkMachine(shallow, { maxDepth: 10 })).toMatchObject({ status: "held", states: 4 });
