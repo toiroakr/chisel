@@ -36,13 +36,40 @@ import type {
 // arithmetic to say.
 type Check = (Rule & Condition) | Rule | unknown;
 
-export interface Invariant {
+// Why a law exists and what it does not claim. Nothing checks them; a report
+// prints them beside the law it names, and leaves them out when not given.
+export interface LawNotes {
+  // The decision or contract that established the law.
+  readonly authority?: string;
+  // What the law does not claim.
+  readonly limits?: string;
+}
+
+export const notesOf = (law: LawNotes | undefined): LawNotes =>
+  ({ ...(law?.authority === undefined ? {} : { authority: law.authority }), ...(law?.limits === undefined ? {} : { limits: law.limits }) });
+
+export function lawNotes(name: string, notes: LawNotes | undefined): LawNotes {
+  if (notes === undefined) return {};
+  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) throw new SpecificationError(`${name}: notes must be an object with authority and limits`);
+  const unknown = Object.keys(notes).find(key => key !== "authority" && key !== "limits");
+  if (unknown !== undefined) throw new SpecificationError(`${name}: unknown note ${unknown}; a law carries authority and limits`);
+  const kept: { authority?: string; limits?: string } = {};
+  for (const key of ["authority", "limits"] as const) {
+    const text = notes?.[key];
+    if (text === undefined) continue;
+    if (typeof text !== "string" || text.trim().length === 0) throw new SpecificationError(`${name}: ${key} must be a non-empty string`);
+    kept[key] = text;
+  }
+  return kept;
+}
+
+export interface Invariant extends LawNotes {
   readonly kind: "invariant";
   readonly name: string;
   readonly holds: unknown;
 }
 
-export interface Transition {
+export interface Transition extends LawNotes {
   readonly kind: "transition";
   readonly name: string;
   readonly holds: unknown;
@@ -52,8 +79,9 @@ export interface Transition {
 }
 
 // Holds of every state the world reaches.
-export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check): Invariant {
-  return { kind: "invariant", name, holds: condition(selfTerm<T>()) };
+export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check, notes?: LawNotes): Invariant {
+  const kept = lawNotes(name, notes);
+  return { kind: "invariant", name, holds: condition(selfTerm<T>()), ...kept };
 }
 
 // Holds between the state before an operation and the state after it, as
@@ -64,22 +92,25 @@ export function invariant<T>(name: string, condition: (state: TermOf<T>) => Chec
 // paired by what names them, and each pair that changed is held to it; a
 // record only before or only after is not paired, and a state holding two
 // records with one key breaks it, since they cannot be paired.
-export function transition<T>(name: string, condition: (before: TermOf<T>, after: TermOf<T>) => Check): Transition;
+export function transition<T>(name: string, condition: (before: TermOf<T>, after: TermOf<T>) => Check, notes?: LawNotes): Transition;
 export function transition<E>(
   name: string,
   each: { readonly each: string; readonly by?: string },
   condition: (before: TermOf<E>, after: TermOf<E>) => Check,
+  notes?: LawNotes,
 ): Transition;
 export function transition(
   name: string,
   second: { readonly each: string; readonly by?: string } | ((before: never, after: never) => Check),
-  third?: (before: never, after: never) => Check,
+  third?: ((before: never, after: never) => Check) | LawNotes,
+  fourth?: LawNotes,
 ): Transition {
-  const condition = (typeof second === "function" ? second : third)!;
+  const notes = lawNotes(name, (typeof second === "function" ? third : fourth) as LawNotes | undefined);
+  const condition = (typeof second === "function" ? second : third) as (before: never, after: never) => Check;
   const holds = condition(rootTerm("before") as never, rootTerm("after") as never);
-  if (typeof second === "function") return { kind: "transition", name, holds };
+  if (typeof second === "function") return { kind: "transition", name, holds, ...notes };
   if (second.each.length === 0) throw new SpecificationError(`Transition ${name} names no field to pair records in`);
-  return { kind: "transition", name, holds, each: { path: second.each.split("."), ...(second.by === undefined ? {} : { by: second.by }) } };
+  return { kind: "transition", name, holds, ...notes, each: { path: second.each.split("."), ...(second.by === undefined ? {} : { by: second.by }) } };
 }
 
 // What `input` is handed to draw the rest of an operation's input with.
@@ -194,7 +225,7 @@ export interface ExploreReport {
     readonly skipped: number;
     readonly pending: number;
   }[];
-  readonly counterexample?: {
+  readonly counterexample?: LawNotes & {
     // The invariant or transition broken, or undefined when an operation failed.
     readonly invariant?: string;
     readonly reason: string;
@@ -227,7 +258,7 @@ export async function explore<T>(
     if (broken) {
       return {
         world: declaration.name, status: "broken", runs: 0, steps: 0, seed, operations: tally,
-        counterexample: { invariant: broken.name, reason: `The starting state does not hold ${broken.name}`, start, steps: [] },
+        counterexample: { invariant: broken.name, reason: `The starting state does not hold ${broken.name}`, start, steps: [], ...notesOf(broken) },
       };
     }
   }
@@ -250,7 +281,7 @@ export async function explore<T>(
       const shortest = await shorten(declaration, start, plans.slice(0, outcome.steps.length), outcome);
       return {
         world: declaration.name, status: "broken", runs: run + 1, steps: total, seed, operations: tally,
-        counterexample: { ...(shortest.invariant === undefined ? {} : { invariant: shortest.invariant }), reason: shortest.reason, start, steps: shortest.steps },
+        counterexample: { ...(shortest.invariant === undefined ? {} : { invariant: shortest.invariant }), reason: shortest.reason, start, steps: shortest.steps, ...notesOf([...declaration.invariants, ...declaration.transitions].find(item => item.name === shortest.invariant)) },
       };
     }
   }

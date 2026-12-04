@@ -606,6 +606,22 @@ checkMachine(specifyMachine(checkout, { invariants: [leak], crashes: true }));  
 
 A command without effects has no point to die at, and a command that stopped by dying is held to its precondition as a command that stopped at a failed effect is. `runMachine` takes `dies: point => point.completed === 1` to follow such a run, and `chisel run-machine ... --die-after 1` does the same. In TLA+ a death is one more outcome of the command, so `--engine tla` and `prove-machine` read it too.
 
+### Saying why a law exists and what it does not claim
+
+An invariant has a name and an expression; a later change that breaks it cannot tell which decision it protects. `invariant`, `transition` and `reach` take a last argument `{ authority, limits }`, two optional non-empty strings: the decision or contract that established the law, and what it does not claim.
+
+```ts
+import { invariant } from "@toiroakr/chisel/verification";
+
+type Order = { ordered: number; received: number };
+const cap = invariant<Order>("cannot receive more than ordered", order => order.received.$lte(order.ordered), {
+  authority: "ADR-12: the supplier contract caps a delivery at the order",
+  limits: "says nothing about returns or about stock held elsewhere",
+});
+```
+
+Nothing checks them, and they change no verdict. When the law is broken, `checkMachine`, `simulateMachine` (`--simulate`) and `explore` put `authority` and `limits` on the `counterexample` beside its `reason` (and on a `reach` goal's entry in `reached`, whatever its status); `model-check` prints them as `authority: …` and `limits: …` lines under the counterexample or the goal, and `--json` carries both fields. A law declared without them reports exactly as before: the fields are absent, not empty. They are carried for the `chisel` engine only: `--engine tla` reports do not read them.
+
 ### Counterexamples as ITF traces
 
 `toItf(counterexample, { vars?, source?, description? })` (from `@toiroakr/chisel/verification`) writes the counterexample of `checkMachine` as an [Informal Systems Trace Format](https://apalache-mc.org/docs/adr/015adr-trace.html) document, which Quint, Apalache and the trace viewers read. `#meta.format` is `"ITF"` and `#meta.status` `"violation"`; `vars` lists the state fields (every field any state holds, sorted, by default; a state that is no object is the one variable `state`); `states` holds the start state and the state after each step, so it has one more entry than the trace has steps, each with its `#meta.index`. Tags follow what Quint 0.35.0 writes: an integer (a `number` that is a safe integer, or a `bigint`) is `{"#bigint": "1"}`, a list is a JSON array, a record a JSON object, strings and booleans are as they are, and a field left out stays out. `fromItf(text)` reads such a document back to states (integers as numbers where they are safe, as bigints otherwise, or all as bigints with `{ integers: "bigint" }`).

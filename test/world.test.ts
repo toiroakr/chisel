@@ -124,6 +124,15 @@ const neverOverReceived = c.invariant<OrdersState>("no order receives more than 
 );
 
 describe("a world's invariants", () => {
+  it("carries the authority and limits of the invariant a walk broke, and nothing when none is declared", async () => {
+    const notes = { authority: "ADR-7: receiving is capped by the order", limits: "does not cover returns" };
+    const withNotes = c.invariant<OrdersState>(neverOverReceived.name, neverOverReceived.holds === undefined ? () => true : () => neverOverReceived.holds, notes);
+    const report = (invariants: readonly c.Invariant[]) => c.explore(
+      c.world("purchasing", { state: Orders, initial: [{ orders: [] }], operations: operations(changingAnyQuantity), invariants }), { runs: 200, steps: 20 });
+    expect((await report([withNotes])).counterexample).toMatchObject(notes);
+    expect(Object.keys((await report([neverOverReceived])).counterexample!)).toStrictEqual(["invariant", "reason", "start", "steps"]);
+  });
+
   it("finds the operations whose guards together reach a state no single guard rules out", async () => {
     const report = await c.explore(
       c.world("purchasing", { state: Orders, initial: [{ orders: [] }], operations: operations(changingAnyQuantity), invariants: [neverOverReceived] }),
