@@ -334,8 +334,8 @@ const modelCheckCommand = defineCommand({
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
-    only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition or reach goal with this name (repeatable; not with --except)" }),
-    except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition and reach goal but the one with this name (repeatable; not with --only)" }),
+    only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition, reach goal or liveness property with this name (repeatable; not with --except)" }),
+    except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition, reach goal and liveness property but the one with this name (repeatable; not with --only)" }),
   }),
   run: async args => {
     if (args.engine === "tla" && args.outItf !== undefined) {
@@ -360,6 +360,9 @@ const modelCheckCommand = defineCommand({
     if (goal && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
     const resting = machines.find(declaration => declaration.terminal !== undefined);
     if (resting && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
+    const live = machines.find(declaration => declaration.liveness.length > 0);
+    if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
+    if (live && args.outItf !== undefined) throw new Error(`--out-itf does not write the liveness counterexample of ${live.name}: an ITF trace has no loop to show where the repeated commands begin`);
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
@@ -595,13 +598,13 @@ class UsageError extends Error {
 function selectedProperties(machines: readonly MachineSpecification<unknown, unknown>[], only: readonly string[], except: readonly string[]): readonly MachineSpecification<unknown, unknown>[] {
   const requested = [...only, ...except];
   if (requested.length === 0) return machines;
-  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches].map(item => item.name);
+  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches, ...machine.liveness].map(item => item.name);
   const known = [...new Set(machines.flatMap(namesOf))];
   const unknown = requested.filter(name => !known.includes(name));
-  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions and reach goals: ${known.join(", ")}`);
+  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions, reach goals and liveness properties: ${known.join(", ")}`);
   const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
   return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
-    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept) }));
+    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept), liveness: machine.liveness.filter(kept) }));
 }
 
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {
