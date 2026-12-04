@@ -79,8 +79,11 @@ describe("proveMachine of a machine that carries an instant", () => {
 
   it("moves an instant written in the model, not only one read from the state", async () => {
     const fixed = span("fixed", state => c.choose(state.to.$lt(LATE), c.plus(START, 1, "hours"), state.to));
-    const proof = await v.proveMachine(v.specifyMachine(fixed, { invariants: [c.invariant<Sp>("from is not after 2100", state => state.from.$lte(LATE))] }));
+    const proof = await v.proveMachine(v.specifyMachine(fixed, { invariants: [c.invariant<Sp>("to is not before the start", state => state.to.$gte(START))] }));
     expect(proof, JSON.stringify(proof).slice(0, 500)).toMatchObject({ status: "proved" });
+    // The written instant is read: an hour past the start is not at most the start.
+    const wrong = await v.proveMachine(v.specifyMachine(fixed, { invariants: [c.invariant<Sp>("to is not after the start", state => state.to.$lte(START))] }));
+    expect(wrong.status).not.toBe("proved");
   }, 170_000);
 });
 
