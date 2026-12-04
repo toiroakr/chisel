@@ -310,6 +310,26 @@ theorem tMap_map (f : Val → Option Val) (g : TVal → Option TVal) :
     obtain ⟨ws, hs, ht⟩ := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
     exact ⟨w :: ws, by simp [sMap, hw, hs], by simp [tMap, hg, ht]⟩
 
+/-- A fold agrees step by step: where every step, handed an accumulator of the kind `ty` and an element of the list, has the same answer on both sides
+and keeps the kind, the accumulator after the whole list does too. -/
+theorem tFold_agree (ty : Ty) (fits : Val → Val → Prop) (f : Val → Val → Option Val) (g : TVal → TVal → Option TVal) :
+    ∀ (xs : List Val) (a : Val), a.ty = ty → foldFits fits f a xs →
+      (∀ acc x, x ∈ xs → acc.ty = ty → fits acc x → ∃ w, f acc x = some w ∧ w.ty = ty ∧ g acc.enc x.enc = some w.enc) →
+      ∃ v, sFold f a xs = some v ∧ v.ty = ty ∧ tFold g a.enc (xs.map Val.enc) = some v.enc := by
+  intro xs
+  induction xs with
+  | nil => intro a ha _ _; exact ⟨a, rfl, ha, rfl⟩
+  | cons x xs ih =>
+    intro a ha hf hstep
+    have hfx : fits a x := by unfold foldFits at hf; exact hf.1
+    obtain ⟨w, hw, hwt, hg⟩ := hstep a x (List.mem_cons_self ..) ha hfx
+    have hrest : foldFits fits f w xs := by
+      unfold foldFits at hf
+      have := hf.2
+      simpa [hw] using this
+    obtain ⟨v, hs, hvt, ht⟩ := ih w hwt hrest (fun acc y hy => hstep acc y (List.mem_cons_of_mem _ hy))
+    exact ⟨v, by simp [sFold, hw, hs], hvt, by simp [List.map_cons, tFold, hg, ht]⟩
+
 /-- What a quantifier ranges over: the array a field holds, whose elements the schema names. -/
 theorem quantified_array {El : Elems} {e : Env} (hel : e.ElemTyped El) {of : Term} {t : Ty} (h : of.elem El = some t) :
     ∃ p xs, of = .pos p ∧ of.ts e = some (.arr xs) ∧ of.translate.eval e.enc = some (.seq (xs.map Val.enc)) ∧ ∀ x ∈ xs, x.ty = t := by
@@ -481,6 +501,7 @@ theorem Expr.ts_rec_names (e : Env) :
   | .choose _ _ _, _, h, _ => by simp [Expr.isRec] at h
   | .bind _ _ _, _, h, _ => by simp [Expr.isRec] at h
   | .map _ _ _, _, h, _ => by simp [Expr.isRec] at h
+  | .fold _ _ _ _ _, _, h, _ => by simp [Expr.isRec] at h
   | .arith _ _ _, _, h, _ => by simp [Expr.isRec] at h
 
 /-- An expression has the same value on both sides, with a `bind` read as the kind of its value, arithmetic on integers, and a `map` over
@@ -528,6 +549,43 @@ theorem Expr.agreeIn :
             exact ⟨w, hw, by simpa [Env.enc_bind] using hwe⟩)
         refine ⟨.arr ws, by simp [Expr.ts, hts, hs], rfl, ?_⟩
         simp [Expr.translate, TExpr.eval, hev, ht, Val.enc, encList_eq]
+  | fold of init a n b ihi ihb =>
+    intro Γ El e h hel ty hty hfit
+    simp only [Expr.tyIn] at hty
+    cases hE : of.elem El with
+    | none => simp [hE] at hty
+    | some t =>
+      rw [hE] at hty
+      cases hi : init.tyIn Γ El with
+      | none => simp [hi] at hty
+      | some ta =>
+        rw [hi] at hty
+        simp only at hty
+        cases hb : b.tyIn ((Γ.bound a ta).bound n t) ((El.bound a).bound n) with
+        | none => simp [hb] at hty
+        | some tb =>
+          rw [hb] at hty
+          simp only at hty
+          split at hty
+          · rename_i htb
+            simp only [Option.some.injEq] at hty
+            subst hty
+            obtain ⟨htb1, -⟩ := htb
+            subst htb1
+            obtain ⟨p, xs, rfl, hts, hev, hxt⟩ := quantified_array hel hE
+            obtain ⟨v0, hv0, hv0t, hv0e⟩ := ihi h hel hi hfit.1
+            have hfit2 := hfit.2
+            simp only [hts, hv0] at hfit2
+            obtain ⟨v, hs, hvt, ht⟩ := tFold_agree tb
+              (fun acc x => b.fits ((e.bind a acc).bind n x))
+              (fun acc x => b.ts ((e.bind a acc).bind n x))
+              (fun acc y => b.translate.eval ((e.enc.bind a acc).bind n y)) xs v0 hv0t hfit2
+              (fun acc x hx hacc hfx => by
+                obtain ⟨w, hw, hwt, hwe⟩ := ihb ((h.bound hacc a).bound (hxt x hx) n) ((hel.bound acc a).bound x n)
+                  hb hfx
+                exact ⟨w, hw, hwt, by simpa [Env.enc_bind] using hwe⟩)
+            exact ⟨v, by simp [Expr.ts, hts, hv0, hs], hvt, by simp [Expr.translate, TExpr.eval, hev, hv0e, ht]⟩
+          · simp at hty
   | arith op l r ihl ihr =>
     intro Γ El e h hel ty hty hfit
     simp only [Expr.tyIn] at hty
@@ -636,6 +694,11 @@ example : (Expr.bind "x" (.pos ⟨.state, ["n"]⟩) (.bind "x" (.pos ⟨.state, 
 -- `map` and the quantifiers range over an array whose elements the schema names, and refuse one it does not.
 example : (Expr.map (.pos ⟨.state, ["xs"]⟩) "x" (.arith .add (.term lx) (.term (.lit (.int 1))))).tyIn gN eXs = some .arr := by decide
 example : (Expr.map (.pos ⟨.state, ["ys"]⟩) "x" (.term lx)).tyIn gN eXs = none := by decide
+-- `fold` starts from an integer or a boolean and every step answers the kind it started from.
+private def lacc : Term := .pos ⟨.local "acc", []⟩
+example : (Expr.fold (.pos ⟨.state, ["xs"]⟩) (.term (.lit (.int 0))) "acc" "x" (.arith .add (.term lacc) (.term lx))).tyIn gN eXs = some .int := by decide
+example : (Expr.fold (.pos ⟨.state, ["xs"]⟩) (.term (.lit (.int 0))) "acc" "x" (.choose (.cmp .gt lx (.lit (.int 0))) (.term (.lit (.bool true))) (.term (.lit (.bool false))))).tyIn gN eXs = none := by decide
+example : (Expr.fold (.pos ⟨.state, ["ys"]⟩) (.term (.lit (.int 0))) "acc" "x" (.term lacc)).tyIn gN eXs = none := by decide
 example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).okIn gN eXs = true := by decide
 example : (Rule.any (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.bool true)))).okIn gN eXs = false := by decide
 example : (Rule.all (.pos ⟨.state, ["xs"]⟩) "x" (.cmp .gt lx (.lit (.int 0)))).ok gN = false := by decide

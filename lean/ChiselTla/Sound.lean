@@ -239,6 +239,24 @@ theorem tMap_sound (f : TVal → Option TVal) (g : Val → Option Val)
         obtain ⟨zs, hzs, hzs'⟩ := ih hr
         exact ⟨v :: zs, by simp [sMap, hv, hzs], by rw [← h, ← hva, ← hzs']; simp [encList]⟩
 
+theorem tFold_sound (g : TVal → TVal → Option TVal) (f : Val → Val → Option Val)
+    (hfg : ∀ acc x w, g acc.enc x.enc = some w → ∃ v, f acc x = some v ∧ v.enc = w) :
+    ∀ (xs : List Val) (a : Val) {w : TVal}, tFold g a.enc (encList xs) = some w → ∃ v, sFold f a xs = some v ∧ v.enc = w := by
+  intro xs
+  induction xs with
+  | nil => intro a w h; simp only [encList, tFold, Option.some.injEq] at h; exact ⟨a, rfl, h⟩
+  | cons x rest ih =>
+    intro a w h
+    simp only [encList, tFold] at h
+    cases hs : g a.enc x.enc with
+    | none => simp [hs] at h
+    | some u =>
+      simp only [hs] at h
+      obtain ⟨b, hb, hbu⟩ := hfg a x u hs
+      subst hbu
+      obtain ⟨v, hv, hvw⟩ := ih b h
+      exact ⟨v, by simp [sFold, hb, hv], hvw⟩
+
 theorem Expr.sound :
     ∀ (x : Expr) (e : Env) {w : TVal}, x.translate.eval e.enc = some w → ∃ v, x.ts e = some v ∧ v.enc = w := by
   intro x
@@ -369,6 +387,34 @@ theorem Expr.sound :
       | tag _ => simp [ho, Val.enc] at h
       | null => simp [ho, Val.enc] at h
       | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [ho, h'] at h
+  | fold of init a n b ihi ihb =>
+    intro e w h
+    simp only [Expr.translate, TExpr.eval] at h
+    cases ho : of.translate.eval e.enc with
+    | none => simp [ho] at h
+    | some u =>
+      cases hi : init.translate.eval e.enc with
+      | none => simp [ho, hi] at h
+      | some u0 =>
+        obtain ⟨v, hv, hvu⟩ := Term.sound ho
+        obtain ⟨v0, hv0, hv0u⟩ := ihi e hi
+        subst hvu
+        subst hv0u
+        cases v with
+        | arr xs =>
+          simp only [ho, hi, Val.enc] at h
+          obtain ⟨r, hr, hrw⟩ := tFold_sound (fun acc y => b.translate.eval ((e.enc.bind a acc).bind n y))
+            (fun acc x => b.ts ((e.bind a acc).bind n x))
+            (fun acc x w' hx => by
+              have hx' : b.translate.eval ((e.bind a acc).bind n x).enc = some w' := by
+                rw [Env.enc_bind, Env.enc_bind]; exact hx
+              exact ihb ((e.bind a acc).bind n x) hx') xs v0 (by simpa [Val.enc] using h)
+          exact ⟨r, by simp [Expr.ts, hv, hv0, hr], hrw⟩
+        | bool _ => simp [ho, hi, Val.enc] at h
+        | int _ => simp [ho, hi, Val.enc] at h
+        | tag _ => simp [ho, hi, Val.enc] at h
+        | null => simp [ho, hi, Val.enc] at h
+        | obj fs => rcases enc_obj_cases fs with h' | ⟨l, h'⟩ <;> simp [ho, hi, h'] at h
 
 theorem tevalFields_sound {e : Env} :
     ∀ (u : List (String × Expr)) {t : TRec},

@@ -234,6 +234,7 @@ const exprAst = (value: unknown, rule: (rule: Rule) => Json = ruleAst): Json => 
     case "choose": return { t: "choose", c: rule(node.condition), yes: exprAst(node.yes, rule), no: exprAst(node.no, rule) };
     case "bind": return { t: "bind", name: node.name, value: termAst(node.value), body: exprAst(node.body, rule) };
     case "map": return { t: "map", of: termAst(node.values), name: node.name, body: exprAst(node.body, rule) };
+    case "fold": return { t: "fold", of: termAst(node.values), init: exprAst(node.initial, rule), acc: node.accumulator, name: node.name, body: exprAst(node.body, rule) };
     case "operation": {
       const op = arithSymbol[node.operator];
       if (op === undefined) throw new Error(`no expression form for ${node.operator}`);
@@ -273,6 +274,25 @@ exprs.push(c.map(elementSchema, elementSchema, state.list as never, (x: Term) =>
   c.map(elementSchema, elementSchema, state.list as never, (x: Term) => x as never),
   c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
   c.map(elementSchema, elementSchema, state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
+// A fold: an integer or a boolean accumulator started from a literal, a field or an expression, with a step that adds, multiplies, chooses, or reads the
+// names around it; one over a list that is not there has no value; an accumulator past TLC's integers is a run with a value the formula cannot be compared on.
+const noneOfList = state.none as never;
+exprs.push(c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),
+  c.fold(elementSchema, nSchema, state.list as never, state.n as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),
+  c.fold(elementSchema, nSchema, state.list as never, c.arithmetic("add", state.n as never, 1 as never) as never, (acc: Term, x: Term) => c.arithmetic("subtract", acc, x)),
+  c.fold(elementSchema, nSchema, state.list as never, 1 as never, (acc: Term, x: Term) => c.arithmetic("multiply", acc, x)),
+  c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", c.arithmetic("multiply", acc, 2 as never), x)),
+  c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.choose(x.$gt(acc), x, acc)),
+  c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.choose(state.flag.$eq(true), c.arithmetic("add", acc, x), c.arithmetic("subtract", acc, command.by as never))),
+  c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, c.arithmetic("multiply", x, state.inner.x as never))),
+  c.fold(elementSchema, nSchema, state.list as never, 2147483647 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),
+  c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("multiply", c.arithmetic("add", acc, x), 1073741824 as never)),
+  c.fold(elementSchema, c.boolean(), state.list as never, false as never, (seen: Term, x: Term) => c.choose(x.$eq(0), true as never, seen)),
+  c.fold(elementSchema, c.boolean(), state.list as never, state.flag as never, (seen: Term, x: Term) => c.choose(x.$gt(1), false as never, seen)),
+  c.fold(elementSchema, nSchema, noneOfList, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),
+  c.bind(nSchema, state.n as never, (v: Term) => c.fold(elementSchema, nSchema, state.list as never, v as never, (acc: Term, x: Term) => c.arithmetic("add", acc, v))),
+  c.choose(state.flag.$eq(true), c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)), command.by as never),
+  { total: c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)), n: state.n });
 // Objects whose values are expressions: terms, literals, arithmetic, a choice, a bind, a map, objects inside objects, a name that is no identifier, a field
 // that is left out, and a choice between two objects.
 const part = state as any, by = command as any;
@@ -539,6 +559,8 @@ const stepM = (value: unknown, scope: Scope, target?: any, result = false): Json
       case "choose": return { t: "choose", c: ruleM(node.condition, scope), yes: stepM(node.yes, scope, target, result), no: stepM(node.no, scope, target, result) };
       case "bind": return { t: "bind", name: node.name, value: termM(node.value, scope), body: stepM(node.body, bound(scope, node.name, node.schema as Schema), target, result) };
       case "map": return { t: "map", of: termM(node.values, scope), name: node.name, body: stepM(node.body, bound(scope, node.name, node.element as Schema), (node as any).output) };
+      case "fold": return { t: "fold", of: termM(node.values, scope), init: stepM(node.initial, scope, (node as any).output), acc: node.accumulator, name: node.name,
+        body: stepM(node.body, bound(bound(scope, node.accumulator, (node as any).output as Schema), node.name, node.element as Schema), (node as any).output) };
       case "operation": {
         const op = arithSymbol[node.operator];
         if (op === undefined) throw new Error(`no expression form for ${node.operator}`);
@@ -696,6 +718,16 @@ moduleSpecifications.push(["an all-optional state", v.specifyMachine(flagging, {
 })]);
 const flagged = c.machine("flagged", { state: c.boolean(), command: c.object({ n: c.int().min(0).max(1).optional() }), initial: [false], update: state => ({ state }) });
 moduleSpecifications.push(["an all-optional command", v.specifyMachine(flagged)]);
+const Part = c.int().min(0).max(2);
+const Summed = c.object({ xs: c.array(Part).max(3), total: c.int().min(0).max(6) });
+type SummedState = c.Infer<typeof Summed>;
+const summing = c.machine("summing", {
+  state: Summed, command: c.boolean(), initial: [{ xs: [], total: 0 }, { xs: [1, 2], total: 0 }],
+  update: ((state: any) => ({ state: { xs: state.xs, total: c.fold(Part, c.int(), state.xs, 0 as never, ((acc: never, x: never) => c.arithmetic("add", acc, x)) as never) } })) as never,
+});
+moduleSpecifications.push(["folded sum", v.specifyMachine(summing, {
+  invariants: [c.invariant<SummedState>("total at most 3", state => (state.total as any).$lte(3))],
+})]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;

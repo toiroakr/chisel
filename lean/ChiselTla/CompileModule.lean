@@ -25,6 +25,7 @@ mutual
     | .ite c y n => let a := c.scan; let b := y.scan; let d := n.scan; (a.1 ++ b.1 ++ d.1, a.2 + b.2 + d.2)
     | .letIn _ v b => let x := v.scan; let y := b.scan; (x.1 ++ y.1, x.2 + y.2)
     | .quant _ _ o b | .comp _ o b => let x := o.scan; let y := b.scan; (x.1 ++ y.1, x.2 + y.2)
+    | .fold _ _ _ o x b => let a := o.scan; let d := x.scan; let e := b.scan; (a.1 ++ d.1 ++ e.1, a.2 + d.2 + e.2)
     | .incl _ o l r => let a := o.scan; let b := l.scan; let d := r.scan; (a.1 ++ b.1 ++ d.1, a.2 + b.2 + d.2)
     | .op _ xs | .tuple xs => xs.scan
     | .record fs | .recCase _ fs => fs.scan

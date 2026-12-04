@@ -55,6 +55,7 @@ mutual
     | choose (c : RuleN) (yes no : ExprN)
     | bind (name : String) (value : Term) (body : ExprN)
     | map (of : Term) (name : String) (body : ExprN)
+    | fold (of : Term) (init : ExprN) (acc : String) (name : String) (body : ExprN)
     | arith (op : Arith) (l r : ExprN)
     /-- An object whose fields are expressions; `effect` marks a record of an effect, which the translator gives the fields it leaves out. -/
     | record (effect : Bool) (fields : ExprFields)
@@ -327,6 +328,11 @@ mutual
       let (seq, k0) ← compTerm nm ctx of k
       let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx k0)) .nil)) :: ctx) false b (k0 + 1)
       some (.comp (.idx k0) seq body, k')
+    | .fold of init a n b, k => do
+      let (seq, k0) ← compTerm nm ctx of k
+      let (ini, k1) ← compExpr nm ctx false init k0
+      let (body, k') ← compExpr nm ((a, .var (.loc (k1 + 1))) :: (n, seq.projOf (.at (.var (.idx (k1 + 2))) .nil)) :: ctx) false b (k1 + 3)
+      some (.fold k1 (k1 + 1) (k1 + 2) seq ini body, k')
     | .arith op l r, k => do
       let (a, k1) ← compExpr nm ctx false l k
       let (b, k2) ← compExpr nm ctx false r k1
