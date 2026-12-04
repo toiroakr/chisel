@@ -3,7 +3,6 @@ import { SpecificationError } from "./behavior.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
-import { fromItf } from "./itf.js";
 import { MachineLimitError, isMachine, positiveLimit, runMachine, runMachineOutcomes } from "./machine.js";
 import type { Machine, MachineExecution, MachineOutcome, MachineStep } from "./machine.js";
 import { isMachineSpecification, specifyMachine } from "./machine-check.js";
@@ -45,7 +44,6 @@ export interface MachineReplayReport<State, Command> {
   readonly states: number;
   readonly reason?: string;
   // The first sequence after which the code and the machine disagree: its last step is where.
-  // `trace` is the place of the trace in `traces` when the sequence came from one.
   readonly failure?: { readonly trace?: number; readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
 }
 
@@ -86,9 +84,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     readonly maxCommands?: number;
     readonly maxOutcomes?: number;
     readonly domainLimit?: number;
-    // ITF documents (the text or the parsed JSON) to replay instead of the machine's own runs, such as a Quint or
-    // TLC counterexample or a log written as ITF: each is replayed from its first state, which must be an initial state.
-    readonly traces?: readonly unknown[];
+    readonly traces?: readonly { readonly states: readonly Record<string, unknown>[] }[];
   } = {}): Promise<MachineReplayReport<State, Command>> {
   if (!isMachine(target) && !isMachineSpecification(target)) throw new SpecificationError("replayMachine takes a machine or its specification");
   const specification = (isMachineSpecification(target) ? target : specifyMachine(target as Machine<State, Command>)) as MachineSpecification<State, Command>;
@@ -152,105 +148,51 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     const precondition = tag === undefined ? undefined : specification.requires[tag];
     return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
   });
-  const issuesOf = (issues: readonly { readonly path: string; readonly message: string }[]) => issues.map(issue => `${issue.path}: ${issue.message}`).join("; ");
 
-  const stateOf = (record: Record<string, unknown>) => {
-    const own = Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith("mbt::")));
-    const whole = machine.state.parse(own);
-    if (whole.success) return whole;
-    const only = Object.keys(own);
-    const single = only.length === 1 && only[0] === "state" ? machine.state.parse(own["state"]) : undefined;
-    return single?.success ? single : whole;
-  };
-  // Quint's `--mbt` names the action in `mbt::actionTaken` and the values it picked in `mbt::nondetPicks` (a pick that
-  // is `None` is left out); the command is the case of that name with those values as its fields.
-  const namedCommand = (record: Record<string, unknown>): { readonly named: false } | { readonly named: true; readonly value?: Command; readonly reason?: string } => {
-    const action = record["mbt::actionTaken"];
-    if (action === undefined) return { named: false };
-    if (typeof action !== "string" || action === "") return { named: true, reason: "the state names no action (mbt::actionTaken is empty: name the actions)" };
-    const given = record["mbt::nondetPicks"];
-    const picks = Object.fromEntries(Object.entries(given !== null && typeof given === "object" ? given as object : {}).flatMap(([key, pick]) => {
-      const option = pick as { tag?: unknown; value?: unknown } | null;
-      const isOption = option !== null && typeof option === "object" && !Array.isArray(option);
-      if (isOption && option.tag === "None") return [];
-      return [[key, isOption && option.tag === "Some" ? option.value : pick] as const];
-    }));
-    const discriminant = (machine.command as { discriminant?: unknown }).discriminant;
-    const parsed = machine.command.parse(typeof discriminant === "string" ? { [discriminant]: action, ...picks } : action);
-    return parsed.success ? { named: true, value: parsed.value }
-      : { named: true, reason: `${action} is no command of the machine: ${issuesOf(parsed.issues)}` };
-  };
-
-  const replayTraces = async (traces: readonly unknown[]): Promise<MachineReplayReport<State, Command>> => {
+  // The command is the case `mbt::actionTaken` names (Quint's `--mbt`) with `mbt::nondetPicks` as its fields.
+  const replayTraces = async (traces: readonly { readonly states: readonly Record<string, unknown>[] }[]): Promise<MachineReplayReport<State, Command>> => {
     let total = 0;
     let undetermined: string | undefined;
-    for (const [number, source] of traces.entries()) {
-      const { states } = fromItf(source);
+    for (const [number, { states }] of traces.entries()) {
       total += states.length;
-      if (states.length === 0) { undetermined ??= `Trace ${number} holds no state`; continue; }
-      const parsed = states.map(stateOf);
+      const parsed = states.map(record => machine.state.parse(Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith("mbt::")))));
       const steps: ReplayStep<State, Command>[] = [];
-      const first = parsed[0]!;
-      if (!first.success) { undetermined ??= `Trace ${number}: state 0 is no state of the machine: ${issuesOf(first.issues)}`; continue; }
-      if (!machine.initial.some(initial => deepEqual(initial, first.value))) { undetermined ??= `Trace ${number} starts at ${show(first.value)}, which is no initial state of the machine`; continue; }
+      const first = parsed[0];
+      if (first === undefined || !first.success || !machine.initial.some(initial => deepEqual(initial, first.value))) {
+        undetermined ??= `Trace ${number} starts at no initial state`;
+        continue;
+      }
       const start = first.value;
-      const fail = (reason: string): MachineReplayReport<State, Command> => ({ status: "failed", replayed: number + 1, states: total, failure: { trace: number, start, steps, reason } });
+      let where = "";
+      const failed = (reason: string): MachineReplayReport<State, Command> =>
+        ({ status: "failed", replayed: number + 1, states: total, failure: { trace: number, start, steps, reason: `${where}: ${reason}` } });
       await subject.reset(copyOf(start));
       let current = start;
       for (let index = 1; index < states.length; index++) {
         const next = parsed[index]!;
-        if (!next.success) { undetermined ??= `Trace ${number}: state ${index} is no state of the machine: ${issuesOf(next.issues)}`; break; }
-        const before = current;
-        const where = `Trace ${number}, step ${index}`;
-        const named = namedCommand(states[index]!);
-        let command: Command | undefined;
-        let result: MachineExecution<State, Command> | undefined;
-        const evaluate = (candidate: Command) => {
-          try { return runMachine(machine, before, candidate, { maxCommands }); }
-          catch (error) {
-            if (error instanceof EvaluationLimit || error instanceof MachineLimitError) throw error;
-            return error instanceof Error ? error : new Error(String(error));
-          }
-        };
-        let refused = false;
-        try {
-          if (named.named) {
-            if (named.value === undefined) { undetermined ??= `${where}: ${named.reason}`; break; }
-            command = named.value;
-            const outcome = evaluate(command);
-            if (outcome instanceof Error) return fail(`${where}: the machine cannot run ${labelOf(command)} after ${show(before)}: ${outcome.message}`);
-            result = outcome;
-          } else {
-            const candidates = domainOf(machine.command as AnySchema, domainLimit);
-            for (const candidate of candidates.values as Command[]) {
-              const outcome = evaluate(candidate);
-              if (!(outcome instanceof Error) && deepEqual(outcome.state, next.value)) { command = candidate; result = outcome; break; }
-            }
-            if (result === undefined) {
-              if (!candidates.exhaustive) { undetermined ??= `${where}: no command tried leads to ${show(next.value)}, and the commands could not be enumerated within domainLimit (${domainLimit})`; break; }
-              return fail(`${where}: no command of the machine leads from ${show(before)} to ${show(next.value)}`);
-            }
-          }
-          refused = refusedIn(result.steps);
-        } catch (error) {
-          if (!(error instanceof EvaluationLimit) && !(error instanceof MachineLimitError)) throw error;
+        where = `Trace ${number}, step ${index}`;
+        const action = states[index]!["mbt::actionTaken"];
+        const discriminant = (machine.command as { discriminant?: string }).discriminant;
+        const command = action ? machine.command.parse(discriminant === undefined ? action : { ...states[index]!["mbt::nondetPicks"] as object, [discriminant]: action }) : undefined;
+        if (!next.success || !command?.success) {
+          undetermined ??= `${where}: ${next.success ? `${show(action)} is no command of the machine` : "the state is no state of the machine"}`;
+          break;
+        }
+        const label = labelOf(command.value);
+        let result: MachineExecution<State, Command>;
+        try { result = runMachine(machine, current, command.value, { maxCommands }); }
+        catch (error) {
+          if (!(error instanceof EvaluationLimit || error instanceof MachineLimitError)) return failed(`${label} fails: ${error}`);
           undetermined ??= `${where}: ${error.message}`;
           break;
         }
-        const label = labelOf(command!);
-        if (!deepEqual(result!.state, next.value)) {
-          steps.push({ command: command!, faults: [], expected: result!.state });
-          return fail(`${where}: after ${label} the trace has ${show(next.value)} but the machine reaches ${show(result!.state)}`);
-        }
+        if (!deepEqual(result.state, next.value)) return failed(`after ${label} the trace has ${show(next.value)} but the machine reaches ${show(result.state)}`);
         let threw: string | undefined;
-        try { await subject.run(command!, []); }
-        catch (error) { threw = error instanceof Error ? error.message : String(error); }
+        try { await subject.run(command.value, []); } catch (error) { threw = `${error}`; }
         const read = machine.state.parse(await subject.read());
-        steps.push({ command: command!, faults: [], expected: next.value, ...(read.success ? { actual: read.value } : {}), ...(threw === undefined ? {} : { threw }) });
-        const sequence = steps.map(step => labelOf(step.command)).join(", ");
-        if (threw !== undefined && !refused) return fail(`${where}: ${label} threw ${show(threw)} although the machine runs it`);
-        if (!read.success) return fail(`${where}: after ${sequence} the subject reads a state the machine does not allow: ${issuesOf(read.issues)}`);
-        if (!deepEqual(next.value, read.value)) return fail(`${where}: after ${sequence} the trace has ${show(next.value)} but the subject reads ${show(read.value)}`);
+        steps.push({ command: command.value, faults: [], expected: next.value, ...(read.success ? { actual: read.value } : {}) });
+        if (threw !== undefined && !refusedIn(result.steps)) return failed(`${label} threw ${threw}`);
+        if (!read.success || !deepEqual(next.value, read.value)) return failed(`after ${label} the trace has ${show(next.value)} but the subject reads ${show(read.success && read.value)}`);
         current = next.value;
       }
     }
@@ -260,7 +202,6 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   };
 
   if (options.traces !== undefined) {
-    if (!Array.isArray(options.traces) || options.traces.length === 0) throw new SpecificationError("traces must be a non-empty list of ITF documents");
     return replayTraces(options.traces);
   }
 

@@ -1,7 +1,7 @@
 import { Decimal } from "decimal.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
-import { toItf } from "../src/itf.js";
+import { fromItf, toItf } from "../src/itf.js";
 
 const Status = c.enum(["created", "paid", "shipped"] as const);
 const State = c.object({ status: Status, charged: c.boolean() });
@@ -336,9 +336,9 @@ describe("replaying recorded ITF traces against the production code", () => {
     states: document.states.map((state, index) => actions[index] === undefined ? state : { ...state, "mbt::actionTaken": actions[index] }),
   });
 
-  it("passes a recorded run of the machine, finding each command from the states alone", async () => {
+  it("passes a recorded run of the machine", async () => {
     const { subject, log } = subjectOf();
-    const report = await c.replayMachine(flow, subject, { traces: [traceOf([created, paid, shipped])] });
+    const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, paid, shipped]), [undefined, "pay", "ship"]))] });
     expect(report).toStrictEqual({ status: "passed", replayed: 1, states: 3 });
     expect(log.sequences).toStrictEqual([[pay, ship]]);
   });
@@ -346,37 +346,33 @@ describe("replaying recorded ITF traces against the production code", () => {
   it("reads the text of a document and the command the state names, with the variables Quint adds left out of the state", async () => {
     const { subject, log } = subjectOf();
     const text = JSON.stringify(named(traceOf([created, paid, shipped]), [undefined, "pay", "ship"]));
-    expect(await c.replayMachine(flow, subject, { traces: [text] })).toMatchObject({ status: "passed" });
+    expect(await c.replayMachine(flow, subject, { traces: [fromItf(text)] })).toMatchObject({ status: "passed" });
     expect(log.sequences).toStrictEqual([[pay, ship]]);
   });
 
   it("fails against a subject with a bug, naming the step", async () => {
     const { subject } = subjectOf({ shipsBeforePayment: true });
-    const report = await c.replayMachine(flow, subject, { traces: [named(traceOf([created, created]), [undefined, "ship"])] });
+    const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, created]), [undefined, "ship"]))] });
     expect(report).toMatchObject({ status: "failed", failure: { trace: 0, start: created,
       reason: 'Trace 0, step 1: after ship the trace has {"status":"created","charged":false} but the subject reads {"status":"shipped","charged":false}' } });
   });
 
   it("fails when a state of the trace is not what the machine's update gives", async () => {
     const { subject, log } = subjectOf();
-    const report = await c.replayMachine(flow, subject, { traces: [named(traceOf([created, shipped]), [undefined, "pay"])] });
+    const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, shipped]), [undefined, "pay"]))] });
     expect(report).toMatchObject({ status: "failed", failure: { reason: expect.stringContaining("Trace 0, step 1: after pay the trace has") } });
     expect(log.runs).toHaveLength(0);
-    const unnamed = await c.replayMachine(flow, subjectOf().subject, { traces: [traceOf([created, shipped])] });
-    expect(unnamed).toMatchObject({ status: "failed", failure: { reason: expect.stringContaining("no command of the machine leads from") } });
   });
 
   it("is undetermined for a command or a state the machine does not have", async () => {
     const { subject } = subjectOf();
-    expect(await c.replayMachine(flow, subject, { traces: [named(traceOf([created, paid]), [undefined, "refund"])] }))
-      .toMatchObject({ status: "undetermined", reason: expect.stringContaining("refund is no command of the machine") });
-    expect(await c.replayMachine(flow, subject, { traces: [named(traceOf([created, paid]), [undefined, ""])] }))
-      .toMatchObject({ status: "undetermined", reason: expect.stringContaining("name the actions") });
+    expect(await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, paid]), [undefined, "refund"]))] }))
+      .toMatchObject({ status: "undetermined", reason: expect.stringContaining('"refund" is no command of the machine') });
+    expect(await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, paid]), [undefined, ""]))] }))
+      .toMatchObject({ status: "undetermined", reason: expect.stringContaining('"" is no command of the machine') });
+    expect(await c.replayMachine(flow, subject, { traces: [fromItf(traceOf([created, paid]))] })).toMatchObject({ status: "undetermined" });
     const lost = toItf({ start: created, steps: [{ after: { status: "lost", charged: false } }] });
-    expect(await c.replayMachine(flow, subject, { traces: [lost] })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state 1 is no state of the machine") });
+    expect(await c.replayMachine(flow, subject, { traces: [fromItf(lost)] })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("the state is no state of the machine") });
   });
 
-  it("refuses an empty list of traces", async () => {
-    await expect(c.replayMachine(flow, subjectOf().subject, { traces: [] })).rejects.toThrow("non-empty");
-  });
 });
