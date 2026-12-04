@@ -151,6 +151,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   readonly validationLimit?: number;
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
 } = {}): Promise<TlaReport> {
+  if (machine.reaches.length > 0) throw new SpecificationError(`Machine ${machine.name} declares reaches, which only checkMachine reads`);
   let module: TlaModule;
   try { module = toTla(machine, options); }
   catch (error) {

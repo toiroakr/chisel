@@ -36,7 +36,7 @@ import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, isMachineSpecification } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
-import type { MachineMatrix } from "./machine-check.js";
+import type { MachineMatrix, MachineReport } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
@@ -334,8 +334,8 @@ const modelCheckCommand = defineCommand({
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
-    only: arg(z.array(z.string()).default([]), { description: "Check only the invariant or transition with this name (repeatable; not with --except)" }),
-    except: arg(z.array(z.string()).default([]), { description: "Check every invariant and transition but the one with this name (repeatable; not with --only)" }),
+    only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition or reach goal with this name (repeatable; not with --except)" }),
+    except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition and reach goal but the one with this name (repeatable; not with --only)" }),
   }),
   run: async args => {
     if (args.engine === "tla" && args.outItf !== undefined) {
@@ -356,6 +356,8 @@ const modelCheckCommand = defineCommand({
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
+    const goal = machines.find(declaration => declaration.reaches.length > 0);
+    if (goal && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
@@ -408,6 +410,7 @@ const modelCheckCommand = defineCommand({
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if (report.reason) console.log(`  ${report.reason}`);
       if ("counterexample" in report && report.counterexample) console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
+      for (const goal of goalsOf(report)) console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify(goal.trace.commands, jsonReplacer)}` : ""}`);
       if ("trace" in report && report.trace) console.log(`  ${JSON.stringify(report.trace)}`);
       const matrix = "matrix" in report ? report.matrix as MachineMatrix<unknown> | undefined : undefined;
       if (matrix) for (const row of matrix.rows) {
@@ -416,7 +419,7 @@ const modelCheckCommand = defineCommand({
         for (const cell of row.cells) console.log(`    ${JSON.stringify(cell.command, jsonReplacer)}: changes ${cell.changes}${cell.precondition === undefined ? "" : `, precondition ${cell.precondition}`}`);
       }
     }
-    if (reports.some(report => report.status !== "held")) throw new Error("反例または未確定の結果が出たmachineがあります");
+    if (reports.some(report => report.status !== "held" || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
   },
 });
 
@@ -578,6 +581,8 @@ async function loadMachines(file: string, name?: string): Promise<readonly Machi
   return selected;
 }
 
+const goalsOf = (report: object): NonNullable<MachineReport<unknown, unknown>["reached"]> => "reached" in report ? report.reached as NonNullable<MachineReport<unknown, unknown>["reached"]> : [];
+
 // Thrown for a command line that is wrong only once the file is read; the entry points answer it with exit code 2, as politty does for a flag it refuses.
 class UsageError extends Error {
   override name = "UsageError";
@@ -588,13 +593,13 @@ class UsageError extends Error {
 function selectedProperties(machines: readonly MachineSpecification<unknown, unknown>[], only: readonly string[], except: readonly string[]): readonly MachineSpecification<unknown, unknown>[] {
   const requested = [...only, ...except];
   if (requested.length === 0) return machines;
-  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions].map(item => item.name);
+  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches].map(item => item.name);
   const known = [...new Set(machines.flatMap(namesOf))];
   const unknown = requested.filter(name => !known.includes(name));
   if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants and transitions: ${known.join(", ")}`);
   const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
   return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
-    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept) }));
+    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept) }));
 }
 
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {

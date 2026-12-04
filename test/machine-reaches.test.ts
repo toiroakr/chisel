@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import { orderMachine } from "../examples/order-machine.js";
+import { cli } from "../src/cli.js";
+import { runCommand } from "@politty/zod";
+import { resolve } from "node:path";
+
+const Counter = c.int().min(0).max(20);
+const counter = (limit: number, reaches: readonly c.Reach[], invariants: readonly c.Invariant[] = []) => c.specifyMachine(
+  c.machine("counter", { state: Counter, command: c.enum(["inc"] as const), initial: [0],
+    update: state => ({ state: c.choose(state.$lt(limit), state.$plus(1), state) }) }),
+  { reaches, invariants });
+
+describe("reach goals", () => {
+  it("is reached with the shortest commands", () => {
+    const report = c.checkMachine(counter(10, [c.reach<number>("five", state => state.$eq(5))]));
+    expect(report.status).toBe("held");
+    expect(report.reached).toMatchObject([{ name: "five", status: "reached", trace: { start: 0, commands: ["inc", "inc", "inc", "inc", "inc"] } }]);
+  });
+  it("is reached by an initial state with no commands", () => {
+    expect(c.checkMachine(counter(3, [c.reach<number>("zero", state => state.$eq(0))])).reached)
+      .toMatchObject([{ status: "reached", trace: { commands: [] } }]);
+  });
+  it("is unreached after an exhaustive search of a state the machine cannot hold", () => {
+    expect(c.checkMachine(counter(3, [c.reach<number>("nine", state => state.$eq(9))])).reached).toStrictEqual([{ name: "nine", status: "unreached" }]);
+  });
+  it("is undetermined, never unreached, when maxStates cuts the search", () => {
+    expect(c.checkMachine(counter(10, [c.reach<number>("nine", state => state.$eq(9))]), { maxStates: 1 }).reached).toStrictEqual([{ name: "nine", status: "undetermined" }]);
+  });
+  it("is undetermined, never unreached, when maxDepth cuts the search", () => {
+    const goal = [c.reach<number>("nine", state => state.$eq(9))];
+    expect(c.checkMachine(counter(10, goal), { maxDepth: 3 }).reached).toStrictEqual([{ name: "nine", status: "undetermined" }]);
+    expect(c.checkMachine(counter(10, goal), { maxDepth: 9 }).reached).toMatchObject([{ status: "reached" }]);
+  });
+  it("is undetermined when a violation ends the search before the goal", () => {
+    const report = c.checkMachine(counter(10, [c.reach<number>("nine", state => state.$eq(9))], [c.invariant<number>("below three", state => state.$lt(3))]));
+    expect(report.status).toBe("broken");
+    expect(report.reached).toStrictEqual([{ name: "nine", status: "undetermined" }]);
+  });
+  it("leaves the report without reached when no goal is declared", () => {
+    expect("reached" in c.checkMachine(counter(3, []))).toBe(false);
+  });
+  it("refuses a name used twice", () => {
+    expect(() => counter(3, [c.reach<number>("a", state => state.$eq(1)), c.reach<number>("a", state => state.$eq(2))])).toThrow("more than once");
+  });
+  it("checks the goals of the order machine", () => {
+    const report = c.checkMachine(c.specifyMachine(orderMachine, { reaches: [c.reach<{ phase: string }>("closed", state => state.phase.$eq("closed"))] }));
+    expect(report.reached?.[0]?.name).toBe("closed");
+  });
+  it("is refused by the TLA+ engine", async () => {
+    await expect(c.checkMachineTla(counter(3, [c.reach<number>("one", state => state.$eq(1))]))).rejects.toThrow("reaches");
+  });
+});
+
+describe("model-check goals", () => {
+  const file = resolve(import.meta.dirname, "fixtures/reaches.spec.ts");
+  const run = (...argv: string[]) => runCommand(cli, ["model-check", file, ...argv], { captureLogs: true });
+  it("prints each goal and fails when one is unreached", async () => {
+    const result = await run();
+    expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("reach five: reached");
+    expect(result.logs.entries.map(entry => String(entry.message)).join("\n")).toContain("reach nine: unreached");
+    expect(result.exitCode).toBe(1);
+  });
+  it("selects a goal by name", async () => {
+    const result = await run("--only", "five");
+    expect(result.exitCode).toBe(0);
+  });
+  it("refuses goals with --engine tla", async () => {
+    expect((await run("--engine", "tla")).exitCode).toBe(1);
+  });
+});
