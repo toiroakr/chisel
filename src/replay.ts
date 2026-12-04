@@ -44,7 +44,64 @@ export interface MachineReplayReport<State, Command> {
   readonly states: number;
   readonly reason?: string | undefined;
   // The first sequence after which the code and the machine disagree: its last step is where.
+  // Present only with `calibrate`, and only where the replay did not fail.
+  readonly calibration?: ReplayCalibration<State>;
   readonly failure?: { readonly trace?: number; readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
+}
+
+// A state of a trace the subject was reset to with one value changed, and read back equal to the state the trace holds,
+// so the comparison cannot tell that value: `path` is the field (`lines[0].qty`), `to` what it was changed to (`undefined`: dropped).
+export interface CalibrationGap<State> {
+  readonly trace: number;
+  readonly step: number;
+  readonly path: string;
+  readonly from: unknown;
+  readonly to: unknown;
+  readonly state: State;
+}
+
+export interface ReplayCalibration<State> {
+  // `calibrated`: every change was rejected; `gaps`: some was accepted; `undetermined`: a trace could not be calibrated (`skipped` says why) or nothing could be changed.
+  readonly status: "calibrated" | "gaps" | "undetermined";
+  readonly checked: number;
+  readonly gaps: readonly CalibrationGap<State>[];
+  readonly skipped: readonly { readonly trace: number; readonly reason: string }[];
+  readonly reason?: string;
+}
+
+const same = (a: unknown, b: unknown) => deepEqual(a, b);
+const DROPPED = Symbol("dropped");
+
+// Every state one value away from `value`, with the place and what was there: a number by one, a boolean flipped, a string or
+// enum value replaced by one the machine has at that place, a field dropped.
+function changesOf(value: unknown, alternatives: (path: string) => unknown[], path = ""): { path: string; from: unknown; to: unknown; whole: unknown }[] {
+  const out: { path: string; from: unknown; to: unknown; whole: unknown }[] = [];
+  const at = (to: unknown, pathHere: string, from: unknown, whole: (replacement: unknown) => unknown) => out.push({ path: pathHere, from, to: to === DROPPED ? undefined : to, whole: whole(to) });
+  const leaf = (item: unknown, pathHere: string, whole: (replacement: unknown) => unknown) => {
+    if (typeof item === "number") { at(item + 1, pathHere, item, whole); at(item - 1, pathHere, item, whole); }
+    else if (typeof item === "bigint") { at(item + 1n, pathHere, item, whole); at(item - 1n, pathHere, item, whole); }
+    else if (typeof item === "boolean") at(!item, pathHere, item, whole);
+    else if (typeof item === "string") { for (const other of alternatives(pathHere)) if (other !== item) at(other, pathHere, item, whole); at(`${item}x`, pathHere, item, whole); }
+    else if (item !== null && typeof item === "object" && typeof (item as { plus?: unknown }).plus === "function" && typeof (item as { minus?: unknown }).minus === "function") {
+      const number = item as { plus(n: number): unknown; minus(n: number): unknown };
+      at(number.plus(1), pathHere, item, whole); at(number.minus(1), pathHere, item, whole);
+    }
+  };
+  const walk = (item: unknown, pathHere: string, whole: (replacement: unknown) => unknown) => {
+    if (Array.isArray(item)) item.forEach((element, index) => walk(element, `${pathHere}[${index}]`, replacement => whole(item.map((other, place) => place === index ? replacement : other))));
+    else if (item !== null && typeof item === "object" && Object.getPrototypeOf(item) === Object.prototype) {
+      for (const [key, inner] of Object.entries(item)) {
+        const here = pathHere === "" ? key : `${pathHere}.${key}`;
+        const rebuilt = (replacement: unknown) => whole(replacement === DROPPED
+          ? Object.fromEntries(Object.entries(item).filter(([other]) => other !== key))
+          : { ...item, [key]: replacement });
+        at(DROPPED, here, inner, rebuilt);
+        walk(inner, here, rebuilt);
+      }
+    } else leaf(item, pathHere, whole);
+  };
+  walk(value, path, replacement => replacement);
+  return out;
 }
 
 interface Node<State, Command> {
@@ -85,6 +142,8 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     readonly maxOutcomes?: number;
     readonly domainLimit?: number;
     readonly traces?: readonly { readonly states: readonly Record<string, unknown>[] }[];
+    // With `traces`: check that the comparison can tell each value of each state apart (see `ReplayCalibration`).
+    readonly calibrate?: boolean;
   } = {}): Promise<MachineReplayReport<State, Command>> {
   if (!isMachine(target) && !isMachineSpecification(target)) throw new SpecificationError("replayMachine takes a machine or its specification");
   const specification = (isMachineSpecification(target) ? target : specifyMachine(target as Machine<State, Command>)) as MachineSpecification<State, Command>;
@@ -93,6 +152,8 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     if (typeof subject[name] !== "function") throw new SpecificationError(`The subject has no ${name} function`);
   }
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
+  if (options.calibrate !== undefined && typeof options.calibrate !== "boolean") throw new SpecificationError("calibrate must be a boolean");
+  if (options.calibrate === true && options.traces === undefined) throw new SpecificationError("calibrate needs traces to change a value of");
   const injectFaults = options.faults ?? options.traces === undefined;
   const maxReplays = positiveLimit(options.maxReplays, 10000, "maxReplays");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
@@ -148,10 +209,40 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
   });
 
+  // Puts the subject in each state of a trace with one value changed and requires the state it reads back to differ from the
+  // trace's: a change it reads back equal is a value the comparison cannot tell, so a wrong observation of it would pass.
+  const calibrateAll = async (replayable: readonly { number: number; states: State[] }[], skipped: readonly { trace: number; reason: string }[]): Promise<ReplayCalibration<State>> => {
+    const gaps: CalibrationGap<State>[] = [];
+    let checked = 0;
+    let alternatives: (path: string) => unknown[] = () => [];
+    try {
+      const domain = domainOf(machine.state as AnySchema, domainLimit).values;
+      alternatives = path => [...new Set(domain.flatMap(state => changesOf(state, () => []).filter(item => item.path === path).map(item => item.from)))];
+    } catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
+    for (const { number, states } of replayable) {
+      for (const [step, state] of states.entries()) {
+        for (const change of changesOf(state, alternatives)) {
+          const changed = machine.state.parse(change.whole);
+          if (!changed.success || same(changed.value, state)) continue;
+          checked++;
+          await subject.reset(copyOf(changed.value));
+          const read = machine.state.parse(await subject.read());
+          if (read.success && same(read.value, state)) gaps.push({ trace: number, step, path: change.path, from: change.from, to: change.to, state });
+        }
+      }
+    }
+    const reason = replayable.length === 0 ? "no trace could be calibrated" : checked === 0 ? "no value of the states could be changed to another state of the machine" : undefined;
+    return { status: gaps.length > 0 ? "gaps" : skipped.length > 0 || reason !== undefined ? "undetermined" : "calibrated", checked, gaps, skipped,
+      ...(reason === undefined ? {} : { reason }) };
+  };
+
   const replayAll = async (traces: readonly { readonly states: readonly Record<string, unknown>[] }[]): Promise<MachineReplayReport<State, Command>> => {
     let total = 0;
     let why = traces.length ? undefined : "no traces";
+    const calibratable: { number: number; states: State[] }[] = [];
+    const unreadable: { trace: number; reason: string }[] = [];
     for (const [number, { states }] of traces.entries()) {
+      const before = why;
       total += states.length;
       const all = states.map(({ "mbt::actionTaken": _action, "mbt::nondetPicks": _picks, ...rest }) => machine.state.parse(rest));
       const first = all[0];
@@ -181,8 +272,12 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       if (failure !== undefined || bad !== undefined) {
         return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
       }
+      if (ch.length === states.length - 1 && why === before) calibratable.push({ number, states: [start, ...ch.map(node => node.state)] });
+      else unreadable.push({ trace: number, reason: why === before ? "the replay stopped before the end of the trace" : why! });
     }
-    return { status: why === undefined ? "passed" : "undetermined", replayed: traces.length, states: total, ...(why === undefined ? {} : { reason: why }) };
+    const status = why === undefined ? "passed" : "undetermined";
+    const calibration = options.calibrate === true ? await calibrateAll(calibratable, unreadable) : undefined;
+    return { status, replayed: traces.length, states: total, ...(why === undefined ? {} : { reason: why }), ...(calibration === undefined ? {} : { calibration }) };
   };
 
   if (options.traces !== undefined) {

@@ -401,3 +401,48 @@ describe("replaying recorded ITF traces against the production code", () => {
     expect(await v.replayMachine(flow, subjectOf().subject, { traces: [] })).toMatchObject({ status: "undetermined", reason: "no traces" });
   });
 });
+
+describe("calibrating the replay of recorded traces", () => {
+  const paid: Order = { status: "paid", charged: true };
+  const shipped: Order = { status: "shipped", charged: true };
+  const named = () => {
+    const document = toItf({ start: created, steps: [{ after: paid }, { after: shipped }] });
+    return fromItf({ ...document, vars: [...document.vars, "mbt::actionTaken"],
+      states: document.states.map((state, index) => index === 0 ? state : { ...state, "mbt::actionTaken": index === 1 ? "pay" : "ship" }) });
+  };
+
+  it("is rejected for every change when the subject reads every field back, and the report holds no gap", async () => {
+    const report = await v.replayMachine(flow, subjectOf().subject, { traces: [named()], calibrate: true });
+    expect(report).toMatchObject({ status: "passed", calibration: { status: "calibrated", gaps: [], skipped: [] } });
+    expect(report.calibration!.checked).toBeGreaterThan(0);
+  });
+
+  it("names the field, the trace and the step where the subject reads one field back as a constant", async () => {
+    const { subject } = subjectOf();
+    const blind: v.MachineSubject<Order, OrderCommand> = { ...subject, read: async () => ({ ...(await subject.read()), charged: true }) };
+    const { calibration } = await v.replayMachine(flow, blind, { traces: [named()], calibrate: true });
+    expect(calibration!.status).toBe("gaps");
+    expect(calibration!.gaps.map(gap => [gap.trace, gap.step, gap.path, gap.from, gap.to])).toStrictEqual([[0, 1, "charged", true, false], [0, 2, "charged", true, false]]);
+  });
+
+  it("keeps the report of a replay without the option exactly as before", async () => {
+    expect(await v.replayMachine(flow, subjectOf().subject, { traces: [named()] })).toStrictEqual({ status: "passed", replayed: 1, states: 3 });
+  });
+
+  it("does not calibrate a trace that is undetermined, and says why", async () => {
+    const lost = fromItf(toItf({ start: created, steps: [{ after: paid }] }));
+    const { status, calibration } = await v.replayMachine(flow, subjectOf().subject, { traces: [lost, named()], calibrate: true });
+    expect(status).toBe("undetermined");
+    expect(calibration).toMatchObject({ status: "undetermined", skipped: [{ trace: 0 }] });
+    expect(calibration!.skipped[0]!.reason).not.toBe("");
+  });
+
+  it("is not run where the replay failed, and needs traces", async () => {
+    const report = await v.replayMachine(flow, subjectOf({ shipsBeforePayment: true }).subject, { traces: [fromItf({ ...toItf({ start: created, steps: [{ after: created }] }), vars: ["status", "charged", "mbt::actionTaken"],
+      states: [toItf({ start: created, steps: [] }).states[0]!, { ...toItf({ start: created, steps: [{ after: created }] }).states[1]!, "mbt::actionTaken": "ship" }] })], calibrate: true });
+    expect(report.status).toBe("failed");
+    expect(report.calibration).toBeUndefined();
+    await expect(v.replayMachine(flow, subjectOf().subject, { calibrate: true })).rejects.toThrow("calibrate needs traces");
+    await expect(v.replayMachine(flow, subjectOf().subject, { traces: [], calibrate: "yes" as never })).rejects.toThrow("calibrate must be a boolean");
+  });
+});
