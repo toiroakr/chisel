@@ -99,6 +99,27 @@ describe("fold in a machine update", { timeout: 60_000 }, () => {
     expect(report.status).toBe("undetermined");
     expect(report.reason).toContain("could not be validated");
   });
+  it("checks the seed against the range too", async () => {
+    const machine = c.machine("seed out of range", { state: State, command: c.boolean(), initial: [{ xs: [1], base: 0, total: 0, seen: false }],
+      update: ((state: never) => ({ state: { xs: (state as { xs: unknown }).xs, base: 0, total: c.fold(Item, c.int().min(0).max(5), (state as { xs: never }).xs, 7 as never, sum as never), seen: false } })) as never });
+    const spec = v.specifyMachine(machine);
+    expect(v.checkMachine(spec).status).toBe("broken");
+    const report = await v.checkMachineTla(spec);
+    expect(report.status).toBe("undetermined");
+    expect(report.reason).toContain("could not be validated");
+  });
+  it("checks the invariant of a boolean accumulator", async () => {
+    const Never = c.boolean().refine(v => (v as unknown as { $eq(o: unknown): never }).$eq(false));
+    const machine = (elements: number[]) => c.machine("boolean accumulator", { state: State, command: c.boolean(), initial: [{ xs: elements, base: 0, total: 0, seen: false }],
+      update: ((state: never) => ({ state: { xs: (state as { xs: unknown }).xs, base: 0, total: 0, seen: c.fold(Item, Never, (state as { xs: never }).xs, false as never,
+        ((_accumulator: unknown, element: unknown) => c.choose((element as { $eq(o: unknown): never }).$eq(2), true, false)) as never) } })) as never });
+    await agree(v.specifyMachine(machine([0, 1])), "held");
+    const refused = v.specifyMachine(machine([0, 2]));
+    expect(v.checkMachine(refused).status).toBe("broken");
+    const report = await v.checkMachineTla(refused);
+    expect(report.status, report.reason).toBe("undetermined");
+    expect(report.reason).toContain("could not be validated");
+  });
   it("is read by the interleaving check too", async () => {
     const machine = machineWith("interleaved", state => folded(state, sum));
     const spec = v.specifyMachine(machine, { invariants: [c.invariant<S>("total at most 3", state => (state.total as unknown as Term).$lte(3))] });
