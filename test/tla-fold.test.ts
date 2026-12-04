@@ -73,16 +73,31 @@ describe("fold in a machine update", { timeout: 60_000 }, () => {
     await agree(spec(5), "broken");
     await agree(spec(6), "held");
   });
-  it("matches the step-by-step run that leaves the schema of the accumulator: undetermined, naming the fold", async () => {
-    // The sum of <<2, 2, 2>> passes 5 on the way, though a total of 6 would fit: TypeScript refuses at the third step, and a translation that
-    // saw only the last value could not tell.
-    const Bounded = c.int().min(0).max(5);
-    const machine = c.machine("bounded accumulator", { state: State, command: c.boolean(), initial: [{ xs: [2, 2, 2], base: 0, total: 0, seen: false }],
-      update: ((state: never) => ({ state: { xs: (state as { xs: unknown }).xs, base: 0, total: c.fold(Item, Bounded, (state as { xs: never }).xs, 0 as never, sum as never), seen: false } })) as never });
+  const withAccumulator = (name: string, schema: ReturnType<typeof c.int>, xs: number[][], step = sum) =>
+    c.machine(name, { state: State, command: c.boolean(), initial: xs.map(list => ({ xs: list, base: 0, total: 0, seen: false })),
+      update: ((state: never) => ({ state: { xs: (state as { xs: unknown }).xs, base: 0, total: c.fold(Item, schema, (state as { xs: never }).xs, 0 as never, step as never), seen: false } })) as never });
+  it("holds a fold whose accumulator has a range the steps stay in", async () => {
+    const machine = withAccumulator("ranged accumulator", c.int().min(0).max(100), [[], [1, 2], [2, 0, 1]]);
+    await agree(v.specifyMachine(machine), "held");
+  });
+  it("reports a step that leaves the range as TypeScript refuses it, though the last total would fit: undetermined, never held", async () => {
+    // The steps go 2, 4, 6 against a range of 0 to 5: TypeScript refuses at the third. A translation that checked only the final value would
+    // accept a sum of 6 under a limit of 6, and one that skipped the check would call this held.
+    const machine = withAccumulator("leaves the range", c.int().min(0).max(5), [[2, 2, 2]]);
     const spec = v.specifyMachine(machine);
+    expect(v.checkMachine(spec).status).toBe("broken");
     const report = await v.checkMachineTla(spec);
     expect(report.status).toBe("undetermined");
-    expect(report.reason).toContain("fold element and accumulator schema validation");
+    expect(report.reason).toContain("could not be validated");
+  });
+  it("meets a step the next step ignores: the range is checked on every value the operator is handed", async () => {
+    // The step answers the element and never reads the accumulator, so a lazily evaluated argument would never be forced; 2 is out of 0..1 and the last step answers 0.
+    const machine = withAccumulator("ignored step", c.int().min(0).max(1), [[1, 2, 0]], (_accumulator, element) => element as never);
+    const spec = v.specifyMachine(machine);
+    expect(v.checkMachine(spec).status).toBe("broken");
+    const report = await v.checkMachineTla(spec);
+    expect(report.status).toBe("undetermined");
+    expect(report.reason).toContain("could not be validated");
   });
   it("is read by the interleaving check too", async () => {
     const machine = machineWith("interleaved", state => folded(state, sum));
