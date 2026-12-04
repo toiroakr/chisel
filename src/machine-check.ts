@@ -3,6 +3,8 @@ import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachineOutcomes } from "./machine.js";
 import type { Machine, MachineExecution, MachineStep } from "./machine.js";
+import { findLasso } from "./liveness.js";
+import type { Edge } from "./liveness.js";
 import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
@@ -20,6 +22,9 @@ export interface MachineSpecification<State, Command> {
   readonly reaches: readonly Reach[];
   // Where the machine may rest: a state that is not terminal and that no command changes is stuck (`checkMachine`).
   readonly terminal?: unknown;
+  readonly liveness: readonly LeadsTo[];
+  // The tags of the commands that must eventually run, with every effect succeeding, while they stay enabled (`checkMachine`'s weak fairness).
+  readonly fair: readonly string[];
   readonly requires: Readonly<Record<string, unknown>>;
   readonly columns: readonly string[];
   readonly crashes: boolean;
@@ -31,6 +36,18 @@ export interface Reach {
   readonly kind: "reach";
   readonly name: string;
   readonly holds: unknown;
+}
+
+// "Whenever the premise holds the conclusion holds then or later": a named pair of predicates over the state, checked on the settled states.
+export interface LeadsTo {
+  readonly kind: "leadsTo";
+  readonly name: string;
+  readonly premise: unknown;
+  readonly conclusion: unknown;
+}
+
+export function leadsTo<T>(name: string, premise: (state: TermOf<T>) => unknown, conclusion: (state: TermOf<T>) => unknown): LeadsTo {
+  return { kind: "leadsTo", name, premise: premise(selfTerm<T>()), conclusion: conclusion(selfTerm<T>()) };
 }
 
 export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown): Reach {
@@ -57,6 +74,11 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // The states the machine may end in (`state => state.phase.$eq("closed")`). With it, `checkMachine` reports as `broken`, with the shortest commands to it,
   // a reachable state that is not terminal and that no command changes.
   readonly terminal?: (state: TermOf<State>) => unknown;
+  // `leadsTo(name, premise, conclusion)`: `checkMachine` reports as `broken`, with a lasso (the commands to a state where the premise holds and the conclusion
+  // does not, then commands that repeat forever without the conclusion), a run that never reaches the conclusion once the premise has held.
+  readonly liveness?: readonly LeadsTo[];
+  // The commands (by tag) a run may not put off forever while they could change the state with every effect succeeding.
+  readonly fair?: readonly NoInfer<CommandTags<Command>>[];
   readonly requires?: Requires<State, Command>;
   readonly columns?: readonly (keyof State & string)[];
   // Also explore the process dying before the first effect of a command and after each effect.
@@ -65,7 +87,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // one copy per command listed.
   readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number };
 } = {}): MachineSpecification<State, Command> {
-  const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? []].map(item => item.name);
+  const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
   if (repeated !== undefined) throw new SpecificationError(`Machine ${machine.name} names property ${repeated} more than once`);
   for (const transition of properties.transitions ?? []) {
@@ -73,6 +95,10 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   }
   const commandSchema = machine.command as AnySchema;
   const tags = isVariantsSchema(commandSchema) ? commandSchema.variantTags : [];
+  if ((properties.fair?.length ?? 0) > 0 && (properties.liveness?.length ?? 0) === 0) throw new SpecificationError(`Machine ${machine.name} declares fair without liveness to state it for`);
+  for (const tag of properties.fair ?? []) {
+    if (isVariantsSchema(commandSchema) && !tags.includes(tag)) throw new SpecificationError(`Machine ${machine.name} declares no command ${tag}`);
+  }
   const requires: Record<string, unknown> = {};
   for (const [tag, precondition] of Object.entries(properties.requires ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
     if (!tags.includes(tag)) throw new SpecificationError(`Machine ${machine.name} declares no command ${tag}`);
@@ -97,6 +123,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
     invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
+    liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }) };
 }
@@ -113,6 +140,8 @@ export interface MachineTrace<State, Command> {
   readonly commands: readonly Command[];
   readonly steps: readonly MachineStep<State, Command>[];
   readonly reason: string;
+  // A lasso: the commands from this index on repeat forever.
+  readonly loop?: number;
 }
 
 // "unknown" is a cell no command run reached, such as one cut off by a limit.
@@ -179,14 +208,16 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const commands = domainOf(specification.machine.command as AnySchema, domainLimit);
   const commandList = commands.values as Command[];
-  const seen = new Map<string, State[]>();
+  const seen = new Map<string, { state: State; index: number }[]>();
   let stateCount = 0;
   const queue: { state: State; depth: number; start: State; parent?: number; command?: Command; steps: readonly MachineStep<State, Command>[] }[] = [];
   const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
-  const contains = (state: State) => (seen.get(keyOf(state)) ?? []).some(other => deepEqual(other, state));
+  const indexOf = (state: State) => (seen.get(keyOf(state)) ?? []).find(other => deepEqual(other.state, state))?.index;
+  const contains = (state: State) => indexOf(state) !== undefined;
+  // Called just before the state is pushed on the queue, so its index is the queue's length.
   const remember = (state: State) => {
     const key = keyOf(state);
-    seen.set(key, [...seen.get(key) ?? [], state]);
+    seen.set(key, [...seen.get(key) ?? [], { state, index: queue.length }]);
     stateCount++;
   };
   const pathTo = (index: number) => {
@@ -254,10 +285,16 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     })) })),
   } };
   let transitions = 0;
+  const liveness = specification.liveness.length > 0;
+  const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
+  const unreadNodes: boolean[] = [];
+  const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
   for (let index = 0; index < queue.length; index++) {
     const path = queue[index]!;
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
     let moves: boolean | undefined = false;
+    const edges: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[] = [];
+    graph[index] = edges;
     for (const [commandIndex, command] of commandList.entries()) {
       for (const outcome of runMachineOutcomes(specification.machine, path.state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
         transitions++;
@@ -294,9 +331,11 @@ export function checkMachine<State, Command>(specification: MachineSpecification
             precondition === undefined ? undefined : checks(precondition, { state: path.state, command }));
         }
         const next = result.state;
+        const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !deepEqual(path.state, next), unchanged: deepEqual(path.state, next), payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
         steps.forEach((step, count) => observe(step.after, path.start, () => trace(index, command, steps.slice(0, count + 1))));
-        if (contains(next)) continue;
+        const known = indexOf(next);
+        if (known !== undefined) { edge(known); continue; }
         if (path.depth === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           continue;
@@ -307,8 +346,10 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         }
         remember(next);
         queue.push({ state: next, depth: path.depth + 1, start: path.start, parent: index, command, steps });
+        edge(queue.length - 1);
       }
     }
+    unreadNodes[index] = moves === undefined;
     if (moves === false && specification.terminal !== undefined && commands.exhaustive) {
       let terminal: boolean | undefined;
       try { terminal = checks(specification.terminal, path.state); }
@@ -318,6 +359,33 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       }
       if (terminal === false) return { status: "broken", states: stateCount, transitions,
         counterexample: { start: path.start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) };
+    }
+  }
+  if (liveness && commands.exhaustive) {
+    for (const property of specification.liveness) {
+      const known = (rule: unknown, node: number): boolean | undefined => {
+        try { return checks(rule, queue[node]!.state); }
+        catch (error) {
+          if (!(error instanceof EvaluationLimit)) throw error;
+          incomplete ??= error.message;
+          return undefined;
+        }
+      };
+      const unknown = specification.fair.find(tag => !commandList.some(command => nameOf(command) === tag));
+      if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
+      const lasso = findLasso({ edges: graph, unread: unreadNodes, fair: specification.fair,
+        premise: queue.map((_item, node) => known(property.premise, node) === true),
+        avoided: queue.map((_item, node) => known(property.conclusion, node) === false) });
+      if (lasso === undefined) continue;
+      const prefix = pathTo(lasso.start);
+      const walked = [...lasso.approach, ...lasso.cycle];
+      const stalled = lasso.cycle.every(edge => edge.unchanged);
+      return { status: "broken", states: stateCount, transitions,
+        counterexample: { start: queue[lasso.start]!.start, commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
+          steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
+          reason: `Liveness ${property.name} broken: the premise holds and the conclusion never does if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
+            (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${specification.fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") },
+        ...reachedOf(false) };
     }
   }
   if (!commands.exhaustive) incomplete ??= `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
