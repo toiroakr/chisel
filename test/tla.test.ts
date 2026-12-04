@@ -218,6 +218,19 @@ describe("TLA+ translation of executable machines", () => {
       expect(compiler.value([0], new Map())).toBe("<<0>>");
     });
 
+    it("refuses -0 in a map body and a non-NFC constant of includes, where TypeScript compares exactly", () => {
+      const Item = c.int().min(-1).max(1);
+      const mapped = v.specifyMachine(c.machine("mapped zero", { state: c.array(Item).max(1), command: c.boolean(), initial: [[0]],
+        update: state => ({ state: c.map(Item, Item, state as never, () => -0 as never) }) as never }));
+      expect(() => v.toTla(mapped)).toThrow("negative zero inside an array or a record");
+      type Term = { $includes(other: unknown): never };
+      const Name = c.enum(["\u00e9"] as const);
+      const including = (constant: string) => v.specifyMachine(c.machine("includes text", { state: c.array(Name).max(1), command: c.boolean(), initial: [["\u00e9"]], update: state => ({ state }) }),
+        { invariants: [c.invariant<string[]>("holds it", state => (state as never as Term).$includes(constant))] });
+      expect(() => v.toTla(including("e\u0301"))).toThrow("in NFC");
+      expect(v.toTla(including("\u00e9")).source).toContain("\u00e9");
+    });
+
     it("keeps the refusal where TypeScript and TLC would disagree: a list holding -0 is not the list holding 0 to TypeScript, and is one to TLC", async () => {
       const State = c.array(c.int().min(-1).max(1)).max(1);
       type Term = { $eq(other: unknown): never };

@@ -453,8 +453,12 @@ export class Compiler {
   value(value: unknown, names: Names, result = false, target?: AnySchema): string {
     const collection = Array.isArray(value) || (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && nodeOf(value) === undefined && !result && !isEffectRecord(value));
     if (!collection) return this.written(value, names, result, target);
+    return this.exactly(() => this.written(value, names, result, target));
+  }
+
+  private exactly<T>(write: () => T): T {
     this.nested++;
-    try { return this.written(value, names, result, target); } finally { this.nested--; }
+    try { return write(); } finally { this.nested--; }
   }
 
   private written(value: unknown, names: Names, result: boolean, target?: AnySchema): string {
@@ -501,7 +505,7 @@ export class Compiler {
       }
       const sequence = this.value(node.values, names);
       const index = `index${this.next++}`;
-      const body = this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]), false, node.output as AnySchema);
+      const body = this.exactly(() => this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]), false, node.output as AnySchema));
       return `[${index} \\in 1..Len(${sequence}) |-> ${body}]`;
     }
     if (node?.kind === "fold") {
@@ -900,7 +904,8 @@ export class Compiler {
     }
     if (rule.kind === "relation") {
       const operands = new Map([...names, ["", self]]);
-      const subject = this.value(rule.subject, operands), other = this.value(rule.other, operands);
+      // hasKey and includes compare the key or element exactly (`deepEqual`), so a constant is written as inside an array.
+      const subject = this.value(rule.subject, operands), other = this.exactly(() => this.value(rule.other, operands));
       if (rule.relation === "hasKey") return `(${other} \\in DOMAIN ${subject})`;
       if (rule.relation === "includes") {
         const held = this.shapeOf(rule.subject, names), looked = this.shapeOf(rule.other, names);
