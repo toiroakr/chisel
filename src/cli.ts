@@ -414,7 +414,6 @@ const modelCheckCommand = defineCommand({
     if (resting && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
-    if (live && args.outItf !== undefined) throw new Error(`--out-itf does not write the liveness counterexample of ${live.name}: an ITF trace has no loop to show where the repeated commands begin`);
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);

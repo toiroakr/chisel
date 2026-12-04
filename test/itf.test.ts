@@ -17,6 +17,30 @@ const counterexample = () => {
   return report.counterexample;
 };
 
+describe("ITF loop", () => {
+  const lasso = { start: { n: 0 }, steps: [{ after: { n: 1 } }, { after: { n: 2 } }, { after: { n: 1 } }] };
+  it("writes loopState as loop and reads it back", () => {
+    const document = toItf({ ...lasso, loopState: 1 });
+    expect(document.loop).toBe(1);
+    expect(fromItf(JSON.stringify(document)).loop).toBe(1);
+    expect(Object.keys(document)).toStrictEqual(["#meta", "vars", "loop", "states"]);
+  });
+  it("leaves loop out of a finite trace", () => {
+    expect("loop" in toItf(lasso)).toBe(false);
+    expect("loop" in fromItf(JSON.stringify(toItf(lasso)))).toBe(false);
+  });
+  it("takes the command index as the state only when each command is one step", () => {
+    expect(toItf({ ...lasso, commands: [1, 2, 3], loop: 1 }).loop).toBe(1);
+    expect(() => toItf({ ...lasso, commands: [1, 2], loop: 1 })).toThrow("loopState");
+    expect(toItf({ ...lasso, commands: [1, 2], loop: 2, loopState: 1 }).loop).toBe(1);
+  });
+  it("refuses a loop that is no state", () => {
+    for (const loopState of [4, -1, 1.5]) expect(() => toItf({ ...lasso, loopState })).toThrow("no state");
+    expect(() => toItf({ ...lasso, loopState: 0 })).toThrow("not a lasso");
+    expect(() => fromItf({ "#meta": { format: "ITF" }, vars: ["n"], states: [{ n: 1 }], loop: 1 })).toThrow("no index");
+  });
+});
+
 describe("ITF trace export", () => {
   it("writes the shortest counterexample with one more state than it has steps", () => {
     const trace = counterexample();
