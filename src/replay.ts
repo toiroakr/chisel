@@ -99,7 +99,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const commands = domainOf(machine.command as AnySchema, options.traces === undefined ? domainLimit : 1);
+  const commands = domainOf(machine.command as AnySchema, domainLimit);
 
   const nodes: Node<State, Command>[] = [];
   const known = new Map<string, State[]>();
@@ -154,20 +154,20 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     let why = traces.length === 0 ? "no traces" : undefined;
     for (const [number, { states }] of traces.entries()) {
       total += states.length;
-      let where = `Trace ${number}`;
-      const parsed = states.map(record => machine.state.parse(Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith("mbt::")))));
-      const steps: ReplayStep<State, Command>[] = [];
+      const parsed = states.map(({ "mbt::actionTaken": _action, "mbt::nondetPicks": _picks, ...rest }) => {
+        const whole = machine.state.parse(rest);
+        return whole.success || !("state" in rest) ? whole : machine.state.parse(rest["state"]);
+      });
       const first = parsed[0];
       if (!first?.success || !machine.initial.some(initial => deepEqual(initial, first.value))) {
-        why ??= `${where} starts at no initial state`;
+        why ??= `Trace ${number} starts at no initial state`;
         continue;
       }
       const start = first.value;
-      const fail = (reason: string): MachineReplayReport<State, Command> =>
-        ({ status: "failed", replayed: number + 1, states: total, failure: { trace: number, start, steps, reason: `${where}: ${reason}` } });
-      await subject.reset(copyOf(start));
-      let current = start;
-      for (let index = 1; index < states.length; index++) {
+      const chain: Node<State, Command>[] = [];
+      let where = "";
+      let mismatch: string | undefined;
+      for (let index = 1; index < states.length && mismatch === undefined; index++) {
         const next = parsed[index]!;
         where = `Trace ${number}, step ${index}`;
         const action = states[index]!["mbt::actionTaken"];
@@ -178,23 +178,18 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           break;
         }
         const label = labelOf(command.value);
-        let result: MachineExecution<State, Command>;
-        let refused = false;
-        try { result = runMachine(machine, current, command.value, { maxCommands }); refused = refusedIn(result.steps); }
-        catch (error) {
-          if (!(error instanceof EvaluationLimit || error instanceof MachineLimitError)) return fail(`${label} fails: ${error}`);
-          why ??= `${where}: ${error.message}`;
-          break;
+        try {
+          const result = runMachine(machine, chain.at(-1)?.state ?? start, command.value, { maxCommands });
+          if (deepEqual(result.state, next.value)) chain.push({ state: next.value, start, faults: [], command: command.value, mayThrow: refusedIn(result.steps) });
+          else mismatch = `after ${label} the trace has ${show(next.value)}, the machine ${show(result.state)}`;
+        } catch (error) {
+          if (!(error instanceof EvaluationLimit || error instanceof MachineLimitError)) mismatch = `${label}: ${error}`;
+          else { why ??= `${where}: ${error.message}`; break; }
         }
-        if (!deepEqual(result.state, next.value)) return fail(`after ${label} the trace has ${show(next.value)}, the machine ${show(result.state)}`);
-        let threw: string | undefined;
-        try { await subject.run(command.value, []); } catch (error) { threw = `${error}`; }
-        const read = machine.state.parse(await subject.read());
-        steps.push({ command: command.value, faults: [], expected: next.value, ...(read.success && { actual: read.value }), ...(threw !== undefined && { threw }) });
-        if (threw !== undefined && !refused) return fail(`${label} threw ${threw}`);
-        if (!read.success || !deepEqual(next.value, read.value)) return fail(`after ${label} the trace has ${show(next.value)}, the subject ${show(read.success && read.value)}`);
-        current = next.value;
       }
+      const failure = await replay(start, chain);
+      if (failure !== undefined) return { status: "failed", replayed: number + 1, states: total, failure: { ...failure, trace: number } };
+      if (mismatch !== undefined) return { status: "failed", replayed: number + 1, states: total, failure: { trace: number, start, steps: [], reason: `${where}: ${mismatch}` } };
     }
     return why === undefined
       ? { status: "passed", replayed: traces.length, states: total }
