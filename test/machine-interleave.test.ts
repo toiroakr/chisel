@@ -455,6 +455,18 @@ describe("a state with a field that may be left out", () => {
     expect(report.states).toBe(0);
   });
 
+  it("compares the translation on the states reachable from the starts when the check runs from them", async () => {
+    const specification = v.specifyMachine(withNote());
+    const seen: unknown[] = [];
+    const starts = [{ n: 1 }];
+    const report = await v.checkInterleavingsTla(specification, { copies: [{ type: "go" }], starts, validate: async (declared, module) => {
+      seen.push(declared.machine.initial);
+      return validateTranslation(declared, module);
+    } });
+    expect(seen).toStrictEqual([starts]);
+    expect(report.status).toBe("held");
+  });
+
   it("answers undetermined, not held, when the translation could not be compared", async () => {
     const specification = v.specifyMachine(withNote());
     const report = await v.checkInterleavingsTla(specification, { copies: [{ type: "go" }],

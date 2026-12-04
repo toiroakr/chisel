@@ -311,7 +311,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   const domains = domainLines(specification, options);
   if (domains.length > 0) {
     const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
-    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(specification, { ...module, source: [module.source, ...domains].join("\n") });
+    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), { ...module, source: [module.source, ...domains].join("\n") });
     if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
     if (validated.kind === "mismatch") return { status: "mismatch", states: 0, validation: validated.validation, mismatches: validated.mismatches, module, reason: mismatchReason(validated.mismatches) };
     validation = validated.validation;
@@ -337,6 +337,13 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
       : /^Trans\d+$/.test(violated) ? `${specification.name} moved the state in a way ${specification.transitions[Number(violated.slice(5))]?.name} does not allow` : violated };
   return { status: "undetermined", states: result.distinctStates, module, ...seen,
     reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
+}
+
+// The pairs the translation is compared on are drawn from the states reachable from the machine's initial states, which are the starts where the check runs from them.
+function validatedFrom<State, Command>(specification: MachineSpecification<State, Command>, starts: readonly State[] | undefined): MachineSpecification<State, Command> {
+  if (starts === undefined) return specification;
+  const initial = starts.map(value => { const parsed = specification.machine.state.parse(value); return parsed.success ? parsed.value : value; });
+  return { ...specification, machine: { ...specification.machine, initial } };
 }
 
 // The two domain lines `validateTranslation` compares with TypeScript's enumeration; none where the commands cannot be enumerated.
