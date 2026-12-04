@@ -5,13 +5,14 @@ import { fileURLToPath } from "node:url";
 import { runCommand } from "@politty/zod";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { cli } from "../src/cli.js";
 import { fromItf, toItf } from "../src/verification.js";
 
 import { broken } from "./fixtures/itf-counter.spec.js";
 
 const counterexample = () => {
-  const report = c.checkMachine(broken);
+  const report = v.checkMachine(broken);
   if (report.counterexample === undefined) throw new Error("expected a counterexample");
   return report.counterexample;
 };

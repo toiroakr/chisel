@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import "../src/decimal.js";
 import { Decimal } from "decimal.js";
 import { Compiler } from "../src/tla.js";
@@ -9,11 +10,11 @@ const invariantOf = (name: string, rule: (state: any) => any) => c.invariant<any
 
 // A machine that leaves its state as it is, so that what is checked is the invariant on the initial states and the translation of the values.
 const resting = (label: string, state: any, initial: any[], invariants: any[]) =>
-  c.specifyMachine(c.machine(label, { state, command: c.boolean(), initial, update: (s: any) => ({ state: s }) }), { invariants });
+  v.specifyMachine(c.machine(label, { state, command: c.boolean(), initial, update: (s: any) => ({ state: s }) }), { invariants });
 
 const agree = async (spec: any, status: "held" | "broken") => {
-  expect(c.checkMachine(spec).status).toBe(status);
-  const report = await c.checkMachineTla(spec);
+  expect(v.checkMachine(spec).status).toBe(status);
+  const report = await v.checkMachineTla(spec);
   expect(report.status).toBe(status);
   expect(report.validation?.status).toBe("validated");
 };
@@ -62,7 +63,7 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
   });
 
   it("refuses a decimal constant whose unit count leaves 32 bits", async () => {
-    const report = await c.checkMachineTla(resting("too many units", cents, [price("0.01")], [invariantOf("huge", s => s.price.$lt(D("30000000.00")))]));
+    const report = await v.checkMachineTla(resting("too many units", cents, [price("0.01")], [invariantOf("huge", s => s.price.$lt(D("30000000.00")))]));
     expect(report.status).toBe("undetermined");
     expect(JSON.stringify(report)).toContain("TLC reads integers");
   });
@@ -70,7 +71,7 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
   describe("a decimal written in an update", () => {
     const Money = c.decimal(2).min(D("0")).max(D("0.05"));
     const Wallet = c.object({ balance: Money });
-    const moving = (label: string, step: (state: any) => any, initial = "0.02") => c.specifyMachine(c.machine(label, {
+    const moving = (label: string, step: (state: any) => any, initial = "0.02") => v.specifyMachine(c.machine(label, {
       state: Wallet, command: c.boolean(), initial: [{ balance: D(initial) }],
       update: (state: any) => ({ state: { balance: step(state) } }),
     }), { invariants: [c.invariant<any>("within range", s => s.balance.$lte(D("0.05")))] });
@@ -99,8 +100,8 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
     it("leaves the check undetermined where the product would have digits past the field's", async () => {
       const spec = moving("too fine", state => c.arithmetic("multiply", state.balance, D("0.5")), "0.01");
       // TypeScript refuses the next state (more places than the field keeps); TLC meets an evaluation error, so it reports no verdict at all.
-      expect(c.checkMachine(spec).status).toBe("broken");
-      expect((await c.checkMachineTla(spec)).status).toBe("undetermined");
+      expect(v.checkMachine(spec).status).toBe("broken");
+      expect((await v.checkMachineTla(spec)).status).toBe("undetermined");
     });
   });
 });

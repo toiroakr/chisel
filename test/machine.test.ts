@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -16,7 +17,7 @@ function example(invariant = c.invariant<number>("at most two", state => state.$
       commands: c.choose(command.$eq("go"), ["finish" as const], [] as const),
     }),
   });
-  return c.specifyMachine(declaration, { invariants: [invariant] });
+  return v.specifyMachine(declaration, { invariants: [invariant] });
 }
 
 describe("executable state machine", () => {
@@ -31,7 +32,7 @@ describe("executable state machine", () => {
     expect(c.runMachine(orderMachine, issued.state, { type: "receive", units: 2 }).state).toStrictEqual({
       phase: "issued", ordered: 2, received: 2,
     });
-    expect(c.checkMachine(orderSpecification)).toMatchObject({ status: "held" });
+    expect(v.checkMachine(orderSpecification)).toMatchObject({ status: "held" });
   });
   it("executes emitted commands through the same reducer", () => {
     const result = c.runMachine(example().machine, 0, "go");
@@ -62,17 +63,17 @@ describe("executable state machine", () => {
       state: { phase: "issued", quantity: 1 },
       steps: [{ command: { type: "approve" } }, { command: { type: "issue" } }],
     });
-    expect(c.checkMachine(c.specifyMachine(workflow, { transitions: [c.transition<c.Infer<typeof Order>>("issued stays issued", (before, after) =>
+    expect(v.checkMachine(v.specifyMachine(workflow, { transitions: [c.transition<c.Infer<typeof Order>>("issued stays issued", (before, after) =>
       before.phase.$ne("issued").$or(after.phase.$eq("issued")))] }))).toMatchObject({ status: "held", states: 2, transitions: 4 });
   });
 
   it("checks every reachable state and both commands", () => {
-    expect(c.checkMachine(example())).toEqual({ status: "held", states: 3, transitions: 6 });
+    expect(v.checkMachine(example())).toEqual({ status: "held", states: 3, transitions: 6 });
   });
 
   it("returns the shortest command sequence to a broken invariant", () => {
     const declaration = example(c.invariant<number>("at most one", state => state.$lte(1)));
-    expect(c.checkMachine(declaration)).toMatchObject({
+    expect(v.checkMachine(declaration)).toMatchObject({
       status: "broken", counterexample: { start: 0, commands: ["go"], reason: "Invariant at most one failed" },
     });
     expect(c.runMachine(declaration.machine, 0, "go").state).toBe(2);
@@ -83,39 +84,39 @@ describe("executable state machine", () => {
       state: State, command: c.enum(["up", "down"] as const), initial: [1],
       update: (state, command) => ({ state: c.choose(command.$eq("up"), state.$plus(1), state.$minus(1)) }),
     });
-    expect(c.checkMachine(c.specifyMachine(declaration, { transitions: [c.transition<number>("never decreases", (before, after) => after.$gte(before))] }))).toMatchObject({
+    expect(v.checkMachine(v.specifyMachine(declaration, { transitions: [c.transition<number>("never decreases", (before, after) => after.$gte(before))] }))).toMatchObject({
       status: "broken", counterexample: { start: 1, commands: ["down"], steps: [{ before: 1, after: 0 }] },
     });
   });
 
   describe("maxDepth", () => {
     const Counter = c.int().min(0).max(20);
-    const counter = (limit: number) => c.specifyMachine(
+    const counter = (limit: number) => v.specifyMachine(
       c.machine("counter", { state: Counter, command: c.enum(["inc"] as const), initial: [0],
         update: state => ({ state: c.choose(state.$lt(limit), state.$plus(1), state) }) }),
       { invariants: [c.invariant<number>("below seven", state => state.$lt(7))] });
     it("finds the shortest trace of a violation within the bound", () => {
-      const report = c.checkMachine(counter(20), { maxDepth: 10 });
+      const report = v.checkMachine(counter(20), { maxDepth: 10 });
       expect(report.status).toBe("broken");
       expect(report.counterexample?.commands).toHaveLength(7);
     });
     it("is undetermined, never held, when states remain past the bound", () => {
-      expect(c.checkMachine(counter(20), { maxDepth: 5 })).toMatchObject({
+      expect(v.checkMachine(counter(20), { maxDepth: 5 })).toMatchObject({
         status: "undetermined", reason: "No violation within 5 commands; states remain beyond that depth" });
     });
     it("expands the states at the bound, so a violation one command past it is still broken", () => {
-      const report = c.checkMachine(c.specifyMachine(counter(20).machine, { invariants: [c.invariant<number>("below six", state => state.$lt(6))] }), { maxDepth: 5 });
+      const report = v.checkMachine(v.specifyMachine(counter(20).machine, { invariants: [c.invariant<number>("below six", state => state.$lt(6))] }), { maxDepth: 5 });
       expect(report.status).toBe("broken");
       expect(report.counterexample?.commands).toHaveLength(6);
     });
     it("is held when the whole state space is shallower than the bound", () => {
-      const shallow = c.specifyMachine(counter(3).machine, { invariants: [c.invariant<number>("below ten", state => state.$lt(10))] });
-      expect(c.checkMachine(shallow, { maxDepth: 10 })).toMatchObject({ status: "held", states: 4 });
-      expect(c.checkMachine(shallow, { maxDepth: 3 })).toMatchObject({ status: "held", states: 4 });
-      expect(c.checkMachine(shallow, { maxDepth: 2 })).toMatchObject({ status: "undetermined" });
+      const shallow = v.specifyMachine(counter(3).machine, { invariants: [c.invariant<number>("below ten", state => state.$lt(10))] });
+      expect(v.checkMachine(shallow, { maxDepth: 10 })).toMatchObject({ status: "held", states: 4 });
+      expect(v.checkMachine(shallow, { maxDepth: 3 })).toMatchObject({ status: "held", states: 4 });
+      expect(v.checkMachine(shallow, { maxDepth: 2 })).toMatchObject({ status: "undetermined" });
     });
     it("refuses a bound that is not a positive safe integer", () => {
-      expect(() => c.checkMachine(counter(3), { maxDepth: 0 })).toThrow("maxDepth");
+      expect(() => v.checkMachine(counter(3), { maxDepth: 0 })).toThrow("maxDepth");
     });
   });
 
@@ -125,20 +126,20 @@ describe("executable state machine", () => {
     const declaration = c.machine("pairs", { state: State, command: c.boolean(), initial: [{ items: [] }],
       update: state => ({ state }),
     });
-    expect(() => c.specifyMachine(declaration, { transitions: [
+    expect(() => v.specifyMachine(declaration, { transitions: [
       c.transition<c.Infer<typeof Item>>("pair", { each: "items" }, (before, after) => before.id.$eq(after.id)),
     ] })).toThrow("without a by field");
     const repeated = c.invariant<c.Infer<typeof State>>("duplicate", () => true);
-    expect(() => c.specifyMachine(declaration, { invariants: [repeated, repeated] })).toThrow("more than once");
+    expect(() => v.specifyMachine(declaration, { invariants: [repeated, repeated] })).toThrow("more than once");
   });
 
   it("reports bounds and open command domains as undetermined", () => {
-    expect(c.checkMachine(example(), { maxStates: 2 })).toMatchObject({ status: "undetermined", states: 2 });
+    expect(v.checkMachine(example(), { maxStates: 2 })).toMatchObject({ status: "undetermined", states: 2 });
     const open = c.machine("open", {
       state: State, command: c.string(), initial: [0],
       update: state => ({ state }),
     });
-    expect(c.checkMachine(c.specifyMachine(open))).toMatchObject({ status: "undetermined" });
+    expect(v.checkMachine(v.specifyMachine(open))).toMatchObject({ status: "undetermined" });
   });
 
   it("validates commands, resulting states, and emitted command loops", () => {
@@ -148,16 +149,16 @@ describe("executable state machine", () => {
       update: (state, command) => ({ state, commands: [command] }),
     });
     expect(() => c.runMachine(looping, 0, "go", { maxCommands: 2 })).toThrow("exceeded 2 commands");
-    expect(c.checkMachine(c.specifyMachine(looping), { maxCommands: 2 })).toMatchObject({ status: "undetermined" });
+    expect(v.checkMachine(v.specifyMachine(looping), { maxCommands: 2 })).toMatchObject({ status: "undetermined" });
     const invalid = c.machine("invalid result", {
       state: State, command: Command, initial: [2], update: state => ({ state: state.$plus(1) }),
     });
     expect(() => c.runMachine(invalid, 2, "go")).toThrow("Command 1 next state");
-    expect(() => c.checkMachine(c.specifyMachine(invalid), { maxCommands: 0 })).toThrow("maxCommands");
+    expect(() => v.checkMachine(v.specifyMachine(invalid), { maxCommands: 0 })).toThrow("maxCommands");
     const badEmission = c.machine("bad emission", { state: State, command: Command, initial: [0],
       update: state => ({ state: state.$plus(1), commands: ["unknown" as never] }),
     });
-    expect(c.checkMachine(c.specifyMachine(badEmission))).toMatchObject({
+    expect(v.checkMachine(v.specifyMachine(badEmission))).toMatchObject({
       status: "broken", counterexample: { steps: [{ before: 0, after: 1 }], reason: expect.stringContaining("Emitted command") },
     });
   });
@@ -167,10 +168,10 @@ describe("executable state machine", () => {
       state: State, command: Command, initial: [0],
       update: (state, command) => ({ state: state.$plus(1), commands: [command] }),
     });
-    const specification = c.specifyMachine(declaration, {
+    const specification = v.specifyMachine(declaration, {
       invariants: [c.invariant<number>("remains zero", state => state.$eq(0))],
     });
-    expect(c.checkMachine(specification, { maxCommands: 1 })).toMatchObject({
+    expect(v.checkMachine(specification, { maxCommands: 1 })).toMatchObject({
       status: "broken", counterexample: { reason: "Invariant remains zero failed", steps: [{ before: 0, after: 1 }] },
     });
   });
@@ -180,7 +181,7 @@ describe("executable state machine", () => {
     const declaration = c.machine("optional state", { state: State, command: c.boolean(), initial: [false],
       update: () => ({ state: undefined }),
     });
-    expect(c.checkMachine(c.specifyMachine(declaration))).toMatchObject({ status: "held", states: 2, transitions: 4 });
+    expect(v.checkMachine(v.specifyMachine(declaration))).toMatchObject({ status: "held", states: 2, transitions: 4 });
   });
 
   it("keeps checking other commands when one exceeds the execution budget", () => {
@@ -192,7 +193,7 @@ describe("executable state machine", () => {
         commands: c.choose(command.$eq("loop"), ["loop" as const], [] as const),
       }),
     });
-    expect(c.checkMachine(c.specifyMachine(declaration, { invariants: [c.invariant<number>("stays zero", state => state.$eq(0))] }), { maxCommands: 2 })).toMatchObject({
+    expect(v.checkMachine(v.specifyMachine(declaration, { invariants: [c.invariant<number>("stays zero", state => state.$eq(0))] }), { maxCommands: 2 })).toMatchObject({
       status: "broken", counterexample: { commands: ["break"], reason: "Invariant stays zero failed" },
     });
   });

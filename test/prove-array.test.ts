@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 
-const refused = (proof: c.InductiveProof) => {
+const refused = (proof: v.InductiveProof) => {
   expect(proof.status).toBe("undetermined");
   expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
   for (const item of proof.obligations) {
@@ -18,7 +19,7 @@ describe("an inductive proof of a state with an array field", () => {
   const initial = [{ items: [1, 2] }];
   const invariants: never[] = [];
   const prove = (name: string, command: c.AnySchema, update: never) =>
-    c.proveMachine(c.specifyMachine(c.machine(name, { state: State, command: command as never, initial, update }), { invariants }));
+    v.proveMachine(v.specifyMachine(c.machine(name, { state: State, command: command as never, initial, update }), { invariants }));
 
   it("proves a step that copies an array the command schema bounds as the state schema does", async () => {
     const proof = await prove("array copied", Command, ((_state: unknown, command: { xs: unknown }) => ({ state: { items: command.xs } })) as never);
@@ -53,7 +54,7 @@ describe("an inductive proof of a state with an array field", () => {
       .refine("non-negative", state => state.items.$all(item => item.$gte(0)));
     const declaration = c.machine("array invariant", { state: Bounded, command: Command, initial: [{ items: [1] }],
       update: state => ({ state: { items: state.items } }) });
-    expect(await c.proveMachine(c.specifyMachine(declaration, { invariants }))).toMatchObject({ status: "proved" });
+    expect(await v.proveMachine(v.specifyMachine(declaration, { invariants }))).toMatchObject({ status: "proved" });
   }, 60_000);
 });
 
@@ -63,7 +64,7 @@ describe("an inductive proof of a state with an array of objects", () => {
   const Command = c.object({ rows: c.array(Row).max(3) });
   const invariants: never[] = [];
   const prove = (name: string, update: never, state: c.AnySchema = Rows, initial: unknown[] = [{ rows: [{ n: 1, tag: "a" }] }]) =>
-    c.proveMachine(c.specifyMachine(c.machine(name, { state: state as never, command: Command as never, initial: initial as never, update }), { invariants }));
+    v.proveMachine(v.specifyMachine(c.machine(name, { state: state as never, command: Command as never, initial: initial as never, update }), { invariants }));
 
   it("proves a step that copies the array and one that writes rows within the element bounds", async () => {
     expect(await prove("rows copied", ((_s: unknown, command: { rows: unknown }) => ({ state: { rows: command.rows } })) as never)).toMatchObject({ status: "proved" });

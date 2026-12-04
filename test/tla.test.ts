@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { check } from "tla-ts";
 import { Compiler } from "../src/tla.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
@@ -11,23 +12,23 @@ describe("TLA+ translation of executable machines", () => {
     const machine = c.machine("nested match", { state: State, command: c.boolean(), initial: [{ inner: { tag: "off" }, flag: false }],
       update: state => ({ state: { inner: state.inner,
         flag: c.matchValue<typeof Inner, boolean>(Inner, state.inner, { off: () => true, on: () => false }) } }) });
-    const spec = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state.flag.$eq(false))] });
-    expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state.flag.$eq(false))] });
+    expect(v.checkMachine(spec)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
   it("compares null with a sequence and a record: TLC finds them different, as TypeScript does", async () => {
     const State = c.object({ nothing: c.literal(null), list: c.array(c.boolean()).max(1), record: c.object({ x: c.int().min(0).max(1) }) });
     const machine = c.machine("null kinds", { state: State, command: c.boolean(), initial: [{ nothing: null, list: [], record: { x: 0 } }], update: state => ({ state }) });
     type Term = { $ne(other: unknown): never; $eq(other: unknown): never };
-    const held = c.specifyMachine(machine, { invariants: [
+    const held = v.specifyMachine(machine, { invariants: [
       c.invariant<c.Infer<typeof State>>("apart from a sequence", state => (state.nothing as never as Term).$ne(state.list)),
       c.invariant<c.Infer<typeof State>>("apart from a record", state => (state.nothing as never as Term).$ne(state.record)),
     ] });
-    expect(c.checkMachine(held)).toMatchObject({ status: "held" });
-    expect(await c.checkMachineTla(held)).toMatchObject({ status: "held" });
-    const broken = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("same", state => (state.nothing as never as Term).$eq(state.list))] });
-    expect(c.checkMachine(broken)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken" });
+    expect(v.checkMachine(held)).toMatchObject({ status: "held" });
+    expect(await v.checkMachineTla(held)).toMatchObject({ status: "held" });
+    const broken = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("same", state => (state.nothing as never as Term).$eq(state.list))] });
+    expect(v.checkMachine(broken)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(broken)).toMatchObject({ status: "broken" });
   });
   describe("an ordering of enums, strings and booleans", () => {
     type Term = { $lt(other: unknown): never; $lte(other: unknown): never; $gt(other: unknown): never; $gte(other: unknown): never };
@@ -38,10 +39,10 @@ describe("TLA+ translation of executable machines", () => {
       initial: (Level.values as readonly string[]).flatMap(level => [false, true].map(flag => ({ level, flag }))) as never,
       update: (state, command) => ({ state: { level: c.choose((command as never as { $eq(v: boolean): never }).$eq(true), "mid" as const, "High" as const), flag: command } }) as never });
     const holding = (name: string, rule: (state: { level: Term; flag: Term }) => unknown) =>
-      c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>(name, state => rule(state as never) as never)] });
+      v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>(name, state => rule(state as never) as never)] });
     const agree = async (spec: ReturnType<typeof holding>, status: "held" | "broken") => {
-      expect(c.checkMachine(spec)).toMatchObject({ status });
-      expect(await c.checkMachineTla(spec)).toMatchObject({ status });
+      expect(v.checkMachine(spec)).toMatchObject({ status });
+      expect(await v.checkMachineTla(spec)).toMatchObject({ status });
     };
     it("holds what code point order holds", async () => {
       await agree(holding("upper case before lower case", state => state.level.$gte("High")), "held");
@@ -58,56 +59,56 @@ describe("TLA+ translation of executable machines", () => {
   it("represents null apart from an empty object", async () => {
     const State = c.object({ nothing: c.literal(null), empty: c.object({}) });
     const machine = c.machine("null", { state: State, command: c.boolean(), initial: [{ nothing: null, empty: {} }], update: state => ({ state }) });
-    const spec = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("apart", state => (state.nothing as never as { $ne(other: unknown): never }).$ne(state.empty))] });
-    expect(c.checkMachine(spec)).toMatchObject({ status: "held" });
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "held" });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("apart", state => (state.nothing as never as { $ne(other: unknown): never }).$ne(state.empty))] });
+    expect(v.checkMachine(spec)).toMatchObject({ status: "held" });
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "held" });
   });
   it("maps an array nested inside the state", async () => {
     const Item = c.boolean();
     const State = c.object({ items: c.array(Item).max(1) });
     const machine = c.machine("nested map", { state: State, command: c.boolean(), initial: [{ items: [false] }],
       update: state => ({ state: { items: c.map(Item, Item, state.items, item => c.choose(item.$eq(false), true, item)) } }) });
-    const spec = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state.items.$all(item => item.$eq(false)))] });
-    expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state.items.$all(item => item.$eq(false)))] });
+    expect(v.checkMachine(spec)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
   it("writes a negative literal operand of a product in parentheses, which TLA+ needs", async () => {
     const State = c.object({ n: c.int().min(-3).max(3) });
     const machine = c.machine("negative factor", { state: State, command: c.boolean(), initial: [{ n: 1 }],
       update: state => ({ state: { n: c.arithmetic("multiply", state.n, -1) } }) });
-    const spec = c.specifyMachine(machine);
-    expect(c.toTla(spec).source).toContain("(-1)");
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "held" });
+    const spec = v.specifyMachine(machine);
+    expect(v.toTla(spec).source).toContain("(-1)");
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "held" });
   });
   it("keeps field names that are not TLA+ identifiers", async () => {
     const State = c.object({ "foo-bar": c.boolean() });
     const machine = c.machine("field names", { state: State, command: c.boolean(), initial: [{ "foo-bar": false }],
       update: (_state, command) => ({ state: { "foo-bar": command } }) });
-    const spec = c.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state["foo-bar"].$eq(false))] });
-    expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("off", state => state["foo-bar"].$eq(false))] });
+    expect(v.checkMachine(spec)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
   it("writes an empty object as a set holding the empty set and an empty array as a sequence", async () => {
     const State = c.object({ empty: c.object({}), none: c.array(c.boolean()).max(0) });
     const machine = c.machine("empty", { state: State, command: c.boolean(), initial: [{ empty: {}, none: [] }], update: state => ({ state }) });
-    const spec = c.specifyMachine(machine);
-    expect(c.toTla(spec).source).toContain("[empty |-> {{}}, none |-> <<>>]");
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "held" });
+    const spec = v.specifyMachine(machine);
+    expect(v.toTla(spec).source).toContain("[empty |-> {{}}, none |-> <<>>]");
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "held" });
   });
   it("reads an array's length as the runtime does", async () => {
     const State = c.object({ items: c.array(c.boolean()).max(1), count: c.int().min(0).max(1) });
     const declaration = c.machine("length", { state: State, command: c.boolean(), initial: [{ items: [], count: 0 }],
       update: state => ({ state: { items: state.items, count: c.choose(state.items.$length().$eq(0), 1, 0) } }),
     });
-    const spec = c.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("zero", state => state.count.$eq(0))] });
-    expect(c.checkMachine(spec)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(spec)).toMatchObject({ status: "broken" });
+    const spec = v.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("zero", state => state.count.$eq(0))] });
+    expect(v.checkMachine(spec)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
   it("checks the same business reducer and invariant with tla-ts", async () => {
-    const translation = c.toTla(orderSpecification);
+    const translation = v.toTla(orderSpecification);
     expect(translation.source).toContain("Step(s, c) ==");
     expect(translation.source).toContain("pending' = Tail(pending) \\o");
-    expect(await c.checkMachineTla(orderSpecification)).toMatchObject({ status: "held" });
+    expect(await v.checkMachineTla(orderSpecification)).toMatchObject({ status: "held" });
   });
 
   it("reports a violated invariant in TLA+", async () => {
@@ -116,7 +117,7 @@ describe("TLA+ translation of executable machines", () => {
       state, command: c.enum(["advance"] as const), initial: [0],
       update: value => ({ state: c.choose(value.$lt(2), value.$plus(1), value) }),
     });
-    expect(await c.checkMachineTla(c.specifyMachine(declaration, { invariants: [c.invariant<number>("at most one", value => value.$lte(1))] }))).toMatchObject({
+    expect(await v.checkMachineTla(v.specifyMachine(declaration, { invariants: [c.invariant<number>("at most one", value => value.$lte(1))] }))).toMatchObject({
       status: "broken", reason: "at most one", trace: [{ state: "0" }, { state: "1" }, { state: "2" }],
     });
   });
@@ -129,10 +130,10 @@ describe("TLA+ translation of executable machines", () => {
       initial: [{ orders: [{ id: "a", phase: "issued" }] }],
       update: () => ({ state: { orders: [{ id: "a" as const, phase: "draft" as const }] } }),
     });
-    const specification = c.specifyMachine(declaration, { transitions: [c.transition<c.Infer<typeof Order>>("issued stays issued", { each: "orders", by: "id" },
+    const specification = v.specifyMachine(declaration, { transitions: [c.transition<c.Infer<typeof Order>>("issued stays issued", { each: "orders", by: "id" },
       (before, after) => before.phase.$ne("issued").$or(after.phase.$eq("issued")))] });
-    expect(c.checkMachine(specification)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(specification)).toMatchObject({ status: "broken" });
+    expect(v.checkMachine(specification)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "broken" });
   });
 
   it("finds a violated quantified invariant after a mapped array step", async () => {
@@ -142,23 +143,23 @@ describe("TLA+ translation of executable machines", () => {
       state: State, command: c.boolean(), initial: [[0]],
       update: state => ({ state: c.map(Item, Item, state, item => c.choose(item.$eq(0), 1, item)) }),
     });
-    const specification = c.specifyMachine(declaration, { invariants: [c.invariant<readonly number[]>("all entries stay zero", values =>
+    const specification = v.specifyMachine(declaration, { invariants: [c.invariant<readonly number[]>("all entries stay zero", values =>
       values.$all(value => value.$eq(0)))] });
-    expect(c.checkMachine(specification)).toMatchObject({ status: "broken" });
-    expect(await c.checkMachineTla(specification)).toMatchObject({ status: "broken", reason: "all entries stay zero" });
+    expect(v.checkMachine(specification)).toMatchObject({ status: "broken" });
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "broken", reason: "all entries stay zero" });
   });
 
   it("does not claim a proof for an open state space", async () => {
     const declaration = c.machine("open", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state }) });
-    expect(() => c.toTla(c.specifyMachine(declaration))).toThrow("finite, exhaustively enumerated");
-    expect(await c.checkMachineTla(c.specifyMachine(declaration))).toMatchObject({ status: "undetermined" });
+    expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("finite, exhaustively enumerated");
+    expect(await v.checkMachineTla(v.specifyMachine(declaration))).toMatchObject({ status: "undetermined" });
   });
 
   it("reports an indefinitely emitted command as undetermined", async () => {
     const declaration = c.machine("loop", { state: c.boolean(), command: c.boolean(), initial: [false],
       update: (state, command) => ({ state, commands: [command] }),
     });
-    expect(await c.checkMachineTla(c.specifyMachine(declaration), { maxCommands: 3 })).toMatchObject({
+    expect(await v.checkMachineTla(v.specifyMachine(declaration), { maxCommands: 3 })).toMatchObject({
       status: "undetermined", reason: "TLA+ exploration exceeded maxCommands (3)",
     });
     const draining = c.machine("drains at limit", {
@@ -166,7 +167,7 @@ describe("TLA+ translation of executable machines", () => {
       update: state => ({ state: c.choose(state.$lt(3), state.$plus(1), state),
         commands: c.choose(state.$lt(2), [true], [] as const) }),
     });
-    expect(await c.checkMachineTla(c.specifyMachine(draining), { maxCommands: 3 })).toMatchObject({ status: "held" });
+    expect(await v.checkMachineTla(v.specifyMachine(draining), { maxCommands: 3 })).toMatchObject({ status: "held" });
   });
 
   describe("arithmetic of whole numbers", () => {
@@ -175,25 +176,25 @@ describe("TLA+ translation of executable machines", () => {
       update: value => ({ state: c.choose(value.$lt(3), c.arithmetic("multiply", value, 2), value) }) });
 
     it("checks a product of an integer field, as TypeScript does", async () => {
-      const kept = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
-      expect(c.checkMachine(kept)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
-      expect(c.toTla(kept).source).toContain("(s * 2)");
+      const kept = v.specifyMachine(doubling, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(v.checkMachine(kept)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      expect(v.toTla(kept).source).toContain("(s * 2)");
     });
 
     it("finds the same violation and the same run", async () => {
-      const broken = c.specifyMachine(doubling, { invariants: [c.invariant<number>("at most three", value => value.$lte(3))] });
-      expect(c.checkMachine(broken)).toMatchObject({ status: "broken", counterexample: { start: 1, commands: ["go", "go"],
+      const broken = v.specifyMachine(doubling, { invariants: [c.invariant<number>("at most three", value => value.$lte(3))] });
+      expect(v.checkMachine(broken)).toMatchObject({ status: "broken", counterexample: { start: 1, commands: ["go", "go"],
         steps: [{ command: "go", before: 1, after: 2 }, { command: "go", before: 2, after: 4 }] } });
-      expect(await c.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
+      expect(await v.checkMachineTla(broken)).toMatchObject({ status: "broken", reason: "at most three", trace: [{ state: "1" }, { state: "2" }, { state: "4" }] });
     });
 
     it("takes an integer read through a bind, under the schema it was bound under", async () => {
       const bound = c.machine("bound", { state: Count, command: c.enum(["go"] as const), initial: [1],
         update: value => c.bind<number, any>(Count, value, (local: any) => ({ state: c.choose(local.$lt(3), c.arithmetic("add", local, 1), local) })) as never });
-      const kept = c.specifyMachine(bound, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
-      expect(c.toTla(kept).source).toContain("LET local");
-      expect(await c.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      const kept = v.specifyMachine(bound, { invariants: [c.invariant<number>("at most six", value => value.$lte(6))] });
+      expect(v.toTla(kept).source).toContain("LET local");
+      expect(await v.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
     });
 
     it("reports a product past 32 bits as undetermined, where TypeScript throws", async () => {
@@ -201,8 +202,8 @@ describe("TLA+ translation of executable machines", () => {
       const Wide = c.int().min(2147483647).max(2147483647);
       const wide = c.machine("wide", { state: Wide, command: c.enum(["go"] as const), initial: [2147483647],
         update: value => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", value, value), c.arithmetic("multiply", value, value)) }) as never });
-      const specification = c.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
-      const report = await c.checkMachineTla(specification);
+      const specification = v.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
+      const report = await v.checkMachineTla(specification);
       expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
     });
 
@@ -217,61 +218,61 @@ describe("TLA+ translation of executable machines", () => {
       const Small = c.int().min(-2).max(2);
       const declare = (name: string, step: (value: never) => unknown) => c.machine(name, { state: Small, command: c.enum(["go"] as const), initial: [0],
         update: value => ({ state: step(value as never) }) as never });
-      const specify = (machine: ReturnType<typeof declare>) => c.specifyMachine(machine, { invariants: [c.invariant<number>("is zero", value => value.$eq(0)), c.invariant<number>("not below zero", value => value.$gte(0))] });
+      const specify = (machine: ReturnType<typeof declare>) => v.specifyMachine(machine, { invariants: [c.invariant<number>("is zero", value => value.$eq(0)), c.invariant<number>("not below zero", value => value.$gte(0))] });
       const flipped = specify(declare("flipped", value => c.arithmetic("multiply", value, -1 as never)));
       const kept = specify(declare("kept", value => value));
       // chisel's own exploration tells the -0 that `multiply(0, -1)` computes from 0 (deepEqual compares with Object.is), TLA+ has one zero
       expect(Object.is(0 * -1, -0)).toBe(true);
-      expect(c.checkMachine(kept)).toMatchObject({ status: "held", states: 1 });
-      expect(c.checkMachine(flipped)).toMatchObject({ status: "held", states: 2 });
+      expect(v.checkMachine(kept)).toMatchObject({ status: "held", states: 1 });
+      expect(v.checkMachine(flipped)).toMatchObject({ status: "held", states: 2 });
       // the rules read 0 and -0 as one value (`$eq`, `$gte`), the validation renders both as 0, so the verdict and the validation agree
-      for (const specification of [kept, flipped]) expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", states: 2, validation: { status: "validated", pairs: 1, of: 1 } });
+      for (const specification of [kept, flipped]) expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", states: 2, validation: { status: "validated", pairs: 1, of: 1 } });
     });
 
     it("takes the field of a command as an operand of a difference", async () => {
       const declaration = c.machine("subtract", { state: c.int().min(0).max(4), command: c.object({ by: c.int().min(0).max(2) }), initial: [4],
         update: (value, command) => ({ state: c.choose(value.$gte(2), c.arithmetic("subtract", value, (command as never as { by: never }).by), value) }) as never });
-      const specification = c.specifyMachine(declaration, { invariants: [c.invariant<number>("not negative", value => value.$gte(0))] });
-      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 15 } });
+      const specification = v.specifyMachine(declaration, { invariants: [c.invariant<number>("not negative", value => value.$gte(0))] });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 15 } });
     });
 
     it("refuses an operator it does not translate, and says which it does", () => {
       const declaration = c.machine("halve", { state: Count, command: c.enum(["go"] as const), initial: [4],
         update: value => ({ state: c.arithmetic("divide", value, 2) }) as never });
-      expect(() => c.toTla(c.specifyMachine(declaration))).toThrow("it translates add, subtract and multiply of whole numbers only");
+      expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("it translates add, subtract and multiply of whole numbers only");
     });
   });
 
   describe("an object whose fields may all be left out", () => {
     const State = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
     type StateValue = c.Infer<typeof State>;
-    const adding = (invariants: ReturnType<typeof c.invariant<StateValue>>[]) => c.specifyMachine(c.machine("optional state", {
+    const adding = (invariants: ReturnType<typeof c.invariant<StateValue>>[]) => v.specifyMachine(c.machine("optional state", {
       state: State, command: c.boolean(), initial: [{}],
       update: (_state, command) => ({ state: c.choose((command as never as { $eq(v: boolean): never }).$eq(true), { a: 1 }, {}) }) as never,
     }), { invariants });
 
     it("writes the empty object as the empty function, which TLA+ compares with a record", async () => {
       const specification = adding([c.invariant<StateValue>("not b", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))]);
-      const { source } = c.toTla(specification);
+      const { source } = v.toTla(specification);
       expect(source).toContain("StateDomain == {<<>>, [b |-> FALSE]");
       expect(source).not.toContain("{{}}");
-      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 4, of: 4 } });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 4, of: 4 } });
     });
 
     it("does not claim held a write that breaks an invariant, and says it is broken", async () => {
       const specification = adding([c.invariant<StateValue>("not a", state => (state as never as { $ne(v: unknown): never }).$ne({ a: 1 }))]);
-      expect(c.checkMachine(specification)).toMatchObject({ status: "broken" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "broken", validation: { status: "validated" } });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "broken" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "broken", validation: { status: "validated" } });
     });
 
     it("takes a command whose fields may all be left out", async () => {
       const Command = c.object({ n: c.int().min(0).max(1).optional() });
       const declaration = c.machine("optional command", { state: c.boolean(), command: Command, initial: [false], update: state => ({ state }) });
-      const specification = c.specifyMachine(declaration);
-      expect(c.toTla(specification).source).toContain("CommandDomain == {<<>>, [n |-> 0], [n |-> 1]}");
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      const specification = v.specifyMachine(declaration);
+      expect(v.toTla(specification).source).toContain("CommandDomain == {<<>>, [n |-> 0], [n |-> 1]}");
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
     });
 
     it("refuses to compare the object with no field with an array, at any depth, which TLA+ reads as the same value", async () => {
@@ -290,8 +291,8 @@ describe("TLA+ translation of executable machines", () => {
       ] as [string, c.AnySchema, unknown, (state: Terms) => unknown][]);
       for (const [label, schema, initial, rule] of cases) {
         const declaration = c.machine("mixed", { state: schema, command: c.boolean(), initial: [initial as never], update: state => ({ state }) });
-        const specification = c.specifyMachine(declaration, { invariants: [c.invariant<Terms>("mixed", rule as never)] });
-        const report = await c.checkMachineTla(specification);
+        const specification = v.specifyMachine(declaration, { invariants: [c.invariant<Terms>("mixed", rule as never)] });
+        const report = await v.checkMachineTla(specification);
         expect([label, report.status]).toStrictEqual([label, "undetermined"]);
         expect([label, report.reason]).toStrictEqual([label, expect.stringContaining("an object whose fields may all be left out with an array")]);
       }
@@ -299,12 +300,12 @@ describe("TLA+ translation of executable machines", () => {
 
     it("answers undetermined, not held or broken, where the literal {} is compared with the state", async () => {
       const specification = adding([c.invariant<StateValue>("empty", state => (state as never as { $ne(v: unknown): never }).$ne({}))]);
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined" });
     });
 
     it("still explains a read of a field of the state that holds none", async () => {
       const specification = adding([c.invariant<StateValue>("flag", state => state.b.$eq(false))]);
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
     });
   });
 
@@ -315,24 +316,24 @@ describe("TLA+ translation of executable machines", () => {
 
     it("checks a transition that leaves the field out, against every state with and without it", async () => {
       const declaration = c.machine("optional dropped", { state: State, command: c.enum(["close"] as const), initial, update: () => ({ state: { phase: "closed" as const } }) });
-      const specification = c.specifyMachine(declaration, { invariants });
-      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 3 } });
+      const specification = v.specifyMachine(declaration, { invariants });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 3 } });
     });
 
     it("checks a transition that carries the whole state, with the field or without it", async () => {
       const declaration = c.machine("optional carried", { state: State, command: c.enum(["go"] as const), initial, update: state => ({ state }) });
-      const specification = c.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("open", state => state.phase.$eq("open"))] });
-      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
+      const specification = v.specifyMachine(declaration, { invariants: [c.invariant<c.Infer<typeof State>>("open", state => state.phase.$eq("open"))] });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated" } });
     });
 
     it("explains a read of the field where it is absent instead of answering", async () => {
       const declaration = c.machine("optional read", { state: State, command: c.enum(["go"] as const), initial,
         update: state => ({ state: { phase: state.phase, note: state.note } }) as never });
-      const specification = c.specifyMachine(declaration, { invariants });
-      expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
+      const specification = v.specifyMachine(declaration, { invariants });
+      expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("a field that may be left out was read where it is absent") });
     });
   });
 
@@ -345,21 +346,21 @@ describe("TLA+ translation of executable machines", () => {
     const constructed = c.machine("invalid construction", { state, command, initial: [0],
       update: () => ({ state: c.construct(c.int().min(1), 0) }),
     });
-    expect(await c.checkMachineTla(c.specifyMachine(bound))).toMatchObject({ status: "undetermined" });
-    expect(await c.checkMachineTla(c.specifyMachine(constructed))).toMatchObject({ status: "undetermined" });
-    expect((await c.proveMachine(c.specifyMachine(bound))).status).toBe("undetermined");
-    expect((await c.proveMachine(c.specifyMachine(constructed))).status).toBe("undetermined");
+    expect(await v.checkMachineTla(v.specifyMachine(bound))).toMatchObject({ status: "undetermined" });
+    expect(await v.checkMachineTla(v.specifyMachine(constructed))).toMatchObject({ status: "undetermined" });
+    expect((await v.proveMachine(v.specifyMachine(bound))).status).toBe("undetermined");
+    expect((await v.proveMachine(v.specifyMachine(constructed))).status).toBe("undetermined");
   });
 
   it("binds nested invariant choices to the checked state", async () => {
     const declaration = c.machine("choice invariant", { state: c.boolean(), command: c.boolean(), initial: [false],
       update: state => ({ state }),
     });
-    const specification = c.specifyMachine(declaration, {
+    const specification = v.specifyMachine(declaration, {
       invariants: [c.invariant<boolean>("off", state => c.choose(state.$eq(false), true, false))],
     });
-    expect(c.toTla(specification).source).toContain("Inv0 == (IF (state = FALSE)");
-    expect(await c.checkMachineTla(specification)).toMatchObject({ status: "held" });
+    expect(v.toTla(specification).source).toContain("Inv0 == (IF (state = FALSE)");
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held" });
   });
 
   it("refuses a mapped output schema that the runtime would reject", async () => {
@@ -370,33 +371,33 @@ describe("TLA+ translation of executable machines", () => {
       update: state => ({ state: c.map(Item, Output, state, element => element) }),
     });
     expect(() => c.runMachine(declaration, [0], true)).toThrow("Invalid local construction");
-    expect(await c.checkMachineTla(c.specifyMachine(declaration))).toMatchObject({ status: "undetermined" });
-    expect((await c.proveMachine(c.specifyMachine(declaration))).status).toBe("undetermined");
+    expect(await v.checkMachineTla(v.specifyMachine(declaration))).toMatchObject({ status: "undetermined" });
+    expect((await v.proveMachine(v.specifyMachine(declaration))).status).toBe("undetermined");
   });
 
   it("checks command preconditions in TLA+ and names the one that disagrees with the state change", async () => {
-    const wrong = c.specifyMachine(orderSpecification.machine, { requires: { allocate: state => state.phase.$ne("issued") } });
-    expect(await c.checkMachineTla(wrong)).toMatchObject({
+    const wrong = v.specifyMachine(orderSpecification.machine, { requires: { allocate: state => state.phase.$ne("issued") } });
+    expect(await v.checkMachineTla(wrong)).toMatchObject({
       status: "broken", reason: "allocate: its precondition disagrees with whether it changes the state",
     });
   });
 
   it("proves each command precondition as two obligations", async () => {
-    const proof = await c.proveMachine(orderSpecification);
+    const proof = await v.proveMachine(orderSpecification);
     const named = proof.obligations.filter(item => item.name.includes("precondition"));
     expect(named.map(item => item.name)).toStrictEqual([
       "allocate precondition allows the change", "allocate precondition forces the change",
       "receive precondition allows the change", "receive precondition forces the change",
     ]);
     expect(proof.status).toBe("proved");
-    const wrong = await c.proveMachine(c.specifyMachine(orderSpecification.machine, { requires: { allocate: state => state.phase.$ne("issued") } }));
+    const wrong = await v.proveMachine(v.specifyMachine(orderSpecification.machine, { requires: { allocate: state => state.phase.$ne("issued") } }));
     expect(wrong.status).toBe("undetermined");
     expect(wrong.obligations.find(item => item.name === "allocate precondition forces the change")?.status).toBe("undetermined");
   }, 60000);
 
   it("adds the last-command variable only when a precondition is declared", () => {
-    expect(c.toTla(c.specifyMachine(orderSpecification.machine)).source).not.toContain("last");
-    expect(c.toTla(orderSpecification).source).toContain("last");
+    expect(v.toTla(v.specifyMachine(orderSpecification.machine)).source).not.toContain("last");
+    expect(v.toTla(orderSpecification).source).toContain("last");
   });
 
   describe("effects", () => {
@@ -421,8 +422,8 @@ describe("TLA+ translation of executable machines", () => {
     const stable = c.invariant<Deploy>("no half-finished deploy", state => state.label.$ne("in-progress"));
 
     it("explores the failure of every effect", async () => {
-      expect(await c.checkMachineTla(c.specifyMachine(deploy, { invariants: [finished] }))).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(c.specifyMachine(deploy, { invariants: [stable] }))).toMatchObject({
+      expect(await v.checkMachineTla(v.specifyMachine(deploy, { invariants: [finished] }))).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(v.specifyMachine(deploy, { invariants: [stable] }))).toMatchObject({
         status: "broken", reason: "no half-finished deploy",
       });
     });
@@ -442,9 +443,9 @@ describe("TLA+ translation of executable machines", () => {
         }),
       });
       const sampled = { validate: async () => ({ kind: "agrees" as const, validation: { status: "sampled" as const, pairs: 0, of: 1 } }) };
-      expect(c.toTla(c.specifyMachine(plan(1))).config).toContain("INVARIANT Plans");
-      expect(await c.checkMachineTla(c.specifyMachine(plan(1)), sampled)).toMatchObject({ status: "held" });
-      expect(await c.checkMachineTla(c.specifyMachine(plan(7)), sampled)).toMatchObject({
+      expect(v.toTla(v.specifyMachine(plan(1))).config).toContain("INVARIANT Plans");
+      expect(await v.checkMachineTla(v.specifyMachine(plan(1)), sampled)).toMatchObject({ status: "held" });
+      expect(await v.checkMachineTla(v.specifyMachine(plan(7)), sampled)).toMatchObject({
         status: "broken", reason: "Plans",
       });
     });
@@ -462,19 +463,19 @@ describe("TLA+ translation of executable machines", () => {
           resolve: () => ({ state: { label: "none" as const, migrated: state.migrated } }),
         } as never),
       });
-      const right = c.specifyMachine(guarded, { requires: { deploy: state => state.label.$eq("none"), resolve: state => state.label.$ne("none") } });
-      expect(c.checkMachine(right).status).toBe("held");
-      expect((await c.checkMachineTla(right)).status).toBe("held");
-      expect((await c.proveMachine(right)).status).toBe("proved");
-      const wrong = c.specifyMachine(guarded, { requires: { deploy: state => state.label.$ne("none") } });
-      expect(c.checkMachine(wrong).status).toBe("broken");
-      expect((await c.checkMachineTla(wrong)).status).toBe("broken");
+      const right = v.specifyMachine(guarded, { requires: { deploy: state => state.label.$eq("none"), resolve: state => state.label.$ne("none") } });
+      expect(v.checkMachine(right).status).toBe("held");
+      expect((await v.checkMachineTla(right)).status).toBe("held");
+      expect((await v.proveMachine(right)).status).toBe("proved");
+      const wrong = v.specifyMachine(guarded, { requires: { deploy: state => state.label.$ne("none") } });
+      expect(v.checkMachine(wrong).status).toBe("broken");
+      expect((await v.checkMachineTla(wrong)).status).toBe("broken");
     });
 
     it("proves an invariant over every outcome of the effects", async () => {
-      const proof = await c.proveMachine(c.specifyMachine(deploy, { invariants: [finished] }));
+      const proof = await v.proveMachine(v.specifyMachine(deploy, { invariants: [finished] }));
       expect(proof.status).toBe("proved");
-      const broken = await c.proveMachine(c.specifyMachine(deploy, { invariants: [stable] }));
+      const broken = await v.proveMachine(v.specifyMachine(deploy, { invariants: [stable] }));
       expect(broken.status).toBe("undetermined");
       expect(broken.obligations.find(item => item.name === "no half-finished deploy")?.status).toBe("undetermined");
     }, 60000);
@@ -496,16 +497,16 @@ describe("TLA+ translation of executable machines", () => {
     const paid = c.invariant<Checkout>("a charge implies a reservation", state => state.charged.$eq(false).$or(state.reserved.$eq(true)));
 
     it("finds what a death leaves only when the specification asks for it", async () => {
-      expect((await c.checkMachineTla(c.specifyMachine(checkout, { invariants: [leak] }))).status).toBe("held");
-      expect(await c.checkMachineTla(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).toMatchObject({
+      expect((await v.checkMachineTla(v.specifyMachine(checkout, { invariants: [leak] }))).status).toBe("held");
+      expect(await v.checkMachineTla(v.specifyMachine(checkout, { invariants: [leak], crashes: true }))).toMatchObject({
         status: "broken", reason: "a reservation is never left unpaid",
       });
     });
 
     // `Outcomes` of the module is evaluated on its own and compared with the outcomes `outcomesOf` in lean/ChiselTla/Run.lean defines
     // (its hand-worked cases): the Lean theorems share that definition between the two sides, so this is what ties it to the text.
-    const outcomesAre = async (specification: c.MachineSpecification<any, any>, state: string, command: string, expected: string[]) => {
-      const module = c.toTla(specification);
+    const outcomesAre = async (specification: v.MachineSpecification<any, any>, state: string, command: string, expected: string[]) => {
+      const module = v.toTla(specification);
       const source = module.source.replace(/\n====\s*$/, `\nOutcomesNow == Outcomes(${state}, ${command})\nOutcomesExpected == {${expected.join(", ")}}\nOutcomesAre == OutcomesNow = OutcomesExpected\n====\n`);
       const result = await check({ source, config: `${module.config}\nINVARIANT OutcomesAre\n` });
       return result.status;
@@ -517,13 +518,13 @@ describe("TLA+ translation of executable machines", () => {
     const two = "[reserved |-> TRUE, charged |-> TRUE]";
 
     it("lists the outcomes of the effects as the model of the proof defines them", async () => {
-      expect(await outcomesAre(c.specifyMachine(checkout, { crashes: true }), zero, `"checkout"`,
+      expect(await outcomesAre(v.specifyMachine(checkout, { crashes: true }), zero, `"checkout"`,
         [record(two, false, false), record(zero, true, false), record(zero, true, false), record(zero, true, true), record(one, true, true), record(two, true, true)]))
         .toBe("success");
-      expect(await outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`,
+      expect(await outcomesAre(v.specifyMachine(checkout), zero, `"checkout"`,
         [record(two, false, false), record(zero, true, false)])).toBe("success");
       // a set that is not the outcomes is refused, so the comparison is not vacuous
-      await expect(outcomesAre(c.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).rejects.toThrow("equal to FALSE");
+      await expect(outcomesAre(v.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).rejects.toThrow("equal to FALSE");
     });
 
     it("leaves the state before an effect that declares no failure state, and indexes the failure of the effect that does", async () => {
@@ -538,7 +539,7 @@ describe("TLA+ translation of executable machines", () => {
           ],
         }),
       });
-      expect(await outcomesAre(c.specifyMachine(partial), zero, `"checkout"`,
+      expect(await outcomesAre(v.specifyMachine(partial), zero, `"checkout"`,
         [record(two, false, false), record(zero, true, false), record("[reserved |-> FALSE, charged |-> TRUE]", true, false)])).toBe("success");
     });
 
@@ -550,9 +551,9 @@ describe("TLA+ translation of executable machines", () => {
           effects: c.choose<readonly c.Effect<c.Infer<typeof Mixed>>[]>(command.$eq("write"), [c.effect<c.Infer<typeof Mixed>>("write", { n: 1 })], []),
         }),
       });
-      const specification = c.specifyMachine(mixed, { crashes: true });
-      expect(c.toTla(specification).source).toContain("IF Len(r.effects) = 0 THEN {} ELSE 0..Len(r.effects)");
-      expect((await c.checkMachineTla(specification)).status).toBe("held");
+      const specification = v.specifyMachine(mixed, { crashes: true });
+      expect(v.toTla(specification).source).toContain("IF Len(r.effects) = 0 THEN {} ELSE 0..Len(r.effects)");
+      expect((await v.checkMachineTla(specification)).status).toBe("held");
     });
 
     it("starts commands from the state a death leaves, since the queued commands die with the process", async () => {
@@ -570,13 +571,13 @@ describe("TLA+ translation of executable machines", () => {
               { state: { phase: c.choose<Cascading["phase"]>(state.phase.$eq("busy"), "corrupt", state.phase) } } as never)))) as never,
       });
       const healthy = c.invariant<Cascading>("never corrupt", state => state.phase.$ne("corrupt"));
-      expect((await c.checkMachineTla(c.specifyMachine(cascade, { invariants: [healthy] }))).status).toBe("held");
-      expect(await c.checkMachineTla(c.specifyMachine(cascade, { invariants: [healthy], crashes: true }))).toMatchObject({ status: "broken" });
+      expect((await v.checkMachineTla(v.specifyMachine(cascade, { invariants: [healthy] }))).status).toBe("held");
+      expect(await v.checkMachineTla(v.specifyMachine(cascade, { invariants: [healthy], crashes: true }))).toMatchObject({ status: "broken" });
     });
 
     it("proves an invariant over the states a death leaves", { timeout: 60000 }, async () => {
-      expect((await c.proveMachine(c.specifyMachine(checkout, { invariants: [paid], crashes: true }))).status).toBe("proved");
-      expect((await c.proveMachine(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).status).toBe("undetermined");
+      expect((await v.proveMachine(v.specifyMachine(checkout, { invariants: [paid], crashes: true }))).status).toBe("proved");
+      expect((await v.proveMachine(v.specifyMachine(checkout, { invariants: [leak], crashes: true }))).status).toBe("undetermined");
     });
   });
   it("refuses a bind of a command field that may be left out, since its absence fails the bind and TLA+ has no absent field", () => {
@@ -584,6 +585,6 @@ describe("TLA+ translation of executable machines", () => {
     const Command = c.object({ maybe: B.optional() });
     const machine = c.machine("optional command", { state: c.boolean(), command: Command, initial: [false],
       update: (_state, command) => c.bind(B, (command as never as { maybe: never }).maybe, () => ({ state: false })) as never });
-    expect(() => c.toTla(c.specifyMachine(machine))).toThrow("cannot preserve bind schema validation");
+    expect(() => v.toTla(v.specifyMachine(machine))).toThrow("cannot preserve bind schema validation");
   });
 });

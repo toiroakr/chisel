@@ -57,4 +57,21 @@ describe("what each usage profile leaves out", () => {
     for (const part of analyses) expect(d.has(part), part).toBe(true);
     for (const part of ["src/specification.ts", "src/proof.ts"]) expect(d.has(part), part).toBe(false);
   });
+  it("E: brings the analyses and no machine verification tool", async () => {
+    const e = await bundled("e");
+    for (const part of [...analyses, "src/specification.ts", "src/machine.ts", "src/world.ts"]) expect(e.has(part), part).toBe(true);
+    for (const part of ["src/machine-check.ts", "src/simulate.ts", "src/interleave.ts", "src/replay.ts", "src/tla.ts", "src/tla-validate.ts"]) expect(e.has(part), part).toBe(false);
+  });
+});
+
+describe("where the verification tools are taken from", () => {
+  const left = ["specifyMachine", "isMachineSpecification", "checkMachine", "reach", "simulateMachine", "checkInterleavings", "replayMachine", "toTla", "checkMachineTla", "checkInterleavingsTla", "proveMachine"];
+  it("the full entry no longer exports them and the verification entry exports every one", async () => {
+    const full = await import("../src/index.js");
+    const verification = await import("../src/verification.js");
+    for (const name of left) {
+      expect(name in full, `full ${name}`).toBe(false);
+      expect(typeof (verification as Record<string, unknown>)[name], `verification ${name}`).toBe("function");
+    }
+  });
 });

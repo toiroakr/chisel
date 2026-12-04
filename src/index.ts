@@ -180,16 +180,6 @@ export { explore, invariant, transition, world } from "./world.js";
 export type { Draw, ExploredStep, ExploreReport, Invariant, Operation, Transition, World } from "./world.js";
 export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
 export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
-export { specifyMachine, isMachineSpecification, checkMachine, reach } from "./machine-check.js";
-export { simulateMachine } from "./simulate.js";
-export type { SimulationReport } from "./simulate.js";
-export { checkInterleavings } from "./interleave.js";
-export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
-export type { MachineSpecification, MachineReport, MachineTrace, Reach } from "./machine-check.js";
-export { replayMachine } from "./replay.js";
-export type { MachineSubject, MachineReplayReport, ReplayFault, ReplayStep } from "./replay.js";
-export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
-export type { TlaModule, InductiveProof } from "./tla.js";
 export type { Composition } from "./composition.js";
 
 export { decode, encode } from "./codec.js";

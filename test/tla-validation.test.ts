@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { evaluateCommand } from "../src/machine.js";
 import { validateTranslation } from "../src/tla-validate.js";
 
 const B = c.boolean();
 const holdsOf = (name: string, rule: (state: any) => any) => c.invariant<any>(name, rule);
 const bothAgree = async (spec: any, status: "held" | "broken") => {
-  expect(c.checkMachine(spec).status).toBe(status);
-  expect((await c.checkMachineTla(spec)).status).toBe(status);
+  expect(v.checkMachine(spec).status).toBe(status);
+  expect((await v.checkMachineTla(spec)).status).toBe(status);
 };
 
 describe("equality of objects, arrays and null reads the same in TypeScript and TLA+", () => {
   const equal = (shape: any, initial: any, label: string, invariants: any[]) =>
-    c.specifyMachine(c.machine(label, { state: shape, command: B, initial: [initial], update: (state: any) => ({ state }) }), { invariants });
+    v.specifyMachine(c.machine(label, { state: shape, command: B, initial: [initial], update: (state: any) => ({ state }) }), { invariants });
 
   it("holds of two equal objects, arrays and nulls, and of their inequality for unequal ones", async () => {
     const objects = c.object({ a: c.object({ x: B }), b: c.object({ x: B }) });
@@ -34,7 +35,7 @@ describe("equality of objects, arrays and null reads the same in TypeScript and 
     const State = c.object({ a: c.object({ x: B }), b: c.object({ x: B }), same: B });
     const machine = c.machine("update eq", { state: State, command: B, initial: [{ a: { x: true }, b: { x: true }, same: false }],
       update: (s: any) => ({ state: { a: s.a, b: s.b, same: c.choose(s.a.$eq(s.b), true, false) } }) });
-    await bothAgree(c.specifyMachine(machine, { invariants: [holdsOf("settled", s => s.same.$eq(true).$or(s.same.$eq(false)))] }), "held");
+    await bothAgree(v.specifyMachine(machine, { invariants: [holdsOf("settled", s => s.same.$eq(true).$or(s.same.$eq(false)))] }), "held");
     const { state } = evaluateCommand(machine, { a: { x: true }, b: { x: true }, same: false }, true) as { state: { same: boolean } };
     expect(state.same).toBe(true);
   });
@@ -45,10 +46,10 @@ describe("a state holding a field kind: \"effect\" is no effect", () => {
     const State = c.object({ kind: c.enum(["idle", "effect"] as const) });
     const plain = c.machine("effect kind", { state: State, command: B, initial: [{ kind: "idle" }],
       update: (_s: any, k: any) => ({ state: { kind: c.choose(k.$eq(true), "effect" as const, "idle" as const) } }) });
-    await bothAgree(c.specifyMachine(plain, { invariants: [holdsOf("any", s => s.kind.$eq("idle").$or(s.kind.$eq("effect")))] }), "held");
+    await bothAgree(v.specifyMachine(plain, { invariants: [holdsOf("any", s => s.kind.$eq("idle").$or(s.kind.$eq("effect")))] }), "held");
     const effectful = c.machine("effect kind with effects", { state: State, command: B, initial: [{ kind: "idle" }],
       update: () => ({ effects: [c.effect("write", { kind: "effect" as const })] }) as never });
-    const report = await c.checkMachineTla(c.specifyMachine(effectful, { invariants: [holdsOf("any", s => s.kind.$eq("idle").$or(s.kind.$eq("effect")))] }));
+    const report = await v.checkMachineTla(v.specifyMachine(effectful, { invariants: [holdsOf("any", s => s.kind.$eq("idle").$or(s.kind.$eq("effect")))] }));
     expect(report.status).toBe("held");
     expect(report.module!.source).not.toContain("hasFailure |-> FALSE, kind");
   });
@@ -59,29 +60,29 @@ describe("the translation is checked against the TypeScript it came from", () =>
     const State = c.int().min(0).max(3);
     const machine = c.machine("counter", { state: State, command: B, initial: [0],
       update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(1)), s.$plus(1), s) }) });
-    return c.specifyMachine(machine, { invariants: [holdsOf("bounded", s => s.$lte(3))] });
+    return v.specifyMachine(machine, { invariants: [holdsOf("bounded", s => s.$lte(3))] });
   };
 
   it("compares every reachable state with every command, and says how many", async () => {
-    const report = await c.checkMachineTla(counter());
+    const report = await v.checkMachineTla(counter());
     expect(report.status).toBe("held");
     expect(report.validation).toStrictEqual({ status: "validated", pairs: 6, of: 6 });
   });
 
   it("samples a spread of the pairs past validationLimit, and says so", async () => {
-    const report = await c.checkMachineTla(counter(), { validationLimit: 2 });
+    const report = await v.checkMachineTla(counter(), { validationLimit: 2 });
     expect(report.status).toBe("held");
     expect(report.validation).toStrictEqual({ status: "sampled", pairs: 2, of: expect.any(Number) });
     expect(report.validation!.of).toBeGreaterThan(2);
   });
 
   it("refuses a limit that is not a positive safe integer", async () => {
-    await expect(c.checkMachineTla(counter(), { validationLimit: 0 })).rejects.toThrow(/validationLimit/);
+    await expect(v.checkMachineTla(counter(), { validationLimit: 0 })).rejects.toThrow(/validationLimit/);
   });
 
   it("finds a translation that swaps <= for <, naming the state and command where they differ", async () => {
     const spec = counter();
-    const module = c.toTla(spec);
+    const module = v.toTla(spec);
     expect(module.source).toContain("<=");
     const broken = { ...module, source: module.source.replace(/Step\(s, c\) == .*/, line => line.replace("<=", "<")) };
     const outcome = await validateTranslation(spec, broken);
@@ -94,7 +95,7 @@ describe("the translation is checked against the TypeScript it came from", () =>
 
   it("reports a mismatch as such, not as undetermined, and runs nothing else on it", async () => {
     const spec = counter();
-    const report = await c.checkMachineTla(spec, { validate: async (specification, module) =>
+    const report = await v.checkMachineTla(spec, { validate: async (specification, module) =>
       validateTranslation(specification, { ...module, source: module.source.replace(/Step\(s, c\) == .*/, line => line.replace("<=", "<")) }) });
     expect(report.status).toBe("mismatch");
     expect(report.reason).toMatch(/does not agree with the TypeScript evaluation: at state 1 and command true TypeScript gives \[state \|-> 2/);
@@ -106,7 +107,7 @@ describe("the translation is checked against the TypeScript it came from", () =>
 
   it("finds a translation whose state domain is not the one TypeScript enumerates", async () => {
     const spec = counter();
-    const module = c.toTla(spec);
+    const module = v.toTla(spec);
     const broken = { ...module, source: module.source.replace(/StateDomain == .*/, "StateDomain == {0, 1, 2}") };
     const outcome = await validateTranslation(spec, broken);
     expect(outcome).toMatchObject({ kind: "mismatch", mismatches: expect.arrayContaining([{ what: "state domain" }]) });
@@ -116,8 +117,8 @@ describe("the translation is checked against the TypeScript it came from", () =>
     const State = c.enum(["idle", "paid", "failed"] as const);
     const machine = c.machine("pay", { state: State, command: B, initial: ["idle"],
       update: () => ({ effects: [c.effect("charge", "paid" as const, { failure: "failed" as const })] }) as never });
-    const spec = c.specifyMachine(machine, {});
-    const module = c.toTla(spec);
+    const spec = v.specifyMachine(machine, {});
+    const module = v.toTla(spec);
     expect(await validateTranslation(spec, module)).toMatchObject({ kind: "agrees" });
     const broken = { ...module, source: module.source.replace(/Step\(s, c\) == .*/, line => line.replace('"failed"', '"idle"')) };
     expect(await validateTranslation(spec, broken)).toMatchObject({ kind: "mismatch" });
@@ -126,8 +127,8 @@ describe("the translation is checked against the TypeScript it came from", () =>
 
 describe("what TLA+ cannot take is refused up front, with what to change", () => {
   const stateMachine = (state: any, initial: any, invariant: (s: any) => any, command: any = B) =>
-    c.specifyMachine(c.machine("limit", { state, command, initial: [initial], update: (s: any) => ({ state: s }) }), { invariants: [holdsOf("rule", invariant)] });
-  const reason = async (spec: any) => { const report = await c.checkMachineTla(spec); expect(report.status).toBe("undetermined"); return report.reason ?? ""; };
+    v.specifyMachine(c.machine("limit", { state, command, initial: [initial], update: (s: any) => ({ state: s }) }), { invariants: [holdsOf("rule", invariant)] });
+  const reason = async (spec: any) => { const report = await v.checkMachineTla(spec); expect(report.status).toBe("undetermined"); return report.reason ?? ""; };
 
   it("an integer of 2^31 or more", async () => {
     expect(await reason(stateMachine(c.int().min(2147483647).max(2147483648), 2147483647, s => s.$gt(0)))).toMatch(/cannot represent the integer 2147483648: TLC reads integers from -2147483648 to 2147483647/);

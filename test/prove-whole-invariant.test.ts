@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 
 describe("an inductive proof of a state and a command with an invariant on the whole record", () => {
   const State = c.object({ phase: c.enum(["open", "closed"] as const), onHand: c.int().min(0), reserved: c.int().min(0) })
@@ -12,7 +13,7 @@ describe("an inductive proof of a state and a command with an invariant on the w
   it("proves a step that writes fields the invariant on the state keeps", async () => {
     const declaration = c.machine("whole kept", { state: State, command: Command, initial,
       update: state => ({ state: { phase: "closed" as const, onHand: state.onHand, reserved: state.reserved } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
   }, 60_000);
 
@@ -20,7 +21,7 @@ describe("an inductive proof of a state and a command with an invariant on the w
   it("does not claim a proof of a step that writes fields the invariant on the state refuses", async () => {
     const declaration = c.machine("whole broken", { state: State, command: Command, initial,
       update: () => ({ state: { phase: "closed" as const, onHand: 4, reserved: 5 } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof.status).toBe("undetermined");
     expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
     for (const item of proof.obligations) {
@@ -39,7 +40,7 @@ describe("an inductive proof of a state and a command with an invariant on the w
   it("uses the invariant on the command to prove a step that relies on it", async () => {
     const declaration = c.machine("command relied on", { state: Level, command: Command, initial: levelInitial,
       update: (_state, command) => copy(command) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
   }, 60_000);
 
@@ -47,7 +48,7 @@ describe("an inductive proof of a state and a command with an invariant on the w
     const Loose = c.object({ amount: c.int().min(0), limit: c.int().min(0) });
     const declaration = c.machine("command not relied on", { state: Level, command: Loose, initial: levelInitial,
       update: (_state, command) => copy(command) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof.status).toBe("undetermined");
   }, 180_000);
 });
