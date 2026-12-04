@@ -72,7 +72,10 @@ describe("the Lean backend reads a command that writes effects", () => {
       update: (state: c.TermOf<number>) => ({ state }),
     } as never);
     const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [] }), { backend: "lean", ...nowhere, search: false });
-    expect(proof.obligations.find(item => item.name === "emitted commands")!.reason).toMatch(/no lean executable/);
+    const emitted = proof.obligations.find(item => item.name === "emitted commands")!;
+    expect(emitted.status).toBe("undetermined");
+    expect(emitted.reason).toMatch(/no lean executable/);
+    expect(proof.status).toBe("undetermined");
   });
 
   it("states a state every effect leaves when the process may die, and only then", async () => {
