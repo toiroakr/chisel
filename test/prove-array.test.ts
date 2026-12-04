@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 
+const refused = (proof: c.InductiveProof) => {
+  expect(proof.status).toBe("undetermined");
+  expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
+  for (const item of proof.obligations) {
+    expect(item.status).toBe("undetermined");
+    expect(item.reason).toEqual(expect.any(String));
+    expect(item.reason).not.toBe("");
+  }
+};
+
 describe("an inductive proof of a state with an array field", () => {
   const Items = c.array(c.int().min(0)).max(3);
   const State = c.object({ items: Items });
   const Command = c.object({ xs: c.array(c.int().min(0)).max(3) });
   const initial = [{ items: [1, 2] }];
   const invariants: never[] = [];
-  const refused = (proof: c.InductiveProof) => {
-    expect(proof.status).toBe("undetermined");
-    expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands"]);
-    for (const item of proof.obligations) {
-      expect(item.status).toBe("undetermined");
-      expect(item.reason).toEqual(expect.any(String));
-      expect(item.reason).not.toBe("");
-    }
-  };
   const prove = (name: string, command: c.AnySchema, update: never) =>
     c.proveMachine(c.specifyMachine(c.machine(name, { state: State, command: command as never, initial, update }), { invariants }));
 
@@ -77,10 +78,14 @@ describe("an inductive proof of a state with an array of objects", () => {
 
   it("does not claim a proof of a step that writes a row the element schema refuses", async () => {
     for (const rows of [[{ n: 9, tag: "a" }], [{ n: 1, tag: "z" }], [{ n: 1, tag: "a" }, { n: 1, tag: "a" }, { n: 1, tag: "a" }, { n: 1, tag: "a" }]]) {
-      const proof = await prove("rows refused", (() => ({ state: { rows } })) as never);
-      expect(proof.status).toBe("undetermined");
+      refused(await prove("rows refused", (() => ({ state: { rows } })) as never));
     }
   }, 300_000);
+
+  it("proves rows that are empty objects", async () => {
+    const Empty = c.object({ rows: c.array(c.object({})).max(2) });
+    expect(await prove("rows of nothing", (() => ({ state: { rows: [{}, {}] } })) as never, Empty, [{ rows: [] }])).toMatchObject({ status: "proved" });
+  }, 120_000);
 
   it("proves rows that hold a nested object, an array and a sum", async () => {
     const Deep = c.object({ rows: c.array(c.object({ at: c.object({ x: c.int().min(0).max(3) }), ids: c.array(c.int().min(0).max(3)).max(2),

@@ -778,7 +778,7 @@ export class Compiler {
         if (![...always, ...fields.map(([name]) => name)].every(isIdentifier) || fields.some(([, child]) => child.kind === "optional")) throw new SpecificationError("Inductive proof cannot quantify an array of objects whose fields include one that may be left out or one TLA+ cannot name");
         const tag = schema.kind === "variants" ? [`${always[0]}: {${JSON.stringify((schema as AnyVariantsSchema).variantTags[index])}}`] : [];
         const parts = [...tag, ...fields.map(([name, child]) => `${name}: ${this.carrier(child)}`)];
-        return parts.length === 0 ? "{<<>>}" : `[${parts.join(", ")}]`;
+        return parts.length === 0 ? "{{{}}}" : `[${parts.join(", ")}]`;
       });
       return sets.join(" \\cup ");
     }
