@@ -785,3 +785,8 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
   }
   return checkSource(translated.source, translated.assumptions, options);
 }
+
+// What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
+export const leanInternals = { newScope, assemble, expression, proposition, constructed, promises, withLocal, withSelf, checkSource, tyText, fieldsOf, project, Refusal, TACTIC };
+export type LeanScope = Scope;
+export type LeanHypothesis = Hypothesis;
