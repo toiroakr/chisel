@@ -420,8 +420,10 @@ describe("calibrating the replay of recorded traces", () => {
   it("names the field, the trace and the step where the subject reads one field back as a constant", async () => {
     const { subject } = subjectOf();
     const blind: v.MachineSubject<Order, OrderCommand> = { ...subject, read: async () => ({ ...(await subject.read()), charged: true }) };
-    const { calibration } = await v.replayMachine(flow, blind, { traces: [named()], calibrate: true });
+    const { status, calibration } = await v.replayMachine(flow, blind, { traces: [named()], calibrate: true });
+    expect(status).toBe("passed");
     expect(calibration!.status).toBe("gaps");
+    expect(calibration!.checked).toBe(9);
     expect(calibration!.gaps.map(gap => [gap.trace, gap.step, gap.path, gap.from, gap.to])).toStrictEqual([[0, 1, "charged", true, false], [0, 2, "charged", true, false]]);
   });
 
@@ -433,8 +435,21 @@ describe("calibrating the replay of recorded traces", () => {
     const lost = fromItf(toItf({ start: created, steps: [{ after: paid }] }));
     const { status, calibration } = await v.replayMachine(flow, subjectOf().subject, { traces: [lost, named()], calibrate: true });
     expect(status).toBe("undetermined");
-    expect(calibration).toMatchObject({ status: "undetermined", skipped: [{ trace: 0 }] });
-    expect(calibration!.skipped[0]!.reason).not.toBe("");
+    expect(calibration).toMatchObject({ status: "undetermined", skipped: [{ trace: 0, reason: expect.stringContaining("Trace 0, step 1") }] });
+    expect(calibration!.skipped).toHaveLength(1);
+    expect(calibration!.checked).toBeGreaterThan(0);
+  });
+
+  it("keeps the status undetermined where a trace is skipped although another trace shows a gap, and skips a trace whose first state is invalid", async () => {
+    const { subject } = subjectOf();
+    const blind: v.MachineSubject<Order, OrderCommand> = { ...subject, read: async () => ({ ...(await subject.read()), charged: true }) };
+    const lost = fromItf(toItf({ start: created, steps: [{ after: paid }] }));
+    const noStart = fromItf({ ...toItf({ start: created, steps: [] }), states: [{ status: "bogus", charged: false }] });
+    const { calibration } = await v.replayMachine(flow, blind, { traces: [lost, noStart, named()], calibrate: true });
+    expect(calibration!.status).toBe("undetermined");
+    expect(calibration!.gaps.length).toBeGreaterThan(0);
+    expect(calibration!.skipped.map(item => item.trace)).toStrictEqual([0, 1]);
+    expect(calibration!.skipped[1]!.reason).toBe("Trace 1 starts at no state");
   });
 
   it("is not run where the replay failed, and needs traces", async () => {

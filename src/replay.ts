@@ -83,8 +83,11 @@ function changesOf(value: unknown, alternatives: (path: string) => unknown[], pa
     else if (typeof item === "boolean") at(!item, pathHere, item, whole);
     else if (typeof item === "string") { for (const other of alternatives(pathHere)) if (other !== item) at(other, pathHere, item, whole); at(`${item}x`, pathHere, item, whole); }
     else if (item !== null && typeof item === "object" && typeof (item as { plus?: unknown }).plus === "function" && typeof (item as { minus?: unknown }).minus === "function") {
-      const number = item as { plus(n: number): unknown; minus(n: number): unknown };
-      at(number.plus(1), pathHere, item, whole); at(number.minus(1), pathHere, item, whole);
+      const number = item as { plus(n: unknown): unknown; minus(n: unknown): unknown; constructor: new (n: bigint) => unknown };
+      // a Decimal takes a number, a Rational only a Rational; one that takes neither is not changed
+      for (const one of [1, new number.constructor(1n)]) {
+        try { const up = number.plus(one), down = number.minus(one); at(up, pathHere, item, whole); at(down, pathHere, item, whole); break; } catch { /* try the other operand */ }
+      }
     }
   };
   const walk = (item: unknown, pathHere: string, whole: (replacement: unknown) => unknown) => {
@@ -215,8 +218,11 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     const gaps: CalibrationGap<State>[] = [];
     let checked = 0;
     let alternatives: (path: string) => unknown[] = () => [];
+    let truncated: string | undefined;
     try {
-      const domain = domainOf(machine.state as AnySchema, domainLimit).values;
+      const sampled = domainOf(machine.state as AnySchema, domainLimit);
+      if (!sampled.exhaustive) truncated = `The state domain could not be enumerated within domainLimit (${domainLimit}), so alternatives for strings and enums may be missing`;
+      const domain = sampled.values;
       alternatives = path => [...new Set(domain.flatMap(state => changesOf(state, () => []).filter(item => item.path === path).map(item => item.from)))];
     } catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
     for (const { number, states } of replayable) {
@@ -231,8 +237,8 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         }
       }
     }
-    const reason = replayable.length === 0 ? "no trace could be calibrated" : checked === 0 ? "no value of the states could be changed to another state of the machine" : undefined;
-    return { status: gaps.length > 0 ? "gaps" : skipped.length > 0 || reason !== undefined ? "undetermined" : "calibrated", checked, gaps, skipped,
+    const reason = truncated ?? (replayable.length === 0 ? "no trace could be calibrated" : checked === 0 ? "no value of the states could be changed to another state of the machine" : undefined);
+    return { status: skipped.length > 0 || reason !== undefined ? "undetermined" : gaps.length > 0 ? "gaps" : "calibrated", checked, gaps, skipped,
       ...(reason === undefined ? {} : { reason }) };
   };
 
@@ -242,11 +248,11 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     const calibratable: { number: number; states: State[] }[] = [];
     const unreadable: { trace: number; reason: string }[] = [];
     for (const [number, { states }] of traces.entries()) {
-      const before = why;
+      let own: string | undefined;
       total += states.length;
       const all = states.map(({ "mbt::actionTaken": _action, "mbt::nondetPicks": _picks, ...rest }) => machine.state.parse(rest));
       const first = all[0];
-      if (!first?.success) { why ??= `Trace ${number} starts at no state`; continue; }
+      if (!first?.success) { why ??= `Trace ${number} starts at no state`; unreadable.push({ trace: number, reason: `Trace ${number} starts at no state` }); continue; }
       const start = first.value;
       const ch: Node<State, Command>[] = [];
       let at = "";
@@ -258,22 +264,23 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           const action = states[i]!["mbt::actionTaken"];
           const tag = (machine.command as { discriminant?: string }).discriminant;
           const cmd = action ? machine.command.parse(tag === undefined ? action : { ...states[i]!["mbt::nondetPicks"] as object, [tag]: action }) : undefined;
-          if (!next.success || !cmd?.success) { why ??= `${at}: ${next.success ? show(action) : "state"} is not of the machine`; break; }
+          if (!next.success || !cmd?.success) { own = `${at}: ${next.success ? show(action) : "state"} is not of the machine`; why ??= own; break; }
           const { result, error } = outcomesOf(ch.at(-1)?.state ?? start, cmd.value)[0]!;
-          if (result === undefined) { why ??= `${at}: ${error}`; break; }
+          if (result === undefined) { own = `${at}: ${error}`; why ??= own; break; }
           if (!deepEqual(result.state, next.value)) { bad = `the machine does not reach ${show(next.value)}`; break; }
           ch.push({ state: next.value, start, faults: [], command: cmd.value, mayThrow: refusedIn(result.steps) });
         }
       } catch (e) {
         if (!(e instanceof EvaluationLimit)) throw e;
-        why ??= `${at}: ${e.message}`;
+        own = `${at}: ${e.message}`;
+        why ??= own;
       }
       const failure = await replay(start, ch);
       if (failure !== undefined || bad !== undefined) {
         return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
       }
-      if (ch.length === states.length - 1 && why === before) calibratable.push({ number, states: [start, ...ch.map(node => node.state)] });
-      else unreadable.push({ trace: number, reason: why === before ? "the replay stopped before the end of the trace" : why! });
+      if (ch.length === states.length - 1 && own === undefined) calibratable.push({ number, states: [start, ...ch.map(node => node.state)] });
+      else unreadable.push({ trace: number, reason: own ?? "the replay stopped before the end of the trace" });
     }
     const status = why === undefined ? "passed" : "undetermined";
     const calibration = options.calibrate === true ? await calibrateAll(calibratable, unreadable) : undefined;
