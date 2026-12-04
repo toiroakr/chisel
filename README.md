@@ -318,6 +318,8 @@ const incremented = c.map(
 );
 ```
 
+A `fold` always stops, by construction: it visits each element of a finite list once, and a model has no construct that calls itself, so there is no recursion to prove total (Souther 0.5.0 needs a size-change analysis and a `partial` opt-out for that reason; chisel has no counterpart because it has no such recursion). The evaluation is bounded as well: `interpret` stops after 100000 evaluation steps (its `steps` option) with an `EvaluationLimit`, so a sum over a list of 200000 ones throws `Model evaluation step budget exceeded` where the same sum over 1000 answers 1000.
+
 These builders run at declaration time; the interpreter executes the resulting expressions. Nested collections and captured input fields are supported. Runtime checks validate each element and update, including the initial accumulator for an empty array. Iterations share the evaluation budget, and nested body proofs share the path budget. Dependency calls inside a body remain independent at each iteration.
 
 Locals cannot escape their body. Declare each binding separately rather than reusing its expression in multiple locations. Top-level input names starting with `#local:` are reserved in models. Reading the whole input inside a body excludes local bindings.
@@ -694,6 +696,56 @@ The report is `failed` when the machine does not take the trace (the named comma
 
 When the machine declares `reaches`, `replayMachine` also adds `report.reached`, one `{ name, status, trace?, step? }` per goal, read from the states the subject was read back to after each command (the state it was reset to is not read back, so a goal that holds only there is not counted). A goal some read-back state held is `reached`, with the `trace` (its place in `traces`; absent without `traces`, where the replayed sequences are explored instead) and the `step` (how many commands in) where it first held; one no read-back state held is `unreached` when the replay ran to its end, so a suite of traces that passes without ever touching the situation a goal names is visible. A replay that failed or is `undetermined`, or a goal that could not be evaluated, leaves an unfound goal `undetermined`, since a later step might have entered it. `report.status` never changes, and a machine that declares no goal gets the same report as before.
 
+
+### Checking a machine against an independent implementation
+
+A `machine` is also the reducer that runs in production (`runMachine`, `driveMachine`), so `checkMachine` on it checks the model against itself: a mistake the reducer and the model share, because they are one expression, cannot show. Suppose the order flow lets `ship` run before `pay`, and no invariant says it must not:
+
+```ts
+import * as c from "@toiroakr/chisel/runtime";
+import { checkMachine, replayMachine, specifyMachine } from "@toiroakr/chisel/verification";
+
+const State = c.object({ status: c.enum(["new", "paid", "shipped"]), paid: c.boolean() });
+const Command = c.variants("type", { pay: c.object({}), ship: c.object({}) });
+const flow = c.machine("order", {
+  state: State, command: Command, initial: [{ status: "new", paid: false }],
+  update: (state, command) => c.matchValue(Command, command, {
+    pay: () => ({ state: { status: "paid", paid: true } }),
+    ship: () => ({ effects: [c.effect("ship", { status: "shipped", paid: state.paid }, { failure: state })] }),
+  }),
+});
+checkMachine(specifyMachine(flow, {})); // { status: "held" }: the model agrees with itself
+```
+
+`replayMachine` is the check that does not reuse that logic. The subject is the code written separately (a service, a handler), with its outside parts faked, and it answers for the state the model reaches. Here the service refuses to ship an unpaid order:
+
+```ts
+let state;
+const service = {
+  reset: start => { state = { ...start }; },
+  run: async command => {
+    if (command.type === "ship" && !state.paid) return;          // the rule only the code has
+    state = command.type === "pay" ? { status: "paid", paid: true } : { status: "shipped", paid: state.paid };
+  },
+  read: () => state,
+};
+await replayMachine(flow, service, { faults: false });
+// { status: "failed", failure: { reason: "After ship the machine reaches {\"status\":\"shipped\",\"paid\":false} but the subject reads {\"status\":\"new\",\"paid\":false}", ... } }
+```
+
+The disagreement is the finding: either the model is missing the rule (add `requires` or an invariant, and the model then fails on its own) or the code is wrong. Keep the subject independent for this to mean anything: if `run` calls `runMachine` or `driveMachine` on the same machine, both sides are the same expression and the replay passes whatever the bug.
+
+### What each kind of failure is reported as
+
+| What went wrong | Where it shows | Reported as |
+| --- | --- | --- |
+| The model breaks a law (an invariant, a transition law, a deadlock) | `checkMachine`, `simulateMachine`, `explore` | `status: "broken"` with the shortest `counterexample` and its `reason` (`Invariant shipped only when paid failed`) |
+| An effect failed, or the process died after an effect | `driveMachine` in production; `checkMachine` and `replayMachine` explore them (`crashes: true` for deaths) | the command ends in the effect's `failure` state; `driveMachine` lists the error in `failures` and does not throw; `replayMachine` passes it as `faults` to `run` |
+| A command or state outside its schema | `perform`, `runMachine`, `driveMachine` | a thrown `SpecificationError` that names the path (`Command: $.type: Expected one of pay, ship`); the machine is never run |
+| An exception thrown by the host code | the subject's `run` under `replayMachine` | `status: "failed"` (`pay threw "boom" although the machine runs it`), unless a `requires` is false there or a fault was injected; `reset` and `read` are not caught |
+| Something that could not be decided (a limit, a trace that is not about this machine) | any check | `status: "undetermined"`, never `held` or `broken` |
+
+A business refusal is none of these: the model answers it as a result case or a state, so it is data the model checks, not a failure.
 
 To fail CI unless the finite state check completes, export a machine and run:
 
