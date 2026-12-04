@@ -519,10 +519,10 @@ export class Compiler {
       if (this.proving) throw new SpecificationError("TLA+ translation cannot write a fold for the inductive proof: TLAPS does not support recursive operators (the prover reports `Recursive operators not supported by TLAPS`), so only checkMachineTla and checkInterleavingsTla read it");
       const data = isTerm(node.values) ? termData(node.values) : undefined;
       const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
-      // TypeScript checks the accumulator against its schema after every step and the translation would see only the last one, so the schema must
-      // refuse nothing a step of the kind can answer: an integer or a boolean with no invariant of its own.
+      // TypeScript checks the accumulator against its schema after every step, so an invariant of an integer or a boolean accumulator is checked
+      // inside the recursive operator on each value it is handed, the seed and every step; any other kind is refused.
       const kind = (node.output as AnySchema).kind;
-      const plain = (kind === "integer" || kind === "boolean") && (node.output as AnySchema).invariants.length === 0;
+      const plain = kind === "integer" || kind === "boolean";
       if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element || !plain || node.name === node.accumulator) {
         throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
       }
@@ -538,7 +538,14 @@ export class Compiler {
           throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
         }
         const body = this.value(node.body, inner, false, node.output as AnySchema);
-        return `(LET RECURSIVE ${operator}(_, _) ${operator}(${accumulator}, ${index}) == IF (${index} > Len(${sequence})) THEN ${accumulator} ELSE ${operator}(${body}, (${index} + 1)) IN ${operator}(${initial}, 1))`;
+        const outerSelf = this.selfSchema;
+        this.selfSchema = node.output as AnySchema;
+        let checks: string[];
+        try { checks = (node.output as AnySchema).invariants.map(rule => this.rule(rule, new Map(), accumulator)); } finally { this.selfSchema = outerSelf; }
+        // The check stands on the accumulator the operator is handed, so that a step whose value the next step ignores is still met, and a value
+        // outside the range is the empty CHOOSE that makes the check undetermined, as TypeScript's refusal is a throw.
+        const guarded = (rest: string) => checks.length === 0 ? rest : `IF (${checks.join(" /\\ ")}) THEN ${rest} ELSE (CHOOSE refused \\in {} : TRUE)`;
+        return `(LET RECURSIVE ${operator}(_, _) ${operator}(${accumulator}, ${index}) == ${guarded(`IF (${index} > Len(${sequence})) THEN ${accumulator} ELSE ${operator}(${body}, (${index} + 1))`)} IN ${operator}(${initial}, 1))`;
       } finally {
         for (const [name, outer] of outers) if (outer === undefined) this.locals.delete(name); else this.locals.set(name, outer);
       }
