@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { proveEquivalent, proveProperty, selfTerm } from "../src/verification.js";
 import { domainOf } from "../src/domain.js";
 import { deepEqual } from "../src/equal.js";
@@ -146,10 +147,10 @@ for (const n of [2, 8, 32, 128, 512, 2048]) {
     state: c.int().min(0).max(n), command: c.boolean(), initial: [0],
     update: state => ({ state: c.choose(state.$lt(n), state.$plus(1), state) }),
   });
-  const specification = c.specifyMachine(declaration, { invariants: [c.invariant<number>("bounded", state => state.$lte(n))] });
-  const native = await time(() => c.checkMachine(specification));
-  const tla = await time(() => c.checkMachineTla(specification), 3);
-  const prove = await time(() => c.proveMachine(specification), 3);
+  const specification = v.specifyMachine(declaration, { invariants: [c.invariant<number>("bounded", state => state.$lte(n))] });
+  const native = await time(() => v.checkMachine(specification));
+  const tla = await time(() => v.checkMachineTla(specification), 3);
+  const prove = await time(() => v.proveMachine(specification), 3);
   machines.push({ workload: "counter with a bound", n,
     native: { status: (native.value as { status: string }).status, states: (native.value as { states?: number }).states, ms: native.ms, cpuMs: native.cpuMs },
     tla: { status: (tla.value as { status: string }).status, states: (tla.value as { states: number }).states, ms: tla.ms, cpuMs: tla.cpuMs },
@@ -157,10 +158,10 @@ for (const n of [2, 8, 32, 128, 512, 2048]) {
 }
 {
   const declaration = c.machine("open-counter", { state: c.int(), command: c.int(), initial: [0], update: state => ({ state }) });
-  const specification = c.specifyMachine(declaration, { invariants: [c.invariant<number>("nonnegative", state => state.$gte(0))] });
-  const native = await time(() => c.checkMachine(specification));
-  const tla = await time(() => c.checkMachineTla(specification), 3);
-  const prove = await time(() => c.proveMachine(specification), 3);
+  const specification = v.specifyMachine(declaration, { invariants: [c.invariant<number>("nonnegative", state => state.$gte(0))] });
+  const native = await time(() => v.checkMachine(specification));
+  const tla = await time(() => v.checkMachineTla(specification), 3);
+  const prove = await time(() => v.proveMachine(specification), 3);
   machines.push({ workload: "open state space (int, int)", n: null,
     native: { status: (native.value as { status: string }).status, ms: native.ms, cpuMs: native.cpuMs },
     tla: { status: (tla.value as { status: string }).status, ms: tla.ms, cpuMs: tla.cpuMs },

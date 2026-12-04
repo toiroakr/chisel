@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 
 const Label = c.enum(["none", "in-progress", "checkpoint"] as const);
 const State = c.object({ label: Label, migrated: c.boolean() });
@@ -63,7 +64,7 @@ describe("machine effects", () => {
 
   it("checks every state a failed effect can leave", () => {
     const stable = c.invariant<Deploy>("no half-finished deploy", state => state.label.$ne("in-progress"));
-    expect(c.checkMachine(c.specifyMachine(deployMachine(), { invariants: [stable] }))).toMatchObject({
+    expect(v.checkMachine(v.specifyMachine(deployMachine(), { invariants: [stable] }))).toMatchObject({
       status: "broken",
       counterexample: {
         commands: [{ type: "deploy" }],
@@ -72,11 +73,11 @@ describe("machine effects", () => {
       },
     });
     const finished = c.invariant<Deploy>("checkpoint means migrated", state => state.label.$ne("checkpoint").$or(state.migrated.$eq(true)));
-    expect(c.checkMachine(c.specifyMachine(deployMachine(), { invariants: [finished] }))).toMatchObject({ status: "held" });
+    expect(v.checkMachine(v.specifyMachine(deployMachine(), { invariants: [finished] }))).toMatchObject({ status: "held" });
   });
 
   it("reaches the states failures leave and explores every command from them", () => {
-    const report = c.checkMachine(c.specifyMachine(deployMachine()));
+    const report = v.checkMachine(v.specifyMachine(deployMachine()));
     expect(report).toMatchObject({ status: "held", states: 5 });
   });
 
@@ -94,13 +95,13 @@ describe("machine effects", () => {
       } as never),
     });
     const requires = { deploy: (state: c.TermOf<Deploy>) => state.label.$eq("none"), resolve: (state: c.TermOf<Deploy>) => state.label.$ne("none") };
-    expect(c.checkMachine(c.specifyMachine(guarded, { requires }))).toMatchObject({ status: "held" });
+    expect(v.checkMachine(v.specifyMachine(guarded, { requires }))).toMatchObject({ status: "held" });
     const wrong = { ...requires, deploy: (state: c.TermOf<Deploy>) => state.label.$ne("none") };
-    expect(c.checkMachine(c.specifyMachine(guarded, { requires: wrong }))).toMatchObject({ status: "broken" });
+    expect(v.checkMachine(v.specifyMachine(guarded, { requires: wrong }))).toMatchObject({ status: "broken" });
   });
 
   it("tabulates a command that can fail as one that sometimes changes the state", () => {
-    const report = c.checkMachine(c.specifyMachine(deployMachine(), { columns: ["label"] }));
+    const report = v.checkMachine(v.specifyMachine(deployMachine(), { columns: ["label"] }));
     const row = (label: string) => report.matrix?.rows.find(item => item.state.label === label);
     expect(report.matrix?.rows.map(item => item.state.label).sort()).toStrictEqual(["checkpoint", "in-progress", "none"]);
     expect(row("none")?.cells.find(cell => JSON.stringify(cell.command) === '{"type":"deploy"}')?.changes).toBe("sometimes");

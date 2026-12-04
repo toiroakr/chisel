@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
 
 type Order = typeof orderMachine.initial[number];
@@ -10,17 +11,17 @@ const issuedWithRoom = (state: c.TermOf<Order>, command: c.TermOf<{ units: numbe
 
 describe("machine preconditions", () => {
   it("holds when each command changes the state exactly when its precondition holds", () => {
-    const specification = c.specifyMachine(orderMachine, {
+    const specification = v.specifyMachine(orderMachine, {
       requires: { allocate: approvedOnly, receive: issuedWithRoom },
     });
-    expect(c.checkMachine(specification)).toMatchObject({ status: "held" });
+    expect(v.checkMachine(specification)).toMatchObject({ status: "held" });
   });
 
   it("breaks with the shortest sequence when a command changes the state although its precondition is false", () => {
-    const specification = c.specifyMachine(orderMachine, {
+    const specification = v.specifyMachine(orderMachine, {
       requires: { allocate: state => state.phase.$eq("draft") },
     });
-    expect(c.checkMachine(specification)).toMatchObject({
+    expect(v.checkMachine(specification)).toMatchObject({
       status: "broken",
       counterexample: {
         commands: ["submit"].map(type => ({ type })),
@@ -30,10 +31,10 @@ describe("machine preconditions", () => {
   });
 
   it("breaks when a command leaves the state unchanged although its precondition holds", () => {
-    const specification = c.specifyMachine(orderMachine, {
+    const specification = v.specifyMachine(orderMachine, {
       requires: { allocate: state => state.phase.$ne("issued") },
     });
-    expect(c.checkMachine(specification)).toMatchObject({
+    expect(v.checkMachine(specification)).toMatchObject({
       status: "broken",
       counterexample: {
         commands: [{ type: "allocate" }],
@@ -43,16 +44,16 @@ describe("machine preconditions", () => {
   });
 
   it("refuses a precondition for a command the machine does not declare", () => {
-    expect(() => c.specifyMachine(orderMachine, { requires: { cancel: approvedOnly } as never }))
+    expect(() => v.specifyMachine(orderMachine, { requires: { cancel: approvedOnly } as never }))
       .toThrow("Machine order fulfillment declares no command cancel");
   });
 
   it("tabulates, per projected state and command, whether the state changes and whether the precondition holds", () => {
-    const specification = c.specifyMachine(orderMachine, {
+    const specification = v.specifyMachine(orderMachine, {
       requires: { allocate: approvedOnly, receive: issuedWithRoom },
       columns: ["phase"],
     });
-    const report = c.checkMachine(specification);
+    const report = v.checkMachine(specification);
     expect(report.matrix?.columns).toStrictEqual(["phase"]);
     const cell = (phase: string, command: object) => report.matrix?.rows
       .find(row => row.state.phase === phase)?.cells.find(item => JSON.stringify(item.command) === JSON.stringify(command));
@@ -66,11 +67,11 @@ describe("machine preconditions", () => {
   });
 
   it("leaves the matrix out when no columns are given", () => {
-    expect(c.checkMachine(c.specifyMachine(orderMachine)).matrix).toBeUndefined();
+    expect(v.checkMachine(v.specifyMachine(orderMachine)).matrix).toBeUndefined();
   });
 
   it("refuses a column the state does not declare", () => {
-    expect(() => c.specifyMachine(orderMachine, { columns: ["status"] as never }))
+    expect(() => v.specifyMachine(orderMachine, { columns: ["status"] as never }))
       .toThrow("Machine order fulfillment has no state field status to use as a column");
   });
 
@@ -80,7 +81,7 @@ describe("machine preconditions", () => {
       state: State, command: c.enum(["start"] as const), initial: [{ kind: "idle" }],
       update: state => ({ state: c.choose(state.kind.$eq("idle"), { kind: "busy" as const, jobs: 1 }, state) }),
     });
-    const report = c.checkMachine(c.specifyMachine(declaration, { columns: ["kind"] }));
+    const report = v.checkMachine(v.specifyMachine(declaration, { columns: ["kind"] }));
     expect(report.matrix?.rows.map(row => row.state)).toStrictEqual([{ kind: "idle" }, { kind: "busy" }]);
   });
 
@@ -89,7 +90,7 @@ describe("machine preconditions", () => {
       state: c.object({ n: c.int().min(0).max(1) }), command: c.enum(["stop", "go"] as const), initial: [{ n: 0 }],
       update: (state, command) => ({ state, commands: c.choose(command.$eq("go"), ["go" as const], [] as const) }),
     });
-    const report = c.checkMachine(c.specifyMachine(declaration, { columns: ["n"] }), { maxCommands: 2 });
+    const report = v.checkMachine(v.specifyMachine(declaration, { columns: ["n"] }), { maxCommands: 2 });
     expect(report.status).toBe("undetermined");
     expect(report.matrix?.rows[0]?.cells.map(cell => cell.changes)).toStrictEqual(["never", "unknown"]);
   });
@@ -100,7 +101,7 @@ describe("machine preconditions", () => {
       state: c.object({ dirty: c.boolean() }), command: Command, initial: [{ dirty: false }],
       update: state => ({ state }),
     });
-    const specification = c.specifyMachine(declaration, { requires: { reset: (state, command) => command.hard.$eq(true).$and(state.dirty.$eq(true)) } });
+    const specification = v.specifyMachine(declaration, { requires: { reset: (state, command) => command.hard.$eq(true).$and(state.dirty.$eq(true)) } });
     expect(Object.keys(specification.requires)).toStrictEqual(["reset"]);
   });
 });

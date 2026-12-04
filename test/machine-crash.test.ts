@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
 
 const State = c.object({ reserved: c.boolean(), charged: c.boolean() });
@@ -44,11 +45,11 @@ describe("a process that dies between the effects of a command", () => {
   });
 
   it("is not explored unless the specification asks for it", () => {
-    expect(c.checkMachine(c.specifyMachine(checkout, { invariants: [leak] }))).toMatchObject({ status: "held" });
+    expect(v.checkMachine(v.specifyMachine(checkout, { invariants: [leak] }))).toMatchObject({ status: "held" });
   });
 
   it("finds the state a death leaves, which a rollback on failure would have hidden", () => {
-    expect(c.checkMachine(c.specifyMachine(checkout, { invariants: [leak], crashes: true }))).toMatchObject({
+    expect(v.checkMachine(v.specifyMachine(checkout, { invariants: [leak], crashes: true }))).toMatchObject({
       status: "broken",
       counterexample: {
         commands: ["checkout"],
@@ -67,7 +68,7 @@ describe("a process that dies between the effects of a command", () => {
         { effects: [c.effect<Paid>("charge", { charged: true, notified: state.notified })], commands: ["notify" as const] } as never,
         { state: { charged: state.charged, notified: true } } as never)) as never,
     });
-    const rows = (crashes: boolean) => c.checkMachine(c.specifyMachine(paying, { columns: ["charged", "notified"], crashes }))
+    const rows = (crashes: boolean) => v.checkMachine(v.specifyMachine(paying, { columns: ["charged", "notified"], crashes }))
       .matrix?.rows.map(row => `${row.state.charged}/${row.state.notified}`).sort();
     expect(rows(false)).toStrictEqual(["false/false", "false/true", "true/true"]);
     expect(rows(true)).toStrictEqual(["false/false", "false/true", "true/false", "true/true"]);
@@ -87,7 +88,7 @@ describe("a process that dies between the effects of a command", () => {
             { state: { phase: "idle" } } as never,
             { state: { phase: c.choose<Cascading["phase"]>(state.phase.$eq("busy"), "corrupt", state.phase) } } as never)))) as never,
     });
-    const settled = (crashes: boolean) => c.checkMachine(c.specifyMachine(cascade, { columns: ["phase"], crashes }));
+    const settled = (crashes: boolean) => v.checkMachine(v.specifyMachine(cascade, { columns: ["phase"], crashes }));
     expect(settled(false).matrix?.rows.map(row => row.state.phase).sort()).toStrictEqual(["idle"]);
     expect(settled(true).matrix?.rows.map(row => row.state.phase).sort()).toStrictEqual(["busy", "corrupt", "idle", "starting"]);
     const died = c.runMachine(cascade, { phase: "idle" }, "start", { dies: point => point.completed === 1 });
@@ -106,12 +107,12 @@ describe("a process that dies between the effects of a command", () => {
         ],
       }),
     });
-    const specification = c.specifyMachine(guarded, { requires: { checkout: state => state.charged.$eq(false) }, crashes: true });
-    expect(c.checkMachine(specification).status).toBe("held");
+    const specification = v.specifyMachine(guarded, { requires: { checkout: state => state.charged.$eq(false) }, crashes: true });
+    expect(v.checkMachine(specification).status).toBe("held");
   });
 
   it("leaves a machine without effects as it was", () => {
-    const plain = c.checkMachine(c.specifyMachine(orderMachine));
-    expect(c.checkMachine(c.specifyMachine(orderMachine, { crashes: true }))).toStrictEqual(plain);
+    const plain = v.checkMachine(v.specifyMachine(orderMachine));
+    expect(v.checkMachine(v.specifyMachine(orderMachine, { crashes: true }))).toStrictEqual(plain);
   });
 });

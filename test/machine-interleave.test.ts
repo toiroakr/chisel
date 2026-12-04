@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 import { check as checkTla } from "tla-ts";
 import { interleavingsToTla } from "../src/tla.js";
 
@@ -36,7 +37,7 @@ describe("effects that write only what they change", () => {
 
 describe("two copies of a command interleaving on one shared state", () => {
   it("finds the lost update of a write that is not guarded, with the order of the steps", () => {
-    const report = c.checkInterleavings(c.specifyMachine(shop(), { invariants: [once] }), { copies: both });
+    const report = v.checkInterleavings(v.specifyMachine(shop(), { invariants: [once] }), { copies: both });
     expect(report).toMatchObject({ status: "broken", counterexample: { reason: "Invariant the last unit is sold once failed" } });
     const steps = report.counterexample!.steps;
     expect(steps.map(step => step.action)).toStrictEqual(["read", "read", "write", "write"]);
@@ -45,7 +46,7 @@ describe("two copies of a command interleaving on one shared state", () => {
   });
 
   it("holds when the write is guarded, and one of the copies ends refused", () => {
-    const report = c.checkInterleavings(c.specifyMachine(shop({ ifUnchanged: true }), { invariants: [once] }), { copies: both });
+    const report = v.checkInterleavings(v.specifyMachine(shop({ ifUnchanged: true }), { invariants: [once] }), { copies: both });
     expect(report.status).toBe("held");
     expect(report.terminals.map(item => item.statuses.join("/"))).toContain("finished/refused");
     expect(report.terminals.map(item => item.statuses.join("/"))).toContain("refused/finished");
@@ -53,7 +54,7 @@ describe("two copies of a command interleaving on one shared state", () => {
   });
 
   it("writes the fields it names instead of the ones that changed", () => {
-    const report = c.checkInterleavings(c.specifyMachine(shop({ writes: ["stock"] }), { invariants: [once] }), { copies: both });
+    const report = v.checkInterleavings(v.specifyMachine(shop({ writes: ["stock"] }), { invariants: [once] }), { copies: both });
     expect(report.status).toBe("held");
     expect(report.terminals.every(item => item.state.a === false && item.state.b === false)).toBe(true);
   });
@@ -64,7 +65,7 @@ describe("two copies of a command interleaving on one shared state", () => {
       state: Counter, command: c.enum(["add"] as const), initial: [{ count: 0 }],
       update: state => ({ state: { count: state.count.$plus(1) } }),
     });
-    const report = c.checkInterleavings(c.specifyMachine(counting), { copies: ["add", "add"] });
+    const report = v.checkInterleavings(v.specifyMachine(counting), { copies: ["add", "add"] });
     expect(report.status).toBe("held");
     expect(report.terminals.map(item => item.state.count)).toStrictEqual([2]);
   });
@@ -78,7 +79,7 @@ describe("two copies of a command interleaving on one shared state", () => {
         { effects: [c.effect<Tallied>("count", { n: state.n.$plus(1), done: state.done })], commands: ["after"] } as never,
         { state: { n: state.n, done: state.done.$plus(1) } } as never)) as never,
     });
-    const report = c.checkInterleavings(c.specifyMachine(tallying), { copies: ["bump", "bump"] });
+    const report = v.checkInterleavings(v.specifyMachine(tallying), { copies: ["bump", "bump"] });
     expect(report.status).toBe("held");
     expect(report.terminals.every(item => item.statuses.join("/") === "finished/finished")).toBe(true);
     expect(report.terminals.every(item => item.state.done === 2)).toBe(true);
@@ -86,29 +87,29 @@ describe("two copies of a command interleaving on one shared state", () => {
   });
 
   it("stays undetermined past the number of copies it is allowed", () => {
-    const report = c.checkInterleavings(c.specifyMachine(shop(), { invariants: [once] }), { copies: [...both, ...both.slice(0, 1)] });
+    const report = v.checkInterleavings(v.specifyMachine(shop(), { invariants: [once] }), { copies: [...both, ...both.slice(0, 1)] });
     expect(report).toMatchObject({ status: "undetermined", reason: "3 copies exceed maxCopies (2)" });
-    expect(c.checkInterleavings(c.specifyMachine(shop({ ifUnchanged: true }), {}), { copies: [...both, ...both.slice(0, 1)], maxCopies: 3 }).status).toBe("held");
+    expect(v.checkInterleavings(v.specifyMachine(shop({ ifUnchanged: true }), {}), { copies: [...both, ...both.slice(0, 1)], maxCopies: 3 }).status).toBe("held");
   });
 
   it("stays undetermined when it reaches maxStates before it has seen every interleaving", () => {
-    expect(c.checkInterleavings(c.specifyMachine(shop({ ifUnchanged: true })), { copies: both, maxStates: 3 }))
+    expect(v.checkInterleavings(v.specifyMachine(shop({ ifUnchanged: true })), { copies: both, maxStates: 3 }))
       .toMatchObject({ status: "undetermined" });
   });
 });
 
 describe("copies interleaving on one shared state, in TLA+", () => {
   it("finds the lost update of an unguarded write and holds for a guarded one", async () => {
-    const unguarded = c.specifyMachine(shop(), { invariants: [once] });
-    const guarded = c.specifyMachine(shop({ ifUnchanged: true }), { invariants: [once] });
-    expect(await c.checkInterleavingsTla(unguarded, { copies: both })).toMatchObject({ status: "broken", reason: "the last unit is sold once" });
-    expect((await c.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
+    const unguarded = v.specifyMachine(shop(), { invariants: [once] });
+    const guarded = v.specifyMachine(shop({ ifUnchanged: true }), { invariants: [once] });
+    expect(await v.checkInterleavingsTla(unguarded, { copies: both })).toMatchObject({ status: "broken", reason: "the last unit is sold once" });
+    expect((await v.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
   });
 
   it("agrees with the native checker on the fields a write names", async () => {
-    const specification = c.specifyMachine(shop({ writes: ["stock"] }), { invariants: [once] });
-    expect(c.checkInterleavings(specification, { copies: both }).status).toBe("held");
-    expect((await c.checkInterleavingsTla(specification, { copies: both })).status).toBe("held");
+    const specification = v.specifyMachine(shop({ writes: ["stock"] }), { invariants: [once] });
+    expect(v.checkInterleavings(specification, { copies: both }).status).toBe("held");
+    expect((await v.checkInterleavingsTla(specification, { copies: both })).status).toBe("held");
   });
 
   describe("a command that emits commands", () => {
@@ -121,11 +122,11 @@ describe("copies interleaving on one shared state, in TLA+", () => {
         { effects: [c.effect<Tallied>("count", { n: 1 })], commands: [emitted] } as never,
         c.choose(command.$eq("again"), { state: { n: state.n }, commands: ["again"] } as never, { state: { n: 2 } } as never))) as never,
     });
-    const both = async (specification: ReturnType<typeof c.specifyMachine<Tallied, never>>, options: { readonly copies: readonly never[]; readonly maxCommands?: number }) =>
-      [c.checkInterleavings(specification as never, options as never).status, (await c.checkInterleavingsTla(specification as never, options as never)).status];
+    const both = async (specification: ReturnType<typeof v.specifyMachine<Tallied, never>>, options: { readonly copies: readonly never[]; readonly maxCommands?: number }) =>
+      [v.checkInterleavings(specification as never, options as never).status, (await v.checkInterleavingsTla(specification as never, options as never)).status];
 
     it("runs the emitted command after the ones queued, as the native checker does", async () => {
-      expect(await both(c.specifyMachine(emitting("more")) as never, { copies: ["go", "go"] as never })).toStrictEqual(["held", "held"]);
+      expect(await both(v.specifyMachine(emitting("more")) as never, { copies: ["go", "go"] as never })).toStrictEqual(["held", "held"]);
     });
 
     it("appends an emitted command behind the ones already queued", async () => {
@@ -138,17 +139,17 @@ describe("copies interleaving on one shared state, in TLA+", () => {
             c.choose(state.n.$eq(1), { state: { n: 2 } } as never, { state: { n: state.n } } as never)))) as never,
       });
       const reached2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
-      expect(await both(c.specifyMachine(ordered, { invariants: [reached2] }) as never, { copies: ["go", "p"] as never })).toStrictEqual(["broken", "broken"]);
+      expect(await both(v.specifyMachine(ordered, { invariants: [reached2] }) as never, { copies: ["go", "p"] as never })).toStrictEqual(["broken", "broken"]);
     });
 
     it("finds a state only an emitted command reaches", async () => {
       const never2 = c.invariant<Tallied>("n stays below 2", state => state.n.$lt(2));
-      const specification = c.specifyMachine(emitting("more"), { invariants: [never2] });
+      const specification = v.specifyMachine(emitting("more"), { invariants: [never2] });
       expect(await both(specification as never, { copies: ["go"] as never })).toStrictEqual(["broken", "broken"]);
     });
 
     it("stays undetermined where a copy runs past maxCommands, as the native checker does", async () => {
-      const specification = c.specifyMachine(emitting("again"));
+      const specification = v.specifyMachine(emitting("again"));
       expect(await both(specification as never, { copies: ["again"] as never, maxCommands: 3 })).toStrictEqual(["undetermined", "undetermined"]);
     });
 
@@ -158,8 +159,8 @@ describe("copies interleaving on one shared state, in TLA+", () => {
         state: Tally, command: Narrow, initial: [{ n: 0 }],
         update: (() => ({ state: { n: 1 }, commands: ["nope"] })) as never,
       });
-      expect(c.checkInterleavings(c.specifyMachine(bad), { copies: ["go"] }).status).toBe("broken");
-      expect((await c.checkInterleavingsTla(c.specifyMachine(bad), { copies: ["go"] })).status).toBe("broken");
+      expect(v.checkInterleavings(v.specifyMachine(bad), { copies: ["go"] }).status).toBe("broken");
+      expect((await v.checkInterleavingsTla(v.specifyMachine(bad), { copies: ["go"] })).status).toBe("broken");
     });
   });
 });
@@ -171,34 +172,34 @@ describe("what an effect and an interleaving declaration are checked for", () =>
       state: Notes, command: c.enum(["clear"] as const), initial: [{ n: 0, note: "x" }],
       update: state => ({ effects: [c.effect<c.Infer<typeof Notes>>("drop", { n: state.n })] }),
     });
-    const report = c.checkInterleavings(c.specifyMachine(notes), { copies: ["clear"] });
+    const report = v.checkInterleavings(v.specifyMachine(notes), { copies: ["clear"] });
     expect(report.terminals.map(item => item.state)).toStrictEqual([{ n: 0 }]);
   });
 
   it("refuses a write that names a field the state does not have", () => {
-    const report = c.checkInterleavings(c.specifyMachine(shop({ writes: ["nope"] })), { copies: both });
+    const report = v.checkInterleavings(v.specifyMachine(shop({ writes: ["nope"] })), { copies: both });
     expect(report).toMatchObject({ status: "broken", counterexample: { reason: expect.stringContaining("nope") } });
   });
 
   it("refuses an effect whose writes is not a list of names or whose ifUnchanged is not a boolean", () => {
-    const wrong = (options: object) => c.checkInterleavings(c.specifyMachine(shop(options as never)), { copies: both });
+    const wrong = (options: object) => v.checkInterleavings(v.specifyMachine(shop(options as never)), { copies: both });
     expect(wrong({ writes: "stock" })).toMatchObject({ status: "broken", counterexample: { reason: expect.stringContaining("writes") } });
     expect(wrong({ ifUnchanged: "yes" })).toMatchObject({ status: "broken", counterexample: { reason: expect.stringContaining("ifUnchanged") } });
   });
 
   it("refuses an empty list of copies or starts, and a copy the command schema refuses, where they are declared or run", () => {
-    expect(() => c.specifyMachine(shop(), { interleavings: { copies: [] } })).toThrow("no copy to run");
-    expect(() => c.specifyMachine(shop(), { interleavings: { copies: [{ type: "sell" } as never] } })).toThrow("Copy 0");
-    expect(() => c.specifyMachine(shop(), { interleavings: { copies: both, starts: [] } })).toThrow("no state to start from");
-    expect(() => c.checkInterleavings(c.specifyMachine(shop()), { copies: both, starts: [] })).toThrow("no state to start from");
+    expect(() => v.specifyMachine(shop(), { interleavings: { copies: [] } })).toThrow("no copy to run");
+    expect(() => v.specifyMachine(shop(), { interleavings: { copies: [{ type: "sell" } as never] } })).toThrow("Copy 0");
+    expect(() => v.specifyMachine(shop(), { interleavings: { copies: both, starts: [] } })).toThrow("no state to start from");
+    expect(() => v.checkInterleavings(v.specifyMachine(shop()), { copies: both, starts: [] })).toThrow("no state to start from");
   });
 
   it("starts from the states it is given", async () => {
     const empty: Shop = { stock: 0, a: false, b: false };
-    const specification = c.specifyMachine(shop(), { invariants: [once] });
-    expect(c.checkInterleavings(specification, { copies: both, starts: [empty] }).status).toBe("held");
-    expect((await c.checkInterleavingsTla(specification, { copies: both, starts: [empty] })).status).toBe("held");
-    expect((await c.checkInterleavingsTla(specification, { copies: both })).status).toBe("broken");
+    const specification = v.specifyMachine(shop(), { invariants: [once] });
+    expect(v.checkInterleavings(specification, { copies: both, starts: [empty] }).status).toBe("held");
+    expect((await v.checkInterleavingsTla(specification, { copies: both, starts: [empty] })).status).toBe("held");
+    expect((await v.checkInterleavingsTla(specification, { copies: both })).status).toBe("broken");
   });
 
   it("holds the state a write leaves to the state schema in TLA+ too", async () => {
@@ -207,22 +208,22 @@ describe("what an effect and an interleaving declaration are checked for", () =>
       state: Drain, command: c.enum(["take"] as const), initial: [{ stock: 0 }],
       update: state => ({ effects: [c.effect<c.Infer<typeof Drain>>("take", { stock: state.stock.$minus(1) })] }),
     });
-    const specification = c.specifyMachine(draining);
-    expect(c.checkInterleavings(specification, { copies: ["take", "take"] }).status).toBe("broken");
-    expect((await c.checkInterleavingsTla(specification, { copies: ["take", "take"] })).status).toBe("broken");
+    const specification = v.specifyMachine(draining);
+    expect(v.checkInterleavings(specification, { copies: ["take", "take"] }).status).toBe("broken");
+    expect((await v.checkInterleavingsTla(specification, { copies: ["take", "take"] })).status).toBe("broken");
   });
 
   it("is undetermined in TLA+ for a write that names a field the state does not have", async () => {
-    const report = await c.checkInterleavingsTla(c.specifyMachine(shop({ writes: ["nope"] })), { copies: both });
+    const report = await v.checkInterleavingsTla(v.specifyMachine(shop({ writes: ["nope"] })), { copies: both });
     expect(report.status).toBe("undetermined");
   });
 
   it("refuses a maxCopies that is not a positive integer in TLA+ as it does natively", async () => {
-    await expect(c.checkInterleavingsTla(c.specifyMachine(shop()), { copies: both, maxCopies: Number.NaN })).rejects.toThrow("maxCopies");
+    await expect(v.checkInterleavingsTla(v.specifyMachine(shop()), { copies: both, maxCopies: Number.NaN })).rejects.toThrow("maxCopies");
   });
 
   it("wraps the conditional values of the TLA+ actions so they cannot swallow what follows", () => {
-    const { source } = interleavingsToTla(c.specifyMachine(shop()), { copies: both });
+    const { source } = interleavingsToTla(v.specifyMachine(shop()), { copies: both });
     expect(source).toContain("version' = (IF");
     expect(source).toContain("/\\ (IF pc[p] + 1 = Len(plan[p]) THEN");
     expect(source).toContain("ELSE (UNCHANGED <<status, queue, emits>>))");
@@ -234,7 +235,7 @@ describe("what an effect and an interleaving declaration are checked for", () =>
       state: Div, command: c.enum(["go"] as const), initial: [{ n: 0 }],
       update: state => ({ effects: [c.effect<c.Infer<typeof Div>>("divide", { n: c.quotient(1, state.n) as never })] }),
     });
-    expect(c.checkInterleavings(c.specifyMachine(dividing), { copies: ["go"] })).toMatchObject({ status: "broken" });
+    expect(v.checkInterleavings(v.specifyMachine(dividing), { copies: ["go"] })).toMatchObject({ status: "broken" });
   });
 
   it("refuses a write name the state does not have even when the state has no fields", () => {
@@ -243,19 +244,19 @@ describe("what an effect and an interleaving declaration are checked for", () =>
       state: Empty, command: c.enum(["go"] as const), initial: [{}],
       update: () => ({ effects: [c.effect<c.Infer<typeof Empty>>("noop", {}, { writes: ["x"] })] }),
     });
-    expect(c.checkInterleavings(c.specifyMachine(empty), { copies: ["go"] })).toMatchObject({
+    expect(v.checkInterleavings(v.specifyMachine(empty), { copies: ["go"] })).toMatchObject({
       status: "broken", counterexample: { reason: expect.stringContaining("x") },
     });
   });
 
   it("refuses a start that is not a state where the interleavings are declared", () => {
-    expect(() => c.specifyMachine(shop(), { interleavings: { copies: both, starts: [{ stock: 9, a: false, b: false }] } })).toThrow("Start 0");
+    expect(() => v.specifyMachine(shop(), { interleavings: { copies: both, starts: [{ stock: 9, a: false, b: false }] } })).toThrow("Start 0");
   });
 
   it("takes the copy limit from the declaration", () => {
     const three = [...both, both[0]!];
-    const specification = c.specifyMachine(shop({ ifUnchanged: true }), { interleavings: { copies: three, maxCopies: 3 } });
-    expect(c.checkInterleavings(specification, specification.interleavings!).status).toBe("held");
+    const specification = v.specifyMachine(shop({ ifUnchanged: true }), { interleavings: { copies: three, maxCopies: 3 } });
+    expect(v.checkInterleavings(specification, specification.interleavings!).status).toBe("held");
   });
 });
 
@@ -266,9 +267,9 @@ describe("the TLA+ translation of interleavings", () => {
       state: Pair, command: c.enum(["go"] as const), initial: [{ stock: 1, a: false }],
       update: () => ({ effects: [c.effect<c.Infer<typeof Pair>>("write", { stock: 5 as never, a: true }, { writes: ["a"] })] }),
     });
-    const specification = c.specifyMachine(sloppy);
-    expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
-    expect(await c.checkInterleavingsTla(specification, { copies: ["go"] })).toMatchObject({
+    const specification = v.specifyMachine(sloppy);
+    expect(v.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
+    expect(await v.checkInterleavingsTla(specification, { copies: ["go"] })).toMatchObject({
       status: "broken", reason: "An effect declares a state the state schema does not allow",
     });
   });
@@ -281,15 +282,15 @@ describe("the TLA+ translation of interleavings", () => {
       state: Board, command: c.enum(["lower"] as const), initial: [{ items: [{ id: "a", n: 1 }] }],
       update: () => ({ effects: [c.effect<Boarded>("lower", { items: [{ id: "a" as const, n: 0 }] })] }),
     });
-    const specification = c.specifyMachine(board, {
+    const specification = v.specifyMachine(board, {
       transitions: [c.transition<c.Infer<typeof Item>>("an item never decreases", { each: "items", by: "id" }, (before, after) => after.n.$gte(before.n))],
     });
-    expect(c.checkInterleavings(specification, { copies: ["lower"] }).status).toBe("broken");
-    expect((await c.checkInterleavingsTla(specification, { copies: ["lower"] })).status).toBe("broken");
+    expect(v.checkInterleavings(specification, { copies: ["lower"] }).status).toBe("broken");
+    expect((await v.checkInterleavingsTla(specification, { copies: ["lower"] })).status).toBe("broken");
   });
 
   it("enumerates the state schema within the domain limit it is given", async () => {
-    const report = await c.checkInterleavingsTla(c.specifyMachine(shop()), { copies: both, domainLimit: 2 });
+    const report = await v.checkInterleavingsTla(v.specifyMachine(shop()), { copies: both, domainLimit: 2 });
     expect(report.status).toBe("undetermined");
   });
 });
@@ -302,32 +303,32 @@ describe("a state with a field that may be left out", () => {
     update: ((state: c.TermOf<MemoState>) => ({ effects: effects(state) })) as never,
   });
   // The module with one more invariant that says the state is not `state` once the copy has finished: TLC reports it broken exactly where some interleaving ends in that state.
-  async function reachesInTla(specification: ReturnType<typeof c.specifyMachine>, state: string): Promise<boolean> {
+  async function reachesInTla(specification: ReturnType<typeof v.specifyMachine>, state: string): Promise<boolean> {
     const module = interleavingsToTla(specification as never, { copies: ["go"] as never });
     const source = module.source.replace(/\n====$/, `\nOther == status[1] = "finished" => state # ${state}\n====`);
     const result = await checkTla({ source, config: `${module.config} INVARIANT Other` });
     expect(result.status === "success" || result.violation?.name === "Other").toBe(true);
     return result.status !== "success";
   }
-  const reachedNatively = (specification: ReturnType<typeof c.specifyMachine>) =>
-    c.checkInterleavings(specification as never, { copies: ["go"] as never }).terminals.map(item => item.state);
+  const reachedNatively = (specification: ReturnType<typeof v.specifyMachine>) =>
+    v.checkInterleavings(specification as never, { copies: ["go"] as never }).terminals.map(item => item.state);
 
   it("writes the removal of a field the effect leaves out, as the native checker does", async () => {
-    const specification = c.specifyMachine(memo([{ n: 0, flag: true }], state => [c.effect<MemoState>("drop", { n: state.n })]));
+    const specification = v.specifyMachine(memo([{ n: 0, flag: true }], state => [c.effect<MemoState>("drop", { n: state.n })]));
     expect(reachedNatively(specification)).toStrictEqual([{ n: 0 }]);
     expect(await reachesInTla(specification, "[n |-> 0]")).toBe(true);
     expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(false);
   });
 
   it("writes a field the state does not hold when the effect leaves it in", async () => {
-    const specification = c.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("add", { n: state.n, flag: true })]));
+    const specification = v.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("add", { n: state.n, flag: true })]));
     expect(reachedNatively(specification)).toStrictEqual([{ n: 0, flag: true }]);
     expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(true);
     expect(await reachesInTla(specification, "[n |-> 0]")).toBe(false);
   });
 
   it("writes a field the effect names in writes even where the state does not hold it", async () => {
-    const specification = c.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("name", { n: state.n, flag: true }, { writes: ["flag"] })]));
+    const specification = v.specifyMachine(memo([{ n: 0 }], state => [c.effect<MemoState>("name", { n: state.n, flag: true }, { writes: ["flag"] })]));
     expect(reachedNatively(specification)).toStrictEqual([{ n: 0, flag: true }]);
     expect(await reachesInTla(specification, "[n |-> 0, flag |-> TRUE]")).toBe(true);
     expect(await reachesInTla(specification, "[n |-> 0]")).toBe(false);
@@ -344,9 +345,9 @@ describe("a state with a field that may be left out", () => {
           [c.effect<BothState>("bump", { n: state.n.$plus(1) }, { writes: ["n"] })]),
       })) as never,
     });
-    const specification = c.specifyMachine(racing);
+    const specification = v.specifyMachine(racing);
     const copies = ["set", "bump"] as const;
-    const native = c.checkInterleavings(specification, { copies });
+    const native = v.checkInterleavings(specification, { copies });
     expect(native.terminals.map(item => item.state)).toStrictEqual([{ n: 1, flag: true }]);
     const module = interleavingsToTla(specification, { copies });
     const source = module.source.replace(/\n====$/, "\nOther == (status[1] = \"finished\" /\\ status[2] = \"finished\") => state # [n |-> 1, flag |-> TRUE]\n====");
@@ -372,12 +373,12 @@ describe("a state with a field that may be left out", () => {
   const onceMore = c.invariant<StockState>("the last unit is sold once", state => state.a.$eq(false).$or(state.b.$eq(false)));
 
   it("finds the lost update of an unguarded write to a state that has the field, and holds for a guarded one", async () => {
-    const unguarded = c.specifyMachine(sell({}), { invariants: [onceMore] });
-    expect(c.checkInterleavings(unguarded, { copies: both }).status).toBe("broken");
-    expect((await c.checkInterleavingsTla(unguarded, { copies: both })).status).toBe("broken");
-    const guarded = c.specifyMachine(sell({ ifUnchanged: true }), { invariants: [onceMore] });
-    expect(c.checkInterleavings(guarded, { copies: both }).status).toBe("held");
-    expect((await c.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
+    const unguarded = v.specifyMachine(sell({}), { invariants: [onceMore] });
+    expect(v.checkInterleavings(unguarded, { copies: both }).status).toBe("broken");
+    expect((await v.checkInterleavingsTla(unguarded, { copies: both })).status).toBe("broken");
+    const guarded = v.specifyMachine(sell({ ifUnchanged: true }), { invariants: [onceMore] });
+    expect(v.checkInterleavings(guarded, { copies: both }).status).toBe("held");
+    expect((await v.checkInterleavingsTla(guarded, { copies: both })).status).toBe("held");
   });
 
   it("holds in TLA+ as in TypeScript for a state that may hold no field at all", async () => {
@@ -387,9 +388,9 @@ describe("a state with a field that may be left out", () => {
       state: Flag, command: c.enum(["go"] as const), initial: [{ flag: true }, {}],
       update: (() => ({ effects: [c.effect<FlagState>("drop", {})] })) as never,
     });
-    const specification = c.specifyMachine(flagging);
-    expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("held");
-    const report = await c.checkInterleavingsTla(specification, { copies: ["go"] });
+    const specification = v.specifyMachine(flagging);
+    expect(v.checkInterleavings(specification, { copies: ["go"] }).status).toBe("held");
+    const report = await v.checkInterleavingsTla(specification, { copies: ["go"] });
     expect(report.status).toBe("held");
   });
 
@@ -400,9 +401,9 @@ describe("a state with a field that may be left out", () => {
       state: Flags, command: c.enum(["go"] as const), initial: [{}],
       update: (() => ({ effects: [c.effect<FlagsState>("set", { b: true })] })) as never,
     });
-    const specification = c.specifyMachine(flagging, { invariants: [c.invariant<FlagsState>("the state is never exactly { b: true }", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))] });
-    expect(c.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
-    expect((await c.checkInterleavingsTla(specification, { copies: ["go"] })).status).toBe("broken");
+    const specification = v.specifyMachine(flagging, { invariants: [c.invariant<FlagsState>("the state is never exactly { b: true }", state => (state as never as { $ne(v: unknown): never }).$ne({ b: true }))] });
+    expect(v.checkInterleavings(specification, { copies: ["go"] }).status).toBe("broken");
+    expect((await v.checkInterleavingsTla(specification, { copies: ["go"] })).status).toBe("broken");
   });
 
   it("still refuses an optional field of the command", () => {
@@ -411,7 +412,7 @@ describe("a state with a field that may be left out", () => {
       state: Opt, command: c.variants("type", { go: c.object({ note: c.boolean().optional() }) }), initial: [{ n: 0 }],
       update: state => ({ effects: [c.effect<c.Infer<typeof Opt>>("keep", { n: state.n })] }),
     });
-    expect(() => interleavingsToTla(c.specifyMachine(optional), { copies: [{ type: "go" }] })).toThrow("optional command fields");
+    expect(() => interleavingsToTla(v.specifyMachine(optional), { copies: [{ type: "go" }] })).toThrow("optional command fields");
   });
 });
 
@@ -423,8 +424,8 @@ describe("starts of the interleavings in TLA+", () => {
       update: ((state: any) => ({ effects: [c.effect<c.Infer<typeof Memo>>("keep", { n: state.n })] })) as never,
     });
     const starts = [{ n: 1, flag: undefined }] as never[];
-    const specification = c.specifyMachine(memo);
-    expect(c.checkInterleavings(specification, { copies: ["go"], starts }).status).toBe("held");
-    expect((await c.checkInterleavingsTla(specification, { copies: ["go"], starts })).status).toBe("held");
+    const specification = v.specifyMachine(memo);
+    expect(v.checkInterleavings(specification, { copies: ["go"], starts }).status).toBe("held");
+    expect((await v.checkInterleavingsTla(specification, { copies: ["go"], starts })).status).toBe("held");
   });
 });

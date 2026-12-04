@@ -1,4 +1,5 @@
 import * as c from "../../src/index.js";
+import * as v from "../../src/verification.js";
 
 const State = c.object({ count: c.int64().min(0n).max(1n), label: c.enum(['a"b', "c"] as const) });
 const declaration = c.machine("matrix columns", {
@@ -6,4 +7,4 @@ const declaration = c.machine("matrix columns", {
   update: state => ({ state }),
 });
 
-export const specification = c.specifyMachine(declaration, { columns: ["count", "label"] });
+export const specification = v.specifyMachine(declaration, { columns: ["count", "label"] });

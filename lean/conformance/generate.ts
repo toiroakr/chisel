@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { check } from "tla-ts";
 import * as c from "../../src/index.js"; // registers what the rules read decimals with
+import * as v from "../../src/verification.js";
 import Decimal from "decimal.js";
 import { holds, isDecimal, isTerm, rootTerm, termData } from "../../src/rule.js";
 import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
@@ -579,7 +580,7 @@ const checkout = c.machine("checkout", {
   }),
 });
 const unpaid = c.invariant<CheckoutState>("a reservation is never left unpaid", state => state.reserved.$eq(false).$or(state.charged.$eq(true)));
-for (const crashes of [false, true]) moduleSpecifications.push([`checkout ${crashes}`, c.specifyMachine(checkout, { invariants: [unpaid], crashes })]);
+for (const crashes of [false, true]) moduleSpecifications.push([`checkout ${crashes}`, v.specifyMachine(checkout, { invariants: [unpaid], crashes })]);
 const Pay = c.variants("type", { pay: c.object({}), cancel: c.object({}) });
 type PayCommand = c.Infer<typeof Pay>;
 const paying = c.machine("paying", {
@@ -589,7 +590,7 @@ const paying = c.machine("paying", {
     cancel: () => ({ effects: [c.effect<CheckoutState>("release", { reserved: false, charged: false })] }),
   }),
 });
-moduleSpecifications.push(["paying", c.specifyMachine(paying, { requires: { pay: state => state.charged.$eq(false) } })]);
+moduleSpecifications.push(["paying", v.specifyMachine(paying, { requires: { pay: state => state.charged.$eq(false) } })]);
 void (null as unknown as PayCommand);
 const Counter = c.object({ n: c.int().min(0).max(3), tags: c.array(c.int().min(0).max(1)).max(2) });
 type CounterState = c.Infer<typeof Counter>;
@@ -599,7 +600,7 @@ const counter = c.machine("counter", {
     state: { n: c.choose<number>(command.$eq("up").$and(state.n.$lt(3)), state.n.$plus(1), c.choose<number>(command.$eq("down").$and(state.n.$gt(0)), state.n.$minus(1), state.n)), tags: state.tags },
   }),
 });
-moduleSpecifications.push(["counter", c.specifyMachine(counter, {
+moduleSpecifications.push(["counter", v.specifyMachine(counter, {
   invariants: [c.invariant<CounterState>("tags are bits", state => state.tags.$all(tag => tag.$lte(1)))],
   transitions: [c.transition<CounterState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
 })]);
@@ -610,7 +611,7 @@ const rated = c.machine("rated", {
   state: Rated, command: c.enum(["raise", "lower"] as const), initial: [{ level: "low", flag: false }],
   update: (state, command) => ({ state: { level: c.choose<string>(command.$eq("raise"), "high", "low"), flag: state.flag } }),
 });
-moduleSpecifications.push(["ranked", c.specifyMachine(rated, {
+moduleSpecifications.push(["ranked", v.specifyMachine(rated, {
   invariants: [c.invariant<RatedState>("level is at most mid or flagged", state => state.level.$lte("mid").$or(state.flag.$eq(true)))],
   requires: {},
 })]);
@@ -620,7 +621,7 @@ const linked = c.machine("linked", {
   state: Linked, command: c.enum(["go"] as const), initial: [{ tags: [], obj: { x: 0 } }],
   update: state => ({ state: { tags: state.tags, obj: state.obj } }),
 });
-moduleSpecifications.push(["relations", c.specifyMachine(linked, {
+moduleSpecifications.push(["relations", v.specifyMachine(linked, {
   invariants: [c.invariant<LinkedState>("a tag or a key", state => (state.tags as any).$includes("a").$or((state.obj as any).$hasKey("x")))],
 })]);
 // a string only the relation writes, next to an order of text: the table `Rank` must hold it too
@@ -630,7 +631,7 @@ const tagged = c.machine("tagged", {
   state: Tagged, command: c.enum(["go"] as const), initial: [{ level: "low", tags: [] }],
   update: state => ({ state: { level: state.level, tags: state.tags } }),
 });
-moduleSpecifications.push(["ranked relation", c.specifyMachine(tagged, {
+moduleSpecifications.push(["ranked relation", v.specifyMachine(tagged, {
   invariants: [c.invariant<TaggedState>("a low level or a vip tag", state => state.level.$lte("mid").$or((state.tags as any).$includes("vip")))],
 })]);
 const Wallet = c.object({ balance: c.decimal(1).min(0).max(0.2), spent: c.decimal(2).min(0).max(0.02) });
@@ -639,7 +640,7 @@ const wallet = c.machine("wallet", {
   state: Wallet, command: c.enum(["spend"] as const), initial: [{ balance: new Decimal("0.2"), spent: new Decimal("0") }],
   update: state => ({ state: { balance: state.balance, spent: state.spent } }),
 });
-moduleSpecifications.push(["decimals", c.specifyMachine(wallet, {
+moduleSpecifications.push(["decimals", v.specifyMachine(wallet, {
   invariants: [c.invariant<WalletState>("spent is within the balance", state => state.spent.$lte(state.balance))],
 })]);
 // transitions paired by the key of the elements of an array (`Compiler.paired`): the same machine with an enum, an integer, a key that is no identifier and a path of two fields
@@ -651,7 +652,7 @@ const cart = c.machine("cart", {
   initial: [{ lines: [{ "line id": "a", qty: 1, phase: "open" }], box: { items: [{ id: "x", n: 0 }] } }],
   update: state => ({ state: { lines: state.lines, box: state.box } }),
 });
-moduleSpecifications.push(["paired lines", c.specifyMachine(cart, {
+moduleSpecifications.push(["paired lines", v.specifyMachine(cart, {
   transitions: [
     c.transition<LineValue>("a shipped line stays shipped", { each: "lines", by: "line id" }, (before, after) => before.phase.$ne("shipped").$or(after.phase.$eq("shipped"))),
     c.transition<LineValue>("a quantity never drops", { each: "lines", by: "line id" }, (before, after) => after.qty.$gte(before.qty)),
@@ -670,7 +671,7 @@ const stocked = c.machine("stocked", {
     },
   }),
 });
-moduleSpecifications.push(["constructed record", c.specifyMachine(stocked, {
+moduleSpecifications.push(["constructed record", v.specifyMachine(stocked, {
   invariants: [c.invariant<StockedState>("reserved within on hand", state => state.stock.reserved.$lte(state.stock.onHand))],
 })]);
 const Nested = c.object({ box: c.object({ inner: c.object({ n: c.int().min(0).max(2), "odd key": c.boolean() }), count: c.int().min(0).max(2) }) });
@@ -679,7 +680,7 @@ const nesting = c.machine("nesting", {
   state: Nested, command: c.enum(["go"] as const), initial: [{ box: { inner: { n: 0, "odd key": false }, count: 0 } }],
   update: state => ({ state: { box: { count: state.box.count, inner: { "odd key": state.box.inner["odd key"], n: c.choose<number>(state.box.inner.n.$lt(2), state.box.inner.n.$plus(1), 0) } } } }),
 });
-moduleSpecifications.push(["constructed nested records", c.specifyMachine(nesting, {
+moduleSpecifications.push(["constructed nested records", v.specifyMachine(nesting, {
   invariants: [c.invariant<NestedState>("the count is at most two", state => state.box.count.$lte(2))],
 })]);
 // A state whose fields may all be left out has the empty object as a value, written `<<>>` (the empty function; `{{}}` is a set TLC cannot compare with a record), and so has a command.
@@ -689,11 +690,11 @@ const flagging = c.machine("flagging", {
   state: Flags, command: c.boolean(), initial: [{}, { b: true }],
   update: (_state, command) => ({ state: c.choose<any>((command as any).$eq(true), { a: 1 }, {}) }),
 });
-moduleSpecifications.push(["an all-optional state", c.specifyMachine(flagging, {
+moduleSpecifications.push(["an all-optional state", v.specifyMachine(flagging, {
   invariants: [c.invariant<FlagsState>("not a one", state => (state as any).$ne({ a: 1 }))],
 })]);
 const flagged = c.machine("flagged", { state: c.boolean(), command: c.object({ n: c.int().min(0).max(1).optional() }), initial: [false], update: state => ({ state }) });
-moduleSpecifications.push(["an all-optional command", c.specifyMachine(flagged)]);
+moduleSpecifications.push(["an all-optional command", v.specifyMachine(flagged)]);
 let modulesOutside = 0;
 for (const [label, specification] of moduleSpecifications) {
   let tla: ReturnType<typeof toTla>;
@@ -773,7 +774,7 @@ for (const options of [{}, { ifUnchanged: true }, { writes: ["stock"] }]) {
       ], []),
     })) as never,
   });
-  interleaveSpecifications.push([`shop ${JSON.stringify(options)}`, c.specifyMachine(shop, { invariants: [c.invariant<Shop>("the last unit is sold once", state => state.a.$eq(false).$or(state.b.$eq(false)))] }), shopCopies]);
+  interleaveSpecifications.push([`shop ${JSON.stringify(options)}`, v.specifyMachine(shop, { invariants: [c.invariant<Shop>("the last unit is sold once", state => state.a.$eq(false).$or(state.b.$eq(false)))] }), shopCopies]);
 }
 const Tick = c.object({ n: c.int().min(0).max(3), level: c.enum(["low", "mid", "high"] as const) });
 type TickState = c.Infer<typeof Tick>;
@@ -783,7 +784,7 @@ const ticking = c.machine("ticking", {
     state: { n: c.choose<number>(command.$eq("up").$and(state.n.$lt(3)), state.n.$plus(1), state.n), level: c.choose<string>(command.$eq("up"), "high", state.level) },
   }),
 });
-interleaveSpecifications.push(["ticking with an order of text", c.specifyMachine(ticking, {
+interleaveSpecifications.push(["ticking with an order of text", v.specifyMachine(ticking, {
   invariants: [c.invariant<TickState>("level is at most mid or counted", state => state.level.$lte("mid").$or(state.n.$gte(1)))],
   transitions: [c.transition<TickState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
 }), ["up", "down"]]);
@@ -792,7 +793,7 @@ const cargo = c.machine("cargo", {
   state: Cargo, command: c.enum(["keep"] as const), initial: [{ lines: [{ "line id": "a", qty: 1, phase: "open" }] }],
   update: state => ({ state: { lines: state.lines } }),
 });
-interleaveSpecifications.push(["cargo paired", c.specifyMachine(cargo, {
+interleaveSpecifications.push(["cargo paired", v.specifyMachine(cargo, {
   transitions: [c.transition<LineValue>("a quantity never drops", { each: "lines", by: "line id" }, (before, after) => after.qty.$gte(before.qty))],
 }), ["keep", "keep"]]);
 // A state with a field that may be left out: one effect drops it, one adds it, and one names it in `writes` where the state may not hold it.
@@ -807,7 +808,7 @@ for (const [label, effects] of [
     state: Memo, command: c.enum(["go"] as const), initial: [{ n: 0, flag: true, note: "a" }, { n: 1 }],
     update: ((state: c.TermOf<MemoState>) => ({ effects: effects(state) })) as never,
   });
-  interleaveSpecifications.push([`memo ${label} an optional field`, c.specifyMachine(memo, {
+  interleaveSpecifications.push([`memo ${label} an optional field`, v.specifyMachine(memo, {
     invariants: [c.invariant<MemoState>("n is a count", state => state.n.$gte(0))],
     transitions: [c.transition<MemoState>("n does not fall", (before, after) => after.n.$gte(before.n))],
   }), ["go", "go"]]);
@@ -819,7 +820,7 @@ for (const [label, written] of [["drops", {}], ["adds", { b: true }]] as const) 
     state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1 }, {}],
     update: (() => ({ effects: [c.effect<FlagsState>(label, written)] })) as never,
   });
-  interleaveSpecifications.push([`flags ${label} an all-optional state`, c.specifyMachine(flagInterleaved), ["go", "go"]]);
+  interleaveSpecifications.push([`flags ${label} an all-optional state`, v.specifyMachine(flagInterleaved), ["go", "go"]]);
 }
 for (const [label, specification, copies] of interleaveSpecifications) {
   const machine = specification.machine;
@@ -883,7 +884,7 @@ const noting = c.machine("noting", {
 const inductionSpecifications: [string, any][] = [
   ...moduleSpecifications,
   ...interleaveSpecifications.map(([label, specification]): [string, any] => [`interleaving ${label}`, specification]),
-  ["optional and array fields", c.specifyMachine(noting, {
+  ["optional and array fields", v.specifyMachine(noting, {
     requires: { set: (state: any) => state.n.$lt(2) },
     transitions: [c.transition<NoteState>("n stays small", (before, after) => after.n.$lte(before.n.$plus(2)))],
   })],

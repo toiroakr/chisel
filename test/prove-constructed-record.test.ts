@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 
 describe("an inductive proof of an update that writes a new nested record", () => {
   const State = c.object({
@@ -15,7 +16,7 @@ describe("an inductive proof of an update that writes a new nested record", () =
       initial: [{ phase: "open" as const, stock: { onHand: 5, reserved: 2 } }],
       // the fields are written in another order than the schema lists them: a record is compared by field name
       update: (state, command) => ({ state: { phase: "closed" as const, stock: { reserved: command.by, onHand: command.by.$plus(5) } } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
     expect(proof.source).toContain("stock |-> [reserved |-> c.by, onHand |-> (c.by + 5)]");
   }, 60_000);
@@ -29,7 +30,7 @@ describe("an inductive proof of an update that writes a new nested record", () =
           stock: c.choose<S["stock"]>(command.by.$gt(2), { onHand: command.by, reserved: command.by }, { onHand: state.stock.onHand, reserved: 0 }),
         },
       }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
   }, 60_000);
 
@@ -38,7 +39,7 @@ describe("an inductive proof of an update that writes a new nested record", () =
       initial: [{ phase: "open" as const, stock: { onHand: 5, reserved: 2 } }],
       // reserved is one more than on hand, within the bounds of both fields: only the invariant of the record is broken
       update: (state, command) => ({ state: { phase: "closed" as const, stock: { onHand: command.by, reserved: command.by.$plus(1) } } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({
       status: "undetermined",
       obligations: expect.arrayContaining([expect.objectContaining({ name: "reserved within on hand", status: "undetermined", reason: expect.any(String) })]),

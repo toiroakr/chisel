@@ -14,3 +14,5 @@ export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./l
 export { selfTerm } from "./rule.js";
 export { toItf, fromItf } from "./itf.js";
 export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
+export { replayMachine } from "./replay.js";
+export type { MachineSubject, MachineReplayReport, ReplayFault, ReplayStep } from "./replay.js";

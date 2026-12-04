@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
 
 describe("an inductive proof of a state with a sum field", () => {
   const State = c.object({
@@ -17,7 +18,7 @@ describe("an inductive proof of a state with a sum field", () => {
     const declaration = c.machine("sum carried", { state: State, command: c.enum(["go"] as const),
       initial: [{ count: 0, payment: card }],
       update: state => ({ state: { count: state.count, payment: state.payment } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
     expect(proof.source).toContain('s.payment.kind = "card"');
   }, 60_000);
@@ -26,7 +27,7 @@ describe("an inductive proof of a state with a sum field", () => {
     const declaration = c.machine("sum written", { state: State, command: c.enum(["go"] as const),
       initial: [{ count: 0, payment: { kind: "none" as const } }],
       update: state => ({ state: { count: state.count, payment: card } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "proved" });
   }, 60_000);
 
@@ -34,7 +35,7 @@ describe("an inductive proof of a state with a sum field", () => {
     const declaration = c.machine("sum broken", { state: State, command: c.enum(["go"] as const),
       initial: [{ count: 0, payment: card }],
       update: state => ({ state: { count: state.count, payment: { kind: "none" as const, limit: 1 } } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "state contract", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
 
@@ -42,7 +43,7 @@ describe("an inductive proof of a state with a sum field", () => {
     const declaration = c.machine("sum bound", { state: State, command: c.enum(["go"] as const),
       initial: [{ count: 0, payment: card }],
       update: state => ({ state: { count: state.count, payment: { kind: "card" as const, limit: -1, used: 0 } } }) });
-    const proof = await c.proveMachine(c.specifyMachine(declaration, { invariants }));
+    const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants }));
     expect(proof).toMatchObject({ status: "undetermined", obligations: expect.arrayContaining([expect.objectContaining({ name: "state contract", status: "undetermined", reason: expect.any(String) })]) });
   }, 180_000);
 });
