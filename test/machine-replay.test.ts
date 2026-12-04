@@ -339,7 +339,7 @@ describe("replaying recorded ITF traces against the production code", () => {
   it("passes a recorded run of the machine", async () => {
     const { subject, log } = subjectOf();
     const report = await c.replayMachine(flow, subject, { traces: [fromItf(named(traceOf([created, paid, shipped]), [undefined, "pay", "ship"]))] });
-    expect(report).toMatchObject({ status: "passed", replayed: 1, states: 3 });
+    expect(report).toStrictEqual({ status: "passed", replayed: 1, states: 3 });
     expect(log.sequences).toStrictEqual([[pay, ship]]);
   });
 

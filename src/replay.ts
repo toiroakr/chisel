@@ -182,7 +182,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
       }
     }
-    return { status: why === undefined ? "passed" : "undetermined", replayed: traces.length, states: total, reason: why };
+    return { status: why === undefined ? "passed" : "undetermined", replayed: traces.length, states: total, ...(why === undefined ? {} : { reason: why }) };
   };
 
   if (options.traces !== undefined) {
