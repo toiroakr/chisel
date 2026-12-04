@@ -275,7 +275,7 @@ exprs.push(c.map(elementSchema, elementSchema, state.list as never, (x: Term) =>
   c.map(elementSchema, elementSchema, state.list as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)),
   c.map(elementSchema, elementSchema, state.none as never, (x: Term) => c.choose(x.$gt(1), x, 0 as never)));
 // A fold: an integer or a boolean accumulator started from a literal, a field or an expression, with a step that adds, multiplies, chooses, or reads the
-// names around it; one over a list that is not there has no value; an accumulator past TLC's integers is a run with a value the formula cannot be compared on.
+// names around it; one over an empty list gives its seed; an accumulator past TLC's integers is a run with a value the formula cannot be compared on.
 const noneOfList = state.none as never;
 exprs.push(c.fold(elementSchema, nSchema, state.list as never, 0 as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),
   c.fold(elementSchema, nSchema, state.list as never, state.n as never, (acc: Term, x: Term) => c.arithmetic("add", acc, x)),

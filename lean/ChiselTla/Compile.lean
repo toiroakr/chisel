@@ -331,7 +331,7 @@ mutual
     | .fold of init a n b, k => do
       let (seq, k0) ← compTerm nm ctx of k
       let (ini, k1) ← compExpr nm ctx false init k0
-      let (body, k') ← compExpr nm ((a, .var (.loc (k1 + 1))) :: (n, seq.projOf (.at (.var (.idx (k1 + 2))) .nil)) :: ctx) false b (k1 + 3)
+      let (body, k') ← compExpr nm ((n, seq.projOf (.at (.var (.idx (k1 + 2))) .nil)) :: (a, .var (.loc (k1 + 1))) :: ctx) false b (k1 + 3)
       some (.fold k1 (k1 + 1) (k1 + 2) seq ini body, k')
     | .arith op l r, k => do
       let (a, k1) ← compExpr nm ctx false l k
