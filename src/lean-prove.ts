@@ -227,7 +227,13 @@ function proposition(rule: Rule, scope: Scope): string {
       for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
       if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
       if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind) && !CARRIED.has(left.kind)) {
-        return refuse(`the order of ${left.kind} values (JavaScript orders text by UTF-16 units, Lean by code points)`);
+        // `compareText` orders NFC code points, as Lean's `String` order does (a string field is held in NFC, an enum or literal declares NFC text); a rawString is kept as written, so its order is not that.
+        if (left.kind !== "string") return refuse(`the order of ${left.kind} values`);
+        for (const side of [rule.left, rule.right]) {
+          if (isTerm(side) && termData(side).kind === "position" && place((termData(side) as { path: readonly string[] }).path, "value", scope).schema.kind === "rawString") {
+            return refuse("the order of a rawString (kept as written, which Lean orders by code points and chisel's rules by NFC code points)");
+          }
+        }
       }
       const [a, b] = left.kind === right.kind ? [left, right] : [asRat(left), asRat(right)];
       return `(${a.text} ${OPERATORS[rule.operator]} ${b.text})`;
@@ -796,6 +802,7 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
     if (property.given !== undefined) extra.push({ prop: proposition(property.given, scope), label: "the given condition" });
     const ordering = property.operator !== "==" && property.operator !== "!=";
     const kinds = [exprKind(property.left, scope), exprKind(property.right, scope)] as const;
+    if (ordering && kinds.includes("string")) return refuse("the order of string values in a relation property");
     // JavaScript compares a rational with a rational only, so a mixed pair is no claim Lean may settle.
     if (kinds.includes("rational") && kinds[0] !== kinds[1]) return refuse(`a relation between a ${kinds[0]} and a ${kinds[1]}, of which a rational is compared with a rational only`);
     const rat = kinds.some(kind => kind === "decimal" || kind === "rational");

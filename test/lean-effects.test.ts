@@ -54,15 +54,15 @@ describe("the Lean backend reads a command that writes effects", () => {
   });
 
   it("does not prove a state contract it cannot read, with or without effects", async () => {
-    // String order is not read, so the rule on the state has no theorem; the written state "a" breaks it, which only the schema's parse sees.
+    // The order of booleans is not read, so the rule on the state has no theorem; the written state false breaks it, which only the schema's parse sees.
     for (const effects of [true, false]) {
       const declaration = c.machine("ordered", {
-        state: c.string().refine(text => text.$gte("m")), command: c.boolean(), initial: ["z"],
-        update: () => (effects ? { effects: [c.effect("write", "a")] } : { state: "a" }),
+        state: c.boolean().refine((flag: any) => flag.$gte(true)), command: c.boolean(), initial: [true],
+        update: () => (effects ? { effects: [c.effect("write", false)] } : { state: false }),
       } as never);
       const proof = await v.proveMachine(v.specifyMachine(declaration, { invariants: [] }), { backend: "lean", ...nowhere, search: false });
       expect(proof.obligations.find(item => item.name === "state contract")).toMatchObject({ status: "undetermined" });
-      expect(proof.obligations.find(item => item.name === "state contract")!.reason).toMatch(/Lean has no translation of the order of string values/);
+      expect(proof.obligations.find(item => item.name === "state contract")!.reason).toMatch(/Lean has no translation of the order of bool values/);
     }
   });
 
