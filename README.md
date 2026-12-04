@@ -14,6 +14,8 @@ define state and commands
 
 Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, or Bun).
 
+**For coding agents.** The package ships an agent skill, [`skills/chisel/SKILL.md`](skills/chisel/SKILL.md) (`node_modules/@toiroakr/chisel/skills/chisel/SKILL.md`): which function declares an invariant, what `held`, `broken` and `undetermined` mean, how to replay a machine. Copy or link it into the agent's skills folder. There is no MCP server: the same three lookups as a skill are one file of about 60 lines with no code, while as MCP tools they need a server entry, a stdio protocol and a search over the README, and would add a dependency to the package for what a file read does. See [`docs/agent-entry.md`](https://github.com/toiroakr/chisel/blob/main/docs/agent-entry.md).
+
 **Entry points.** The package root `@toiroakr/chisel` is a small runtime written with functions (`c.string()`, `c.lte(a, b)`, `c.model(...)`), kept small so a bundle holds only the functions it calls. Everything else is a sub-path:
 
 | Import | What it is | When to use it |
