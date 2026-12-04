@@ -117,7 +117,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const shrinkLimit = positiveLimit(options.shrinkLimit, 10000, "shrinkLimit");
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
-  if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which only checkMachine reads`);
+  if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads`);
   if (specification.terminal !== undefined) throw new SpecificationError(`Machine ${specification.name} declares terminal, which only checkMachine reads`);
   const reproduce = `Use seed=${seed} to reproduce`;
   const random = mulberry32(seed);

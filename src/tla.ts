@@ -152,7 +152,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
 } = {}): Promise<TlaReport> {
   if (machine.reaches.length > 0) throw new SpecificationError(`Machine ${machine.name} declares reaches, which only checkMachine reads`);
-  if (machine.liveness.length > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness, which only checkMachine reads: the TLA+ translation runs the commands a command emits as steps of their own, so a state predicate would also be read between a command and the commands it emits`);
+  if (machine.liveness.length > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads: the TLA+ translation runs the commands a command emits as steps of their own, so a state predicate would also be read between a command and the commands it emits`);
   if (machine.terminal !== undefined) throw new SpecificationError(`Machine ${machine.name} declares terminal, which only checkMachine reads`);
   let module: TlaModule;
   try { module = toTla(machine, options); }
