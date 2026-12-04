@@ -219,7 +219,7 @@ describe("chisel machines", () => {
     const file = fixture("test/fixtures/select-properties.spec.ts");
     const unknown = await run(["model-check", file, "--only", "nothing"]);
     expect(unknown.exitCode).toBe(1);
-    expect(String(unknown.error)).toContain("Unknown property nothing. Known invariants and transitions: stays below two, never negative, never decreases, stays at zero or more");
+    expect(String(unknown.error)).toContain("Unknown property nothing. Known invariants, transitions and reach goals: stays below two, never negative, never decreases, stays at zero or more");
     const both = await run(["model-check", file, "--only", "never negative", "--except", "stays below two"]);
     expect(both.exitCode).toBe(1);
     expect(String(both.error)).toContain("--only and --except cannot be used together");
