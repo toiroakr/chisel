@@ -420,7 +420,6 @@ describe("a state with a field that may be left out", () => {
     expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held" });
     const report = await v.checkInterleavingsTla(specification, { copies });
     expect(report).toMatchObject({ status: "held", validation: { status: "validated" } });
-    expect(report.module?.source).toContain("CommandDomain == {[type |-> \"go\"], [type |-> \"go\", note |-> FALSE], [type |-> \"go\", note |-> TRUE]}");
   });
 
   it("still finds a broken invariant when the command has an optional field", async () => {

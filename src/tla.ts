@@ -307,9 +307,11 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   }
   // The translation is compared with TypeScript where the commands are enumerable, as checkMachineTla does; the module then lists both domains.
   let validation: TranslationValidation | undefined;
-  if (module.source.includes("\nCommandDomain ==")) {
+  // Appended, not part of the module: the Lean reading of whole interleaving modules expects the lines the checker runs and no others.
+  const domains = domainLines(specification, options);
+  if (domains.length > 0) {
     const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
-    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(specification, module);
+    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(specification, { ...module, source: [module.source, ...domains].join("\n") });
     if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
     if (validated.kind === "mismatch") return { status: "mismatch", states: 0, validation: validated.validation, mismatches: validated.mismatches, module, reason: mismatchReason(validated.mismatches) };
     validation = validated.validation;
@@ -337,6 +339,17 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
 }
 
+// The two domain lines `validateTranslation` compares with TypeScript's enumeration; none where the commands cannot be enumerated.
+function domainLines<State, Command>(specification: MachineSpecification<State, Command>, options: { readonly domainLimit?: number }): string[] {
+  const machine = specification.machine;
+  const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const commands = domainOf(machine.command as never, limit);
+  const states = domainOf(machine.state as never, limit);
+  if (!commands.exhaustive || !states.exhaustive || commands.values.length === 0) return [];
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  return [`StateDomain == ${set(states.values.map(value => compiler.stateValue(value)))}`, `CommandDomain == ${set(commands.values.map(value => compiler.commandValue(value)))}`];
+}
+
 export function interleavingsToTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
@@ -362,7 +375,6 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   if (!states.exhaustive) throw new SpecificationError("TLA+ translation of interleavings requires a finite, exhaustively enumerated state schema");
   const stateSet = set(states.values.map(value => compiler.stateValue(value)));
   const stateOK = `state \\in ${stateSet}`;
-  const commands = domainOf(machine.command as never, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   const transitions = transitionsOf(compiler, specification, "Trans");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const commandOK = compiler.schema(machine.command as AnySchema, "c");
@@ -377,7 +389,6 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `Copies == <<${options.copies.map(command => compiler.commandValue(command)).join(", ")}>>`,
     ...compiler.rankLines(),
     `Step(s, c) == ${step}`,
-    ...(commands.exhaustive && commands.values.length > 0 ? [`StateDomain == ${stateSet}`, `CommandDomain == ${set(commands.values.map(value => compiler.commandValue(value)))}`] : []),
     `All(x) == [p \\in 1..${copies} |-> x]`,
     `Init == /\\ state \\in ${initial} /\\ previous = state /\\ version = 0`,
     `        /\\ status = All("idle") /\\ pc = All(0) /\\ snap = All(state) /\\ plan = All(<<>>) /\\ readVersion = All(0)`,
