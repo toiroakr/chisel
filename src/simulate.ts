@@ -42,6 +42,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   }
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
+  if (specification.terminal !== undefined) throw new SpecificationError(`Machine ${specification.name} declares terminal, which only checkMachine reads`);
   const reproduce = `Use seed=${seed} to reproduce`;
   const random = mulberry32(seed);
   const commands = domainOf(specification.machine.command as AnySchema, domainLimit).values as Command[];

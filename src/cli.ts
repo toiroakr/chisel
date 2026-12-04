@@ -358,6 +358,8 @@ const modelCheckCommand = defineCommand({
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
     const goal = machines.find(declaration => declaration.reaches.length > 0);
     if (goal && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the reaches of ${goal.name}; use model-check with --engine chisel`);
+    const resting = machines.find(declaration => declaration.terminal !== undefined);
+    if (resting && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the terminal of ${resting.name}; use model-check with --engine chisel`);
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
