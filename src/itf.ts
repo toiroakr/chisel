@@ -1,4 +1,5 @@
 import { SpecificationError } from "./errors.js";
+import { deepEqual } from "./equal.js";
 
 // The Informal Systems Trace Format (Apalache ADR-015): one JSON document, `#meta`, `vars` and `states`.
 // Only the tags Quint 0.35.0 writes for what a chisel state holds are used: an integer is `{"#bigint": "<digits>"}`;
@@ -88,6 +89,7 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
   const loop = trace.loopState ?? (trace.loop !== undefined && trace.commands?.length === trace.steps.length ? trace.loop : undefined);
   if (trace.loop !== undefined && loop === undefined) throw new SpecificationError("The trace has a loop but not the state it returns to (loopState), and its commands are not one step each");
   if (loop !== undefined && (!Number.isInteger(loop) || loop < 0 || loop >= states.length)) throw new SpecificationError(`The loop ${loop} is no state of a trace of ${states.length} states`);
+  if (loop !== undefined && !deepEqual(states[loop], states[states.length - 1])) throw new SpecificationError(`The loop ${loop} is not a lasso: the last state is not the state ${loop} it should return to`);
   return {
     "#meta": { format: "ITF", "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
       ...(options.source === undefined ? {} : { source: options.source }), status: "violation",

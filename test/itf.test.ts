@@ -32,10 +32,11 @@ describe("ITF loop", () => {
   it("takes the command index as the state only when each command is one step", () => {
     expect(toItf({ ...lasso, commands: [1, 2, 3], loop: 1 }).loop).toBe(1);
     expect(() => toItf({ ...lasso, commands: [1, 2], loop: 1 })).toThrow("loopState");
-    expect(toItf({ ...lasso, commands: [1, 2], loop: 1, loopState: 2 }).loop).toBe(2);
+    expect(toItf({ ...lasso, commands: [1, 2], loop: 2, loopState: 1 }).loop).toBe(1);
   });
   it("refuses a loop that is no state", () => {
-    expect(() => toItf({ ...lasso, loopState: 4 })).toThrow("no state");
+    for (const loopState of [4, -1, 1.5]) expect(() => toItf({ ...lasso, loopState })).toThrow("no state");
+    expect(() => toItf({ ...lasso, loopState: 0 })).toThrow("not a lasso");
     expect(() => fromItf({ "#meta": { format: "ITF" }, vars: ["n"], states: [{ n: 1 }], loop: 1 })).toThrow("no index");
   });
 });
