@@ -8,6 +8,7 @@ import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import type { MachineSpecification } from "./machine-check.js";
+import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isDecimal, isTerm, termData } from "./rule.js";
@@ -326,7 +327,11 @@ export interface InductiveProof {
 
 // This is a universal inductive proof, not finite-state model checking. A
 // theorem is reported proved only when tla-ts discharges its obligation.
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>): Promise<InductiveProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: { readonly backend?: "tla" }): Promise<InductiveProof>;
+// `backend: "lean"` states the same obligations as Lean theorems over every value of the schemas (`src/lean-machine.ts`, loaded only then).
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean" }) = {}): Promise<InductiveProof | LeanMachineProof> {
+  if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   let source: string;
   const requiredTags = Object.keys(specification.requires);

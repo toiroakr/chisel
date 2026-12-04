@@ -978,3 +978,26 @@ describe("chisel equivalent", () => {
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ case: "request", result: { status: "proved", engine: "lean", signedZero: "not told apart" } }]);
   }, 60_000);
 });
+
+describe("chisel prove-machine --backend lean", () => {
+  const spec = fixture("examples/open-machine.spec.ts");
+  const lean = process.env.CHISEL_LEAN ?? "lean";
+  const withLean = spawnSync(lean, ["--version"]).status === 0 ? it : it.skip;
+
+  it("fails with undetermined, and says why, where there is no lean to ask", async () => {
+    const result = await run(["prove-machine", spec, "--backend", "lean", "--lean", "/nonexistent/lean"]);
+    expect(result.exitCode).toBe(1);
+    expect(stdoutOf(result)).toMatch(/open counter: undetermined\n.*no lean executable was found/);
+    for (const name of ["initial", "state contract", "emitted commands", "nonnegative"]) expect(stdoutOf(result)).toMatch(new RegExp(`  ${name}: undetermined — .*no lean executable was found`));
+  });
+
+  withLean("proves the open machine for every integer and exits 0", async () => {
+    const result = await run(["prove-machine", spec, "--backend", "lean", "--lean", lean, "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "open counter", backend: "lean", status: "proved", obligations: expect.arrayContaining([expect.objectContaining({ name: "initial", status: "proved" })]) }]);
+  }, 60_000);
+
+  it("rejects a backend it does not have", async () => {
+    expect((await run(["prove-machine", spec, "--backend", "coq"])).exitCode).toBe(2);
+  });
+});

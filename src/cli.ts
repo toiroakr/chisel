@@ -454,7 +454,7 @@ const modelCheckCommand = defineCommand({
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
-      if (report.reason) console.log(`  ${report.reason}`);
+      if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
       if ("counterexample" in report && report.counterexample) {
         console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
         printNotes(report.counterexample as LawNotes);
@@ -554,16 +554,21 @@ const proveMachineCommand = defineCommand({
     name: arg(z.string().optional(), { description: "証明するmachine名" }),
     json: arg(z.boolean().default(false), { description: "証明義務をJSONで出力する" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "証明の実行上限（ミリ秒）" }),
+    backend: arg(z.enum(["tla", "lean"]).default("tla"), { description: "The proof backend (lean proves for every value, checked by Lean)" }),
+    lean: arg(z.string().optional(), { description: "The lean executable of --backend lean (default: $CHISEL_LEAN, else lean on the path)" }),
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
-    const reports = await Promise.all(declarations.map(async declaration => ({
-      name: declaration.name, ...await proveMachine(declaration),
-    })));
-    if (args.json) console.log(JSON.stringify(reports, undefined, 2));
+    // Lean runs one declaration at a time, so the backend's own limit on parallel `lean` processes holds for the whole file.
+    const prove = async (declaration: (typeof declarations)[number]) => ({
+      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration)),
+    });
+    const reports = args.backend === "lean" ? await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([])) : await Promise.all(declarations.map(prove));
+    if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status}`);
-      if (report.reason) console.log(`  ${report.reason}`);
+      if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
+      if ("counterexample" in report) console.log(`  counterexample: ${JSON.stringify({ start: report.counterexample.start, commands: report.counterexample.commands }, jsonReplacer)}`);
       for (const obligation of report.obligations) console.log(`  ${obligation.name}: ${obligation.status}${obligation.reason ? ` — ${obligation.reason}` : ""}`);
     }
     if (reports.some(report => report.status !== "proved")) throw new Error("証明できないmachineがあります");
