@@ -144,14 +144,14 @@ function tick(budget: Budget, count = 1): void {
 // read as one list of guards and the first that holds is found once per scope of a run, by the slot every chain with those guards shares.
 // A chain with the same guards but another tail still shares it: the tail is read only where no guard holds.
 type Slot = { epoch?: Epoch; index: number };
-type Trie = { slot?: Slot; readonly next: Map<Rule, Trie> };
+type Trie = { slot?: Slot; readonly next: WeakMap<Rule, Trie> };
 const CHAINS = new WeakMap<Rule, Trie>();
 function slotOf(conditions: readonly Rule[]): Slot {
   let at: Trie | undefined = CHAINS.get(conditions[0]!);
-  if (at === undefined) CHAINS.set(conditions[0]!, at = { next: new Map() });
+  if (at === undefined) CHAINS.set(conditions[0]!, at = { next: new WeakMap() });
   for (const condition of conditions.slice(1)) {
     let next: Trie | undefined = at.next.get(condition);
-    if (next === undefined) at.next.set(condition, next = { next: new Map() });
+    if (next === undefined) at.next.set(condition, next = { next: new WeakMap() });
     at = next;
   }
   return at.slot ??= { index: -1 };
@@ -187,14 +187,19 @@ function compile(value: unknown): Compiled | undefined {
     return (current, budget) => {
       if (budget.epoch === undefined || budget.scope !== current) { budget.scope = current; budget.epoch = {}; }
       const epoch = budget.epoch;
+      let index: number;
       if (slot.epoch !== epoch) {
-        let index = 0;
-        while (index < count && !tests[index]!(current, epoch)) index++;
+        // Each guard is charged before it is read, as one `choose` at a time would charge it, so a budget that runs out stops the scan there.
+        for (index = 0; index < count; index++) {
+          tick(budget);
+          if (tests[index]!(current, epoch)) break;
+        }
         slot.epoch = epoch;
         slot.index = index;
+      } else {
+        index = slot.index;
+        tick(budget, Math.min(index + 1, count));
       }
-      const index = slot.index;
-      tick(budget, Math.min(index + 1, count));
       return index < count ? yeses[index]!(current, budget) : no(current, budget);
     };
   }

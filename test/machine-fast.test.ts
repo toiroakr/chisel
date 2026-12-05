@@ -118,8 +118,8 @@ describe("guards shared by the leaves of a transition", () => {
     const compiled = reads.count;
     reads.count = 0;
     interpret(expression, scope(9), general);
-    // `big` and `mid` in the one scope of the run, and again in the scope the bind makes; the general path reads them for every leaf.
-    expect(compiled).toBeLessThanOrEqual(5);
+    // `big` once for the three chains of the outer scope, the bind's own read of `n`, `big` once in the scope the bind makes, and `mid` once for the chain that asks it first; the general path reads them for every leaf.
+    expect(compiled).toBe(4);
     expect(reads.count).toBeGreaterThan(compiled);
   });
   it("runs out of steps at the same point as the general path, chains of guards included", () => {
