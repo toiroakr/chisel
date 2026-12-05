@@ -124,7 +124,7 @@ describe("guards shared by the leaves of a transition", () => {
   });
   it("runs out of steps at the same point as the general path, chains of guards included", () => {
     const { expression, scope } = leaves({ count: 0 });
-    for (let steps = 1; steps < 40; steps++) {
+    for (let steps = 0; steps < 40; steps++) {
       const outcome = (options: object) => { try { return { value: interpret(expression, scope(4), options) }; } catch (error) { return { error: (error as Error).message }; } };
       expect(outcome({ steps }), `${steps} steps`).toStrictEqual(outcome({ steps, ...general }));
     }
