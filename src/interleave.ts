@@ -9,6 +9,7 @@ import { evaluateCommand, positiveLimit } from "./machine.js";
 import type { EvaluatedCommand } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { checks, refusedBy } from "./world.js";
+import { refuseAssumed } from "./machine-refine.js";
 
 export interface InterleavingStep<State, Command> {
   readonly copy: number;
@@ -92,6 +93,7 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
   readonly maxCopies?: number;
   readonly maxCommands?: number;
 }): InterleavingReport<State, Command> {
+  refuseAssumed(specification, "checkInterleavings");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");

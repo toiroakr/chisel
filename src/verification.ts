@@ -1,6 +1,8 @@
 import "./decimal-js.js";
 import "./checks.js";
 export { specifyMachine, isMachineSpecification, checkMachine, checkMachineGroup, checkMachineParallel, reach, leadsTo, always, eventually, infinitelyOften } from "./machine-check.js";
+export { abstracts, assumes, checkRefinement } from "./machine-refine.js";
+export type { Abstraction, Assumption, AssumptionReport, RefinementOptions, RefinementReport, RefinementCounterexample, RefinementFailure } from "./machine-refine.js";
 export { simulateMachine } from "./simulate.js";
 export type { SimulationReport } from "./simulate.js";
 export { checkInterleavings } from "./interleave.js";

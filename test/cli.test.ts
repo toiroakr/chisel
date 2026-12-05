@@ -151,6 +151,17 @@ describe("chisel machines", () => {
     }
   });
 
+  it("says what a result over a coarse machine depends on (assumes), in text and JSON", async () => {
+    const file = fixture("test/fixtures/refine-shop.spec.ts");
+    const json = JSON.parse(stdoutOf(await run(["model-check", file, "--json"])));
+    expect(json[0].status).toBe("held");
+    expect(json[0].assumes).toStrictEqual([{ field: "approval", name: "approval refines outcome", detailed: "approval", coarse: "outcome", status: "held", states: 3 }]);
+    expect(stdoutOf(await run(["model-check", file]))).toContain("assumes approval: approval refines outcome: held (3 detailed states)");
+    const refused = await run(["model-check", file, "--engine", "tla"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error)).toContain("does not check the refinement");
+  });
+
   it("slices the state with --slice, says what was kept, and refuses it where it cannot be done", async () => {
     const file = fixture("test/fixtures/slice-shop.spec.ts");
     const json = JSON.parse(stdoutOf(await run(["model-check", file, "--slice", "--json"])));

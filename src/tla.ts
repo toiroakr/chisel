@@ -18,6 +18,7 @@ import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js"
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { AtTermData, Rule, TermData } from "./rule.js";
+import { refuseAssumed } from "./machine-refine.js";
 
 export interface TlaModule {
   readonly name: string;
@@ -69,6 +70,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 } = {}): TlaModule {
+  refuseAssumed(specification, "toTla");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) throw new SpecificationError(listed.reason);
   specification = listed.specification;
@@ -193,6 +195,7 @@ const traceOf = (violation: NonNullable<Awaited<ReturnType<typeof checkTla>>["vi
   })) };
 
 export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command> = {}): Promise<TlaReport> {
+  refuseAssumed(machine, "checkMachineTla");
   const listed = withStarts(machine, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", states: 0, generatedStates: 0, reason: listed.reason };
   machine = listed.specification;
@@ -302,6 +305,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
 }): Promise<{ readonly status: "held" | "broken" | "undetermined" | "mismatch"; readonly states: number; readonly reason?: string; readonly validation?: TranslationValidation;
   readonly mismatches?: readonly TranslationMismatch[]; readonly module?: TlaModule }> {
+  refuseAssumed(specification, "checkInterleavingsTla");
   if (options.starts === undefined) {
     const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
     if ("reason" in listed) return { status: "undetermined", states: 0, reason: listed.reason };
@@ -380,6 +384,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 }): TlaModule {
+  refuseAssumed(specification, "interleavingsToTla");
   if (options.starts === undefined) {
     const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
     if ("reason" in listed) throw new SpecificationError(listed.reason);
@@ -472,6 +477,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
 // `backend: "lean"` states the same obligations as Lean theorems over every value of the schemas (`src/lean-machine.ts`, loaded only then).
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean"; readonly domainLimit?: number }) = {}): Promise<InductiveProof | LeanMachineProof> {
+  refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };

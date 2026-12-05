@@ -11,6 +11,7 @@ import { isEffectRecord } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { leanInternals } from "./lean-prove.js";
 import type { LeanHypothesis, LeanOptions, LeanScope } from "./lean-prove.js";
+import { refuseAssumed } from "./machine-refine.js";
 
 // `proveMachine(specification, { backend: "lean" })`: the invariants and transition properties of a machine as Lean theorems over every value of
 // its state and command schemas, written with the translation `lean-prove.ts` already has. An obligation counts only when Lean closes it on its
@@ -125,6 +126,7 @@ function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly
 }
 
 export async function proveMachineWithLean<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions = {}): Promise<LeanMachineProof> {
+  refuseAssumed(specification, "proveMachineWithLean");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", backend: "lean", obligations: [], reason: listed.reason };
   specification = listed.specification;
