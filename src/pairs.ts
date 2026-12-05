@@ -155,29 +155,27 @@ function coexist(left: readonly string[], right: readonly string[]): boolean {
 function groupsOfModel(runs: unknown): readonly ReadonlySet<string>[] | undefined {
   const groups: Set<string>[] = [];
   let unreadable = false;
-  const shared = new Set<string>();
-  const collect = (value: unknown): void => {
+  // A bind's fields are read by whatever below it reads the bound value, so they join every group below it.
+  const collect = (value: unknown, inherited: ReadonlySet<string> = new Set()): void => {
     if (unreadable) return;
     const node = nodeOf(value);
     if (node === undefined && !isTerm(value) && value !== null && typeof value === "object") {
-      if (Array.isArray(value)) value.forEach(collect);
-      else Object.values(value).forEach(collect);
+      if (Array.isArray(value)) value.forEach(child => collect(child, inherited));
+      else Object.values(value).forEach(child => collect(child, inherited));
       return;
     }
     if (node?.kind === "bind") {
       const fields = fieldsTurnedOn(node.value);
       if (fields === undefined) { unreadable = true; return; }
-      fields.forEach(field => shared.add(field));
-      collect(node.body);
+      collect(node.body, new Set([...inherited, ...fields]));
       return;
     }
     const fields = fieldsTurnedOn(value);
     if (fields === undefined) { unreadable = true; return; }
-    if (fields.size > 0) groups.push(new Set(fields));
+    if (fields.size > 0 || inherited.size > 0) groups.push(new Set([...inherited, ...fields]));
   };
   collect(runs);
   if (unreadable) return undefined;
-  if (shared.size > 0) groups.push(shared);
   const merged: Set<string>[] = [];
   for (const group of groups) {
     const meeting = merged.filter(other => [...group].some(field => other.has(field)));
