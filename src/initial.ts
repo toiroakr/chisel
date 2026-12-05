@@ -1,12 +1,13 @@
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
+import { deepEqual } from "./equal.js";
 import { interpret } from "./model.js";
 import { constantsOf, pathsRead } from "./rule.js";
 import type { Rule } from "./rule.js";
 import type { Machine } from "./machine.js";
 import type { AnySchema } from "./schema.js";
 import { object } from "./schema.js";
-import { checks, sampler } from "./world.js";
+import { checks, mulberry32, sampler } from "./world.js";
 
 // How many values a schema holds, where that can be read off it without listing them; undefined where it cannot (an unbounded number, a string).
 function sizeOf(schema: AnySchema, limit: number): bigint | undefined {
@@ -74,7 +75,7 @@ const fieldsOf = (where: unknown): string => {
 
 export type Starts<State> =
   | { readonly status: "listed"; readonly states: readonly State[] }
-  | { readonly status: "too many"; readonly reason: string };
+  | { readonly status: "too many"; readonly reason: string; readonly candidates: string };
 
 // The starts of a machine as a list: the ones it lists, or every value of its `initialFrom` schema that meets `where`, when the schema holds
 // no more than `limit`. Past it the answer is the reason, never a sample, since a check over a sample would claim more than it ran.
@@ -86,7 +87,8 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number)
   const domain = domainOf(drawnSchema(from), Math.min(limit + 64, Number.MAX_SAFE_INTEGER), from.where === undefined ? [] : constantsOf([from.where as never]));
   if (!domain.exhaustive || domain.values.length > limit) {
     const size = sizeOf(drawnSchema(from), limit);
-    return { status: "too many", reason: `initialFrom of ${machine.name} has ${size === undefined ? `more than ${limit}` : size.toString()} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
+    const candidates = size === undefined ? `more than ${limit}` : size.toString();
+    return { status: "too many", candidates, reason: `initialFrom of ${machine.name} has ${candidates} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
   }
   const states = domain.values.map(value => {
     const start = completed(machine, from, value);
@@ -99,12 +101,24 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number)
 }
 
 // The machine with its starts listed, or the reason they cannot be.
-export function withStarts<T extends { readonly machine: Machine<any, any> }>(specification: T, limit: number): { readonly specification: T } | { readonly reason: string } {
+export function withStarts<T extends { readonly machine: Machine<any, any> }>(specification: T, limit: number): { readonly specification: T } | { readonly reason: string; readonly candidates: string } {
   if (specification.machine.initialFrom === undefined) return { specification };
   const starts = startsOf(specification.machine, limit);
-  if (starts.status === "too many") return { reason: starts.reason };
+  if (starts.status === "too many") return { reason: starts.reason, candidates: starts.candidates };
   const { initialFrom: _from, ...machine } = specification.machine;
   return { specification: { ...specification, machine: { ...machine, initial: starts.states } } };
+}
+
+// Up to `count` starts (a start drawn twice is kept once, so fewer may come back) drawn from `initialFrom` with the draw `simulateMachine` makes (the same seed gives the same starts), for a machine whose starts
+// are too many to list; `candidates` is how many the schema holds before `where`, as `startsOf` words it.
+export function sampledStarts<State>(machine: Machine<State, unknown>, count: number, seed: number): readonly State[] {
+  const draw = drawStart(machine, mulberry32(seed));
+  const starts: State[] = [];
+  for (let drawn = 0; drawn < count; drawn++) {
+    const start = draw();
+    if (!starts.some(other => deepEqual(other, start))) starts.push(start);
+  }
+  return starts;
 }
 
 // A draw of one start at random, from the schema's candidate values; the same random source gives the same start.

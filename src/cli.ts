@@ -385,7 +385,8 @@ const modelCheckCommand = defineCommand({
     fingerprint: arg(z.boolean().default(false), { description: "With --engine chisel, keep a 128-bit hash of each state instead of the state (as TLC does): less memory, and a held answer is then probabilistic (not with liveness)" }),
     jobs: arg(z.coerce.number().int().positive().default(1), { description: "With --engine chisel, search the groups of starts that differ in a field no command changes in this many worker threads (default 1); the report is the same whatever the number" }),
     simulate: arg(z.boolean().default(false), { description: "Sample random command sequences instead of enumerating every reachable state (--seed also turns it on); answers broken or undetermined, never held" }),
-    seed: arg(z.coerce.number().int().min(0).max(4294967295).optional(), { description: "With --simulate, the seed of the random source (default 1); the same seed draws the same runs" }),
+    seed: arg(z.coerce.number().int().min(0).max(4294967295).optional(), { description: "With --simulate, the seed of the random source (default 1); the same seed draws the same runs. With --sample-starts, the seed of the draw of starts" }),
+    sampleStarts: arg(z.coerce.number().int().positive().optional(), { description: "With --engine chisel, where the starts of initialFrom are too many to list (past --domain-limit), draw this many and search each exhaustively; a violation is broken, otherwise the answer is undetermined, never held, and names the sample and --seed" }),
     runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
@@ -405,11 +406,12 @@ const modelCheckCommand = defineCommand({
     if (args.engine !== "tla" && args.validationLimit !== undefined) {
       throw new Error("--validation-limit is only used with --engine tla");
     }
-    const simulating = args.simulate || args.seed !== undefined;
+    const simulating = args.simulate || (args.seed !== undefined && args.sampleStarts === undefined);
+    if (args.sampleStarts !== undefined && (args.simulate || args.engine !== "chisel" || args.mutate)) throw new Error(`--sample-starts is only used with --engine chisel, without ${args.simulate ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if ((args.maxMemory !== undefined || args.fingerprint) && (simulating || args.engine !== "chisel")) throw new Error(`--max-memory and --fingerprint are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
-    if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
+    if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
@@ -447,6 +449,7 @@ const modelCheckCommand = defineCommand({
       ...(args.mutate ? { mutate: true } : {}),
       ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
       ...(args.fingerprint ? { fingerprint: true } : {}),
+      ...(args.sampleStarts === undefined ? {} : { sampleStarts: args.sampleStarts, ...args.seed === undefined ? {} : { seed: args.seed } }),
     };
     const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
