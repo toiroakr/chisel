@@ -18,6 +18,8 @@ import { mutationsOf } from "./mutate.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
+import { withAssumptions } from "./machine-refine.js";
+import type { Assumption, AssumptionReport } from "./machine-refine.js";
 import { sliceOf } from "./machine-slice.js";
 import type { SliceReport } from "./machine-slice.js";
 import { groupStarts } from "./machine-groups.js";
@@ -51,6 +53,8 @@ export interface MachineSpecification<State, Command> {
   readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number };
   // Names that may be exchanged for one another (`checkMachine` keeps one state of each orbit).
   readonly symmetry?: readonly Symmetry[];
+  // State fields that hold a coarse machine's state in place of a detailed one's (`assumes`): `checkMachine` also checks the refinement and says what its result depends on.
+  readonly assumes?: readonly Assumption[];
 }
 
 // A state the machine must be able to reach: a named predicate over the state, held by some reachable state.
@@ -153,6 +157,9 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // them (every permutation of `names`) gives a state, a command and an update that behave the same. `checkMachine` explores one state of each orbit
   // and checks the declaration: a law that tells the names apart is refused here, and an update that does is reported by the check as `undetermined`.
   readonly symmetry?: readonly Symmetry[];
+  // `assumes("approval", abstraction)`: the state field `approval` holds the coarse machine of `abstraction` (`abstracts(name, detailed, coarse, { map })`) where the
+  // detailed machine would be. `checkMachine` checks that the detailed machine refines the coarse one and reports it in `assumes`; a `held` it cannot back with a `held` refinement is `undetermined`.
+  readonly assumes?: readonly Assumption[];
 } = {}): MachineSpecification<State, Command> {
   const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
@@ -176,8 +183,20 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   }
   const stateSchema = machine.state as AnySchema;
   const fields = isVariantsSchema(stateSchema) ? [stateSchema.discriminant] : Object.keys((stateSchema as { shape?: object }).shape ?? {});
+  // A field of a sum state is one every case declares.
+  const caseFields = isVariantsSchema(stateSchema) ? Object.values(stateSchema.variants as Record<string, { shape?: object }>).map(item => Object.keys(item.shape ?? {})) : [];
+  const shared = caseFields.length === 0 ? [] : caseFields[0]!.filter(name => caseFields.every(other => other.includes(name)));
   for (const column of properties.columns ?? []) {
     if (!fields.includes(column)) throw new SpecificationError(`Machine ${machine.name} has no state field ${column} to use as a column`);
+  }
+  for (const assumption of properties.assumes ?? []) {
+    if (!fields.includes(assumption.field) && !shared.includes(assumption.field)) throw new SpecificationError(`Machine ${machine.name} has no state field ${assumption.field} to hold ${assumption.refinement.coarse.name}`);
+    // The field must be able to hold the coarse machine's states: each of its listed starts parses with the field's schema.
+    const held = (stateSchema as { shape?: Record<string, AnySchema> }).shape?.[assumption.field];
+    if (held !== undefined) for (const start of assumption.refinement.coarse.initial) {
+      const parsed = held.parse(start);
+      if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} state field ${assumption.field} does not hold a state of ${assumption.refinement.coarse.name}: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+    }
   }
   if (properties.interleavings !== undefined) {
     if (properties.interleavings.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
@@ -204,6 +223,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
+    ...(properties.assumes === undefined || properties.assumes.length === 0 ? {} : { assumes: properties.assumes }),
     ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry.map(item => ({ names: [...item.names], ...item.keys === undefined ? {} : { keys: [...item.keys] }, ...item.values === undefined ? {} : { values: [...item.values] }, ...item.commands === undefined ? {} : { commands: [...item.commands] } })) }) };
 }
 
@@ -304,6 +324,9 @@ export interface MachineReport<State, Command> {
   // Only with `slice`: the fields the states were told apart by (`kept`) and the ones left out of the key because no checked law can depend on them (`dropped`);
   // where the code could not be read to prove that, every field is kept and `reason` says why. `states` counts the sliced states.
   readonly slice?: SliceReport;
+  // Only for a specification that declares `assumes`: for each, whether the detailed machine refines the coarse one and what the check answered. The result above
+  // depends on it: with anything but `held` here a search that held is `undetermined`, and `broken` is a run of the machine as written, which the detailed machine may not realise.
+  readonly assumes?: readonly AssumptionReport[];
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -382,6 +405,8 @@ interface MachineCheckOptions {
   // requires, terminal, liveness, columns, symmetry or interleavings, keeps every field and the report says why. A counterexample is a run of the full machine.
   // Searches the starts in one queue (no start groups). Off by default, and without it nothing changes.
   readonly slice?: boolean;
+  // With `assumes`, check the refinements (default true); `false` leaves them out and the report says `not run`, so a search that held is `undetermined`.
+  readonly refinements?: boolean;
 }
 
 // Breadth-first search gives the shortest command sequence to a failure.
@@ -390,7 +415,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   const orbits = symmetriesOf(specification);
   const report = orbits === undefined ? found : { ...found, symmetry: { permutations: orbits.all.length } };
   // Counted over every state a transition led to, those skipped as seen included, since a skipped one may be a collision.
-  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
+  return withAssumptions(specification, options, options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report);
 }
 
 function search<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions): MachineReport<State, Command> {
@@ -891,7 +916,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   const searched = merged ?? explore(listed.specification, rest);
   const orbits = symmetriesOf(specification);
   const report = orbits === undefined ? searched : { ...searched, symmetry: { permutations: orbits.all.length } };
-  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
+  return withAssumptions(specification, options, options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report);
 }
 
 // The first command, after the shortest commands, at which the mutant does something other than the original, or whether there is none:

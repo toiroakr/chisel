@@ -43,6 +43,7 @@ import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
 import type { StateSpaceReport } from "./machine-space.js";
 import type { SliceReport } from "./machine-slice.js";
+import type { AssumptionReport } from "./machine-refine.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
@@ -508,6 +509,9 @@ const modelCheckCommand = defineCommand({
       if ("symmetry" in report && report.symmetry) console.log(`  one state of each orbit of the ${(report.symmetry as { permutations: number }).permutations} permutations of the declared names (the declaration was checked on a sample, so held is not a proof)`);
       const slice = "slice" in report ? report.slice as SliceReport | undefined : undefined;
       if (slice) console.log(slice.reason !== undefined ? `  slice: off, every field kept (${slice.reason})` : `  slice: states told apart by ${slice.kept.join(", ")}; left out of the search: ${slice.dropped.join(", ")}`);
+      for (const item of "assumes" in report ? report.assumes as readonly AssumptionReport[] ?? [] : []) {
+        console.log(`  assumes ${item.field}: ${item.detailed} refines ${item.coarse}: ${item.status}${item.states === undefined ? "" : ` (${item.states} detailed states)`}${item.reason !== undefined && item.status !== "held" ? ` (${item.reason})` : ""}`);
+      }
       const space = "stateSpace" in report ? report.stateSpace as StateSpaceReport | undefined : undefined;
       if (space) {
         console.log(`  state space of the ${space.states} states ${space.exhaustive ? "reached" : "reached so far (the search did not finish)"}:`);
