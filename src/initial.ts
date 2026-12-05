@@ -1,8 +1,11 @@
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
-import { constantsOf } from "./rule.js";
+import { interpret } from "./model.js";
+import { constantsOf, pathsRead } from "./rule.js";
+import type { Rule } from "./rule.js";
 import type { Machine } from "./machine.js";
 import type { AnySchema } from "./schema.js";
+import { object } from "./schema.js";
 import { checks, sampler } from "./world.js";
 
 // How many values a schema holds, where that can be read off it without listing them; undefined where it cannot (an unbounded number, a string).
@@ -31,6 +34,32 @@ function sizeOf(schema: AnySchema, limit: number): bigint | undefined {
   }
 }
 
+// The schema a start is drawn from: the state's, less the fields `derive` computes (neither drawn nor counted among the candidates).
+function drawnSchema(from: NonNullable<Machine<unknown, unknown>["initialFrom"]>): AnySchema {
+  const schema = from.schema as AnySchema;
+  if (from.derive === undefined) return schema;
+  const shape = Object.fromEntries(Object.entries((schema as any).shape).filter(([key]) => !Object.hasOwn(from.derive!, key)));
+  return object(shape as never) as AnySchema;
+}
+
+// A drawn value with the derived fields set from it, each read from the drawn fields alone.
+function withDerived(from: NonNullable<Machine<unknown, unknown>["initialFrom"]>, value: unknown): unknown {
+  if (from.derive === undefined || typeof value !== "object" || value === null) return value;
+  const derived: Record<string, unknown> = { ...value };
+  for (const [key, expression] of Object.entries(from.derive)) {
+    const computed = interpret(expression, { state: value });
+    if (computed !== undefined) derived[key] = computed;
+  }
+  return derived;
+}
+
+const fieldsOf = (where: unknown): string => {
+  try {
+    const names = [...new Set(pathsRead(where as Rule).map(path => path.slice(1).join(".")))];
+    return names.length <= 6 ? names.join(", ") : `${names.slice(0, 6).join(", ")} and ${names.length - 6} more`;
+  } catch { return ""; }
+};
+
 export type Starts<State> =
   | { readonly status: "listed"; readonly states: readonly State[] }
   | { readonly status: "too many"; readonly reason: string };
@@ -42,12 +71,12 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number)
   if (from === undefined) return { status: "listed", states: machine.initial };
   // `domainOf` counts the candidates it tries (a placeholder and each border beside the values) against its limit, so it is asked for `limit` and a margin
   // and the distinct values it lists are counted here: a schema of exactly `limit` values is then told from one of more.
-  const domain = domainOf(from.schema as AnySchema, Math.min(limit + 64, Number.MAX_SAFE_INTEGER), from.where === undefined ? [] : constantsOf([from.where as never]));
+  const domain = domainOf(drawnSchema(from), Math.min(limit + 64, Number.MAX_SAFE_INTEGER), from.where === undefined ? [] : constantsOf([from.where as never]));
   if (!domain.exhaustive || domain.values.length > limit) {
-    const size = sizeOf(from.schema as AnySchema, limit);
+    const size = sizeOf(drawnSchema(from), limit);
     return { status: "too many", reason: `initialFrom of ${machine.name} has ${size === undefined ? `more than ${limit}` : size.toString()} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
   }
-  const states = domain.values.map(value => { const parsed = machine.state.parse(value); if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`); return parsed.value; })
+  const states = domain.values.map(value => { const parsed = machine.state.parse(withDerived(from, value)); if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`); return parsed.value; })
     .filter(state => from.where === undefined || checks(from.where, { state }));
   if (states.length === 0) throw new SpecificationError(`Machine ${machine.name} starts from no state`);
   return { status: "listed", states };
@@ -65,18 +94,21 @@ export function withStarts<T extends { readonly machine: Machine<any, any> }>(sp
 // A draw of one start at random, from the schema's candidate values; the same random source gives the same start.
 export function drawStart<State>(machine: Machine<State, unknown>, random: () => number): () => State {
   const from = machine.initialFrom!;
-  const draw = sampler(from.schema as AnySchema, from.where === undefined ? [] : constantsOf([from.where as never]), random);
+  const draw = sampler(drawnSchema(from), from.where === undefined ? [] : constantsOf([from.where as never]), random);
   return () => {
+    let drawn = 0, parsedCount = 0;
     for (let attempt = 0; attempt < 1000; attempt++) {
       const value = draw();
       if (value === undefined) continue;
-      const parsed = machine.state.parse(value);
+      drawn++;
+      const parsed = machine.state.parse(withDerived(from, value));
+      if (parsed.success) parsedCount++;
       if (parsed.success && (from.where === undefined || checks(from.where, { state: parsed.value }))) return parsed.value;
     }
     // A rare qualifying start the draws missed is no proof that none exists: the schema is listed when it is small enough.
     const listed = startsOf(machine, 10000);
     if (listed.status === "listed") return listed.states[Math.floor(random() * listed.states.length)]!;
-    throw new SpecificationError(`Machine ${machine.name} initialFrom drew no start that meets where in 1000 attempts, which does not show that none exists`);
+    throw new SpecificationError(`Machine ${machine.name} initialFrom drew no start that meets where in 1000 attempts (${drawn} drawn, ${parsedCount} parsed, 0 met where${from.where === undefined ? "" : `; where reads ${fieldsOf(from.where) || "the state"}: a relation between drawn fields holds by chance with a probability that falls with their number, so give the dependent fields in derive instead of drawing them`}), which does not show that none exists`);
   };
 }
 

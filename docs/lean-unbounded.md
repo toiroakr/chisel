@@ -8,7 +8,7 @@ Issue #212 asked for what Quint's Veil backend does: an invariant proved for eve
 
 | Obligation | Statement (for every state `s` and command `c` the schemas allow and that keeps every invariant) |
 | --- | --- |
-| `initial` | every initial state keeps every invariant (an `initialFrom` schema is listed first, within `domainLimit`; past it the proof is `undetermined`) |
+| `initial` | every initial state keeps every invariant (an `initialFrom` schema is listed first, its `derive` fields set from the drawn ones, within `domainLimit`; past it the proof is `undetermined`) |
 | `state contract` | the next state keeps what the state schema promises (ranges, enum values, `max`, …) |
 | `emitted commands` | each emitted command keeps what the command schema promises |
 | each invariant | the next state keeps it |
