@@ -206,14 +206,15 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
     let cutByStates = false, cutByDepth = false;
     for (const start of detailedStarts.states) {
       if (seen.find(start) !== undefined) continue;
-      if (nodes.length === maxStates) { cutByStates = true; continue; }
-      seen.add(start, nodes.length);
-      nodes.push({ state: start, parent: undefined, steps: [], depth: 0 });
       const image = imageOf(start);
       if ("error" in image) return broken("not total", { start, commands: [], steps: [], reason: `The start ${textOf(start)} maps to no coarse state: ${image.error}` });
       if (coarseStartSet.find(image.value) === undefined) {
         return broken("start", { start, commands: [], steps: [], coarse: { after: image.value }, reason: `The start ${textOf(start)} maps to ${textOf(image.value)}, which is no start of ${coarse.name}` });
       }
+      // A start past the budget is still held to the start obligations; it only goes unexplored.
+      if (nodes.length === maxStates) { cutByStates = true; continue; }
+      seen.add(start, nodes.length);
+      nodes.push({ state: start, parent: undefined, steps: [], depth: 0 });
     }
     // A limit stops the search from taking new states, never the check of a step already reached: a violation on the boundary is still found.
     for (let index = 0; index < nodes.length; index++) {

@@ -123,6 +123,14 @@ describe("a detailed machine checked against a coarse one", () => {
     expect(crashing.failure).toBe("not total");
   });
 
+  it("holds a start past the state budget to the start obligations too", () => {
+    const base = approval();
+    const twoStarts = { ...base, initial: [{ phase: "draft", comments: 0 }, { phase: "approved", comments: 0 }] };
+    const report = v.checkRefinement(refinement(twoStarts as never), { maxStates: 1 });
+    expect(report.status).toBe("broken");
+    expect(report.failure).toBe("start");
+  });
+
   it("is undetermined, never held, where a limit cuts the search", () => {
     const report = v.checkRefinement(refinement(), { maxStates: 5 });
     expect(report.status).toBe("undetermined");
