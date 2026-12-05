@@ -447,11 +447,12 @@ const modelCheckCommand = defineCommand({
       ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
       ...(args.fingerprint ? { fingerprint: true } : {}),
     };
-    const reports = (await Promise.all(machines.map(async declaration => {
+    const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
-        return [{ name: declaration.name, ...(args.jobs > 1
-          ? await checkMachineParallel(declaration, { ...options, jobs: args.jobs }, index => groupInWorker({ file: args.file, name: declaration.name, only: args.only, except: args.except, index, options }))
-          : checkMachine(declaration, options)) },
+        const lanes = args.jobs > 1 ? groupLanes({ file: args.file, name: declaration.name, only: args.only, except: args.except, options }) : undefined;
+        const checked = lanes === undefined ? checkMachine(declaration, options)
+          : await checkMachineParallel(declaration, { ...options, jobs: args.jobs }, lanes.run).finally(() => lanes.close());
+        return [{ name: declaration.name, ...checked },
           ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
             ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
               ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) }) }])];
@@ -465,7 +466,10 @@ const modelCheckCommand = defineCommand({
           const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }), ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
           return { name: `${declaration.name} (interleavings)`, ...interleaved };
         })()])];
-    }))).flat();
+    };
+    // One machine at a time with --jobs, so that the threads at work are the number the flag names.
+    const reports = args.jobs > 1 ? await machines.reduce<Promise<Awaited<ReturnType<typeof checkOne>>[]>>(async (done, declaration) => [...await done, await checkOne(declaration)], Promise.resolve([])).then(list => list.flat())
+      : (await Promise.all(machines.map(checkOne))).flat();
     if (args.outItf !== undefined) {
       const broken: { name: string; trace: ItfTraceLike }[] = [];
       for (const report of reports) {
@@ -488,6 +492,7 @@ const modelCheckCommand = defineCommand({
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
+      if ("groups" in report && report.groups) console.log(`  searched in ${(report.groups as { count: number }).count} groups of starts, the largest of ${(report.groups as { largest: number }).largest} states`);
       if ("fingerprint" in report && report.fingerprint) {
         const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
@@ -1218,9 +1223,17 @@ if (!isMainThread && workerData?.chisel === true) {
   const result = await executeCommand(cli, workerData.argv, { captureLogs: true });
   parentPort!.postMessage({ exitCode: result.error?.name === "UsageError" ? 2 : result.exitCode, logs: result.logs.entries.map(entry => ({ stream: entry.stream, message: entry.message })), ...(result.error ? { error: result.error.message } : {}) });
 } else if (!isMainThread && workerData?.chiselGroup !== undefined) {
-  const { file, name, only, except, index, options } = workerData.chiselGroup as GroupJob;
-  const declaration = selectedProperties(await loadSpecifications(file, name), only, except).find(item => item.name === name);
-  parentPort!.postMessage({ summary: declaration === undefined ? undefined : checkMachineGroup(declaration, index, options) ?? null });
+  const { file, name, only, except, options } = workerData.chiselGroup as GroupJob;
+  // The specification is loaded once, on the first group, and every group this thread is sent is searched against it.
+  const loaded = loadSpecifications(file, name).then(all => selectedProperties(all, only, except).find(item => item.name === name));
+  parentPort!.on("message", async (message: { index: number }) => {
+    try {
+      const declaration = await loaded;
+      parentPort!.postMessage({ summary: declaration === undefined ? null : checkMachineGroup(declaration, message.index, options) ?? null });
+    } catch (error) {
+      parentPort!.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
 } else if (isRunAsScript() && process.argv[2] === "repl") {
   // A session reads stdin for as long as the user types, so it runs here and not in a worker that a timeout ends.
   const result = await executeCommand(cli, process.argv.slice(2));
@@ -1239,21 +1252,40 @@ if (!isMainThread && workerData?.chisel === true) {
   process.exitCode = result.exitCode;
 }
 
-interface GroupJob { readonly file: string; readonly name: string; readonly only: readonly string[]; readonly except: readonly string[]; readonly index: number; readonly options: Parameters<typeof checkMachine>[1] }
+interface GroupJob { readonly file: string; readonly name: string; readonly only: readonly string[]; readonly except: readonly string[]; readonly options: Parameters<typeof checkMachine>[1] }
 
-// One group of a machine's starts searched in a thread of its own, which loads the specification again (a specification holds functions, which cannot be sent).
-function groupInWorker(job: GroupJob): Promise<GroupSummary | undefined> {
+// Worker threads that search the groups of one machine, each loading the specification once (a specification holds functions, which cannot be sent) and
+// then searching every group it is handed; there are as many as groups are being searched at once, never more than `--jobs`.
+function groupLanes(job: GroupJob): { run(index: number): Promise<GroupSummary | undefined>; close(): void } {
   const entry = new URL(import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js", import.meta.url).href;
-  return new Promise((done, fail) => {
+  const all: Worker[] = [];
+  const free: Worker[] = [];
+  const spawn = () => {
     const worker = new Worker(`const { workerData } = require("node:worker_threads");
       import("tsx/esm/api").then(({ tsImport }) => tsImport(workerData.entry, workerData.entry));`, {
       eval: true, workerData: { entry, chiselGroup: job }, resourceLimits: { maxOldGenerationSizeMb: 256 },
     });
-    let answered = false;
-    worker.once("message", (message: { summary: GroupSummary | null }) => { answered = true; done(message.summary ?? undefined); void worker.terminate(); });
-    worker.once("error", error => { answered = true; fail(error); });
-    worker.once("exit", code => { if (!answered) fail(new Error(`A worker searching group ${job.index} of ${job.name} exited without a result (${code})`)); });
-  });
+    all.push(worker);
+    return worker;
+  };
+  return {
+    run: index => new Promise((done, fail) => {
+      const worker = free.pop() ?? spawn();
+      const finish = () => { worker.off("message", onMessage); worker.off("error", onError); worker.off("exit", onExit); };
+      const onMessage = (message: { summary?: GroupSummary | null; error?: string }) => {
+        finish();
+        free.push(worker);
+        if (message.error !== undefined) fail(new Error(message.error)); else done(message.summary ?? undefined);
+      };
+      const onError = (error: Error) => { finish(); fail(error); };
+      const onExit = (code: number) => { finish(); fail(new Error(`A worker searching group ${index} of ${job.name} exited without a result (${code})`)); };
+      worker.on("message", onMessage);
+      worker.on("error", onError);
+      worker.on("exit", onExit);
+      worker.postMessage({ index });
+    }),
+    close: () => { for (const worker of all) void worker.terminate(); },
+  };
 }
 
 // In the worker, each phase is posted to the parent, which says it on stderr

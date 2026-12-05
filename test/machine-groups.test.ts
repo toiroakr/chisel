@@ -145,6 +145,10 @@ describe("chisel model-check --jobs", () => {
     expect(read(one)[0].groups.count).toBe(2);
   }, 60000);
   it("is refused with --simulate, --mutate and --engine tla", async () => {
-    for (const other of ["--simulate", "--mutate", "--engine=tla"]) expect((await run("--jobs", "2", other)).exitCode).not.toBe(0);
+    for (const other of ["--simulate", "--mutate", "--engine=tla"]) {
+      const refused = await run("--jobs", "2", other);
+      expect(refused.exitCode).toBe(1);
+      expect(String(refused.error?.message)).toContain("--jobs is only used with --engine chisel");
+    }
   });
 });

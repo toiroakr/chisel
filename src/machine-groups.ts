@@ -86,7 +86,9 @@ export function groupStarts<State>(machine: Machine<State, unknown>): StartGroup
     if (typeof start !== "object" || start === null) return undefined;
     const projected = keys.of(Object.fromEntries(constants.map(key => [key, (start as Record<string, unknown>)[key]])));
     if (!projected.plain) return undefined;
-    groups.set(projected.key, [...groups.get(projected.key) ?? [], start]);
+    const group = groups.get(projected.key);
+    if (group === undefined) groups.set(projected.key, [start]);
+    else group.push(start);
   }
   return groups.size < 2 ? undefined : { constants, groups: [...groups.values()] };
 }
