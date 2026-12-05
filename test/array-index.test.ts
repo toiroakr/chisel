@@ -132,3 +132,18 @@ describe("an index the translation must not misread", () => {
     expect(JSON.stringify(result)).toContain("index that is always present");
   });
 });
+
+describe("an indexed comparison in the analyses of a behavior", () => {
+  it("is classed runtime only by report.ensures instead of throwing from the form of a difference", async () => {
+    c.invariant<S>("registers $at", state => state.steps.$at(state.i).done.$eq(true));
+    const behavior = c.behavior("indexed", {
+      input: c.variants("kind", { go: c.object({ i: c.int().min(0).max(1) }) }),
+      result: c.variants("kind", { done: c.object({ xs: c.array(c.int().min(0).max(5)).max(2) }) }),
+      effects: c.variants("kind", {}),
+      ensures: (clause: any) => [clause.always("small", (input: any, value: any) => value.xs.$at(input.i).$lt(3))],
+    } as never);
+    const specification = c.spec("indexed", { examples: c.examples(behavior as never, {} as never) } as never);
+    const report = await c.check(specification as never) as { ensures: { rules: { classification: string }[] } };
+    expect(report.ensures.rules.map(rule => rule.classification)).toStrictEqual(["runtime only"]);
+  });
+});

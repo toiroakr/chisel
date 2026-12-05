@@ -22,7 +22,7 @@ Today's behaviour of a constant index, which `$at` keeps (observed with `xs[2]` 
 | where the element is read | index outside the list |
 | --- | --- |
 | a comparison (`xs[1].$eq(true)`) | holds, as a comparison with an absent value always does |
-| a value written into the next state | the schema refuses it: `$.flag: Expected a boolean`; `runMachine` throws it and `checkMachine` is `broken` with it as the reason |
+| a value written into a required field of the next state | the schema refuses it (an optional field accepts the absent value and stays absent): `$.flag: Expected a boolean`; `runMachine` throws it and `checkMachine` is `broken` with it as the reason |
 | `c.bind(schema, xs[1], …)` | `Invalid local construction: $: Expected a boolean` |
 
 `$at` answers the same in each place (`test/array-index.test.ts` runs the same machine written with `$at` and with one branch per index, and compares the answers). A non-integer or negative index is outside the list too.
@@ -32,7 +32,7 @@ Today's behaviour of a constant index, which `$at` keeps (observed with `xs[2]` 
 - `checkMachine` and `runMachine` (including the fast path of `src/machine-fast.ts`) read it directly.
 - `checkMachineTla` writes `steps[i + 1]` (TLA+ sequences start at 1). A comparison is written `~(i \in Int /\ 0 <= i /\ i < Len(steps)) \/ (steps[i + 1].done = TRUE)` so that an index outside the list holds, as in TypeScript. A value written into the next state out of range is a TLC evaluation error, which is `undetermined`, never a disagreement. Lists and indexes that may be left out, and elements that are not an integer, a boolean, a string or an enum, are refused by name (`undetermined`). A constant index, `state.steps[0]`, is still not translated (the field is written `["0"]`, a string key on a sequence, and TLC answers `undetermined`).
 - `proveMachine` writes the same text, but its proof engine answers `undetermined` (`Invalid string length`) for the machine above with or without `$at` (`test/array-index.test.ts` compares it with the same machine that has no `$at`), so no proof is claimed.
-- `proveMachine(specification, { backend: "lean" })` answers `undetermined` naming `the element of $.state.steps picked by an index`: Lean holds the list as a `List`, and an index outside it needs an `Option`, which the proof does not model.
+- `proveMachine(specification, { backend: "lean" })` first runs `checkMachine` and returns `broken` where that finds a violation; where it reaches the Lean translation it answers `undetermined` naming `the element of $.state.steps picked by an index`: Lean holds the list as a `List`, and an index outside it needs an `Option`, which the proof does not model.
 
 ## What it reads
 
@@ -42,4 +42,4 @@ Today's behaviour of a constant index, which `$at` keeps (observed with `xs[2]` 
 
 The term of an element answers the comparisons, `$length()`, the string transforms and fields; `$plus`, `$all`, `$includes` and a nested `$at` on it are rejected when the machine is built, with a message naming the operation. The edge search of `stops` varies the index but does not write edge values into the elements, so a stop that only an element at its limit causes is `not resolved` rather than found. Reading a field of the element does not go through the absence check (`leftOutReadIn` does not step through arrays, for a constant index either).
 
-`$at` is built when `machine` is called (`src/at-term.ts` registers it there, so a bundle that never builds a machine does not hold it). It is meant for machines: in a behavior's guard or `refine` rule the analyses of `/full` were not written for it and are not tested with it.
+`$at` is registered by `machine`, `invariant`, `transition` and the `requires` of `specifyMachine` (`src/at-term.ts`), so a bundle that never imports them does not hold it; a `refine` rule written before any of them has run does not have it yet. It is meant for machines: in a behavior's guard or `refine` rule the analyses of `/full` were not written for it and are not tested with it.

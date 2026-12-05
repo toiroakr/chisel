@@ -927,6 +927,11 @@ export function positionTerm(path: readonly string[], measure: Measure): Term<un
   return termAt(path, measure);
 }
 
+// Whether a side of the comparison is an element picked by an index, which no expression of positions holds.
+export function indexed(rule: CompareRule): boolean {
+  return [rule.left, rule.right].some(operand => isTerm(operand) && termData(operand).kind === "at");
+}
+
 // The expression a comparison draws its line on: its left side less its right.
 export function differenceOf(rule: CompareRule): LinearTermData {
   const left = linearOf(rule.left);
