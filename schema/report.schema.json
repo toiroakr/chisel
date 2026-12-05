@@ -946,6 +946,22 @@
                     "type": "string"
                   }
                 },
+                "groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "case": { "type": "string" },
+                      "status": { "enum": ["read", "not read"] },
+                      "fields": {
+                        "type": "array",
+                        "items": { "type": "array", "items": { "type": "string" } }
+                      }
+                    },
+                    "required": ["case", "status", "fields"],
+                    "additionalProperties": false
+                  }
+                },
                 "obligations": {
                   "type": "array",
                   "items": {

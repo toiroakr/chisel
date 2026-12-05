@@ -9,6 +9,8 @@ import { keepingInvariants, keepingOrderings, refusedTogether } from "./feasibil
 import { finiteCoordinateOf } from "./specification.js";
 import type { Position } from "./partition.js";
 import { constantsOf, domainOf } from "./domain.js";
+import { fieldsTurnedOn, nodeOf } from "./model.js";
+import { isTerm } from "./rule.js";
 
 export interface PairObligation {
   readonly positions: readonly [string, string];
@@ -21,6 +23,9 @@ export interface PairMeasure {
   readonly status: "complete" | "partial";
   readonly obligations: readonly PairObligation[];
   readonly notRead: readonly string[];
+  // Per input case, which fields' decisions meet in the body (a group is combined with itself only)
+  // and which cases could not be read (every position of them is combined with every other).
+  readonly groups?: readonly { readonly case: string; readonly status: "read" | "not read"; readonly fields: readonly (readonly string[])[] }[];
 }
 
 interface Axis {
@@ -50,10 +55,12 @@ export function pairCoverage(
   let searched: ReturnType<typeof domainOf> | undefined;
   const validRows = rows.filter(row => definition.input.parse(row.given).success);
   let attempted = 0;
+  const interactions = interactionsOf(implementation, axes.map(axis => axis.position.segments));
   for (let leftIndex = 0; leftIndex < axes.length; leftIndex++) {
     const left = axes[leftIndex]!;
     for (const right of axes.slice(leftIndex + 1)) {
       if (!coexist(left.position.segments, right.position.segments)) continue;
+      if (!interactions.together(left.position.segments, right.position.segments)) continue;
       for (const first of left.classes) for (const second of right.classes) {
         if (obligations.length >= limits.obligations) {
           notRead.push(`組み合わせが上限の${limits.obligations}通りを超える`);
@@ -109,7 +116,7 @@ export function pairCoverage(
   return result();
 
   function result() {
-    return { measure: { status: notRead.length > 0 || obligations.some(pair => pair.status === "undecided") ? "partial" as const : "complete" as const, obligations, notRead }, witnesses };
+    return { measure: { status: notRead.length > 0 || obligations.some(pair => pair.status === "undecided") ? "partial" as const : "complete" as const, obligations, notRead, groups: interactions.groups }, witnesses };
   }
 }
 
@@ -136,4 +143,64 @@ function coexist(left: readonly string[], right: readonly string[]): boolean {
     if (left[index] !== right[index]) return !(left[index]!.startsWith("@") && right[index]!.startsWith("@"));
   }
   return false;
+}
+
+// The top-level input fields whose decisions meet in a model's answer: each field of the answer
+// (through plain objects and lists, and the bodies of binds) is read on its own, and the input
+// fields it reads are one group; groups sharing a field are one. Two fields in different groups
+// never merge into one value, so a row varying them together adds nothing the rows varying each
+// alone do not. Anything not a plain object, list or bind (a construct, a choice at the top, a
+// whole-input read) is one unit that reads what it reads, so the grouping only coarsens.
+// Undefined where the case is not a model whose body can be read, which keeps every combination.
+function groupsOfModel(runs: unknown): readonly ReadonlySet<string>[] | undefined {
+  const groups: Set<string>[] = [];
+  let unreadable = false;
+  // A bind's fields are read by whatever below it reads the bound value, so they join every group below it.
+  const collect = (value: unknown, inherited: ReadonlySet<string> = new Set()): void => {
+    if (unreadable) return;
+    const node = nodeOf(value);
+    if (node === undefined && !isTerm(value) && value !== null && typeof value === "object") {
+      if (Array.isArray(value)) value.forEach(child => collect(child, inherited));
+      else Object.values(value).forEach(child => collect(child, inherited));
+      return;
+    }
+    if (node?.kind === "bind") {
+      const fields = fieldsTurnedOn(node.value);
+      if (fields === undefined) { unreadable = true; return; }
+      collect(node.body, new Set([...inherited, ...fields]));
+      return;
+    }
+    const fields = fieldsTurnedOn(value);
+    if (fields === undefined) { unreadable = true; return; }
+    if (fields.size > 0 || inherited.size > 0) groups.push(new Set([...inherited, ...fields]));
+  };
+  collect(runs);
+  if (unreadable) return undefined;
+  const merged: Set<string>[] = [];
+  for (const group of groups) {
+    const meeting = merged.filter(other => [...group].some(field => other.has(field)));
+    const joined = new Set(group);
+    for (const other of meeting) { other.forEach(field => joined.add(field)); merged.splice(merged.indexOf(other), 1); }
+    merged.push(joined);
+  }
+  return merged;
+}
+
+function interactionsOf(implementation: AnyImplementation | undefined, all: readonly (readonly string[])[]) {
+  const byCase = new Map<string, readonly ReadonlySet<string>[] | undefined>();
+  const tags = new Set(all.map(segments => segments[0]).filter((tag): tag is string => tag?.startsWith("@") === true).map(tag => tag.slice(1)));
+  for (const tag of tags) {
+    const decision = implementation?.cases[tag];
+    byCase.set(tag, decision?.kind === "rules" && decision.runs !== undefined ? groupsOfModel(decision.runs) : undefined);
+  }
+  const fieldOf = (segments: readonly string[]) => segments[1]?.startsWith(".") === true ? segments[1].slice(1) : undefined;
+  return {
+    groups: [...byCase].map(([tag, groups]) => ({ case: tag, status: groups === undefined ? "not read" as const : "read" as const, fields: (groups ?? []).map(group => [...group]) })),
+    together(left: readonly string[], right: readonly string[]): boolean {
+      const groups = byCase.get(left[0]?.slice(1) ?? "");
+      const [a, b] = [fieldOf(left), fieldOf(right)];
+      if (groups === undefined || a === undefined || b === undefined || a === b || left[0] !== right[0]) return true;
+      return groups.some(group => group.has(a) && group.has(b));
+    },
+  };
 }
