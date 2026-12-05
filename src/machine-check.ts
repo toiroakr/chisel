@@ -202,6 +202,14 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
 }
 
 const SYMMETRY_SAMPLE = 64;
+
+// Whether a sum is anywhere in the schema: a sample cut off at its limit may skip a case of one, but a schema with none shows every path in any sample.
+function containsVariants(schema: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof schema !== "object" || schema === null || seen.has(schema)) return false;
+  seen.add(schema);
+  if (isVariantsSchema(schema as AnySchema)) return true;
+  return Object.values(schema).some(inner => containsVariants(inner, seen));
+}
 const COMPILED = new WeakMap<readonly Symmetry[], Symmetries>();
 const symmetriesOf = (specification: { readonly name: string; readonly symmetry?: readonly Symmetry[] }): Symmetries | undefined => {
   if (specification.symmetry === undefined) return undefined;
@@ -217,7 +225,7 @@ function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, 
   const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE), commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE);
   const states = [...machine.initial, ...stateDomain.values as State[]];
   const commands = commandDomain.values;
-  const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !isVariantsSchema(machine.state as AnySchema), commands: commandDomain.exhaustive });
+  const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !containsVariants(machine.state), commands: commandDomain.exhaustive || !containsVariants(machine.command) });
   if (nowhere !== undefined) throw new SpecificationError(`Machine ${machine.name} symmetry: ${nowhere}`);
   for (const state of states) {
     for (const permutation of symmetries.tested) {
