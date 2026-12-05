@@ -64,7 +64,7 @@ function fieldOf(path: readonly string[], roots: Law["roots"]): string | typeof 
   if (roots === "state-command" && path[0] !== "state") return undefined;
   if (path.length === skip) return WHOLE;
   const field = path[skip]!;
-  return /^#(local:|each|deps)/.test(field) ? undefined : field;
+  return /^(#local:|#each\d+$|#deps$)/.test(field) ? undefined : field;
 }
 
 function readsOf(laws: readonly Law[]): { readonly by: Map<string, string[]>; readonly whole: boolean } | undefined {
@@ -149,6 +149,7 @@ export function spaceTracker<State, Command>(specification: SpaceInput<State, Co
   if (specification.symmetry !== undefined) return undefined;
   const keys = stateKeys();
   const names: string[] = [];
+  const known = new Set<string>();
   const rows: string[][] = [];
   let usable = true;
   const add = (state: State) => {
@@ -156,7 +157,7 @@ export function spaceTracker<State, Command>(specification: SpaceInput<State, Co
     if (typeof state !== "object" || state === null || Array.isArray(state)) { usable = false; return; }
     const record = state as Record<string, unknown>;
     // A field left out of the first states (an optional one) joins when it first appears, absent from the rows before it.
-    for (const name of Object.keys(record)) if (!names.includes(name)) { names.push(name); for (const row of rows) row.push("\0absent"); }
+    for (const name of Object.keys(record)) if (!known.has(name)) { known.add(name); names.push(name); for (const row of rows) row.push("\0absent"); }
     rows.push(names.map(name => record[name] === undefined ? "\0absent" : keys.of(record[name]).key));
   };
   const report = (exhaustive: boolean): StateSpaceReport | undefined => {

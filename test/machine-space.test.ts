@@ -119,6 +119,14 @@ describe("the state space of a machine", () => {
     expect(hashed.advice).toStrictEqual([]);
     expect(hashed.fields[0]).toMatchObject({ read: "read", readBy: ["invariant small"] });
   });
+  it("reads #deps and #each only as the internal roots, not as the start of a field name", () => {
+    const named = v.checkMachine(v.specifyMachine(c.machine("named", {
+      state: c.object({ "#depsCount": c.int().min(0).max(2) }), command: Command, initial: [{ "#depsCount": 0 }],
+      update: (state, command) => ({ state: { "#depsCount": c.choose<number>(command.$eq("bump").$and(state["#depsCount"].$lt(2)), state["#depsCount"].$plus(1), state["#depsCount"]) } }),
+    }) as never, { invariants: [v.invariant<{ "#depsCount": number }>("small", state => state["#depsCount"].$lte(2))] }), { stateSpace: true }).stateSpace!;
+    expect(named.advice).toStrictEqual([]);
+    expect(named.fields[0]).toMatchObject({ read: "read", readBy: ["invariant small"] });
+  });
   it("includes a field that is absent from the first states", () => {
     const tracker = spaceTracker(withRetries())!;
     tracker.add({ phase: "idle" } as never);
