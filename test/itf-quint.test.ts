@@ -75,6 +75,17 @@ describe("Quint's ITF forms", () => {
     expect(() => v.toItf({ start: { ...idle, tags: ["x", "x"] }, steps: [] }, { schema: State, sets: ["tags"] })).toThrow("#set");
   });
 
+  it("reads a pick that is itself a sum through the command schema, and writes a unit case with undefined fields as an empty tuple", () => {
+    const Level = c.variants("level", { low: c.object({}), high: c.object({ by: c.int() }) });
+    const Cmd = c.variants("type", { set: c.object({ to: Level }) });
+    const document = { ...quintDocument(), states: [{ phase: { tag: "idle", value: { "#tup": [] } }, counts: { "#map": [] }, tags: [],
+      "mbt::actionTaken": "set", "mbt::nondetPicks": { to: { tag: "Some", value: { tag: "high", value: { by: int(2) } } } } }] };
+    expect(v.fromItf(document, { schema: State, commandSchema: Cmd }).states[0]!["mbt::nondetPicks"]).toStrictEqual({ to: { level: "high", by: 2 } });
+    const Opt = c.variants("kind", { a: c.object({ x: c.int().optional() }) });
+    expect(v.toItf({ start: { v: { kind: "a", x: undefined } }, steps: [] }, { schema: c.object({ v: Opt }) }).states[0]).toMatchObject({ v: { tag: "a", value: { "#tup": [] } } });
+    expect(() => v.toItf({ start: { v: { kind: "toString" } }, steps: [] }, { schema: c.object({ v: Opt }) })).toThrow("does not name a case");
+  });
+
   it("names a value with no ITF form", () => {
     const Keyed = c.object({ at: c.record(c.string()) });
     expect(() => v.fromItf({ ...quintDocument(), states: [{ at: { "#map": [[int(1), "x"]] } }], vars: ["at"] }, { schema: Keyed })).toThrow("#map at state 0.at has a key that is not a string");

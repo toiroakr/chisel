@@ -474,7 +474,7 @@ const modelCheckCommand = defineCommand({
     if (args.outItf !== undefined) {
       const broken: { name: string; trace: ItfTraceLike; schema?: AnySchema | undefined }[] = [];
       for (const report of reports) {
-        if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike, schema: machines.find(item => item.name === report.name)?.machine.state as AnySchema | undefined });
+        if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike, schema: machines.find(item => item.name === report.name || `${item.name} (interleavings)` === report.name)?.machine.state as AnySchema | undefined });
         else if (args.engine === "tla" && report.status === "broken") {
           const declaration = machines.find(item => item.name === report.name);
           if (!("trace" in report) || report.trace === undefined || declaration === undefined) throw new Error(`--out-itf: ${report.name} has no TLC trace to write, so nothing was written`);

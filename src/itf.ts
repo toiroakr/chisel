@@ -81,9 +81,9 @@ function tagged(value: unknown, path: string, schema?: AnySchema): unknown {
     if (schema?.kind === "variants") {
       const { discriminant, variants } = schema as unknown as { discriminant: string; variants: Readonly<Record<string, AnySchema>> };
       const tag = value[discriminant];
-      if (typeof tag !== "string" || variants[tag] === undefined) throw new SpecificationError(`ITF writes a sum as { tag, value }, but ${path} does not name a case in ${JSON.stringify(discriminant)}`);
+      if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) throw new SpecificationError(`ITF writes a sum as { tag, value }, but ${path} does not name a case in ${JSON.stringify(discriminant)}`);
       const { [discriminant]: _tag, ...rest } = value;
-      return { tag, value: Object.keys(rest).length === 0 ? UNIT : tagged(rest, path, variants[tag]) };
+      return { tag, value: Object.values(rest).every(item => item === undefined) ? UNIT : tagged(rest, path, variants[tag]) };
     }
     const entries: [string, unknown][] = [];
     for (const [key, item] of Object.entries(value)) {
@@ -148,6 +148,13 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
   };
 }
 
+// The schema of the fields a command's case holds, which `mbt::nondetPicks` gives; the whole schema when the command is no sum.
+const commandCase = (schema: AnySchema | undefined, action: unknown): AnySchema | undefined => {
+  if (schema?.kind !== "variants") return schema;
+  const { variants } = schema as unknown as { variants: Readonly<Record<string, AnySchema>> };
+  return typeof action === "string" && Object.hasOwn(variants, action) ? variants[action] : undefined;
+};
+
 const isSet = (value: unknown): value is { "#set": unknown[] } => Array.isArray((value as { "#set"?: unknown })["#set"]);
 
 function untagged(value: unknown, path: string, integers: "safe" | "bigint", schema?: AnySchema): unknown {
@@ -195,19 +202,20 @@ function untagged(value: unknown, path: string, integers: "safe" | "bigint", sch
 }
 
 // A pick Quint records is `Some(value)` or `None`: the value is the field, and `None` leaves the field out.
-function picks(value: unknown, path: string, integers: "safe" | "bigint"): unknown {
+function picks(value: unknown, path: string, integers: "safe" | "bigint", schema?: AnySchema): unknown {
   if (!isRecord(value)) return untagged(value, path, integers);
+  const field = (key: string) => shapeOf(schema, key);
   return Object.fromEntries(Object.entries(value).flatMap(([key, pick]) => {
     if (isRecord(pick) && Object.keys(pick).length === 2 && typeof pick["tag"] === "string" && "value" in pick && (pick["tag"] === "Some" || pick["tag"] === "None")) {
-      return pick["tag"] === "None" ? [] : [[key, untagged(pick["value"], `${path}.${key}`, integers)] as const];
+      return pick["tag"] === "None" ? [] : [[key, untagged(pick["value"], `${path}.${key}`, integers, field(key))] as const];
     }
-    return [[key, untagged(pick, `${path}.${key}`, integers)] as const];
+    return [[key, untagged(pick, `${path}.${key}`, integers, field(key))] as const];
   }));
 }
 
 // Reads a document `toItf` writes (or Quint writes) back to states: `#map` as a record (string keys only), `#set` and `#tup` as lists, and, given `schema`, `{ tag, value }` as the sum's case; `mbt::nondetPicks` is read as the command's fields.
 // Integers read as numbers where they are safe and as bigints otherwise, or all as bigints with `integers: "bigint"`.
-export function fromItf(input: string | unknown, options: { readonly integers?: "safe" | "bigint"; readonly schema?: AnySchema } = {}): { readonly vars: readonly string[]; readonly status?: string; readonly states: readonly Record<string, unknown>[]; readonly loop?: number } {
+export function fromItf(input: string | unknown, options: { readonly integers?: "safe" | "bigint"; readonly schema?: AnySchema; readonly commandSchema?: AnySchema } = {}): { readonly vars: readonly string[]; readonly status?: string; readonly states: readonly Record<string, unknown>[]; readonly loop?: number } {
   const document = typeof input === "string" ? JSON.parse(input) as unknown : input;
   if (!isRecord(document) || !isRecord(document["#meta"]) || document["#meta"].format !== "ITF") throw new SpecificationError("Not an ITF document: #meta.format is not \"ITF\"");
   const { vars, states } = document;
@@ -220,7 +228,7 @@ export function fromItf(input: string | unknown, options: { readonly integers?: 
   return { vars: vars as string[], ...(typeof status === "string" ? { status } : {}), ...(loop === undefined ? {} : { loop: loop as number }), states: states.map((state, index) => {
     if (!isRecord(state)) throw new SpecificationError(`ITF state ${index} is not an object`);
     return Object.fromEntries(Object.entries(state).filter(([key]) => key !== "#meta")
-      .map(([key, item]) => [key, key === PICKS ? picks(item, `state ${index}.${key}`, options.integers ?? "safe")
+      .map(([key, item]) => [key, key === PICKS ? picks(item, `state ${index}.${key}`, options.integers ?? "safe", commandCase(options.commandSchema, state["mbt::actionTaken"]))
         : untagged(item, `state ${index}.${key}`, options.integers ?? "safe", objects ? shapeOf(options.schema, key) : key === "state" ? options.schema : undefined)]));
   }) };
 }

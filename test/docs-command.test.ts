@@ -49,8 +49,7 @@ describe("chisel docs", () => {
     expect(result.exitCode).toBe(0);
     const page = stdoutOf(result);
     expect(page.length).toBeLessThan(10_000);
-    expect(page).toContain('- `{"n":49}`');
-    expect(page).not.toContain('{"n":50}');
+    expect(namesIn(page, /^- `\{"n":(\d+)\}`$/gm).map(Number)).toStrictEqual(Array.from({ length: 50 }, (_, n) => n));
     expect(page).toContain("- … 339950 more not listed (340000 initial states in all, the first 50 shown)");
   });
 
