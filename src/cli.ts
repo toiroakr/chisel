@@ -860,6 +860,7 @@ function formatReport(report: AdequacyReport): string {
     ...report.measures.pairs.obligations.filter(pair => pair.status !== "met" && pair.status !== "no row owed").map(pair => `    ${pair.status === "gap" || pair.status === "answer owed" ? "!" : "?"} ${pair.positions.join(" × ")}: ${pair.classes.join(" × ")} (${pair.status})${pair.reason === undefined ? "" : ` — ${pair.reason}`}`),
     ...countedPairs(report.measures.pairs.obligations),
     ...report.measures.pairs.notRead.map(reason => `    ? 組み合わせ未計測: ${reason}`),
+    ...(report.measures.pairs.groups ?? []).map(item => item.status === "read" ? `    pair groups ${item.case}: ${item.fields.map(group => group.join(" × ")).join(" | ")} (fields of different groups are not combined)` : `    ? pair groups ${item.case}: body not read, every position is combined`),
     ...formatEvidence("証拠（入力）", report.evidence.input, ["specified", "executed", "verified"]),
     ...formatEvidence("証拠（結果）", report.evidence.result, ["specified", "observed", "verified"]),
     ...formatEvidence("証拠（作用）", report.evidence.effects, ["specified", "observed", "verified"]),
