@@ -15,6 +15,9 @@ interface Field {
   readonly description: string;
 }
 
+// A machine may list hundreds of thousands of starts; the page names this many and says how many it left out.
+export const INITIAL_STATES_LISTED = 50;
+
 const escape = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
 const json = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? String(item) : item) ?? String(value);
 const code = (text: string): string => `\`${text.replaceAll("`", "'")}\``;
@@ -95,7 +98,8 @@ export function machineDocs(specification: MachineSpecification<unknown, unknown
   lines.push("## State", "");
   if (machine.state.description !== undefined) lines.push(machine.state.description, "");
   lines.push(...table(fieldsOf(machine.state, "")), "");
-  lines.push("Initial states:", "", ...machine.initialFrom === undefined ? machine.initial.map(state => `- ${code(json(state))}`) : ["- drawn from the schema `initialFrom`" + (machine.initialFrom.where === undefined ? "" : ` that meets ${conditionOf(machine.initialFrom.where)}`)], "");
+  lines.push("Initial states:", "", ...machine.initialFrom === undefined ? [...machine.initial.slice(0, INITIAL_STATES_LISTED).map(state => `- ${code(json(state))}`),
+    ...(machine.initial.length > INITIAL_STATES_LISTED ? [`- … ${machine.initial.length - INITIAL_STATES_LISTED} more not listed (${machine.initial.length} initial states in all, the first ${INITIAL_STATES_LISTED} shown)`] : [])] : ["- drawn from the schema `initialFrom`" + (machine.initialFrom.where === undefined ? "" : ` that meets ${conditionOf(machine.initialFrom.where)}`)], "");
 
   lines.push("## Commands", "");
   const command = machine.command as AnySchema;
