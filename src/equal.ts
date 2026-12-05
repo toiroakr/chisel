@@ -8,8 +8,10 @@
 // Unlike Node, it compares Temporal values by what they hold: they keep it in
 // internal slots, no own key, so `isDeepStrictEqual` took every two dates as
 // equal and an example expecting the wrong date passed.
+import { fast } from "./fast.js";
+
 export function deepEqual(left: unknown, right: unknown): boolean {
-  return equal(left, right, { left: new Map(), right: new Map() });
+  return fast.equal?.(left, right) ?? equal(left, right, { left: new Map(), right: new Map() });
 }
 
 // The objects being compared on the path from the root, each side's mapped to

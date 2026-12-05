@@ -5,6 +5,7 @@ import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
 import { childrenOf, interpret, nodeOf } from "./model.js";
 import type { Template } from "./model.js";
+import { deepEqual } from "./equal.js";
 import { copyOf, rootTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
@@ -145,8 +146,10 @@ export function runMachine<State, Command>(definition: Machine<State, Command>, 
     readonly maxCommands?: number;
     readonly fails?: (effect: { readonly name: string; readonly index: number; readonly command: Command }) => boolean;
     readonly dies?: (point: { readonly completed: number; readonly command: Command }) => boolean;
+    // The state is the value a schema parse answered (one the search took from an earlier step), so it is not parsed again.
+    readonly parsed?: boolean;
   } = {}): MachineExecution<State, Command> {
-  const run = follow(definition, state, command, positiveLimit(options.maxCommands, 1000, "maxCommands"));
+  const run = follow(definition, state, command, positiveLimit(options.maxCommands, 1000, "maxCommands"), options.parsed === true);
   let next = run.next();
   while (!next.done) {
     const point = next.value;
@@ -227,9 +230,9 @@ type Point<State, Command> =
 
 // The one loop every way of running a machine shares: it stops at each point where the process
 // may die and at each effect, and the caller answers whether it died or the effect failed.
-function* follow<State, Command>(definition: Machine<State, Command>, state: State, command: Command, maxCommands: number):
+function* follow<State, Command>(definition: Machine<State, Command>, state: State, command: Command, maxCommands: number, parsed = false):
   Generator<Point<State, Command>, MachineExecution<State, Command>, boolean | EffectAnswer> {
-  let current = parse(definition.state, state, "Current state");
+  let current = parsed ? state : parse(definition.state, state, "Current state");
   const pending: unknown[] = [command];
   const steps: MachineStep<State, Command>[] = [];
   while (pending.length > 0) {
@@ -278,7 +281,7 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
           if (answer.commands !== undefined) observed.push(...answer.commands);
         }
         if (!stopped && declaredEffects.length > 0 && (yield { kind: "dies", completed: declaredEffects.length, command: input }) === true) { died = { after: declaredEffects.length }; stopped = true; }
-      } else next = parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
+      } else next = parsed && deepEqual(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
       steps.push({ command: input, before: current, after: next, ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
       if (died !== undefined) pending.length = 0;
       if (performed === undefined) emittedCommands = emittedBy();
@@ -335,7 +338,7 @@ export interface MachineOutcome<State, Command> {
 // the process may die before the first effect and after each one), found by replaying the run
 // with each choice taken the other way once.
 export function runMachineOutcomes<State, Command>(definition: Machine<State, Command>, state: NoInfer<State>, command: NoInfer<Command>,
-  options: { readonly maxCommands?: number; readonly maxOutcomes?: number; readonly crashes?: boolean } = {}): MachineOutcome<State, Command>[] {
+  options: { readonly maxCommands?: number; readonly maxOutcomes?: number; readonly crashes?: boolean; readonly parsed?: boolean } = {}): MachineOutcome<State, Command>[] {
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const outcomes: MachineOutcome<State, Command>[] = [];
   const tapes: boolean[][] = [[]];

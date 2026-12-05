@@ -1,4 +1,5 @@
 import { isPromiseLike, snapshotValue } from "./data.js";
+import { fast } from "./fast.js";
 import type { Decimal } from "decimal.js";
 import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom, roundedAt } from "./exact.js";
 import type { Rounding } from "./exact.js";
@@ -308,7 +309,7 @@ function answerRefusedBy(value: unknown, bound: Schema<unknown>, definition: Any
   return declared.some(tag => (bound.variantTags as readonly string[]).includes(tag)) ? undefined
     : `Model binds the answer of ${name} under a schema taking none of the cases it declares (${declared.join(", ")}), so every run fails`;
 }
-function atom(value: unknown): boolean {
+export function atom(value: unknown): boolean {
   return value === null || typeof value !== "object" || isDecimal(value) ||
     Object.getPrototypeOf(value) !== Object.prototype && !Array.isArray(value);
 }
@@ -404,7 +405,7 @@ export function withStops<T>(observer: (step: StopStep, error: unknown) => void,
     stopObserver = before;
   }
 }
-function stopping<T>(step: StopStep, compute: () => T): T {
+export function stopping<T>(step: StopStep, compute: () => T): T {
   if (stopObserver === undefined) return compute();
   try {
     return compute();
@@ -430,6 +431,8 @@ export function interpret(template: unknown, scope: unknown, options: {
   // call instead of resuming it, so no later call is made behind its back.
   readonly onPending?: (pending: PromiseLike<unknown>) => never;
 } = {}): unknown {
+  const compiled = fast.compiled?.(template, options);
+  if (compiled) return compiled(scope, { remaining: options.steps ?? 100000 });
   let remaining = options.steps ?? 100000;
   const choices = choicesOf(template);
   let distinguishing = options.distinguish;
@@ -533,7 +536,7 @@ export function interpret(template: unknown, scope: unknown, options: {
   return resume(evaluation, first.value);
 }
 
-type Operation = Extract<Node, { kind: "operation" }>;
+export type Operation = Extract<Node, { kind: "operation" }>;
 type Evaluate = (node: never, left: unknown, right: unknown) => unknown;
 // Each builder registers how its node is worked out, so a model that never builds
 // one leaves the arithmetic it needs out of the bundle.
@@ -541,7 +544,7 @@ type Evaluate = (node: never, left: unknown, right: unknown) => unknown;
 // CLI loads a specification in a module graph of its own.
 const EVALUATORS = Symbol.for("chisel.evaluators");
 const evaluators: Partial<Record<string, Evaluate>> = ((globalThis as Record<symbol, unknown>)[EVALUATORS] ??= {}) as Partial<Record<string, Evaluate>>;
-function evaluate(operator: string, node: Node, left: unknown, right: unknown): unknown {
+export function evaluate(operator: string, node: Node, left: unknown, right: unknown): unknown {
   const found = evaluators[operator];
   if (found === undefined) throw new Error(`No way to work out ${operator}`);
   return found(node as never, left, right);
@@ -554,7 +557,7 @@ export function installEvaluators(): void {
   evaluators.quotient = quotientOf as Evaluate;
   evaluators.round = roundOf as Evaluate;
 }
-function operate(node: Operation, left: unknown, right: unknown): unknown {
+export function operate(node: Operation, left: unknown, right: unknown): unknown {
   try {
     return evaluate(node.operator, node, left, right);
   } catch (error) {

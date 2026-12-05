@@ -1,5 +1,6 @@
 import { Rational, isRational, fractionOf, decimalOf } from "./exact.js";
 import { compareText } from "./text.js";
+import { fast } from "./fast.js";
 import { deepEqual } from "./equal.js";
 import type { Decimal } from "decimal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
@@ -295,7 +296,7 @@ export const conditionOf = (rule: Rule): Rule => condition(rule);
 // input fields in the scope a guard is evaluated against, not in a separate one,
 // so a comparison reached records the dependency values with the input.
 export const DEPS = "#deps";
-const INPUT = Symbol.for("chisel.input");
+export const INPUT = Symbol.for("chisel.input");
 
 export function depsTerm<T>(): TermOf<T> {
   return termAt([DEPS], "value") as TermOf<T>;
@@ -429,6 +430,7 @@ export function holds(
   observe?: ComparisonObserver,
   decide?: DistinctionObserver,
 ): boolean {
+  if (!observe && !decide && fast.held) return fast.held(rule)(value);
   switch (rule.kind) {
     case "and":
       return rule.rules.every(part => holds(part, value, observe, decide));
@@ -994,7 +996,7 @@ function linearTerm(data: LinearTermData): Term<unknown> {
   return self;
 }
 
-function readLinear(data: LinearTermData, value: unknown): unknown {
+export function readLinear(data: LinearTermData, value: unknown): unknown {
   let total = fractionOf(data.constant);
   let decimal = isDecimal(data.constant);
   for (const part of data.parts) {
@@ -1065,7 +1067,7 @@ function read(operand: unknown, value: unknown): unknown {
   return found === undefined ? found : measured(found, measure);
 }
 
-function ordering(left: unknown, right: unknown): number {
+export function ordering(left: unknown, right: unknown): number {
   if (left instanceof Date && right instanceof Date) return left.getTime() - right.getTime();
   if (typeof left === "bigint" && typeof right === "bigint") return left < right ? -1 : left > right ? 1 : 0;
   if (isRational(left) && isRational(right)) return left.comparedTo(right);

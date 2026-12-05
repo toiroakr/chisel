@@ -15,9 +15,12 @@ import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutationsOf } from "./mutate.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
+import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
 import { groupStarts } from "./machine-groups.js";
 import type { StartGroups } from "./machine-groups.js";
+
+installFastPaths();
 
 export interface MachineSpecification<State, Command> {
   readonly kind: "machine-specification";
@@ -465,7 +468,7 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
     // A transition dropped at maxDepth or maxStates may have been the one that takes a fair command.
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
-      for (const [outcomeIndex, outcome] of runMachineOutcomes(specification.machine, current, command, { maxCommands, maxOutcomes, crashes: specification.crashes }).entries()) {
+      for (const [outcomeIndex, outcome] of runMachineOutcomes(specification.machine, current, command, { maxCommands, maxOutcomes, crashes: specification.crashes, parsed: true }).entries()) {
         transitions++;
         // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
         if (transitions % 1024 === 0) {
@@ -497,7 +500,8 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
         }
         if (result === undefined) continue;
         const clean = steps.every(step => step.died === undefined && !step.performed?.some(item => item.outcome === "failed"));
-        if (clean && !deepEqual(current, result.state) && moves === false) moves = true;
+        const unchanged = deepEqual(current, result.state);
+        if (clean && !unchanged && moves === false) moves = true;
         if (specification.columns.length > 0) {
           const tag = tagOf(specification.machine.command as never, command);
           const precondition = tag === undefined ? undefined : specification.requires[tag];
@@ -515,9 +519,11 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
             }
           }
         }
-        const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !deepEqual(current, next), unchanged: deepEqual(current, next), payload: { command, steps } }); };
+        const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !unchanged, unchanged, payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
         steps.forEach((step, count) => observe(step.after, start, () => trace(index, command, steps.slice(0, count + 1))));
+        // A state equal to the one being expanded is that one, already seen: its key need not be written again.
+        if (unchanged) { edge(index); continue; }
         const identity = keyOf(next);
         const known = indexOf(next, identity);
         if (known !== undefined) { edge(known); continue; }

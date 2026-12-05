@@ -48,6 +48,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
+    "bench:machine": "tsx bench/model-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
