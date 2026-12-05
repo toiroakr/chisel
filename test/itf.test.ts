@@ -79,7 +79,7 @@ describe("ITF trace export", () => {
     expect(() => toItf(state({ "#bigint": "1" }))).toThrow("starting with #");
     expect(() => toItf({ start: { v: 1 }, steps: [{ after: { v: 1, extra: 2 } }] }, { vars: ["v"] })).toThrow("would be lost");
     expect(() => toItf({ start: 1, steps: [{ after: { v: 1 } }] })).toThrow("some states are objects");
-    expect(() => fromItf(JSON.stringify({ "#meta": { format: "ITF" }, vars: ["a"], states: [{ a: { "#tup": [] } }] }))).toThrow("#tup");
+    expect(() => fromItf(JSON.stringify({ "#meta": { format: "ITF" }, vars: ["a"], states: [{ a: { "#unserializable": "x" } }] }))).toThrow("#unserializable");
     expect(() => toItf({ start: { v: 1 }, steps: [] }, { vars: ["v", "typo"] })).toThrow('"typo", which no state holds');
     expect(() => fromItf("{}")).toThrow("Not an ITF document");
   });

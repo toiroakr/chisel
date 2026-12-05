@@ -44,6 +44,7 @@ import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
+import type { AnySchema } from "./schema.js";
 import { itfTraceOfTla, type TlaTraceStep } from "./tla-itf.js";
 import { checkInterleavingsTla, checkMachineTla, proveMachine, toTla } from "./tla.js";
 import { reportDocument } from "./report-json.js";
@@ -471,21 +472,21 @@ const modelCheckCommand = defineCommand({
     const reports = args.jobs > 1 ? await machines.reduce<Promise<Awaited<ReturnType<typeof checkOne>>[]>>(async (done, declaration) => [...await done, await checkOne(declaration)], Promise.resolve([])).then(list => list.flat())
       : (await Promise.all(machines.map(checkOne))).flat();
     if (args.outItf !== undefined) {
-      const broken: { name: string; trace: ItfTraceLike }[] = [];
+      const broken: { name: string; trace: ItfTraceLike; schema?: AnySchema | undefined }[] = [];
       for (const report of reports) {
-        if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike });
+        if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike, schema: machines.find(item => item.name === report.name)?.machine.state as AnySchema | undefined });
         else if (args.engine === "tla" && report.status === "broken") {
           const declaration = machines.find(item => item.name === report.name);
           if (!("trace" in report) || report.trace === undefined || declaration === undefined) throw new Error(`--out-itf: ${report.name} has no TLC trace to write, so nothing was written`);
           const replayed = await itfTraceOfTla(declaration, report.trace as readonly TlaTraceStep[], { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...("reason" in report && report.reason ? { reason: report.reason } : {}) });
           if (replayed.status === "refused") throw new Error(`--out-itf: ${report.name}: ${replayed.reason}; nothing was written. The check found: ${("reason" in report && report.reason) || report.status}`);
-          broken.push({ name: report.name, trace: replayed.trace });
+          broken.push({ name: report.name, trace: replayed.trace, schema: declaration.machine.state as AnySchema });
         }
       }
       const extension = extname(args.outItf);
-      for (const [index, { name, trace }] of broken.entries()) {
+      for (const [index, { name, trace, schema }] of broken.entries()) {
         const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
-        await writeFile(file, `${JSON.stringify(toItf(trace, { source: name }), null, 2)}\n`);
+        await writeFile(file, `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }) }), null, 2)}\n`);
       }
     }
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));

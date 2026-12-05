@@ -293,7 +293,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           const action = states[i]!["mbt::actionTaken"];
           const tag = (machine.command as { discriminant?: string }).discriminant;
           const cmd = action ? machine.command.parse(tag === undefined ? action : { ...states[i]!["mbt::nondetPicks"] as object, [tag]: action }) : undefined;
-          if (!next.success || !cmd?.success) { own = `${at}: ${next.success ? show(action) : "state"} is not of the machine`; why ??= own; break; }
+          if (!next.success || !cmd?.success) { own = `${at}: ${next.success ? (action !== undefined ? `${show(action)} is not of the machine` : "the state names no command (no mbt::actionTaken; write the trace with quint run --mbt)") : "state is not of the machine"}`; why ??= own; break; }
           const { result, error } = outcomesOf(ch.at(-1)?.state ?? start, cmd.value)[0]!;
           if (result === undefined) { own = `${at}: ${error}`; why ??= own; break; }
           if (!deepEqual(result.state, next.value)) { bad = `the machine does not reach ${show(next.value)}`; break; }

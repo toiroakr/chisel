@@ -44,6 +44,16 @@ describe("chisel docs", () => {
     expect(basketSpecification.name).toBe("basket rules");
   });
 
+  it("lists a bounded number of initial states, with the total and how many it left out, for 340,000 starts", async () => {
+    const result = await run(["docs", root("test/fixtures/docs-many-starts.ts")]);
+    expect(result.exitCode).toBe(0);
+    const page = stdoutOf(result);
+    expect(page.length).toBeLessThan(10_000);
+    expect(page).toContain('- `{"n":49}`');
+    expect(page).not.toContain('{"n":50}');
+    expect(page).toContain("- … 339950 more not listed (340000 initial states in all, the first 50 shown)");
+  });
+
   it("selects one machine by name and fails for an unknown one or a file with none", async () => {
     const one = await run(["docs", root("examples/open-machine.spec.ts"), "--name", "open counter"]);
     expect(stdoutOf(one)).toContain("# open counter");
