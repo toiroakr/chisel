@@ -40,6 +40,6 @@ Today's behaviour of a constant index, which `$at` keeps (observed with `xs[2]` 
 
 ## Limits
 
-The term of an element answers the comparisons, `$length()`, the string transforms and fields; `$plus`, `$all`, `$includes` and a nested `$at` on it throw a message naming the operation, though the type of the element advertises them. Reading a field of the element does not go through the absence check (`leftOutReadIn` does not step through arrays, for a constant index either).
+The term of an element answers the comparisons, `$length()`, the string transforms and fields; `$plus`, `$all`, `$includes` and a nested `$at` on it are rejected when the machine is built, with a message naming the operation. The edge search of `stops` varies the index but does not write edge values into the elements, so a stop that only an element at its limit causes is `not resolved` rather than found. Reading a field of the element does not go through the absence check (`leftOutReadIn` does not step through arrays, for a constant index either).
 
 `$at` is built when `machine` is called (`src/at-term.ts` registers it there, so a bundle that never builds a machine does not hold it). It is meant for machines: in a behavior's guard or `refine` rule the analyses of `/full` were not written for it and are not tested with it.

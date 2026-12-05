@@ -896,8 +896,8 @@ export class Compiler {
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
   private mayBeLeftOut(path: readonly string[]): boolean {
-    const rooted = path[0] === "state" || path[0] === "command";
-    let schema: AnySchema | undefined = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : this.atState ? this.stateSchema : undefined;
+    const rooted = !this.atState && (path[0] === "state" || path[0] === "command");
+    let schema: AnySchema | undefined = rooted ? (path[0] === "state" ? this.stateSchema : this.commandSchema) : this.atState ? this.stateSchema : undefined;
     for (const key of rooted ? path.slice(1) : path) {
       if (schema?.kind === "optional") return true;
       schema = schema?.kind === "object" ? (schema as ObjectSchema<ObjectShape>).shape[key] : undefined;
