@@ -50,15 +50,16 @@ describe("initialFrom derive", () => {
   it("refuses an empty derive", () => {
     expect(() => c.machine("m", { state: lists(2), command: idle, initialFrom: { schema: lists(2), derive: {} }, update: s => ({ state: s }) })).toThrow(/names no field/);
   });
-  it("counts only the drawn fields against domainLimit, and lists a start the schema's own invariants refuse as no start", () => {
+  it("counts only the drawn fields against domainLimit, and leaves out a derived start that the schema's own invariants refuse", () => {
     const shape = c.object({ x: c.int().min(0).max(3), y: c.int().min(0).max(1000) });
     const small = c.machine("small", { state: shape, command: idle, update: s => ({ state: s }), initialFrom: { schema: shape, derive: { y: s => s.x } } });
     const report = v.checkMachine(v.specifyMachine(small, { invariants: [c.invariant<{ x: number; y: number }>("same", s => s.x.$eq(s.y))] }), { domainLimit: 4 });
     expect(report.status).toBe("held");
     const refined = shape.refine("y below 2", s => s.y.$lt(2));
-    const m = c.machine("refined", { state: refined, command: idle, update: s => ({ state: s }), initialFrom: { schema: refined, derive: { y: s => s.x } } });
+    const m = c.machine("refined", { state: shape, command: idle, update: s => ({ state: s }), initialFrom: { schema: refined, derive: { y: s => s.x } } });
     const r = v.checkMachine(v.specifyMachine(m, { invariants: [c.invariant<{ x: number; y: number }>("below 2", s => s.y.$lt(2))] }));
     expect(r.status).toBe("held");
+    expect(c.isMachine(m)).toBe(true);
   });
   it("gives the TLA+ translation of the machine with the field written out under where", () => {
     const inv = c.invariant<Lists>("agree", agree(2));

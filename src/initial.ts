@@ -55,8 +55,12 @@ function withDerived(from: NonNullable<Machine<unknown, unknown>["initialFrom"]>
 
 // The completed start, held to the whole `initialFrom.schema` (its object-level invariants included, which the draw schema leaves out) and to the state.
 function completed<State>(machine: Machine<State, unknown>, from: NonNullable<Machine<State, unknown>["initialFrom"]>, value: unknown): State | undefined {
-  const full = withDerived(from, value);
-  if (from.derive !== undefined && !from.schema.parse(full).success) return undefined;
+  let full = withDerived(from, value);
+  if (from.derive !== undefined) {
+    const held = from.schema.parse(full);
+    if (!held.success) return undefined;
+    full = held.value;
+  }
   const parsed = machine.state.parse(full);
   return parsed.success ? parsed.value : undefined;
 }
