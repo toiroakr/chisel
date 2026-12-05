@@ -62,7 +62,7 @@ export interface Machine<State, Command> {
   // The listed starts; empty for a machine that gives `initialFrom` instead.
   readonly initial: readonly State[];
   // A start drawn from a schema, kept as the condition the starts must meet (`where`, written over a term of the state).
-  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown };
+  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> };
   readonly update: MachineCommand<State, Command>;
 }
 
@@ -72,7 +72,9 @@ export function machine<State, Command>(name: string, definition: {
   readonly initial?: readonly State[];
   // The start as a schema and an optional constraint instead of a list: the machine is simulated from a start drawn at random and checked
   // over every start the schema holds when they are few enough (`domainLimit`). A machine gives `initial` or `initialFrom`, never both.
-  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown };
+  // `derive` names fields of the state that are computed from the drawn ones instead of drawn (`derive: { tables: s => s.h.$at(s.cp) }`): `schema` stays the whole state, the
+  // derived fields are left out of the draw and of the candidate count, each is set from the drawn fields, and `where` is checked on the full start.
+  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown; readonly derive?: { readonly [K in keyof State]?: (drawn: TermOf<State>) => Template<State[K]> } };
   readonly update: (state: TermOf<State>, command: TermOf<Command>) => MachineCommand<State, Command>;
 }): Machine<State, Command> {
   registerAt();
@@ -88,7 +90,12 @@ export function machine<State, Command>(name: string, definition: {
   const from = definition.initialFrom;
   const where = from?.where?.(rootTerm<State>("state"));
   if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
-  return { kind: "machine", name, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where } } }, update };
+  const derive = from?.derive === undefined ? undefined : Object.fromEntries(Object.entries(from.derive).map(([key, build]) => {
+    if (!Object.hasOwn((from.schema as { shape?: object }).shape ?? {}, key)) throw new SpecificationError(`Machine ${name} initialFrom.derive names ${key}, which the schema does not declare as a field`);
+    return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state"))];
+  }));
+  if (derive !== undefined && Object.keys(derive).length === 0) throw new SpecificationError(`Machine ${name} initialFrom.derive names no field`);
+  return { kind: "machine", name, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update };
 }
 
 export function isMachine(value: unknown): value is Machine<unknown, unknown> {
