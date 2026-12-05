@@ -152,3 +152,22 @@ describe("chisel model-check --jobs", () => {
     }
   });
 });
+
+describe("hundreds of thousands of groups", () => {
+  const GROUPS = 300_000;
+  // One start per id; no command changes `id`, so every start is a group of two states (done false, then true).
+  const many = (laws: Parameters<typeof v.specifyMachine>[1] = {}) => v.specifyMachine(c.machine("many", {
+    state: c.object({ id: c.int().min(0).max(GROUPS), done: c.boolean() }), command: c.enum(["finish"] as const),
+    initial: Array.from({ length: GROUPS }, (_, id) => ({ id, done: false })),
+    update: (state, command) => ({ state: { id: state.id, done: c.choose<boolean>(command.$eq("finish"), true, state.done) } }),
+  }), laws);
+  it("answers held with the counts of the one queue", () => {
+    const report = v.checkMachine(many(), { maxStates: 10_000_000 });
+    expect([report.status, report.states, report.transitions, report.groups]).toStrictEqual(["held", 2 * GROUPS, 2 * GROUPS, { count: GROUPS, largest: 2 }]);
+  }, 120_000);
+  it("answers broken with the counterexample of the start that violates an invariant", () => {
+    const report = v.checkMachine(many({ invariants: [c.invariant("not 250000", (s: any) => s.id.$ne(250_000))] }), { maxStates: 10_000_000 });
+    expect(report.status).toBe("broken");
+    expect(report.counterexample?.start).toStrictEqual({ id: 250_000, done: false });
+  }, 120_000);
+});

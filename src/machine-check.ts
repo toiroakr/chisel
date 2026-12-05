@@ -315,12 +315,14 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   }
   const grouped = groupStarts(specification.machine);
   if (grouped === undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
-  const parts = grouped.groups.map((_, index) => {
+  // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
+  const parts: Part<State, Command>[] = [];
+  for (let index = 0; index < grouped.groups.length; index++) {
     const report = exploreGroup(specification, grouped, index, options);
-    return report === undefined ? undefined : { summary: summaryOf(specification, report), report: () => report };
-  });
-  if (parts.some(part => part === undefined)) return explore(specification, options);
-  return mergedParts(specification, parts as Part<State, Command>[], options) ?? explore(specification, options);
+    if (report === undefined) return explore(specification, options);
+    parts.push({ summary: summaryOf(specification, report), report: searchedAgain(() => exploreGroup(specification, grouped, index, options)) });
+  }
+  return mergedParts(specification, parts, options) ?? explore(specification, options);
 }
 
 // What a search of `specification` as given finds, the starts in one queue.
@@ -647,8 +649,20 @@ export interface GroupSummary {
   readonly goals: readonly { readonly status: "reached" | "unreached" | "undetermined"; readonly rank?: readonly [number, number] }[];
 }
 
+// Where a start is in `initial`: a table built once per list, since every broken group asks and `indexOf` would make a million of them quadratic.
+const POSITIONS = new WeakMap<readonly unknown[], Map<unknown, number>>();
+function positionOf(initial: readonly unknown[], start: unknown): number {
+  let table = POSITIONS.get(initial);
+  if (table === undefined) {
+    table = new Map();
+    initial.forEach((item, at) => { if (!table!.has(item)) table!.set(item, at); });
+    POSITIONS.set(initial, table);
+  }
+  return table.get(start) ?? -1;
+}
+
 function summaryOf<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>): GroupSummary {
-  const order = (start: unknown) => specification.machine.initial.indexOf(start as State);
+  const order = (start: unknown) => positionOf(specification.machine.initial, start);
   const found = report.status === "broken" ? RANKS.get(report) : undefined;
   return { status: report.status, states: report.states, transitions: report.transitions,
     ...found === undefined ? {} : { rank: [found.depth, order(found.start)] as const },
@@ -656,7 +670,13 @@ function summaryOf<State, Command>(specification: MachineSpecification<State, Co
       ...goal.trace === undefined ? {} : { rank: [goal.trace.commands.length - 1, order(goal.trace.start)] as const } })) };
 }
 
-interface Part<State, Command> { readonly summary: GroupSummary; readonly report: () => MachineReport<State, Command> }
+// `report` searches the group again, once; undefined where that search does not end as the first did (a memory bound reached since).
+interface Part<State, Command> { readonly summary: GroupSummary; readonly report: () => MachineReport<State, Command> | undefined }
+
+function searchedAgain<State, Command>(search: () => MachineReport<State, Command> | undefined): () => MachineReport<State, Command> | undefined {
+  let done: { readonly report: MachineReport<State, Command> | undefined } | undefined;
+  return () => (done ??= { report: search() }).report;
+}
 
 const before = (left: readonly [number, number], right: readonly [number, number]) => left[0] < right[0] || (left[0] === right[0] && left[1] < right[1]);
 
@@ -669,15 +689,22 @@ function mergedParts<State, Command>(specification: MachineSpecification<State, 
   const winner = parts.filter(part => part.summary.status === "broken").reduce<Part<State, Command> | undefined>((best, part) =>
     best === undefined || before(part.summary.rank!, best.summary.rank!) ? part : best, undefined);
   const exhaustive = winner === undefined;
+  let lost = false;
   const reached = specification.reaches.length === 0 ? {} : { reached: specification.reaches.map((goal, at) => {
     // A goal found after the violation, in the one queue, was never found.
     const finds = parts.filter(part => part.summary.goals[at]?.status === "reached" && (winner === undefined || part === winner || before(part.summary.goals[at]!.rank!, winner.summary.rank!)));
     const first = finds.reduce<Part<State, Command> | undefined>((best, part) => best === undefined || before(part.summary.goals[at]!.rank!, best.summary.goals[at]!.rank!) ? part : best, undefined);
-    if (first !== undefined) return { name: goal.name, ...notesOfLaw(goal), status: "reached" as const, trace: first.report().reached![at]!.trace! };
+    if (first !== undefined) {
+      const trace = first.report()?.reached?.[at]?.trace;
+      if (trace === undefined) lost = true;
+      else return { name: goal.name, ...notesOfLaw(goal), status: "reached" as const, trace };
+    }
     return { name: goal.name, ...notesOfLaw(goal), status: exhaustive && parts.every(part => part.summary.goals[at]?.status === "unreached") ? "unreached" as const : "undetermined" as const };
   }) };
-  const groups = { count: parts.length, largest: Math.max(...parts.map(part => part.summary.states)) };
-  if (winner !== undefined) return { status: "broken", states, transitions, counterexample: winner.report().counterexample!, ...reached, groups };
+  const groups = { count: parts.length, largest: parts.reduce((most, part) => Math.max(most, part.summary.states), 0) };
+  const counterexample = winner?.report()?.counterexample;
+  if (lost || (winner !== undefined && counterexample === undefined)) return undefined;
+  if (winner !== undefined) return { status: "broken", states, transitions, counterexample: counterexample!, ...reached, groups };
   return { status: "held", states, transitions, ...reached, groups };
 }
 
@@ -706,7 +733,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   await Promise.all(Array.from({ length: Math.min(jobs, grouped.groups.length) }, async () => {
     while (next < summaries.length) { const index = next++; summaries[index] = await run(index); }
   }));
-  const parts = summaries.map((summary, index) => summary === undefined ? undefined : { summary, report: () => exploreGroup(listed.specification, grouped, index, rest)! });
+  const parts = summaries.map((summary, index) => summary === undefined ? undefined : { summary, report: searchedAgain(() => exploreGroup(listed.specification, grouped, index, rest)) });
   const merged = parts.some(part => part === undefined) ? undefined : mergedParts(listed.specification, parts as Part<State, Command>[], rest);
   const report = merged ?? explore(listed.specification, rest);
   return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
