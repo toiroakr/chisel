@@ -14,10 +14,10 @@ import type { LawNotes } from "./world.js";
 import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
-import { isDecimal, isTerm, termData } from "./rule.js";
+import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
-import type { Rule, TermData } from "./rule.js";
+import type { AtTermData, Rule, TermData } from "./rule.js";
 
 export interface TlaModule {
   readonly name: string;
@@ -867,6 +867,7 @@ export class Compiler {
     if (isTerm(operand)) {
       const data = termData(operand);
       if (data.kind === "linear") return data.parts.every(part => part.measure === "length" || this.wholeSchema(this.schemaRead(part.path, names)));
+      if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names));
       return data.measure === "length" || this.wholeSchema(this.schemaRead(data.path, names));
     }
     const node = nodeOf(operand);
@@ -895,8 +896,9 @@ export class Compiler {
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
   private mayBeLeftOut(path: readonly string[]): boolean {
-    let schema: AnySchema | undefined = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : undefined;
-    for (const key of path.slice(1)) {
+    const rooted = !this.atState && (path[0] === "state" || path[0] === "command");
+    let schema: AnySchema | undefined = rooted ? (path[0] === "state" ? this.stateSchema : this.commandSchema) : this.atState ? this.stateSchema : undefined;
+    for (const key of rooted ? path.slice(1) : path) {
       if (schema?.kind === "optional") return true;
       schema = schema?.kind === "object" ? (schema as ObjectSchema<ObjectShape>).shape[key] : undefined;
     }
@@ -1084,6 +1086,18 @@ export class Compiler {
 
   private ruled(rule: Rule, names: Names, self: string): string {
     if (rule.kind === "compare") {
+      // A comparison holds where a side is absent, as an index outside the list reads: the sides picked by an index are in range, or the comparison holds.
+      const picked = [rule.left, rule.right].flatMap(side => isTerm(side) && termData(side).kind === "at" ? [termData(side) as AtTermData] : []);
+      const text = this.compared(rule, names, self);
+      if (picked.length === 0) return text;
+      const operands = new Map([...names, ["", self]]);
+      return `(${picked.map(data => `~${this.atParts(data, operands).inRange}`).join(" \\/ ")} \\/ ${text})`;
+    }
+    return this.ruledOther(rule, names, self);
+  }
+
+  private compared(rule: Extract<Rule, { kind: "compare" }>, names: Names, self: string): string {
+    {
       const operands = new Map([...names, ["", self]]);
       const exact = this.decimalComparison(rule, operands);
       if (exact !== undefined) return exact;
@@ -1094,6 +1108,9 @@ export class Compiler {
       if (order === "boolean") return operator === "<=" || operator === ">=" ? `(${left} = ${right})` : `((${left} = ${right}) /\\ FALSE)`;
       return `(${left} ${operator} ${right})`;
     }
+  }
+
+  private ruledOther(rule: Exclude<Rule, { kind: "compare" }>, names: Names, self: string): string {
     if (rule.kind === "relation") {
       const operands = new Map([...names, ["", self]]);
       // hasKey and includes compare the key or element exactly (`deepEqual`), so a constant is written as inside an array.
@@ -1142,6 +1159,7 @@ export class Compiler {
     }
     if (!isTerm(operand)) return undefined;
     const data = termData(operand);
+    if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names)) ? { scale: 0, decimal: false, text: scale => `(${tlaInteger(10 ** scale)} * ${this.atParts(data, names).text})` } : undefined;
     const positionScale = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
       if (measure === "length") return { scale: 0, decimal: false };
       const schema = this.schemaRead(path, names);
@@ -1178,6 +1196,7 @@ export class Compiler {
       if (operand === null) return "null";
       if (isTerm(operand)) {
         const data = termData(operand);
+        if (data.kind === "at") return partsOfMeasureLength(data.measure) ? "integer" : this.atLeaf(data, names).kind;
         if (data.kind !== "position") return undefined;
         if (data.measure === "length") return "integer";
         const schema = this.schemaRead(data.path, names);
@@ -1236,7 +1255,36 @@ export class Compiler {
     return [`Rank == <<${table.map(item => tlaString(item)).join(", ")}>>`];
   }
 
+  // The element of a list a value of the state picks, as TLA+ reads a sequence (from 1): the text of it and of the index being inside the list.
+  // Only a value TLA+ and TypeScript compare alike is read; anything else is refused by name, which leaves the check undetermined.
+  private atLeaf(data: AtTermData, names: Names): AnySchema {
+    const where = `${["$", ...data.list].join(".")}.$at(${["$", ...(data.index.kind === "position" ? data.index.path : [])].join(".")})`;
+    const list = this.schemaRead(data.list, names);
+    if (list?.kind !== "array" || this.mayBeLeftOutRead(data.list)) throw new SpecificationError(`TLA+ translation reads ${where} only of a list that is always present`);
+    if (pathsOf(data.index).some(path => this.mayBeLeftOutRead(path))) throw new SpecificationError(`TLA+ translation reads ${where} only by an index that is always present`);
+    let leaf = (list as ArraySchema<unknown>).element as AnySchema;
+    for (const key of data.rest) {
+      if (leaf.kind !== "object" || !Object.hasOwn((leaf as ObjectSchema<ObjectShape>).shape, key)) throw new SpecificationError(`TLA+ translation reads ${where}.${data.rest.join(".")} only through the fields its elements declare`);
+      leaf = (leaf as ObjectSchema<ObjectShape>).shape[key]!;
+    }
+    if (!["integer", "boolean", "string", "enum"].includes(leaf.kind)) throw new SpecificationError(`TLA+ translation reads ${where} only where the element is an integer, a boolean, a string or an enum, not a ${leaf.kind}`);
+    return leaf;
+  }
+
+  private atParts(data: AtTermData, names: Names): { text: string; inRange: string; leaf: AnySchema } {
+    const leaf = this.atLeaf(data, names);
+    const array = this.position(data.list, "value", names);
+    const index = this.term(data.index, names);
+    const read = data.rest.reduce((current, part) => `${current}${access(part)}`, `${array}[${index} + 1]`);
+    return { text: partsOfMeasureLength(data.measure) ? `Len(${read})` : read, inRange: `(${index} \\in Int /\\ 0 <= ${index} /\\ ${index} < Len(${array}))`, leaf };
+  }
+
+  private mayBeLeftOutRead(path: readonly string[]): boolean {
+    return path.length > 0 && this.mayBeLeftOut(path);
+  }
+
   term(data: TermData, names: Names): string {
+    if (data.kind === "at") return this.atParts(data, names).text;
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
       const constant = tlaInteger(data.constant as number);
@@ -1368,6 +1416,11 @@ function isIdentifier(value: string): boolean {
 }
 
 // A record is a function on its field names, so a field TLA+ cannot name is read by its name as a string.
+function partsOfMeasureLength(measure: string): boolean {
+  if (measure !== "value" && measure !== "length") throw new SpecificationError(`TLA+ translation does not support measure ${measure}`);
+  return partsOfMeasure(measure).reading === "length";
+}
+
 function access(field: string): string {
   return isIdentifier(field) ? `.${field}` : `[${JSON.stringify(field)}]`;
 }

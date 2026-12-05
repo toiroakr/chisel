@@ -16,13 +16,13 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(61_000);
+    expect((await bundled("a")).size).toBeLessThan(61_300);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(125_500);
+    expect((await bundled("b")).size).toBeLessThan(126_100);
   });
   it("C: A with temporal schemas and arithmetic", async () => {
-    expect((await bundled("c")).size).toBeLessThan(65_500);
+    expect((await bundled("c")).size).toBeLessThan(65_900);
   });
   it("D: A with the declaration checks", async () => {
     expect((await bundled("d")).size).toBeLessThan(134_500);

@@ -15,7 +15,7 @@ import { completes } from "./interval.js";
 import { childrenOf, dependencyName, nodeOf, withStops } from "./model.js";
 import type { StopStep } from "./model.js";
 import type { ProofReport } from "./proof.js";
-import { DEPS, describeTerm, isTerm, localLabel, positionData, termData } from "./rule.js";
+import { DEPS, describeTerm, isTerm, localLabel, pathsOf, positionData, termData } from "./rule.js";
 import type { Term } from "./rule.js";
 import { object, tagOf } from "./schema.js";
 import { isEvaluationLimit } from "./exact.js";
@@ -203,6 +203,7 @@ function edgesFor(step: Step, bases: readonly StopRow[]): readonly StopRow[] {
   const paths = [node.left, node.right].flatMap(side => {
     if (!isTerm(side)) return [];
     const data = termData(side as Term<unknown>);
+    if (data.kind === "at") return pathsOf(data.index).filter(path => path.length > 0 && !path.some(key => key.startsWith("#")));
     const paths = data.kind === "position" ? (data.measure === "value" ? [data.path] : []) : data.parts.filter(part => part.measure === "value").map(part => part.path);
     return paths.filter(path => path.length > 0 && !path.some(key => key.startsWith("#")));
   }).slice(0, 3);

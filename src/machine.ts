@@ -6,6 +6,7 @@ import { EvaluationLimit } from "./exact.js";
 import { childrenOf, interpret, nodeOf } from "./model.js";
 import type { Template } from "./model.js";
 import { fast } from "./fast.js";
+import { registerAt } from "./at-term.js";
 import { copyOf, rootTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
@@ -74,6 +75,7 @@ export function machine<State, Command>(name: string, definition: {
   readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown };
   readonly update: (state: TermOf<State>, command: TermOf<Command>) => MachineCommand<State, Command>;
 }): Machine<State, Command> {
+  registerAt();
   if (Object.hasOwn(definition, "invariants") || Object.hasOwn(definition, "transitions")) {
     throw new SpecificationError(`Machine ${name} verification properties belong in a separate specifyMachine declaration`);
   }

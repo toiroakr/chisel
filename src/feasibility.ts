@@ -5,7 +5,7 @@ import { integerCarrier, normalize, numberCarrier } from "./border.js";
 import { inheritedAt } from "./guard-scope.js";
 import { carrierOf } from "./partition.js";
 import type { CompareRule, LinearTermData, Measure, Operator, Rule, Term } from "./rule.js";
-import { DEPS, boundTermPath, conjuncts, describeRule, differenceOf, holds, isTerm, positionData, positionOf, readOperand, termData, termPaths, counts, partsOfMeasure, positionTerm } from "./rule.js";
+import { DEPS, indexed, boundTermPath, conjuncts, describeRule, differenceOf, holds, isTerm, positionData, positionOf, readOperand, termData, termPaths, counts, partsOfMeasure, positionTerm } from "./rule.js";
 import type { AnySchema, AnyVariantsSchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isVariantsSchema, schemaAtPath } from "./schema.js";
 import type { RulesDecision } from "./behavior.js";
@@ -488,6 +488,7 @@ function numericFormOf(rule: Rule, scope: AnySchema, prefix: readonly string[]):
     rule.kind !== "compare" ||
     rule.operator === "==" ||
     rule.operator === "!=" ||
+    indexed(rule) ||
     ![rule.left, rule.right].every(operand => isTerm(operand) || typeof operand === "number")
   ) {
     return undefined;
@@ -514,7 +515,7 @@ function leftOutAlong(scope: AnySchema, path: readonly string[]): boolean {
 // An expression of integer or number positions, read as the left side less the
 // right; a decimal or another kind of part leaves the comparison unread.
 function readableFormOf(rule: CompareRule, scope: AnySchema): LinearTermData | undefined {
-  if (![rule.left, rule.right].some(operand => isTerm(operand) && positionData(operand as Term<unknown>) === undefined)) {
+  if (indexed(rule) || ![rule.left, rule.right].some(operand => isTerm(operand) && positionData(operand as Term<unknown>) === undefined)) {
     return undefined;
   }
   const form = differenceOf(rule);
@@ -1202,7 +1203,7 @@ export function keepingInvariants(
 // that keeps it; undefined when an invariant is left broken.
 export function keepingOrderings(scope: AnySchema, before: unknown, after: unknown): unknown {
   const orderings = scopedInvariants(scope, []).flatMap(({ prefix, rule }) => {
-    if (rule.kind !== "compare" || ![rule.left, rule.right].every(operand => isTerm(operand) || typeof operand === "number")) {
+    if (rule.kind !== "compare" || indexed(rule) || ![rule.left, rule.right].every(operand => isTerm(operand) || typeof operand === "number")) {
       return [];
     }
     const form = differenceOf(rule as CompareRule);

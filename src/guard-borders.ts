@@ -10,7 +10,7 @@ import type { Decimal } from "decimal.js";
 import type { Position } from "./partition.js";
 import { carrierOf, positionsOf, writeExactly } from "./partition.js";
 import type { CompareRule, RelationRule, Rule, Term } from "./rule.js";
-import { DEPS, boundTermPath, conjuncts, describeRule, holds, isDecimal, isTerm, readOperand, selfTerm, shiftTerms, termData, termPaths, positionData, positionOf, positionTerm, differenceOf, sameElement, withDeps, decimalOfUnits, decimalUnits, counts, measured, measureLabel } from "./rule.js";
+import { DEPS, indexed, pathsOf, boundTermPath, conjuncts, describeRule, holds, isDecimal, isTerm, readOperand, selfTerm, shiftTerms, termData, termPaths, positionData, positionOf, positionTerm, differenceOf, sameElement, withDeps, decimalOfUnits, decimalUnits, counts, measured, measureLabel } from "./rule.js";
 import { enumOf, int, isVariantsSchema, object, variants } from "./schema.js";
 import type { AnySchema, DecimalSchema, ObjectSchema, ObjectShape } from "./schema.js";
 import { casesOnTrail, enter, everyStepsOf, framesAt, framesFor, guardScope, inheritedAt, labelsOf, locate, onTrail, pathOf, relationThresholdsIn, schemaAlong, schemaAt, segmentsOf, thresholdsIn } from "./guard-scope.js";
@@ -175,7 +175,7 @@ function readPathsOf(rule: CompareRule): readonly (readonly string[])[] {
       return [];
     }
     const data = termData(operand as Term<unknown>);
-    return data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+    return pathsOf(data);
   });
 }
 
@@ -231,7 +231,7 @@ function comparesTwoPositions(drawn: GuardBorder): boolean {
 }
 
 function settledAlone(rule: CompareRule): boolean | undefined {
-  if (![rule.left, rule.right].every(operand => isTerm(operand) || typeof operand === "number" || isDecimal(operand))) {
+  if (indexed(rule) || ![rule.left, rule.right].every(operand => isTerm(operand) || typeof operand === "number" || isDecimal(operand))) {
     return undefined;
   }
   const form = differenceOf(rule);
@@ -564,6 +564,7 @@ function betweenExpression(
   at: PositionAt,
   reading: Reading,
 ): GuardBorder[] {
+  if (indexed(rule)) return [];
   const form = differenceOf(rule);
   if (rule.operator === "==" || rule.operator === "!=" || typeof form.constant !== "number") {
     return [];
@@ -1050,6 +1051,7 @@ function unreadIn(rule: Rule, frames: Frames): string[] {
       const terms = [rule.left, rule.right].filter(isTerm) as Term<unknown>[];
       // Two constants settle without reading anything.
       if (terms.length === 0) return [];
+      if (indexed(rule)) return [describeRule(rule, frames.root.label, labelsOf(frames))];
       if (terms.some(term => positionData(term) === undefined)) {
         const kinds = differenceOf(rule).parts.map(part => {
           const { frame, keys } = locate(positionTerm(part.path, part.measure), frames);

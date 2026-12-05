@@ -5,7 +5,7 @@ import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom
 import type { Rounding } from "./exact.js";
 import type { AnyBehavior, Execution, RulesDecision, Branch } from "./behavior.js";
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
-import { DEPS, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
+import { DEPS, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
 import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema.js";
 import type { Step } from "./ways.js";
@@ -148,7 +148,7 @@ export function answersOf(template: unknown): readonly { readonly name: string; 
 export function localRoots(value: unknown): readonly string[] {
   if (isTerm(value)) {
     const data = termData(value);
-    return (data.kind === "position" ? [data.path] : data.parts.map(part => part.path)).flatMap(path => path[0]?.startsWith(LOCAL) ? [path[0]] : []);
+    return pathsOf(data).flatMap(path => path[0]?.startsWith(LOCAL) ? [path[0]] : []);
   }
   return childrenOf(value).flatMap(localRoots);
 }
@@ -264,8 +264,7 @@ export function modelDependencyIssue(template: unknown, definition: AnyBehavior,
     if (isTerm(value) && localRoots(value).some(name => !locals.has(name))) return "Model local reference escapes its binding";
     if (isTerm(value) && !inputOwnsRoot) {
       const data = termData(value);
-      const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
-      for (const path of paths) {
+      for (const path of pathsOf(data)) {
         if (path[0] !== DEPS) continue;
         const name = path[1];
         if (name === undefined || !Object.hasOwn(definition.dependencies, name) || definition.dependencies[name]?.takes !== "nothing") return `Model requires a declared value dependency ${name ?? "<root>"}`;
@@ -736,7 +735,8 @@ export function inlineInputBindings(template: unknown, schemaAt: (path: readonly
       if (isDecimal(side)) return "decimal";
       if (!isTerm(side)) return undefined;
       const data = termData(side);
-      const kinds = new Set((data.kind === "position" ? [data.path] : data.parts.map(part => part.path)).map(path => (path[0]!.startsWith(LOCAL) ? undefined : kindAt(path))));
+      if (data.kind === "at") return undefined;
+      const kinds = new Set(pathsOf(data).map(path => (path[0]!.startsWith(LOCAL) ? undefined : kindAt(path))));
       if (data.kind === "linear") kinds.add(isDecimal(data.constant) ? "decimal" : "integer");
       return kinds.size === 1 && (kinds.has("integer") || kinds.has("decimal")) ? [...kinds][0] as "integer" | "decimal" : undefined;
     };
@@ -938,7 +938,7 @@ export function fieldsTurnedOn(template: unknown, matters: (dependency: string, 
   const visit = (value: unknown): void => {
     if (isTerm(value)) {
       const data = termData(value);
-      (data.kind === "position" ? [data.path] : data.parts.map(part => part.path)).forEach(add);
+      pathsOf(data).forEach(add);
       return;
     }
     const node = nodeOf(value);

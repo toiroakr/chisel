@@ -6,6 +6,7 @@ import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachine
 import type { Machine, MachineExecution, MachineStep } from "./machine.js";
 import { findLasso } from "./liveness.js";
 import type { Edge } from "./liveness.js";
+import { registerAt } from "./at-term.js";
 import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
@@ -166,6 +167,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   const requires: Record<string, unknown> = {};
   for (const [tag, precondition] of Object.entries(properties.requires ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
     if (!tags.includes(tag)) throw new SpecificationError(`Machine ${machine.name} declares no command ${tag}`);
+    registerAt();
     requires[tag] = precondition(rootTerm("state"), rootTerm("command"));
   }
   const stateSchema = machine.state as AnySchema;
