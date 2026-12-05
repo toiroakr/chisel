@@ -151,6 +151,19 @@ describe("chisel machines", () => {
     }
   });
 
+  it("slices the state with --slice, says what was kept, and refuses it where it cannot be done", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const json = JSON.parse(stdoutOf(await run(["model-check", file, "--slice", "--json"])));
+    expect(json[0].slice.kept.length + json[0].slice.dropped.length).toBeGreaterThan(0);
+    expect(stdoutOf(await run(["model-check", file, "--slice"]))).toContain("slice:");
+    expect(stdoutOf(await run(["model-check", file, "--json"]))).not.toContain("\"slice\"");
+    for (const other of [["--engine", "tla"], ["--simulate"], ["--jobs", "2"], ["--state-space"]]) {
+      const refused = await run(["model-check", file, "--slice", ...other]);
+      expect(refused.exitCode).toBe(1);
+      expect(String(refused.error)).toContain("--slice is only used with --engine chisel");
+    }
+  });
+
   it("simulates a machine with a seed, never answers held, and prints how to reproduce it", async () => {
     const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const broken = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
