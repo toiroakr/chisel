@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.4.4
+
+### Patch Changes
+
+- a86bf75: `initialFrom` takes `derive`, fields of the start computed from the drawn ones, so a relation between fields needs no rejection sampling; the rejection error names the fields `where` reads and how many starts were drawn.
+- 707a722: `checkMachine` takes `sampleStarts` and `seed` (`chisel model-check --sample-starts N --seed S`): where the starts of `initialFrom` are too many to list, it draws that many with the draw `simulateMachine` makes and searches each exhaustively. A violation is `broken` with its shortest trace; otherwise the answer is `undetermined`, never `held`, and `report.sample` (starts searched, candidates, seed) and the reason name the sample size, the number of candidates, the states searched and the seed. Without the option nothing changes.
+- 63d5c0d: `simulateMachine` and `checkMachine` step a transition that chooses among many leaves about 3.6 times faster: the compiled transition asks each guard once per scope of a run and finds the first guard of a `choose` chain once for every chain that shares it, instead of once per leaf. Answers, counterexamples and the step budget are unchanged.
+
 ## 0.4.3
 
 ### Patch Changes
