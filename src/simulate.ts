@@ -9,6 +9,7 @@ import { SpecificationError } from "./behavior.js";
 import { deepEqual } from "./equal.js";
 import type { AnySchema } from "./schema.js";
 import { checks, mulberry32 } from "./world.js";
+import { drawStart } from "./initial.js";
 
 export interface SimulationReport<State, Command> {
   // Sampling proves nothing, so there is no `held`: a run that found nothing is `undetermined`.
@@ -180,7 +181,22 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     return { ...base, counterexample: { start, commands: result.commands, steps: result.steps, reason, ...notesOfLaw(law) },
       shrunk: { from: commands.length, to: result.commands.length, ...(result.exhausted ? { exhausted: true as const } : {}) } };
   };
-  for (const start of specification.machine.initial) {
+  // A drawn start is held to the invariants as a listed one is, before any command is looked at.
+  const startChecked = (start: State, completed: number): SimulationReport<State, Command> | "skip" | undefined => {
+    let failed;
+    try { failed = specification.invariants.find(item => !checks(item.holds, start)); }
+    catch (error) {
+      if (!(error instanceof EvaluationLimit)) throw error;
+      incomplete ??= error.message;
+      return "skip";
+    }
+    if (failed) return broken(completed, start, [], [], `Initial state violates ${failed.name}`, [], failed);
+    observe(start, start, [], []);
+    if (stuckAt(start) === true) return broken(completed, start, [], [], STUCK, []);
+    return undefined;
+  };
+  // A machine with `initialFrom` has no list to check before the runs: each run draws its start and checks it.
+  for (const start of specification.machine.initialFrom === undefined ? specification.machine.initial : []) {
     let failed;
     try { failed = specification.invariants.find(item => !checks(item.holds, start)); }
     catch (error) {
@@ -194,11 +210,24 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   }
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
+    if (specification.machine.initialFrom !== undefined) {
+      const startDraw = drawStart(specification.machine, random);
+      for (let run = 0; run < runs; run++) {
+        const refused = startChecked(startDraw(), 0);
+        if (refused !== undefined && refused !== "skip") return refused;
+      }
+    }
     return report(0);
   }
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
+  const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(specification.machine, random);
   for (let run = 0; run < runs; run++) {
-    const start = pick(specification.machine.initial);
+    const start = startDraw === undefined ? pick(specification.machine.initial) : startDraw();
+    if (startDraw !== undefined) {
+      const refused = startChecked(start, run + 1);
+      if (refused === "skip") continue;
+      if (refused) return refused;
+    }
     let state = start;
     const steps: MachineStep<State, Command>[] = [];
     const drawn: Command[] = [];

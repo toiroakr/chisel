@@ -1,4 +1,5 @@
 import { domainOf } from "./domain.js";
+import { withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachineOutcomes } from "./machine.js";
@@ -278,6 +279,9 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   readonly mutate?: boolean;
   readonly maxMutants?: number;
 } = {}): MachineReport<State, Command> {
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
+  specification = listed.specification;
   if (options.mutate) {
     const { mutate: _mutate, maxMutants, ...rest } = options;
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));

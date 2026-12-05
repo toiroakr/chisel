@@ -1,5 +1,6 @@
 // A TLC counterexample is text. To write it as ITF the commands are replayed through the native evaluator, which gives typed states,
 // and each step is compared with what TLC printed; a step the replay does not reproduce is a translator fault and nothing is written.
+import { listedStarts } from "./initial.js";
 import { check, formatValue } from "tla-ts";
 import { domainOf } from "./domain.js";
 import { evaluateCommand } from "./machine.js";
@@ -61,7 +62,7 @@ export async function itfTraceOfTla<State, Command>(specification: MachineSpecif
     const found = candidates.findIndex((_, index) => texts[2 * index] === step.state && texts[2 * index + 1] === step.pending);
     return found >= 0 ? candidates[found]! : `${where} TLC printed state ${step.state} with pending ${step.pending}, which the native evaluator does not reproduce (it gives ${candidates.length === 0 ? "no candidate" : candidates.map((_, index) => `${texts[2 * index]} with pending ${texts[2 * index + 1]}`).join(" or ")})`;
   };
-  const start = await matching((machine.initial as readonly State[]).map(state => ({ state, queue: [] })), trace[0]!, "At the start,");
+  const start = await matching((listedStarts(machine as never, "the ITF trace", options.domainLimit) as readonly State[]).map(state => ({ state, queue: [] })), trace[0]!, "At the start,");
   if (typeof start === "string") return refused(start);
   const states: State[] = [start.state];
   const taken: (Command | undefined)[] = [undefined];

@@ -57,25 +57,35 @@ export interface Machine<State, Command> {
   readonly name: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
+  // The listed starts; empty for a machine that gives `initialFrom` instead.
   readonly initial: readonly State[];
+  // A start drawn from a schema, kept as the condition the starts must meet (`where`, written over a term of the state).
+  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown };
   readonly update: MachineCommand<State, Command>;
 }
 
 export function machine<State, Command>(name: string, definition: {
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
-  readonly initial: readonly State[];
+  readonly initial?: readonly State[];
+  // The start as a schema and an optional constraint instead of a list: the machine is simulated from a start drawn at random and checked
+  // over every start the schema holds when they are few enough (`domainLimit`). A machine gives `initial` or `initialFrom`, never both.
+  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown };
   readonly update: (state: TermOf<State>, command: TermOf<Command>) => MachineCommand<State, Command>;
 }): Machine<State, Command> {
   if (Object.hasOwn(definition, "invariants") || Object.hasOwn(definition, "transitions")) {
     throw new SpecificationError(`Machine ${name} verification properties belong in a separate specifyMachine declaration`);
   }
-  if (definition.initial.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
-  const initial = definition.initial.map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
+  if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
+  if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
+  const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
   const update = definition.update(rootTerm<State>("state"), rootTerm<Command>("command"));
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
-  return { kind: "machine", name, state: definition.state, command: definition.command, initial, update };
+  const from = definition.initialFrom;
+  const where = from?.where?.(rootTerm<State>("state"));
+  if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
+  return { kind: "machine", name, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where } } }, update };
 }
 
 export function isMachine(value: unknown): value is Machine<unknown, unknown> {

@@ -1,4 +1,6 @@
 // The session behind `chisel repl`. CLI code only: nothing in the library entries imports it.
+const withoutFrom = <T extends object>(machine: T & { readonly initialFrom?: unknown }): Omit<T, "initialFrom"> => { const { initialFrom: _from, ...rest } = machine; return rest; };
+import { listedStarts } from "./initial.js";
 import { decode, encode } from "./codec.js";
 import { domainOf } from "./domain.js";
 import { runMachine } from "./machine.js";
@@ -86,7 +88,8 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
 
   const commands: Record<string, (argument: string) => void> = {
     init: argument => {
-      const choices = machine.initial;
+      const listed = () => listedStarts(machine, "the repl");
+      const choices = argument === "" || /^#\d+$/.test(argument) ? listed() : [];
       if (argument === "") {
         if (choices.length !== 1) {
           choices.forEach((state, index) => { const encoded = encode(machine.state, state); out(`${index}: ${compact(encoded.success ? encoded.value : state)}`); });
@@ -155,7 +158,7 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
       if (goal === undefined) throw new ReplError(`${argument === "" ? "reach needs a goal" : `No reach goal ${argument}`}. Declared: ${goals.map(item => item.name).join(", ")}`);
       // The search starts from the session's state: the specification is checked as if the machine began there, with its own invariants left out.
       const { interleavings: _interleavings, terminal: _terminal, ...declared } = specification;
-      const from: MachineSpecification<unknown, unknown> = { ...declared, machine: { ...machine, initial: [state] }, invariants: [], transitions: [], reaches: [goal], liveness: [], fair: [] };
+      const from: MachineSpecification<unknown, unknown> = { ...declared, machine: { ...withoutFrom(machine), initial: [state] }, invariants: [], transitions: [], reaches: [goal], liveness: [], fair: [] };
       const report = checkMachine(from, { ...(target.maxCommands === undefined ? {} : { maxCommands: target.maxCommands }) });
       const found = report.reached?.[0];
       if (found?.status === "reached") {

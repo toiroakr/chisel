@@ -1,4 +1,5 @@
 import { check as checkTla, formatValue, prove as proveTla } from "tla-ts";
+import { withStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
 import { deepEqual } from "./equal.js";
@@ -68,6 +69,9 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 } = {}): TlaModule {
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) throw new SpecificationError(listed.reason);
+  specification = listed.specification;
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   const limit = options.domainLimit ?? 10000;
   const maxCommands = options.maxCommands ?? 1000;
@@ -189,6 +193,9 @@ const traceOf = (violation: NonNullable<Awaited<ReturnType<typeof checkTla>>["vi
   })) };
 
 export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command> = {}): Promise<TlaReport> {
+  const listed = withStarts(machine, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) return { status: "undetermined", states: 0, generatedStates: 0, reason: listed.reason };
+  machine = listed.specification;
   if (machine.liveness.length > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads: the TLA+ translation runs the commands a command emits as steps of their own, so a state predicate would also be read between a command and the commands it emits`);
   const report = await checkInvariantsTla(machine, options);
   if (machine.reaches.length === 0 && machine.terminal === undefined) return report;
@@ -295,6 +302,11 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
 }): Promise<{ readonly status: "held" | "broken" | "undetermined" | "mismatch"; readonly states: number; readonly reason?: string; readonly validation?: TranslationValidation;
   readonly mismatches?: readonly TranslationMismatch[]; readonly module?: TlaModule }> {
+  if (options.starts === undefined) {
+    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    if ("reason" in listed) return { status: "undetermined", states: 0, reason: listed.reason };
+    specification = listed.specification;
+  }
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
   if (options.copies.length > maxCopies) {
     return { status: "undetermined", states: 0, reason: `${options.copies.length} copies exceed maxCopies (${maxCopies})` };
@@ -368,6 +380,11 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 }): TlaModule {
+  if (options.starts === undefined) {
+    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    if ("reason" in listed) throw new SpecificationError(listed.reason);
+    specification = listed.specification;
+  }
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
@@ -451,11 +468,14 @@ export interface InductiveProof {
 
 // This is a universal inductive proof, not finite-state model checking. A
 // theorem is reported proved only when tla-ts discharges its obligation.
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: { readonly backend?: "tla" }): Promise<InductiveProof>;
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: { readonly backend?: "tla"; readonly domainLimit?: number }): Promise<InductiveProof>;
 // `backend: "lean"` states the same obligations as Lean theorems over every value of the schemas (`src/lean-machine.ts`, loaded only then).
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean" }) = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean"; readonly domainLimit?: number }) = {}): Promise<InductiveProof | LeanMachineProof> {
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };
+  specification = listed.specification;
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   let source: string;
   const requiredTags = Object.keys(specification.requires);

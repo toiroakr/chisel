@@ -8,7 +8,7 @@ Issue #212 asked for what Quint's Veil backend does: an invariant proved for eve
 
 | Obligation | Statement (for every state `s` and command `c` the schemas allow and that keeps every invariant) |
 | --- | --- |
-| `initial` | every initial state keeps every invariant |
+| `initial` | every initial state keeps every invariant (an `initialFrom` schema is listed first, within `domainLimit`; past it the proof is `undetermined`) |
 | `state contract` | the next state keeps what the state schema promises (ranges, enum values, `max`, …) |
 | `emitted commands` | each emitted command keeps what the command schema promises |
 | each invariant | the next state keeps it |
@@ -18,7 +18,7 @@ Issue #212 asked for what Quint's Veil backend does: an invariant proved for eve
 
 A command with effects is read since #250: the obligations are stated of every state the effects can end in (all succeeded, each failure, and with `crashes` each effect's state), `state contract` of every state they write. A transition over `each` is the three obligations above, closed with the `key_unique` lemma and `List.mem_map`.
 
-The result is `proved` only when every obligation closes with axioms among `propext`, `Classical.choice`, `Quot.sound` (a `sorryAx`, `Lean.ofReduceBool` or an unreadable axiom list is `undetermined`), `undetermined` with the first obligation that did not close and its reason (the Lean error, `Lean has no translation of …`, or `no lean executable was found`), and `broken` with the trace when `checkMachine` (run first, `search: false` turns it off) finds a violation. The Lean obligations enumerate nothing; the bounded `checkMachine` that runs first for the `broken` answer does, up to its own limits (`search: false` skips it; the CLI always runs it). Nothing is enumerated by the proof itself: a state `int().min(0).max(10_000_000_000_000)` takes 1.6 s.
+The result is `proved` only when every obligation closes with axioms among `propext`, `Classical.choice`, `Quot.sound` (a `sorryAx`, `Lean.ofReduceBool` or an unreadable axiom list is `undetermined`), `undetermined` with the first obligation that did not close and its reason (the Lean error, `Lean has no translation of …`, or `no lean executable was found`), and `broken` with the trace when `checkMachine` (run first, `search: false` turns it off) finds a violation. The Lean obligations enumerate nothing, except that the `initial` obligation lists the starts of an `initialFrom` schema (within `domainLimit`); the bounded `checkMachine` that runs first for the `broken` answer does, up to its own limits (`search: false` skips it; the CLI always runs it). Nothing is enumerated by the proof itself: a state `int().min(0).max(10_000_000_000_000)` takes 1.6 s.
 
 ## Spike: which machines close, and how long
 
