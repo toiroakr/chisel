@@ -8,6 +8,8 @@ import { checks, sampler } from "./world.js";
 // How many values a schema holds, where that can be read off it without listing them; undefined where it cannot (an unbounded number, a string).
 function sizeOf(schema: AnySchema, limit: number): bigint | undefined {
   const s = schema as any;
+  // An invariant on a container removes values the product counts, so only an unrefined one is counted.
+  if ((schema.kind === "object" || schema.kind === "variants" || schema.kind === "array") && (schema.invariants?.length ?? 0) > 0) return undefined;
   const sum = (items: readonly (bigint | undefined)[]) => items.some(item => item === undefined) ? undefined : (items as bigint[]).reduce((a, b) => a + b, 0n);
   const product = (items: readonly (bigint | undefined)[]) => items.some(item => item === undefined) ? undefined : (items as bigint[]).reduce((a, b) => a * b, 1n);
   switch (schema.kind) {
@@ -38,13 +40,15 @@ export type Starts<State> =
 export function startsOf<State>(machine: Machine<State, unknown>, limit: number): Starts<State> {
   const from = machine.initialFrom;
   if (from === undefined) return { status: "listed", states: machine.initial };
-  const domain = domainOf(from.schema as AnySchema, limit, from.where === undefined ? [] : constantsOf([from.where as never]));
-  if (!domain.exhaustive) {
+  // `domainOf` counts the candidates it tries (a placeholder and each border beside the values) against its limit, so it is asked for `limit` and a margin
+  // and the distinct values it lists are counted here: a schema of exactly `limit` values is then told from one of more.
+  const domain = domainOf(from.schema as AnySchema, limit + 64, from.where === undefined ? [] : constantsOf([from.where as never]));
+  if (!domain.exhaustive || domain.values.length > limit) {
     const size = sizeOf(from.schema as AnySchema, limit);
-    return { status: "too many", reason: `initialFrom of ${machine.name} holds ${size === undefined ? `more than ${limit}` : size.toString()} starts, more than domainLimit (${limit}), so they are not all enumerated` };
+    return { status: "too many", reason: `initialFrom of ${machine.name} has ${size === undefined ? `more than ${limit}` : size.toString()} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
   }
   const states = domain.values.map(value => { const parsed = machine.state.parse(value); if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`); return parsed.value; })
-    .filter(state => from.where === undefined || checks(from.where, state));
+    .filter(state => from.where === undefined || checks(from.where, { state }));
   if (states.length === 0) throw new SpecificationError(`Machine ${machine.name} starts from no state`);
   return { status: "listed", states };
 }
@@ -67,14 +71,18 @@ export function drawStart<State>(machine: Machine<State, unknown>, random: () =>
       const value = draw();
       if (value === undefined) continue;
       const parsed = machine.state.parse(value);
-      if (parsed.success && (from.where === undefined || checks(from.where, parsed.value))) return parsed.value;
+      if (parsed.success && (from.where === undefined || checks(from.where, { state: parsed.value }))) return parsed.value;
     }
-    throw new SpecificationError(`Machine ${machine.name} initialFrom drew no start that meets where in 1000 attempts`);
+    // A rare qualifying start the draws missed is no proof that none exists: the schema is listed when it is small enough.
+    const listed = startsOf(machine, 10000);
+    if (listed.status === "listed") return listed.states[Math.floor(random() * listed.states.length)]!;
+    throw new SpecificationError(`Machine ${machine.name} initialFrom drew no start that meets where in 1000 attempts, which does not show that none exists`);
   };
 }
 
-// The listed starts, for a reader that cannot work from a schema: it refuses a machine that gives `initialFrom` rather than read no start at all.
-export function listedStarts<State>(machine: Machine<State, unknown>, reader: string): readonly State[] {
-  if (machine.initialFrom !== undefined) throw new SpecificationError(`${reader} needs the starts of machine ${machine.name} listed, but it gives initialFrom`);
-  return machine.initial;
+// The starts as a list, for a reader that works from one: the listed ones, or those of `initialFrom` within `limit`; past it the reader is refused.
+export function listedStarts<State>(machine: Machine<State, unknown>, reader: string, limit = 10000): readonly State[] {
+  const starts = startsOf(machine, limit);
+  if (starts.status === "too many") throw new SpecificationError(`${reader}: ${starts.reason}`);
+  return starts.states;
 }

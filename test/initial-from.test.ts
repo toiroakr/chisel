@@ -33,16 +33,16 @@ describe("a machine whose start is a schema (initialFrom)", () => {
   it("is checked as undetermined, naming the domain size, when the starts are too many to list", () => {
     const report = v.checkMachine(v.specifyMachine(big, { invariants: [notBoth] }));
     expect(report.status).toBe("undetermined");
-    expect(report.reason).toContain("100000000000000000000 starts");
+    expect(report.reason).toContain("100000000000000000000 candidate starts");
     expect(report.reason).toContain("domainLimit (10000)");
   });
 
   it("gives the other back ends the same undetermined answer", async () => {
     const specification = v.specifyMachine(big, { invariants: [notBoth] });
-    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 starts") });
-    expect(await v.proveMachine(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 starts") });
-    expect(await v.proveMachine(specification, { backend: "lean" })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 starts") });
-    expect(() => v.toTla(specification)).toThrow("100000000000000000000 starts");
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 candidate starts") });
+    expect(await v.proveMachine(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 candidate starts") });
+    expect(await v.proveMachine(specification, { backend: "lean" })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("100000000000000000000 candidate starts") });
+    expect(() => v.toTla(specification)).toThrow("100000000000000000000 candidate starts");
   });
 
   it("answers exactly what the same machine with the starts listed answers, when the domain is small", () => {
@@ -56,12 +56,25 @@ describe("a machine whose start is a schema (initialFrom)", () => {
     }
   });
 
-  it("keeps the starts that meet where", () => {
+  it("keeps the starts that meet where, in the check and in the simulation", () => {
     const state = c.int().min(0).max(9);
     const from = c.machine("odd", { state, command: idle, initialFrom: { schema: state, where: s => s.$gte(7) }, update: s => ({ state: s }) });
-    const report = v.checkMachine(v.specifyMachine(from, { invariants: [c.invariant<number>("below 8", s => s.$lt(8))] }));
-    expect(report.status).toBe("broken");
-    expect([8, 9]).toContain(report.counterexample!.start);
+    const atLeastSeven = v.specifyMachine(from, { invariants: [c.invariant<number>("at least 7", s => s.$gte(7))] });
+    expect(v.checkMachine(atLeastSeven).status).toBe("held");
+    expect(v.simulateMachine(atLeastSeven, { seed: 2, runs: 100 }).status).toBe("undetermined");
+    const below8 = v.specifyMachine(from, { invariants: [c.invariant<number>("below 8", s => s.$lt(8))] });
+    expect([8, 9]).toContain(v.checkMachine(below8).counterexample!.start);
+  });
+
+  it("lists a schema of exactly domainLimit values", () => {
+    const state = c.int().min(0).max(1);
+    const from = c.machine("two", { state, command: idle, initialFrom: { schema: state }, update: s => ({ state: s }) });
+    expect(v.checkMachine(v.specifyMachine(from, { invariants: [c.invariant<number>("below 2", s => s.$lt(2))] }), { domainLimit: 2 }).status).toBe("held");
+  });
+
+  it("rejects a where that returns nothing", () => {
+    const state = c.int().min(0).max(1);
+    expect(() => c.machine("w", { state, command: idle, initialFrom: { schema: state, where: () => undefined }, update: s => ({ state: s }) })).toThrow("must return a condition");
   });
 
   it("is declared with exactly one of initial and initialFrom", () => {

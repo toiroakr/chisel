@@ -321,7 +321,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return withReach(await replayAll(options.traces));
   }
 
-  for (const start of listedStarts(machine, "replayMachine")) {
+  for (const start of listedStarts(machine, "replayMachine", domainLimit)) {
     if (contains(start)) continue;
     if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`; continue; }
     remember(start);

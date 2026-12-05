@@ -97,7 +97,7 @@ function expectedStep<State, Command>(machine: Machine<State, Command>, state: S
 }
 
 // The states the machine can reach, by TypeScript's own reading of it: every state an effect or a failure leaves counts.
-function reachable<State, Command>(machine: Machine<State, Command>, commands: readonly Command[], limit: number): { states: State[]; complete: boolean } {
+function reachable<State, Command>(machine: Machine<State, Command>, commands: readonly Command[], limit: number, domainLimit = 10000): { states: State[]; complete: boolean } {
   const seen = new Map<string, State>();
   const queue: State[] = [];
   const add = (state: State): boolean => {
@@ -108,7 +108,7 @@ function reachable<State, Command>(machine: Machine<State, Command>, commands: r
     queue.push(state);
     return true;
   };
-  let complete = listedStarts(machine as never, "the translation validation").every(add as never);
+  let complete = listedStarts(machine as never, "the translation validation", domainLimit).every(add as never);
   for (let at = 0; at < queue.length; at++) {
     for (const command of commands) {
       let next: State[] = [];
@@ -141,7 +141,7 @@ export async function validateTranslation<State, Command>(
   const domainLimit = options.domainLimit ?? 10000;
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
   const states = domainOf(machine.state as never, domainLimit).values as State[];
-  const { states: reached, complete } = reachable(machine, commands, limit);
+  const { states: reached, complete } = reachable(machine, commands, limit, domainLimit);
   const total = reached.length * commands.length;
   // A spread over every pair rather than the first ones, so that a late state or command is tried too; only the pairs chosen are made, since there may be hundreds of millions.
   const count = Math.min(total, limit);

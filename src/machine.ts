@@ -84,6 +84,7 @@ export function machine<State, Command>(name: string, definition: {
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;
   const where = from?.where?.(rootTerm<State>("state"));
+  if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
   return { kind: "machine", name, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where } } }, update };
 }
 
