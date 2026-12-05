@@ -71,7 +71,7 @@ describe("a declared symmetry", () => {
       expect(reduced.states).toBe(counted.orbits);
       expect(reduced.symmetry).toStrictEqual({ permutations: names.length === 2 ? 2 : 6 });
     }
-    // 2 tables: 96 states in 52 orbits; 3 tables: 896 states in 192 (4.7 times fewer, not 6: a state with equal tables is the only one of its orbit).
+    // 2 tables: 96 states in 52 orbits; 3 tables: 896 states in 192 (4.7 times fewer, not 6: a state with two equal tables has an orbit of 3 states, one with three equal tables is alone in its orbit).
     expect(v.checkMachine(deploy(["A", "B"], { symmetry: symmetric(["A", "B"]) })).states).toBe(52);
     expect(v.checkMachine(deploy(["A", "B", "C"], { symmetry: symmetric(["A", "B", "C"]) }), { maxStates: 100000 }).states).toBe(192);
   });
@@ -137,6 +137,7 @@ describe("a symmetry is checked, not trusted", () => {
     expect(base([{ names: ["A", "B"] }])).toThrow("says nowhere that its names occur");
     expect(base([{ names: ["A", "B"], keys: ["tables"] }, { names: ["B", "C"], keys: ["tables"] }])).toThrow("another symmetry exchanges too");
     expect(base([{ names: ["A", "B"], keys: ["nowhere"] }])).toThrow("path nowhere leads nowhere");
+    expect(base([{ names: ["A", "B"], values: ["tables.A.flagged"] }])).toThrow("not to a string");
     expect(base([{ names: ["A", "B"], keys: ["tables..x"] }])).toThrow("not field names joined");
     expect(base([{ names: ["A", "B", "C", "D", "E", "F", "G", "H"], keys: ["tables"] }])).toThrow("more than 5040");
     expect(base(symmetric(["A", "B", "C"]), { liveness: [v.always("any", (state: any) => state.tables.A.flagged.$eq(true).$or(state.tables.A.flagged.$eq(false)))] })).toThrow("cannot be checked with symmetry");

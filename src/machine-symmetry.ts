@@ -51,12 +51,12 @@ function mapAt(value: unknown, segments: readonly string[], change: (found: unkn
   return { ...value, [head]: mapAt(value[head], rest, change) };
 }
 
-function leadsTo(value: unknown, segments: readonly string[]): boolean {
+function leadsTo(value: unknown, segments: readonly string[], leaf: (found: unknown) => boolean = () => true): boolean {
   const [head, ...rest] = segments;
-  if (head === undefined) return true;
-  if (head === "[]") return Array.isArray(value) && value.some(item => leadsTo(item, rest));
-  if (head === "{}") return isPlain(value) && Object.values(value).some(item => leadsTo(item, rest));
-  return isPlain(value) && Object.hasOwn(value, head) && leadsTo(value[head], rest);
+  if (head === undefined) return leaf(value);
+  if (head === "[]") return Array.isArray(value) && value.some(item => leadsTo(item, rest, leaf));
+  if (head === "{}") return isPlain(value) && Object.values(value).some(item => leadsTo(item, rest, leaf));
+  return isPlain(value) && Object.hasOwn(value, head) && leadsTo(value[head], rest, leaf);
 }
 
 // The keys of an object, renamed and put in order, so two renamings that give the same object give the same key text.
@@ -109,8 +109,9 @@ export function compileSymmetry(machine: string, declared: readonly Symmetry[], 
 // Whether `path` of some sample is a place a name can be (a declaration that reaches nothing would exchange nothing and say nothing).
 export function unreached(declared: readonly Symmetry[], states: readonly unknown[], commands: readonly unknown[]): string | undefined {
   for (const symmetry of declared) {
-    for (const [what, paths, samples] of [["state", symmetry.keys, states], ["state", symmetry.values, states], ["command", symmetry.commands, commands]] as const) {
-      for (const path of paths ?? []) if (samples.length > 0 && !samples.some(sample => leadsTo(sample, segmentsOf(path)))) return `${what} path ${path} leads nowhere in the ${what}s it was tried on`;
+    const text = (found: unknown) => typeof found === "string";
+    for (const [what, paths, samples, leaf] of [["state", symmetry.keys, states, isPlain], ["state", symmetry.values, states, text], ["command", symmetry.commands, commands, text]] as const) {
+      for (const path of paths ?? []) if (samples.length > 0 && !samples.some(sample => leadsTo(sample, segmentsOf(path), leaf))) return `${what} path ${path} leads nowhere in the ${what}s it was tried on, or not to ${leaf === isPlain ? "an object" : "a string"}`;
     }
   }
   return undefined;

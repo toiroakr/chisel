@@ -366,7 +366,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
+  if (grouped === undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -777,7 +777,7 @@ export function checkMachineGroup<State, Command>(specification: MachineSpecific
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return undefined;
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
+  if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
   const report = exploreGroup(listed.specification, grouped, index, options);
   return report === undefined ? undefined : summaryOf(listed.specification, report);
 }
@@ -791,7 +791,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed || options.mutate || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
+  if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(jobs, grouped.groups.length) }, async () => {
