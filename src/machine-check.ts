@@ -14,6 +14,7 @@ import { checks, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutationsOf } from "./mutate.js";
+import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { simulateMachine } from "./simulate.js";
 
 export interface MachineSpecification<State, Command> {
@@ -218,6 +219,10 @@ export interface MachineReport<State, Command> {
   readonly mutants?: readonly MutantReport<State, Command>[];
   // Mutants left untried past `maxMutants`.
   readonly mutantsOmitted?: number;
+  // Only with `fingerprint`: the search kept a 128-bit hash of each state instead of the state, so it is probabilistic. A state whose hash another
+  // state shares is never explored, so `held` and `unreached` hold unless that happened, which has probability at most `collisionBound`
+  // (states (states - 1) / 2^129, if the hash spreads the states uniformly). A counterexample is never in doubt: it is a real run, if not a shortest one.
+  readonly fingerprint?: { readonly bits: 128; readonly collisionBound: number };
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -267,8 +272,7 @@ export function violationOf<State, Command>(specification: MachineSpecification<
   return undefined;
 }
 
-// Breadth-first search gives the shortest command sequence to a failure.
-export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: {
+interface MachineCheckOptions {
   readonly maxStates?: number;
   readonly maxDepth?: number;
   readonly maxCommands?: number;
@@ -278,7 +282,21 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   // whether a property fails (killed), the machine is unchanged (equivalent), or every property still holds (gap). Off by default.
   readonly mutate?: boolean;
   readonly maxMutants?: number;
-} = {}): MachineReport<State, Command> {
+  // Stop, answering `undetermined` with the number of states reached, once the heap in use passes this many bytes (`process.memoryUsage().heapUsed`,
+  // read every 256 states expanded; it counts garbage not yet collected, so a run may stop a little early, never late by more than that).
+  readonly maxMemory?: number;
+  // Keep a 128-bit hash of each state instead of the state's key, as TLC does: a state then costs its hash and its queue entry only, and the answer is
+  // probabilistic (`MachineReport.fingerprint`). Not with liveness, whose graph needs the states themselves.
+  readonly fingerprint?: boolean;
+}
+
+// Breadth-first search gives the shortest command sequence to a failure.
+export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions = {}): MachineReport<State, Command> {
+  const report = search(specification, options);
+  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states) } } : report;
+}
+
+function search<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions): MachineReport<State, Command> {
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
   specification = listed.specification;
@@ -291,28 +309,53 @@ export function checkMachine<State, Command>(specification: MachineSpecification
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
+  const liveness = specification.liveness.length > 0;
+  const maxMemory = options.maxMemory === undefined ? undefined : positiveLimit(options.maxMemory, 1, "maxMemory");
+  const heapUsed = () => (globalThis as { process?: { memoryUsage?: () => { heapUsed: number } } }).process?.memoryUsage?.().heapUsed;
+  if (maxMemory !== undefined && heapUsed() === undefined) throw new SpecificationError("maxMemory needs process.memoryUsage, which this runtime does not have");
+  if (options.fingerprint && specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which cannot be checked with fingerprint: its graph needs the states themselves`);
   const commands = domainOf(specification.machine.command as AnySchema, domainLimit);
   const commandList = commands.values as Command[];
-  const seen = new Map<string, { state: State; index: number }[]>();
+  // A state is kept as its key and the way back to it (parent, command, and which of the command's outcomes), not its history: a state of plain data
+  // is only a key in `exactSeen` (its index); any other is kept whole in `looseSeen` to tell two with one JSON text apart by `deepEqual`, as before.
+  const exactSeen = new Map<string, number>();
+  const looseSeen = new Map<string, { state: State; index: number }[]>();
   let stateCount = 0;
-  const queue: { state: State; depth: number; start: State; parent?: number; command?: Command; steps: readonly MachineStep<State, Command>[] }[] = [];
-  const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
-  const indexOf = (state: State) => (seen.get(keyOf(state)) ?? []).find(other => deepEqual(other.state, state))?.index;
+  // A state of plain data waits in the queue as its key, which reads back to it, and a state of any other kind as its object, dropped once it is
+  // expanded; liveness reads every state again, so it keeps the objects.
+  const queue = new Nodes<State>();
+  const starts = new Map<number, State>();
+  const startOf = (index: number) => starts.get(queue.root(index))!;
+  const keys = stateKeys();
+  const keyOf = (state: State) => keys.of(state);
+  const indexOf = (state: State, { key, plain } = keyOf(state)) => {
+    if (options.fingerprint) return exactSeen.get(fingerprint(key));
+    return plain ? exactSeen.get(key) : looseSeen.get(key)?.find(other => deepEqual(other.state, state))?.index;
+  };
   const contains = (state: State) => indexOf(state) !== undefined;
   // Called just before the state is pushed on the queue, so its index is the queue's length.
-  const remember = (state: State) => {
-    const key = keyOf(state);
-    seen.set(key, [...seen.get(key) ?? [], { state, index: queue.length }]);
+  const remember = (state: State, { key, plain } = keyOf(state)) => {
+    if (options.fingerprint) exactSeen.set(fingerprint(key), queue.length);
+    else if (plain) exactSeen.set(key, queue.length);
+    else looseSeen.set(key, [...looseSeen.get(key) ?? [], { state, index: queue.length }]);
     stateCount++;
   };
+  // What `queue.push` keeps of a state: its key where that reads back to it, else the object.
+  const kept = (state: State, { key, plain } = keyOf(state)) => plain && !liveness ? { stored: undefined, key } : { stored: state, key: undefined };
+  const stateAt = (index: number) => { const key = queue.key(index); return (key === undefined ? queue.state(index) : keys.decode(key)) as State; };
+  // The commands and steps from the start to a state, rebuilt by running the commands again from the start: the machine answers the same
+  // outcome every time it is given the same state, command and effect tape, and `outcome` names which one.
   const pathTo = (index: number) => {
-    const commands: Command[] = [];
-    const allSteps: MachineStep<State, Command>[][] = [];
-    for (let current: number | undefined = index; current !== undefined; current = queue[current]!.parent) {
-      const item = queue[current]!;
-      if (item.parent !== undefined) { commands.unshift(item.command!); allSteps.unshift([...item.steps]); }
+    const chain: number[] = [];
+    for (let current = index, parent = queue.parent(current); parent !== undefined; current = parent, parent = queue.parent(current)) chain.unshift(current);
+    const steps: MachineStep<State, Command>[] = [];
+    let state: State = startOf(index);
+    for (const link of chain) {
+      const outcome = runMachineOutcomes(specification.machine, state, commandList[queue.command(link)]!, { maxCommands, maxOutcomes, crashes: specification.crashes })[queue.outcome(link)]!;
+      steps.push(...outcome.result!.steps);
+      state = outcome.result!.state;
     }
-    return { commands, steps: allSteps.flat() };
+    return { commands: chain.map(link => commandList[queue.command(link)]!), steps };
   };
   const trace = (index: number, command: Command, steps: readonly MachineStep<State, Command>[]) => {
     const path = pathTo(index);
@@ -350,12 +393,14 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     }
     remember(start);
     observe(start, start, () => ({ commands: [], steps: [] }));
-    queue.push({ state: start, depth: 0, start, steps: [] });
+    starts.set(queue.length, start);
+    const stored = kept(start);
+    queue.push(stored.stored, { depth: 0, outcome: 0, ...stored.key === undefined ? {} : { key: stored.key } });
   }
   const tabulated = new Map<string, { state: Record<string, unknown>; cells: { changes: Set<boolean>; precondition: Set<boolean> }[] }>();
   const tabulate = (state: State, commandIndex: number, changed: boolean, precondition: boolean | undefined) => {
     const projected = Object.fromEntries(specification.columns.map(column => [column, (state as Record<string, unknown>)[column]]));
-    const key = keyOf(projected as State);
+    const key = keyOf(projected as State).key;
     const row = tabulated.get(key) ?? { state: projected, cells: commandList.map(() => ({ changes: new Set<boolean>(), precondition: new Set<boolean>() })) };
     tabulated.set(key, row);
     row.cells[commandIndex]!.changes.add(changed);
@@ -370,14 +415,24 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     })) })),
   } };
   let transitions = 0;
-  const liveness = specification.liveness.length > 0;
   const alwaysFormulas = specification.liveness.filter((formula): formula is Always => formula.kind === "always");
   let brokenAlways: { readonly name: string; readonly found: { readonly start: State; readonly commands: readonly Command[]; readonly steps: readonly MachineStep<State, Command>[] } } | undefined;
   const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
   const unreadNodes: boolean[] = [];
   const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
   for (let index = 0; index < queue.length; index++) {
-    const path = queue[index]!;
+    if (maxMemory !== undefined && index % 256 === 0) {
+      let used = heapUsed()!;
+      if (used > maxMemory) { (globalThis as { gc?: () => void }).gc?.(); used = heapUsed()!; }
+      if (used > maxMemory) {
+        incomplete ??= `Reached maxMemory (${maxMemory} bytes, ${used} in use) after reaching ${stateCount} states, ${queue.length - index} of them not yet expanded`;
+        for (let rest = index; rest < queue.length; rest++) { graph[rest] = []; unreadNodes[rest] = true; }
+        break;
+      }
+    }
+    const current = stateAt(index);
+    const start = startOf(index);
+    if (!liveness) queue.release(index);
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
     let moves: boolean | undefined = false;
     const edges: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[] = [];
@@ -385,7 +440,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     // A transition dropped at maxDepth or maxStates may have been the one that takes a fair command.
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
-      for (const outcome of runMachineOutcomes(specification.machine, path.state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
+      for (const [outcomeIndex, outcome] of runMachineOutcomes(specification.machine, current, command, { maxCommands, maxOutcomes, crashes: specification.crashes }).entries()) {
         transitions++;
         const result = outcome.result;
         const failure = outcome.error;
@@ -401,7 +456,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         }
         if (broken || (failure && !(failure instanceof MachineLimitError))) return {
           status: "broken", states: stateCount, transitions,
-          counterexample: { start: path.start, ...trace(index, command, steps),
+          counterexample: { start: start, ...trace(index, command, steps),
             reason: broken?.reason ?? (failure instanceof Error ? failure.message : String(failure)), ...notesOfLaw(broken?.law) },
           ...reachedOf(false),
         };
@@ -412,30 +467,31 @@ export function checkMachine<State, Command>(specification: MachineSpecification
         }
         if (result === undefined) continue;
         const clean = steps.every(step => step.died === undefined && !step.performed?.some(item => item.outcome === "failed"));
-        if (clean && !deepEqual(path.state, result.state) && moves === false) moves = true;
+        if (clean && !deepEqual(current, result.state) && moves === false) moves = true;
         if (specification.columns.length > 0) {
           const tag = tagOf(specification.machine.command as never, command);
           const precondition = tag === undefined ? undefined : specification.requires[tag];
-          tabulate(path.state, commandIndex, !deepEqual(path.state, result.state),
-            precondition === undefined ? undefined : checks(precondition, { state: path.state, command }));
+          tabulate(current, commandIndex, !deepEqual(current, result.state),
+            precondition === undefined ? undefined : checks(precondition, { state: current, command }));
         }
         const next = result.state;
         // An outcome the depth or state limit keeps from the queue is still a settled state `always` must hold in.
         if (alwaysFormulas.length > 0 && brokenAlways === undefined) {
           for (const formula of alwaysFormulas) {
-            try { if (checks(formula.holds, next) === false) { brokenAlways = { name: formula.name, found: { start: path.start, ...trace(index, command, steps) } }; break; } }
+            try { if (checks(formula.holds, next) === false) { brokenAlways = { name: formula.name, found: { start: start, ...trace(index, command, steps) } }; break; } }
             catch (error) {
               if (!(error instanceof EvaluationLimit)) throw error;
               incomplete ??= error.message;
             }
           }
         }
-        const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !deepEqual(path.state, next), unchanged: deepEqual(path.state, next), payload: { command, steps } }); };
+        const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !deepEqual(current, next), unchanged: deepEqual(current, next), payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
-        steps.forEach((step, count) => observe(step.after, path.start, () => trace(index, command, steps.slice(0, count + 1))));
-        const known = indexOf(next);
+        steps.forEach((step, count) => observe(step.after, start, () => trace(index, command, steps.slice(0, count + 1))));
+        const identity = keyOf(next);
+        const known = indexOf(next, identity);
         if (known !== undefined) { edge(known); continue; }
-        if (path.depth === maxDepth) {
+        if (queue.depth(index) === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           omitted = true;
           continue;
@@ -445,26 +501,27 @@ export function checkMachine<State, Command>(specification: MachineSpecification
           omitted = true;
           continue;
         }
-        remember(next);
-        queue.push({ state: next, depth: path.depth + 1, start: path.start, parent: index, command, steps });
+        remember(next, identity);
+        const stored = kept(next, identity);
+        queue.push(stored.stored, { depth: queue.depth(index) + 1, root: queue.root(index), parent: index, command: commandIndex, outcome: outcomeIndex, ...stored.key === undefined ? {} : { key: stored.key } });
         edge(queue.length - 1);
       }
     }
     unreadNodes[index] = moves === undefined || omitted;
     if (moves === false && specification.terminal !== undefined && commands.exhaustive) {
       let terminal: boolean | undefined;
-      try { terminal = checks(specification.terminal, path.state); }
+      try { terminal = checks(specification.terminal, current); }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
       }
       if (terminal === false) return { status: "broken", states: stateCount, transitions,
-        counterexample: { start: path.start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) };
+        counterexample: { start: start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) };
     }
   }
   if (liveness) {
     const known = (rule: unknown, node: number): boolean | undefined => {
-      try { return checks(rule, queue[node]!.state); }
+      try { return checks(rule, queue.state(node)); }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
@@ -478,17 +535,18 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
     }
     // A state breaking `always` is a finite run, found whether or not every command could be listed.
-    const initialBad = alwaysFormulas.flatMap(formula => queue.flatMap((item, node) => item.parent === undefined && known(formula.holds, node) === false ? [{ name: formula.name, node }] : []))[0];
-    const early = initialBad ? { name: initialBad.name, found: { start: queue[initialBad.node]!.start, ...pathTo(initialBad.node) } } : brokenAlways;
+    const initialBad = alwaysFormulas.flatMap(formula => Array.from({ length: queue.length }, (_, node) => node).flatMap(node => queue.parent(node) === undefined && known(formula.holds, node) === false ? [{ name: formula.name, node }] : []))[0];
+    const early = initialBad ? { name: initialBad.name, found: { start: startOf(initialBad.node), ...pathTo(initialBad.node) } } : brokenAlways;
     if (early) return { status: "broken", states: stateCount, transitions,
       counterexample: { ...early.found, reason: `Always ${early.name} broken: it does not hold after these commands, which is a finite run, so there is no loop` }, ...reachedOf(false) };
     for (const property of specification.liveness) {
       if (property.kind === "always") continue;
       if (!commands.exhaustive) continue;
       const condition = property.kind === "leadsTo" ? property.conclusion : property.holds;
-      const initial = (node: number) => queue[node]!.parent === undefined;
-      const premise = property.kind === "leadsTo" ? queue.map((_item, node) => known(property.premise, node) === true) : queue.map((_item, node) => initial(node));
-      const avoided = queue.map((_item, node) => known(condition, node) === false);
+      const nodes = Array.from({ length: queue.length }, (_, node) => node);
+      const initial = (node: number) => queue.parent(node) === undefined;
+      const premise = property.kind === "leadsTo" ? nodes.map(node => known(property.premise, node) === true) : nodes.map(initial);
+      const avoided = nodes.map(node => known(condition, node) === false);
       const search = (fair: readonly string[], strong: readonly string[]) =>
         findLasso({ edges: graph, unread: unreadNodes, fair, strong, premise, avoided, anywhere: property.kind === "infinitelyOften" });
       const lasso = search(fair, strongFair);
@@ -506,7 +564,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       const what = property.kind === "leadsTo" ? "the premise holds and the conclusion never does" : property.kind === "eventually" ? "it never holds" : "it holds only finitely often";
       const label = property.kind === "leadsTo" ? "Liveness" : property.kind === "eventually" ? "Eventually" : "InfinitelyOften";
       return { status: "broken", states: stateCount, transitions,
-        counterexample: { start: queue[lasso.start]!.start, commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
+        counterexample: { start: startOf(lasso.start), commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
           steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
           loopState: prefix.steps.length + lasso.approach.flatMap(edge => edge.payload.steps).length,
           reason: `${label} ${property.name} broken: ${what} if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
