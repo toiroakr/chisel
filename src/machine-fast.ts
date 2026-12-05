@@ -28,7 +28,7 @@ function plainEqual(left: unknown, right: unknown, depth: number, strict = false
     // Its indexes and `length` and nothing else: no symbol, no extra key, no hole (a hole and an extra key would count alike).
     if (Reflect.ownKeys(a).length !== a.length + 1 || Reflect.ownKeys(b).length !== a.length + 1) return undefined;
     for (let index = 0; index < a.length; index++) {
-      if (!(index in a) || !(index in b)) return undefined;
+      if (!Object.hasOwn(a, index) || !Object.hasOwn(b, index)) return undefined;
       const same = plainEqual(a[index], b[index], depth + 1, strict);
       if (same !== true) return same;
     }
