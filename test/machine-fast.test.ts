@@ -95,6 +95,42 @@ describe("a transition compiled once", () => {
   void Row;
 });
 
+describe("guards shared by the leaves of a transition", () => {
+  // One guard object written into every leaf, as a model that writes one value per leaf does.
+  const leaves = (reads: { count: number }) => {
+    const expression = (c.model("leaves", (input: any) => {
+      const big = input.n.$gt(5), mid = input.n.$gt(2);
+      const leaf = (high: number, middle: number, low: number) => c.choose<number>(big, high, c.choose<number>(mid, middle, low));
+      const again = c.bind(c.int().min(0).max(100), input.n, (n: any) => ({ inner: leaf(1, 2, 3), n: n.$plus(0) }));
+      return { a: leaf(100, 200, 300), b: leaf(10, 20, 30), c: leaf(7, 8, 9), again, other: c.choose<number>(mid, 1, c.choose<number>(big, 2, 3)) } as never;
+    }) as unknown as { expression: unknown }).expression;
+    const scope = (n: number) => Object.defineProperty({}, "n", { enumerable: true, get: () => { reads.count++; return n; } });
+    return { expression, scope };
+  };
+  it("answers what the general path answers, for every side of each guard", () => {
+    const { expression, scope } = leaves({ count: 0 });
+    for (const n of [0, 2, 3, 5, 6, 9]) expect(interpret(expression, scope(n))).toStrictEqual(interpret(expression, scope(n), general));
+  });
+  it("asks each guard once of a scope, not once for every leaf", () => {
+    const reads = { count: 0 };
+    const { expression, scope } = leaves(reads);
+    interpret(expression, scope(9));
+    const compiled = reads.count;
+    reads.count = 0;
+    interpret(expression, scope(9), general);
+    // `big` and `mid` in the one scope of the run, and again in the scope the bind makes; the general path reads them for every leaf.
+    expect(compiled).toBeLessThanOrEqual(5);
+    expect(reads.count).toBeGreaterThan(compiled);
+  });
+  it("runs out of steps at the same point as the general path, chains of guards included", () => {
+    const { expression, scope } = leaves({ count: 0 });
+    for (let steps = 1; steps < 40; steps++) {
+      const outcome = (options: object) => { try { return { value: interpret(expression, scope(4), options) }; } catch (error) { return { error: (error as Error).message }; } };
+      expect(outcome({ steps }), `${steps} steps`).toStrictEqual(outcome({ steps, ...general }));
+    }
+  });
+});
+
 describe("a search", () => {
   const State = c.object({ n: c.int().min(0).max(5) });
   const Command = c.enum(["inc", "dec", "stay"] as const);
