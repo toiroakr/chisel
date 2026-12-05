@@ -183,11 +183,14 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   }
   const stateSchema = machine.state as AnySchema;
   const fields = isVariantsSchema(stateSchema) ? [stateSchema.discriminant] : Object.keys((stateSchema as { shape?: object }).shape ?? {});
+  // A field of a sum state is one every case declares.
+  const caseFields = isVariantsSchema(stateSchema) ? Object.values(stateSchema.variants as Record<string, { shape?: object }>).map(item => Object.keys(item.shape ?? {})) : [];
+  const shared = caseFields.length === 0 ? [] : caseFields[0]!.filter(name => caseFields.every(other => other.includes(name)));
   for (const column of properties.columns ?? []) {
     if (!fields.includes(column)) throw new SpecificationError(`Machine ${machine.name} has no state field ${column} to use as a column`);
   }
   for (const assumption of properties.assumes ?? []) {
-    if (!fields.includes(assumption.field)) throw new SpecificationError(`Machine ${machine.name} has no state field ${assumption.field} to hold ${assumption.refinement.coarse.name}`);
+    if (!fields.includes(assumption.field) && !shared.includes(assumption.field)) throw new SpecificationError(`Machine ${machine.name} has no state field ${assumption.field} to hold ${assumption.refinement.coarse.name}`);
     // The field must be able to hold the coarse machine's states: each of its listed starts parses with the field's schema.
     const held = (stateSchema as { shape?: Record<string, AnySchema> }).shape?.[assumption.field];
     if (held !== undefined) for (const start of assumption.refinement.coarse.initial) {

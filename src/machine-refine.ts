@@ -24,6 +24,8 @@ export interface Abstraction<Detailed = unknown, DetailedCommand = unknown, Coar
   readonly coarse: Machine<Coarse, CoarseCommand>;
   // The coarse specification's `terminal`, when it was given a specification: the outcomes the detailed machine must be able to reach.
   readonly terminal?: unknown;
+  // Whether the specification each machine came from explores the process dying (`crashes`), so refinement explores the same outcomes `checkMachine` does.
+  readonly crashes?: { readonly detailed: boolean; readonly coarse: boolean };
   readonly map: unknown;
 }
 
@@ -48,7 +50,8 @@ export function abstracts<Detailed, DetailedCommand, Coarse, CoarseCommand>(name
   const map = options.map(rootTerm<Detailed>("state"));
   if (map === undefined) throw new SpecificationError(`Abstraction ${name} must map the state to a coarse state`);
   const terminal = (coarse as Partial<MachineSpecification<Coarse, CoarseCommand>>).terminal;
-  return { kind: "abstraction", name, detailed: machineOf(detailed), coarse: machineOf(coarse), ...terminal === undefined ? {} : { terminal }, map };
+  const crashes = { detailed: (detailed as Partial<MachineSpecification<Detailed, DetailedCommand>>).crashes === true, coarse: (coarse as Partial<MachineSpecification<Coarse, CoarseCommand>>).crashes === true };
+  return { kind: "abstraction", name, detailed: machineOf(detailed), coarse: machineOf(coarse), ...terminal === undefined ? {} : { terminal }, ...crashes.detailed || crashes.coarse ? { crashes } : {}, map };
 }
 
 // The coarse machine's state stands in the larger machine's `field`: `checkMachine` then also checks that the detailed machine refines the coarse one,
@@ -169,7 +172,7 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
       const next = new Registry<Coarse>();
       let count = 0, limited = false;
       for (const command of coarseCommands.values as CoarseCommand[]) {
-        for (const outcome of runMachineOutcomes(coarse, before, command, { maxCommands, maxOutcomes, parsed: true })) {
+        for (const outcome of runMachineOutcomes(coarse, before, command, { maxCommands, maxOutcomes, parsed: true, crashes: abstraction.crashes?.coarse === true })) {
           if (outcome.result === undefined) {
             if (outcome.error instanceof MachineLimitError) { limited = true; incomplete.push(`a run of ${coarse.name} reached a limit (${outcome.error.message})`); }
             continue;
@@ -216,23 +219,23 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index]!;
       for (const command of detailedCommands.values as DetailedCommand[]) {
-        for (const outcome of runMachineOutcomes(detailed, node.state, command, { maxCommands, maxOutcomes, parsed: true })) {
+        for (const outcome of runMachineOutcomes(detailed, node.state, command, { maxCommands, maxOutcomes, parsed: true, crashes: abstraction.crashes?.detailed === true })) {
           transitions++;
           if (outcome.result === undefined) {
             if (outcome.error instanceof MachineLimitError) return undetermined(`A run of ${detailed.name} reached a limit: ${outcome.error.message}`, counts());
             return undetermined(`A command of ${detailed.name} failed, so its steps cannot be mapped: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`, counts());
           }
-          const before = pathTo(index);
           for (const [at, step] of outcome.result.steps.entries()) {
-            const where = { start: before.start, commands: [...before.commands, command], steps: [...before.steps, ...outcome.result.steps.slice(0, at + 1)] };
+            // Built only for a step that fails: the trace to a state is rebuilt from its parents, never kept for every step.
+            const wheres = () => { const before = pathTo(index); return { start: before.start, commands: [...before.commands, command], steps: [...before.steps, ...outcome.result!.steps.slice(0, at + 1)] }; };
             const from = imageOf(step.before), to = imageOf(step.after);
-            if ("error" in to) return broken("not total", { ...where, reason: `The state ${textOf(step.after)} maps to no coarse state: ${to.error}` });
-            if ("error" in from) return broken("not total", { ...where, reason: `The state ${textOf(step.before)} maps to no coarse state: ${from.error}` });
+            if ("error" in to) return broken("not total", { ...wheres(), reason: `The state ${textOf(step.after)} maps to no coarse state: ${to.error}` });
+            if ("error" in from) return broken("not total", { ...wheres(), reason: `The state ${textOf(step.before)} maps to no coarse state: ${from.error}` });
             if (deepEqual(from.value, to.value)) continue;
             const taken = allows(from.value, to.value);
             if (taken.allowed) continue;
             if (!taken.proved) return undetermined(`No command of ${coarse.name} that was tried takes it from ${textOf(from.value)} to ${textOf(to.value)} (the step ${textOf(step.before)} to ${textOf(step.after)}), but they were not all run to the end, so it is not shown that none does`, counts());
-            return broken("unsound step", { ...where, coarse: { before: from.value, after: to.value },
+            return broken("unsound step", { ...wheres(), coarse: { before: from.value, after: to.value },
               reason: `The step from ${textOf(step.before)} to ${textOf(step.after)} takes ${coarse.name} from ${textOf(from.value)} to ${textOf(to.value)}, which no command of ${coarse.name} does and which is no stutter` });
           }
           const state = outcome.result.state;
@@ -258,7 +261,7 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
       for (let index = 0; index < order.length; index++) {
         if (order.length > maxStates) throw new Cut(`Reached maxStates (${maxStates}) of ${coarse.name} before every reachable coarse state was found`);
         for (const command of coarseCommands.values as CoarseCommand[]) {
-          for (const outcome of runMachineOutcomes(coarse, order[index]!, command, { maxCommands, maxOutcomes, parsed: true })) {
+          for (const outcome of runMachineOutcomes(coarse, order[index]!, command, { maxCommands, maxOutcomes, parsed: true, crashes: abstraction.crashes?.coarse === true })) {
             if (outcome.result !== undefined) reach(outcome.result.state);
             else if (outcome.error instanceof MachineLimitError) incomplete.push(`a run of ${coarse.name} reached a limit (${outcome.error.message})`);
           }

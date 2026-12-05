@@ -107,6 +107,22 @@ describe("a detailed machine checked against a coarse one", () => {
     expect(report.unreached).toStrictEqual([{ outcome: "rejected" }]);
   });
 
+  it("explores the process dying where the specification says crashes, so a state reached only by a death is mapped", () => {
+    const Half = c.enum(["start", "half", "done"] as const);
+    const twoWrites = c.machine("TwoWrites", {
+      state: c.object({ at: Half }), command: c.variants("kind", { go: c.object({}) }), initial: [{ at: "start" }],
+      update: (state: any) => c.choose<any>(state.at.$eq("start"), { effects: [c.effect("a", { at: "half" }), c.effect("b", { at: "done" }, { failure: { at: "start" } })] }, { state: { at: state.at } }),
+    } as never);
+    const coarse = c.machine("Two", { state: c.object({ at: c.enum(["start", "done"] as const) }), command: c.variants("kind", { go: c.object({}) }), initial: [{ at: "start" }], update: () => ({ state: { at: "done" } }) } as never);
+    const map = (state: any) => ({ at: c.choose<string>(state.at.$eq("done"), "done", c.choose<string>(state.at.$eq("start"), "start", "unmapped")) });
+    const without = v.checkRefinement(v.abstracts("plain", v.specifyMachine(twoWrites as never) as never, coarse as never, { map: map as never }));
+    const crashing = v.checkRefinement(v.abstracts("crashing", v.specifyMachine(twoWrites as never, { crashes: true }) as never, coarse as never, { map: map as never }));
+    expect(without.reason).toBeUndefined();
+    expect(without.status).toBe("held");
+    expect(crashing.status).toBe("broken");
+    expect(crashing.failure).toBe("not total");
+  });
+
   it("is undetermined, never held, where a limit cuts the search", () => {
     const report = v.checkRefinement(refinement(), { maxStates: 5 });
     expect(report.status).toBe("undetermined");
@@ -193,6 +209,12 @@ describe("a larger machine over the coarse machine", () => {
     const report = v.checkRefinement(refinement(approval(true)), { maxDepth: 2 });
     expect(report.status).toBe("broken");
     expect(report.failure).toBe("unsound step");
+  });
+
+  it("accepts a field every case of a sum state declares", () => {
+    const Sum = c.variants("phase", { open: c.object({ approval: outcomeState }), closed: c.object({ approval: outcomeState }) });
+    const sum = c.machine("Sum", { state: Sum, command: PurchaseOverOutcome, initial: [{ phase: "open", approval: { outcome: "pending" } }], update: (state: any) => ({ state }) } as never);
+    expect(() => v.specifyMachine(sum as never, { assumes: [assumption()] as never })).not.toThrow();
   });
 
   it("is refused by the engines that would report a result without it", async () => {
