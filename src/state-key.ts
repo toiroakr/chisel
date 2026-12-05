@@ -55,7 +55,7 @@ export function stateKeys(): {
     if (plain !== undefined) return { key: plain, plain: true };
     // What JSON drops or confuses is written out (a key holding undefined, a bigint against the string that reads like it, -0, NaN, an infinity), so
     // two states a search must tell apart by this text alone, as `fingerprint` does, keep different texts.
-    const text = JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `\u0001${value}n` : value === undefined ? "\u0001undefined"
+    const text = JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `\u0001${value}n` : value === undefined ? "\u0001undefined" : typeof value === "string" && value.startsWith("\u0001") ? `\u0001s${value}`
       : typeof value === "number" && (!Number.isFinite(value) || Object.is(value, -0)) ? `\u0001${Object.is(value, -0) ? "-0" : value}` : value) ?? "\u0001undefined";
     return { key: `~${text}`, plain: false };
   };

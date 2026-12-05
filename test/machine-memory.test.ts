@@ -48,7 +48,7 @@ describe("the key of a state", () => {
     }
     expect(keys.of("5n").key).not.toBe(keys.of(5n).key);
     // What JSON writes alike but deepEqual tells apart keeps different texts, as a search that hashes only the text needs.
-    const texts = [{ a: undefined }, { b: undefined }, {}, [undefined], [null], { n: 5n }, { n: "5n" }, { n: NaN }, { n: null }, { n: Infinity }, { n: -Infinity }, { n: -0 }];
+    const texts = [{ n: 0n, xs: [undefined] }, { n: 0n, xs: ["\u0001undefined"] }, { a: undefined }, { b: undefined }, {}, [undefined], [null], { n: 5n }, { n: "5n" }, { n: NaN }, { n: null }, { n: Infinity }, { n: -Infinity }, { n: -0 }];
     expect(new Set(texts.map(value => keys.of(value).key)).size).toBe(texts.length);
   });
   it("restores a field named __proto__ as an own property", () => {

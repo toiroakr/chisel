@@ -30,7 +30,7 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 
 - `held`: every reachable state, within the search limits, keeps every property. The search finished.
 - `broken`: a property failed. The report carries the shortest command sequence that reaches it (the counterexample). Fix the machine or the property.
-- `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (the CLI flags `--max-states`, `--max-depth` and `--max-memory`, or the `checkMachine` options `domainLimit`, `maxCommands`, `maxOutcomes` and `maxMemory`, in bytes), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
+- `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (the CLI flags `--max-states`, `--max-depth` and `--max-memory` (not applied to the `(interleavings)` report), or the `checkMachine` options `domainLimit`, `maxCommands`, `maxOutcomes` and `maxMemory`, in bytes), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
 - `mismatch` (`--engine tla` only): the TLA+ translation disagreed with the TypeScript it came from, so neither answer is trusted.
 
 `chisel prove-machine` answers `proved` or `undetermined`. `simulateMachine` (`--simulate`) answers `broken` or `undetermined`, never `held`, since sampling proves nothing.
