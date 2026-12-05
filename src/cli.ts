@@ -493,6 +493,7 @@ const modelCheckCommand = defineCommand({
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
       if ("groups" in report && report.groups) console.log(`  searched in ${(report.groups as { count: number }).count} groups of starts, the largest of ${(report.groups as { largest: number }).largest} states`);
+      if ("symmetry" in report && report.symmetry) console.log(`  one state of each orbit of the ${(report.symmetry as { permutations: number }).permutations} permutations of the declared names (the declaration was checked on a sample, so held is not a proof)`);
       if ("fingerprint" in report && report.fingerprint) {
         const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
