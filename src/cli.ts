@@ -379,6 +379,8 @@ const modelCheckCommand = defineCommand({
     maxDepth: arg(z.coerce.number().int().positive().optional(), { description: "The longest command sequence to explore, one more command is still checked from the states at that depth (default unbounded; not applied to interleavings)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
+    maxMemory: arg(z.coerce.number().positive().optional(), { description: "With --engine chisel, stop when the heap in use passes this many megabytes and answer undetermined with the states reached, instead of running out of memory" }),
+    fingerprint: arg(z.boolean().default(false), { description: "With --engine chisel, keep a 128-bit hash of each state instead of the state (as TLC does): less memory, and a held answer is then probabilistic (not with liveness)" }),
     simulate: arg(z.boolean().default(false), { description: "Sample random command sequences instead of enumerating every reachable state (--seed also turns it on); answers broken or undetermined, never held" }),
     seed: arg(z.coerce.number().int().min(0).max(4294967295).optional(), { description: "With --simulate, the seed of the random source (default 1); the same seed draws the same runs" }),
     runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
@@ -401,6 +403,7 @@ const modelCheckCommand = defineCommand({
       throw new Error("--validation-limit is only used with --engine tla");
     }
     const simulating = args.simulate || args.seed !== undefined;
+    if ((args.maxMemory !== undefined || args.fingerprint) && (simulating || args.engine !== "chisel")) throw new Error(`--max-memory and --fingerprint are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
@@ -438,6 +441,8 @@ const modelCheckCommand = defineCommand({
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
       ...(args.mutate ? { mutate: true } : {}),
+      ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
+      ...(args.fingerprint ? { fingerprint: true } : {}),
     };
     const reports = (await Promise.all(machines.map(async declaration => {
       if (args.engine === "chisel") {
@@ -478,6 +483,10 @@ const modelCheckCommand = defineCommand({
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
+      if ("fingerprint" in report && report.fingerprint) {
+        const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
+        console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
+      }
       if ("counterexample" in report && report.counterexample) {
         console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
         printNotes(report.counterexample as LawNotes);
