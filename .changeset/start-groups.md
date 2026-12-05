@@ -1,5 +1,0 @@
----
-"@toiroakr/chisel": patch
----
-
-`checkMachine` searches starts that differ in a field no command changes (a deploy flow's list of steps, its configuration) one group at a time and drops a group's states when it is done, so the search holds the largest group instead of the whole space: on 24 groups of 4,096 states the live heap peaks at 1.5 MB instead of 18.6 MB. A field is constant only when the machine's update provably writes back what it read; otherwise it is variable and the machine is searched in one queue as before, as it is with `liveness`, `columns`, a limit that cuts a group, or states past `maxStates`. The report is the one the single queue gives (the same counterexample, goal traces, and, when held, the same `states` and `transitions`; a `broken` report counts every group searched through) and adds `groups: { count, largest }` when there was more than one group. `chisel model-check --jobs <n>` (`checkMachineParallel`, `checkMachineGroup`) searches the groups in worker threads with the same report whatever `n` is.
