@@ -19,6 +19,10 @@ import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
 import { groupStarts } from "./machine-groups.js";
 import type { StartGroups } from "./machine-groups.js";
+import { canonicalOf, compileSymmetry, lawGap, unreached, updateGap } from "./machine-symmetry.js";
+import type { Symmetries, Symmetry } from "./machine-symmetry.js";
+
+export type { Symmetry } from "./machine-symmetry.js";
 
 installFastPaths();
 
@@ -40,6 +44,8 @@ export interface MachineSpecification<State, Command> {
   readonly columns: readonly string[];
   readonly crashes: boolean;
   readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number };
+  // Names that may be exchanged for one another (`checkMachine` keeps one state of each orbit).
+  readonly symmetry?: readonly Symmetry[];
 }
 
 // A state the machine must be able to reach: a named predicate over the state, held by some reachable state.
@@ -137,6 +143,11 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // Also check copies of the machine running at once on one shared state (`checkInterleavings`),
   // one copy per command listed.
   readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number };
+  // Interchangeable names, as `{ names: ["A", "B", "C"], keys: ["tables"], values: ["current"], commands: ["table"] }`: the keys of the object at the
+  // state path `tables`, the string at the state path `current` and the string at the command path `table` are each one of the names, and exchanging
+  // them (every permutation of `names`) gives a state, a command and an update that behave the same. `checkMachine` explores one state of each orbit
+  // and checks the declaration: a law that tells the names apart is refused here, and an update that does is reported by the check as `undetermined`.
+  readonly symmetry?: readonly Symmetry[];
 } = {}): MachineSpecification<State, Command> {
   const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
@@ -174,11 +185,56 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
       if (!parsed.success) throw new SpecificationError(`Copy ${index}: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
     });
   }
+  if (properties.symmetry !== undefined) {
+    if ((properties.liveness?.length ?? 0) > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness, which cannot be checked with symmetry: its graph needs every state, not one of each orbit`);
+    if ((properties.columns?.length ?? 0) > 0) throw new SpecificationError(`Machine ${machine.name} declares columns, which cannot be tabulated with symmetry: a state stands for its whole orbit`);
+    rejectAsymmetricLaws(machine, properties.symmetry, [
+      ...(properties.invariants ?? []), ...(properties.reaches ?? []),
+      ...properties.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: properties.terminal(selfTerm<State>()) }],
+    ]);
+  }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
     invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
-    ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }) };
+    ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
+    ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry.map(item => ({ names: [...item.names], ...item.keys === undefined ? {} : { keys: [...item.keys] }, ...item.values === undefined ? {} : { values: [...item.values] }, ...item.commands === undefined ? {} : { commands: [...item.commands] } })) }) };
+}
+
+const SYMMETRY_SAMPLE = 64;
+
+// Whether a sum is anywhere in the schema: a sample cut off at its limit may skip a case of one, but a schema with none shows every path in any sample.
+function containsVariants(schema: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof schema !== "object" || schema === null || seen.has(schema)) return false;
+  seen.add(schema);
+  if (isVariantsSchema(schema as AnySchema)) return true;
+  return Object.values(schema).some(inner => containsVariants(inner, seen));
+}
+const COMPILED = new WeakMap<readonly Symmetry[], Symmetries>();
+const symmetriesOf = (specification: { readonly name: string; readonly symmetry?: readonly Symmetry[] }): Symmetries | undefined => {
+  if (specification.symmetry === undefined) return undefined;
+  let found = COMPILED.get(specification.symmetry);
+  if (found === undefined) COMPILED.set(specification.symmetry, found = compileSymmetry(specification.name, specification.symmetry));
+  return found;
+};
+
+// The laws are held against the states the machine starts from and a sample of the state schema's values and their images, so a law naming one name is refused where it is declared.
+function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, declared: readonly Symmetry[],
+  laws: readonly { readonly kind: string; readonly name: string; readonly holds: unknown }[]) {
+  const symmetries = compileSymmetry(machine.name, declared);
+  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE), commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE);
+  const states = [...machine.initial, ...stateDomain.values as State[]];
+  const commands = commandDomain.values;
+  const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !containsVariants(machine.state), commands: commandDomain.exhaustive || !containsVariants(machine.command) });
+  if (nowhere !== undefined) throw new SpecificationError(`Machine ${machine.name} symmetry: ${nowhere}`);
+  for (const state of states) {
+    for (const permutation of symmetries.tested) {
+      const parsed = machine.state.parse(permutation.state(state));
+      if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} symmetry ${permutation.label} takes a state to one the state schema refuses: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+      const gap = lawGap(symmetries, laws, state, permutation);
+      if (gap !== undefined) throw new SpecificationError(`Machine ${machine.name} declares a symmetry, but ${gap}`);
+    }
+  }
 }
 
 export function isMachineSpecification(value: unknown): value is MachineSpecification<unknown, unknown> {
@@ -231,6 +287,9 @@ export interface MachineReport<State, Command> {
   // Only when the starts fell into more than one group (they differ in a field no command changes): each group was searched on its own, and its states dropped
   // when it was done. `largest` is the most states one group reached, which is what the search held at once.
   readonly groups?: { readonly count: number; readonly largest: number };
+  // Only with `symmetry`: the states are one of each orbit (`states` counts orbits), found by trying this many permutations of the declared names on each state.
+  // The declaration was held to a sample of the states, not proved: `held` holds on the condition that it is true of the machine.
+  readonly symmetry?: { readonly permutations: number };
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -300,7 +359,9 @@ interface MachineCheckOptions {
 
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions = {}): MachineReport<State, Command> {
-  const report = search(specification, options);
+  const found = search(specification, options);
+  const orbits = symmetriesOf(specification);
+  const report = orbits === undefined ? found : { ...found, symmetry: { permutations: orbits.all.length } };
   // Counted over every state a transition led to, those skipped as seen included, since a skipped one may be a collision.
   return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
 }
@@ -314,7 +375,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
+  if (grouped === undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -350,21 +411,26 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
   const starts = new Map<number, State>();
   const startOf = (index: number) => starts.get(queue.root(index))!;
   const keys = stateKeys();
-  const keyOf = (state: State) => keys.of(state);
-  const indexOf = (state: State, { key, plain } = keyOf(state)) => {
+  const symmetries = symmetriesOf(specification);
+  // With a symmetry a state is known by its orbit: the key of the least image, and that image where the state is not plain data. The queue still holds the state itself.
+  const keyOf = (state: State): { readonly key: string; readonly plain: boolean; readonly image?: State } => symmetries === undefined ? keys.of(state) : canonicalOf(symmetries, keys.of, state);
+  const indexOf = (state: State, { key, plain, image = state } = keyOf(state)) => {
     if (options.fingerprint) return exactSeen.get(fingerprint(key));
-    return plain ? exactSeen.get(key) : looseSeen.get(key)?.find(other => deepEqual(other.state, state))?.index;
+    return plain ? exactSeen.get(key) : looseSeen.get(key)?.find(other => deepEqual(other.state, image))?.index;
   };
   const contains = (state: State) => indexOf(state) !== undefined;
   // Called just before the state is pushed on the queue, so its index is the queue's length.
-  const remember = (state: State, { key, plain } = keyOf(state)) => {
+  const remember = (state: State, { key, plain, image = state } = keyOf(state)) => {
     if (options.fingerprint) exactSeen.set(fingerprint(key), queue.length);
     else if (plain) exactSeen.set(key, queue.length);
-    else looseSeen.set(key, [...looseSeen.get(key) ?? [], { state, index: queue.length }]);
+    else looseSeen.set(key, [...looseSeen.get(key) ?? [], { state: image, index: queue.length }]);
     stateCount++;
   };
   // What `queue.push` keeps of a state: its key where that reads back to it, else the object.
-  const kept = (state: State, { key, plain } = keyOf(state)) => plain && !liveness ? { stored: undefined, key } : { stored: state, key: undefined };
+  const kept = (state: State, identity = keyOf(state)) => {
+    const { key, plain } = symmetries === undefined ? identity : keys.of(state);
+    return plain && !liveness ? { stored: undefined, key } : { stored: state, key: undefined };
+  };
   const stateAt = (index: number) => { const key = queue.key(index); return (key === undefined ? queue.state(index) : keys.decode(key)) as State; };
   // The commands and steps from the start to a state, rebuilt by running the commands again from the start: the machine answers the same
   // outcome every time it is given the same state, command and effect tape, and `outcome` names which one.
@@ -423,7 +489,7 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
   const tabulated = new Map<string, { state: Record<string, unknown>; cells: { changes: Set<boolean>; precondition: Set<boolean> }[] }>();
   const tabulate = (state: State, commandIndex: number, changed: boolean, precondition: boolean | undefined) => {
     const projected = Object.fromEntries(specification.columns.map(column => [column, (state as Record<string, unknown>)[column]]));
-    const key = keyOf(projected as State).key;
+    const key = keys.of(projected).key;
     const row = tabulated.get(key) ?? { state: projected, cells: commandList.map(() => ({ changes: new Set<boolean>(), precondition: new Set<boolean>() })) };
     tabulated.set(key, row);
     row.cells[commandIndex]!.changes.add(changed);
@@ -451,6 +517,7 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
     return used > maxMemory ? `Reached maxMemory (${maxMemory} bytes, ${used} in use) after reaching ${stateCount} states, ${queue.length - index} of them not yet expanded` : undefined;
   };
   let stopped = false;
+  const symmetricLaws = [...specification.invariants, ...specification.reaches, ...specification.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: specification.terminal }]];
   for (let index = 0; index < queue.length; index++) {
     if (index % 256 === 0) {
       const over = memoryStop(index);
@@ -462,6 +529,13 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
     }
     const current = stateAt(index);
     const start = startOf(index);
+    if (symmetries !== undefined && (index < SYMMETRY_SAMPLE || index % 1021 === 0)) {
+      const tagOfCommand = (command: Command) => tagOf(specification.machine.command as never, command);
+      const unsymmetric = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined);
+      const gap = unsymmetric !== undefined ? `The declared symmetry does not hold: ${unsymmetric}` :
+        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits: { maxCommands, maxOutcomes, crashes: specification.crashes } }, current, commandList);
+      if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
+    }
     if (!liveness) queue.release(index);
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
     let moves: boolean | undefined = false;
@@ -713,7 +787,7 @@ export function checkMachineGroup<State, Command>(specification: MachineSpecific
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return undefined;
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
+  if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
   const report = exploreGroup(listed.specification, grouped, index, options);
   return report === undefined ? undefined : summaryOf(listed.specification, report);
 }
@@ -727,7 +801,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed || options.mutate || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
+  if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(jobs, grouped.groups.length) }, async () => {
@@ -735,7 +809,9 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   }));
   const parts = summaries.map((summary, index) => summary === undefined ? undefined : { summary, report: searchedAgain(() => exploreGroup(listed.specification, grouped, index, rest)) });
   const merged = parts.some(part => part === undefined) ? undefined : mergedParts(listed.specification, parts as Part<State, Command>[], rest);
-  const report = merged ?? explore(listed.specification, rest);
+  const searched = merged ?? explore(listed.specification, rest);
+  const orbits = symmetriesOf(specification);
+  const report = orbits === undefined ? searched : { ...searched, symmetry: { permutations: orbits.all.length } };
   return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
 }
 

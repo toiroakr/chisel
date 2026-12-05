@@ -22,7 +22,7 @@ export const specification = specifyMachine(workflow, {
 checkMachine(specification); // { status: "held", states: 3, transitions: 6 }
 ```
 
-Related options of `specifyMachine`: `transitions` (properties of a step), `requires` (when a command may change the state), `terminal` (where the machine may rest), `liveness` with `leadsTo`, `columns`, `crashes`, `interleavings`.
+Related options of `specifyMachine`: `transitions` (properties of a step), `requires` (when a command may change the state), `terminal` (where the machine may rest), `liveness` with `leadsTo`, `columns`, `crashes`, `interleavings`, `symmetry` (interchangeable names such as tables A, B, C: `{ names, keys, values, commands }`; the search keeps one state of each orbit and checks the declaration, checked on a sample, not proved: a law or update that tells the items apart on the sampled states is refused or answers `undetermined`).
 
 ## Read a `model-check` verdict
 

@@ -5,7 +5,7 @@ export { simulateMachine } from "./simulate.js";
 export type { SimulationReport } from "./simulate.js";
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
-export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal } from "./machine-check.js";
+export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
