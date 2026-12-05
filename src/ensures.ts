@@ -83,7 +83,7 @@ function kindOf(term: Term<unknown>, clause: EnsuresClause, definition: AnyBehav
     const kinds = data.parts.map(part => kindAt(part.path, part.measure, clause, definition));
     return kinds.every(kind => kind !== undefined && numeric.has(kind)) ? "number" : undefined;
   }
-  return kindAt(data.path, data.measure, clause, definition);
+  return data.kind === "at" ? undefined : kindAt(data.path, data.measure, clause, definition);
 }
 
 function kindAt(

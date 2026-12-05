@@ -106,6 +106,7 @@ function satisfied(rule: Rule, range: Interval): boolean {
 function interval(value: unknown, scope: AnySchema, steps: readonly Step[]): Interval | undefined {
   if (isTerm(value)) {
     const term = termData(value);
+    if (term.kind === "at") return undefined;
     if (term.kind === "linear") {
       let total = interval(term.constant, scope, steps);
       // A decimal part of no declared scale leaves the sum's scale unknown,

@@ -45,6 +45,17 @@ export function partsOfMeasure(measure: Measure): { readonly transforms: readonl
     : { transforms: measure.slice(0, colon).split(",") as Transform[], reading: measure.slice(colon + 1) as Reading };
 }
 
+// What reads and builds a term that picks an element by an index: src/at-term.ts registers it, so a bundle that never indexes a list leaves it out.
+export const atHooks: {
+  term?: (data: AtTermData) => Term<unknown>;
+  read?: (data: AtTermData, value: unknown) => unknown;
+  pick?: (path: readonly string[], measure: Measure, index: unknown) => Term<unknown>;
+  primitive?: () => never;
+  paths?: (data: AtTermData) => readonly (readonly string[])[];
+  moved?: (data: AtTermData, move: (path: readonly string[]) => readonly string[]) => Term<unknown>;
+  describe?: (data: AtTermData, describe: (term: Term<unknown>) => string) => string;
+} = {};
+
 export interface PositionTermData {
   readonly kind: "position";
   readonly path: readonly string[];
@@ -64,7 +75,16 @@ export interface LinearTermData {
   readonly constant: number | Decimal;
 }
 
-export type TermData = PositionTermData | LinearTermData;
+// An element of a list picked by a value of the state, `state.steps.$at(state.i).done`: the list's path, the index (a position or an expression of positions), and the path and measure read on the element. An index outside the list reads as absent, as a constant index does.
+export interface AtTermData {
+  readonly kind: "at";
+  readonly list: readonly string[];
+  readonly index: PositionTermData | LinearTermData;
+  readonly rest: readonly string[];
+  readonly measure: Measure;
+}
+
+export type TermData = PositionTermData | LinearTermData | AtTermData;
 
 export type Term<T> = {
   readonly [TERM]: TermData;
@@ -119,6 +139,8 @@ interface Quantified<E> {
   // Whether some element is the value (Souther's List.contains): a value the
   // source writes or one a position holds.
   $includes(value: Operand<E>): Rule & Condition;
+  // The element at a position the state holds: `state.steps.$at(state.i).done`. An index outside the list reads as absent, as a constant index does.
+  $at(index: Operand<number>): TermOf<Exclude<E, undefined>>;
 }
 
 // How a string stands to another (Souther's String.startsWith and the rest),
@@ -837,11 +859,11 @@ export function rewrite(current: unknown, measure: Measure, target: unknown, emp
 // A Date can be changed after it is written, so a rule keeps its own copy.
 const held = (value: unknown): unknown => (value instanceof Date ? new Date(value.getTime()) : value);
 
-function compare(operator: Operator, left: unknown, right: unknown): Rule & Condition {
+export function compare(operator: Operator, left: unknown, right: unknown): Rule & Condition {
   return condition({ kind: "compare", operator, left: held(left), right: held(right) });
 }
 
-const OPERATORS: Readonly<Record<string, Operator>> = {
+export const OPERATORS: Readonly<Record<string, Operator>> = {
   lt: "<",
   lte: "<=",
   gt: ">",
@@ -857,6 +879,7 @@ function termAt(path: readonly string[], measure: Measure): Term<unknown> {
       if (key === TERM) {
         return data;
       }
+      if (key === Symbol.toPrimitive) return atHooks.primitive;
       if (typeof key !== "string") {
         return undefined;
       }
@@ -882,6 +905,8 @@ function termAt(path: readonly string[], measure: Measure): Term<unknown> {
         case "all":
         case "any":
           return (each: (element: TermOf<unknown>) => Rule) => quantified(name, self, each);
+        case "at":
+          return (index: unknown) => atHooks.pick!(path, measure, index);
         case "includes":
         case "startsWith":
         case "endsWith":
@@ -923,14 +948,19 @@ export function positionOf(term: Term<unknown>): PositionTermData {
   return data;
 }
 
-function pathsOf(data: TermData): readonly (readonly string[])[] {
-  return data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+export function pathsOf(data: TermData): readonly (readonly string[])[] {
+  return data.kind === "position" ? [data.path] : data.kind === "at" ? atHooks.paths!(data) : data.parts.map(part => part.path);
+}
+
+// The term with each path it reads replaced by `move` of it.
+export function movedTerm(data: TermData, move: (path: readonly string[]) => readonly string[]): Term<unknown> {
+  if (data.kind === "position") return termAt(move(data.path), data.measure);
+  if (data.kind === "at") return atHooks.moved!(data, move);
+  return linearTerm({ ...data, parts: data.parts.map(part => ({ ...part, path: move(part.path) })) });
 }
 
 function shiftedTerm(data: TermData): Term<unknown> {
-  return data.kind === "position"
-    ? termAt(data.path.slice(1), data.measure)
-    : linearTerm({ ...data, parts: data.parts.map(part => ({ ...part, path: part.path.slice(1) })) });
+  return movedTerm(data, path => path.slice(1));
 }
 
 function linearOf(operand: unknown): LinearTermData {
@@ -938,12 +968,13 @@ function linearOf(operand: unknown): LinearTermData {
     return { kind: "linear", parts: [], constant: operand as number | Decimal };
   }
   const data = termData(operand);
+  if (data.kind === "at") throw new Error("An element picked by $at cannot be added");
   return data.kind === "linear"
     ? data
     : { kind: "linear", parts: [{ path: data.path, measure: data.measure, coefficient: 1 }], constant: 0 };
 }
 
-function combined(data: TermData, other: unknown, sign: 1 | -1): LinearTermData {
+function combined(data: PositionTermData | LinearTermData, other: unknown, sign: 1 | -1): LinearTermData {
   const base: LinearTermData =
     data.kind === "linear"
       ? data
@@ -1055,16 +1086,21 @@ function read(operand: unknown, value: unknown): unknown {
   if (data.kind === "linear") {
     return readLinear(data, value);
   }
+  if (data.kind === "at") return atHooks.read!(data, value);
   const { path, measure } = data;
+  const found = walked(path, value);
+  return found === undefined ? found : measured(found, measure);
+}
+
+export function walked(path: readonly string[], value: unknown): unknown {
   if (path.length === 0 && typeof value === "object" && value !== null && INPUT in value) value = (value as { [INPUT]: unknown })[INPUT];
-  const found = path.reduce<unknown>(
+  return path.reduce<unknown>(
     (current, key) =>
       typeof current === "object" && current !== null
         ? (current as Readonly<Record<string, unknown>>)[key]
         : undefined,
     value,
   );
-  return found === undefined ? found : measured(found, measure);
 }
 
 export function ordering(left: unknown, right: unknown): number {
@@ -1122,6 +1158,7 @@ function describeOperand(operand: unknown, path: string, elements: ElementLabels
   if (data.kind === "linear") {
     return describeLinear(data, part => describeOperand(termAt(part.path, part.measure), path, elements));
   }
+  if (data.kind === "at") return atHooks.describe!(data, term => describeOperand(term, path, elements));
   const { path: keys, measure } = data;
   const [first = "", ...rest] = keys;
   const location = (
@@ -1148,10 +1185,7 @@ function isPlainDate(value: unknown): boolean {
 }
 
 export function rebaseTerm(term: Term<unknown>, move: (path: readonly string[]) => readonly string[]): Term<unknown> {
-  const data = termData(term);
-  return data.kind === "position"
-    ? termAt(move(data.path), data.measure)
-    : linearTerm({ ...data, parts: data.parts.map(part => ({ ...part, path: move(part.path) })) });
+  return movedTerm(termData(term), move);
 }
 
 // The rule with every term moved by `move`, which takes a path and answers the
@@ -1240,6 +1274,7 @@ export function substitutedOperand(value: unknown, replace: (path: readonly stri
       }
       return { with: measured(found.with, data.measure) };
     }
+    if (data.kind === "at") return pathsOf(data).some(path => replace(path) !== undefined) ? undefined : { with: value };
     const items: { operand: unknown; coefficient: number }[] = [{ operand: data.constant, coefficient: 1 }];
     for (const part of data.parts) {
       const found = part.measure === "value" ? replace(part.path) : undefined;

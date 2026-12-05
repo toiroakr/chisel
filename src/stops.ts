@@ -203,6 +203,7 @@ function edgesFor(step: Step, bases: readonly StopRow[]): readonly StopRow[] {
   const paths = [node.left, node.right].flatMap(side => {
     if (!isTerm(side)) return [];
     const data = termData(side as Term<unknown>);
+    if (data.kind === "at") return [];
     const paths = data.kind === "position" ? (data.measure === "value" ? [data.path] : []) : data.parts.filter(part => part.measure === "value").map(part => part.path);
     return paths.filter(path => path.length > 0 && !path.some(key => key.startsWith("#")));
   }).slice(0, 3);

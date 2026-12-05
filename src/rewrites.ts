@@ -11,7 +11,7 @@ import type { AnyImplementation, RulesDecision } from "./behavior.js";
 import { SpecificationError, performSync } from "./behavior.js";
 import { childrenOf, iterationsOf, nodeOf, withWalk } from "./model.js";
 import type { Walk } from "./model.js";
-import { describeTerm, isTerm, localLabel, pathsRead, termData } from "./rule.js";
+import { describeTerm, isTerm, localLabel, pathsOf, pathsRead, termData } from "./rule.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema } from "./schema.js";
 import { integralBounds } from "./domain.js";
@@ -113,8 +113,7 @@ function readsRun(fold: FoldNode): boolean {
     seen.add(value);
     if (isTerm(value)) {
       const data = termData(value as Term<unknown>);
-      if (data.kind === "position") rooted(data.path);
-      else for (const part of data.parts) rooted(part.path);
+      for (const path of pathsOf(data)) rooted(path);
       return;
     }
     const node = nodeOf(value);

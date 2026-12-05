@@ -1,6 +1,6 @@
 import type { ElementLabels, Rule } from "./rule.js";
 import { childrenOf, dependencyName, nodeOf } from "./model.js";
-import { describeTerm, isTerm, localLabel, termData } from "./rule.js";
+import { describeTerm, isTerm, localLabel, pathsOf, termData } from "./rule.js";
 import type { AnySchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, VariantTable } from "./schema.js";
 
 // A comparison reading a value that may be left out would hold whenever it is,
@@ -103,7 +103,7 @@ function carriedOnly(operand: unknown, roots: Roots, facts: readonly Fact[], lab
     return node?.kind === "choose" ? carriedOnly(node.yes, roots, facts, label) ?? carriedOnly(node.no, roots, facts, label) : undefined;
   }
   const data = termData(operand);
-  const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+  const paths = pathsOf(data);
   const path = paths.find(found => resolve(found, roots, facts).some(schema => schema.kind === "rawString"));
   return path === undefined ? undefined : `reads ${render(path, label, roots)}, a rawString, which is only carried: compare a string() instead`;
 }
@@ -113,7 +113,7 @@ function leftOutOperand(operand: unknown, roots: Roots, facts: readonly Fact[], 
   const carried = carriedOnly(operand, roots, facts, label);
   if (carried !== undefined) return carried;
   const data = termData(operand);
-  const paths = data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+  const paths = pathsOf(data);
   for (const path of paths) {
     const at = leftOutAt(path, roots, facts);
     if (at !== undefined) {

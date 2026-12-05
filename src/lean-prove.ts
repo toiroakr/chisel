@@ -4,7 +4,7 @@ import { deepEqual } from "./equal.js";
 import { fractionOf, isRational } from "./exact.js";
 import { interpret, nodeOf } from "./model.js";
 import type { ObjectSchema, ObjectShape } from "./schema.js";
-import { holds, isDecimal, isTerm, termData } from "./rule.js";
+import { holds, isDecimal, isTerm, pathsOf, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 
@@ -198,6 +198,7 @@ function operand(value: unknown, scope: Scope, exact = false): Operand {
   if (isTerm(value)) {
     const data = termData(value);
     if (data.kind === "position") return place(data.path, data.measure, scope);
+    if (data.kind === "at") return refuse(`the element of ${["$", ...data.list].join(".")} picked by an index, which Lean reads as a List and would need an Option for an index outside it`);
     const placed = data.parts.map(part => ({ coefficient: part.coefficient, at: place(part.path, part.measure, scope) }));
     for (const { at } of placed) if (at.kind !== "int" && at.kind !== "decimal") return refuse(`a sum of ${at.schema.kind} values`);
     const decimal = isDecimal(data.constant) || placed.some(({ at }) => at.kind === "decimal");
@@ -525,7 +526,7 @@ function ruleRoots(rule: Rule, into: Set<string>, locals: ReadonlySet<string>): 
 function rootsRead(value: unknown, into: Set<string>, locals: ReadonlySet<string> = new Set()): void {
   if (isTerm(value)) {
     const data = termData(value);
-    for (const path of data.kind === "position" ? [data.path] : data.parts.map(part => part.path)) if (path.length > 0 && !locals.has(path[0]!)) into.add(path[0]!);
+    for (const path of pathsOf(data)) if (path.length > 0 && !locals.has(path[0]!)) into.add(path[0]!);
     return;
   }
   const node = nodeOf(value);

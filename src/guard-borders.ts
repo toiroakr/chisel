@@ -10,7 +10,7 @@ import type { Decimal } from "decimal.js";
 import type { Position } from "./partition.js";
 import { carrierOf, positionsOf, writeExactly } from "./partition.js";
 import type { CompareRule, RelationRule, Rule, Term } from "./rule.js";
-import { DEPS, boundTermPath, conjuncts, describeRule, holds, isDecimal, isTerm, readOperand, selfTerm, shiftTerms, termData, termPaths, positionData, positionOf, positionTerm, differenceOf, sameElement, withDeps, decimalOfUnits, decimalUnits, counts, measured, measureLabel } from "./rule.js";
+import { DEPS, pathsOf, boundTermPath, conjuncts, describeRule, holds, isDecimal, isTerm, readOperand, selfTerm, shiftTerms, termData, termPaths, positionData, positionOf, positionTerm, differenceOf, sameElement, withDeps, decimalOfUnits, decimalUnits, counts, measured, measureLabel } from "./rule.js";
 import { enumOf, int, isVariantsSchema, object, variants } from "./schema.js";
 import type { AnySchema, DecimalSchema, ObjectSchema, ObjectShape } from "./schema.js";
 import { casesOnTrail, enter, everyStepsOf, framesAt, framesFor, guardScope, inheritedAt, labelsOf, locate, onTrail, pathOf, relationThresholdsIn, schemaAlong, schemaAt, segmentsOf, thresholdsIn } from "./guard-scope.js";
@@ -175,7 +175,7 @@ function readPathsOf(rule: CompareRule): readonly (readonly string[])[] {
       return [];
     }
     const data = termData(operand as Term<unknown>);
-    return data.kind === "position" ? [data.path] : data.parts.map(part => part.path);
+    return pathsOf(data);
   });
 }
 

@@ -7,7 +7,7 @@ import { deepEqual } from "./equal.js";
 import { fast } from "./fast.js";
 import { atom, evaluate, nodeOf, operate, stopping } from "./model.js";
 import { compareText } from "./text.js";
-import { INPUT, holds, isTerm, measured, ordering, readLinear, termData, withLocal } from "./rule.js";
+import { INPUT, atHooks, holds, isTerm, measured, ordering, readLinear, termData, withLocal } from "./rule.js";
 import type { Term } from "./rule.js";
 import type { Rule } from "./rule.js";
 
@@ -52,6 +52,7 @@ const READERS = new WeakMap<object, (value: unknown) => unknown>();
 function readerOf(term: Term<unknown>): (value: unknown) => unknown {
   const data = termData(term);
   if (data.kind === "linear") return value => readLinear(data, value);
+  if (data.kind === "at") return value => atHooks.read!(data, value);
   const { path, measure } = data;
   const plain = measure === "value";
   const empty = path.length === 0;
