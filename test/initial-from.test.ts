@@ -72,6 +72,15 @@ describe("a machine whose start is a schema (initialFrom)", () => {
     expect(v.checkMachine(v.specifyMachine(from, { invariants: [c.invariant<number>("below 2", s => s.$lt(2))] }), { domainLimit: 2 }).status).toBe("held");
   });
 
+  it("checks drawn starts when there is no command to draw", () => {
+    const state = c.int().min(0).max(9);
+    const empty = c.machine("empty", { state, command: c.enum(["go"] as const), initialFrom: { schema: state }, update: s => ({ state: s }) });
+    const noCommand = { ...empty, command: c.variants("t", {}) as never } as typeof empty;
+    const report = v.simulateMachine(v.specifyMachine(noCommand, { invariants: [c.invariant<number>("below 8", s => s.$lt(8))] }), { seed: 3, runs: 200 });
+    expect(report.status).toBe("broken");
+    expect(report.reason).toBe("Initial state violates below 8");
+  });
+
   it("rejects a where that returns nothing", () => {
     const state = c.int().min(0).max(1);
     expect(() => c.machine("w", { state, command: idle, initialFrom: { schema: state, where: () => undefined }, update: s => ({ state: s }) })).toThrow("must return a condition");

@@ -3,6 +3,7 @@
 // evaluated by TLC and compared with what `evaluateCommand` reads off the machine, written by the renderer below. The renderer
 // is not the translator's `value`: a fault in how the translator writes a value or a rule shows up as a pair that disagrees,
 // not as the same fault on both sides.
+import { SpecificationError } from "./behavior.js";
 import { listedStarts } from "./initial.js";
 import { check, formatValue } from "tla-ts";
 import { domainOf } from "./domain.js";
@@ -141,7 +142,13 @@ export async function validateTranslation<State, Command>(
   const domainLimit = options.domainLimit ?? 10000;
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
   const states = domainOf(machine.state as never, domainLimit).values as State[];
-  const { states: reached, complete } = reachable(machine, commands, limit, domainLimit);
+  let walked: ReturnType<typeof reachable<State, Command>>;
+  try { walked = reachable(machine, commands, limit, domainLimit); }
+  catch (error) {
+    if (error instanceof SpecificationError) return { kind: "unvalidated", reason: `the translation could not be validated: ${error.message}` };
+    throw error;
+  }
+  const { states: reached, complete } = walked;
   const total = reached.length * commands.length;
   // A spread over every pair rather than the first ones, so that a late state or command is tried too; only the pairs chosen are made, since there may be hundreds of millions.
   const count = Math.min(total, limit);

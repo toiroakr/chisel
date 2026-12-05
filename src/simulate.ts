@@ -211,8 +211,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
     if (specification.machine.initialFrom !== undefined) {
-      const first = startChecked(drawStart(specification.machine, random)(), 1);
-      if (first !== undefined && first !== "skip") return first;
+      const startDraw = drawStart(specification.machine, random);
+      for (let run = 0; run < runs; run++) {
+        const refused = startChecked(startDraw(), 0);
+        if (refused !== undefined && refused !== "skip") return refused;
+      }
     }
     return report(0);
   }

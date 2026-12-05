@@ -42,7 +42,7 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number)
   if (from === undefined) return { status: "listed", states: machine.initial };
   // `domainOf` counts the candidates it tries (a placeholder and each border beside the values) against its limit, so it is asked for `limit` and a margin
   // and the distinct values it lists are counted here: a schema of exactly `limit` values is then told from one of more.
-  const domain = domainOf(from.schema as AnySchema, limit + 64, from.where === undefined ? [] : constantsOf([from.where as never]));
+  const domain = domainOf(from.schema as AnySchema, Math.min(limit + 64, Number.MAX_SAFE_INTEGER), from.where === undefined ? [] : constantsOf([from.where as never]));
   if (!domain.exhaustive || domain.values.length > limit) {
     const size = sizeOf(from.schema as AnySchema, limit);
     return { status: "too many", reason: `initialFrom of ${machine.name} has ${size === undefined ? `more than ${limit}` : size.toString()} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
