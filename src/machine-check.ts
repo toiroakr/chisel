@@ -198,7 +198,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
-    ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry }) };
+    ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry.map(item => ({ names: [...item.names], ...item.keys === undefined ? {} : { keys: [...item.keys] }, ...item.values === undefined ? {} : { values: [...item.values] }, ...item.commands === undefined ? {} : { commands: [...item.commands] } })) }) };
 }
 
 const SYMMETRY_SAMPLE = 64;
@@ -214,9 +214,10 @@ const symmetriesOf = (specification: { readonly name: string; readonly symmetry?
 function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, declared: readonly Symmetry[],
   laws: readonly { readonly kind: string; readonly name: string; readonly holds: unknown }[]) {
   const symmetries = compileSymmetry(machine.name, declared);
-  const states = [...machine.initial, ...domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE).values as State[]];
-  const commands = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE).values;
-  const nowhere = unreached(declared, states, commands);
+  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE), commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE);
+  const states = [...machine.initial, ...stateDomain.values as State[]];
+  const commands = commandDomain.values;
+  const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !isVariantsSchema(machine.state as AnySchema), commands: commandDomain.exhaustive });
   if (nowhere !== undefined) throw new SpecificationError(`Machine ${machine.name} symmetry: ${nowhere}`);
   for (const state of states) {
     for (const permutation of symmetries.tested) {
@@ -522,9 +523,10 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
     const start = startOf(index);
     if (symmetries !== undefined && (index < SYMMETRY_SAMPLE || index % 1021 === 0)) {
       const tagOfCommand = (command: Command) => tagOf(specification.machine.command as never, command);
-      const gap = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined) ??
-        updateGap(symmetries, specification.machine, { transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits: { maxCommands, maxOutcomes, crashes: specification.crashes } }, current, commandList);
-      if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: `The declared symmetry does not hold: ${gap}`, ...reachedOf(false) };
+      const unsymmetric = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined);
+      const gap = unsymmetric !== undefined ? `The declared symmetry does not hold: ${unsymmetric}` :
+        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits: { maxCommands, maxOutcomes, crashes: specification.crashes } }, current, commandList);
+      if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
     }
     if (!liveness) queue.release(index);
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.

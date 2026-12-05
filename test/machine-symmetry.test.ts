@@ -89,10 +89,14 @@ describe("a declared symmetry", () => {
     const run = reduced.counterexample!;
     expect(run.start).toStrictEqual((deploy(names).machine as any).initial[0]);
     let state: unknown = run.start;
+    const replayed: unknown[] = [];
     for (const command of run.commands) {
-      state = c.runMachine((deploy(names).machine as any), state as never, command as never).state;
+      const result = c.runMachine((deploy(names).machine as any), state as never, command as never);
+      replayed.push(...result.steps);
+      state = result.state;
     }
     expect(JSON.stringify(state)).toBe(JSON.stringify(run.steps.at(-1)!.after));
+    expect(replayed).toStrictEqual(run.steps);
     expect(run.steps.every((step: any, at: number) => at === 0 ? deepEqualJson(step.before, run.start) : deepEqualJson(step.before, run.steps[at - 1]!.after))).toBe(true);
   });
   it("finds a goal as the full search does", () => {
@@ -130,6 +134,12 @@ describe("a symmetry is checked, not trusted", () => {
     // Without the declaration the same machine is just searched.
     expect(v.checkMachine(deploy(names, {}, "B"), { maxStates: 100000 }).status).toBe("held");
   });
+  it("keeps the declaration as it was written, whatever the caller changes afterwards", () => {
+    const written = [{ names: ["A", "B"], keys: ["tables"], commands: ["table"] }];
+    const specification = deploy(["A", "B"], { symmetry: written });
+    written[0]!.names.length = 0;
+    expect(v.checkMachine(specification, { maxStates: 100000 })).toMatchObject({ status: "held", states: 52 });
+  });
   it("refuses a declaration that is not one", () => {
     const base = (symmetry: readonly v.Symmetry[], more: Parameters<typeof v.specifyMachine>[1] = {}) => () => deploy(["A", "B", "C"], { symmetry, ...more });
     expect(base([{ names: ["A"], keys: ["tables"] }])).toThrow("at least two names");
@@ -137,7 +147,9 @@ describe("a symmetry is checked, not trusted", () => {
     expect(base([{ names: ["A", "B"] }])).toThrow("says nowhere that its names occur");
     expect(base([{ names: ["A", "B"], keys: ["tables"] }, { names: ["B", "C"], keys: ["tables"] }])).toThrow("another symmetry exchanges too");
     expect(base([{ names: ["A", "B"], keys: ["nowhere"] }])).toThrow("path nowhere leads nowhere");
-    expect(base([{ names: ["A", "B"], values: ["tables.A.flagged"] }])).toThrow("not to a string");
+    expect(base([{ names: ["A", "B"], values: ["tables.{}.flagged"] }])).toThrow("not to a string");
+    expect(base([{ names: ["A", "B"], keys: ["tables", "tables"] }])).toThrow("lists the path tables twice");
+    expect(base([{ names: ["A", "B"], values: ["tables.A.phase"] }])).toThrow("steps through A, a name it exchanges");
     expect(base([{ names: ["A", "B"], keys: ["tables..x"] }])).toThrow("not field names joined");
     expect(base([{ names: ["A", "B", "C", "D", "E", "F", "G", "H"], keys: ["tables"] }])).toThrow("more than 5040");
     expect(base(symmetric(["A", "B", "C"]), { liveness: [v.always("any", (state: any) => state.tables.A.flagged.$eq(true).$or(state.tables.A.flagged.$eq(false)))] })).toThrow("cannot be checked with symmetry");

@@ -81,8 +81,14 @@ export function compileSymmetry(machine: string, declared: readonly Symmetry[], 
       seen.add(name);
     }
     if ((symmetry.keys?.length ?? 0) + (symmetry.values?.length ?? 0) + (symmetry.commands?.length ?? 0) === 0) throw new SpecificationError(`${where} says nowhere that its names occur: give keys, values or commands`);
-    for (const path of [...symmetry.keys ?? [], ...symmetry.values ?? [], ...symmetry.commands ?? []]) {
-      if (typeof path !== "string" || segmentsOf(path).some(segment => segment === "")) throw new SpecificationError(`${where} has the path ${JSON.stringify(path)}, which is not field names joined by "."`);
+    for (const list of [symmetry.keys ?? [], symmetry.values ?? [], symmetry.commands ?? []]) {
+      const repeated = list.find((path, at) => list.indexOf(path) !== at);
+      if (repeated !== undefined) throw new SpecificationError(`${where} lists the path ${repeated} twice, which would rename its names there and back`);
+      for (const path of list) {
+        if (typeof path !== "string" || segmentsOf(path).some(segment => segment === "")) throw new SpecificationError(`${where} has the path ${JSON.stringify(path)}, which is not field names joined by "."`);
+        const named = segmentsOf(path).find(segment => symmetry.names.includes(segment));
+        if (named !== undefined) throw new SpecificationError(`${where} has the path ${path}, which steps through ${named}, a name it exchanges: reach every value with {} instead, since a path that names one item is renamed with it`);
+      }
     }
     for (let count = symmetry.names.length; count > 1; count--) total *= count;
     if (total > limit) throw new SpecificationError(`${where} brings the permutations to ${total}, more than ${limit}`);
@@ -107,11 +113,12 @@ export function compileSymmetry(machine: string, declared: readonly Symmetry[], 
 }
 
 // Whether `path` of some sample is a place a name can be (a declaration that reaches nothing would exchange nothing and say nothing).
-export function unreached(declared: readonly Symmetry[], states: readonly unknown[], commands: readonly unknown[]): string | undefined {
+export function unreached(declared: readonly Symmetry[], states: readonly unknown[], commands: readonly unknown[], exhaustive: { readonly states: boolean; readonly commands: boolean }): string | undefined {
   for (const symmetry of declared) {
     const text = (found: unknown) => typeof found === "string";
     for (const [what, paths, samples, leaf] of [["state", symmetry.keys, states, isPlain], ["state", symmetry.values, states, text], ["command", symmetry.commands, commands, text]] as const) {
-      for (const path of paths ?? []) if (samples.length > 0 && !samples.some(sample => leadsTo(sample, segmentsOf(path), leaf))) return `${what} path ${path} leads nowhere in the ${what}s it was tried on, or not to ${leaf === isPlain ? "an object" : "a string"}`;
+      // A sample cut off at its limit may leave out the case that holds the path, so only a whole domain can say it leads nowhere.
+      for (const path of paths ?? []) if (samples.length > 0 && (what === "state" ? exhaustive.states : exhaustive.commands) && !samples.some(sample => leadsTo(sample, segmentsOf(path), leaf))) return `${what} path ${path} leads nowhere in the ${what}s it was tried on, or not to ${leaf === isPlain ? "an object" : "a string"}`;
     }
   }
   return undefined;
@@ -162,11 +169,25 @@ export function lawGap(symmetries: Symmetries, laws: readonly Law[], state: unkn
 
 // What the update, the transitions and the preconditions answer for a state and for its image under each permutation, which must be the images of one another.
 export function updateGap<State, Command>(symmetries: Symmetries, machine: Machine<State, Command>, laws: {
+  readonly laws: readonly Law[];
   readonly transitions: readonly Transition[];
   readonly requires: Readonly<Record<string, unknown>>;
   readonly tagOf: (command: Command) => string | undefined;
   readonly limits: { readonly maxCommands: number; readonly maxOutcomes: number; readonly crashes: boolean };
 }, state: State, commands: readonly Command[]): string | undefined {
+  try {
+    const found = compared(symmetries, machine, laws, state, commands);
+    return found === undefined ? undefined : found.startsWith(INCOMPLETE) ? found.slice(INCOMPLETE.length) : `The declared symmetry does not hold: ${found}`;
+  } catch (error) {
+    if (error instanceof EvaluationLimit) return `The declared symmetry could not be compared: ${error.message}`;
+    throw error;
+  }
+}
+
+// Marks a comparison a limit cut short, which says nothing against the declaration but leaves the check undetermined.
+const INCOMPLETE = "\u0001";
+
+function compared<State, Command>(symmetries: Symmetries, machine: Machine<State, Command>, laws: Parameters<typeof updateGap<State, Command>>[2], state: State, commands: readonly Command[]): string | undefined {
   for (const permutation of symmetries.tested) {
     const parsed = machine.state.parse(permutation.state(state));
     if (!parsed.success) return `Symmetry ${permutation.label} takes ${show(state)} to ${show(permutation.state(state))}, which the state schema refuses: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`;
@@ -177,7 +198,9 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
       const plain = runMachineOutcomes(machine, state, command, laws.limits);
       const mirrored = runMachineOutcomes(machine, parsed.value, parsedCommand.value, laws.limits);
       const where = `Command ${show(command)} from ${show(state)} under ${permutation.label}`;
-      if (plain.some(outcome => outcome.error instanceof MachineLimitError) || mirrored.some(outcome => outcome.error instanceof MachineLimitError)) continue;
+      if (plain.some(outcome => outcome.error instanceof MachineLimitError) || mirrored.some(outcome => outcome.error instanceof MachineLimitError)) {
+        return `${INCOMPLETE}The declared symmetry could not be compared: ${where} reached maxCommands (${laws.limits.maxCommands}) or maxOutcomes (${laws.limits.maxOutcomes}) on one side`;
+      }
       if (plain.length !== mirrored.length) return `${where}: the update has ${plain.length} outcomes for the state and ${mirrored.length} for its image`;
       for (const [at, outcome] of plain.entries()) {
         const other = mirrored[at]!;
@@ -187,6 +210,9 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
           return `${where}: the update answers ${show(outcome.result.state)}, whose image is ${show(permutation.state(outcome.result.state))}, but for the image of the state it answers ${show(other.result!.state)}`;
         }
         for (const step of outcome.result.steps) {
+          // An invariant is held to every state a command passes through, so an intermediate state that tells the names apart counts too.
+          const between = lawGap(symmetries, laws.laws, step.after, permutation);
+          if (between !== undefined) return between;
           for (const transition of laws.transitions) {
             const was = refusedBy(transition, machine.name, step.before, step.after) !== undefined;
             const is = refusedBy(transition, machine.name, permutation.state(step.before), permutation.state(step.after)) !== undefined;
@@ -194,16 +220,20 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
           }
         }
       }
-      const tag = laws.tagOf(command);
+      const tag = laws.tagOf(command), movedTag = laws.tagOf(parsedCommand.value);
       const precondition = tag === undefined ? undefined : laws.requires[tag];
-      if (precondition !== undefined) {
-        let was: boolean, is: boolean;
-        try { was = checks(precondition, { state, command }); is = checks(precondition, { state: parsed.value, command: parsedCommand.value }); }
-        catch (error) {
+      const mirroredPrecondition = movedTag === undefined ? undefined : laws.requires[movedTag];
+      if (precondition !== undefined || mirroredPrecondition !== undefined) {
+        // A command's image may be another command, with a precondition of its own, so each side is held to its own.
+        let was = true, is = true;
+        try {
+          if (precondition !== undefined) was = checks(precondition, { state, command });
+          if (mirroredPrecondition !== undefined) is = checks(mirroredPrecondition, { state: parsed.value, command: parsedCommand.value });
+        } catch (error) {
           if (error instanceof EvaluationLimit) continue;
           throw error;
         }
-        if (was !== is) return `The precondition of ${tag} is not symmetric under ${permutation.label}: it ${was ? "holds" : "fails"} for ${show(command)} in ${show(state)} and ${is ? "holds" : "fails"} for their images${mentioned(symmetries, precondition)}`;
+        if (was !== is) return `The precondition of ${tag ?? "the command"} is not symmetric under ${permutation.label}: it ${was ? "holds" : "fails"} for ${show(command)} in ${show(state)} and ${is ? "holds" : "fails"} for their images${mentioned(symmetries, precondition ?? mirroredPrecondition)}`;
       }
     }
   }
