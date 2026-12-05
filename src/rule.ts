@@ -166,6 +166,7 @@ type TermOperator =
   | "$eq"
   | "$ne"
   | "$length"
+  | "$at"
   | "$trim"
   | "$lowercase"
   | "$uppercase"

@@ -15,6 +15,7 @@ import { formatTypeScriptValue } from "./codegen.js";
 import { deepEqual } from "./equal.js";
 import { interpret, nodeOf } from "./model.js";
 import type { Condition, Rule, TermOf } from "./rule.js";
+import { registerAt } from "./at-term.js";
 import { copyOf, holds, isDecimal, rootTerm, selfTerm } from "./rule.js";
 export { copyOf };
 import { object } from "./schema.js";
@@ -81,6 +82,7 @@ export interface Transition extends LawNotes {
 // Holds of every state the world reaches.
 export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check, notes?: LawNotes): Invariant {
   const kept = lawNotes(name, notes);
+  registerAt();
   return { kind: "invariant", name, holds: condition(selfTerm<T>()), ...kept };
 }
 
@@ -107,6 +109,7 @@ export function transition(
 ): Transition {
   const notes = lawNotes(name, (typeof second === "function" ? third : fourth) as LawNotes | undefined);
   const condition = (typeof second === "function" ? second : third) as (before: never, after: never) => Check;
+  registerAt();
   const holds = condition(rootTerm("before") as never, rootTerm("after") as never);
   if (typeof second === "function") return { kind: "transition", name, holds, ...notes };
   if (second.each.length === 0) throw new SpecificationError(`Transition ${name} names no field to pair records in`);

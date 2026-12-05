@@ -3,6 +3,8 @@
 A machine that walks a list by a position kept in its state (a list of steps and the index of the current one) reads the current element with `$at`:
 
 ```ts
+import * as c from "@toiroakr/chisel/runtime";
+
 const State = c.object({ steps: c.array(c.object({ done: c.boolean() })).max(3), i: c.int().min(0).max(3) });
 
 c.machine("walk", {
@@ -28,14 +30,16 @@ Today's behaviour of a constant index, which `$at` keeps (observed with `xs[2]` 
 ## Back ends
 
 - `checkMachine` and `runMachine` (including the fast path of `src/machine-fast.ts`) read it directly.
-- `checkMachineTla` writes `steps[i + 1]` (TLA+ sequences start at 1). A comparison is written `~(0 <= i /\ i < Len(steps)) \/ (steps[i + 1].done = TRUE)` so that an index outside the list holds, as in TypeScript. A value written into the next state out of range is a TLC evaluation error, which is `undetermined`, never a disagreement. Lists that may be left out, and elements that are not an integer, a boolean, a string or an enum, are refused by name (`undetermined`). A constant index, `state.steps[0]`, is still not translated (the field is written `["0"]`, a string key on a sequence, and TLC answers `undetermined`).
+- `checkMachineTla` writes `steps[i + 1]` (TLA+ sequences start at 1). A comparison is written `~(i \in Int /\ 0 <= i /\ i < Len(steps)) \/ (steps[i + 1].done = TRUE)` so that an index outside the list holds, as in TypeScript. A value written into the next state out of range is a TLC evaluation error, which is `undetermined`, never a disagreement. Lists and indexes that may be left out, and elements that are not an integer, a boolean, a string or an enum, are refused by name (`undetermined`). A constant index, `state.steps[0]`, is still not translated (the field is written `["0"]`, a string key on a sequence, and TLC answers `undetermined`).
 - `proveMachine` writes the same text, but its proof engine answers `undetermined` (`Invalid string length`) for the machine above with or without `$at` (`test/array-index.test.ts` compares it with the same machine that has no `$at`), so no proof is claimed.
-- `proveMachineWithLean` answers `undetermined` naming `the element of $.state.steps picked by an index`: Lean holds the list as a `List`, and an index outside it needs an `Option`, which the proof does not model.
+- `proveMachine(specification, { backend: "lean" })` answers `undetermined` naming `the element of $.state.steps picked by an index`: Lean holds the list as a `List`, and an index outside it needs an `Option`, which the proof does not model.
 
 ## What it reads
 
 `pathsRead` of a rule holding `$at` names the list and the index (`steps`, `i`), so an analysis that asks what a law reads (the `symmetry` check of `specifyMachine`, for one) is told no less than it was for a branch per index. `describeRule` writes it `$.steps[$.i].done == true`.
 
 ## Limits
+
+The term of an element answers the comparisons, `$length()`, the string transforms and fields; `$plus`, `$all`, `$includes` and a nested `$at` on it throw a message naming the operation, though the type of the element advertises them. Reading a field of the element does not go through the absence check (`leftOutReadIn` does not step through arrays, for a constant index either).
 
 `$at` is built when `machine` is called (`src/at-term.ts` registers it there, so a bundle that never builds a machine does not hold it). It is meant for machines: in a behavior's guard or `refine` rule the analyses of `/full` were not written for it and are not tested with it.

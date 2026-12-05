@@ -117,3 +117,18 @@ describe("what an indexed term reads", () => {
     expect(describeRule(rule)).toBe("$.steps[$.i].done == true");
   });
 });
+
+describe("an index the translation must not misread", () => {
+  it("is registered by invariant(), declared before any machine", () => {
+    const law = c.invariant<S>("early", state => state.steps.$at(state.i).done.$eq(true));
+    expect((law.holds as { kind: string }).kind).toBe("compare");
+  });
+  it("is refused by TLA+ where the index may be left out, and guarded to whole numbers", async () => {
+    const Maybe = c.object({ steps: c.array(c.boolean()).max(2), i: c.int().min(0).max(1).optional() });
+    const machine = c.machine("maybe", { state: Maybe, command: Command, initial: [{ steps: [true], i: 0 }], update: state => ({ state: { steps: state.steps, i: state.i } }) as never });
+    const spec = v.specifyMachine(machine as never, { invariants: [c.invariant<c.Infer<typeof Maybe>>("done", state => state.steps.$at(state.i as never).$eq(true))] });
+    const result = await v.checkMachineTla(spec);
+    expect(result.status).toBe("undetermined");
+    expect(JSON.stringify(result)).toContain("index that is always present");
+  });
+});

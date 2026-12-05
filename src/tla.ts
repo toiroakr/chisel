@@ -14,7 +14,7 @@ import type { LawNotes } from "./world.js";
 import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
-import { isDecimal, isTerm, partsOfMeasure, termData } from "./rule.js";
+import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { AtTermData, Rule, TermData } from "./rule.js";
@@ -896,8 +896,9 @@ export class Compiler {
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
   private mayBeLeftOut(path: readonly string[]): boolean {
-    let schema: AnySchema | undefined = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : undefined;
-    for (const key of path.slice(1)) {
+    const rooted = path[0] === "state" || path[0] === "command";
+    let schema: AnySchema | undefined = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : this.atState ? this.stateSchema : undefined;
+    for (const key of rooted ? path.slice(1) : path) {
       if (schema?.kind === "optional") return true;
       schema = schema?.kind === "object" ? (schema as ObjectSchema<ObjectShape>).shape[key] : undefined;
     }
@@ -1260,6 +1261,7 @@ export class Compiler {
     const where = `${["$", ...data.list].join(".")}.$at(${["$", ...(data.index.kind === "position" ? data.index.path : [])].join(".")})`;
     const list = this.schemaRead(data.list, names);
     if (list?.kind !== "array" || this.mayBeLeftOutRead(data.list)) throw new SpecificationError(`TLA+ translation reads ${where} only of a list that is always present`);
+    if (pathsOf(data.index).some(path => this.mayBeLeftOutRead(path))) throw new SpecificationError(`TLA+ translation reads ${where} only by an index that is always present`);
     let leaf = (list as ArraySchema<unknown>).element as AnySchema;
     for (const key of data.rest) {
       if (leaf.kind !== "object" || !Object.hasOwn((leaf as ObjectSchema<ObjectShape>).shape, key)) throw new SpecificationError(`TLA+ translation reads ${where}.${data.rest.join(".")} only through the fields its elements declare`);
@@ -1274,7 +1276,7 @@ export class Compiler {
     const array = this.position(data.list, "value", names);
     const index = this.term(data.index, names);
     const read = data.rest.reduce((current, part) => `${current}${access(part)}`, `${array}[${index} + 1]`);
-    return { text: partsOfMeasureLength(data.measure) ? `Len(${read})` : read, inRange: `(0 <= ${index} /\\ ${index} < Len(${array}))`, leaf };
+    return { text: partsOfMeasureLength(data.measure) ? `Len(${read})` : read, inRange: `(${index} \\in Int /\\ 0 <= ${index} /\\ ${index} < Len(${array}))`, leaf };
   }
 
   private mayBeLeftOutRead(path: readonly string[]): boolean {
