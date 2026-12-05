@@ -16,6 +16,8 @@ import { SpecificationError } from "./behavior.js";
 import { mutationsOf } from "./mutate.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { simulateMachine } from "./simulate.js";
+import { groupStarts } from "./machine-groups.js";
+import type { StartGroups } from "./machine-groups.js";
 
 export interface MachineSpecification<State, Command> {
   readonly kind: "machine-specification";
@@ -223,6 +225,9 @@ export interface MachineReport<State, Command> {
   // state shares is never explored, so `held` and `unreached` hold unless that happened, which has probability at most `collisionBound`
   // (n (n - 1) / 2^129 for the n states and transitions seen, if the hash spreads the states uniformly). A counterexample is never in doubt: it is a real run, if not a shortest one.
   readonly fingerprint?: { readonly bits: 128; readonly collisionBound: number };
+  // Only when the starts fell into more than one group (they differ in a field no command changes): each group was searched on its own, and its states dropped
+  // when it was done. `largest` is the most states one group reached, which is what the search held at once.
+  readonly groups?: { readonly count: number; readonly largest: number };
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -305,6 +310,18 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     const { mutate: _mutate, maxMutants, ...rest } = options;
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
+  const grouped = groupStarts(specification.machine);
+  if (grouped === undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
+  const parts = grouped.groups.map((_, index) => {
+    const report = exploreGroup(specification, grouped, index, options);
+    return report === undefined ? undefined : { summary: summaryOf(specification, report), report: () => report };
+  });
+  if (parts.some(part => part === undefined)) return explore(specification, options);
+  return mergedParts(specification, parts as Part<State, Command>[], options) ?? explore(specification, options);
+}
+
+// What a search of `specification` as given finds, the starts in one queue.
+function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = []): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -385,8 +402,8 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
       incomplete ??= error.message;
       continue;
     }
-    if (broken) return { status: "broken", states: 0, transitions: 0,
-      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) };
+    if (broken) return ranked({ status: "broken", states: 0, transitions: 0,
+      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) }, -1, start);
     if (contains(start)) continue;
     if (stateCount === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`;
@@ -467,12 +484,12 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
           moves = undefined;
           continue;
         }
-        if (broken || (failure && !(failure instanceof MachineLimitError))) return {
+        if (broken || (failure && !(failure instanceof MachineLimitError))) return ranked({
           status: "broken", states: stateCount, transitions,
           counterexample: { start: start, ...trace(index, command, steps),
             reason: broken?.reason ?? (failure instanceof Error ? failure.message : String(failure)), ...notesOfLaw(broken?.law) },
           ...reachedOf(false),
-        };
+        }, queue.depth(index), start);
         if (failure instanceof MachineLimitError) {
           incomplete ??= failure.message;
           moves = undefined;
@@ -514,6 +531,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
           omitted = true;
           continue;
         }
+        if (held.length > 0 && !held.every(key => deepEqual((next as Record<string, unknown>)[key], (start as Record<string, unknown>)[key]))) throw new GroupEscape();
         remember(next, identity);
         const stored = kept(next, identity);
         queue.push(stored.stored, { depth: queue.depth(index) + 1, root: queue.root(index), parent: index, command: commandIndex, outcome: outcomeIndex, ...stored.key === undefined ? {} : { key: stored.key } });
@@ -533,8 +551,8 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
       }
-      if (terminal === false) return { status: "broken", states: stateCount, transitions,
-        counterexample: { start: start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) };
+      if (terminal === false) return ranked({ status: "broken", states: stateCount, transitions,
+        counterexample: { start: start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) }, queue.depth(index), start);
     }
   }
   if (liveness) {
@@ -594,6 +612,98 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   return incomplete === undefined
     ? { status: "held", states: stateCount, transitions, ...matrix(), ...reachedOf(true) }
     : { status: "undetermined", states: stateCount, transitions, reason: incomplete, ...matrix(), ...reachedOf(false) };
+}
+
+// A group is only searched alone while the update leaves the constant fields as the analysis read it; a state that differs in one sends the search back to the one queue.
+class GroupEscape extends Error {}
+
+// Where a violation was found, to put two groups' in the order the one queue finds them: the depth of the state being expanded (-1 for a start) and the start it comes from.
+const RANKS = new WeakMap<object, { readonly depth: number; readonly start: unknown }>();
+function ranked<Report extends object>(report: Report, depth: number, start: unknown): Report {
+  RANKS.set(report, { depth, start });
+  return report;
+}
+
+function exploreGroup<State, Command>(specification: MachineSpecification<State, Command>, grouped: StartGroups<State>, index: number, options: MachineCheckOptions): MachineReport<State, Command> | undefined {
+  try { return explore({ ...specification, machine: { ...specification.machine, initial: grouped.groups[index]! } }, options, grouped.constants); }
+  catch (error) {
+    if (error instanceof GroupEscape) return undefined;
+    throw error;
+  }
+}
+
+// What a group's search found, as plain data (it crosses a worker's boundary). A rank is [depth, index of the start in `initial`].
+export interface GroupSummary {
+  readonly status: MachineReport<unknown, unknown>["status"];
+  readonly states: number;
+  readonly transitions: number;
+  readonly rank?: readonly [number, number];
+  readonly goals: readonly { readonly status: "reached" | "unreached" | "undetermined"; readonly rank?: readonly [number, number] }[];
+}
+
+function summaryOf<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>): GroupSummary {
+  const order = (start: unknown) => specification.machine.initial.indexOf(start as State);
+  const found = report.status === "broken" ? RANKS.get(report) : undefined;
+  return { status: report.status, states: report.states, transitions: report.transitions,
+    ...found === undefined ? {} : { rank: [found.depth, order(found.start)] as const },
+    goals: (report.reached ?? []).map(goal => ({ status: goal.status,
+      ...goal.trace === undefined ? {} : { rank: [goal.trace.commands.length - 1, order(goal.trace.start)] as const } })) };
+}
+
+interface Part<State, Command> { readonly summary: GroupSummary; readonly report: () => MachineReport<State, Command> }
+
+const before = (left: readonly [number, number], right: readonly [number, number]) => left[0] < right[0] || (left[0] === right[0] && left[1] < right[1]);
+
+// The report of the one queue, from the groups' (undefined where only the one queue can say: a group cut off by a limit, or states past maxStates in all).
+function mergedParts<State, Command>(specification: MachineSpecification<State, Command>, parts: readonly Part<State, Command>[], options: MachineCheckOptions): MachineReport<State, Command> | undefined {
+  if (parts.some(part => part.summary.status === "undetermined")) return undefined;
+  const states = parts.reduce((sum, part) => sum + part.summary.states, 0);
+  if (states > positiveLimit(options.maxStates, 10000, "maxStates")) return undefined;
+  const transitions = parts.reduce((sum, part) => sum + part.summary.transitions, 0);
+  const winner = parts.filter(part => part.summary.status === "broken").reduce<Part<State, Command> | undefined>((best, part) =>
+    best === undefined || before(part.summary.rank!, best.summary.rank!) ? part : best, undefined);
+  const exhaustive = winner === undefined;
+  const reached = specification.reaches.length === 0 ? {} : { reached: specification.reaches.map((goal, at) => {
+    // A goal found after the violation, in the one queue, was never found.
+    const finds = parts.filter(part => part.summary.goals[at]?.status === "reached" && (winner === undefined || part === winner || before(part.summary.goals[at]!.rank!, winner.summary.rank!)));
+    const first = finds.reduce<Part<State, Command> | undefined>((best, part) => best === undefined || before(part.summary.goals[at]!.rank!, best.summary.goals[at]!.rank!) ? part : best, undefined);
+    if (first !== undefined) return { name: goal.name, ...notesOfLaw(goal), status: "reached" as const, trace: first.report().reached![at]!.trace! };
+    return { name: goal.name, ...notesOfLaw(goal), status: exhaustive && parts.every(part => part.summary.goals[at]?.status === "unreached") ? "unreached" as const : "undetermined" as const };
+  }) };
+  const groups = { count: parts.length, largest: Math.max(...parts.map(part => part.summary.states)) };
+  if (winner !== undefined) return { status: "broken", states, transitions, counterexample: winner.report().counterexample!, ...reached, groups };
+  return { status: "held", states, transitions, ...reached, groups };
+}
+
+// One group's search, for a worker that was handed the specification and the index: `undefined` where this machine has no groups (or the group's states left the constants), and the caller searches it whole.
+export function checkMachineGroup<State, Command>(specification: MachineSpecification<State, Command>, index: number, options: MachineCheckOptions = {}): GroupSummary | undefined {
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) return undefined;
+  const grouped = groupStarts(listed.specification.machine);
+  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
+  const report = exploreGroup(listed.specification, grouped, index, options);
+  return report === undefined ? undefined : summaryOf(listed.specification, report);
+}
+
+// `checkMachine` with the groups searched in parallel: `run(index)` searches one group elsewhere (a worker running `checkMachineGroup`) and the
+// winning violation and the goals' traces are then rebuilt here by searching only the groups they come from, so the report is the same whatever `jobs` is.
+export async function checkMachineParallel<State, Command>(specification: MachineSpecification<State, Command>,
+  options: MachineCheckOptions & { readonly jobs: number }, run: (index: number) => Promise<GroupSummary | undefined>): Promise<MachineReport<State, Command>> {
+  const { jobs, ...rest } = options;
+  positiveLimit(jobs, 1, "jobs");
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed || options.mutate || jobs === 1) return checkMachine(specification, rest);
+  const grouped = groupStarts(listed.specification.machine);
+  if (grouped === undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
+  const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(jobs, grouped.groups.length) }, async () => {
+    while (next < summaries.length) { const index = next++; summaries[index] = await run(index); }
+  }));
+  const parts = summaries.map((summary, index) => summary === undefined ? undefined : { summary, report: () => exploreGroup(listed.specification, grouped, index, rest)! });
+  const merged = parts.some(part => part === undefined) ? undefined : mergedParts(listed.specification, parts as Part<State, Command>[], rest);
+  const report = merged ?? explore(listed.specification, rest);
+  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
 }
 
 // The first command, after the shortest commands, at which the mutant does something other than the original, or whether there is none:
