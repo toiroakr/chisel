@@ -143,7 +143,7 @@ describe("an indexed comparison in the analyses of a behavior", () => {
       ensures: (clause: any) => [clause.always("small", (input: any, value: any) => value.xs.$at(input.i).$lt(3))],
     } as never);
     const specification = c.spec("indexed", { examples: c.examples(behavior as never, {} as never) } as never);
-    const report = await c.check(specification as never) as { ensures: { rules: { classification: string }[] } };
+    const report = await c.check(specification as never);
     expect(report.ensures.rules.map(rule => rule.classification)).toStrictEqual(["runtime only"]);
   });
 });
