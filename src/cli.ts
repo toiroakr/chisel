@@ -41,6 +41,7 @@ import type { GroupSummary } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
+import type { StateSpaceReport } from "./machine-space.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { toItf, type ItfTraceLike } from "./itf.js";
@@ -392,6 +393,7 @@ const modelCheckCommand = defineCommand({
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
+    stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
     only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition, reach goal or liveness property with this name (repeatable; not with --except)" }),
     except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition, reach goal and liveness property but the one with this name (repeatable; not with --only)" }),
   }),
@@ -410,6 +412,7 @@ const modelCheckCommand = defineCommand({
     if (args.sampleStarts !== undefined && (args.simulate || args.engine !== "chisel" || args.mutate)) throw new Error(`--sample-starts is only used with --engine chisel, without ${args.simulate ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if ((args.maxMemory !== undefined || args.fingerprint) && (simulating || args.engine !== "chisel")) throw new Error(`--max-memory and --fingerprint are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
+    if (args.stateSpace && (simulating || args.engine !== "chisel" || args.sampleStarts !== undefined)) throw new Error(`--state-space is only used with --engine chisel, without ${simulating ? "--simulate" : args.sampleStarts !== undefined ? "--sample-starts" : "--engine tla"}`);
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
@@ -449,6 +452,7 @@ const modelCheckCommand = defineCommand({
       ...(args.mutate ? { mutate: true } : {}),
       ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
       ...(args.fingerprint ? { fingerprint: true } : {}),
+      ...(args.stateSpace ? { stateSpace: true } : {}),
       ...(args.sampleStarts === undefined ? {} : { sampleStarts: args.sampleStarts, ...args.seed === undefined ? {} : { seed: args.seed } }),
     };
     const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
@@ -498,6 +502,12 @@ const modelCheckCommand = defineCommand({
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
       if ("groups" in report && report.groups) console.log(`  searched in ${(report.groups as { count: number }).count} groups of starts, the largest of ${(report.groups as { largest: number }).largest} states`);
       if ("symmetry" in report && report.symmetry) console.log(`  one state of each orbit of the ${(report.symmetry as { permutations: number }).permutations} permutations of the declared names (the declaration was checked on a sample, so held is not a proof)`);
+      const space = "stateSpace" in report ? report.stateSpace as StateSpaceReport | undefined : undefined;
+      if (space) {
+        console.log(`  state space of the ${space.states} states ${space.exhaustive ? "reached" : "reached so far (the search did not finish)"}:`);
+        for (const field of space.fields) console.log(`    ${field.name}: ${field.values} value${field.values === 1 ? "" : "s"}, multiplies the states by ${Number.isInteger(field.growth) ? field.growth : field.growth.toFixed(2)}${field.constant ? ", no command writes it" : ""}, ${field.read === "read" ? `read by ${field.readBy!.join(", ")}` : field.read === "unread" ? "no rule reads it" : "whether a rule reads it cannot be told"}`);
+        for (const line of space.advice) console.log(`  advice: ${line}`);
+      }
       if ("fingerprint" in report && report.fingerprint) {
         const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
