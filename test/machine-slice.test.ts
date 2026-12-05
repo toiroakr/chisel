@@ -7,7 +7,7 @@ const Command = c.variants("kind", { add: c.object({}), pay: c.object({}), log: 
 type Cmd = { kind: "add" } | { kind: "pay" } | { kind: "log"; text: "a" | "b" | "c" };
 interface Cart { items: number; paid: boolean; stamp: "x" | "y"; note: "a" | "b" | "c" | "none" }
 
-// A purchase part (items, paid) and a log part (stamp marks that an item was added, note keeps the last text) that no law reads.
+// A purchase part (items, paid) and a log part (stamp marks that an add command ran, note keeps the last text) that no law reads.
 const shop = (laws: Parameters<typeof v.specifyMachine>[1], bug = false) => v.specifyMachine(c.machine("shop", {
   state: c.object({ items: c.int().min(0).max(3), paid: c.boolean(), stamp: c.enum(["x", "y"] as const), note: c.enum(["a", "b", "c", "none"] as const) }),
   command: Command, initial: [{ items: 0, paid: false, stamp: "x", note: "none" }],
