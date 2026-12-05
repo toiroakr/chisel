@@ -80,7 +80,7 @@
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "^5.0.1",
     "esbuild": "0.28.2",
-    "pkg-pr-new": "0.0.94",
+    "pkg-pr-new": "0.0.95",
     "temporal-polyfill": "1.0.8",
     "typescript": "7.0.2",
     "vitest": "^5.0.1"
