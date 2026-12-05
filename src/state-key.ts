@@ -14,7 +14,10 @@ export function stateKeys(): {
   readonly of: (state: unknown) => { readonly key: string; readonly plain: boolean };
   readonly decode: (key: string) => unknown;
 } {
-  const shapes = new Map<string, number>();
+  // The key lists seen, as a tree walked one name at a time (no text is built to look one up) with the id a list that ends at a node was given.
+  type Shape = { readonly next: Map<string, Shape>; id?: number };
+  const shapes: Shape = { next: new Map() };
+  let shapeCount = 0, shapeNodes = 0;
   const lists: string[][] = [];
   const encode = (value: unknown): string | undefined => {
     switch (typeof value) {
@@ -39,10 +42,20 @@ export function stateKeys(): {
     if (prototype !== Object.prototype) return undefined;
     const names = Object.keys(value);
     if (Reflect.ownKeys(value).length !== names.length) return undefined;
-    const list = JSON.stringify(names);
-    let id = shapes.get(list);
-    if (id === undefined && shapes.size < SHAPE_LIMIT) { id = shapes.size; shapes.set(list, id); lists.push(names); }
-    let out = id === undefined ? `{=${list}` : `{${id}:`;
+    let shape: Shape | undefined = shapes;
+    for (const name of names) {
+      let step: Shape | undefined = shape.next.get(name);
+      if (step === undefined) {
+        // The tree is bounded too, not only the lists: one record with a million keys would otherwise grow it before a list is counted.
+        if (shapeCount >= SHAPE_LIMIT || shapeNodes >= SHAPE_LIMIT * 16) { shape = undefined; break; }
+        shapeNodes++;
+        shape.next.set(name, step = { next: new Map() });
+      }
+      shape = step;
+    }
+    let id = shape?.id;
+    if (shape !== undefined && id === undefined && shapeCount < SHAPE_LIMIT) { id = shape.id = shapeCount++; lists.push(names); }
+    let out = id === undefined ? `{=${JSON.stringify(names)}` : `{${id}:`;
     for (const name of names) {
       const part = encode((value as Record<string, unknown>)[name]);
       if (part === undefined) return undefined;
