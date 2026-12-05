@@ -411,7 +411,7 @@ const modelCheckCommand = defineCommand({
     if ((args.maxMemory !== undefined || args.fingerprint) && (simulating || args.engine !== "chisel")) throw new Error(`--max-memory and --fingerprint are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
-    if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
+    if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);

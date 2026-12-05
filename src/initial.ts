@@ -109,7 +109,7 @@ export function withStarts<T extends { readonly machine: Machine<any, any> }>(sp
   return { specification: { ...specification, machine: { ...machine, initial: starts.states } } };
 }
 
-// `count` distinct starts drawn from `initialFrom` with the draw `simulateMachine` makes (the same seed gives the same starts), for a machine whose starts
+// Up to `count` starts (a start drawn twice is kept once, so fewer may come back) drawn from `initialFrom` with the draw `simulateMachine` makes (the same seed gives the same starts), for a machine whose starts
 // are too many to list; `candidates` is how many the schema holds before `where`, as `startsOf` words it.
 export function sampledStarts<State>(machine: Machine<State, unknown>, count: number, seed: number): readonly State[] {
   const draw = drawStart(machine, mulberry32(seed));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import { sampledStarts } from "../src/initial.js";
 import { cli } from "../src/cli.js";
 import { runCommand } from "@politty/zod";
 import { resolve } from "node:path";
@@ -55,8 +56,9 @@ describe("checkMachine with sampleStarts, where the starts are too many to list"
     const calm = v.specifyMachine(ordered, { invariants: [c.invariant<S>("below nine", s => s.seq.$lt(9))] });
     const run = (seed: number) => v.checkMachine(calm, { ...limits, sampleStarts: 3, seed });
     expect(run(7)).toStrictEqual(run(7));
-    const starts = (seed: number) => v.simulateMachine(v.specifyMachine(ordered), { ...limits, seed, runs: 3, steps: 1 }).runs;
-    expect(starts(7)).toBe(3);
+    const drawn = (seed: number) => sampledStarts(ordered, 6, seed);
+    expect(drawn(7)).toStrictEqual(drawn(7));
+    expect(drawn(8)).not.toStrictEqual(drawn(7));
   });
 
   it("names a start whose search is cut off by maxStates", () => {

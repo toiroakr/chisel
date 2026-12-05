@@ -422,7 +422,7 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
     if (report.status === "undetermined") cut.push(`start ${index + 1} ${startText(start)} is cut off: ${report.reason ?? "undetermined"}`);
   }
   return { status: "undetermined", states, transitions, ...reached(), sample,
-    reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), each searched exhaustively, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
+    reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each searched exhaustively" : `${cut.length} of them cut off before the search ended`}, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
 }
 
 function startText(start: unknown): string {
