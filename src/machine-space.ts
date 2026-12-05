@@ -84,12 +84,14 @@ export function readsOf(laws: readonly Law[]): { readonly by: Map<string, string
 
 // What the update reads of each field, apart from a field reading itself to compute its own next value (`retries: state.retries + 1`, and a guard on that
 // value), which no other field, law or guard sees. Undefined where the update has a shape this does not read, or takes the whole state.
+// `fields` is every field read; `control` the ones read outside the expression of a field (a guard or choice over the whole update, `commands`, a bind);
+// `written` maps a field to the other fields its own expression reads.
 export function updateReads(update: unknown): { readonly fields: Set<string>; readonly control: Set<string>; readonly written: Map<string, Set<string>> } | undefined {
   const fields = new Set<string>();
   const control = new Set<string>();
   const written = new Map<string, Set<string>>();
   let readable = true;
-  const take = (value: unknown, own?: string, owner?: string): void => {
+  const take = (value: unknown, own?: string, writtenKey?: string): void => {
     const paths: (readonly string[])[] = [];
     try { pathsIn(value, paths); } catch (error) { if (error instanceof Unreadable) { readable = false; return; } throw error; }
     for (const path of paths) {
@@ -97,8 +99,8 @@ export function updateReads(update: unknown): { readonly fields: Set<string>; re
       if (field === WHOLE) readable = false;
       else if (field !== undefined && field !== own) {
         fields.add(field);
-        if (owner === undefined) control.add(field);
-        else written.set(owner, (written.get(owner) ?? new Set<string>()).add(field));
+        if (writtenKey === undefined) control.add(field);
+        else written.set(writtenKey, (written.get(writtenKey) ?? new Set<string>()).add(field));
       }
     }
   };

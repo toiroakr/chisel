@@ -2,7 +2,7 @@
 // A field is dropped only when the code was read to the end and proved it cannot matter (never from what the explored states happened to agree on).
 import { nodeOf } from "./model.js";
 import { isEffectRecord } from "./machine.js";
-import { isTerm } from "./rule.js";
+import { isTerm, termData } from "./rule.js";
 import type { AnySchema } from "./schema.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { fieldOf, isPlain, lawsOf, pathsIn, readsOf, Unreadable, updateReads, WHOLE } from "./machine-space.js";
@@ -45,14 +45,14 @@ function writesOf(update: unknown): Map<string, unknown[]> | undefined {
   return readable ? writes : undefined;
 }
 
-// What a dropped field's value may be built from: another value read as it stands, a constant, a choice, and a sum or difference. A field that is
-// bounded, or computed in any other way, can fail to parse or to compute at a value one representative of its states never takes, so it stays.
+// What a dropped field's value may be built from: another value read as it stands, a constant, or a choice between such. A field that is bounded, or computed
+// in any other way (a sum can pass the safe integers, which `int()` refuses), can fail to parse or to compute at a value one representative of its states never takes, so it stays.
 function plainWrite(value: unknown): boolean {
-  if (isTerm(value)) return true;
+  if (isTerm(value)) return termData(value).kind === "position";
   const node = nodeOf(value);
   if (node === undefined) return typeof value !== "function" && (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype && !Array.isArray(value));
   if (node.kind === "choose") return plainWrite(node.yes) && plainWrite(node.no);
-  return node.kind === "operation" && (node.operator === "add" || node.operator === "subtract") && plainWrite(node.left) && plainWrite(node.right);
+  return false;
 }
 
 const FREE_KINDS = new Set(["string", "boolean", "number", "integer", "enum", "literal"]);

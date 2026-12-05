@@ -5,16 +5,16 @@ import { sliceOf } from "../src/machine-slice.js";
 
 const Command = c.variants("kind", { add: c.object({}), pay: c.object({}), log: c.object({ text: c.enum(["a", "b", "c"] as const) }) });
 type Cmd = { kind: "add" } | { kind: "pay" } | { kind: "log"; text: "a" | "b" | "c" };
-interface Cart { items: number; paid: boolean; audits: number; note: "a" | "b" | "c" | "none" }
+interface Cart { items: number; paid: boolean; stamp: "x" | "y"; note: "a" | "b" | "c" | "none" }
 
-// A purchase part (items, paid) and a log part (audits counts every command, note keeps the last text) that no law reads.
+// A purchase part (items, paid) and a log part (stamp marks that an item was added, note keeps the last text) that no law reads.
 const shop = (laws: Parameters<typeof v.specifyMachine>[1], bug = false) => v.specifyMachine(c.machine("shop", {
-  state: c.object({ items: c.int().min(0).max(3), paid: c.boolean(), audits: c.int(), note: c.enum(["a", "b", "c", "none"] as const) }),
-  command: Command, initial: [{ items: 0, paid: false, audits: 0, note: "none" }],
+  state: c.object({ items: c.int().min(0).max(3), paid: c.boolean(), stamp: c.enum(["x", "y"] as const), note: c.enum(["a", "b", "c", "none"] as const) }),
+  command: Command, initial: [{ items: 0, paid: false, stamp: "x", note: "none" }],
   update: (state: any, command: any) => ({ state: {
     items: c.choose<number>(command.kind.$eq("add").$and(state.items.$lt(bug ? 3 : 2)), state.items.$plus(1), state.items),
     paid: c.choose<boolean>(command.kind.$eq("pay").$and(state.items.$gte(1)), true, state.paid),
-    audits: c.choose<number>(state.audits.$lt(3), state.audits.$plus(1), state.audits),
+    stamp: c.choose<"x" | "y">(command.kind.$eq("add"), "y", state.stamp),
     note: c.choose<"a" | "b" | "c" | "none">(command.kind.$eq("log"), command.text, state.note) } }),
 }) as never, laws);
 
@@ -32,8 +32,8 @@ describe("slicing by cone of influence", () => {
     const sliced = v.checkMachine(shop(laws), { slice: true });
     expect(sliced.status).toBe(full.status);
     expect(full.status).toBe("held");
-    expect(sliced.slice).toStrictEqual({ kept: ["items", "paid"], dropped: ["audits", "note"] });
-    expect(full.states).toBe(36);
+    expect(sliced.slice).toStrictEqual({ kept: ["items", "paid"], dropped: ["stamp", "note"] });
+    expect(full.states).toBe(20);
     expect(sliced.states).toBe(5);
   });
   it("finds the same shortest counterexample, as a run of the full machine", () => {
@@ -49,8 +49,8 @@ describe("slicing by cone of influence", () => {
   });
   it("keeps a field a kept field's update reads, and drops what only a dropped field reads", () => {
     const chain = (law: boolean) => v.specifyMachine(c.machine("chain", {
-      state: c.object({ a: c.boolean(), b: c.boolean(), z: c.int() }), command: c.enum(["go"] as const), initial: [{ a: false, b: false, z: 0 }],
-      update: (state: any) => ({ state: { a: c.choose<boolean>(state.b.$eq(true), true, state.a), b: true, z: c.choose<number>(state.z.$lt(5), state.z.$plus(1), state.z) } }),
+      state: c.object({ a: c.boolean(), b: c.boolean(), z: c.boolean() }), command: c.enum(["go"] as const), initial: [{ a: false, b: false, z: false }],
+      update: (state: any) => ({ state: { a: c.choose<boolean>(state.b.$eq(true), true, state.a), b: true, z: c.choose<boolean>(state.z.$eq(true), false, true) } }),
     }) as never, { invariants: law ? [v.invariant<{ a: boolean }>("a", state => state.a.$eq(true).$or(state.a.$eq(false)))] : [] });
     expect(v.checkMachine(chain(true), { slice: true }).slice).toStrictEqual({ kept: ["a", "b"], dropped: ["z"] });
   });
@@ -64,19 +64,26 @@ describe("slicing by cone of influence", () => {
     expect(bounded.status).toBe("broken");
     expect(bounded.slice).toStrictEqual({ kept: ["a", "n"], dropped: [], reason: expect.stringContaining("bounded") });
   });
+  it("keeps a counter, since a sum can pass the safe integers `int()` refuses", () => {
+    const counted = v.checkMachine(v.specifyMachine(c.machine("counted", {
+      state: c.object({ a: c.boolean(), n: c.int() }), command: c.enum(["go"] as const), initial: [{ a: false, n: 1 }],
+      update: (state: any) => ({ state: { a: true, n: state.n.$plus(state.n) } }),
+    }) as never, { invariants: [v.invariant<{ a: boolean }>("a", state => state.a.$eq(true).$or(state.a.$eq(false)))] }), { slice: true, maxStates: 100 });
+    expect(counted.slice).toMatchObject({ kept: ["a", "n"], dropped: [] });
+  });
   it("answers as before, with the reason, where a law takes the whole state or the update cannot be read", () => {
-    const whole = shop({ invariants: [v.invariant<unknown>("whole", state => (state as any).$ne({ items: 9, paid: true, audits: 0, note: "none" }))] });
+    const whole = shop({ invariants: [v.invariant<unknown>("whole", state => (state as any).$ne({ items: 9, paid: true, stamp: "x", note: "none" }))] });
     const { slice, ...rest } = v.checkMachine(whole, { slice: true });
     expect(rest).toStrictEqual(v.checkMachine(whole));
-    expect(slice).toMatchObject({ kept: ["items", "paid", "audits", "note"], dropped: [], reason: "a law takes the state as a whole" });
+    expect(slice).toMatchObject({ kept: ["items", "paid", "stamp", "note"], dropped: [], reason: "a law takes the state as a whole" });
     const readable = shop({ invariants: [unpaidEmpty] });
     const opaque = sliceOf({ ...readable, machine: { ...readable.machine, update: (() => ({})) as never } });
     expect(opaque).toMatchObject({ off: expect.stringContaining("update") });
   });
   it("is off with requires, whose check reads whether a field changed", () => {
     const report = v.checkMachine(v.specifyMachine(c.machine("gated", {
-      state: c.object({ a: c.boolean(), z: c.int() }), command: c.variants("kind", { go: c.object({}) }), initial: [{ a: false, z: 0 }],
-      update: (state: any) => ({ state: { a: true, z: c.choose<number>(state.z.$lt(3), state.z.$plus(1), state.z) } }),
+      state: c.object({ a: c.boolean(), z: c.boolean() }), command: c.variants("kind", { go: c.object({}) }), initial: [{ a: false, z: false }],
+      update: (state: any) => ({ state: { a: true, z: c.choose<boolean>(state.z.$eq(true), false, true) } }),
     }) as never, { requires: { go: () => true } as never }), { slice: true });
     expect(report.slice).toMatchObject({ dropped: [], reason: expect.stringContaining("requires") });
   });

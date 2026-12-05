@@ -430,17 +430,19 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   let states = 0, transitions = 0;
   const cut: string[] = [];
   const goals = specification.reaches.map(() => undefined as MachineTrace<State, Command> | undefined);
+  let slice: SliceReport | undefined;
   const reached = () => specification.reaches.length === 0 ? {} : { reached: specification.reaches.map((goal, at) => ({ name: goal.name, ...notesOfLaw(goal),
     ...goals[at] === undefined ? { status: "undetermined" as const } : { status: "reached" as const, trace: goals[at] } })) };
   for (const [index, start] of starts.entries()) {
     const report = search({ ...specification, machine: { ...machine, initial: [start] } }, rest);
     states += report.states;
     transitions += report.transitions;
+    slice ??= report.slice;
     report.reached?.forEach((goal, at) => { if (goal.trace !== undefined) goals[at] ??= goal.trace; });
     if (report.status === "broken") return { ...report, states, transitions, ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
     if (report.status === "undetermined") cut.push(`start ${index + 1} ${startText(start)} is cut off: ${report.reason ?? "undetermined"}`);
   }
-  return { status: "undetermined", states, transitions, ...reached(), sample,
+  return { status: "undetermined", states, transitions, ...reached(), sample, ...slice === undefined ? {} : { slice },
     reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each searched exhaustively" : `${cut.length} of them cut off before the search ended`}, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
 }
 
@@ -489,7 +491,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const keys = stateKeys();
   const symmetries = symmetriesOf(specification);
   // With a symmetry a state is known by its orbit: the key of the least image, and that image where the state is not plain data. The queue still holds the state itself.
-  const keyOf = (state: State): { readonly key: string; readonly plain: boolean; readonly image?: State } => project !== undefined ? keys.of(project(state)) : symmetries === undefined ? keys.of(state) : canonicalOf(symmetries, keys.of, state);
+  const keyOf = (state: State): { readonly key: string; readonly plain: boolean; readonly image?: State } => project !== undefined ? (projected => ({ ...keys.of(projected), image: projected as State }))(project(state)) : symmetries === undefined ? keys.of(state) : canonicalOf(symmetries, keys.of, state);
   const indexOf = (state: State, { key, plain, image = state } = keyOf(state)) => {
     if (options.fingerprint) return exactSeen.get(fingerprint(key));
     return plain ? exactSeen.get(key) : looseSeen.get(key)?.find(other => deepEqual(other.state, image))?.index;
