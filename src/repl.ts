@@ -1,4 +1,5 @@
 // The session behind `chisel repl`. CLI code only: nothing in the library entries imports it.
+import { listedStarts } from "./initial.js";
 import { decode, encode } from "./codec.js";
 import { domainOf } from "./domain.js";
 import { runMachine } from "./machine.js";
@@ -86,7 +87,7 @@ export async function runRepl(target: ReplTarget, lines: AsyncIterable<string>, 
 
   const commands: Record<string, (argument: string) => void> = {
     init: argument => {
-      const choices = machine.initial;
+      const choices = listedStarts(machine, "the repl");
       if (argument === "") {
         if (choices.length !== 1) {
           choices.forEach((state, index) => { const encoded = encode(machine.state, state); out(`${index}: ${compact(encoded.success ? encoded.value : state)}`); });

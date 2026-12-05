@@ -1,4 +1,5 @@
 import { checkMachine } from "./machine-check.js";
+import { withStarts } from "./initial.js";
 import { domainOf } from "./domain.js";
 import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
@@ -124,6 +125,9 @@ function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly
 }
 
 export async function proveMachineWithLean<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions = {}): Promise<LeanMachineProof> {
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed) return { status: "undetermined", backend: "lean", obligations: [], reason: listed.reason };
+  specification = listed.specification;
   const machine = specification.machine;
   const stateSchema = machine.state as unknown as AnySchema;
   const commandSchema = machine.command as unknown as AnySchema;

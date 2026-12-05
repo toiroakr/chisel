@@ -3,6 +3,7 @@
 // evaluated by TLC and compared with what `evaluateCommand` reads off the machine, written by the renderer below. The renderer
 // is not the translator's `value`: a fault in how the translator writes a value or a rule shows up as a pair that disagrees,
 // not as the same fault on both sides.
+import { listedStarts } from "./initial.js";
 import { check, formatValue } from "tla-ts";
 import { domainOf } from "./domain.js";
 import { evaluateCommand } from "./machine.js";
@@ -107,7 +108,7 @@ function reachable<State, Command>(machine: Machine<State, Command>, commands: r
     queue.push(state);
     return true;
   };
-  let complete = machine.initial.every(add);
+  let complete = listedStarts(machine as never, "the translation validation").every(add as never);
   for (let at = 0; at < queue.length; at++) {
     for (const command of commands) {
       let next: State[] = [];

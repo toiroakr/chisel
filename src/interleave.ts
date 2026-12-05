@@ -1,6 +1,7 @@
 // Runs of one machine that share a single state. Each run reads the state when it starts a
 // command and then performs that command's effects one step at a time, and every order in which
 // the steps of the runs can interleave is explored.
+import { listedStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
@@ -195,7 +196,7 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
     return nodes.length - 1;
   };
 
-  for (const initial of options.starts ?? machine.initial) {
+  for (const initial of options.starts ?? listedStarts(machine, "checkInterleavings")) {
     const state = parseState(initial);
     let broken: string | undefined;
     try { broken = specification.invariants.find(invariant => !checks(invariant.holds, state))?.name; }

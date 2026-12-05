@@ -573,7 +573,7 @@ const MAX_LENGTH = 8;
 // with), integers also between them, arrays and records at any length their
 // bounds allow up to MAX_LENGTH past the lower one, and keeps the first draw
 // the whole schema takes.
-function sampler(schema: AnySchema, constants: readonly unknown[], random: () => number): () => unknown {
+export function sampler(schema: AnySchema, constants: readonly unknown[], random: () => number): () => unknown {
   const pick = <V>(values: readonly V[]): V => values[Math.floor(random() * values.length)]!;
   const lengthIn = (current: AnySchema) => {
     const bounds = integralBounds(current, "length");
