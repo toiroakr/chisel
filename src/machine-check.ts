@@ -315,12 +315,14 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   }
   const grouped = groupStarts(specification.machine);
   if (grouped === undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
-  const parts = grouped.groups.map((_, index) => {
+  // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
+  const parts: Part<State, Command>[] = [];
+  for (let index = 0; index < grouped.groups.length; index++) {
     const report = exploreGroup(specification, grouped, index, options);
-    return report === undefined ? undefined : { summary: summaryOf(specification, report), report: () => report };
-  });
-  if (parts.some(part => part === undefined)) return explore(specification, options);
-  return mergedParts(specification, parts as Part<State, Command>[], options) ?? explore(specification, options);
+    if (report === undefined) return explore(specification, options);
+    parts.push({ summary: summaryOf(specification, report), report: () => exploreGroup(specification, grouped, index, options)! });
+  }
+  return mergedParts(specification, parts, options) ?? explore(specification, options);
 }
 
 // What a search of `specification` as given finds, the starts in one queue.
@@ -647,8 +649,20 @@ export interface GroupSummary {
   readonly goals: readonly { readonly status: "reached" | "unreached" | "undetermined"; readonly rank?: readonly [number, number] }[];
 }
 
+// Where a start is in `initial`: a table built once per list, since every broken group asks and `indexOf` would make a million of them quadratic.
+const POSITIONS = new WeakMap<readonly unknown[], Map<unknown, number>>();
+function positionOf(initial: readonly unknown[], start: unknown): number {
+  let table = POSITIONS.get(initial);
+  if (table === undefined) {
+    table = new Map();
+    initial.forEach((item, at) => { if (!table!.has(item)) table!.set(item, at); });
+    POSITIONS.set(initial, table);
+  }
+  return table.get(start) ?? -1;
+}
+
 function summaryOf<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>): GroupSummary {
-  const order = (start: unknown) => specification.machine.initial.indexOf(start as State);
+  const order = (start: unknown) => positionOf(specification.machine.initial, start);
   const found = report.status === "broken" ? RANKS.get(report) : undefined;
   return { status: report.status, states: report.states, transitions: report.transitions,
     ...found === undefined ? {} : { rank: [found.depth, order(found.start)] as const },
@@ -676,7 +690,7 @@ function mergedParts<State, Command>(specification: MachineSpecification<State, 
     if (first !== undefined) return { name: goal.name, ...notesOfLaw(goal), status: "reached" as const, trace: first.report().reached![at]!.trace! };
     return { name: goal.name, ...notesOfLaw(goal), status: exhaustive && parts.every(part => part.summary.goals[at]?.status === "unreached") ? "unreached" as const : "undetermined" as const };
   }) };
-  const groups = { count: parts.length, largest: Math.max(...parts.map(part => part.summary.states)) };
+  const groups = { count: parts.length, largest: parts.reduce((most, part) => Math.max(most, part.summary.states), 0) };
   if (winner !== undefined) return { status: "broken", states, transitions, counterexample: winner.report().counterexample!, ...reached, groups };
   return { status: "held", states, transitions, ...reached, groups };
 }
