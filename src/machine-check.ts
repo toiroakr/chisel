@@ -19,6 +19,8 @@ import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
 import { groupStarts } from "./machine-groups.js";
+import { spaceTracker } from "./machine-space.js";
+import type { StateSpaceReport } from "./machine-space.js";
 import type { StartGroups } from "./machine-groups.js";
 import { canonicalOf, compileSymmetry, lawGap, unreached, updateGap } from "./machine-symmetry.js";
 import type { Symmetries, Symmetry } from "./machine-symmetry.js";
@@ -295,6 +297,8 @@ export interface MachineReport<State, Command> {
   // Only with `sampleStarts` where the starts were too many to list: the starts drawn (distinct, of `candidates` before `where`) and the seed that draws them again.
   // Each was searched exhaustively on its own, so a `broken` is a real counterexample and anything else is `undetermined`: the other starts were not searched.
   readonly sample?: { readonly starts: number; readonly candidates: string; readonly seed: number };
+  // Only with `stateSpace`: how many values each field took in the states reached, how many times it multiplies them, which fields nothing reads, and a line of advice for each field that can be left out.
+  readonly stateSpace?: StateSpaceReport;
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -365,6 +369,9 @@ interface MachineCheckOptions {
   // never `held`, and `MachineReport.sample` and the reason say what was covered. No effect where the starts fit within `domainLimit`.
   readonly sampleStarts?: number;
   readonly seed?: number;
+  // Also break the states reached down by field (`MachineReport.stateSpace`). Searches the starts in one queue (no start groups), and says nothing for a machine with
+  // symmetry or states that are not records. Off by default, and without it no answer, counterexample or count changes; with it a broken search of grouped starts can count fewer states and transitions than the grouped search, since it ends at the first violation of one queue.
+  readonly stateSpace?: boolean;
 }
 
 // Breadth-first search gives the shortest command sequence to a failure.
@@ -380,13 +387,14 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed && options.sampleStarts !== undefined) return searchSample(specification, options, listed.candidates);
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
+  const declared = specification.machine;
   specification = listed.specification;
   if (options.mutate) {
     const { mutate: _mutate, maxMutants, ...rest } = options;
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
+  if (grouped === undefined || options.stateSpace || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -404,6 +412,7 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   const seed = options.seed ?? 1;
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
   if (options.mutate) throw new SpecificationError("sampleStarts is not used with mutate, which needs every start searched");
+  if (options.stateSpace) throw new SpecificationError("stateSpace is not used with sampleStarts, whose states are a sample of the starts and not the space");
   const { sampleStarts: _count, seed: _seed, ...rest } = options;
   const { initialFrom: _from, ...machine } = specification.machine;
   const starts = sampledStarts(specification.machine, count, seed);
@@ -431,7 +440,15 @@ function startText(start: unknown): string {
 }
 
 // What a search of `specification` as given finds, the starts in one queue.
-function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = []): MachineReport<State, Command> {
+function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = [], declared: Machine<State, Command> = specification.machine): MachineReport<State, Command> {
+  // The starts were listed from `initialFrom`, which listing drops; what it reads still reads the fields.
+  const space = options.stateSpace ? spaceTracker({ ...specification, machine: { ...specification.machine, ...declared.initialFrom === undefined ? {} : { initialFrom: declared.initialFrom } } }) : undefined;
+  const report = exploreQueue(specification, options, held, space?.add);
+  const found = space?.report(report.status === "held");
+  return found === undefined ? report : { ...report, stateSpace: found };
+}
+
+function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -468,6 +485,7 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
     if (options.fingerprint) exactSeen.set(fingerprint(key), queue.length);
     else if (plain) exactSeen.set(key, queue.length);
     else looseSeen.set(key, [...looseSeen.get(key) ?? [], { state: image, index: queue.length }]);
+    counted?.(state);
     stateCount++;
   };
   // What `queue.push` keeps of a state: its key where that reads back to it, else the object.
@@ -843,7 +861,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   const { jobs, ...rest } = options;
   positiveLimit(jobs, 1, "jobs");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
-  if ("reason" in listed || options.mutate || jobs === 1) return checkMachine(specification, rest);
+  if ("reason" in listed || options.mutate || options.stateSpace || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
   if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);

@@ -136,6 +136,21 @@ describe("chisel machines", () => {
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "order fulfillment", status: "held" }]);
   });
 
+  it("breaks the states down by field with --state-space, in text and in JSON, and refuses it where it cannot be done", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const json = JSON.parse(stdoutOf(await run(["model-check", file, "--state-space", "--json"])));
+    expect(json[0].stateSpace.fields.length).toBeGreaterThan(0);
+    expect(json[0].stateSpace).toMatchObject({ exhaustive: true, states: json[0].states });
+    const text = await run(["model-check", file, "--state-space"]);
+    expect(stdoutOf(text)).toContain("state space of the");
+    expect(stdoutOf(await run(["model-check", file, "--json"]))).not.toContain("stateSpace");
+    for (const other of [["--engine", "tla"], ["--simulate"], ["--sample-starts", "2"], ["--jobs", "2"]]) {
+      const refused = await run(["model-check", file, "--state-space", ...other]);
+      expect(refused.exitCode).toBe(1);
+      expect(String(refused.error)).toContain("--state-space is only used with --engine chisel");
+    }
+  });
+
   it("simulates a machine with a seed, never answers held, and prints how to reproduce it", async () => {
     const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const broken = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
