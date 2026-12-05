@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { collisionBound, fingerprint, stateKeys } from "../src/state-key.js";
@@ -46,8 +46,17 @@ describe("the key of a state", () => {
     for (const value of [5n, "5n", -0, 0, NaN, null, undefined, new Date(0), [undefined], { a: undefined }, Object.create(null), new Map()]) {
       expect(keys.of(value).plain).toBe(value === "5n" || Object.is(value, 0) || value === null);
     }
-    expect(keys.of(5n).key).toBe("~\"5n\"");
     expect(keys.of("5n").key).not.toBe(keys.of(5n).key);
+    // What JSON writes alike but deepEqual tells apart keeps different texts, as a search that hashes only the text needs.
+    const texts = [{ a: undefined }, { b: undefined }, {}, [undefined], [null], { n: 5n }, { n: "5n" }, { n: NaN }, { n: null }, { n: Infinity }, { n: -Infinity }, { n: -0 }];
+    expect(new Set(texts.map(value => keys.of(value).key)).size).toBe(texts.length);
+  });
+  it("restores a field named __proto__ as an own property", () => {
+    const keys = stateKeys();
+    const record = JSON.parse('{"__proto__":1,"a":2}');
+    const read = keys.decode(keys.of(record).key) as Record<string, unknown>;
+    expect(Object.keys(read)).toStrictEqual(["__proto__", "a"]);
+    expect(deepEqual(read, record)).toBe(true);
   });
   it("writes the key names once", () => {
     const keys = stateKeys();
@@ -74,6 +83,17 @@ describe("maxMemory", () => {
     expect(report.status).toBe("undetermined");
     expect(report.states).toBe(1);
     expect(report.reason).toMatch(/^Reached maxMemory \(1 bytes, \d+ in use\) after reaching 1 states, 1 of them not yet expanded$/);
+  });
+  it("reads the bound in the middle of a state with many commands, not only between states", () => {
+    const wide = v.specifyMachine(c.machine("wide", { state: c.int().min(0).max(5), command: c.int().min(0).max(1500), initial: [0],
+      update: state => ({ state: c.choose<number>(state.$lt(5), state.$plus(1), state) }) }));
+    let calls = 0;
+    const spy = vi.spyOn(process, "memoryUsage").mockImplementation((() => ({ heapUsed: ++calls < 3 ? 0 : 1e12 })) as never);
+    try {
+      const report = v.checkMachine(wide, { maxMemory: 1000 });
+      expect(report).toMatchObject({ status: "undetermined", states: 2, transitions: 1024 });
+      expect(report.reason).toContain("Reached maxMemory (1000 bytes");
+    } finally { spy.mockRestore(); }
   });
   it("leaves the answer as it was while the heap stays under it", () => {
     const plain = v.checkMachine(counter(40));
@@ -126,7 +146,7 @@ describe("fingerprint", () => {
     const hashed = v.checkMachine(specification(), { fingerprint: true });
     expect(exact).toMatchObject({ status: "held", states: 64 });
     expect(hashed).toMatchObject({ status: "held", states: 64, transitions: exact.transitions, fingerprint: { bits: 128 } });
-    expect(hashed.fingerprint!.collisionBound).toBe(collisionBound(64));
+    expect(hashed.fingerprint!.collisionBound).toBe(collisionBound(hashed.states + hashed.transitions));
     expect("fingerprint" in exact).toBe(false);
   });
   it("finds the same counterexample", () => {

@@ -221,7 +221,7 @@ export interface MachineReport<State, Command> {
   readonly mutantsOmitted?: number;
   // Only with `fingerprint`: the search kept a 128-bit hash of each state instead of the state, so it is probabilistic. A state whose hash another
   // state shares is never explored, so `held` and `unreached` hold unless that happened, which has probability at most `collisionBound`
-  // (states (states - 1) / 2^129, if the hash spreads the states uniformly). A counterexample is never in doubt: it is a real run, if not a shortest one.
+  // (n (n - 1) / 2^129 for the n states and transitions seen, if the hash spreads the states uniformly). A counterexample is never in doubt: it is a real run, if not a shortest one.
   readonly fingerprint?: { readonly bits: 128; readonly collisionBound: number };
 }
 
@@ -293,7 +293,8 @@ interface MachineCheckOptions {
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions = {}): MachineReport<State, Command> {
   const report = search(specification, options);
-  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states) } } : report;
+  // Counted over every state a transition led to, those skipped as seen included, since a skipped one may be a collision.
+  return options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report;
 }
 
 function search<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions): MachineReport<State, Command> {
@@ -420,12 +421,19 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
   const unreadNodes: boolean[] = [];
   const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
+  // The reason to stop for memory, if the heap in use is past `maxMemory` (after a collection, where `gc` is exposed, since `heapUsed` counts garbage too).
+  const memoryStop = (index: number): string | undefined => {
+    if (maxMemory === undefined) return undefined;
+    let used = heapUsed()!;
+    if (used > maxMemory) { (globalThis as { gc?: () => void }).gc?.(); used = heapUsed()!; }
+    return used > maxMemory ? `Reached maxMemory (${maxMemory} bytes, ${used} in use) after reaching ${stateCount} states, ${queue.length - index} of them not yet expanded` : undefined;
+  };
+  let stopped = false;
   for (let index = 0; index < queue.length; index++) {
-    if (maxMemory !== undefined && index % 256 === 0) {
-      let used = heapUsed()!;
-      if (used > maxMemory) { (globalThis as { gc?: () => void }).gc?.(); used = heapUsed()!; }
-      if (used > maxMemory) {
-        incomplete ??= `Reached maxMemory (${maxMemory} bytes, ${used} in use) after reaching ${stateCount} states, ${queue.length - index} of them not yet expanded`;
+    if (index % 256 === 0) {
+      const over = memoryStop(index);
+      if (over !== undefined) {
+        incomplete ??= over;
         for (let rest = index; rest < queue.length; rest++) { graph[rest] = []; unreadNodes[rest] = true; }
         break;
       }
@@ -442,6 +450,11 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     for (const [commandIndex, command] of commandList.entries()) {
       for (const [outcomeIndex, outcome] of runMachineOutcomes(specification.machine, current, command, { maxCommands, maxOutcomes, crashes: specification.crashes }).entries()) {
         transitions++;
+        // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
+        if (transitions % 1024 === 0) {
+          const over = memoryStop(index);
+          if (over !== undefined) { incomplete ??= over; stopped = true; omitted = true; break; }
+        }
         const result = outcome.result;
         const failure = outcome.error;
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
@@ -506,8 +519,13 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
         queue.push(stored.stored, { depth: queue.depth(index) + 1, root: queue.root(index), parent: index, command: commandIndex, outcome: outcomeIndex, ...stored.key === undefined ? {} : { key: stored.key } });
         edge(queue.length - 1);
       }
+      if (stopped) break;
     }
     unreadNodes[index] = moves === undefined || omitted;
+    if (stopped) {
+      for (let rest = index + 1; rest < queue.length; rest++) { graph[rest] = []; unreadNodes[rest] = true; }
+      break;
+    }
     if (moves === false && specification.terminal !== undefined && commands.exhaustive) {
       let terminal: boolean | undefined;
       try { terminal = checks(specification.terminal, current); }
