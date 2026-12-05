@@ -1,5 +1,5 @@
 import { domainOf } from "./domain.js";
-import { withStarts } from "./initial.js";
+import { sampledStarts, withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachineOutcomes } from "./machine.js";
@@ -292,6 +292,9 @@ export interface MachineReport<State, Command> {
   // Only with `symmetry`: the states are one of each orbit (`states` counts orbits), found by trying this many permutations of the declared names on each state.
   // The declaration was held to a sample of the states, not proved: `held` holds on the condition that it is true of the machine.
   readonly symmetry?: { readonly permutations: number };
+  // Only with `sampleStarts` where the starts were too many to list: the starts drawn (distinct, of `candidates` before `where`) and the seed that draws them again.
+  // Each was searched exhaustively on its own, so a `broken` is a real counterexample and anything else is `undetermined`: the other starts were not searched.
+  readonly sample?: { readonly starts: number; readonly candidates: string; readonly seed: number };
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -357,6 +360,11 @@ interface MachineCheckOptions {
   // Keep a 128-bit hash of each state instead of the state's key, as TLC does: a state then costs its hash and its queue entry only, and the answer is
   // probabilistic (`MachineReport.fingerprint`). Not with liveness, whose graph needs the states themselves.
   readonly fingerprint?: boolean;
+  // Where the starts of `initialFrom` are too many to list (past `domainLimit`), draw this many of them (the draw `simulateMachine` makes, from `seed`,
+  // default 1) and search each exhaustively, each with its own `maxStates`. A violation from any of them is `broken`; otherwise the answer is `undetermined`,
+  // never `held`, and `MachineReport.sample` and the reason say what was covered. No effect where the starts fit within `domainLimit`.
+  readonly sampleStarts?: number;
+  readonly seed?: number;
 }
 
 // Breadth-first search gives the shortest command sequence to a failure.
@@ -370,6 +378,7 @@ export function checkMachine<State, Command>(specification: MachineSpecification
 
 function search<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions): MachineReport<State, Command> {
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed && options.sampleStarts !== undefined) return searchSample(specification, options, listed.candidates);
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
   specification = listed.specification;
   if (options.mutate) {
@@ -386,6 +395,39 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     parts.push({ summary: summaryOf(specification, report), report: searchedAgain(() => exploreGroup(specification, grouped, index, options)) });
   }
   return mergedParts(specification, parts, options) ?? explore(specification, options);
+}
+
+// The starts drawn, each searched on its own as a machine with that one start; the first violation (in the order drawn) is the answer, and with none the answer is
+// `undetermined` however every start ended, since the starts not drawn were not searched.
+function searchSample<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, candidates: string): MachineReport<State, Command> {
+  const count = positiveLimit(options.sampleStarts, 1, "sampleStarts");
+  const seed = options.seed ?? 1;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
+  if (options.mutate) throw new SpecificationError("sampleStarts is not used with mutate, which needs every start searched");
+  const { sampleStarts: _count, seed: _seed, ...rest } = options;
+  const { initialFrom: _from, ...machine } = specification.machine;
+  const starts = sampledStarts(specification.machine, count, seed);
+  const sample = { starts: starts.length, candidates, seed };
+  let states = 0, transitions = 0;
+  const cut: string[] = [];
+  const goals = specification.reaches.map(() => undefined as MachineTrace<State, Command> | undefined);
+  const reached = () => specification.reaches.length === 0 ? {} : { reached: specification.reaches.map((goal, at) => ({ name: goal.name, ...notesOfLaw(goal),
+    ...goals[at] === undefined ? { status: "undetermined" as const } : { status: "reached" as const, trace: goals[at] } })) };
+  for (const [index, start] of starts.entries()) {
+    const report = search({ ...specification, machine: { ...machine, initial: [start] } }, rest);
+    states += report.states;
+    transitions += report.transitions;
+    report.reached?.forEach((goal, at) => { if (goal.trace !== undefined) goals[at] ??= goal.trace; });
+    if (report.status === "broken") return { ...report, states, transitions, ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
+    if (report.status === "undetermined") cut.push(`start ${index + 1} ${startText(start)} is cut off: ${report.reason ?? "undetermined"}`);
+  }
+  return { status: "undetermined", states, transitions, ...reached(), sample,
+    reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), each searched exhaustively, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
+}
+
+function startText(start: unknown): string {
+  const text = JSON.stringify(start, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
 }
 
 // What a search of `specification` as given finds, the starts in one queue.
