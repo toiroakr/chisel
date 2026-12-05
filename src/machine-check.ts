@@ -370,7 +370,7 @@ interface MachineCheckOptions {
   readonly sampleStarts?: number;
   readonly seed?: number;
   // Also break the states reached down by field (`MachineReport.stateSpace`). Searches the starts in one queue (no start groups), and says nothing for a machine with
-  // symmetry or states that are not records. Off by default; no answer, counterexample or count changes.
+  // symmetry or states that are not records. Off by default, and without it no answer, counterexample or count changes; with it a broken search of grouped starts can count fewer states and transitions than the grouped search, since it ends at the first violation of one queue.
   readonly stateSpace?: boolean;
 }
 
@@ -387,13 +387,14 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed && options.sampleStarts !== undefined) return searchSample(specification, options, listed.candidates);
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
+  const declared = specification.machine;
   specification = listed.specification;
   if (options.mutate) {
     const { mutate: _mutate, maxMutants, ...rest } = options;
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || options.stateSpace || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options);
+  if (grouped === undefined || options.stateSpace || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -439,8 +440,9 @@ function startText(start: unknown): string {
 }
 
 // What a search of `specification` as given finds, the starts in one queue.
-function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = []): MachineReport<State, Command> {
-  const space = options.stateSpace ? spaceTracker(specification) : undefined;
+function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = [], declared: Machine<State, Command> = specification.machine): MachineReport<State, Command> {
+  // The starts were listed from `initialFrom`, which listing drops; what it reads still reads the fields.
+  const space = options.stateSpace ? spaceTracker({ ...specification, machine: { ...specification.machine, ...declared.initialFrom === undefined ? {} : { initialFrom: declared.initialFrom } } }) : undefined;
   const report = exploreQueue(specification, options, held, space?.add);
   const found = space?.report(report.status === "held");
   return found === undefined ? report : { ...report, stateSpace: found };

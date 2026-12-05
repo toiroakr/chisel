@@ -144,7 +144,11 @@ describe("chisel machines", () => {
     const text = await run(["model-check", file, "--state-space"]);
     expect(stdoutOf(text)).toContain("state space of the");
     expect(stdoutOf(await run(["model-check", file, "--json"]))).not.toContain("stateSpace");
-    expect((await run(["model-check", file, "--state-space", "--engine", "tla"])).exitCode).not.toBe(0);
+    for (const other of [["--engine", "tla"], ["--simulate"], ["--sample-starts", "2"], ["--jobs", "2"]]) {
+      const refused = await run(["model-check", file, "--state-space", ...other]);
+      expect(refused.exitCode).toBe(1);
+      expect(String(refused.error)).toContain("--state-space is only used with --engine chisel");
+    }
   });
 
   it("simulates a machine with a seed, never answers held, and prints how to reproduce it", async () => {

@@ -64,7 +64,7 @@ function fieldOf(path: readonly string[], roots: Law["roots"]): string | typeof 
   if (roots === "state-command" && path[0] !== "state") return undefined;
   if (path.length === skip) return WHOLE;
   const field = path[skip]!;
-  return field.startsWith("#") ? undefined : field;
+  return /^#(local:|each|deps)/.test(field) ? undefined : field;
 }
 
 function readsOf(laws: readonly Law[]): { readonly by: Map<string, string[]>; readonly whole: boolean } | undefined {
@@ -148,24 +148,26 @@ export interface SpaceInput<State, Command> {
 export function spaceTracker<State, Command>(specification: SpaceInput<State, Command>): { readonly add: (state: State) => void; readonly report: (exhaustive: boolean) => StateSpaceReport | undefined } | undefined {
   if (specification.symmetry !== undefined) return undefined;
   const keys = stateKeys();
-  let names: string[] | undefined;
+  const names: string[] = [];
   const rows: string[][] = [];
   let usable = true;
   const add = (state: State) => {
     if (!usable) return;
     if (typeof state !== "object" || state === null || Array.isArray(state)) { usable = false; return; }
     const record = state as Record<string, unknown>;
-    names ??= Object.keys(record);
+    // A field left out of the first states (an optional one) joins when it first appears, absent from the rows before it.
+    for (const name of Object.keys(record)) if (!names.includes(name)) { names.push(name); for (const row of rows) row.push("\0absent"); }
     rows.push(names.map(name => record[name] === undefined ? "\0absent" : keys.of(record[name]).key));
   };
   const report = (exhaustive: boolean): StateSpaceReport | undefined => {
-    if (!usable || names === undefined) return undefined;
+    if (!usable || names.length === 0) return undefined;
     const laws: Law[] = [
       ...specification.invariants.map(item => ({ label: `invariant ${item.name}`, value: item.holds, roots: "self" as const })),
       ...specification.reaches.map(item => ({ label: `reach ${item.name}`, value: item.holds, roots: "self" as const })),
       ...specification.terminal === undefined ? [] : [{ label: "terminal", value: specification.terminal, roots: "self" as const }],
       ...specification.liveness.flatMap(item => [item.holds, item.premise, item.conclusion].filter(part => part !== undefined).map(value => ({ label: `${item.kind} ${item.name}`, value, roots: "self" as const }))),
       ...specification.transitions.map(item => ({ label: `transition ${item.name}`, value: item.holds, roots: "before-after" as const })),
+      ...((specification.machine.state as { invariants?: readonly Rule[] }).invariants ?? []).map(rule => ({ label: "the state's schema", value: rule, roots: "self" as const })),
       ...Object.entries(specification.requires).map(([tag, value]) => ({ label: `requires ${tag}`, value, roots: "state-command" as const })),
     ];
     const laid = readsOf(laws);

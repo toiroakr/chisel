@@ -70,7 +70,7 @@ describe("the state space of a machine", () => {
     const space = tracker.report(true)!;
     expect(space.advice).toStrictEqual([]);
     expect(space.fields.map(field => field.read)).toStrictEqual(["unknown", "unknown"]);
-    // a law that takes the whole state reads every field
+    // a law that takes the whole state leaves every field unknown
     const whole = v.checkMachine(withRetries({ invariants: [v.invariant<unknown>("whole", state => (state as any).$ne({ retries: 99, phase: "idle" }))] }), { stateSpace: true }).stateSpace!;
     expect(whole.advice).toStrictEqual([]);
     expect(whole.fields.map(field => field.read)).toStrictEqual(["unknown", "unknown"]);
@@ -93,5 +93,38 @@ describe("the state space of a machine", () => {
       update: state => ({ state: { n: state.n } }),
     }) as never);
     expect(() => v.checkMachine(drawn, { stateSpace: true, sampleStarts: 2, domainLimit: 10 })).toThrow(SpecificationError);
+  });
+  it("counts what initialFrom, the state schema's invariants and a #-named field read", () => {
+    const Source = c.object({ source: c.boolean(), copy: c.boolean() });
+    const drawn = v.specifyMachine(c.machine("derived", {
+      state: Source, command: Command, initialFrom: { schema: Source, derive: { copy: s => s.source } },
+      update: state => ({ state: { source: state.source, copy: state.copy } }),
+    }) as never);
+    const derived = v.checkMachine(drawn, { stateSpace: true }).stateSpace!;
+    expect(about(derived, "source")).toStrictEqual([]);
+    expect(derived.fields.find(field => field.name === "source")).toMatchObject({ read: "read", readBy: ["the starts"] });
+
+    const Related = c.object({ a: c.boolean(), b: c.boolean() }).refine(v => v.a.$eq(v.b));
+    const related = v.checkMachine(v.specifyMachine(c.machine("related", {
+      state: Related, command: Command, initial: [{ a: false, b: false }, { a: true, b: true }],
+      update: state => ({ state: { a: state.a, b: state.b } }),
+    }) as never), { stateSpace: true }).stateSpace!;
+    expect(related.advice).toStrictEqual([]);
+    expect(related.fields.map(field => field.readBy)).toStrictEqual([["the state's schema"], ["the state's schema"]]);
+
+    const hashed = v.checkMachine(v.specifyMachine(c.machine("hashed", {
+      state: c.object({ "#count": c.int().min(0).max(2) }), command: Command, initial: [{ "#count": 0 }],
+      update: (state, command) => ({ state: { "#count": c.choose<number>(command.$eq("bump").$and(state["#count"].$lt(2)), state["#count"].$plus(1), state["#count"]) } }),
+    }) as never, { invariants: [v.invariant<{ "#count": number }>("small", state => state["#count"].$lte(2))] }), { stateSpace: true }).stateSpace!;
+    expect(hashed.advice).toStrictEqual([]);
+    expect(hashed.fields[0]).toMatchObject({ read: "read", readBy: ["invariant small"] });
+  });
+  it("includes a field that is absent from the first states", () => {
+    const tracker = spaceTracker(withRetries())!;
+    tracker.add({ phase: "idle" } as never);
+    tracker.add({ phase: "idle", n: 0 } as never);
+    tracker.add({ phase: "idle", n: 1 } as never);
+    const space = tracker.report(true)!;
+    expect(space.fields.map(field => [field.name, field.values, field.growth])).toStrictEqual([["phase", 1, 1], ["n", 3, 3]]);
   });
 });

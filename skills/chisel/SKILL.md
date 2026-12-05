@@ -26,7 +26,7 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 
 ## Read a `model-check` verdict
 
-`chisel model-check <file>` (add `--json` for the report, `--engine tla` for TLC, `--mutate` to change each guard once and list the changes no property rejects, `--state-space` to break the states down by field and name the fields no rule reads) prints one status per machine and exits 1 unless every one is `held` (with `--mutate`, a mutation `gap` also exits 1):
+`chisel model-check <file>` (add `--json` for the report, `--engine tla` for TLC, `--mutate` to change each guard once and list the changes no property rejects, `--state-space` to break the states down by field and name the fields no rule reads; not with `--engine tla`, `--simulate`, `--sample-starts` or `--jobs`) prints one status per machine and exits 1 unless every one is `held` (with `--mutate`, a mutation `gap` also exits 1):
 
 - `held`: every reachable state, within the search limits, keeps every property. The search finished.
 - `broken`: a property failed. The report carries the shortest command sequence that reaches it (the counterexample). Fix the machine or the property.
