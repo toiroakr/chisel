@@ -200,9 +200,10 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
   try {
     const coarseStartSet = new Registry<Coarse>();
     coarseStarts.states.forEach((start, index) => coarseStartSet.add(start, index));
+    let cutByStates = false, cutByDepth = false;
     for (const start of detailedStarts.states) {
       if (seen.find(start) !== undefined) continue;
-      if (nodes.length === maxStates) return undetermined(`Reached maxStates (${maxStates}) before exploring every reachable state`, counts());
+      if (nodes.length === maxStates) { cutByStates = true; continue; }
       seen.add(start, nodes.length);
       nodes.push({ state: start, parent: undefined, steps: [], depth: 0 });
       const image = imageOf(start);
@@ -211,10 +212,9 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
         return broken("start", { start, commands: [], steps: [], coarse: { after: image.value }, reason: `The start ${textOf(start)} maps to ${textOf(image.value)}, which is no start of ${coarse.name}` });
       }
     }
-    let cutByDepth = false;
+    // A limit stops the search from taking new states, never the check of a step already reached: a violation on the boundary is still found.
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index]!;
-      if (node.depth >= maxDepth) { cutByDepth = true; continue; }
       for (const command of detailedCommands.values as DetailedCommand[]) {
         for (const outcome of runMachineOutcomes(detailed, node.state, command, { maxCommands, maxOutcomes, parsed: true })) {
           transitions++;
@@ -237,12 +237,14 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
           }
           const state = outcome.result.state;
           if (seen.find(state) !== undefined) continue;
-          if (nodes.length === maxStates) return undetermined(`Reached maxStates (${maxStates}) before exploring every reachable state`, counts());
+          if (node.depth >= maxDepth) { cutByDepth = true; continue; }
+          if (nodes.length === maxStates) { cutByStates = true; continue; }
           seen.add(state, nodes.length);
           nodes.push({ state, parent: index, command, steps: outcome.result.steps, depth: node.depth + 1 });
         }
       }
     }
+    if (cutByStates) return undetermined(`Reached maxStates (${maxStates}) before exploring every reachable state`, counts());
     if (cutByDepth) return undetermined(`Reached maxDepth (${maxDepth}) before exploring every reachable state`, counts());
 
     // Every coarse outcome the coarse specification calls terminal must be the image of some reachable detailed state.

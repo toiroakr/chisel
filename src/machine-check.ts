@@ -188,6 +188,12 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   }
   for (const assumption of properties.assumes ?? []) {
     if (!fields.includes(assumption.field)) throw new SpecificationError(`Machine ${machine.name} has no state field ${assumption.field} to hold ${assumption.refinement.coarse.name}`);
+    // The field must be able to hold the coarse machine's states: each of its listed starts parses with the field's schema.
+    const held = (stateSchema as { shape?: Record<string, AnySchema> }).shape?.[assumption.field];
+    if (held !== undefined) for (const start of assumption.refinement.coarse.initial) {
+      const parsed = held.parse(start);
+      if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} state field ${assumption.field} does not hold a state of ${assumption.refinement.coarse.name}: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+    }
   }
   if (properties.interleavings !== undefined) {
     if (properties.interleavings.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);

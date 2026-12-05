@@ -183,6 +183,18 @@ describe("a larger machine over the coarse machine", () => {
     expect(() => v.specifyMachine(overOutcome() as never, { assumes: [v.assumes("sign-off", refinement())] as never })).toThrow("no state field sign-off");
   });
 
+  it("is refused where the field cannot hold the coarse machine's states", () => {
+    const wrong = c.machine("Wrong", { state: c.object({ order: Order, approval: c.object({ outcome: c.enum(["open", "done"] as const) }) }), command: PurchaseOverOutcome, initial: [{ order: "cart", approval: { outcome: "open" } }],
+      update: (state: any) => ({ state: { order: state.order, approval: state.approval } }) });
+    expect(() => v.specifyMachine(wrong as never, { assumes: [assumption()] as never })).toThrow("does not hold a state of ApprovalOutcome");
+  });
+
+  it("still finds a broken step on the boundary of a limit", () => {
+    const report = v.checkRefinement(refinement(approval(true)), { maxDepth: 2 });
+    expect(report.status).toBe("broken");
+    expect(report.failure).toBe("unsound step");
+  });
+
   it("is refused by the engines that would report a result without it", async () => {
     const spec = overSpec();
     expect(() => v.checkInterleavings(spec, { copies: [{ kind: "cancel" }] as never })).toThrow("does not check the refinement");
