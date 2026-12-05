@@ -32,15 +32,15 @@ export interface StateSpaceReport {
   readonly advice: readonly string[];
 }
 
-interface Law { readonly label: string; readonly value: unknown; readonly roots: "self" | "before-after" | "state-command" }
+export interface Law { readonly label: string; readonly value: unknown; readonly roots: "self" | "before-after" | "state-command" }
 
 const RULE_KINDS = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
 const isRule = (value: unknown): value is Rule => typeof value === "object" && value !== null && nodeOf(value) === undefined && RULE_KINDS.has((value as { kind?: string }).kind ?? "");
 
-class Unreadable extends Error {}
+export class Unreadable extends Error {}
 
 // Every path the value reads, or a throw where it holds something that cannot be read (a function, a node of a kind this does not know).
-function pathsIn(value: unknown, into: (readonly string[])[]): void {
+export function pathsIn(value: unknown, into: (readonly string[])[]): void {
   if (typeof value === "function") throw new Unreadable();
   if (isTerm(value)) { into.push(...pathsOf(termData(value))); return; }
   if (isRule(value)) { into.push(...pathsRead(value)); return; }
@@ -52,13 +52,13 @@ function pathsIn(value: unknown, into: (readonly string[])[]): void {
   childrenOf(value).forEach(child => pathsIn(child, into));
 }
 
-const isPlain = (value: unknown): value is Record<string, unknown> =>
+export const isPlain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) && !isTerm(value) && nodeOf(value) === undefined && !isRule(value);
 
-const WHOLE = Symbol("whole state");
+export const WHOLE = Symbol("whole state");
 
 // The state field a path read from a state rooted at `root` names; WHOLE where it takes the state as a whole, undefined where it reads something else.
-function fieldOf(path: readonly string[], roots: Law["roots"]): string | typeof WHOLE | undefined {
+export function fieldOf(path: readonly string[], roots: Law["roots"]): string | typeof WHOLE | undefined {
   const skip = roots === "self" ? 0 : 1;
   if (roots === "before-after" && path[0] !== "before" && path[0] !== "after") return undefined;
   if (roots === "state-command" && path[0] !== "state") return undefined;
@@ -67,7 +67,7 @@ function fieldOf(path: readonly string[], roots: Law["roots"]): string | typeof 
   return /^(#local:|#each\d+$|#deps$)/.test(field) ? undefined : field;
 }
 
-function readsOf(laws: readonly Law[]): { readonly by: Map<string, string[]>; readonly whole: boolean } | undefined {
+export function readsOf(laws: readonly Law[]): { readonly by: Map<string, string[]>; readonly whole: boolean } | undefined {
   const by = new Map<string, string[]>();
   let whole = false;
   for (const law of laws) {
@@ -84,16 +84,24 @@ function readsOf(laws: readonly Law[]): { readonly by: Map<string, string[]>; re
 
 // What the update reads of each field, apart from a field reading itself to compute its own next value (`retries: state.retries + 1`, and a guard on that
 // value), which no other field, law or guard sees. Undefined where the update has a shape this does not read, or takes the whole state.
-function updateReads(update: unknown): { readonly fields: Set<string> } | undefined {
+// `fields` is every field read; `control` the ones read outside the expression of a field (a guard or choice over the whole update, `commands`, a bind);
+// `written` maps a field to the other fields its own expression reads.
+export function updateReads(update: unknown): { readonly fields: Set<string>; readonly control: Set<string>; readonly written: Map<string, Set<string>> } | undefined {
   const fields = new Set<string>();
+  const control = new Set<string>();
+  const written = new Map<string, Set<string>>();
   let readable = true;
-  const take = (value: unknown, own?: string): void => {
+  const take = (value: unknown, own?: string, writtenKey?: string): void => {
     const paths: (readonly string[])[] = [];
     try { pathsIn(value, paths); } catch (error) { if (error instanceof Unreadable) { readable = false; return; } throw error; }
     for (const path of paths) {
       const field = fieldOf(path, "state-command");
       if (field === WHOLE) readable = false;
-      else if (field !== undefined && field !== own) fields.add(field);
+      else if (field !== undefined && field !== own) {
+        fields.add(field);
+        if (writtenKey === undefined) control.add(field);
+        else written.set(writtenKey, (written.get(writtenKey) ?? new Set<string>()).add(field));
+      }
     }
   };
   const state = (value: unknown): void => {
@@ -106,7 +114,7 @@ function updateReads(update: unknown): { readonly fields: Set<string> } | undefi
     if (node?.kind === "choose") { take(node.condition); state(node.yes); state(node.no); return; }
     if (node?.kind === "bind") { take(node.value); state(node.body); return; }
     if (!isPlain(value)) { readable = false; return; }
-    for (const [key, item] of Object.entries(value)) take(item, key);
+    for (const [key, item] of Object.entries(value)) take(item, key, key);
   };
   const transition = (value: unknown): void => {
     const node = nodeOf(value);
@@ -128,7 +136,7 @@ function updateReads(update: unknown): { readonly fields: Set<string> } | undefi
     }
   };
   transition(update);
-  return readable ? { fields } : undefined;
+  return readable ? { fields, control, written } : undefined;
 }
 
 export interface SpaceInput<State, Command> {
@@ -142,6 +150,18 @@ export interface SpaceInput<State, Command> {
   readonly columns: readonly string[];
   readonly symmetry?: unknown;
   readonly interleavings?: unknown;
+}
+
+export function lawsOf<State, Command>(specification: SpaceInput<State, Command>): Law[] {
+  return [
+      ...specification.invariants.map(item => ({ label: `invariant ${item.name}`, value: item.holds, roots: "self" as const })),
+      ...specification.reaches.map(item => ({ label: `reach ${item.name}`, value: item.holds, roots: "self" as const })),
+      ...specification.terminal === undefined ? [] : [{ label: "terminal", value: specification.terminal, roots: "self" as const }],
+      ...specification.liveness.flatMap(item => [item.holds, item.premise, item.conclusion].filter(part => part !== undefined).map(value => ({ label: `${item.kind} ${item.name}`, value, roots: "self" as const }))),
+      ...specification.transitions.map(item => ({ label: `transition ${item.name}`, value: item.holds, roots: "before-after" as const })),
+      ...((specification.machine.state as { invariants?: readonly Rule[] }).invariants ?? []).map(rule => ({ label: "the state's schema", value: rule, roots: "self" as const })),
+      ...Object.entries(specification.requires).map(([tag, value]) => ({ label: `requires ${tag}`, value, roots: "state-command" as const })),
+  ];
 }
 
 // Counts what the search sees as it goes: undefined where the states are not records (a sum or a scalar) or a symmetry makes them orbits.
@@ -162,15 +182,7 @@ export function spaceTracker<State, Command>(specification: SpaceInput<State, Co
   };
   const report = (exhaustive: boolean): StateSpaceReport | undefined => {
     if (!usable || names.length === 0) return undefined;
-    const laws: Law[] = [
-      ...specification.invariants.map(item => ({ label: `invariant ${item.name}`, value: item.holds, roots: "self" as const })),
-      ...specification.reaches.map(item => ({ label: `reach ${item.name}`, value: item.holds, roots: "self" as const })),
-      ...specification.terminal === undefined ? [] : [{ label: "terminal", value: specification.terminal, roots: "self" as const }],
-      ...specification.liveness.flatMap(item => [item.holds, item.premise, item.conclusion].filter(part => part !== undefined).map(value => ({ label: `${item.kind} ${item.name}`, value, roots: "self" as const }))),
-      ...specification.transitions.map(item => ({ label: `transition ${item.name}`, value: item.holds, roots: "before-after" as const })),
-      ...((specification.machine.state as { invariants?: readonly Rule[] }).invariants ?? []).map(rule => ({ label: "the state's schema", value: rule, roots: "self" as const })),
-      ...Object.entries(specification.requires).map(([tag, value]) => ({ label: `requires ${tag}`, value, roots: "state-command" as const })),
-    ];
+    const laws = lawsOf(specification);
     const laid = readsOf(laws);
     const updated = specification.interleavings === undefined ? updateReads(specification.machine.update) : undefined;
     const initial = specification.machine.initialFrom;

@@ -18,6 +18,8 @@ import { mutationsOf } from "./mutate.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
+import { sliceOf } from "./machine-slice.js";
+import type { SliceReport } from "./machine-slice.js";
 import { groupStarts } from "./machine-groups.js";
 import { spaceTracker } from "./machine-space.js";
 import type { StateSpaceReport } from "./machine-space.js";
@@ -299,6 +301,9 @@ export interface MachineReport<State, Command> {
   readonly sample?: { readonly starts: number; readonly candidates: string; readonly seed: number };
   // Only with `stateSpace`: how many values each field took in the states reached, how many times it multiplies them, which fields nothing reads, and a line of advice for each field that can be left out.
   readonly stateSpace?: StateSpaceReport;
+  // Only with `slice`: the fields the states were told apart by (`kept`) and the ones left out of the key because no checked law can depend on them (`dropped`);
+  // where the code could not be read to prove that, every field is kept and `reason` says why. `states` counts the sliced states.
+  readonly slice?: SliceReport;
 }
 
 // A change to the machine's update and what checking it says (`checkMachine` with `mutate`).
@@ -372,6 +377,11 @@ interface MachineCheckOptions {
   // Also break the states reached down by field (`MachineReport.stateSpace`). Searches the starts in one queue (no start groups), and says nothing for a machine with
   // symmetry or states that are not records. Off by default, and without it no answer, counterexample or count changes; with it a broken search of grouped starts can count fewer states and transitions than the grouped search, since it ends at the first violation of one queue.
   readonly stateSpace?: boolean;
+  // Know a state by the fields the checked laws can come to depend on only (`MachineReport.slice`): an invariant, a goal or a transition reads a field, or the update
+  // of a field read does (guards and command choices count as reads). Proved from terms the code can read; an unreadable update or law, or a machine with
+  // requires, terminal, liveness, columns, symmetry or interleavings, keeps every field and the report says why. A counterexample is a run of the full machine.
+  // Searches the starts in one queue (no start groups). Off by default, and without it nothing changes.
+  readonly slice?: boolean;
 }
 
 // Breadth-first search gives the shortest command sequence to a failure.
@@ -394,7 +404,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || options.stateSpace || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
+  if (grouped === undefined || options.stateSpace || options.slice || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -420,17 +430,19 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   let states = 0, transitions = 0;
   const cut: string[] = [];
   const goals = specification.reaches.map(() => undefined as MachineTrace<State, Command> | undefined);
+  let slice: SliceReport | undefined;
   const reached = () => specification.reaches.length === 0 ? {} : { reached: specification.reaches.map((goal, at) => ({ name: goal.name, ...notesOfLaw(goal),
     ...goals[at] === undefined ? { status: "undetermined" as const } : { status: "reached" as const, trace: goals[at] } })) };
   for (const [index, start] of starts.entries()) {
     const report = search({ ...specification, machine: { ...machine, initial: [start] } }, rest);
     states += report.states;
     transitions += report.transitions;
+    slice ??= report.slice;
     report.reached?.forEach((goal, at) => { if (goal.trace !== undefined) goals[at] ??= goal.trace; });
     if (report.status === "broken") return { ...report, states, transitions, ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
     if (report.status === "undetermined") cut.push(`start ${index + 1} ${startText(start)} is cut off: ${report.reason ?? "undetermined"}`);
   }
-  return { status: "undetermined", states, transitions, ...reached(), sample,
+  return { status: "undetermined", states, transitions, ...reached(), sample, ...slice === undefined ? {} : { slice },
     reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each searched exhaustively" : `${cut.length} of them cut off before the search ended`}, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
 }
 
@@ -443,12 +455,17 @@ function startText(start: unknown): string {
 function explore<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[] = [], declared: Machine<State, Command> = specification.machine): MachineReport<State, Command> {
   // The starts were listed from `initialFrom`, which listing drops; what it reads still reads the fields.
   const space = options.stateSpace ? spaceTracker({ ...specification, machine: { ...specification.machine, ...declared.initialFrom === undefined ? {} : { initialFrom: declared.initialFrom } } }) : undefined;
-  const report = exploreQueue(specification, options, held, space?.add);
+  const slicing = options.slice ? sliceOf(specification) : undefined;
+  const sliced = slicing === undefined || "off" in slicing ? undefined : slicing;
+  const report = exploreQueue(specification, options, held, space?.add, sliced?.project);
   const found = space?.report(report.status === "held");
-  return found === undefined ? report : { ...report, stateSpace: found };
+  const withSpace = found === undefined ? report : { ...report, stateSpace: found };
+  if (slicing === undefined) return withSpace;
+  const names = Object.keys((specification.machine.state as { shape?: object }).shape ?? {});
+  return { ...withSpace, slice: "off" in slicing ? { kept: names, dropped: [], reason: slicing.off } : { kept: slicing.kept, dropped: slicing.dropped } };
 }
 
-function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void): MachineReport<State, Command> {
+function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void, project?: (state: unknown) => unknown): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -474,7 +491,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const keys = stateKeys();
   const symmetries = symmetriesOf(specification);
   // With a symmetry a state is known by its orbit: the key of the least image, and that image where the state is not plain data. The queue still holds the state itself.
-  const keyOf = (state: State): { readonly key: string; readonly plain: boolean; readonly image?: State } => symmetries === undefined ? keys.of(state) : canonicalOf(symmetries, keys.of, state);
+  const keyOf = (state: State): { readonly key: string; readonly plain: boolean; readonly image?: State } => project !== undefined ? (projected => ({ ...keys.of(projected), image: projected as State }))(project(state)) : symmetries === undefined ? keys.of(state) : canonicalOf(symmetries, keys.of, state);
   const indexOf = (state: State, { key, plain, image = state } = keyOf(state)) => {
     if (options.fingerprint) return exactSeen.get(fingerprint(key));
     return plain ? exactSeen.get(key) : looseSeen.get(key)?.find(other => deepEqual(other.state, image))?.index;
@@ -491,7 +508,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   // What `queue.push` keeps of a state: its key where that reads back to it, else the object.
   const kept = (state: State, identity = keyOf(state)) => {
     const { key, plain } = symmetries === undefined ? identity : keys.of(state);
-    return plain && !liveness ? { stored: undefined, key } : { stored: state, key: undefined };
+    return plain && !liveness && project === undefined ? { stored: undefined, key } : { stored: state, key: undefined };
   };
   const stateAt = (index: number) => { const key = queue.key(index); return (key === undefined ? queue.state(index) : keys.decode(key)) as State; };
   // The commands and steps from the start to a state, rebuilt by running the commands again from the start: the machine answers the same
@@ -861,7 +878,7 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   const { jobs, ...rest } = options;
   positiveLimit(jobs, 1, "jobs");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
-  if ("reason" in listed || options.mutate || options.stateSpace || jobs === 1) return checkMachine(specification, rest);
+  if ("reason" in listed || options.mutate || options.stateSpace || options.slice || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
   if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
