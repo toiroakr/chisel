@@ -53,6 +53,14 @@ function withDerived(from: NonNullable<Machine<unknown, unknown>["initialFrom"]>
   return derived;
 }
 
+// The completed start, held to the whole `initialFrom.schema` (its object-level invariants included, which the draw schema leaves out) and to the state.
+function completed<State>(machine: Machine<State, unknown>, from: NonNullable<Machine<State, unknown>["initialFrom"]>, value: unknown): State | undefined {
+  const full = withDerived(from, value);
+  if (from.derive !== undefined && !from.schema.parse(full).success) return undefined;
+  const parsed = machine.state.parse(full);
+  return parsed.success ? parsed.value : undefined;
+}
+
 const fieldsOf = (where: unknown): string => {
   try {
     const names = [...new Set(pathsRead(where as Rule).map(path => path.slice(1).join(".")))];
@@ -76,7 +84,11 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number)
     const size = sizeOf(drawnSchema(from), limit);
     return { status: "too many", reason: `initialFrom of ${machine.name} has ${size === undefined ? `more than ${limit}` : size.toString()} candidate starts (before where), more than domainLimit (${limit}), so they are not all enumerated` };
   }
-  const states = domain.values.map(value => { const parsed = machine.state.parse(withDerived(from, value)); if (!parsed.success) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`); return parsed.value; })
+  const states = domain.values.map(value => {
+    const start = completed(machine, from, value);
+    if (start === undefined && from.derive === undefined) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`);
+    return start;
+  }).filter((state): state is State => state !== undefined)
     .filter(state => from.where === undefined || checks(from.where, { state }));
   if (states.length === 0) throw new SpecificationError(`Machine ${machine.name} starts from no state`);
   return { status: "listed", states };
@@ -101,9 +113,9 @@ export function drawStart<State>(machine: Machine<State, unknown>, random: () =>
       const value = draw();
       if (value === undefined) continue;
       drawn++;
-      const parsed = machine.state.parse(withDerived(from, value));
-      if (parsed.success) parsedCount++;
-      if (parsed.success && (from.where === undefined || checks(from.where, { state: parsed.value }))) return parsed.value;
+      const start = completed(machine, from, value);
+      if (start !== undefined) parsedCount++;
+      if (start !== undefined && (from.where === undefined || checks(from.where, { state: start }))) return start;
     }
     // A rare qualifying start the draws missed is no proof that none exists: the schema is listed when it is small enough.
     const listed = startsOf(machine, 10000);
