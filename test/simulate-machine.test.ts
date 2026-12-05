@@ -216,3 +216,36 @@ describe("simulateMachine", () => {
     });
   });
 });
+
+describe("simulateMachine on a transition that chooses among many leaves", () => {
+  // Each leaf is chosen by the same guards, which the compiled transition asks once per scope instead of once per leaf (`machine-fast.ts`).
+  const Slots = c.object({ a: c.int().min(0).max(9), b: c.int().min(0).max(9), c: c.int().min(0).max(9), mode: c.enum(["x", "y", "z"] as const) });
+  const stepper = c.machine("leaf stepper", {
+    state: Slots, command: c.enum(["up", "down", "mode"] as const), initial: [{ a: 0, b: 0, c: 0, mode: "x" as const }],
+    update: (state: any, command: any) => {
+      const up = command.$eq("up").$and(state.a.$lt(9)), down = command.$eq("down").$and(state.a.$gt(0)), turn = command.$eq("mode");
+      const leaf = (raise: any, lower: any, keep: any, turned: any) => c.choose<unknown>(up, raise, c.choose<unknown>(down, lower, c.choose<unknown>(turn, turned, keep)));
+      return { state: {
+        a: leaf(state.a.$plus(1), state.a.$minus(1), state.a, state.a),
+        b: leaf(state.b.$plus(0), state.b, state.b, state.b),
+        c: leaf(state.c, state.c, state.c, c.choose<number>(state.mode.$eq("z"), state.c.$plus(1), state.c)),
+        mode: leaf(state.mode, state.mode, state.mode, c.choose<string>(state.mode.$eq("x"), "y", c.choose<string>(state.mode.$eq("y"), "z", "x"))),
+      } as never };
+    },
+  });
+  const specify = (limit: number) => v.specifyMachine(stepper, { invariants: [v.invariant("a below limit", (state: any) => state.a.$lt(limit))] });
+  it("finds the counterexample it always found for a seed", () => {
+    const report = v.simulateMachine(specify(4), { seed: 3, runs: 100, steps: 12 });
+    expect(report.status).toBe("broken");
+    expect(report.reason).toBe("Invariant a below limit failed");
+    expect(report.counterexample!.start).toStrictEqual({ a: 0, b: 0, c: 0, mode: "x" });
+    expect(report.counterexample!.commands).toStrictEqual(["up", "up", "up", "up"]);
+    expect(report.counterexample!.steps.at(-1)).toMatchObject({ command: "up", before: { a: 3 }, after: { a: 4 } });
+    expect(v.simulateMachine(specify(4), { seed: 3, runs: 100, steps: 12 })).toStrictEqual(report);
+  });
+  it("walks the same runs for a seed when nothing breaks", () => {
+    const first = v.simulateMachine(specify(10), { seed: 5, runs: 50, steps: 12 });
+    expect(first).toMatchObject({ status: "undetermined", runs: 50, steps: 600 });
+    expect(v.simulateMachine(specify(10), { seed: 5, runs: 50, steps: 12 })).toStrictEqual(first);
+  });
+});

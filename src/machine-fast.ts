@@ -66,20 +66,35 @@ function readerOf(term: Term<unknown>): (value: unknown) => unknown {
   };
 }
 
-const HELD = new WeakMap<object, (value: unknown) => boolean>();
-function heldBy(rule: Rule): (value: unknown) => boolean {
+// What an `and`/`or` node answered of one scope: a model that chooses among many leaves writes the same guard objects into every leaf, so one run asks
+// each of them once per leaf. A rule reads nothing but its scope and the scope is not changed during a run, so the answer is the same each time. `Epoch`
+// stands for one scope in one run (`Budget.epoch`): a node keeps its last answer with the epoch it was given for, so nothing outlives the run it was asked in.
+type Epoch = object;
+type Held = (value: unknown, epoch?: Epoch) => boolean;
+const HELD = new WeakMap<object, Held>();
+function remembering(run: Held): Held {
+  let seen: Epoch | undefined, answer = false;
+  return (value, epoch) => {
+    if (epoch === undefined) return run(value);
+    if (seen === epoch) return answer;
+    const result = run(value, epoch);
+    seen = epoch;
+    return answer = result;
+  };
+}
+function heldBy(rule: Rule): Held {
   switch (rule.kind) {
     case "and": {
-      const parts = rule.rules.map(heldBy);
-      return value => { for (const part of parts) if (!part(value)) return false; return true; };
+      const parts = rule.rules.map(held);
+      return remembering((value, epoch) => { for (const part of parts) if (!part(value, epoch)) return false; return true; });
     }
     case "or": {
-      const parts = rule.rules.map(heldBy);
-      return value => { for (const part of parts) if (part(value)) return true; return false; };
+      const parts = rule.rules.map(held);
+      return remembering((value, epoch) => { for (const part of parts) if (part(value, epoch)) return true; return false; });
     }
     case "not": {
-      const inner = heldBy(rule.rule);
-      return value => !inner(value);
+      const inner = held(rule.rule);
+      return (value, epoch) => !inner(value, epoch);
     }
     case "compare": {
       const left = operandReader(rule.left), right = operandReader(rule.right);
@@ -109,7 +124,7 @@ function operandReader(operand: unknown): (value: unknown) => unknown {
 
 // A template that calls no dependency and walks no list, compiled once into closures that read it the way `interpret` does, one step of the budget
 // per expression read, without the generator that reads a call's pending answer. Undefined where the template holds anything else.
-type Budget = { remaining: number };
+type Budget = { remaining: number; scope?: unknown; epoch?: Epoch };
 type Compiled = (current: unknown, budget: Budget) => unknown;
 const COMPILED = new WeakMap<object, Compiled | null>();
 function compiledOf(template: unknown, options: object): Compiled | undefined {
@@ -122,8 +137,24 @@ function compiledOf(template: unknown, options: object): Compiled | undefined {
   }
   return found ?? undefined;
 }
-function tick(budget: Budget): void {
-  if (--budget.remaining < 0) throw new EvaluationLimit("Model evaluation step budget exceeded");
+function tick(budget: Budget, count = 1): void {
+  if ((budget.remaining -= count) < 0) throw new EvaluationLimit("Model evaluation step budget exceeded");
+}
+// A model that writes one value per leaf chooses among the same guards, in the same order, once for each leaf, so such a chain of `choose` nodes is
+// read as one list of guards and the first that holds is found once per scope of a run, by the slot every chain with those guards shares.
+// A chain with the same guards but another tail still shares it: the tail is read only where no guard holds.
+type Slot = { epoch?: Epoch; index: number };
+type Trie = { slot?: Slot; readonly next: WeakMap<Rule, Trie> };
+const CHAINS = new WeakMap<Rule, Trie>();
+function slotOf(conditions: readonly Rule[]): Slot {
+  let at: Trie | undefined = CHAINS.get(conditions[0]!);
+  if (at === undefined) CHAINS.set(conditions[0]!, at = { next: new WeakMap() });
+  for (const condition of conditions.slice(1)) {
+    let next: Trie | undefined = at.next.get(condition);
+    if (next === undefined) at.next.set(condition, next = { next: new WeakMap() });
+    at = next;
+  }
+  return at.slot ??= { index: -1 };
 }
 function compile(value: unknown): Compiled | undefined {
   if (isTerm(value)) { const reader = readerOf(value); return (current, budget) => { tick(budget); return reader(current); }; }
@@ -141,10 +172,36 @@ function compile(value: unknown): Compiled | undefined {
   }
   if (node?.kind === "map" || node?.kind === "fold" || node?.kind === "call") return undefined;
   if (node?.kind === "choose") {
-    const yes = compile(node.yes), no = compile(node.no);
-    if (yes === undefined || no === undefined) return undefined;
-    const test = held(node.condition);
-    return (current, budget) => { tick(budget); return test(current) ? yes(current, budget) : no(current, budget); };
+    const conditions: Rule[] = [], yeses: Compiled[] = [];
+    let tail: unknown = value;
+    for (let link = nodeOf(tail); link?.kind === "choose"; link = nodeOf(tail)) {
+      const yes = compile(link.yes);
+      if (yes === undefined) return undefined;
+      conditions.push(link.condition);
+      yeses.push(yes);
+      tail = link.no;
+    }
+    const no = compile(tail);
+    if (no === undefined) return undefined;
+    const tests = conditions.map(held), slot = slotOf(conditions), count = tests.length;
+    return (current, budget) => {
+      if (budget.epoch === undefined || budget.scope !== current) { budget.scope = current; budget.epoch = {}; }
+      const epoch = budget.epoch;
+      let index: number;
+      if (slot.epoch !== epoch) {
+        // Each guard is charged before it is read, as one `choose` at a time would charge it, so a budget that runs out stops the scan there.
+        for (index = 0; index < count; index++) {
+          tick(budget);
+          if (tests[index]!(current, epoch)) break;
+        }
+        slot.epoch = epoch;
+        slot.index = index;
+      } else {
+        index = slot.index;
+        tick(budget, Math.min(index + 1, count));
+      }
+      return index < count ? yeses[index]!(current, budget) : no(current, budget);
+    };
   }
   if (node?.kind === "construct") {
     const inner = compile(node.value);
@@ -193,7 +250,7 @@ function compile(value: unknown): Compiled | undefined {
 }
 
 
-function held(rule: Rule): (value: unknown) => boolean {
+function held(rule: Rule): Held {
   let found = HELD.get(rule);
   if (found === undefined) HELD.set(rule, found = heldBy(rule));
   return found;
@@ -219,6 +276,6 @@ function orderOf(left: string, right: string): number {
 export function installFastPaths(): void {
   fast.equal = (left, right) => plainEqual(left, right, 0);
   fast.same = (left, right) => plainEqual(left, right, 0, true) === true;
-  fast.held = held;
+  fast.held = rule => { const test = held(rule); return value => test(value, {}); };
   fast.compiled = compiledOf;
 }
