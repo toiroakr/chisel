@@ -5,7 +5,12 @@ import { performance } from "node:perf_hooks";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 
-const LIMIT = Number(process.env.BENCH_COUNTER ?? 79);
+const count = (name: string, fallback: number, least: number): number => {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < least) throw new Error(`${name} must be a whole number of at least ${least}`);
+  return value;
+};
+const LIMIT = count("BENCH_COUNTER", 79, 1);
 const table = c.object({ created: c.boolean(), migrated: c.boolean(), seeded: c.boolean() });
 const State = c.object({ users: table, orders: table, jobs: c.int().min(0).max(LIMIT), retries: c.int().min(0).max(LIMIT) });
 type State = c.Infer<typeof State>;
@@ -36,7 +41,7 @@ export const deploy = v.specifyMachine(c.machine("deploy", {
 });
 
 if (process.argv[1]?.endsWith("model-check.ts")) {
-  const repeats = Number(process.env.BENCH_REPEATS ?? 3);
+  const repeats = count("BENCH_REPEATS", 3, 1);
   const rates: number[] = [];
   let last: unknown;
   for (let index = 0; index < repeats; index++) {

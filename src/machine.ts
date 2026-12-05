@@ -5,7 +5,7 @@ import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
 import { childrenOf, interpret, nodeOf } from "./model.js";
 import type { Template } from "./model.js";
-import { deepEqual } from "./equal.js";
+import { fast } from "./fast.js";
 import { copyOf, rootTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
@@ -281,7 +281,7 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
           if (answer.commands !== undefined) observed.push(...answer.commands);
         }
         if (!stopped && declaredEffects.length > 0 && (yield { kind: "dies", completed: declaredEffects.length, command: input }) === true) { died = { after: declaredEffects.length }; stopped = true; }
-      } else next = parsed && deepEqual(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
+      } else next = parsed && fast.same?.(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
       steps.push({ command: input, before: current, after: next, ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
       if (died !== undefined) pending.length = 0;
       if (performed === undefined) emittedCommands = emittedBy();

@@ -3,5 +3,6 @@
 export const fast: {
   held?: (rule: any) => (value: unknown) => boolean;
   compiled?: (template: unknown, options: object) => ((scope: unknown, budget: { remaining: number }) => unknown) | undefined;
+  same?: (left: unknown, right: unknown) => boolean;
   equal?: (left: unknown, right: unknown) => boolean | undefined;
 } = {};

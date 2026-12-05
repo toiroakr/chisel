@@ -4,6 +4,7 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { deepEqual } from "../src/equal.js";
 import { interpret } from "../src/model.js";
+import { runMachineOutcomes } from "../src/machine.js";
 import { holds, rootTerm } from "../src/rule.js";
 
 // Importing the search installs the fast paths; each of them must answer as the general path does, which an observer or a callback asks for.
@@ -29,6 +30,8 @@ describe("deepEqual of plain data", () => {
     ["two holes", hole, [1, , 3]],
     ["an array with a property", withProperty, [1, 2]],
     ["two arrays with one property", withProperty, Object.assign([1, 2], { extra: true })],
+    ["an array with a symbol key", [1], Object.assign([1], { [symbol]: 2 })],
+    ["a hole and an extra key against a full array", Object.assign([1, , 3], { extra: 2 }), [1, 2, 3]],
     ["a symbol key", { [symbol]: 1 }, { [symbol]: 2 }],
     ["a symbol key on one side", { [symbol]: 1 }, {}],
     ["a key that is not enumerable", hidden, { a: 1 }],
@@ -78,6 +81,11 @@ describe("a transition compiled once", () => {
       expect(outcome({ steps }), `${steps} steps`).toStrictEqual(outcome({ steps, ...general }));
     }
   });
+  it("reads a hole of a list as undefined, as the general path does", () => {
+    const sparse = [{ n: 1 }, , { n: 3 }];
+    expect(interpret(sparse, {})).toStrictEqual(interpret(sparse, {}, general));
+    expect(interpret(sparse, {})).toStrictEqual([{ n: 1 }, undefined, { n: 3 }]);
+  });
   it("refuses what its schema refuses, with the general path's message", () => {
     const { expression } = template(4);
     const outcome = (options: object) => { try { return interpret(expression, { n: 101, on: true }, options); } catch (error) { return (error as Error).message; } };
@@ -101,6 +109,14 @@ describe("a search", () => {
     expect(report).toMatchObject({ status: "held", states: 6, transitions: 18 });
     // The start once, then the states of the ten transitions that change one; the eight that leave it are the state already held.
     expect(count.parses).toBeLessThanOrEqual(1 + 10);
+  });
+  it("answers a copy of a date a command wrote back as it was, not the date itself", () => {
+    const Dated = c.object({ at: c.jsDate() });
+    const dated = c.machine("dated", { state: Dated, command: c.enum(["stay"] as const), initial: [{ at: new Date(0) }], update: state => ({ state: { at: state.at } as never }) });
+    const [start] = dated.initial;
+    const [outcome] = runMachineOutcomes(dated, start!, "stay", { parsed: true });
+    expect(outcome!.result!.state.at).toStrictEqual(start!.at);
+    expect(outcome!.result!.state.at).not.toBe(start!.at);
   });
   it("finds the counterexample it found before", () => {
     const broken = v.specifyMachine(make({ parses: 0 }).machine, { invariants: [v.invariant("below 3", (state: any) => state.n.$lt(3))] });

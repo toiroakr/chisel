@@ -17,7 +17,7 @@ export function stateKeys(): {
   // The key lists seen, as a tree walked one name at a time (no text is built to look one up) with the id a list that ends at a node was given.
   type Shape = { readonly next: Map<string, Shape>; id?: number };
   const shapes: Shape = { next: new Map() };
-  let shapeCount = 0;
+  let shapeCount = 0, shapeNodes = 0;
   const lists: string[][] = [];
   const encode = (value: unknown): string | undefined => {
     switch (typeof value) {
@@ -46,7 +46,9 @@ export function stateKeys(): {
     for (const name of names) {
       let step: Shape | undefined = shape.next.get(name);
       if (step === undefined) {
-        if (shapeCount >= SHAPE_LIMIT) { shape = undefined; break; }
+        // The tree is bounded too, not only the lists: one record with a million keys would otherwise grow it before a list is counted.
+        if (shapeCount >= SHAPE_LIMIT || shapeNodes >= SHAPE_LIMIT * 16) { shape = undefined; break; }
+        shapeNodes++;
         shape.next.set(name, step = { next: new Map() });
       }
       shape = step;

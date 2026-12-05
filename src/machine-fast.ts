@@ -15,8 +15,9 @@ import type { Rule } from "./rule.js";
 // more of the same) is compared without the bookkeeping the general path keeps for cycles, maps and sets: a machine compares the states it has seen
 // millions of times. Undefined where either side holds anything else, or is nested past `PLAIN_DEPTH` (a cycle is), which the general path then decides.
 const PLAIN_DEPTH = 64;
-function plainEqual(left: unknown, right: unknown, depth: number): boolean | undefined {
-  if (Object.is(left, right)) return true;
+// `strict` takes two values as one only where they hold the same plain data, not where one object (a Date, say) is on both sides: the answer is then a copy, not an alias.
+function plainEqual(left: unknown, right: unknown, depth: number, strict = false): boolean | undefined {
+  if (Object.is(left, right) && (!strict || typeof left !== "object" || left === null)) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
   if (depth === PLAIN_DEPTH) return undefined;
   const prototype = Object.getPrototypeOf(left);
@@ -24,9 +25,11 @@ function plainEqual(left: unknown, right: unknown, depth: number): boolean | und
   if (prototype === Array.prototype) {
     const a = left as unknown[], b = right as unknown[];
     if (a.length !== b.length) return false;
-    if (Object.keys(a).length !== a.length || Object.keys(b).length !== b.length) return undefined;
+    // Its indexes and `length` and nothing else: no symbol, no extra key, no hole (a hole and an extra key would count alike).
+    if (Reflect.ownKeys(a).length !== a.length + 1 || Reflect.ownKeys(b).length !== a.length + 1) return undefined;
     for (let index = 0; index < a.length; index++) {
-      const same = plainEqual(a[index], b[index], depth + 1);
+      if (!(index in a) || !(index in b)) return undefined;
+      const same = plainEqual(a[index], b[index], depth + 1, strict);
       if (same !== true) return same;
     }
     return true;
@@ -37,7 +40,7 @@ function plainEqual(left: unknown, right: unknown, depth: number): boolean | und
   if (keys.length !== Object.keys(right).length) return false;
   for (const key of keys) {
     if (!Object.prototype.propertyIsEnumerable.call(right, key)) return false;
-    const same = plainEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key], depth + 1);
+    const same = plainEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key], depth + 1, strict);
     if (same !== true) return same;
   }
   return true;
@@ -167,7 +170,8 @@ function compile(value: unknown): Compiled | undefined {
   if (node !== undefined) return undefined;
   if (atom(value)) return (_current, budget) => { tick(budget); return value; };
   if (Array.isArray(value)) {
-    const parts = value.map(compile);
+    // A hole is read as `undefined`, as the general interpreter iterates it.
+    const parts = Array.from(value, element => compile(element));
     if (parts.some(part => part === undefined)) return undefined;
     return (current, budget) => {
       tick(budget);
@@ -213,6 +217,7 @@ function orderOf(left: string, right: string): number {
 
 export function installFastPaths(): void {
   fast.equal = (left, right) => plainEqual(left, right, 0);
+  fast.same = (left, right) => plainEqual(left, right, 0, true) === true;
   fast.held = held;
   fast.compiled = compiledOf;
 }
