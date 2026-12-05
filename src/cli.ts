@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import "./decimal-js.js";
 import "./checks.js";
-import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { runIsolated } from "./isolated.js";
 
 import { realpathSync } from "node:fs";
@@ -36,7 +36,8 @@ import { encodeExecution, runRepl } from "./repl.js";
 import { createInterface } from "node:readline";
 import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
-import { checkMachine, isMachineSpecification } from "./machine-check.js";
+import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
+import type { GroupSummary } from "./machine-check.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
@@ -381,6 +382,7 @@ const modelCheckCommand = defineCommand({
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
     maxMemory: arg(z.coerce.number().positive().optional(), { description: "With --engine chisel, stop when the heap in use passes this many megabytes and answer undetermined with the states reached, instead of running out of memory" }),
     fingerprint: arg(z.boolean().default(false), { description: "With --engine chisel, keep a 128-bit hash of each state instead of the state (as TLC does): less memory, and a held answer is then probabilistic (not with liveness)" }),
+    jobs: arg(z.coerce.number().int().positive().default(1), { description: "With --engine chisel, search the groups of starts that differ in a field no command changes in this many worker threads (default 1); the report is the same whatever the number" }),
     simulate: arg(z.boolean().default(false), { description: "Sample random command sequences instead of enumerating every reachable state (--seed also turns it on); answers broken or undetermined, never held" }),
     seed: arg(z.coerce.number().int().min(0).max(4294967295).optional(), { description: "With --simulate, the seed of the random source (default 1); the same seed draws the same runs" }),
     runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
@@ -404,6 +406,7 @@ const modelCheckCommand = defineCommand({
     }
     const simulating = args.simulate || args.seed !== undefined;
     if ((args.maxMemory !== undefined || args.fingerprint) && (simulating || args.engine !== "chisel")) throw new Error(`--max-memory and --fingerprint are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
+    if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error("--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
@@ -444,9 +447,12 @@ const modelCheckCommand = defineCommand({
       ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
       ...(args.fingerprint ? { fingerprint: true } : {}),
     };
-    const reports = (await Promise.all(machines.map(async declaration => {
+    const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
-        return [{ name: declaration.name, ...checkMachine(declaration, options) },
+        const lanes = args.jobs > 1 ? groupLanes({ file: args.file, name: declaration.name, only: args.only, except: args.except, options }) : undefined;
+        const checked = lanes === undefined ? checkMachine(declaration, options)
+          : await checkMachineParallel(declaration, { ...options, jobs: args.jobs }, lanes.run).finally(() => lanes.close());
+        return [{ name: declaration.name, ...checked },
           ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
             ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
               ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) }) }])];
@@ -460,7 +466,10 @@ const modelCheckCommand = defineCommand({
           const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }), ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
           return { name: `${declaration.name} (interleavings)`, ...interleaved };
         })()])];
-    }))).flat();
+    };
+    // One machine at a time with --jobs, so that the threads at work are the number the flag names.
+    const reports = args.jobs > 1 ? await machines.reduce<Promise<Awaited<ReturnType<typeof checkOne>>[]>>(async (done, declaration) => [...await done, await checkOne(declaration)], Promise.resolve([])).then(list => list.flat())
+      : (await Promise.all(machines.map(checkOne))).flat();
     if (args.outItf !== undefined) {
       const broken: { name: string; trace: ItfTraceLike }[] = [];
       for (const report of reports) {
@@ -483,6 +492,7 @@ const modelCheckCommand = defineCommand({
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
+      if ("groups" in report && report.groups) console.log(`  searched in ${(report.groups as { count: number }).count} groups of starts, the largest of ${(report.groups as { largest: number }).largest} states`);
       if ("fingerprint" in report && report.fingerprint) {
         const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
@@ -1212,6 +1222,18 @@ function isRunAsScript(): boolean {
 if (!isMainThread && workerData?.chisel === true) {
   const result = await executeCommand(cli, workerData.argv, { captureLogs: true });
   parentPort!.postMessage({ exitCode: result.error?.name === "UsageError" ? 2 : result.exitCode, logs: result.logs.entries.map(entry => ({ stream: entry.stream, message: entry.message })), ...(result.error ? { error: result.error.message } : {}) });
+} else if (!isMainThread && workerData?.chiselGroup !== undefined) {
+  const { file, name, only, except, options } = workerData.chiselGroup as GroupJob;
+  // The specification is loaded once, on the first group, and every group this thread is sent is searched against it.
+  const loaded = loadSpecifications(file, name).then(all => selectedProperties(all, only, except).find(item => item.name === name));
+  parentPort!.on("message", async (message: { index: number }) => {
+    try {
+      const declaration = await loaded;
+      parentPort!.postMessage({ summary: declaration === undefined ? null : checkMachineGroup(declaration, message.index, options) ?? null });
+    } catch (error) {
+      parentPort!.postMessage({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
 } else if (isRunAsScript() && process.argv[2] === "repl") {
   // A session reads stdin for as long as the user types, so it runs here and not in a worker that a timeout ends.
   const result = await executeCommand(cli, process.argv.slice(2));
@@ -1228,6 +1250,42 @@ if (!isMainThread && workerData?.chisel === true) {
   for (const entry of result.logs) (entry.stream === "stderr" ? console.error : console.log)(entry.message);
   if (result.error) console.error(`Error: ${result.error}${argv.includes("--to-the-end") && result.error.startsWith("Execution exceeded") ? ". --to-the-end was cut by --timeout: the measurement is undetermined, never satisfied; raise --timeout to measure on" : ""}`);
   process.exitCode = result.exitCode;
+}
+
+interface GroupJob { readonly file: string; readonly name: string; readonly only: readonly string[]; readonly except: readonly string[]; readonly options: Parameters<typeof checkMachine>[1] }
+
+// Worker threads that search the groups of one machine, each loading the specification once (a specification holds functions, which cannot be sent) and
+// then searching every group it is handed; there are as many as groups are being searched at once, never more than `--jobs`.
+function groupLanes(job: GroupJob): { run(index: number): Promise<GroupSummary | undefined>; close(): void } {
+  const entry = new URL(import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js", import.meta.url).href;
+  const all: Worker[] = [];
+  const free: Worker[] = [];
+  const spawn = () => {
+    const worker = new Worker(`const { workerData } = require("node:worker_threads");
+      import("tsx/esm/api").then(({ tsImport }) => tsImport(workerData.entry, workerData.entry));`, {
+      eval: true, workerData: { entry, chiselGroup: job }, resourceLimits: { maxOldGenerationSizeMb: 256 },
+    });
+    all.push(worker);
+    return worker;
+  };
+  return {
+    run: index => new Promise((done, fail) => {
+      const worker = free.pop() ?? spawn();
+      const finish = () => { worker.off("message", onMessage); worker.off("error", onError); worker.off("exit", onExit); };
+      const onMessage = (message: { summary?: GroupSummary | null; error?: string }) => {
+        finish();
+        free.push(worker);
+        if (message.error !== undefined) fail(new Error(message.error)); else done(message.summary ?? undefined);
+      };
+      const onError = (error: Error) => { finish(); fail(error); };
+      const onExit = (code: number) => { finish(); fail(new Error(`A worker searching group ${index} of ${job.name} exited without a result (${code})`)); };
+      worker.on("message", onMessage);
+      worker.on("error", onError);
+      worker.on("exit", onExit);
+      worker.postMessage({ index });
+    }),
+    close: () => { for (const worker of all) void worker.terminate(); },
+  };
 }
 
 // In the worker, each phase is posted to the parent, which says it on stderr
