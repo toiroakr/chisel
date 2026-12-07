@@ -4,7 +4,7 @@ import "./checks.js";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { runIsolated } from "./isolated.js";
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -395,6 +395,7 @@ const modelCheckCommand = defineCommand({
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
+    accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
     slice: arg(z.boolean().default(false), { description: "With --engine chisel, know a state by the fields the checked laws can come to depend on only and leave the rest out of the search; where the code cannot be read to prove a field irrelevant (or the machine has requires, terminal, liveness, columns, symmetry or interleavings) every field is kept and the reason is printed" }),
     only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition, reach goal or liveness property with this name (repeatable; not with --except)" }),
@@ -417,11 +418,13 @@ const modelCheckCommand = defineCommand({
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.stateSpace && (simulating || args.engine !== "chisel" || args.sampleStarts !== undefined || args.jobs > 1)) throw new Error(`--state-space is only used with --engine chisel, without ${simulating ? "--simulate" : args.sampleStarts !== undefined ? "--sample-starts" : args.jobs > 1 ? "--jobs" : "--engine tla"}`);
     if (args.slice && (simulating || args.engine !== "chisel" || args.jobs > 1 || args.stateSpace)) throw new Error(`--slice is only used with --engine chisel, without ${simulating ? "--simulate" : args.jobs > 1 ? "--jobs" : args.stateSpace ? "--state-space" : "--engine tla"}`);
+    if (args.accepted !== undefined && !args.mutate) throw new Error("--accepted is only used with --mutate");
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
+    if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
     if (simulating) {
@@ -454,6 +457,7 @@ const modelCheckCommand = defineCommand({
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
       ...(args.mutate ? { mutate: true } : {}),
+      ...(args.accepted === undefined ? {} : { accepted: acceptedFrom(args.accepted) }),
       ...(args.maxMemory === undefined ? {} : { maxMemory: Math.ceil(args.maxMemory * 1024 * 1024) }),
       ...(args.fingerprint ? { fingerprint: true } : {}),
       ...(args.stateSpace ? { stateSpace: true } : {}),
@@ -527,10 +531,11 @@ const modelCheckCommand = defineCommand({
         printNotes(report.counterexample as LawNotes);
       }
       for (const item of "mutants" in report ? report.mutants as readonly MutantReport<unknown, unknown>[] ?? [] : []) {
-        console.log(`  mutant ${item.status}: ${item.description}${item.reason !== undefined && item.status !== "killed" ? ` (${item.reason})` : ""}`);
+        console.log(`  mutant ${item.status}${item.accepted === undefined ? "" : " (accepted)"}: ${item.description}${item.accepted !== undefined ? ` (accepted: ${item.accepted})` : item.reason !== undefined && item.status !== "killed" ? ` (${item.reason})` : ""}`);
         if (item.status === "gap" && item.counterexample) console.log(`    ${JSON.stringify(item.counterexample.commands, jsonReplacer)}`);
       }
       if ("mutantsOmitted" in report) console.log(`  ${report.mutantsOmitted} more changes were not tried`);
+      for (const change of "acceptedNotUsed" in report ? report.acceptedNotUsed as readonly string[] : []) console.log(`  accepted change is no gap now: ${change}`);
       for (const goal of goalsOf(report)) {
         console.log(`  reach ${goal.name}: ${goal.status}${goal.trace ? ` ${JSON.stringify("commands" in goal.trace ? goal.trace.commands : goal.trace, jsonReplacer)}` : ""}${"reason" in goal && typeof goal.reason === "string" ? ` (${goal.reason})` : ""}`);
         printNotes(goal, "    ");
@@ -543,9 +548,20 @@ const modelCheckCommand = defineCommand({
         for (const cell of row.cells) console.log(`    ${JSON.stringify(cell.command, jsonReplacer)}: changes ${cell.changes}${cell.precondition === undefined ? "" : `, precondition ${cell.precondition}`}`);
       }
     }
-    if (reports.some(report => report.status !== "held" || ("mutants" in report && (report.mutants as readonly MutantReport<unknown, unknown>[]).some(item => item.status === "gap")) || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
+    if (reports.some(report => report.status !== "held" || ("mutants" in report && (report.mutants as readonly MutantReport<unknown, unknown>[]).some(item => item.status === "gap" && item.accepted === undefined)) || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
   },
 });
+
+// The accepted gaps of a JSON file: an object of reasons by the change's description.
+function acceptedFrom(path: string): Record<string, string> {
+  const text = readFileSync(resolve(path), "utf8");
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch (error) { throw new Error(`${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || Object.values(parsed).some(reason => typeof reason !== "string")) {
+    throw new Error(`${path} must be a JSON object from a change's description to the reason it is accepted`);
+  }
+  return parsed as Record<string, string>;
+}
 
 const tlaCommand = defineCommand({
   name: "tla",

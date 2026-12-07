@@ -1,4 +1,5 @@
 export { machine, effect, isMachine, runMachine, driveMachine, MachineFailure, MachineLimitError } from "./machine.js";
+export { mutationSite } from "./mutation-site.js";
 export { action, behavior, caseOf, external, implement, match, perform, performSync, todo, SpecificationError, TodoDecision } from "./behavior.js";
 export type {
   AnyBehavior, AnyImplementation, Behavior, BehaviorDeps, BehaviorEffect, BehaviorInput, BehaviorResult, ControlPolicy, ControlTable,
