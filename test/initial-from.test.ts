@@ -120,4 +120,12 @@ describe("the local redraw of an object that carries an invariant", () => {
     expect(sampler(outer as never, [], mulberry32(1))()).toBeUndefined();
     expect(parses).toBeLessThan(500_000);
   });
+
+  it("still draws a schema of forty objects that each keep their invariant on one draw in fifty", () => {
+    const Slot = c.object({ n: c.int().min(0).max(50), m: c.int().min(0).max(50) }).refine("same", v => v.n.$eq(v.m));
+    const State = c.object(Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`s${index}`, Slot])));
+    const draw = sampler(State as never, [], mulberry32(1));
+    const drawn = Array.from({ length: 4 }, () => draw()).filter(value => value !== undefined);
+    expect(drawn.length).toBeGreaterThanOrEqual(1);
+  });
 });
