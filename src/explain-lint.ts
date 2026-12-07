@@ -7,10 +7,10 @@ export interface Overclaim {
 }
 
 const absolute = /\b(no bugs?|bug[- ]free|zero bugs?|correct for all inputs|guarantees? correctness)\b/i;
-const universal = /\b(always|never|every|all inputs?|any input|for all|whenever)\b/i;
-const bounded = /\b(reached|searched|sampled|explored|within|up to|so far|assum\w*)\b/i;
+const universal = /\b(always|never|every|all|any input|for all|whenever|no matter)\b/i;
+const bounded = /\b(reached|searched|sampled|explored|so far)\b|\b(within|up to) \d+ states?\b/i;
 
-const sentencesOf = (text: string): string[] => text.match(/[^.!?\n]+[.!?]?/g)?.map(sentence => sentence.trim()).filter(sentence => sentence !== "") ?? [];
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map(sentence => sentence.trim()).filter(sentence => sentence !== "");
 
 // Flags wording that claims more than a bounded search showed; a sentence is read on its own, and the law it names carries the evidence.
 export function lintOverclaims(text: string, explanation?: Explanation): Overclaim[] {
@@ -21,12 +21,14 @@ export function lintOverclaims(text: string, explanation?: Explanation): Overcla
       findings.push({ sentence, phrase: bug[0], reason: "a search checks the states it reached, never the absence of bugs" });
       continue;
     }
+    const lower = sentence.toLowerCase();
+    const weak = explanation?.claims.find(claim => claim.evidence !== "exhausted" && lower.includes(claim.name.toLowerCase()));
     const word = universal.exec(sentence);
-    if (word === null) continue;
-    const weak = explanation?.claims.find(claim => claim.evidence !== "exhausted" && sentence.includes(claim.name));
-    if (weak !== undefined) {
+    if (weak !== undefined && word !== null) {
       findings.push({ sentence, phrase: word[0], reason: `${weak.name} has evidence ${weak.evidence}, which does not cover ${word[0]} state` });
-    } else if (!bounded.test(sentence)) {
+    } else if (weak !== undefined && !bounded.test(sentence) && !lower.includes(weak.evidence)) {
+      findings.push({ sentence, phrase: weak.name, reason: `${weak.name} has evidence ${weak.evidence}: say so, or say which states the search reached` });
+    } else if (weak === undefined && word !== null && !bounded.test(sentence)) {
       findings.push({ sentence, phrase: word[0], reason: "universal wording with no bound: say which states or starts the search reached" });
     }
   }

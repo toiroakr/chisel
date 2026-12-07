@@ -151,7 +151,8 @@ describe("chisel machines", () => {
       await writeFile(bad, "The order machine has no bugs.\n");
       const result = await run(["explain", file, "--lint", bad]);
       expect(result.exitCode).toBe(1);
-      expect(JSON.stringify(result)).toContain("no bugs");
+      expect(stdoutOf(result)).toContain('overclaim "no bugs"');
+      expect(result.error?.message).toContain("1 sentence claims more than the evidence shows");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
   it("shows a case of each law with explain --examples", async () => {
