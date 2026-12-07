@@ -165,6 +165,20 @@ describe("simulateMachine", () => {
       expect(report.reached).toMatchObject([{ name: "at 0", status: "reached", trace: { start: 0, commands: [], steps: [] } }]);
     });
 
+    it("counts the runs that entered each goal, so a goal every run starts in is seen in all of them and an unreachable one in none", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(0), at(5), at(999_999)] }), options);
+      const [start, far, never] = report.reached!;
+      expect(start!.observedIn).toBe(options.runs);
+      expect(far!.observedIn).toBeGreaterThan(0);
+      expect(far!.observedIn).toBeLessThan(options.runs);
+      expect(never!.observedIn).toBe(0);
+    });
+
+    it("counts a run once however many of its states hold the goal", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [v.reach<number>("five or more", state => state.$gte(5))] }), options);
+      expect(report.reached![0]!.observedIn).toBeLessThanOrEqual(options.runs);
+    });
+
     it("reaches a goal in the very state that breaks an invariant", () => {
       const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3)], invariants: [c.invariant<number>("below 3", state => state.$lt(3))] }), options);
       expect(report.status).toBe("broken");

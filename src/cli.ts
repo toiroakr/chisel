@@ -444,7 +444,7 @@ const modelCheckCommand = defineCommand({
           printNotes(report.counterexample);
         }
         for (const reached of report.reached ?? []) {
-          console.log(`  reach ${reached.name}: ${reached.status}${reached.trace ? ` ${JSON.stringify(reached.trace.commands, jsonReplacer)}` : ""}`);
+          console.log(`  reach ${reached.name}: ${reached.status}${reached.trace ? ` ${JSON.stringify(reached.trace.commands, jsonReplacer)}` : ""} (entered in ${reached.observedIn} of ${report.runs} runs)`);
           printNotes(reached, "    ");
         }
         console.log(`  ${report.reproduce}`);

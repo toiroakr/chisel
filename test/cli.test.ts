@@ -204,7 +204,8 @@ describe("chisel machines", () => {
       reached: [{ name: "three", status: "reached", trace: { reason: "Reached three" } }, { name: "too far", status: "undetermined" }] }]);
     const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "50", "--steps", "20"]));
     expect(text).toMatch(/reach three: reached \[("inc"|"reset"|,)+\]/);
-    expect(text).toContain("reach too far: undetermined");
+    expect(text).toMatch(/reach three: reached .* \(entered in [1-9]\d* of \d+ runs\)/);
+    expect(text).toContain("reach too far: undetermined (entered in 0 of ");
     // The state is too wide for the TLA+ engine, which says so instead of refusing the goals.
     const wide = await run(["model-check", file, "--engine", "tla"]);
     expect(wide.exitCode).toBe(1);
