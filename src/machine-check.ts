@@ -433,7 +433,9 @@ export function checkMachine<State, Command>(specification: MachineSpecification
       return { ...item, accepted: accepted[item.description]! };
     });
     // Nothing is said of an entry where the changes were not all tried (a broken machine tries none, `maxMutants` cuts the rest off): it may be a gap that was not reached.
-    const unused = report.status === "broken" || report.mutantsOmitted !== undefined ? [] : Object.keys(accepted).filter(change => !used.has(change));
+    // Nor where the original did not hold, or a mutant could not be judged: an `undetermined` one may be the gap the entry names.
+    const complete = report.status === "held" && report.mutantsOmitted === undefined && !(report.mutants ?? []).some(item => item.status === "undetermined");
+    const unused = complete ? Object.keys(accepted).filter(change => !used.has(change)) : [];
     return { ...report, ...mutants === undefined ? {} : { mutants }, ...unused.length === 0 ? {} : { acceptedNotUsed: unused } };
   }
   if (options.mutants !== undefined) {
@@ -1057,7 +1059,7 @@ function withCustomMutants<State, Command>(specification: MachineSpecification<S
   options: Parameters<typeof checkMachine>[1] & object, declared: NonNullable<MachineCheckOptions["mutants"]>, sites: ReturnType<typeof checkedSites>): MachineReport<State, Command> {
   const { mutate: _mutate, maxMutants: _maxMutants, ...plain } = options;
   const machine = specification.machine;
-  if (report.status === "broken") return { ...report, mutants: report.mutants ?? [] };
+  if (report.status === "broken") return report.mutants !== undefined ? report : { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   // Where the starts are too many to list, `original` is not read: the original did not hold (it is `undetermined` at best), so a mutant is killed by a violation (a real
   // counterexample, from the starts `sampleStarts` draws) or undetermined, never a gap.

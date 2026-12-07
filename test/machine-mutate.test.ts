@@ -147,5 +147,13 @@ describe("model-check --mutate", () => {
       const alone = await runCommand(cli, ["model-check", spec, "--accepted", written("{}")], { captureLogs: true });
       expect(alone.error?.message).toMatch(/--accepted is only used with --mutate/);
     });
+    it("names the file when it is not valid JSON, and refuses one file for several machines", async () => {
+      const malformed = written("{not json");
+      const bad = await runCommand(cli, ["model-check", spec, "--mutate", "--accepted", malformed], { captureLogs: true });
+      expect(bad.error?.message).toContain(`${malformed} is not valid JSON`);
+      const several = resolve(import.meta.dirname, "fixtures/select-properties.spec.ts");
+      const many = await runCommand(cli, ["model-check", several, "--mutate", "--accepted", written("{}")], { captureLogs: true });
+      expect(many.error?.message).toMatch(/--accepted applies to one machine/);
+    });
   });
 });

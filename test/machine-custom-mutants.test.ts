@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import { Decimal } from "decimal.js";
+import { mutatedMachine } from "../src/mutate.js";
+import { siteOf } from "../src/mutation-site.js";
 
 type Order = { placed: boolean; amount: number };
 const Command = c.variants("type", { place: c.object({ amount: c.int().min(0).max(2) }) });
@@ -94,7 +97,7 @@ describe("a mutant written by hand", () => {
     expect(() => c.mutationSite("shared", shared, { a: 2 })).toThrow("Mutation site shared wraps what it already wraps with another context");
   });
   it("refuses a constant, which has no place to replace", () => {
-    expect(() => c.mutationSite("number", 3 as never)).toThrow("A mutation site wraps an expression or a record, not 3");
+    expect(() => c.mutationSite("number", 3 as never)).toThrow("A mutation site wraps an expression, a record or a rule, not 3");
   });
 });
 
@@ -166,5 +169,69 @@ describe("a mutant written by hand, where the starts are too many to list", () =
       "k grows": { k: (context: { plusOne: unknown }) => context.plusOne }, "k is zero": { k: 0 } } });
     expect(report.status).toBe("undetermined");
     expect(report.mutants).toMatchObject([{ description: "k grows", status: "killed" }, { description: "k is zero", status: "undetermined" }]);
+  });
+});
+
+describe("a mutation site inside a rule, whatever the position", () => {
+  const Toggle = c.variants("type", { toggle: c.object({}) });
+  const Two = c.object({ on: c.boolean(), other: c.boolean() });
+  const named = (build: (state: any) => any) => v.specifyMachine(c.machine("rule", { state: Two, command: Toggle, initial: [{ on: false, other: false }],
+    update: state => ({ state: c.choose(build(state), { on: true as const, other: state.other }, state) }) as never }), { invariants: [] });
+  it("replaces the left side of a comparison", () => {
+    const report = v.checkMachine(named(state => c.mutationSite("flag", state.on).$eq(false)), { mutants: { "reads true": { flag: true } } });
+    expect(report.mutants).toMatchObject([{ status: "gap" }]);
+  });
+  it("replaces the right side of a comparison", () => {
+    const report = v.checkMachine(named(state => state.on.$eq(c.mutationSite("rhs", state.other))), { mutants: { "compares with true": { rhs: true } } });
+    expect(report.mutants).toMatchObject([{ status: "gap" }]);
+  });
+});
+
+describe("replacing sites in one walk", () => {
+  const first = { n: 1 };
+  const second = { n: 2 };
+  const sites = new Map([["one", [{ key: first, context: undefined, paths: [undefined] }]], ["two", [{ key: second, context: undefined, paths: [undefined] }]]]);
+  it("never rewrites what an earlier replacement put in", () => {
+    const machine = { update: { a: first, b: second } };
+    const result = mutatedMachine(machine, sites, { one: { k: second }, two: { n: 9 } });
+    expect(result.update).toStrictEqual({ a: { k: second }, b: { n: 9 } });
+  });
+  it("takes one value for a leaf held in two fields, or refuses", () => {
+    const shared = { n: 1 };
+    const both = new Map([["pair", [{ key: shared, context: undefined, paths: [["x"], ["y"]] }]]]);
+    const machine = { update: { x: shared, y: shared } };
+    expect(mutatedMachine(machine, both, { pair: { x: { n: 2 }, y: { n: 2 } } }).update).toStrictEqual({ x: { n: 2 }, y: { n: 2 } });
+    expect(() => mutatedMachine(machine, both, { pair: { x: { n: 2 }, y: { n: 3 } } })).toThrow("gives different values to one leaf held in two fields");
+  });
+  it("replaces a record held whole by an expression without reading its fields, and refuses where only its leaves are held", () => {
+    const whole = { n: 1 };
+    const leaf = { m: 1 };
+    const held = new Map([["rec", [{ key: whole, context: undefined, paths: [undefined] }, { key: leaf, context: undefined, paths: [["m"]] }]]]);
+    expect(mutatedMachine({ update: whole }, held, { rec: 5 }).update).toBe(5);
+    const leaves = new Map([["rec", [{ key: leaf, context: undefined, paths: [["m"]] }]]]);
+    expect(() => mutatedMachine({ update: { m: leaf } }, leaves, { rec: 5 })).toThrow("is not a record, but the machine holds the record leaf by leaf");
+  });
+});
+
+describe("what a site may wrap", () => {
+  it("names no constant object such as a Decimal held in a record", () => {
+    const amount = new Decimal("1.5");
+    c.mutationSite("price", { amount });
+    expect(siteOf(amount)).toBeUndefined();
+  });
+});
+
+describe("a mutant that changes the where of initialFrom", () => {
+  const Flag = c.object({ a: c.boolean() });
+  const idle = c.enum(["noop"] as const);
+  const starting = (invariants: readonly c.Invariant[]) => v.specifyMachine(
+    c.machine("where", { state: Flag, command: idle, initialFrom: { schema: Flag, where: s => c.mutationSite("only true", s.a.$eq(true), { other: s.a.$eq(false) }) }, update: state => ({ state }) }), { invariants });
+  const swap = { "only true": (context: { other: unknown }) => context.other };
+  it("is killed when an invariant needs the start the original keeps", () => {
+    const report = v.checkMachine(starting([c.invariant<{ a: boolean }>("a holds", s => s.a.$eq(true))]), { mutants: { "starts false": swap } });
+    expect(report.mutants).toMatchObject([{ status: "killed", reason: "Initial state violates a holds" }]);
+  });
+  it("is a gap when nothing relies on it", () => {
+    expect(v.checkMachine(starting([]), { mutants: { "starts false": swap } }).mutants).toMatchObject([{ status: "gap" }]);
   });
 });

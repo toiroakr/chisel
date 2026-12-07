@@ -424,6 +424,7 @@ const modelCheckCommand = defineCommand({
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
+    if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
     if (simulating) {
@@ -554,7 +555,8 @@ const modelCheckCommand = defineCommand({
 // The accepted gaps of a JSON file: an object of reasons by the change's description.
 function acceptedFrom(path: string): Record<string, string> {
   const text = readFileSync(resolve(path), "utf8");
-  const parsed: unknown = JSON.parse(text);
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch (error) { throw new Error(`${path} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || Object.values(parsed).some(reason => typeof reason !== "string")) {
     throw new Error(`${path} must be a JSON object from a change's description to the reason it is accepted`);
   }
