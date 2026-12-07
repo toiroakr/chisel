@@ -62,6 +62,12 @@ describe("lintOverclaims", () => {
     expect(lintOverclaims("Every command within 30 states succeeds.")).toStrictEqual([]);
   });
 
+  it("names a law only by the whole name, not by a word inside another", () => {
+    const explanation: Explanation = { ...explained("sampled"), claims: [{ kind: "invariant", name: "order", text: "x", evidence: "sampled" }] };
+    expect(lintOverclaims("The ordering machine has 8 states.", explanation)).toStrictEqual([]);
+    expect(lintOverclaims("The order invariant holds.", explanation)).toHaveLength(1);
+  });
+
   it("does not split a sentence at a decimal point", () => {
     expect(lintOverclaims("The search reached 1.2 million states, and it never fails.")).toStrictEqual([]);
   });
