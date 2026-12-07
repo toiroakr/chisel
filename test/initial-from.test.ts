@@ -122,9 +122,9 @@ describe("the local redraw of an object that carries an invariant", () => {
   });
 
   const Slot = c.object({ n: c.int().min(0).max(50), m: c.int().min(0).max(50) }).refine("same", v => v.n.$eq(v.m));
-  const drawnOf = (schema: unknown) => {
+  const drawnOf = (schema: unknown, draws = 4) => {
     const draw = sampler(schema as never, [], mulberry32(1));
-    return Array.from({ length: 4 }, () => draw()).filter(value => value !== undefined);
+    return Array.from({ length: draws }, () => draw()).filter(value => value !== undefined);
   };
 
   it("still draws a schema of forty objects that each keep their invariant on one draw in fifty", () => {
@@ -132,7 +132,7 @@ describe("the local redraw of an object that carries an invariant", () => {
   }, 30_000);
 
   it("counts the elements of a fixed-length array and the entries of a record too", () => {
-    expect(drawnOf(c.object({ slots: c.array(Slot).min(40).max(40) })).length).toBeGreaterThanOrEqual(1);
-    expect(drawnOf(c.object({ slots: c.record(Slot).min(40).max(40) })).length).toBeGreaterThanOrEqual(1);
+    expect(drawnOf(c.object({ slots: c.array(Slot).min(40).max(40) }), 1)).toHaveLength(1);
+    expect(drawnOf(c.object({ slots: c.record(Slot).min(40).max(40) }), 1)).toHaveLength(1);
   }, 30_000);
 });
