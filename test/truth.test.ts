@@ -227,6 +227,13 @@ describe("select", () => {
     c.select([], { call: () => true });
   });
 
+  it("refuses, in its type, an optional field, which a branch may leave out and the walk then reads as a different field", () => {
+    interface Flags { enabled?: boolean }
+    const optional: Flags = {};
+    // @ts-expect-error an optional field would type-check and then throw for two records naming different fields
+    c.select([], optional);
+  });
+
   it("refuses branches that name different fields, or a record joined to a constant", () => {
     expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the two records name different fields");
     expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: both branches must be records, or neither");
