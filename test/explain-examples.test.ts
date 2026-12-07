@@ -64,19 +64,27 @@ describe("explainMachine with examples", () => {
     expect(explanation.vacuity).toContain("allocate was never accepted in any of the 4 states reached, so nothing shows its precondition can hold");
   });
 
-  it("refuses a maxStates that is not a positive safe integer", () => {
+  it("refuses a maxStates or domainLimit that is not a positive safe integer", () => {
     const specification = spec();
     const report = v.checkMachine(specification);
-    for (const maxStates of [0, -1, 1.5, Number.NaN]) {
-      expect(() => explainMachine(specification, report, { examples: { maxStates } })).toThrow("examples.maxStates must be a positive safe integer");
+    for (const value of [0, -1, 1.5, Number.NaN]) {
+      expect(() => explainMachine(specification, report, { examples: { maxStates: value } })).toThrow("examples.maxStates must be a positive safe integer");
+      expect(() => explainMachine(specification, report, { examples: { domainLimit: value } })).toThrow("examples.domainLimit must be a positive safe integer");
     }
+  });
+
+  it("does not call a precondition vacuous when the process may die mid-command, which the walk does not try", () => {
+    const never = v.specifyMachine(orderMachine, { requires: { allocate: state => state.ordered.$gt(100) }, crashes: true });
+    const explanation = explainMachine(never, v.checkMachine(never), { examples: true });
+    expect(explanation.vacuity.join("\n")).not.toContain("allocate");
+    expect(explanation.scope.join("\n")).toContain("the process dying in the middle of a command was not tried");
   });
 
   it("does not claim vacuity when the examples were searched only up to a limit", () => {
     const specification = spec();
     const explanation = explainMachine(specification, v.checkMachine(specification), { examples: { maxStates: 1 } });
     expect(explanation.vacuity.join("\n")).not.toContain("never accepted");
-    expect(explanation.scope.join("\n")).toContain("not every state was looked at: the search stopped at 1 states (maxStates)");
+    expect(explanation.scope.join("\n")).toContain("the example search was not complete: the search stopped at 1 states (maxStates)");
   });
 
   it("prints the examples in the text", () => {

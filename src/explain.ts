@@ -133,7 +133,7 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   if (claims.length === 0) unchecked.push("no invariant, transition or precondition is declared, so a held result says nothing");
   return {
     machine: specification.name, verdict: report.status, claims, goals, vacuity, ...sensitivity === undefined ? {} : { sensitivity },
-    scope: [...scopeOf(report as MachineReport<unknown, unknown>), ...found === undefined ? [] : found.cut.map(reason => `examples came from ${found.states} states, and not every state was looked at: ${reason}`)], unchecked,
+    scope: [...scopeOf(report as MachineReport<unknown, unknown>), ...found === undefined ? [] : found.cut.map(reason => `examples came from ${found.states} states, and the example search was not complete: ${reason}`)], unchecked,
   };
 }
 

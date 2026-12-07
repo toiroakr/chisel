@@ -41,10 +41,16 @@ interface Node { readonly state: unknown; readonly commands: readonly unknown[] 
 export function examplesOf<State, Command>(specification: MachineSpecification<State, Command>, options: ExampleOptions = {}): ExamplesFound {
   const maxStates = positiveLimit(options.maxStates, 200, "examples.maxStates");
   const domainLimit = positiveLimit(options.domainLimit, 200, "examples.domainLimit");
-  const listed = withStarts(specification, domainLimit);
+  let listed;
+  try { listed = withStarts(specification, domainLimit); }
+  catch (error) {
+    if (isEvaluationLimit(error)) return { invariants: new Map(), preconditions: new Map(), states: 0, exhaustive: false, cut: ["a rule that picks the starts was too large to evaluate"] };
+    throw error;
+  }
   if ("reason" in listed) return { invariants: new Map(), preconditions: new Map(), states: 0, exhaustive: false, cut: [listed.reason] };
   const machine = listed.specification.machine;
   const cut = new Set<string>();
+  if (specification.crashes) cut.add("the process dying in the middle of a command was not tried");
   const domain = domainOf(machine.command as AnySchema, domainLimit);
   if (!domain.exhaustive) cut.add(`the commands were taken from a sample of the command schema (at most ${domainLimit}), not every value`);
   const commandList = domain.values as Command[];
@@ -68,25 +74,28 @@ export function examplesOf<State, Command>(specification: MachineSpecification<S
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
     for (const command of commandList) {
+      const noted = (steps: readonly { readonly command: unknown; readonly before: unknown; readonly after: unknown; readonly performed?: unknown }[]) => {
+        // Every step counts, not only the first: a command a transition emits is checked against its precondition in the state it was emitted in.
+        for (const step of steps) {
+          if (step.performed !== undefined) cut.add("only runs whose effects all succeed were tried, so a state reached by a failed effect was not");
+          const tag = tagIn(step.command);
+          const precondition = tag === undefined ? undefined : specification.requires[tag];
+          if (precondition === undefined) continue;
+          const accepted = holds(precondition, { state: step.before, command: step.command });
+          if (accepted === undefined) continue;
+          const kind = accepted ? "accepted" : "refused";
+          const found = preconditions.get(tag!)!;
+          if (!found.some(example => example.kind === kind)) found.push({ kind, state: step.before, commands: [...node.commands, command], command: step.command, after: step.after });
+        }
+      };
       let run;
       try { run = runMachine(machine, node.state as State, command, { parsed: true }); }
       catch (error) {
-        if (error instanceof MachineLimitError) { cut.add("a run hit a machine limit, so the states past it were not reached"); continue; }
+        if (error instanceof MachineLimitError) { cut.add("a run hit a machine limit, so the states past it were not reached"); noted(error.steps); continue; }
         if (error instanceof MachineFailure) continue;
         throw error;
       }
-      // Every step counts, not only the first: a command a transition emits is checked against its precondition in the state it was emitted in.
-      for (const step of run.steps) {
-        if (step.performed !== undefined) cut.add("only runs whose effects all succeed were tried, so a state reached by a failed effect was not");
-        const tag = tagIn(step.command);
-        const precondition = tag === undefined ? undefined : specification.requires[tag];
-        if (precondition === undefined) continue;
-        const accepted = holds(precondition, { state: step.before, command: step.command });
-        if (accepted === undefined) continue;
-        const kind = accepted ? "accepted" : "refused";
-        const found = preconditions.get(tag!)!;
-        if (!found.some(example => example.kind === kind)) found.push({ kind, state: step.before, commands: [...node.commands, command], command: step.command, after: step.after });
-      }
+      noted(run.steps);
       add(run.state, [...node.commands, command]);
     }
   }
