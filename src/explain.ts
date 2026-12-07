@@ -1,5 +1,7 @@
 import { describeRule } from "./rule.js";
 import type { Rule } from "./rule.js";
+import { examplesOf } from "./explain-examples.js";
+import type { ExampleOptions, LawExample } from "./explain-examples.js";
 import { violationOf } from "./machine-check.js";
 import type { MachineReport, MachineSpecification } from "./machine-check.js";
 
@@ -12,7 +14,11 @@ export interface Claim {
   readonly evidence: Evidence;
   readonly authority?: string;
   readonly limits?: string;
+  // Concrete cases of the law, only when `explainMachine` is asked for examples.
+  readonly examples?: readonly LawExample[];
 }
+
+export type { LawExample, ExampleOptions } from "./explain-examples.js";
 
 export interface Goal {
   readonly name: string;
@@ -72,7 +78,7 @@ function sensitivityOf(report: MachineReport<unknown, unknown>): Sensitivity | u
 }
 
 // An explanation says only what the report observed, each claim with the evidence behind it, and never words a bounded result as universal.
-export function explainMachine<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>): Explanation {
+export function explainMachine<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>, options: { readonly examples?: boolean | ExampleOptions } = {}): Explanation {
   const base = evidenceOf(report as MachineReport<unknown, unknown>);
   const trace = report.counterexample;
   // The law the counterexample breaks is found by identity, never by name, since one law's name may sit inside another's.
@@ -94,15 +100,31 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   const notes = (law: { authority?: string; limits?: string }) => ({
     ...(law.authority === undefined ? {} : { authority: law.authority }), ...(law.limits === undefined ? {} : { limits: law.limits }),
   });
-  const claims: Claim[] = [
+  const found = options.examples === undefined || options.examples === false ? undefined : examplesOf(specification, options.examples === true ? {} : options.examples);
+  const exampled = (claim: Claim): Claim => {
+    if (found === undefined) return claim;
+    const list = claim.kind === "invariant" ? [found.invariants.get(claim.name)] : claim.kind === "precondition" ? found.preconditions.get(claim.name) ?? [] : [];
+    const examples = list.filter((example): example is LawExample => example !== undefined);
+    return claim.kind === "transition" ? claim : { ...claim, examples };
+  };
+  const plain: Claim[] = [
     ...specification.invariants.map(law => ({ kind: "invariant" as const, name: law.name, text: wording("reachable state", evidenceOfInvariant(law), textOf(law.holds)), evidence: evidenceOfInvariant(law), ...notes(law) })),
     ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law), ...notes(law) })),
     ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
   ];
+  const claims = plain.map(exampled);
   const goals: Goal[] = (report.reached ?? []).map(goal => ({
     name: goal.name, status: goal.status, ...goal.trace === undefined ? {} : { commands: goal.trace.commands },
   }));
-  const vacuity = goals.filter(goal => goal.status === "unreached").map(goal => `goal ${goal.name} was never reached, so nothing shows the machine can get there`);
+  const vacuity: string[] = goals.filter(goal => goal.status === "unreached").map(goal => `goal ${goal.name} was never reached, so nothing shows the machine can get there`);
+  // Said only where every state the machine reaches was looked at, since a cut search shows nothing of the states it did not reach.
+  if (found !== undefined && found.exhaustive) {
+    for (const claim of claims) {
+      if (claim.kind === "precondition" && !claim.examples!.some(example => example.kind === "accepted")) {
+        vacuity.push(`${claim.name} was never accepted in any of the ${found.states} states reached, so nothing shows its precondition can hold`);
+      }
+    }
+  }
   const sensitivity = sensitivityOf(report as MachineReport<unknown, unknown>);
   const unchecked: string[] = [];
   if (sensitivity === undefined) unchecked.push("no change to the update was tried, so nothing shows these laws would notice a wrong update (checkMachine mutate: true)");
@@ -111,8 +133,16 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   if (claims.length === 0) unchecked.push("no invariant, transition or precondition is declared, so a held result says nothing");
   return {
     machine: specification.name, verdict: report.status, claims, goals, vacuity, ...sensitivity === undefined ? {} : { sensitivity },
-    scope: scopeOf(report as MachineReport<unknown, unknown>), unchecked,
+    scope: [...scopeOf(report as MachineReport<unknown, unknown>), ...found === undefined ? [] : found.cut.map(reason => `examples came from ${found.states} states, and the example search was not complete: ${reason}`)], unchecked,
   };
+}
+
+const show = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? String(item) : item);
+
+function renderExample(example: LawExample): string {
+  const reached = example.commands.length === 0 ? "at a start" : `after ${show(example.commands)}`;
+  if (example.command === undefined) return `${show(example.state)} ${reached}`;
+  return `${show(example.command)} in ${show(example.state)} (${reached}) leaves ${show(example.after)}`;
 }
 
 export function renderExplanation(explanation: Explanation): string {
@@ -121,6 +151,7 @@ export function renderExplanation(explanation: Explanation): string {
     lines.push(`- ${claim.name}: ${claim.text} [${claim.evidence}]`);
     if (claim.authority !== undefined) lines.push(`  - authority: ${claim.authority}`);
     if (claim.limits !== undefined) lines.push(`  - does not claim: ${claim.limits}`);
+    for (const example of claim.examples ?? []) lines.push(`  - ${example.kind}: ${renderExample(example)}`);
   }
   if (explanation.goals.length > 0) lines.push("", "## Goals", "", ...explanation.goals.map(goal => `- ${goal.name}: ${goal.status}${goal.commands === undefined ? "" : ` after ${JSON.stringify(goal.commands, (_key, value) => typeof value === "bigint" ? String(value) : value)}`}`));
   if (explanation.vacuity.length > 0) lines.push("", "## Vacuity", "", ...explanation.vacuity.map(item => `- ${item}`));

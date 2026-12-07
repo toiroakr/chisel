@@ -381,6 +381,7 @@ const explainCommand = defineCommand({
     name: arg(z.string().optional(), { description: "The machine to check" }),
     json: arg(z.boolean().default(false), { description: "Print the explanations as JSON" }),
     mutate: arg(z.boolean().default(false), { description: "Also change each guard of the machine one at a time, so the explanation says which changes no law noticed" }),
+    examples: arg(z.boolean().default(false), { description: "Show a concrete case of each invariant and precondition: an allowed state, a command it accepts and one it refuses" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to reach (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run (default 1000)" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most commands to list (default 10000)" }),
@@ -393,7 +394,7 @@ const explainCommand = defineCommand({
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
     };
-    const explanations = machines.map(declaration => explainMachine(declaration, checkMachine(declaration, options)));
+    const explanations = machines.map(declaration => explainMachine(declaration, checkMachine(declaration, options), args.examples ? { examples: true } : {}));
     if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
     else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
   },
