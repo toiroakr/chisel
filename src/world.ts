@@ -568,6 +568,7 @@ function stateIn(result: unknown, field: string, before: unknown): unknown {
 }
 
 const ATTEMPTS = 200;
+const LOCAL_ATTEMPTS = 100;
 const CANDIDATES = 64;
 const MAX_LENGTH = 8;
 
@@ -584,7 +585,14 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
     return bounds.lower + Math.floor(random() * (upper - bounds.lower + 1));
   };
   const leaves = new Map<AnySchema, readonly unknown[]>();
+  // A value that carries an invariant is drawn again where it stands until it keeps it, so many of them in one state do not make the whole draw rare.
   function draw(current: AnySchema): unknown {
+    const kept = (current as { invariants?: readonly unknown[] }).invariants?.length;
+    let value = drawn(current);
+    for (let attempt = 1; kept && attempt < LOCAL_ATTEMPTS && !current.parse(value).success; attempt++) value = drawn(current);
+    return value;
+  }
+  function drawn(current: AnySchema): unknown {
     switch (current.kind) {
       case "object": {
         const value: Record<string, unknown> = {};

@@ -93,3 +93,17 @@ describe("a machine whose start is a schema (initialFrom)", () => {
     expect(() => c.machine("both", { state, command: idle, initial: [0], initialFrom: { schema: state }, update })).toThrow("exactly one of initial and initialFrom");
   });
 });
+
+describe("a start made of many objects that each carry an invariant", () => {
+  const Shape = c.object({ present: c.boolean(), required: c.boolean(), unique: c.boolean() })
+    .refine("required only when present", s => s.required.$eq(false).$or(s.present.$eq(true)))
+    .refine("unique only when present", s => s.unique.$eq(false).$or(s.present.$eq(true)));
+  const slots = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`h${index}`, Shape]));
+  const State = c.object(slots);
+  const machine = c.machine("history", { state: State, command: idle, initialFrom: { schema: State }, update: state => ({ state }) });
+
+  it("draws a start whose every object keeps its invariant, though a draw that keeps all forty at once is rare", () => {
+    const starts = v.simulateMachine(v.specifyMachine(machine, { invariants: [] }), { seed: 3, runs: 20, steps: 1 });
+    expect(starts.reason).toBe("sampled 20 runs, no violation");
+  });
+});
