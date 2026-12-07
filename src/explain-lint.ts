@@ -11,7 +11,7 @@ const universal = /\b(always|never|every|all|any input|for all|whenever|no matte
 const bounded = /\b(reached|searched|sampled|explored|so far)\b|\b(within|up to) \d+ states?\b/i;
 
 const namedIn = (sentence: string, name: string): boolean =>
-  new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(sentence);
+  name !== "" && new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(sentence);
 
 const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map(sentence => sentence.trim()).filter(sentence => sentence !== "");
 

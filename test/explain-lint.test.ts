@@ -66,6 +66,8 @@ describe("lintOverclaims", () => {
     const explanation: Explanation = { ...explained("sampled"), claims: [{ kind: "invariant", name: "order", text: "x", evidence: "sampled" }] };
     expect(lintOverclaims("The ordering machine has 8 states.", explanation)).toStrictEqual([]);
     expect(lintOverclaims("The order invariant holds.", explanation)).toHaveLength(1);
+    const unnamed: Explanation = { ...explained("sampled"), claims: [{ kind: "invariant", name: "", text: "x", evidence: "sampled" }] };
+    expect(lintOverclaims("The search reached 8 states.", unnamed)).toStrictEqual([]);
   });
 
   it("does not split a sentence at a decimal point", () => {
