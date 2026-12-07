@@ -11,7 +11,9 @@ import type { TranslationMismatch, TranslationValidation } from "./tla-validate.
 import { checkMachine, notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
-import type { InductionCounterexample, LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
+import { inductionCounterexample } from "./induction.js";
+import type { InductionCounterexample } from "./induction.js";
+import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js";
@@ -488,8 +490,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   let source: string;
   const requiredTags = Object.keys(specification.requires);
-  const names = ["initial", "state contract", "emitted commands", ...machine.invariants.map(item => item.name), ...machine.transitions.map(item => item.name),
-    ...requiredTags.flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
+  const names = obligationNames(specification);
   try {
     const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
     const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
@@ -566,19 +567,23 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
 // The machine can look for a state that keeps the invariants and a command that breaks one over its finite domains; asking the prover first would spend minutes
 // on an obligation that has no proof, and it answers only "unknown" there.
 async function inductionFirst<State, Command>(specification: MachineSpecification<State, Command>, domainLimit: number | undefined): Promise<InductiveProof | undefined> {
-  const { inductionCounterexample } = await import("./lean-machine.js");
+  const limit = domainLimit ?? 300;
   let induction: InductionCounterexample | undefined;
   try {
-    const found = checkMachine(specification);
-    induction = inductionCounterexample(specification as MachineSpecification<unknown, unknown>, specification.invariants.map(item => item.name), found.status === "held" ? "held" : "undetermined", { domainLimit: domainLimit ?? 300 });
+    const found = checkMachine(specification, { domainLimit: limit, maxStates: limit });
+    induction = inductionCounterexample(specification as MachineSpecification<unknown, unknown>, specification.invariants.map(item => item.name), found.status === "held" ? "held" : "undetermined", { domainLimit: limit });
   } catch (error) {
     if (!(error instanceof SpecificationError)) throw error;
   }
   if (induction === undefined) return undefined;
   const reason = `${induction.invariant} is not inductive: ${induction.reason}`;
-  return { status: "undetermined", reason, induction, obligations: [
-    ...specification.invariants.map(item => ({ name: item.name, status: "undetermined" as const, reason: item.name === induction.invariant ? reason : "not asked of the prover, which was skipped for the counterexample to induction of another invariant" })),
-  ] };
+  const skipped = "not asked of the prover, which was skipped for the counterexample to induction of an invariant";
+  return { status: "undetermined", reason, induction, obligations: obligationNames(specification).map(name => ({ name, status: "undetermined" as const, reason: name === induction.invariant ? reason : skipped })) };
+}
+
+function obligationNames<State, Command>(specification: MachineSpecification<State, Command>): string[] {
+  return ["initial", "state contract", "emitted commands", ...specification.invariants.map(item => item.name), ...specification.transitions.map(item => item.name),
+    ...Object.keys(specification.requires).flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
 }
 
 // Compared field by field: the prover cannot discharge a whole-record equality

@@ -11,7 +11,10 @@ describe("an invariant that is not inductive, proved with the default tla backen
   it("names the invariant that is not inductive instead of failing every obligation on the length of a string", async () => {
     const proof = await v.proveMachine(v.specifyMachine(evens(), { invariants: [notThree] }));
     expect(proof.status).toBe("undetermined");
-    expect(proof.obligations).toMatchObject([{ name: "never three", status: "undetermined", reason: expect.stringContaining("never three is not inductive") }]);
+    expect(proof.obligations.map(item => [item.name, item.status])).toStrictEqual([
+      ["initial", "undetermined"], ["state contract", "undetermined"], ["emitted commands", "undetermined"], ["never three", "undetermined"]]);
+    expect(proof.obligations.map(item => item.reason)).toStrictEqual([
+      expect.stringContaining("skipped"), expect.stringContaining("skipped"), expect.stringContaining("skipped"), expect.stringContaining("never three is not inductive")]);
     expect(JSON.stringify(proof)).not.toContain("Invalid string length");
   });
 
