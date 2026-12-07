@@ -1,5 +1,6 @@
 import { describeRule } from "./rule.js";
 import type { Rule } from "./rule.js";
+import { violationOf } from "./machine-check.js";
 import type { MachineReport, MachineSpecification } from "./machine-check.js";
 
 export type Evidence = "exhausted" | "sampled" | "assumed" | "refuted" | "unestablished";
@@ -45,7 +46,7 @@ const textOf = (holds: unknown): string => {
 };
 
 function evidenceOf(report: MachineReport<unknown, unknown>): Exclude<Evidence, "refuted"> {
-  if (report.status !== "held") return "unestablished";
+  if (report.status !== "held") return report.status === "undetermined" && report.sample !== undefined ? "sampled" : "unestablished";
   if (report.symmetry !== undefined || report.assumes?.some(item => item.status !== "held")) return "assumed";
   return report.sample === undefined ? "exhausted" : "sampled";
 }
@@ -73,15 +74,30 @@ function sensitivityOf(report: MachineReport<unknown, unknown>): Sensitivity | u
 // An explanation says only what the report observed, each claim with the evidence behind it, and never words a bounded result as universal.
 export function explainMachine<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>): Explanation {
   const base = evidenceOf(report as MachineReport<unknown, unknown>);
-  const reason = report.counterexample?.reason;
-  const evidence = (name: string): Evidence => report.status === "broken" && reason !== undefined && reason.includes(name) ? "refuted" : base;
+  const trace = report.counterexample;
+  // The law the counterexample breaks is found by identity, never by name, since one law's name may sit inside another's.
+  const broken = report.status === "broken" && trace !== undefined ? violationOf(specification, trace.steps)?.law : undefined;
+  const evidence = (law: object): Evidence => broken === law ? "refuted" : base;
+  const refusedInitially = (name: string) => trace?.reason === `Initial state violates ${name}`;
+  const refusedPrecondition = (tag: string) => report.status === "broken" && broken === undefined && trace !== undefined && trace.reason.startsWith(`${tag} `);
+  const wording = (kind: "reachable state" | "step", state: Evidence, rule: string): string => {
+    const subject = kind === "step" ? "step" : "state";
+    switch (state) {
+      case "exhausted": return `every ${kind} the search reached satisfies ${rule}`;
+      case "assumed": return `every ${kind} the search reached satisfies ${rule}, if the declared assumption holds`;
+      case "sampled": return `no ${subject} reached from the sampled starts broke ${rule}; the other starts were not searched`;
+      case "refuted": return `does not hold: a ${subject} the search reached breaks ${rule}`;
+      case "unestablished": return `no ${subject} searched so far broke ${rule}, but the search did not finish`;
+    }
+  };
+  const evidenceOfInvariant = (law: { name: string }): Evidence => refusedInitially(law.name) ? "refuted" : evidence(law);
   const notes = (law: { authority?: string; limits?: string }) => ({
     ...(law.authority === undefined ? {} : { authority: law.authority }), ...(law.limits === undefined ? {} : { limits: law.limits }),
   });
   const claims: Claim[] = [
-    ...specification.invariants.map(law => ({ kind: "invariant" as const, name: law.name, text: `every reachable state satisfies ${textOf(law.holds)}`, evidence: evidence(law.name), ...notes(law) })),
-    ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: `every step satisfies ${textOf(law.holds)}`, evidence: evidence(law.name), ...notes(law) })),
-    ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: `${tag} changes the state exactly when ${textOf(holds)}`, evidence: evidence(tag) })),
+    ...specification.invariants.map(law => ({ kind: "invariant" as const, name: law.name, text: wording("reachable state", evidenceOfInvariant(law), textOf(law.holds)), evidence: evidenceOfInvariant(law), ...notes(law) })),
+    ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law), ...notes(law) })),
+    ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
   ];
   const goals: Goal[] = (report.reached ?? []).map(goal => ({
     name: goal.name, status: goal.status, ...goal.trace === undefined ? {} : { commands: goal.trace.commands },
@@ -91,6 +107,7 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   const unchecked: string[] = [];
   if (sensitivity === undefined) unchecked.push("no change to the update was tried, so nothing shows these laws would notice a wrong update (checkMachine mutate: true)");
   if (specification.liveness.length === 0 && specification.fair.length === 0) unchecked.push("no liveness law is declared: only what must never happen is checked, not that anything eventually happens");
+  if (specification.liveness.length > 0) unchecked.push(`${specification.liveness.length} declared liveness law${specification.liveness.length === 1 ? " is" : "s are"} not worded here: ${specification.liveness.map(formula => formula.name).join(", ")}`);
   if (claims.length === 0) unchecked.push("no invariant, transition or precondition is declared, so a held result says nothing");
   return {
     machine: specification.name, verdict: report.status, claims, goals, vacuity, ...sensitivity === undefined ? {} : { sensitivity },
@@ -105,7 +122,7 @@ export function renderExplanation(explanation: Explanation): string {
     if (claim.authority !== undefined) lines.push(`  - authority: ${claim.authority}`);
     if (claim.limits !== undefined) lines.push(`  - does not claim: ${claim.limits}`);
   }
-  if (explanation.goals.length > 0) lines.push("", "## Goals", "", ...explanation.goals.map(goal => `- ${goal.name}: ${goal.status}${goal.commands === undefined ? "" : ` after ${JSON.stringify(goal.commands)}`}`));
+  if (explanation.goals.length > 0) lines.push("", "## Goals", "", ...explanation.goals.map(goal => `- ${goal.name}: ${goal.status}${goal.commands === undefined ? "" : ` after ${JSON.stringify(goal.commands, (_key, value) => typeof value === "bigint" ? String(value) : value)}`}`));
   if (explanation.vacuity.length > 0) lines.push("", "## Vacuity", "", ...explanation.vacuity.map(item => `- ${item}`));
   if (explanation.sensitivity !== undefined) {
     const { total, killed, equivalent, gap, undetermined, gaps, omitted } = explanation.sensitivity;

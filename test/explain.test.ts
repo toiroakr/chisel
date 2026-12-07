@@ -3,6 +3,7 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { explainMachine, renderExplanation } from "../src/explain.js";
 import { orderMachine } from "../examples/order-machine.js";
+import { orderSpecification } from "../examples/order-machine.spec.js";
 
 type Order = typeof orderMachine.initial[number];
 
@@ -21,8 +22,8 @@ describe("explainMachine", () => {
     const explanation = explainMachine(spec, v.checkMachine(spec));
     expect(explanation.verdict).toBe("held");
     expect(explanation.claims).toStrictEqual([
-      { kind: "invariant", name: "received within ordered", text: "every reachable state satisfies $.received <= $.ordered", evidence: "exhausted", authority: "ADR-7", limits: "says nothing of timing" },
-      { kind: "transition", name: "received never drops", text: "every step satisfies $.after.received >= $.before.received", evidence: "exhausted" },
+      { kind: "invariant", name: "received within ordered", text: "every reachable state the search reached satisfies $.received <= $.ordered", evidence: "exhausted", authority: "ADR-7", limits: "says nothing of timing" },
+      { kind: "transition", name: "received never drops", text: "every step the search reached satisfies $.after.received >= $.before.received", evidence: "exhausted" },
       { kind: "precondition", name: "allocate", text: "allocate changes the state exactly when $.state.phase == \"approved\"", evidence: "exhausted" },
     ]);
   });
@@ -45,6 +46,22 @@ describe("explainMachine", () => {
     expect(explanation.scope.join("\n")).toContain("maxStates");
   });
 
+  it("does not mark a held law refuted because its name sits inside the broken one's", () => {
+    const spec = v.specifyMachine(orderMachine, { invariants: [
+      c.invariant<Order>("never", state => state.received.$lte(state.ordered)),
+      c.invariant<Order>("never approved", state => state.phase.$ne("approved")),
+    ] });
+    const explanation = explainMachine(spec, v.checkMachine(spec));
+    expect(explanation.claims.map(claim => [claim.name, claim.evidence])).toStrictEqual([["never", "unestablished"], ["never approved", "refuted"]]);
+  });
+
+  it("words a refuted or unfinished claim without saying every state satisfies it", () => {
+    const spec = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never approved", state => state.phase.$ne("approved"))] });
+    expect(explainMachine(spec, v.checkMachine(spec)).claims[0]!.text).toContain("does not hold");
+    const open = withLaws();
+    expect(explainMachine(open, v.checkMachine(open, { maxStates: 1 })).claims[0]!.text).toContain("the search did not finish");
+  });
+
   it("marks the law a counterexample names as refuted", () => {
     const spec = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never approved", state => state.phase.$ne("approved"))] });
     const explanation = explainMachine(spec, v.checkMachine(spec));
@@ -60,11 +77,12 @@ describe("explainMachine", () => {
   });
 
   it("lists the changes no law noticed as sensitivity gaps", () => {
-    const spec = withLaws();
-    const explanation = explainMachine(spec, v.checkMachine(spec, { mutate: true }));
+    const explanation = explainMachine(orderSpecification, v.checkMachine(orderSpecification, { mutate: true }));
     const counted = explanation.sensitivity!;
-    expect(counted.killed + counted.equivalent + counted.gap + counted.undetermined).toBe(explanation.sensitivity!.total);
+    expect(counted.killed + counted.equivalent + counted.gap + counted.undetermined).toBe(counted.total);
+    expect(counted.gap).toBeGreaterThan(0);
     expect(counted.gaps).toHaveLength(counted.gap);
+    expect(renderExplanation(explanation)).toContain(`  - not noticed: ${counted.gaps[0]}`);
     expect(explanation.unchecked.join("\n")).not.toContain("no change to the update was tried");
   });
 

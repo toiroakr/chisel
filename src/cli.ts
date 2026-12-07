@@ -377,6 +377,7 @@ const explainCommand = defineCommand({
   description: "Check each machine and state what the result guarantees: each law in words with its evidence, goals never reached, and what was not checked",
   args: z.object({
     file: fileArg,
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and checking it" }),
     name: arg(z.string().optional(), { description: "The machine to check" }),
     json: arg(z.boolean().default(false), { description: "Print the explanations as JSON" }),
     mutate: arg(z.boolean().default(false), { description: "Also change each guard of the machine one at a time, so the explanation says which changes no law noticed" }),
