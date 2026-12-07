@@ -855,6 +855,17 @@ A broken original gets `mutants: []`, since a change to a broken machine proves 
 
 **Accepting a gap.** A gap `mutate` finds that is fine as it is can be written down with its reason: `checkMachine(specification, { mutate: true, accepted: { "<description of the change>": "why it is fine" } })` (`chisel model-check <file> --mutate --accepted accepted.json`, a JSON object of the same shape). The reason must not be empty. The mutant stays a `gap` and carries `accepted`; the CLI prints it as `mutant gap (accepted)` and leaves it out of what fails the run. An entry that matches no gap in the run (the change is gone, or something now notices it) is listed in `acceptedNotUsed` and printed, so a stale entry does not stay; nothing is listed where the changes were not all judged (the machine is broken or did not hold, `maxMutants` left some out, or a mutant is `undetermined`), since the entry may name one of those. The CLI takes one file for one machine: with more than one machine in the file, select it with `--name`.
 
+## Explaining what a check guarantees
+
+`held` says the laws held over the states searched. It does not say which mistakes those laws would catch, or under what bounds. `chisel explain <file>` (`explainMachine(specification, report)` in `@toiroakr/chisel/verification`) runs the check and states the result from what it observed:
+
+- each invariant, transition and precondition in words, with its evidence: `exhausted` (every state the search reached), `sampled` (only some starts), `assumed` (rests on a declared symmetry or an unproved refinement), `refuted` (a counterexample names it) or `unestablished` (a limit cut the search), together with the law's `authority` and `limits` notes;
+- goals (`reach`) no run reached, since a machine that cannot get there shows nothing about it;
+- with `--mutate`, how many changes to the update no law noticed, each named;
+- the bounds of the search, and what was not checked, such as a machine with no liveness law.
+
+A claim never reads as universal: a bounded result says how many states it covered.
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.

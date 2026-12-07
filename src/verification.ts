@@ -11,6 +11,8 @@ export type { StateSpaceReport, StateSpaceField } from "./machine-space.js";
 export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
+export { explainMachine, renderExplanation } from "./explain.js";
+export type { Claim, Evidence, Explanation, Goal, Sensitivity } from "./explain.js";
 export { scenario, ScenarioFailure } from "./scenario.js";
 export type { Scenario } from "./scenario.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";

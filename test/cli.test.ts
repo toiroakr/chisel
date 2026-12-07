@@ -130,6 +130,16 @@ describe("chisel machines", () => {
       expect(await readFile(source, "utf8")).toContain("MaxCommands == 7");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+  it("explains what a machine check guarantees, in text and in JSON", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const text = await run(["explain", file]);
+    expect(text.exitCode).toBe(0);
+    expect(stdoutOf(text)).toContain("# order fulfillment: held");
+    expect(stdoutOf(text)).toContain("## Scope");
+    const json = await run(["explain", file, "--json", "--mutate"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(stdoutOf(json))).toMatchObject([{ machine: "order fulfillment", verdict: "held", sensitivity: { total: expect.any(Number) } }]);
+  });
   it("checks a typed workflow from an exported module", async () => {
     const result = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--json"]);
     expect(result.exitCode).toBe(0);
