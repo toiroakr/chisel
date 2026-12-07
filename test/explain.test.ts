@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
-import { explainMachine, renderExplanation } from "../src/explain.js";
+import { explainMachine, gapSentence, renderExplanation } from "../src/explain.js";
 import { orderMachine } from "../examples/order-machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -86,7 +86,7 @@ describe("explainMachine", () => {
     expect(counted.killed + counted.equivalent + counted.gap + counted.undetermined).toBe(counted.total);
     expect(counted.gap).toBeGreaterThan(0);
     expect(counted.gaps).toHaveLength(counted.gap);
-    expect(renderExplanation(explanation)).toContain(`  - not noticed: ${counted.gaps[0]}`);
+    expect(renderExplanation(explanation)).toContain(`  - ${counted.gapSentences[0]}`);
     expect(explanation.unchecked.join("\n")).not.toContain("no change to the update was tried");
   });
 
@@ -109,5 +109,32 @@ describe("explainMachine", () => {
     expect(text).toContain("exhausted");
     expect(text).toMatch(/\d+ states/);
     expect(text).not.toMatch(/no bugs|all inputs/i);
+  });
+
+  it("says which invariant or transition notices each change, and words a change nobody noticed as an if-sentence", () => {
+    const explanation = explainMachine(orderSpecification, v.checkMachine(orderSpecification, { mutate: true }));
+    const laws = explanation.claims;
+    expect(laws.length).toBeGreaterThan(0);
+    for (const claim of laws) expect(claim.noticed).toBeDefined();
+    const noticed = laws.flatMap(claim => claim.noticed!);
+    expect(noticed.length + explanation.sensitivity!.noticedElsewhere.length).toBe(explanation.sensitivity!.killed);
+    expect(explanation.sensitivity!.noticedElsewhere).toHaveLength(1);
+    const sentences = explanation.sensitivity!.gapSentences;
+    expect(sentences).toHaveLength(explanation.sensitivity!.gap);
+    expect(sentences[0]).toMatch(/^if the guard .+ used != instead of ==, nothing would notice$/);
+    expect(renderExplanation(explanation)).toContain(`  - ${sentences[0]}`);
+    expect(renderExplanation(explanation)).toContain("  - notices: ");
+  });
+
+  it("leaves noticed off a claim when no change was tried", () => {
+    const explanation = explainMachine(orderSpecification, v.checkMachine(orderSpecification));
+    expect(explanation.claims.every(claim => claim.noticed === undefined)).toBe(true);
+  });
+
+  it("words each kind of change as an if-sentence", () => {
+    expect(gapSentence("change guard: $.x > 1 → constant 1 becomes 2")).toBe("if the guard $.x > 1 compared with 2 instead of 1, nothing would notice");
+    expect(gapSentence("change guard: delete the guard a of and(a, b)")).toBe("if the guard a were left out of and(a, b), nothing would notice");
+    expect(gapSentence("delete the guard a")).toBe("if the guard a were deleted, so the choice always took its first branch, nothing would notice");
+    expect(gapSentence("something new")).toBe("if this change were made (something new), nothing would notice");
   });
 });

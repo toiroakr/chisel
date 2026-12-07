@@ -16,6 +16,8 @@ export interface Claim {
   readonly limits?: string;
   // Concrete cases of the law, only when `explainMachine` is asked for examples.
   readonly examples?: readonly LawExample[];
+  // Only with `mutate`: the changes to the update this law was the one to reject (a change breaking several laws is listed under the first the check named).
+  readonly noticed?: readonly string[];
 }
 
 export type { LawExample, ExampleOptions } from "./explain-examples.js";
@@ -33,6 +35,10 @@ export interface Sensitivity {
   readonly gap: number;
   readonly undetermined: number;
   readonly gaps: readonly string[];
+  // One sentence per gap: "if the guard G used != instead of ==, nothing would notice".
+  readonly gapSentences: readonly string[];
+  // Killed changes no declared law named, such as one the state schema's own constraints refused.
+  readonly noticedElsewhere: readonly string[];
   readonly omitted: number;
 }
 
@@ -68,12 +74,28 @@ function scopeOf(report: MachineReport<unknown, unknown>): string[] {
   return lines;
 }
 
+// A gap worded for a reader: what the guard would be instead of what it is. A change this does not recognise keeps its own description.
+export function gapSentence(written: string): string {
+  const description = written.replace(/^change guard: (?=delete the guard )/, "");
+  const flipped = /^change guard: (.+) → (\S+) becomes (\S+)$/.exec(description);
+  if (flipped !== null && /^[<>=!]/.test(flipped[2]!)) return `if the guard ${flipped[1]} used ${flipped[3]} instead of ${flipped[2]}, nothing would notice`;
+  const moved = /^change guard: (.+) → constant (.+) becomes (.+)$/.exec(description);
+  if (moved !== null) return `if the guard ${moved[1]} compared with ${moved[3]} instead of ${moved[2]}, nothing would notice`;
+  const part = /^delete the guard (.+) of (.+)$/.exec(description);
+  if (part !== null) return `if the guard ${part[1]} were left out of ${part[2]}, nothing would notice`;
+  const whole = /^delete the guard (.+)$/.exec(description);
+  if (whole !== null) return `if the guard ${whole[1]} were deleted, so the choice always took its first branch, nothing would notice`;
+  return `if this change were made (${written}), nothing would notice`;
+}
+
 function sensitivityOf(report: MachineReport<unknown, unknown>): Sensitivity | undefined {
   if (report.mutants === undefined) return undefined;
   const count = (status: string) => report.mutants!.filter(mutant => mutant.status === status).length;
   return {
     total: report.mutants.length, killed: count("killed"), equivalent: count("equivalent"), gap: count("gap"), undetermined: count("undetermined"),
-    gaps: report.mutants.filter(mutant => mutant.status === "gap").map(mutant => mutant.description), omitted: report.mutantsOmitted ?? 0,
+    gaps: report.mutants.filter(mutant => mutant.status === "gap").map(mutant => mutant.description),
+    gapSentences: report.mutants.filter(mutant => mutant.status === "gap").map(mutant => gapSentence(mutant.description)), omitted: report.mutantsOmitted ?? 0,
+    noticedElsewhere: [],
   };
 }
 
@@ -112,7 +134,22 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
     ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law), ...notes(law) })),
     ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
   ];
-  const claims = plain.map(exampled);
+  // Each killed change goes to the law its counterexample breaks first, found by identity, or to the precondition whose refusal it names.
+  const noticedBy = new Map<unknown, string[]>();
+  for (const mutant of report.mutants ?? []) {
+    if (mutant.status !== "killed" || mutant.counterexample === undefined) continue;
+    const law = violationOf(specification, mutant.counterexample.steps)?.law;
+    const reason = mutant.counterexample.reason;
+    const tag = law === undefined ? Object.keys(specification.requires).find(name => reason.startsWith(`${name} changed the state `) || reason.startsWith(`${name} left the state unchanged `)) : undefined;
+    const key = law ?? tag;
+    if (key !== undefined) noticedBy.set(key, [...noticedBy.get(key) ?? [], mutant.description]);
+  }
+  const lawOf = (claim: Claim): unknown => claim.kind === "invariant" ? specification.invariants.find(law => law.name === claim.name)
+    : claim.kind === "transition" ? specification.transitions.find(law => law.name === claim.name) : claim.name;
+  const attributed = new Set([...noticedBy.values()].flat());
+  const elsewhere = (report.mutants ?? []).filter(mutant => mutant.status === "killed" && !attributed.has(mutant.description)).map(mutant => mutant.description);
+  const withNoticed = (claim: Claim): Claim => report.mutants === undefined ? claim : { ...claim, noticed: noticedBy.get(lawOf(claim)) ?? [] };
+  const claims = plain.map(exampled).map(withNoticed);
   const goals: Goal[] = (report.reached ?? []).map(goal => ({
     name: goal.name, status: goal.status, ...goal.trace === undefined ? {} : { commands: goal.trace.commands },
   }));
@@ -132,7 +169,7 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   if (specification.liveness.length > 0) unchecked.push(`${specification.liveness.length} declared liveness law${specification.liveness.length === 1 ? " is" : "s are"} not worded here: ${specification.liveness.map(formula => formula.name).join(", ")}`);
   if (claims.length === 0) unchecked.push("no invariant, transition or precondition is declared, so a held result says nothing");
   return {
-    machine: specification.name, verdict: report.status, claims, goals, vacuity, ...sensitivity === undefined ? {} : { sensitivity },
+    machine: specification.name, verdict: report.status, claims, goals, vacuity, ...sensitivity === undefined ? {} : { sensitivity: { ...sensitivity, noticedElsewhere: elsewhere } },
     scope: [...scopeOf(report as MachineReport<unknown, unknown>), ...found === undefined ? [] : found.cut.map(reason => `examples came from ${found.states} states, and the example search was not complete: ${reason}`)], unchecked,
   };
 }
@@ -152,13 +189,15 @@ export function renderExplanation(explanation: Explanation): string {
     if (claim.authority !== undefined) lines.push(`  - authority: ${claim.authority}`);
     if (claim.limits !== undefined) lines.push(`  - does not claim: ${claim.limits}`);
     for (const example of claim.examples ?? []) lines.push(`  - ${example.kind}: ${renderExample(example)}`);
+    if (claim.noticed !== undefined) lines.push(claim.noticed.length === 0 ? "  - notices: none of the changes was rejected by this law" : `  - notices: ${claim.noticed.join("; ")}`);
   }
   if (explanation.goals.length > 0) lines.push("", "## Goals", "", ...explanation.goals.map(goal => `- ${goal.name}: ${goal.status}${goal.commands === undefined ? "" : ` after ${JSON.stringify(goal.commands, (_key, value) => typeof value === "bigint" ? String(value) : value)}`}`));
   if (explanation.vacuity.length > 0) lines.push("", "## Vacuity", "", ...explanation.vacuity.map(item => `- ${item}`));
   if (explanation.sensitivity !== undefined) {
-    const { total, killed, equivalent, gap, undetermined, gaps, omitted } = explanation.sensitivity;
+    const { total, killed, equivalent, gap, undetermined, gapSentences, omitted } = explanation.sensitivity;
     lines.push("", "## Sensitivity", "", `- ${total} changes to the update were tried: ${killed} noticed, ${equivalent} changed nothing reachable, ${gap} not noticed, ${undetermined} undetermined${omitted > 0 ? ` (${omitted} more were not tried)` : ""}`);
-    for (const description of gaps) lines.push(`  - not noticed: ${description}`);
+    for (const sentence of gapSentences) lines.push(`  - ${sentence}`);
+    for (const description of explanation.sensitivity.noticedElsewhere) lines.push(`  - noticed by something other than an invariant, transition or precondition (such as the state schema or a liveness check): ${description}`);
   }
   lines.push("", "## Scope", "", ...explanation.scope.map(item => `- ${item}`));
   if (explanation.unchecked.length > 0) lines.push("", "## Not checked", "", ...explanation.unchecked.map(item => `- ${item}`));
