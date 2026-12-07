@@ -11,7 +11,7 @@ import type { AnySchema } from "./schema.js";
 
 export interface ItfTraceLike {
   readonly start: unknown;
-  readonly steps: readonly { readonly after: unknown }[];
+  readonly steps: readonly { readonly after: unknown; readonly command?: unknown }[];
   readonly reason?: string;
   // The state the run returns to (a lasso, as `checkMachine` finds for liveness), written as ITF's `loop`.
   readonly loopState?: number;
@@ -35,6 +35,10 @@ export interface ItfOptions {
   readonly schema?: AnySchema;
   // The variables written as `#set` (a list without a repeated element), which a chisel schema does not tell from a list.
   readonly sets?: readonly string[];
+  // Writes `mbt::actionTaken` (the command's name, `init` for the first state) and `mbt::nondetPicks` (the command's other fields, as `Some`) into every state,
+  // as `quint run --mbt` does, so a Quint model-based-testing driver can follow the trace. `command` is the machine's command schema, which says whether a
+  // command is a string or a sum whose tag names it. Every step must carry its command.
+  readonly mbt?: { readonly command: AnySchema };
 }
 
 export interface ItfDocument {
@@ -109,13 +113,33 @@ function variable(name: string, value: unknown, path: string, schema: AnySchema 
   return { "#set": tagged(value, path, schema) };
 }
 
-export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocument {
+const ACTION = "mbt::actionTaken";
+
+function withCommands(trace: ItfTraceLike, command: AnySchema): unknown[] {
+  const tag = command.kind === "variants" ? (command as unknown as { discriminant: string }).discriminant : undefined;
   const states = [trace.start, ...trace.steps.map(step => step.after)];
+  if (!states.every(isRecord)) throw new SpecificationError("mbt writes variables beside the state's own, so the state must be an object; a state that is not is one variable, `state`, with nothing to hold them");
+  return states.map((state, index) => {
+    if (index === 0) return { ...state as object, [ACTION]: "init", [PICKS]: {} };
+    const taken = trace.steps[index - 1]!.command;
+    if (taken === undefined) throw new SpecificationError(`mbt needs the command of every step, and step ${index} has none`);
+    if (tag === undefined) {
+      if (typeof taken !== "string") throw new SpecificationError(`mbt cannot name the command at step ${index}: a command that is not a sum is named by itself only when it is a string`);
+      return { ...state as object, [ACTION]: taken, [PICKS]: {} };
+    }
+    const { [tag]: action, ...picks } = isRecord(taken) ? taken : {};
+    if (typeof action !== "string") throw new SpecificationError(`mbt cannot name the command at step ${index}: it has no string ${JSON.stringify(tag)}`);
+    return { ...state as object, [ACTION]: action, [PICKS]: picks };
+  });
+}
+
+export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocument {
+  const states = options.mbt === undefined ? [trace.start, ...trace.steps.map(step => step.after)] : withCommands(trace, options.mbt.command);
   // A state that is no object (a counter, a phase) is the one variable `vars` names, `state` by default.
   const whole = states.map(isRecord);
   if (whole.some(Boolean) && !whole.every(Boolean)) throw new SpecificationError("ITF writes a state as variables, but some states are objects and some are not");
   const objects = whole[0]!;
-  const vars = options.vars ?? (objects ? [...new Set(states.flatMap(state => Object.entries(state as object).filter(([, value]) => value !== undefined).map(([key]) => key)))].sort() : ["state"]);
+  const vars = options.vars !== undefined ? [...options.vars, ...options.mbt === undefined ? [] : [ACTION, PICKS].filter(name => !options.vars!.includes(name))] : (objects ? [...new Set(states.flatMap(state => Object.entries(state as object).filter(([, value]) => value !== undefined).map(([key]) => key)))].sort() : ["state"]);
   if (!objects && vars.length !== 1) throw new SpecificationError("A state that is not an object is one variable: vars must name exactly one");
   if (new Set(vars).size !== vars.length) throw new SpecificationError("vars names a variable twice");
   if (objects) for (const name of vars) {

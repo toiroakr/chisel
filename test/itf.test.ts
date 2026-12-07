@@ -41,6 +41,41 @@ describe("ITF loop", () => {
   });
 });
 
+describe("ITF model-based-testing variables", () => {
+  const command = c.variants("kind", { add: c.object({ amount: c.int() }), reset: c.object({}) });
+  const trace = { start: { total: 0 }, reason: "r", steps: [
+    { command: { kind: "add", amount: 2 }, after: { total: 2 } },
+    { command: { kind: "reset" }, after: { total: 0 } }] };
+
+  it("writes the command of each step as mbt::actionTaken and its other fields as mbt::nondetPicks, with init and no picks for the first state", () => {
+    const document = toItf(trace, { mbt: { command } });
+    expect(document.vars).toStrictEqual(["mbt::actionTaken", "mbt::nondetPicks", "total"]);
+    expect(document.states.map(state => state["mbt::actionTaken"])).toStrictEqual(["init", "add", "reset"]);
+    expect(document.states.map(state => state["mbt::nondetPicks"])).toStrictEqual([{}, { amount: { tag: "Some", value: { "#bigint": "2" } } }, {}]);
+  });
+
+  it("is read back as the commands the trace ran", () => {
+    const read = fromItf(JSON.stringify(toItf(trace, { mbt: { command } })), { commandSchema: command });
+    expect(read.states.map(state => state["mbt::actionTaken"])).toStrictEqual(["init", "add", "reset"]);
+    expect(read.states[1]!["mbt::nondetPicks"]).toStrictEqual({ amount: 2 });
+  });
+
+  it("names a command that is a string by itself, with no picks", () => {
+    const document = toItf({ start: { n: 0 }, steps: [{ command: "inc", after: { n: 1 } }] }, { mbt: { command: c.enum(["inc"] as const) } });
+    expect(document.states.map(state => state["mbt::actionTaken"])).toStrictEqual(["init", "inc"]);
+  });
+
+  it("refuses a step with no command, a state that is no object and a command it cannot name, instead of writing a trace a driver cannot follow", () => {
+    expect(() => toItf({ start: { n: 0 }, steps: [{ after: { n: 1 } }] }, { mbt: { command } })).toThrow("command");
+    expect(() => toItf({ start: 0, steps: [{ command: "inc", after: 1 }] }, { mbt: { command: c.enum(["inc"] as const) } })).toThrow("variables");
+    expect(() => toItf({ start: { n: 0 }, steps: [{ command: 7, after: { n: 1 } }] }, { mbt: { command: c.int() } })).toThrow("name");
+  });
+
+  it("leaves the variables out unless asked", () => {
+    expect(toItf(trace).vars).toStrictEqual(["total"]);
+  });
+});
+
 describe("ITF trace export", () => {
   it("writes the shortest counterexample with one more state than it has steps", () => {
     const trace = counterexample();
@@ -100,6 +135,15 @@ describe("ITF trace export", () => {
       const document = JSON.parse(await readFile(out, "utf8"));
       expect(document["#meta"].format).toBe("ITF");
       expect(document.states.length).toBe(3);
+      expect(document.vars).not.toContain("mbt::actionTaken");
+      const tally = fileURLToPath(new URL("fixtures/tla-itf-tally.spec.ts", import.meta.url));
+      const mbt = join(directory, "mbt.itf.json");
+      expect((await runCommand(cli, ["model-check", tally, "--out-itf", mbt, "--mbt"], { captureLogs: true })).exitCode).toBe(1);
+      const driven = JSON.parse(await readFile(mbt, "utf8"));
+      expect(driven.vars).toContain("mbt::actionTaken");
+      expect(driven.states[0]["mbt::actionTaken"]).toBe("init");
+      expect(driven.states.length).toBeGreaterThan(1);
+      expect(String((await runCommand(cli, ["model-check", file, "--out-itf", join(directory, "n.json"), "--mbt"], { captureLogs: true })).error)).toContain("must be an object");
       const shop = fileURLToPath(new URL("fixtures/interleave-shop.spec.ts", import.meta.url));
       const interleaved = join(directory, "shop.itf.json");
       await runCommand(cli, ["model-check", shop, "--name", "unguarded shop", "--out-itf", interleaved], { captureLogs: true });
