@@ -352,7 +352,11 @@ function leanTag(schema: AnySchema, command: string): string {
 
 // The invariants Lean left open are searched for a state that satisfies all of them and a command that leaves one: the bounded checker's enumeration, not Lean's.
 function inductionOf(specification: MachineSpecification<unknown, unknown>, results: readonly LeanObligation[], reachability: "held" | "undetermined" | "skipped", options: LeanMachineOptions): InductionCounterexample | undefined {
-  const open = specification.invariants.filter(item => results.some(result => result.name === item.name && result.status !== "proved"));
+  return inductionCounterexample(specification, results.filter(result => result.status !== "proved").map(result => result.name), reachability, options);
+}
+
+export function inductionCounterexample(specification: MachineSpecification<unknown, unknown>, unproved: readonly string[], reachability: "held" | "undetermined" | "skipped", options: Pick<LeanMachineOptions, "domainLimit">): InductionCounterexample | undefined {
+  const open = specification.invariants.filter(item => unproved.includes(item.name));
   if (open.length === 0) return undefined;
   const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const holds = (invariant: Invariant, state: unknown) => {
