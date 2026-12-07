@@ -88,3 +88,81 @@ describe("choose with a condition that may be a constant", () => {
     expect(c.runMachine(machine, { flag: false, count: 0 }, "go").state).toStrictEqual({ flag: false, count: 0 });
   });
 });
+
+describe("ite over records of booleans", () => {
+  it("chooses each field on its own, folding the constants", () => {
+    const chosen = c.ite(p, { a: true, b: q, c: false }, { a: false, b: q, c: true });
+    expect(chosen.a).toBe(p);
+    expect(chosen.b).toMatchObject({ kind: "or" });
+    expect(chosen.c).toMatchObject({ kind: "not", rule: p });
+    expect(c.ite(true, { a: q }, { a: p })).toStrictEqual({ a: q });
+    expect(c.ite(false, { a: q }, { a: p })).toStrictEqual({ a: p });
+  });
+
+  it("reads each field like the scalar ite", () => {
+    const [yes, no] = [{ a: true, b: p, c: q }, { a: q, b: false, c: p }] as const;
+    for (const when of [true, false, p, q] as const) for (const scope of scopes) {
+      const chosen = c.ite(when, yes, no);
+      for (const key of ["a", "b", "c"] as const) expect(read(chosen[key], scope), key).toBe(read(c.ite(when, yes[key], no[key]), scope));
+    }
+  });
+
+  it("refuses two records that name different fields", () => {
+    expect(() => c.ite(p, { a: true }, { b: true } as never)).toThrow("ite: the two records name different fields");
+  });
+});
+
+describe("cond", () => {
+  const State = c.object({ a: c.boolean(), b: c.boolean(), out: c.enum(["first", "second", "none"] as const) });
+  const machine = (branches: (s: c.TermOf<c.Infer<typeof State>>) => readonly (readonly [c.Truth, "first" | "second"])[]) => c.machine("cond", {
+    state: State, command: c.enum(["go"] as const), initial: [{ a: false, b: false, out: "none" }],
+    update: state => ({ state: { a: state.a, b: state.b, out: c.cond(branches(state), "none") } }),
+  });
+  const outOf = (m: ReturnType<typeof machine>, a: boolean, b: boolean) => c.runMachine(m, { a, b, out: "none" }, "go").state.out;
+
+  it("answers the branch of the first condition that holds, else the fallback", () => {
+    const m = machine(state => [[state.a.$eq(true), "first"], [state.b.$eq(true), "second"]]);
+    expect(outOf(m, true, true)).toBe("first");
+    expect(outOf(m, false, true)).toBe("second");
+    expect(outOf(m, false, false)).toBe("none");
+  });
+
+  it("skips a branch whose condition is false and stops at one that is true", () => {
+    expect(c.cond([[false, 1], [true, 2], [true, 3]], 4)).toBe(2);
+    expect(c.cond([[false, 1]], 4)).toBe(4);
+    expect(c.cond([], 4)).toBe(4);
+  });
+});
+
+describe("a state whose field names are chosen at run time", () => {
+  const names = ["x", "y"] as const;
+  const State = c.fields(Object.fromEntries(names.map(name => [name, c.boolean()])));
+  const machine = c.machine("dynamic", {
+    state: State, command: c.enum(["go"] as const), initial: [{ x: true, y: false }],
+    update: state => ({ state: { x: state.x, y: c.choose(c.at(state, "x").$eq(true), true, false) } }),
+  });
+
+  it("is read by name without a cast", () => {
+    expect(c.runMachine(machine, { x: true, y: false }, "go").state).toStrictEqual({ x: true, y: true });
+  });
+
+  it("follows a path of names through nested fields", () => {
+    const Inner = c.fields({ here: c.boolean() });
+    const Outer = c.fields({ slot: Inner });
+    const nested = c.machine("nested", {
+      state: Outer, command: c.enum(["go"] as const), initial: [{ slot: { here: false } }],
+      update: state => ({ state: { slot: { here: c.choose(c.at(state, "slot", "here").$eq(false), true, false) } } }),
+    });
+    expect(c.runMachine(nested, { slot: { here: false } }, "go").state).toStrictEqual({ slot: { here: true } });
+  });
+
+  it("orders what it reads against a number or another field", () => {
+    const Counts = c.fields({ n: c.int().min(0).max(3), m: c.int().min(0).max(3) });
+    const bigger = c.machine("counts", {
+      state: Counts, command: c.enum(["go"] as const), initial: [{ n: 1, m: 2 }],
+      update: state => ({ state: { n: c.choose(c.at(state, "n").$lt(c.at(state, "m")), 3, 0), m: state.m } }),
+    });
+    expect(c.runMachine(bigger, { n: 1, m: 2 }, "go").state).toStrictEqual({ n: 3, m: 2 });
+    expect(c.at(rootTerm<Record<string, unknown>>("state"), "n").$gte(2)).toMatchObject({ kind: "compare", operator: ">=" });
+  });
+});

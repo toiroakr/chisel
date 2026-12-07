@@ -13,5 +13,7 @@ export type { Infer, Schema } from "./schema.js";
 export { model, arithmetic, bind, call, choose, concat, construct, fold, map, matchValue, quotient, round, divide, plus, minus, between, step } from "./model.js";
 export type { Expression, Template } from "./model.js";
 export type { Condition, Term, TermOf } from "./rule.js";
-export { and, or, not, implies, iff, ite } from "./combinators.js";
+export { and, or, not, implies, iff, ite, cond } from "./combinators.js";
+export { fields, at } from "./fields.js";
+export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
