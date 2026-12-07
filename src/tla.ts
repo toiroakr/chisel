@@ -8,9 +8,11 @@ import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
-import { notesOfLaw } from "./machine-check.js";
+import { checkMachine, notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
+import { inductionCounterexample } from "./induction.js";
+import type { InductionCounterexample } from "./induction.js";
 import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
 import { schemaAtPath } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
@@ -469,6 +471,7 @@ export interface InductiveProof {
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
   readonly reason?: string;
+  readonly induction?: InductionCounterexample;
 }
 
 // This is a universal inductive proof, not finite-state model checking. A
@@ -482,11 +485,12 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };
   specification = listed.specification;
+  const early = await inductionFirst(specification, options.domainLimit);
+  if (early !== undefined) return early;
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   let source: string;
   const requiredTags = Object.keys(specification.requires);
-  const names = ["initial", "state contract", "emitted commands", ...machine.invariants.map(item => item.name), ...machine.transitions.map(item => item.name),
-    ...requiredTags.flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
+  const names = obligationNames(specification);
   try {
     const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
     const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
@@ -535,7 +539,9 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   let result: Awaited<ReturnType<typeof proveTla>>;
   try { result = await proveTla({ source, backend: "tla-ts" }); }
   catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = error instanceof RangeError && error.message === "Invalid string length"
+      ? "tla-ts could not write the range of an integer (±9007199254740991) into the proof it falls back to when its first backend does not discharge an obligation, so some obligation is probably not provable"
+      : error instanceof Error ? error.message : String(error);
     return { status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), source, reason };
   }
   const theoremLines = source.split("\n").flatMap((line, index) => line.startsWith("THEOREM ") ? [index + 1] : []);
@@ -556,6 +562,28 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   });
   return { status: !unmatched && theoremLines.length === names.length && result.missingProofCount === 0 && result.omittedProofCount === 0 && obligations.every(item => item.status === "proved") ? "proved" : "undetermined",
     obligations, source };
+}
+
+// The machine can look for a state that keeps the invariants and a command that breaks one over its finite domains; asking the prover first would spend minutes
+// on an obligation that has no proof, and it answers only "unknown" there.
+async function inductionFirst<State, Command>(specification: MachineSpecification<State, Command>, domainLimit: number | undefined): Promise<InductiveProof | undefined> {
+  const limit = domainLimit ?? 300;
+  let induction: InductionCounterexample | undefined;
+  try {
+    const found = checkMachine(specification, { domainLimit: limit, maxStates: limit });
+    induction = inductionCounterexample(specification as MachineSpecification<unknown, unknown>, specification.invariants.map(item => item.name), found.status === "held" ? "held" : "undetermined", { domainLimit: limit });
+  } catch (error) {
+    if (!(error instanceof SpecificationError)) throw error;
+  }
+  if (induction === undefined) return undefined;
+  const reason = `${induction.invariant} is not inductive: ${induction.reason}`;
+  const skipped = "not asked of the prover, which was skipped for the counterexample to induction of an invariant";
+  return { status: "undetermined", reason, induction, obligations: obligationNames(specification).map(name => ({ name, status: "undetermined" as const, reason: name === induction.invariant ? reason : skipped })) };
+}
+
+function obligationNames<State, Command>(specification: MachineSpecification<State, Command>): string[] {
+  return ["initial", "state contract", "emitted commands", ...specification.invariants.map(item => item.name), ...specification.transitions.map(item => item.name),
+    ...Object.keys(specification.requires).flatMap(tag => [`${tag} precondition allows the change`, `${tag} precondition forces the change`])];
 }
 
 // Compared field by field: the prover cannot discharge a whole-record equality

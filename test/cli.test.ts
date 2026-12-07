@@ -1063,6 +1063,14 @@ describe("chisel prove-machine --backend lean", () => {
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ status: "undetermined", induction: { invariant: "never three", state: 1, next: 3, reached: false } }]);
   });
 
+  it("prints the counterexample to induction with the default tla backend, which asks the prover nothing", async () => {
+    const file = fixture("examples/non-inductive-machine.spec.ts");
+    const text = await run(["prove-machine", file]);
+    expect(text.exitCode).toBe(1);
+    expect(stdoutOf(text)).toMatch(/counterexample to induction: state 1, command false → 3 breaks never three \(state not reached\)/);
+    expect(stdoutOf(text)).not.toContain("Invalid string length");
+  });
+
   it("rejects a backend it does not have", async () => {
     expect((await run(["prove-machine", spec, "--backend", "coq"])).exitCode).toBe(2);
   });
