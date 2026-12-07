@@ -143,8 +143,13 @@ describe("chisel machines", () => {
   it("shows a case of each law with explain --examples", async () => {
     const result = await run(["explain", fixture("examples/order-machine.spec.ts"), "--examples"]);
     expect(result.exitCode).toBe(0);
-    expect(stdoutOf(result)).toContain("  - allowed: ");
-    expect(stdoutOf(result)).toContain("  - refused: ");
+    const text = stdoutOf(result);
+    expect(text).toContain("  - allowed: ");
+    const section = (name: string) => text.slice(text.indexOf(`- ${name}: `)).split("\n- ")[0]!;
+    expect(section("allocate")).toContain("  - accepted: ");
+    expect(section("allocate")).toContain("  - refused: ");
+    expect(section("receive")).toContain("  - accepted: ");
+    expect(section("receive")).toContain("  - refused: ");
   });
   it("checks a typed workflow from an exported module", async () => {
     const result = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--json"]);

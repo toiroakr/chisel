@@ -45,20 +45,38 @@ describe("explainMachine with examples", () => {
     expect(accepted.command).toMatchObject({ type: "receive" });
   });
 
-  it("says when a precondition was never accepted in the states reached, since nothing shows it can hold", () => {
+  it("counts a command a transition emits as accepted in the state it was emitted in", () => {
     const specification = spec();
     const explanation = explainMachine(specification, v.checkMachine(specification), { examples: true });
+    const allocate = explanation.claims.find(claim => claim.name === "allocate")!;
+    const accepted = allocate.examples!.find(example => example.kind === "accepted")!;
+    expect(accepted.state).toMatchObject({ phase: "approved" });
+    expect(accepted.commands).toStrictEqual([{ type: "submit" }]);
+    expect(explanation.vacuity.join("\n")).not.toContain("allocate");
+  });
+
+  it("says when a precondition was never accepted in the states reached, since nothing shows it can hold", () => {
+    const never = v.specifyMachine(orderMachine, { requires: { allocate: state => state.ordered.$gt(100) } });
+    const explanation = explainMachine(never, v.checkMachine(never), { examples: true });
     const allocate = explanation.claims.find(claim => claim.name === "allocate")!;
     expect(allocate.examples!.some(example => example.kind === "accepted")).toBe(false);
     expect(allocate.examples!.some(example => example.kind === "refused")).toBe(true);
     expect(explanation.vacuity).toContain("allocate was never accepted in any of the 4 states reached, so nothing shows its precondition can hold");
   });
 
+  it("refuses a maxStates that is not a positive safe integer", () => {
+    const specification = spec();
+    const report = v.checkMachine(specification);
+    for (const maxStates of [0, -1, 1.5, Number.NaN]) {
+      expect(() => explainMachine(specification, report, { examples: { maxStates } })).toThrow("examples.maxStates must be a positive safe integer");
+    }
+  });
+
   it("does not claim vacuity when the examples were searched only up to a limit", () => {
     const specification = spec();
     const explanation = explainMachine(specification, v.checkMachine(specification), { examples: { maxStates: 1 } });
     expect(explanation.vacuity.join("\n")).not.toContain("never accepted");
-    expect(explanation.scope.join("\n")).toContain("examples were taken from the first 1 states");
+    expect(explanation.scope.join("\n")).toContain("not every state was looked at: the search stopped at 1 states (maxStates)");
   });
 
   it("prints the examples in the text", () => {
@@ -67,5 +85,21 @@ describe("explainMachine with examples", () => {
     expect(text).toContain("  - allowed: ");
     expect(text).toContain("  - accepted: ");
     expect(text).toContain("  - refused: ");
+  });
+
+  it("does not call a precondition vacuous when only a failed effect could make it hold", () => {
+    const State = c.object({ label: c.enum(["none", "in-progress", "done"] as const) });
+    const Command = c.variants("type", { deploy: c.object({}), retry: c.object({}) });
+    const machine = c.machine("deploy", {
+      state: State, command: Command, initial: [{ label: "none" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        deploy: () => ({ effects: [c.effect("write", { label: "done" as const }, { failure: { label: "in-progress" as const } })] }),
+        retry: () => ({ state }),
+      } as never),
+    });
+    const specification = v.specifyMachine(machine, { requires: { retry: state => state.label.$eq("in-progress") } });
+    const explanation = explainMachine(specification, v.checkMachine(specification), { examples: true });
+    expect(explanation.vacuity.join("\n")).not.toContain("retry");
+    expect(explanation.scope.join("\n")).toContain("only runs whose effects all succeed were tried");
   });
 });
