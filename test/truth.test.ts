@@ -118,6 +118,10 @@ describe("ite over records of booleans", () => {
     expect(() => c.ite(p, { a: true } as never, false)).toThrow("ite: both branches must be records, or neither");
   });
 
+  it("refuses a record whose field only an inherited name matches", () => {
+    expect(() => c.ite(p, { toString: true } as never, { a: true } as never)).toThrow("ite: the two records name different fields");
+  });
+
   it("refuses two records that name different fields", () => {
     expect(() => c.ite(p, { a: true }, { b: true } as never)).toThrow("ite: the two records name different fields");
   });
@@ -178,6 +182,18 @@ describe("a state whose field names are chosen at run time", () => {
 
   it("refuses a name that is an operator of a term, which would read the operator instead of a field", () => {
     expect(() => c.at(rootTerm<Record<string, unknown>>("state"), "$length")).toThrow("at: $length is an operator of a term, not a field name");
+  });
+
+  it("reads a name the state does not hold as absent, even where Object.prototype has that name", () => {
+    const state = rootTerm<Record<string, unknown>>("state");
+    const missing = holds(c.at(state, "missing").$eq("zzz"), { state: { x: true } });
+    expect(missing).toBe(true);
+    for (const name of ["toString", "constructor", "valueOf", "hasOwnProperty"]) expect(holds(c.at(state, name).$eq("zzz"), { state: { x: true } }), name).toBe(missing);
+    expect(holds(c.at(state, "toString").$eq(true), { state: { toString: true } })).toBe(true);
+  });
+
+  it("refuses a field named __proto__, which an object cannot hold as a field", () => {
+    expect(() => c.fields(Object.fromEntries([["__proto__", c.boolean()]]))).toThrow("fields: __proto__ cannot be the name of a field");
   });
 
   it("orders what it reads against a number or another field", () => {

@@ -5,8 +5,10 @@ import type { LooseTerm, Term } from "./rule.js";
 export type { LooseTerm } from "./rule.js";
 
 // An object whose field names are decided at run time: the state it describes is read by `at`, so no field has a type of its own.
-export const fields = (shape: Readonly<Record<string, Schema<unknown>>>): Schema<Record<string, unknown>> =>
-  object(shape as ObjectShape) as unknown as Schema<Record<string, unknown>>;
+export function fields(shape: Readonly<Record<string, Schema<unknown>>>): Schema<Record<string, unknown>> {
+  if (Object.hasOwn(shape, "__proto__")) throw new Error("fields: __proto__ cannot be the name of a field");
+  return object(shape as ObjectShape) as unknown as Schema<Record<string, unknown>>;
+}
 
 // Follows field names, chosen at run time, down from a term. A name the shape does not declare reads as absent, as any read of a field that is not there does.
 export function at(term: Term<unknown>, ...keys: readonly string[]): LooseTerm {

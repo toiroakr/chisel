@@ -1114,7 +1114,7 @@ export function walked(path: readonly string[], value: unknown): unknown {
   if (path.length === 0 && typeof value === "object" && value !== null && INPUT in value) value = (value as { [INPUT]: unknown })[INPUT];
   return path.reduce<unknown>(
     (current, key) =>
-      typeof current === "object" && current !== null
+      typeof current === "object" && current !== null && (Object.hasOwn(current, key) || !(key in Object.prototype))
         ? (current as Readonly<Record<string, unknown>>)[key]
         : undefined,
     value,

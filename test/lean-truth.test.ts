@@ -34,6 +34,18 @@ describe("boolean combinators of the function-based runtime", () => {
     expect(seen((p) => lean.not(p))).toMatchObject({ kind: "not" });
   });
 
+  it("fold implies, iff and ite where a side is a constant, instead of building rules", () => {
+    expect(seen(p => lean.implies(false, p))).toBe(true);
+    expect(seen(p => lean.implies(p, true))).toBe(true);
+    expect(seen(p => lean.implies(true, p))).toMatchObject({ kind: "compare" });
+    expect(seen(p => lean.implies(p, false))).toMatchObject({ kind: "not" });
+    expect(seen(p => lean.iff(true, p))).toMatchObject({ kind: "compare" });
+    expect(seen(p => lean.iff(false, p))).toMatchObject({ kind: "not" });
+    expect(seen((p, q) => lean.ite(true, p, q))).toMatchObject({ kind: "compare" });
+    expect(seen((p, q) => lean.ite(false, p, q))).toMatchObject({ kind: "compare" });
+    expect(seen(p => lean.ite(p, true, false))).toMatchObject({ kind: "compare" });
+  });
+
   it("still build a rule from rules alone, as they always did", () => {
     expect(seen((p, q) => lean.and(p, q))).toMatchObject({ kind: "and", rules: [{ kind: "compare" }, { kind: "compare" }] });
     expect(seen(() => lean.and())).toMatchObject({ kind: "and", rules: [] });

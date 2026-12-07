@@ -20,7 +20,7 @@ export function ite(condition: Truth, yes: Truth | Readonly<Record<string, Truth
   if (isRecord(yes) !== isRecord(no)) throw new Error("ite: both branches must be records, or neither");
   if (isRecord(yes) && isRecord(no)) {
     const keys = Object.keys(yes);
-    if (keys.length !== Object.keys(no).length || keys.some(key => !(key in no))) throw new Error("ite: the two records name different fields");
+    if (keys.length !== Object.keys(no).length || keys.some(key => !Object.hasOwn(no, key))) throw new Error("ite: the two records name different fields");
     return Object.fromEntries(keys.map(key => [key, ite(condition, yes[key]!, no[key]!)]));
   }
   return or(and(condition, yes as Truth), and(not(condition), no as Truth));

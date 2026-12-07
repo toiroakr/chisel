@@ -569,6 +569,7 @@ function stateIn(result: unknown, field: string, before: unknown): unknown {
 
 const ATTEMPTS = 200;
 const LOCAL_ATTEMPTS = 100;
+const LOCAL_BUDGET = 1000;
 const CANDIDATES = 64;
 const MAX_LENGTH = 8;
 
@@ -586,10 +587,15 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
   };
   const leaves = new Map<AnySchema, readonly unknown[]>();
   // A value that carries an invariant is drawn again where it stands until it keeps it, so many of them in one state do not make the whole draw rare.
+  // The redraws of one draw of the whole schema share a budget: nested values each retrying on their own would multiply, and an invariant no value keeps would then take minutes to give up.
+  let budget = LOCAL_BUDGET;
   function draw(current: AnySchema): unknown {
     const kept = (current as { invariants?: readonly unknown[] }).invariants?.length;
     let value = drawn(current);
-    for (let attempt = 1; kept && attempt < LOCAL_ATTEMPTS && !current.parse(value).success; attempt++) value = drawn(current);
+    for (let attempt = 1; kept && attempt < LOCAL_ATTEMPTS && budget > 0 && !current.parse(value).success; attempt++) {
+      budget--;
+      value = drawn(current);
+    }
     return value;
   }
   function drawn(current: AnySchema): unknown {
@@ -635,6 +641,7 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
   }
   return () => {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      budget = LOCAL_BUDGET;
       const parsed = schema.parse(draw(schema));
       if (parsed.success) return parsed.value;
     }
