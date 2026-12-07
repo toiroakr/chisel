@@ -215,6 +215,18 @@ describe("select", () => {
     expect(() => c.select([], { count: 1 })).not.toThrow();
   });
 
+  it("refuses, in its type, a leaf that Object.keys would read as a record of its own: an array, a Date, a symbol-keyed field", () => {
+    const note = Symbol("note");
+    // @ts-expect-error an array is no record of booleans
+    c.select([], { list: [true] });
+    // @ts-expect-error a Date is no record of booleans
+    c.select([], { when: new Date() });
+    // @ts-expect-error a symbol-keyed field would be dropped by the walk
+    c.select([], { [note]: true });
+    // @ts-expect-error a function is no boolean and no rule
+    c.select([], { call: () => true });
+  });
+
   it("refuses branches that name different fields, or a record joined to a constant", () => {
     expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the two records name different fields");
     expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: both branches must be records, or neither");

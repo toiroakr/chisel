@@ -50,8 +50,16 @@ export function ite(condition: Truth, yes: TruthTree, no: TruthTree): TruthTree 
   return chosenTree("ite", condition, yes, no);
 }
 
-// A value is a boolean, a rule, or an object of them nested to any depth, declared as a type alias or an interface; anything else leaves the leaf `never`, which no value matches.
-type Widened<Value> = Value extends Truth ? Truth : Value extends object ? { [Key in keyof Value]: Widened<Value[Key]> } : never;
+// A value is a boolean, a rule, or a plain object of them nested to any depth, declared as a type alias or an interface. An array, a Date, a function and a record with a symbol or number key are no such object: the walk reads own string keys, so each would be changed silently. They leave the leaf `never`, which no value matches.
+type Widened<Value> = Value extends Truth
+  ? Truth
+  : Value extends readonly unknown[] | Date | ((...args: never[]) => unknown)
+    ? never
+    : Value extends object
+      ? [keyof Value] extends [string]
+        ? { [Key in keyof Value]: Widened<Value[Key]> }
+        : never
+      : never;
 
 // Like `cond`, but over booleans, rules and records of them, which `cond` would read as a model expression.
 export function select<Value>(branches: readonly (readonly [Truth, NoInfer<Widened<Value>>])[], otherwise: Value & Widened<Value>): Widened<Value> {
