@@ -549,6 +549,8 @@ export const workflow = c.machine("two steps", {
 c.runMachine(workflow, 0, "go"); // { state: 2, steps: [go: 0→1, finish: 1→2] }
 ```
 
+An update that builds its conditions in a loop can join them with `c.and`, `c.or`, `c.not`, `c.implies`, `c.iff` and `c.ite`, which take `true` and `false` as well as a rule and fold them away (`c.and(true, x)` is `x`, `c.or(true, x)` is `true`), and `c.choose` with a constant condition answers the branch it picks. `c.ite` also chooses between two records of booleans field by field, `c.cond([[when, result], …], otherwise)` answers the result of the first condition that holds. A state whose field names are decided at run time is declared with `c.fields({ [name]: schema, … })` and read with `c.at(state, "table", "here")`, which gives a term that compares with a value or another field.
+
 In a separate `workflow.spec.ts` file used by CI:
 
 ```ts

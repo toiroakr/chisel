@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import { mulberry32, sampler } from "../src/world.js";
 
 const field = () => c.int().min(0).max(99);
 const bigState = c.object({ a: field(), b: field(), c: field(), d: field(), e: field(), f: field(), g: field(), h: field(), i: field(), j: field() });
@@ -92,4 +93,46 @@ describe("a machine whose start is a schema (initialFrom)", () => {
     expect(() => c.machine("none", { state, command: idle, update } as never)).toThrow("exactly one of initial and initialFrom");
     expect(() => c.machine("both", { state, command: idle, initial: [0], initialFrom: { schema: state }, update })).toThrow("exactly one of initial and initialFrom");
   });
+});
+
+describe("a start made of many objects that each carry an invariant", () => {
+  const Shape = c.object({ present: c.boolean(), required: c.boolean(), unique: c.boolean() })
+    .refine("required only when present", s => s.required.$eq(false).$or(s.present.$eq(true)))
+    .refine("unique only when present", s => s.unique.$eq(false).$or(s.present.$eq(true)));
+  const slots = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`h${index}`, Shape]));
+  const State = c.object(slots);
+  const machine = c.machine("history", { state: State, command: idle, initialFrom: { schema: State }, update: state => ({ state }) });
+
+  it("draws a start whose every object keeps its invariant, though a draw that keeps all forty at once is rare", () => {
+    const starts = v.simulateMachine(v.specifyMachine(machine, { invariants: [] }), { seed: 3, runs: 20, steps: 1 });
+    expect(starts.reason).toBe("sampled 20 runs, no violation");
+  });
+});
+
+describe("the local redraw of an object that carries an invariant", () => {
+  it("shares one budget across nested objects, so an unsatisfiable invariant ends instead of multiplying the retries", () => {
+    const never = (v: c.TermOf<{ y: boolean }>) => c.and(v.y.$eq(true), v.y.$eq(false)) as never;
+    const inner = c.object({ y: c.boolean() }).refine("never", never);
+    const outer = c.object({ a: inner, z: c.boolean() }).refine("never", v => c.and(v.z.$eq(true), v.z.$eq(false)) as never);
+    let parses = 0;
+    const parse = inner.parse.bind(inner);
+    inner.parse = (value: unknown) => { parses++; return parse(value); };
+    expect(sampler(outer as never, [], mulberry32(1))()).toBeUndefined();
+    expect(parses).toBeLessThan(500_000);
+  });
+
+  const Slot = c.object({ n: c.int().min(0).max(50), m: c.int().min(0).max(50) }).refine("same", v => v.n.$eq(v.m));
+  const drawnOf = (schema: unknown, draws = 4) => {
+    const draw = sampler(schema as never, [], mulberry32(1));
+    return Array.from({ length: draws }, () => draw()).filter(value => value !== undefined);
+  };
+
+  it("still draws a schema of forty objects that each keep their invariant on one draw in fifty", () => {
+    expect(drawnOf(c.object(Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`s${index}`, Slot])))).length).toBeGreaterThanOrEqual(1);
+  }, 30_000);
+
+  it("counts the elements of a fixed-length array and the entries of a record too", () => {
+    expect(drawnOf(c.object({ slots: c.array(Slot).min(40).max(40) }), 1)).toHaveLength(1);
+    expect(drawnOf(c.object({ slots: c.record(Slot).min(40).max(40) }), 1)).toHaveLength(1);
+  }, 30_000);
 });

@@ -19,7 +19,10 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
-export function choose<Yes, No = Yes>(condition: Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No> {
+export function choose<Yes, No = Yes>(condition: Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
+export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
+  if (typeof condition === "boolean") return condition ? yes : no;
   registry.nodes.choose = (node: { condition: Rule; yes: unknown; no: unknown }, compile) => {
     const [test, then, otherwise] = [compileRule(node.condition), compile(node.yes), compile(node.no)];
     return scope => test(scope) ? then(scope) : otherwise(scope);

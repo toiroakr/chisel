@@ -7,7 +7,7 @@ import { deepEqual } from "./equal.js";
 import { fast } from "./fast.js";
 import { atom, evaluate, nodeOf, operate, stopping } from "./model.js";
 import { compareText } from "./text.js";
-import { INPUT, atHooks, holds, isTerm, measured, ordering, readLinear, termData, withLocal } from "./rule.js";
+import { INPUT, atHooks, fieldOf, holds, isTerm, measured, ordering, readLinear, termData, withLocal } from "./rule.js";
 import type { Term } from "./rule.js";
 import type { Rule } from "./rule.js";
 
@@ -59,9 +59,7 @@ function readerOf(term: Term<unknown>): (value: unknown) => unknown {
   return value => {
     if (empty && typeof value === "object" && value !== null && INPUT in value) value = (value as { [INPUT]: unknown })[INPUT];
     let found = value;
-    for (const key of path) {
-      found = typeof found === "object" && found !== null ? (found as Readonly<Record<string, unknown>>)[key] : undefined;
-    }
+    for (const key of path) found = fieldOf(found, key);
     return found === undefined || plain ? found : measured(found, measure);
   };
 }

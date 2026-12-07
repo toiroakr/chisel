@@ -188,6 +188,18 @@ type Fields<T> = {
   readonly [K in Exclude<KeysOfCases<T> & string, TermOperator>]-?: TermOf<Exclude<FieldOfCases<T, K>, undefined>>;
 };
 
+type Compared = Rule & Condition;
+
+// What is read of a field whose type the machine does not know: it is compared with a value or with another field, and a field below it is read by name.
+export interface LooseTerm extends Term<unknown> {
+  $eq(other: unknown): Compared;
+  $ne(other: unknown): Compared;
+  $lt(other: number | string | LooseTerm): Compared;
+  $lte(other: number | string | LooseTerm): Compared;
+  $gt(other: number | string | LooseTerm): Compared;
+  $gte(other: number | string | LooseTerm): Compared;
+}
+
 export type TermOf<T> = Term<T> &
   (0 extends 1 & T
     ? { readonly [key: string]: any }
@@ -206,7 +218,7 @@ export type TermOf<T> = Term<T> &
           : [T] extends [object]
             ? string extends keyof T
               ? unknown extends T[string & keyof T]
-                ? { readonly [key: string]: any }
+                ? LooseTerm & { readonly [key: string]: LooseTerm }
                 : Measured & Keyed & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
               : Fields<T>
             : unknown);
@@ -313,7 +325,7 @@ function condition(rule: Rule): Rule & Condition {
   return rule as Rule & Condition;
 }
 
-export const conditionOf = (rule: Rule): Rule => condition(rule);
+export const conditionOf = (rule: Rule): Rule & Condition => condition(rule);
 
 // A key no object schema field is expected to take: deps terms live beside the
 // input fields in the scope a guard is evaluated against, not in a separate one,
@@ -1098,15 +1110,15 @@ function read(operand: unknown, value: unknown): unknown {
   return found === undefined ? found : measured(found, measure);
 }
 
+export function fieldOf(current: unknown, key: string): unknown {
+  return typeof current === "object" && current !== null && (Object.hasOwn(current, key) || !(key in Object.prototype))
+    ? (current as Readonly<Record<string, unknown>>)[key]
+    : undefined;
+}
+
 export function walked(path: readonly string[], value: unknown): unknown {
   if (path.length === 0 && typeof value === "object" && value !== null && INPUT in value) value = (value as { [INPUT]: unknown })[INPUT];
-  return path.reduce<unknown>(
-    (current, key) =>
-      typeof current === "object" && current !== null
-        ? (current as Readonly<Record<string, unknown>>)[key]
-        : undefined,
-    value,
-  );
+  return path.reduce<unknown>(fieldOf, value);
 }
 
 export function ordering(left: unknown, right: unknown): number {
