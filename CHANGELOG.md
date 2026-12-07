@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.4.9
+
+### Patch Changes
+
+- e433605: Add `append(list, item)` to model expressions: it answers the array with one element added at the end, so a machine whose state holds a list can record a new element. The TLA+ translation writes it as `Append`.
+- ebce7d2: Add `chisel explain` and `explainMachine`, which state what a machine check guarantees: each law in words with its evidence, goals never reached, mutation gaps and what was not checked.
+- 5d8d63c: Add `scenario(machine, start).then(command).expect(name, condition).run()` to `@toiroakr/chisel/verification`: it runs a command sequence from a state and holds the state after a command to a condition, failing with a `ScenarioFailure` that names the command and the state.
+- e2e7e1d: `proveMachine` with the default tla backend no longer answers `Invalid string length` for every obligation when an invariant is not inductive. It first looks for a state that keeps the invariants and a command that breaks one, and returns it as `induction` (as the Lean backend does) with a reason naming the invariant, instead of asking the prover for an obligation that has no proof. Where the prover itself runs out, the reason now says so instead of `Invalid string length`.
+
 ## 0.4.8
 
 ### Patch Changes
