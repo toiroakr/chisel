@@ -43,6 +43,25 @@ export function ite(condition: Truth, yes: Truth | Readonly<Record<string, Truth
   return or(and(condition, yes as Truth), and(not(condition), no as Truth));
 }
 
+export type TruthTree = Truth | { readonly [key: string]: TruthTree };
+
+const chosenTree = (condition: Truth, yes: TruthTree, no: TruthTree): TruthTree => {
+  const [yesRecord, noRecord] = [isRecord(yes as Truth), isRecord(no as Truth)];
+  if (yesRecord !== noRecord) throw new Error("select: every branch must be records, or none");
+  if (!yesRecord) return ite(condition, yes as Truth, no as Truth);
+  const [yesFields, noFields] = [yes as Readonly<Record<string, TruthTree>>, no as Readonly<Record<string, TruthTree>>];
+  const keys = Object.keys(yesFields);
+  if (keys.length !== Object.keys(noFields).length || keys.some(key => !Object.hasOwn(noFields, key))) throw new Error("select: the branches name different fields");
+  return Object.fromEntries(keys.map(key => [key, chosenTree(condition, yesFields[key]!, noFields[key]!)]));
+};
+
+// Like `cond`, but over booleans, rules and records of them nested to any depth, which `cond` would read as a model expression.
+export type Widened<Value> = Value extends Truth ? Truth : { [Key in keyof Value]: Widened<Value[Key]> };
+
+export function select<Value extends TruthTree>(branches: readonly (readonly [Truth, NoInfer<Widened<Value>>])[], otherwise: Value): Widened<Value> {
+  return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree(when, then, rest), otherwise) as Widened<Value>;
+}
+
 export function cond<Result>(branches: readonly (readonly [Truth, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
   return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
 }

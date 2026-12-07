@@ -172,6 +172,44 @@ describe("ite over records of booleans", () => {
   });
 });
 
+describe("select", () => {
+  const r = rootTerm<boolean>("r").$eq(true);
+  const slots = {
+    first: { A: { here: true, fp: p }, B: { here: false, fp: q } },
+    second: { A: { here: p, fp: false }, B: { here: q, fp: true } },
+    none: { A: { here: false, fp: false }, B: { here: false, fp: false } },
+  };
+
+  it("answers the value of the first condition that holds, and the default when none does", () => {
+    expect(c.select([[false, p], [true, q], [true, r]], false)).toBe(q);
+    expect(c.select([[false, p]], q)).toBe(q);
+    expect(c.select([], q)).toBe(q);
+  });
+
+  it("chooses records nested to any depth field by field, folding the constants", () => {
+    const chosen = c.select([[true, slots.first], [p, slots.second]], slots.none);
+    expect(chosen).toStrictEqual(slots.first);
+    const open = c.select([[p, slots.first], [q, slots.second]], slots.none);
+    expect(open.A.here).toMatchObject({ kind: "or" });
+  });
+
+  it("reads each field like a chain of scalar ite", () => {
+    const branches = [[p, slots.first], [q, slots.second]] as const;
+    const chosen = c.select(branches, slots.none);
+    for (const scope of scopes) for (const table of ["A", "B"] as const) for (const key of ["here", "fp"] as const) {
+      const expected = [slots.first, slots.second, slots.none].map(slot => slot[table][key]);
+      const [yes, other, none] = expected as [boolean | Rule, boolean | Rule, boolean | Rule];
+      const scalar = c.ite(p, yes, c.ite(q, other, none));
+      expect(read(chosen[table][key], scope), `${table}.${key}`).toBe(read(scalar, scope));
+    }
+  });
+
+  it("refuses branches that name different fields, or a record joined to a constant", () => {
+    expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the branches name different fields");
+    expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: every branch must be records, or none");
+  });
+});
+
 describe("cond", () => {
   const State = c.object({ a: c.boolean(), b: c.boolean(), out: c.enum(["first", "second", "none"] as const) });
   const machine = (branches: (s: c.TermOf<c.Infer<typeof State>>) => readonly (readonly [c.Truth, "first" | "second"])[]) => c.machine("cond", {
