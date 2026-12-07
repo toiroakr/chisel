@@ -705,6 +705,7 @@ export class Compiler {
       return this.moved(node, names);
     }
     if (node?.kind === "operation") {
+      if (node.operator === "append") return `Append(${this.value(node.left, names)}, ${this.value(node.right, names)})`;
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
       // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
