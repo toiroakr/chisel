@@ -1,5 +1,6 @@
 import { compareText } from "../text.js";
 import type { Operator, Rule } from "../rule.js";
+import { join, negate } from "../truth.js";
 
 export const TERM = Symbol.for("chisel.term");
 const REGISTRY = Symbol.for("chisel.lean.1");
@@ -111,7 +112,7 @@ export const gte = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => co
 export const eq = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("==", same, left, right);
 export const ne = <T>(left: Operand<T>, right: Operand<NoInfer<T>>): Rule => compare("!=", (a, b) => !same(a, b), left, right);
 
-export const and = (...rules: readonly Rule[]): Rule => {
+const andOf = (rules: readonly Rule[]): Rule => {
   registry.describers.and = (rule: { rules: readonly Rule[] }, label) => `and(${rule.rules.map(part => describe(part, label)).join(", ")})`;
   registry.rules.and = (rule: { rules: readonly Rule[] }, build) => {
     const parts = rule.rules.map(build);
@@ -119,7 +120,7 @@ export const and = (...rules: readonly Rule[]): Rule => {
   };
   return Object.freeze({ kind: "and", rules }) as Rule;
 };
-export const or = (...rules: readonly Rule[]): Rule => {
+const orOf = (rules: readonly Rule[]): Rule => {
   registry.describers.or = (rule: { rules: readonly Rule[] }, label) => `or(${rule.rules.map(part => describe(part, label)).join(", ")})`;
   registry.rules.or = (rule: { rules: readonly Rule[] }, build) => {
     const parts = rule.rules.map(build);
@@ -127,7 +128,7 @@ export const or = (...rules: readonly Rule[]): Rule => {
   };
   return Object.freeze({ kind: "or", rules }) as Rule;
 };
-export const not = (rule: Rule): Rule => {
+const notOf = (rule: Rule): Rule => {
   registry.describers.not = (inner: { rule: Rule }, label) => `not(${describe(inner.rule, label)})`;
   registry.rules.not = (inner: { rule: Rule }, build) => {
     const part = build(inner.rule);
@@ -135,6 +136,26 @@ export const not = (rule: Rule): Rule => {
   };
   return Object.freeze({ kind: "not", rule }) as Rule;
 };
+const isConstant = (value: unknown): value is boolean => typeof value === "boolean";
+
+export function and(...rules: readonly Rule[]): Rule;
+export function and(...values: readonly (boolean | Rule)[]): boolean | Rule;
+export function and(...values: readonly (boolean | Rule)[]): boolean | Rule {
+  return values.some(isConstant) ? join(false, values, andOf) : andOf(values as readonly Rule[]);
+}
+export function or(...rules: readonly Rule[]): Rule;
+export function or(...values: readonly (boolean | Rule)[]): boolean | Rule;
+export function or(...values: readonly (boolean | Rule)[]): boolean | Rule {
+  return values.some(isConstant) ? join(true, values, orOf) : orOf(values as readonly Rule[]);
+}
+export function not(rule: Rule): Rule;
+export function not(value: boolean | Rule): boolean | Rule;
+export function not(value: boolean | Rule): boolean | Rule {
+  return negate(value, notOf);
+}
+export const implies = (premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule => or(not(premise), conclusion);
+export const iff = (left: boolean | Rule, right: boolean | Rule): boolean | Rule => and(implies(left, right), implies(right, left));
+export const ite = (condition: boolean | Rule, yes: boolean | Rule, no: boolean | Rule): boolean | Rule => or(and(condition, yes), and(not(condition), no));
 
 export function length(of: Ref<unknown>): Ref<number> {
   registry.measures.length = value => typeof value === "string" ? [...value].length : Array.isArray(value) ? value.length : Object.keys(value as object).length;

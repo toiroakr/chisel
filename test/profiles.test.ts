@@ -16,7 +16,7 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(61_300);
+    expect((await bundled("a")).size).toBeLessThan(61_400);
   });
   it("B: A with decimals", async () => {
     expect((await bundled("b")).size).toBeLessThan(126_100);

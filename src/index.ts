@@ -54,6 +54,8 @@ export type {
 } from "./schema.js";
 
 export type { Comparable, Condition, InvariantRule, Operand, Operator, Rule, Term, TermOf } from "./rule.js";
+export { and, or, not, implies, iff, ite } from "./combinators.js";
+export type { Truth } from "./combinators.js";
 
 export type { Beside } from "./beside.js";
 export { formatTypeScriptValue } from "./codegen.js";

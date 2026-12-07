@@ -27,9 +27,9 @@ describe("a decision run from the function-based runtime", () => {
   it("holds them where a decision writes them, for a few kilobytes more", async () => {
     const found = await sizes("p");
     for (const text of ["is not a declared effect", "Protocol ", "function given"]) expect(found.text, text).toContain(text);
-    expect(found.plain).toBeLessThan(16_600);
-    expect(found.minified).toBeLessThan(9_300);
-    expect(found.gzip).toBeLessThan(3_850);
+    expect(found.plain).toBeLessThan(17_000);
+    expect(found.minified).toBeLessThan(9_500);
+    expect(found.gzip).toBeLessThan(3_950);
   });
 
   it.fails("reaches the size of the smallest state machine libraries", async () => {

@@ -12,4 +12,6 @@ export { Rational } from "./exact.js";
 export type { Infer, Schema } from "./schema.js";
 export { model, arithmetic, bind, call, choose, concat, construct, fold, map, matchValue, quotient, round, divide, plus, minus, between, step } from "./model.js";
 export type { Expression, Template } from "./model.js";
-export type { Term, TermOf } from "./rule.js";
+export type { Condition, Term, TermOf } from "./rule.js";
+export { and, or, not, implies, iff, ite } from "./combinators.js";
+export type { Truth } from "./combinators.js";

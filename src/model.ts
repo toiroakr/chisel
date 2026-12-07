@@ -152,8 +152,10 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No> {
-  return expression({ kind: "choose", condition, yes, no });
+export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
+  return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition, yes, no });
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });
