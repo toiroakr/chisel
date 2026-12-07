@@ -155,6 +155,16 @@ describe("chisel machines", () => {
       expect(result.error?.message).toContain("1 sentence claims more than the evidence shows");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+  it("asks for --name when --lint would read a report against several machines", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));
+    try {
+      const report = join(directory, "report.md");
+      await writeFile(report, "Every state the search reached keeps the laws.\n");
+      const result = await run(["explain", fixture("test/fixtures/interleave-shop.spec.ts"), "--lint", report]);
+      expect(result.exitCode).toBe(1);
+      expect(String(result.error)).toMatch(/pass --name/);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
   it("shows a case of each law with explain --examples", async () => {
     const result = await run(["explain", fixture("examples/order-machine.spec.ts"), "--examples"]);
     expect(result.exitCode).toBe(0);

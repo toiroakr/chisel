@@ -398,7 +398,7 @@ const explainCommand = defineCommand({
     };
     const explanations = machines.map(declaration => explainMachine(declaration, checkMachine(declaration, options), args.examples ? { examples: true } : {}));
     if (args.lint !== undefined) {
-      if (explanations.length > 1) throw new Error("--lint checks a report against one machine's explanation: pass --name");
+      if (explanations.length > 1) throw new UsageError("--lint checks a report against one machine's explanation: pass --name");
       const text = readFileSync(resolve(args.lint), "utf8");
       const findings = explanations.flatMap(explanation => lintOverclaims(text, explanation).map(finding => ({ machine: explanation.machine, ...finding })));
       const unique = [...new Map(findings.map(finding => [`${finding.sentence}|${finding.reason}`, finding])).values()];
