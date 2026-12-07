@@ -67,6 +67,36 @@ describe("boolean combinators that fold constants", () => {
   });
 });
 
+describe("rules without the methods of a condition", () => {
+  const plain: Rule = { ...p };
+  const [x, y] = [{ p: true, q: false }, { p: false, q: true }];
+
+  it("joins a plain rule like any other and hands back a rule with the methods", () => {
+    const joined = c.and(plain, q);
+    expect(joined).toMatchObject({ kind: "and" });
+    expect(typeof (joined as Rule & c.Condition).$or).toBe("function");
+    expect(read(joined, x)).toBe(false);
+    expect(typeof (c.and(plain) as Rule & c.Condition).$or).toBe("function");
+    expect(typeof (c.not(plain) as Rule & c.Condition).$or).toBe("function");
+    expect(typeof (c.or(false, plain) as Rule & c.Condition).$or).toBe("function");
+  });
+
+  it("is chosen as a whole by ite, not read as a record of its fields", () => {
+    const chosen = c.ite(p, plain, q);
+    expect(read(chosen, x)).toBe(true);
+    expect(read(chosen, y)).toBe(true);
+    expect(read(c.ite(q, plain, c.not(plain)), x)).toBe(false);
+  });
+
+  it("types a call on rules alone as a rule, so a quantifier takes it", () => {
+    const Items = c.object({ xs: c.array(c.int()) }).refine(v => v.xs.$all(item => c.and(item.$gte(1), item.$lte(3))));
+    expect(Items.parse({ xs: [1, 3] }).success).toBe(true);
+    expect(Items.parse({ xs: [1, 4] }).success).toBe(false);
+    const Any = c.object({ xs: c.array(c.int()) }).refine(v => v.xs.$any(item => c.or(item.$lt(0), c.not(item.$lte(5)))));
+    expect(Any.parse({ xs: [7] }).success).toBe(true);
+  });
+});
+
 describe("choose with a condition that may be a constant", () => {
   it("answers the branch a constant picks", () => {
     expect(c.choose(true, 1, 2)).toBe(1);

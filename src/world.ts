@@ -571,6 +571,7 @@ const ATTEMPTS = 200;
 const LOCAL_ATTEMPTS = 100;
 const LOCAL_BUDGET_PER_OBJECT = 200;
 const LOCAL_BUDGET_MIN = 1000;
+const LOCAL_BUDGET_MAX = 20_000;
 const CANDIDATES = 64;
 const MAX_LENGTH = 8;
 
@@ -582,14 +583,13 @@ const MAX_LENGTH = 8;
 export function sampler(schema: AnySchema, constants: readonly unknown[], random: () => number): () => unknown {
   const pick = <V>(values: readonly V[]): V => values[Math.floor(random() * values.length)]!;
   const lengthIn = (current: AnySchema) => {
-    const bounds = integralBounds(current, "length");
-    const upper = Math.min(bounds.upper ?? Infinity, bounds.lower + MAX_LENGTH);
-    return bounds.lower + Math.floor(random() * (upper - bounds.lower + 1));
+    const { lower } = integralBounds(current, "length");
+    return lower + Math.floor(random() * (longestLength(current) - lower + 1));
   };
   const leaves = new Map<AnySchema, readonly unknown[]>();
   // A value that carries an invariant is drawn again where it stands until it keeps it, so many of them in one state do not make the whole draw rare.
   // The redraws of one draw of the whole schema share a budget: nested values each retrying on their own would multiply, and an invariant no value keeps would then take minutes to give up.
-  const allowance = Math.max(LOCAL_BUDGET_MIN, LOCAL_BUDGET_PER_OBJECT * invariantNodes(schema));
+  const allowance = Math.min(LOCAL_BUDGET_MAX, Math.max(LOCAL_BUDGET_MIN, LOCAL_BUDGET_PER_OBJECT * invariantNodes(schema)));
   let budget = allowance;
   function draw(current: AnySchema): unknown {
     const kept = (current as { invariants?: readonly unknown[] }).invariants?.length;
@@ -651,11 +651,17 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
   };
 }
 
-// How many places of the schema carry an invariant (one schema used in forty
-// fields counts forty times): each can need its own redraws, so
+// How many places of a draw carry an invariant at most (one schema used in forty
+// fields counts forty times, and an array or record holds as many of what it
+// holds as the longest length a draw gives it): each can need its own redraws, so
 // the redraws one attempt may spend grow with it instead of starving a large
 // schema whose objects each keep theirs on a rare draw, while an unsatisfiable
 // one still ends after a bound that does not multiply with nesting.
+function longestLength(current: AnySchema): number {
+  const bounds = integralBounds(current, "length");
+  return Math.min(bounds.upper ?? Infinity, bounds.lower + MAX_LENGTH);
+}
+
 function invariantNodes(schema: AnySchema, ancestors: ReadonlySet<unknown> = new Set()): number {
   if (ancestors.has(schema)) return 0;
   const within = new Set(ancestors).add(schema);
@@ -665,8 +671,8 @@ function invariantNodes(schema: AnySchema, ancestors: ReadonlySet<unknown> = new
     case "object": return own + total(Object.values((schema as ObjectSchema<ObjectShape>).shape) as AnySchema[]);
     case "variants": return own + total(Object.values((schema as AnyVariantsSchema).variants) as AnySchema[]);
     case "optional": return own + total([(schema as OptionalSchema<unknown>).schema as AnySchema]);
-    case "array": return own + total([(schema as ArraySchema<unknown>).element as AnySchema]);
-    case "record": return own + total([(schema as RecordSchema<unknown>).value as AnySchema]);
+    case "array": return own + longestLength(schema) * total([(schema as ArraySchema<unknown>).element as AnySchema]);
+    case "record": return own + longestLength(schema) * total([(schema as RecordSchema<unknown>).value as AnySchema]);
   }
   return own;
 }

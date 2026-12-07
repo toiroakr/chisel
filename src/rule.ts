@@ -1110,15 +1110,15 @@ function read(operand: unknown, value: unknown): unknown {
   return found === undefined ? found : measured(found, measure);
 }
 
+export function fieldOf(current: unknown, key: string): unknown {
+  return typeof current === "object" && current !== null && (Object.hasOwn(current, key) || !(key in Object.prototype))
+    ? (current as Readonly<Record<string, unknown>>)[key]
+    : undefined;
+}
+
 export function walked(path: readonly string[], value: unknown): unknown {
   if (path.length === 0 && typeof value === "object" && value !== null && INPUT in value) value = (value as { [INPUT]: unknown })[INPUT];
-  return path.reduce<unknown>(
-    (current, key) =>
-      typeof current === "object" && current !== null && (Object.hasOwn(current, key) || !(key in Object.prototype))
-        ? (current as Readonly<Record<string, unknown>>)[key]
-        : undefined,
-    value,
-  );
+  return path.reduce<unknown>(fieldOf, value);
 }
 
 export function ordering(left: unknown, right: unknown): number {
