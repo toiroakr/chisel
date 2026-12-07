@@ -832,6 +832,17 @@ An invariant that is too weak lets a machine that has been changed in a harmful 
 
 A broken original gets `mutants: []`, since a change to a broken machine proves nothing; `maxMutants` (default 100) bounds the changes tried, and `mutantsOmitted` counts the rest. Without `mutate` the report is exactly as before. Adding an invariant that needs the guard (`placed == false || amount > 0`) turns the `>=` mutant from `gap` into `killed`. The CLI prints one `mutant <status>: <change>` line per entry and, with `--mutate`, exits 1 when any mutant is a gap. It is chisel-engine only: `--engine tla` and `--simulate` refuse it, since the TLA+ engine would translate and start TLC once per mutant, and the equivalent class needs the two reachable graphs compared, which `checkMachineTla` does not build. Mutations run on the expression the machine is made of, so a machine whose `update` is not built from `choose` has none to change (`mutants: []`).
 
+## Explaining what a check guarantees
+
+`held` says the laws held over the states searched. It does not say which mistakes those laws would catch, or under what bounds. `chisel explain <file>` (`explainMachine(specification, report)` in `@toiroakr/chisel/verification`) runs the check and states the result from what it observed:
+
+- each invariant, transition and precondition in words, with its evidence: `exhausted` (every state the search reached), `sampled` (only some starts), `assumed` (rests on a declared symmetry or an unproved refinement), `refuted` (a counterexample names it) or `unestablished` (a limit cut the search), together with the law's `authority` and `limits` notes;
+- goals (`reach`) no run reached, since a machine that cannot get there shows nothing about it;
+- with `--mutate`, how many changes to the update no law noticed, each named;
+- the bounds of the search, and what was not checked, such as a machine with no liveness law.
+
+A claim never reads as universal: a bounded result says how many states it covered.
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.

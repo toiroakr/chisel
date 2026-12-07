@@ -38,6 +38,7 @@ import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
+import { explainMachine, renderExplanation } from "./explain.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
@@ -368,6 +369,32 @@ const docsCommand = defineCommand({
   }),
   run: async args => {
     console.log((await loadSpecifications(args.file, args.name)).map(machineDocs).join("\n").trimEnd());
+  },
+});
+
+const explainCommand = defineCommand({
+  name: "explain",
+  description: "Check each machine and state what the result guarantees: each law in words with its evidence, goals never reached, and what was not checked",
+  args: z.object({
+    file: fileArg,
+    name: arg(z.string().optional(), { description: "The machine to check" }),
+    json: arg(z.boolean().default(false), { description: "Print the explanations as JSON" }),
+    mutate: arg(z.boolean().default(false), { description: "Also change each guard of the machine one at a time, so the explanation says which changes no law noticed" }),
+    maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to reach (default 10000)" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run (default 1000)" }),
+    domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most commands to list (default 10000)" }),
+  }),
+  run: async args => {
+    const machines = await loadSpecifications(args.file, args.name);
+    const options = {
+      ...(args.mutate ? { mutate: true } : {}),
+      ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
+      ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
+      ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
+    };
+    const explanations = machines.map(declaration => explainMachine(declaration, checkMachine(declaration, options)));
+    if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
+    else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
   },
 });
 
@@ -719,6 +746,7 @@ export const cli = defineCommand({
     doc: docCommand,
     docs: docsCommand,
     "model-check": modelCheckCommand,
+    explain: explainCommand,
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
     "run-machine": runMachineCommand,

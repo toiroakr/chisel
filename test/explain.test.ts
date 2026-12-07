@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+import { explainMachine, renderExplanation } from "../src/explain.js";
+import { orderMachine } from "../examples/order-machine.js";
+
+type Order = typeof orderMachine.initial[number];
+
+const specification = (extra: Parameters<typeof v.specifyMachine<Order, never>>[1] = {}) => v.specifyMachine(orderMachine as never, extra as never);
+
+const withLaws = () => v.specifyMachine(orderMachine, {
+  invariants: [c.invariant<Order>("received within ordered", state => state.received.$lte(state.ordered), { authority: "ADR-7", limits: "says nothing of timing" })],
+  transitions: [c.transition<Order>("received never drops", (before, after) => after.received.$gte(before.received))],
+  requires: { allocate: state => state.phase.$eq("approved") },
+  reaches: [v.reach<Order>("approved", state => state.phase.$eq("approved")), v.reach<Order>("over-received", state => state.received.$gt(state.ordered))],
+});
+
+describe("explainMachine", () => {
+  it("states each law in words with the evidence of an exhaustive search", () => {
+    const spec = withLaws();
+    const explanation = explainMachine(spec, v.checkMachine(spec));
+    expect(explanation.verdict).toBe("held");
+    expect(explanation.claims).toStrictEqual([
+      { kind: "invariant", name: "received within ordered", text: "every reachable state satisfies $.received <= $.ordered", evidence: "exhausted", authority: "ADR-7", limits: "says nothing of timing" },
+      { kind: "transition", name: "received never drops", text: "every step satisfies $.after.received >= $.before.received", evidence: "exhausted" },
+      { kind: "precondition", name: "allocate", text: "allocate changes the state exactly when $.state.phase == \"approved\"", evidence: "exhausted" },
+    ]);
+  });
+
+  it("reports a goal no run reached as vacuity, apart from one it reached", () => {
+    const spec = withLaws();
+    const explanation = explainMachine(spec, v.checkMachine(spec));
+    expect(explanation.goals).toStrictEqual([
+      { name: "approved", status: "reached", commands: [{ type: "submit" }] },
+      { name: "over-received", status: "unreached" },
+    ]);
+    expect(explanation.vacuity).toContain("goal over-received was never reached, so nothing shows the machine can get there");
+  });
+
+  it("downgrades a claim to unestablished when a limit cut the search, and says why", () => {
+    const spec = withLaws();
+    const explanation = explainMachine(spec, v.checkMachine(spec, { maxStates: 1 }));
+    expect(explanation.verdict).toBe("undetermined");
+    expect(explanation.claims.map(claim => claim.evidence)).toStrictEqual(["unestablished", "unestablished", "unestablished"]);
+    expect(explanation.scope.join("\n")).toContain("maxStates");
+  });
+
+  it("marks the law a counterexample names as refuted", () => {
+    const spec = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never approved", state => state.phase.$ne("approved"))] });
+    const explanation = explainMachine(spec, v.checkMachine(spec));
+    expect(explanation.verdict).toBe("broken");
+    expect(explanation.claims).toMatchObject([{ name: "never approved", evidence: "refuted" }]);
+  });
+
+  it("says what was not checked: no mutation run and no liveness law", () => {
+    const spec = withLaws();
+    const unchecked = explainMachine(spec, v.checkMachine(spec)).unchecked;
+    expect(unchecked).toContain("no change to the update was tried, so nothing shows these laws would notice a wrong update (checkMachine mutate: true)");
+    expect(unchecked).toContain("no liveness law is declared: only what must never happen is checked, not that anything eventually happens");
+  });
+
+  it("lists the changes no law noticed as sensitivity gaps", () => {
+    const spec = withLaws();
+    const explanation = explainMachine(spec, v.checkMachine(spec, { mutate: true }));
+    const counted = explanation.sensitivity!;
+    expect(counted.killed + counted.equivalent + counted.gap + counted.undetermined).toBe(explanation.sensitivity!.total);
+    expect(counted.gaps).toHaveLength(counted.gap);
+    expect(explanation.unchecked.join("\n")).not.toContain("no change to the update was tried");
+  });
+
+  it("downgrades a held claim to sampled when only some starts were searched", () => {
+    const spec = specification({ invariants: [c.invariant<Order>("ordered stays", state => state.ordered.$gte(0))] });
+    const report = { ...v.checkMachine(spec), sample: { starts: 2, candidates: "10", seed: 1 } };
+    expect(explainMachine(spec, report).claims[0]!.evidence).toBe("sampled");
+    expect(explainMachine(spec, report).scope.join("\n")).toContain("2 of 10");
+  });
+
+  it("downgrades a held claim to assumed when it rests on a declared symmetry", () => {
+    const spec = specification({ invariants: [c.invariant<Order>("ordered stays", state => state.ordered.$gte(0))] });
+    const report = { ...v.checkMachine(spec), symmetry: { permutations: 6 } };
+    expect(explainMachine(spec, report).claims[0]!.evidence).toBe("assumed");
+  });
+
+  it("never words a bounded result as universal", () => {
+    const spec = withLaws();
+    const text = renderExplanation(explainMachine(spec, v.checkMachine(spec)));
+    expect(text).toContain("exhausted");
+    expect(text).toMatch(/\d+ states/);
+    expect(text).not.toMatch(/no bugs|all inputs/i);
+  });
+});
