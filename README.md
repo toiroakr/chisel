@@ -870,7 +870,9 @@ A broken original gets `mutants: []`, since a change to a broken machine proves 
 
 A claim never reads as universal: a bounded result says how many states it covered.
 
-A report written about the result (by a person or by an agent) can claim more than this. `chisel explain <file> --lint report.md` (`lintOverclaims(text, explanation)`) reads the report one sentence at a time and exits 1 listing each sentence that says `no bugs` or `bug-free`, uses a universal word (`always`, `never`, `every`, `all inputs`) without saying what the search reached, or uses one of a law whose evidence is `sampled`, `assumed`, `refuted` or `unestablished` (a sentence is matched to a law by the law's name).
+A report written about the result (by a person or by an agent) can claim more than this. `chisel explain <file> --lint report.md` (`lintOverclaims(text, explanation)`) reads the report one sentence at a time and exits 1 listing each sentence that says `no bugs` or `bug-free`, uses a universal word (`always`, `never`, `every`, `all inputs`) without saying what the search reached, or names a law whose evidence is `sampled`, `assumed`, `refuted` or `unestablished` without saying so (a sentence is matched to a law by the law's whole name). With several machines in one file, `--name` picks the one the report is read against.
+
+The package also ships an agent skill for this conversation, [`skills/chisel-explain/SKILL.md`](skills/chisel-explain/SKILL.md): it starts from the explanation, has the reader say which bug classes matter and judge the example cases, goes through the changes no law noticed, ends with the unchecked list and lints the written report.
 
 ## Invariants a world keeps
 
