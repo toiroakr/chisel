@@ -30,7 +30,7 @@ export type Node =
   | { readonly kind: "call"; readonly dependency: Term<unknown>; readonly input: unknown }
   | { readonly kind: "choose"; readonly condition: Rule; readonly yes: unknown; readonly no: unknown }
   | { readonly kind: "construct"; readonly schema: Schema<unknown>; readonly value: unknown }
-  | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
+  | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
   | { readonly kind: "temporal"; readonly operator: "plus" | "minus" | "between"; readonly left: unknown; readonly right: unknown; readonly unit: string; readonly overflow: Overflow };
 
 function expression<T>(node: Node): Expression<T> {
@@ -172,6 +172,10 @@ export function dependencyName(dependency: Term<unknown>): string {
 export function concat(left: Template<string>, right: Template<string>): Expression<string> {
   evaluators.concat = concatOf as Evaluate;
   return expression({ kind: "operation", operator: "concat", left, right });
+}
+export function append<T>(list: Template<readonly T[]>, item: NoInfer<Template<T>>): Expression<T[]> {
+  evaluators.append = appendOf as Evaluate;
+  return expression({ kind: "operation", operator: "append", left: list, right: item });
 }
 export function arithmetic<T extends number | bigint | Rational | Decimal>(operator: "add" | "subtract" | "multiply" | "divide", left: Template<T>, right: NoInfer<Template<T>>): Expression<T> {
   for (const name of ["add", "subtract", "multiply", "divide"]) evaluators[name] = arithmeticOf as Evaluate;
@@ -553,6 +557,7 @@ export function evaluate(operator: string, node: Node, left: unknown, right: unk
 // What the analyses install, since a declaration made with the package root calls none of the builders above that register these.
 export function installEvaluators(): void {
   evaluators.concat = concatOf as Evaluate;
+  evaluators.append = appendOf as Evaluate;
   for (const name of ["add", "subtract", "multiply", "divide"]) evaluators[name] = arithmeticOf as Evaluate;
   evaluators.temporal = temporalOf as Evaluate;
   evaluators.quotient = quotientOf as Evaluate;
@@ -574,6 +579,10 @@ function roundOf(node: Operation, left: unknown, right: unknown): unknown {
 function concatOf(_node: Operation, left: unknown, right: unknown): unknown {
   if (typeof left !== "string" || typeof right !== "string") throw new Error("concat expects strings");
   return (left + right).normalize("NFC");
+}
+function appendOf(_node: Operation, left: unknown, right: unknown): unknown {
+  if (!Array.isArray(left)) throw new Error("append expects an array");
+  return [...left, right];
 }
 function quotientOf(_node: Operation, left: unknown, right: unknown): unknown {
   return fractionOf(left as number).dividedBy(fractionOf(right as number));

@@ -57,9 +57,13 @@ describe("explainMachine", () => {
 
   it("words a refuted or unfinished claim without saying every state satisfies it", () => {
     const spec = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never approved", state => state.phase.$ne("approved"))] });
-    expect(explainMachine(spec, v.checkMachine(spec)).claims[0]!.text).toContain("does not hold");
+    const refuted = explainMachine(spec, v.checkMachine(spec)).claims[0]!.text;
+    expect(refuted).toContain("does not hold");
+    expect(refuted).not.toContain("every reachable state");
     const open = withLaws();
-    expect(explainMachine(open, v.checkMachine(open, { maxStates: 1 })).claims[0]!.text).toContain("the search did not finish");
+    const unfinished = explainMachine(open, v.checkMachine(open, { maxStates: 1 })).claims[0]!.text;
+    expect(unfinished).toContain("the search did not finish");
+    expect(unfinished).not.toContain("every reachable state");
   });
 
   it("marks the law a counterexample names as refuted", () => {
