@@ -73,6 +73,14 @@ describe("a machine whose start is a schema (initialFrom)", () => {
     expect(v.checkMachine(v.specifyMachine(from, { invariants: [c.invariant<number>("below 2", s => s.$lt(2))] }), { domainLimit: 2 }).status).toBe("held");
   });
 
+  it("reads a drawn start that breaks an invariant as a goal it entered", () => {
+    const specification = v.specifyMachine(big, { invariants: [notBoth], reaches: [v.reach<Big>("a high", state => state.a.$gte(50))] });
+    const report = v.simulateMachine(specification, { seed: 4, runs: 50 });
+    expect(report.reason).toBe("Initial state violates not both high");
+    expect(report.reached![0]).toMatchObject({ status: "reached" });
+    expect(report.reached![0]!.observedIn).toBeGreaterThanOrEqual(1);
+  });
+
   it("checks drawn starts when there is no command to draw", () => {
     const state = c.int().min(0).max(9);
     const empty = c.machine("empty", { state, command: c.enum(["go"] as const), initialFrom: { schema: state }, update: s => ({ state: s }) });

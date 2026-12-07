@@ -25,7 +25,8 @@ export interface SimulationReport<State, Command> {
   readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
   // One entry per declared goal, absent when the machine declares none. A goal a walk entered is `reached`, with the commands of that walk up to the state
   // (not shrunk); every other goal is `undetermined`, never `unreached`, since sampling cannot show that no run gets there.
-  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "undetermined"; readonly trace?: MachineTrace<State, Command> })[];
+  // `observedIn` is how many of the `runs` walks entered the goal in some state, the rate Quint's `--witnesses` reports.
+  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "undetermined"; readonly observedIn: number; readonly trace?: MachineTrace<State, Command> })[];
 }
 
 const STUCK = "Stuck in a state that is not terminal: no command changes it";
@@ -132,16 +133,21 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   let incomplete: string | undefined;
   let total = 0;
   // A goal is looked at in every state a walk is in, so the first trace to one is the walk's own shortest.
-  const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined }));
+  const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, observedIn: 0, lastRun: -1 }));
+  // The run being walked, or -1 while the listed starts are looked at before any run, which count for no run.
+  let currentRun = -1;
   const observe = (state: State, start: State, drawn: readonly Command[], steps: readonly MachineStep<State, Command>[]) => {
     for (const goal of goals) {
-      if (goal.found) continue;
-      try { if (checks(goal.goal.holds, state)) goal.found = { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` }; }
-      catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
+      if (goal.found !== undefined && (currentRun < 0 || goal.lastRun === currentRun)) continue;
+      try {
+        if (!checks(goal.goal.holds, state)) continue;
+        if (currentRun >= 0) { goal.observedIn++; goal.lastRun = currentRun; }
+        goal.found ??= { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` };
+      } catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
     }
   };
   const reachedOf = (): Pick<SimulationReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(item => ({
-    name: item.goal.name, ...notesOfLaw(item.goal), ...item.found ? { status: "reached" as const, trace: item.found } : { status: "undetermined" as const } })) };
+    name: item.goal.name, ...notesOfLaw(item.goal), observedIn: item.observedIn, ...item.found ? { status: "reached" as const, trace: item.found } : { status: "undetermined" as const } })) };
   // Whether no command, run with every effect succeeding, changes a state that is not terminal; undefined where that could not be read to the end.
   // A command the schema does not enumerate might be the way out, so a domain cut short claims nothing.
   const probed = new Map<string, { readonly state: State; readonly stuck: boolean | undefined }[]>();
@@ -190,8 +196,9 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       incomplete ??= error.message;
       return "skip";
     }
-    if (failed) return broken(completed, start, [], [], `Initial state violates ${failed.name}`, [], failed);
+    // Before the violation is read, as for a state a command reaches, so a start that is a goal and also breaks an invariant still reaches the goal.
     observe(start, start, [], []);
+    if (failed) return broken(completed, start, [], [], `Initial state violates ${failed.name}`, [], failed);
     if (stuckAt(start) === true) return broken(completed, start, [], [], STUCK, []);
     return undefined;
   };
@@ -222,8 +229,10 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
   const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(specification.machine, random);
   for (let run = 0; run < runs; run++) {
+    currentRun = run;
     const start = startDraw === undefined ? pick(specification.machine.initial) : startDraw();
-    if (startDraw !== undefined) {
+    if (startDraw === undefined) observe(start, start, [], []);
+    else {
       const refused = startChecked(start, run + 1);
       if (refused === "skip") continue;
       if (refused) return refused;

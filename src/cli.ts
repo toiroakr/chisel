@@ -421,6 +421,7 @@ const modelCheckCommand = defineCommand({
     runs: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the number of runs (default 100)" }),
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
+    mbt: arg(z.boolean().default(false), { description: "With --out-itf on the chisel engine, write mbt::actionTaken and mbt::nondetPicks into each state, as quint run --mbt does" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
@@ -436,6 +437,9 @@ const modelCheckCommand = defineCommand({
     }
     if (args.engine === "tla" && args.maxDepth !== undefined) {
       throw new Error("--max-depth is not used with --engine tla");
+    }
+    if (args.mbt && (args.outItf === undefined || args.engine === "tla" || args.simulate || (args.seed !== undefined && args.sampleStarts === undefined))) {
+      throw new Error("--mbt is only used with --out-itf on the chisel engine outside --simulate (a TLC trace is written with the mbt variables already)");
     }
     if (args.engine !== "tla" && args.validationLimit !== undefined) {
       throw new Error("--validation-limit is only used with --engine tla");
@@ -472,7 +476,7 @@ const modelCheckCommand = defineCommand({
           printNotes(report.counterexample);
         }
         for (const reached of report.reached ?? []) {
-          console.log(`  reach ${reached.name}: ${reached.status}${reached.trace ? ` ${JSON.stringify(reached.trace.commands, jsonReplacer)}` : ""}`);
+          console.log(`  reach ${reached.name}: ${reached.status}${reached.trace ? ` ${JSON.stringify(reached.trace.commands, jsonReplacer)}` : ""} (entered in ${reached.observedIn} of ${report.runs} runs)`);
           printNotes(reached, "    ");
         }
         console.log(`  ${report.reproduce}`);
@@ -527,11 +531,14 @@ const modelCheckCommand = defineCommand({
           broken.push({ name: report.name, trace: replayed.trace, schema: declaration.machine.state as AnySchema });
         }
       }
+      const interleaved = args.mbt ? broken.find(item => item.name.endsWith(" (interleavings)")) : undefined;
+      if (interleaved !== undefined) throw new Error(`--mbt: ${interleaved.name} has steps that are a read or a write of one command, not whole commands, so mbt::actionTaken cannot name them and nothing was written`);
       const extension = extname(args.outItf);
-      for (const [index, { name, trace, schema }] of broken.entries()) {
-        const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
-        await writeFile(file, `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }) }), null, 2)}\n`);
-      }
+      const documents = broken.map(({ name, trace, schema }, index) => ({
+        file: broken.length === 1 ? args.outItf! : `${args.outItf!.slice(0, args.outItf!.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`,
+        text: `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`,
+      }));
+      for (const { file, text } of documents) await writeFile(file, text);
     }
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
