@@ -60,6 +60,10 @@ describe("ITF model-based-testing variables", () => {
     expect(read.states[1]!["mbt::nondetPicks"]).toStrictEqual({ amount: 2 });
   });
 
+  it("refuses a state that already has a field named like an mbt variable, since writing it would drop that field", () => {
+    expect(() => toItf({ start: { "mbt::actionTaken": "x" }, steps: [{ command: "inc", after: { "mbt::actionTaken": "y" } }] }, { mbt: { command: c.enum(["inc"] as const) } })).toThrow("already has a field");
+  });
+
   it("names a command that is a string by itself, with no picks", () => {
     const document = toItf({ start: { n: 0 }, steps: [{ command: "inc", after: { n: 1 } }] }, { mbt: { command: c.enum(["inc"] as const) } });
     expect(document.states.map(state => state["mbt::actionTaken"])).toStrictEqual(["init", "inc"]);

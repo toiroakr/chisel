@@ -506,10 +506,11 @@ const modelCheckCommand = defineCommand({
       const interleaved = args.mbt ? broken.find(item => item.name.endsWith(" (interleavings)")) : undefined;
       if (interleaved !== undefined) throw new Error(`--mbt: ${interleaved.name} has steps that are a read or a write of one command, not whole commands, so mbt::actionTaken cannot name them and nothing was written`);
       const extension = extname(args.outItf);
-      for (const [index, { name, trace, schema }] of broken.entries()) {
-        const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;
-        await writeFile(file, `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`);
-      }
+      const documents = broken.map(({ name, trace, schema }, index) => ({
+        file: broken.length === 1 ? args.outItf! : `${args.outItf!.slice(0, args.outItf!.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`,
+        text: `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`,
+      }));
+      for (const { file, text } of documents) await writeFile(file, text);
     }
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {

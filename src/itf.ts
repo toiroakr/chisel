@@ -121,6 +121,7 @@ function withCommands(trace: ItfTraceLike, command: AnySchema): { readonly state
   const tag = sum?.discriminant;
   const states = [trace.start, ...trace.steps.map(step => step.after)];
   if (!states.every(isRecord)) throw new SpecificationError("mbt writes variables beside the state's own, so the state must be an object; a state that is not is one variable, `state`, with nothing to hold them");
+  for (const name of [ACTION, PICKS]) if (states.some(state => Object.hasOwn(state, name))) throw new SpecificationError(`mbt writes ${JSON.stringify(name)} into each state, and the state already has a field of that name`);
   const cases: (AnySchema | undefined)[] = [];
   const decorated = states.map((state, index) => {
     if (index === 0) { cases.push(undefined); return { ...state as object, [ACTION]: "init", [PICKS]: {} }; }
