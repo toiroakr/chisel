@@ -139,7 +139,8 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   for (const mutant of report.mutants ?? []) {
     if (mutant.status !== "killed" || mutant.counterexample === undefined) continue;
     const law = violationOf(specification, mutant.counterexample.steps)?.law;
-    const tag = law === undefined ? Object.keys(specification.requires).find(name => mutant.counterexample!.reason.startsWith(`${name} `)) : undefined;
+    const reason = mutant.counterexample.reason;
+    const tag = law === undefined ? Object.keys(specification.requires).find(name => reason.startsWith(`${name} changed the state `) || reason.startsWith(`${name} left the state unchanged `)) : undefined;
     const key = law ?? tag;
     if (key !== undefined) noticedBy.set(key, [...noticedBy.get(key) ?? [], mutant.description]);
   }
@@ -188,7 +189,7 @@ export function renderExplanation(explanation: Explanation): string {
     if (claim.authority !== undefined) lines.push(`  - authority: ${claim.authority}`);
     if (claim.limits !== undefined) lines.push(`  - does not claim: ${claim.limits}`);
     for (const example of claim.examples ?? []) lines.push(`  - ${example.kind}: ${renderExample(example)}`);
-    if (claim.noticed !== undefined) lines.push(claim.noticed.length === 0 ? "  - notices: none of the changes tried" : `  - notices: ${claim.noticed.join("; ")}`);
+    if (claim.noticed !== undefined) lines.push(claim.noticed.length === 0 ? "  - notices: none of the changes was rejected by this law" : `  - notices: ${claim.noticed.join("; ")}`);
   }
   if (explanation.goals.length > 0) lines.push("", "## Goals", "", ...explanation.goals.map(goal => `- ${goal.name}: ${goal.status}${goal.commands === undefined ? "" : ` after ${JSON.stringify(goal.commands, (_key, value) => typeof value === "bigint" ? String(value) : value)}`}`));
   if (explanation.vacuity.length > 0) lines.push("", "## Vacuity", "", ...explanation.vacuity.map(item => `- ${item}`));
@@ -196,7 +197,7 @@ export function renderExplanation(explanation: Explanation): string {
     const { total, killed, equivalent, gap, undetermined, gapSentences, omitted } = explanation.sensitivity;
     lines.push("", "## Sensitivity", "", `- ${total} changes to the update were tried: ${killed} noticed, ${equivalent} changed nothing reachable, ${gap} not noticed, ${undetermined} undetermined${omitted > 0 ? ` (${omitted} more were not tried)` : ""}`);
     for (const sentence of gapSentences) lines.push(`  - ${sentence}`);
-    for (const description of explanation.sensitivity.noticedElsewhere) lines.push(`  - noticed by something other than a declared law (such as the state schema): ${description}`);
+    for (const description of explanation.sensitivity.noticedElsewhere) lines.push(`  - noticed by something other than an invariant, transition or precondition (such as the state schema or a liveness check): ${description}`);
   }
   lines.push("", "## Scope", "", ...explanation.scope.map(item => `- ${item}`));
   if (explanation.unchecked.length > 0) lines.push("", "## Not checked", "", ...explanation.unchecked.map(item => `- ${item}`));
