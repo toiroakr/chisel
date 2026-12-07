@@ -68,23 +68,38 @@ describe("boolean combinators that fold constants", () => {
 });
 
 describe("rules without the methods of a condition", () => {
-  const plain: Rule = { ...p };
+  const fresh = (): Rule => ({ ...p });
   const [x, y] = [{ p: true, q: false }, { p: false, q: true }];
 
   it("joins a plain rule like any other and hands back a rule with the methods", () => {
-    const joined = c.and(plain, q);
+    const joined = c.and(fresh(), q);
     expect(joined).toMatchObject({ kind: "and" });
     expect(typeof (joined as Rule & c.Condition).$or).toBe("function");
     expect(read(joined, x)).toBe(false);
-    expect(typeof (c.and(plain) as Rule & c.Condition).$or).toBe("function");
-    expect(typeof (c.not(plain) as Rule & c.Condition).$or).toBe("function");
-    expect(typeof (c.or(false, plain) as Rule & c.Condition).$or).toBe("function");
+    expect(typeof (c.and(fresh()) as Rule & c.Condition).$or).toBe("function");
+    expect(typeof (c.not(fresh()) as Rule & c.Condition).$or).toBe("function");
+    expect(typeof (c.or(false, fresh()) as Rule & c.Condition).$or).toBe("function");
+  });
+
+  it("leaves the rule it was given as it was, and takes one that cannot be changed", () => {
+    const given = fresh();
+    c.and(given);
+    c.or(false, given);
+    c.not(given);
+    expect(Object.getOwnPropertyNames(given)).not.toContain("$and");
+    const frozen = Object.freeze(fresh());
+    expect(read(c.and(frozen), x)).toBe(true);
+    expect(read(c.and(true, frozen), y)).toBe(false);
+    expect(read(c.or(false, frozen), x)).toBe(true);
+    expect(read(c.not(frozen), x)).toBe(false);
+    expect(read(c.ite(q, frozen, q), x)).toBe(false);
   });
 
   it("is chosen as a whole by ite, not read as a record of its fields", () => {
-    const chosen = c.ite(p, plain, q);
+    const chosen = c.ite(p, fresh(), q);
     expect(read(chosen, x)).toBe(true);
     expect(read(chosen, y)).toBe(true);
+    const plain = fresh();
     expect(read(c.ite(q, plain, c.not(plain)), x)).toBe(false);
   });
 

@@ -6,8 +6,8 @@ import { join, negate } from "./truth.js";
 
 export type Truth = boolean | Rule;
 
-// A rule made without the methods of a condition (a copy, or one a schema holds) gets them where it is joined, so the answer is always usable as one.
-const conditioned = (rule: Rule): Rule & Condition => typeof (rule as Partial<Condition>).$and === "function" ? rule as Rule & Condition : conditionOf(rule);
+// A rule made without the methods of a condition (a copy, or one a schema holds) gets them on a copy of its own, since the rule given may be shared or frozen.
+const conditioned = (rule: Rule): Rule & Condition => typeof (rule as Partial<Condition>).$and === "function" ? rule as Rule & Condition : conditionOf({ ...rule });
 const settled = (value: Truth): boolean | (Rule & Condition) => typeof value === "boolean" ? value : conditioned(value);
 
 export function and(first: Rule, ...rest: readonly Rule[]): Rule & Condition;
