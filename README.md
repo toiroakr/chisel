@@ -870,6 +870,8 @@ A broken original gets `mutants: []`, since a change to a broken machine proves 
 
 A claim never reads as universal: a bounded result says how many states it covered.
 
+A report written about the result (by a person or by an agent) can claim more than this. `chisel explain <file> --lint report.md` (`lintOverclaims(text, explanation)`) reads the report one sentence at a time and exits 1 listing each sentence that says `no bugs` or `bug-free`, uses a universal word (`always`, `never`, `every`, `all inputs`) without saying what the search reached, or uses one of a law whose evidence is `sampled`, `assumed`, `refuted` or `unestablished` (a sentence is matched to a law by the law's name).
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.
