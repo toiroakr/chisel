@@ -3,34 +3,47 @@ import type { Rule } from "./rule.js";
 import { atom, childrenOf, nodeOf } from "./model.js";
 
 const RULE_KINDS = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
-const CAP = 4096;
+type Numeric = number | bigint;
+const numeric = (value: unknown): value is Numeric => typeof value === "bigint" || (typeof value === "number" && Number.isFinite(value));
 
-function numbersIn(condition: unknown, found: Set<number>, seen: Set<unknown>): void {
-  if (typeof condition === "number") { if (Number.isFinite(condition)) found.add(condition); return; }
-  if (typeof condition !== "object" || condition === null || seen.has(condition)) return;
-  seen.add(condition);
-  if (nodeOf(condition) === undefined && RULE_KINDS.has((condition as { kind?: string }).kind ?? "")) {
-    for (const value of constantsOf([condition as Rule])) numbersIn(value, found, seen);
+function inLaw(law: unknown, found: Set<Numeric>, seen: Set<unknown>): void {
+  if (numeric(law)) { found.add(law); return; }
+  if (typeof law !== "object" || law === null || seen.has(law)) return;
+  seen.add(law);
+  if (nodeOf(law) === undefined && RULE_KINDS.has((law as { kind?: string }).kind ?? "")) {
+    for (const value of constantsOf([law as Rule])) inLaw(value, found, seen);
     return;
   }
-  const node = nodeOf(condition);
-  if (node !== undefined && "condition" in node) numbersIn((node as { condition: unknown }).condition, found, seen);
-  if (atom(condition)) return;
-  for (const child of childrenOf(condition)) numbersIn(child, found, seen);
+  const node = nodeOf(law);
+  if (node !== undefined && "condition" in node) inLaw((node as { condition: unknown }).condition, found, seen);
+  if (atom(law)) return;
+  for (const child of childrenOf(law)) inLaw(child, found, seen);
 }
 
-// A command field cannot name a value the laws speak of unless it is drawn: the values the laws compare with, and how far each lies from a number the machine starts at, so one command can carry a state there.
-export function commandConstants(laws: readonly unknown[], starts: readonly unknown[]): number[] {
-  const named = new Set<number>(), began = new Set<number>([0]);
-  const seen = new Set<unknown>();
-  for (const law of laws) numbersIn(law, named, seen);
-  for (const start of starts) numbersIn(start, began, new Set());
-  const candidates = new Set<number>();
-  for (const value of named) {
-    for (const origin of began) for (const candidate of [value, value - origin, value + origin]) {
-      if (Number.isSafeInteger(candidate)) candidates.add(candidate);
-      if (candidates.size >= CAP) return [...candidates];
-    }
+// A start is data, whatever keys it holds: a field named `kind` is no rule.
+function inData(value: unknown, found: Set<Numeric>, seen: Set<unknown>): void {
+  if (numeric(value)) { found.add(value); return; }
+  if (typeof value !== "object" || value === null || seen.has(value)) return;
+  seen.add(value);
+  for (const inner of Object.values(value)) inData(inner, found, seen);
+}
+
+const plus = (left: Numeric, right: Numeric): Numeric | undefined => {
+  if (typeof left === "bigint" && typeof right === "bigint") return left + right;
+  const sum = Number(left) + Number(right);
+  return typeof left === "number" && typeof right === "number" && Number.isFinite(sum) ? sum : undefined;
+};
+const minus = (left: Numeric, right: Numeric): Numeric | undefined => typeof right === "bigint" ? plus(left, -right) : plus(left, -right);
+
+// A command field cannot name a value the laws speak of unless it is drawn: the values the laws compare with, then how far each lies from a number a start state holds (either way round), so one command can carry a state there. At most `limit` values, those the laws name first, so a cut keeps the values a law names over their distances.
+export function commandConstants(laws: readonly unknown[], starts: readonly unknown[], limit: number): Numeric[] {
+  const named = new Set<Numeric>(), began = new Set<Numeric>(), seen = new Set<unknown>();
+  for (const law of laws) inLaw(law, named, seen);
+  for (const start of starts) inData(start, began, new Set());
+  began.add(0).add(0n);
+  const candidates = new Set<Numeric>(named);
+  for (const value of named) for (const origin of began) {
+    for (const candidate of [minus(value, origin), plus(value, origin), minus(origin, value)]) if (candidate !== undefined) candidates.add(candidate);
   }
-  return [...candidates];
+  return [...candidates].slice(0, limit);
 }
