@@ -1,5 +1,5 @@
 import { SpecificationError } from "./errors.js";
-import { runMachine } from "./machine.js";
+import { MachineFailure, runMachine } from "./machine.js";
 import type { Machine, MachineExecution, MachineStep } from "./machine.js";
 import { describeRule } from "./rule.js";
 import type { TermOf } from "./rule.js";
@@ -8,7 +8,10 @@ import { checks, invariant } from "./world.js";
 type RunOptions<Command> = Parameters<typeof runMachine<unknown, Command>>[3];
 
 export class ScenarioFailure<State = unknown, Command = unknown> extends SpecificationError {
-  constructor(message: string, readonly steps: readonly MachineStep<State, Command>[]) { super(message); }
+  constructor(message: string, readonly steps: readonly MachineStep<State, Command>[]) {
+    super(message);
+    this.name = "ScenarioFailure";
+  }
 }
 
 type Item<State, Command> =
@@ -29,7 +32,9 @@ export function scenario<State, Command>(machine: Machine<State, Command>, start
     then: (command, options = {}) => build([...items, { kind: "then", command, options: options as RunOptions<Command> }]),
     expect: (name, condition) => build([...items, { kind: "expect", name, holds: invariant<never>(name, condition as never).holds }]),
     run() {
-      let state = start;
+      const parsed = machine.state.parse(start);
+      if (!parsed.success) throw new SpecificationError(`Scenario start state: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+      let state = parsed.value;
       let steps: readonly MachineStep<State, Command>[] = [];
       let place = 0;
       let last: string | undefined;
@@ -42,7 +47,7 @@ export function scenario<State, Command>(machine: Machine<State, Command>, start
             state = result.state;
             steps = [...steps, ...result.steps];
           } catch (error) {
-            throw new ScenarioFailure(`Scenario command ${place} ${show(item.command)} did not run: ${error instanceof Error ? error.message : String(error)}`, steps);
+            throw new ScenarioFailure(`Scenario command ${place} ${show(item.command)} did not run: ${error instanceof Error ? error.message : String(error)}`, [...steps, ...(error instanceof MachineFailure ? error.steps : [])]);
           }
         } else if (!checks(item.holds, state)) {
           const rule = item.holds as Parameters<typeof describeRule>[0];

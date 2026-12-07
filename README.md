@@ -644,9 +644,11 @@ A lasso counterexample (from `eventually`, `infinitelyOften` or `leadsTo`: comma
 
 ### Writing a scenario
 
-`scenario(machine, start)` from `@toiroakr/chisel/verification` runs commands one after another and holds the state after a command to a condition written as an invariant is, the way Quint writes `init.then(up).then(up).expect(n == 2)`:
+`scenario(machine, start)` from `@toiroakr/chisel/verification` runs commands one after another and holds the state after a command to a condition written as an invariant, as Quint writes `init.then(up).then(up).expect(n == 2)`:
 
 ```ts
+type Order = { phase: "draft" | "issued"; ordered: number; received: number };
+
 scenario(order, { phase: "draft", ordered: 2, received: 0 })
   .then({ type: "submit" })
   .expect<Order>("the order is issued", order => order.phase.$eq("issued"))
