@@ -107,6 +107,17 @@ describe("ite over records of booleans", () => {
     }
   });
 
+  it("chooses a record that has a field named like an operator of a rule", () => {
+    expect(c.ite(true, { $and: true, a: false }, { $and: false, a: true })).toStrictEqual({ $and: true, a: false });
+    const chosen = c.ite(p, { $and: true }, { $and: false });
+    expect(chosen.$and).toBe(p);
+  });
+
+  it("refuses a record joined to a constant, instead of treating the record as a rule", () => {
+    expect(() => c.ite(p, true, { a: true } as never)).toThrow("ite: both branches must be records, or neither");
+    expect(() => c.ite(p, { a: true } as never, false)).toThrow("ite: both branches must be records, or neither");
+  });
+
   it("refuses two records that name different fields", () => {
     expect(() => c.ite(p, { a: true }, { b: true } as never)).toThrow("ite: the two records name different fields");
   });
@@ -142,6 +153,15 @@ describe("a state whose field names are chosen at run time", () => {
     update: state => ({ state: { x: state.x, y: c.choose(c.at(state, "x").$eq(true), true, false) } }),
   });
 
+  it("hands a field and the whole state to a function that takes a LooseTerm", () => {
+    const equalsTrue = (term: c.LooseTerm) => term.$eq(true);
+    const typed = c.machine<Record<string, unknown>, "go">("typed", {
+      state: State, command: c.enum(["go"] as const), initial: [{ x: true, y: false }],
+      update: state => ({ state: { x: c.choose(equalsTrue(state), false, true), y: c.choose(equalsTrue(c.at(state, "x")), true, false) } }),
+    });
+    expect(c.runMachine(typed, { x: true, y: false }, "go").state).toStrictEqual({ x: true, y: true });
+  });
+
   it("is read by name without a cast", () => {
     expect(c.runMachine(machine, { x: true, y: false }, "go").state).toStrictEqual({ x: true, y: true });
   });
@@ -154,6 +174,10 @@ describe("a state whose field names are chosen at run time", () => {
       update: state => ({ state: { slot: { here: c.choose(c.at(state, "slot", "here").$eq(false), true, false) } } }),
     });
     expect(c.runMachine(nested, { slot: { here: false } }, "go").state).toStrictEqual({ slot: { here: true } });
+  });
+
+  it("refuses a name that is an operator of a term, which would read the operator instead of a field", () => {
+    expect(() => c.at(rootTerm<Record<string, unknown>>("state"), "$length")).toThrow("at: $length is an operator of a term, not a field name");
   });
 
   it("orders what it reads against a number or another field", () => {

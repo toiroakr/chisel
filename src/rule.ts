@@ -188,6 +188,18 @@ type Fields<T> = {
   readonly [K in Exclude<KeysOfCases<T> & string, TermOperator>]-?: TermOf<Exclude<FieldOfCases<T, K>, undefined>>;
 };
 
+type Compared = Rule & Condition;
+
+// What is read of a field whose type the machine does not know: it is compared with a value or with another field, and a field below it is read by name.
+export interface LooseTerm extends Term<unknown> {
+  $eq(other: unknown): Compared;
+  $ne(other: unknown): Compared;
+  $lt(other: number | string | LooseTerm): Compared;
+  $lte(other: number | string | LooseTerm): Compared;
+  $gt(other: number | string | LooseTerm): Compared;
+  $gte(other: number | string | LooseTerm): Compared;
+}
+
 export type TermOf<T> = Term<T> &
   (0 extends 1 & T
     ? { readonly [key: string]: any }
@@ -206,7 +218,7 @@ export type TermOf<T> = Term<T> &
           : [T] extends [object]
             ? string extends keyof T
               ? unknown extends T[string & keyof T]
-                ? { readonly [key: string]: any }
+                ? LooseTerm & { readonly [key: string]: LooseTerm }
                 : Measured & Keyed & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
               : Fields<T>
             : unknown);

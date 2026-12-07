@@ -12,11 +12,12 @@ export const not = (value: Truth): Truth => negate(value, rule => conditionOf({ 
 export const implies = (premise: Truth, conclusion: Truth): Truth => or(not(premise), conclusion);
 export const iff = (left: Truth, right: Truth): Truth => and(implies(left, right), implies(right, left));
 const isRecord = (value: Truth | Readonly<Record<string, Truth>>): value is Readonly<Record<string, Truth>> =>
-  typeof value === "object" && !("$and" in value);
+  typeof value === "object" && typeof (value as { $and?: unknown }).$and !== "function";
 
 export function ite(condition: Truth, yes: Truth, no: Truth): Truth;
 export function ite<Key extends string>(condition: Truth, yes: Readonly<Record<Key, Truth>>, no: Readonly<Record<Key, Truth>>): Record<Key, Truth>;
 export function ite(condition: Truth, yes: Truth | Readonly<Record<string, Truth>>, no: Truth | Readonly<Record<string, Truth>>): Truth | Record<string, Truth> {
+  if (isRecord(yes) !== isRecord(no)) throw new Error("ite: both branches must be records, or neither");
   if (isRecord(yes) && isRecord(no)) {
     const keys = Object.keys(yes);
     if (keys.length !== Object.keys(no).length || keys.some(key => !(key in no))) throw new Error("ite: the two records name different fields");
