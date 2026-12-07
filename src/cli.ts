@@ -410,8 +410,8 @@ const modelCheckCommand = defineCommand({
     if (args.engine === "tla" && args.maxDepth !== undefined) {
       throw new Error("--max-depth is not used with --engine tla");
     }
-    if (args.mbt && (args.outItf === undefined || args.engine === "tla")) {
-      throw new Error("--mbt is only used with --out-itf on the chisel engine (a TLC trace is written with the mbt variables already)");
+    if (args.mbt && (args.outItf === undefined || args.engine === "tla" || args.simulate || (args.seed !== undefined && args.sampleStarts === undefined))) {
+      throw new Error("--mbt is only used with --out-itf on the chisel engine outside --simulate (a TLC trace is written with the mbt variables already)");
     }
     if (args.engine !== "tla" && args.validationLimit !== undefined) {
       throw new Error("--validation-limit is only used with --engine tla");
@@ -503,6 +503,8 @@ const modelCheckCommand = defineCommand({
           broken.push({ name: report.name, trace: replayed.trace, schema: declaration.machine.state as AnySchema });
         }
       }
+      const interleaved = args.mbt ? broken.find(item => item.name.endsWith(" (interleavings)")) : undefined;
+      if (interleaved !== undefined) throw new Error(`--mbt: ${interleaved.name} has steps that are a read or a write of one command, not whole commands, so mbt::actionTaken cannot name them and nothing was written`);
       const extension = extname(args.outItf);
       for (const [index, { name, trace, schema }] of broken.entries()) {
         const file = broken.length === 1 ? args.outItf : `${args.outItf.slice(0, args.outItf.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`;

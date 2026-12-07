@@ -196,8 +196,9 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       incomplete ??= error.message;
       return "skip";
     }
-    if (failed) return broken(completed, start, [], [], `Initial state violates ${failed.name}`, [], failed);
+    // Before the violation is read, as for a state a command reaches, so a start that is a goal and also breaks an invariant still reaches the goal.
     observe(start, start, [], []);
+    if (failed) return broken(completed, start, [], [], `Initial state violates ${failed.name}`, [], failed);
     if (stuckAt(start) === true) return broken(completed, start, [], [], STUCK, []);
     return undefined;
   };

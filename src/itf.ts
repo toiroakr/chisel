@@ -103,9 +103,9 @@ function tagged(value: unknown, path: string, schema?: AnySchema): unknown {
   throw new SpecificationError(`ITF has no tag for ${kind}, found at ${path}`);
 }
 
-function variable(name: string, value: unknown, path: string, schema: AnySchema | undefined, sets: readonly string[]): unknown {
+function variable(name: string, value: unknown, path: string, schema: AnySchema | undefined, sets: readonly string[], pickCase?: AnySchema): unknown {
   if (name === PICKS && isRecord(value)) return Object.fromEntries(Object.entries(value).filter(([, pick]) => pick !== undefined)
-    .map(([key, pick]) => [key, { tag: "Some", value: tagged(pick, `${path}.${key}`) }]));
+    .map(([key, pick]) => [key, { tag: "Some", value: tagged(pick, `${path}.${key}`, shapeOf(pickCase, key)) }]));
   if (!sets.includes(name)) return tagged(value, path, schema);
   if (!Array.isArray(value)) throw new SpecificationError(`${path} is written as a #set, but it is not a list`);
   const repeated = value.findIndex((item, index) => value.findIndex(other => deepEqual(other, item)) !== index);
@@ -115,26 +115,36 @@ function variable(name: string, value: unknown, path: string, schema: AnySchema 
 
 const ACTION = "mbt::actionTaken";
 
-function withCommands(trace: ItfTraceLike, command: AnySchema): unknown[] {
-  const tag = command.kind === "variants" ? (command as unknown as { discriminant: string }).discriminant : undefined;
+// The states with the two variables added, and for each the schema of the fields the command's picks hold.
+function withCommands(trace: ItfTraceLike, command: AnySchema): { readonly states: unknown[]; readonly cases: (AnySchema | undefined)[] } {
+  const sum = command.kind === "variants" ? command as unknown as { discriminant: string; variants: Readonly<Record<string, AnySchema>> } : undefined;
+  const tag = sum?.discriminant;
   const states = [trace.start, ...trace.steps.map(step => step.after)];
   if (!states.every(isRecord)) throw new SpecificationError("mbt writes variables beside the state's own, so the state must be an object; a state that is not is one variable, `state`, with nothing to hold them");
-  return states.map((state, index) => {
-    if (index === 0) return { ...state as object, [ACTION]: "init", [PICKS]: {} };
+  const cases: (AnySchema | undefined)[] = [];
+  const decorated = states.map((state, index) => {
+    if (index === 0) { cases.push(undefined); return { ...state as object, [ACTION]: "init", [PICKS]: {} }; }
     const taken = trace.steps[index - 1]!.command;
     if (taken === undefined) throw new SpecificationError(`mbt needs the command of every step, and step ${index} has none`);
     if (tag === undefined) {
       if (typeof taken !== "string") throw new SpecificationError(`mbt cannot name the command at step ${index}: a command that is not a sum is named by itself only when it is a string`);
+      if (command.kind === "enum" && command.parse(taken).success === false) throw new SpecificationError(`mbt cannot name the command at step ${index}: ${JSON.stringify(taken)} is not a value of the command schema`);
+      cases.push(undefined);
       return { ...state as object, [ACTION]: taken, [PICKS]: {} };
     }
     const { [tag]: action, ...picks } = isRecord(taken) ? taken : {};
     if (typeof action !== "string") throw new SpecificationError(`mbt cannot name the command at step ${index}: it has no string ${JSON.stringify(tag)}`);
+    if (!Object.hasOwn(sum!.variants, action)) throw new SpecificationError(`mbt cannot name the command at step ${index}: ${JSON.stringify(action)} is no case of the command schema`);
+    cases.push(sum!.variants[action]);
     return { ...state as object, [ACTION]: action, [PICKS]: picks };
   });
+  return { states: decorated, cases };
 }
 
 export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocument {
-  const states = options.mbt === undefined ? [trace.start, ...trace.steps.map(step => step.after)] : withCommands(trace, options.mbt.command);
+  const plain = [trace.start, ...trace.steps.map(step => step.after)];
+  const decorated = options.mbt === undefined ? undefined : withCommands(trace, options.mbt.command);
+  const states = decorated?.states ?? plain;
   // A state that is no object (a counter, a phase) is the one variable `vars` names, `state` by default.
   const whole = states.map(isRecord);
   if (whole.some(Boolean) && !whole.every(Boolean)) throw new SpecificationError("ITF writes a state as variables, but some states are objects and some are not");
@@ -159,7 +169,7 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
   const loop = trace.loopState ?? (trace.loop !== undefined && trace.commands?.length === trace.steps.length ? trace.loop : undefined);
   if (trace.loop !== undefined && loop === undefined) throw new SpecificationError("The trace has a loop but not the state it returns to (loopState), and its commands are not one step each");
   if (loop !== undefined && (!Number.isInteger(loop) || loop < 0 || loop >= states.length)) throw new SpecificationError(`The loop ${loop} is no state of a trace of ${states.length} states`);
-  if (loop !== undefined && !deepEqual(states[loop], states[states.length - 1])) throw new SpecificationError(`The loop ${loop} is not a lasso: the last state is not the state ${loop} it should return to`);
+  if (loop !== undefined && !deepEqual(plain[loop], plain[plain.length - 1])) throw new SpecificationError(`The loop ${loop} is not a lasso: the last state is not the state ${loop} it should return to`);
   return {
     "#meta": { format: "ITF", "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
       ...(options.source === undefined ? {} : { source: options.source }),
@@ -168,7 +178,7 @@ export function toItf(trace: ItfTraceLike, options: ItfOptions = {}): ItfDocumen
     vars,
     ...(loop === undefined ? {} : { loop }),
     states: fields.map((state, index) => ({ "#meta": { index },
-      ...Object.fromEntries(vars.flatMap(name => state[name] === undefined ? [] : [[name, variable(name, state[name], `state ${index}.${name}`, objects ? shapeOf(options.schema, name) : options.schema, options.sets ?? [])] as const])) })),
+      ...Object.fromEntries(vars.flatMap(name => state[name] === undefined ? [] : [[name, variable(name, state[name], `state ${index}.${name}`, objects ? shapeOf(options.schema, name) : options.schema, options.sets ?? [], decorated?.cases[index])] as const])) })),
   };
 }
 

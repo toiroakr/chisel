@@ -175,8 +175,10 @@ describe("simulateMachine", () => {
     });
 
     it("counts a run once however many of its states hold the goal", () => {
-      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [v.reach<number>("five or more", state => state.$gte(5))] }), options);
-      expect(report.reached![0]!.observedIn).toBeLessThanOrEqual(options.runs);
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(5), v.reach<number>("five or more", state => state.$gte(5))] }), options);
+      const [exactly, orMore] = report.reached!;
+      expect(exactly!.observedIn).toBeGreaterThan(0);
+      expect(orMore!.observedIn).toBe(exactly!.observedIn);
     });
 
     it("reaches a goal in the very state that breaks an invariant", () => {
