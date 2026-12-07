@@ -12,7 +12,7 @@ export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, R
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";
-export type { Claim, Evidence, Explanation, Goal, Sensitivity } from "./explain.js";
+export type { Claim, Evidence, Explanation, Goal, LawExample, ExampleOptions, Sensitivity } from "./explain.js";
 export { scenario, ScenarioFailure } from "./scenario.js";
 export type { Scenario } from "./scenario.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";

@@ -862,6 +862,7 @@ A broken original gets `mutants: []`, since a change to a broken machine proves 
 - each invariant, transition and precondition in words, with its evidence: `exhausted` (every state the search reached), `sampled` (only some starts), `assumed` (rests on a declared symmetry or an unproved refinement), `refuted` (a counterexample names it) or `unestablished` (a limit cut the search), together with the law's `authority` and `limits` notes;
 - goals (`reach`) no run reached, since a machine that cannot get there shows nothing about it;
 - with `--mutate`, how many changes to the update no law noticed, each named;
+- with `--examples` (`explainMachine(specification, report, { examples: true })`), a concrete case of each invariant and precondition: a state the invariant allows with the commands that reach it, and for each precondition a command it accepted and one it refused, each with the state before and after. A precondition no reached state accepted is listed under vacuity, but only where every state the machine reaches was looked at (examples are taken from at most 200 states, and the scope says so when that cut the search);
 - the bounds of the search, and what was not checked, such as a machine with no liveness law.
 
 A claim never reads as universal: a bounded result says how many states it covered.
