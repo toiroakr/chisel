@@ -642,6 +642,21 @@ ADR-015 has no tag for these values, so `toItf` throws a `SpecificationError` na
 
 A lasso counterexample (from `eventually`, `infinitelyOften` or `leadsTo`: commands that repeat forever) is written with ADR-015's optional `loop`, the index in `states` of the state where the repetition begins; the last state is that state again. `checkMachine` gives it as `counterexample.loopState` (`counterexample.loop` counts commands, which differs from the state index where a command emits others and so takes more than one step), and `toItf` writes it as `loop`; `fromItf(text).loop` reads it back. An `always` violation is finite and has no `loop`; finite counterexamples are written exactly as before, and `toItf` refuses a `loopState` whose state is not the last state.
 
+### Writing a scenario
+
+`scenario(machine, start)` from `@toiroakr/chisel/verification` runs commands one after another and holds the state after a command to a condition written as an invariant is, the way Quint writes `init.then(up).then(up).expect(n == 2)`:
+
+```ts
+scenario(order, { phase: "draft", ordered: 2, received: 0 })
+  .then({ type: "submit" })
+  .expect<Order>("the order is issued", order => order.phase.$eq("issued"))
+  .then({ type: "receive", units: 2 })
+  .expect<Order>("everything is received", order => order.received.$eq(order.ordered))
+  .run(); // { state, steps }
+```
+
+`then` takes `runMachine`'s `fails` and `dies` as a second argument. A broken expectation throws `ScenarioFailure` with the steps run so far and a message such as `Scenario expectation "two units are received" failed after command 2 {"type":"receive","units":1}: state {...}`; a command the machine refuses fails the same way, naming its place in the scenario. `chisel repl` is the interactive counterpart.
+
 ### Running a machine in production
 
 `runMachine` only follows the machine; `driveMachine` runs it. The transition that `checkMachine`, `model-check` and `prove-machine` read decides each next effect, and the `perform` you pass makes the outside world reach the state the effect names, so production code holds no second copy of the order of the steps or of what a failure leaves:
