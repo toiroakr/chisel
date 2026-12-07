@@ -14,7 +14,7 @@ import type { AnySchema } from "./schema.js";
 import { checks, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
-import { mutationsOf } from "./mutate.js";
+import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
@@ -306,6 +306,8 @@ export interface MachineReport<State, Command> {
   readonly mutants?: readonly MutantReport<State, Command>[];
   // Mutants left untried past `maxMutants`.
   readonly mutantsOmitted?: number;
+  // The entries of `accepted` that matched no gap of this run (the change no longer exists, or no longer goes unnoticed), so a stale entry is not kept.
+  readonly acceptedNotUsed?: readonly string[];
   // Only with `fingerprint`: the search kept a 128-bit hash of each state instead of the state, so it is probabilistic. A state whose hash another
   // state shares is never explored, so `held` and `unreached` hold unless that happened, which has probability at most `collisionBound`
   // (n (n - 1) / 2^129 for the n states and transitions seen, if the hash spreads the states uniformly). A counterexample is never in doubt: it is a real run, if not a shortest one.
@@ -336,6 +338,8 @@ export interface MutantReport<State, Command> {
   // gap: it differs and every property still holds; undetermined: a limit cut the search, never a gap.
   readonly status: "killed" | "equivalent" | "gap" | "undetermined";
   readonly reason?: string;
+  // A gap the caller accepted (`accepted`): the reason it wrote. The status stays `gap`, since the change still goes unnoticed; only the caller's count of failures leaves it out.
+  readonly accepted?: string;
   // Killed: the commands that break a property; gap: the shortest commands after which the mutant does something the original does not.
   readonly counterexample?: MachineTrace<State, Command>;
   // The random runs tried on an undetermined mutant, none of which broke a property: "not killed in N runs", which says nothing of a gap.
@@ -386,6 +390,13 @@ interface MachineCheckOptions {
   // whether a property fails (killed), the machine is unchanged (equivalent), or every property still holds (gap). Off by default.
   readonly mutate?: boolean;
   readonly maxMutants?: number;
+  // Gaps found by `mutate` that are fine as they are, by the change's description (`MutantReport.description`) and the reason, which must not be empty. An accepted gap is
+  // still reported as `gap`, with `accepted` set; one that is not a gap in this run is listed in `MachineReport.acceptedNotUsed`.
+  readonly accepted?: Readonly<Record<string, string>>;
+  // Changes written by hand: each is named, and says what replaces each place the machine named with `mutationSite`. A mutant is expected to be killed
+  // (a property fails): `gap` means every property still holds, `equivalent` that the replacement changes nothing reachable, so the mutant was written
+  // wrong. They are tried without `mutate`, ahead of its changes when both are given, and `maxMutants` does not limit them.
+  readonly mutants?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   // Stop, answering `undetermined` with the number of states reached, once the heap in use passes this many bytes (`process.memoryUsage().heapUsed`,
   // read every 256 states expanded; it counts garbage not yet collected, so a run may stop a little early, never late by more than that).
   readonly maxMemory?: number;
@@ -411,6 +422,25 @@ interface MachineCheckOptions {
 
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions = {}): MachineReport<State, Command> {
+  if (options.accepted !== undefined) {
+    const { accepted, ...rest } = options;
+    for (const [change, reason] of Object.entries(accepted)) if (reason.trim() === "") throw new SpecificationError(`Accepted change ${change} needs a reason`);
+    const report = checkMachine(specification, rest);
+    const used = new Set<string>();
+    const mutants = report.mutants?.map(item => {
+      if (item.status !== "gap" || !Object.hasOwn(accepted, item.description)) return item;
+      used.add(item.description);
+      return { ...item, accepted: accepted[item.description]! };
+    });
+    // Nothing is said of an entry where the changes were not all tried (a broken machine tries none, `maxMutants` cuts the rest off): it may be a gap that was not reached.
+    const unused = report.status === "broken" || report.mutantsOmitted !== undefined ? [] : Object.keys(accepted).filter(change => !used.has(change));
+    return { ...report, ...mutants === undefined ? {} : { mutants }, ...unused.length === 0 ? {} : { acceptedNotUsed: unused } };
+  }
+  if (options.mutants !== undefined) {
+    const { mutants, ...rest } = options;
+    const sites = checkedSites(specification, mutants);
+    return withCustomMutants(specification, checkMachine(specification, rest), rest, mutants, sites);
+  }
   const found = search(specification, options);
   const orbits = symmetriesOf(specification);
   const report = orbits === undefined ? found : { ...found, symmetry: { permutations: orbits.all.length } };
@@ -974,23 +1004,64 @@ function withMutants<State, Command>(specification: MachineSpecification<State, 
   options: Parameters<typeof checkMachine>[1] & object, maxMutants: number): MachineReport<State, Command> {
   if (report.status === "broken") return { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
   const all = mutationsOf(specification.machine.update);
-  const mutants = all.slice(0, maxMutants).map((mutation): MutantReport<State, Command> => {
-    const mutant: MachineSpecification<State, Command> = { ...specification, machine: { ...specification.machine, update: mutation.update as never } };
-    const checked = checkMachine(mutant, options);
-    if (checked.status === "broken") return { description: mutation.description, status: "killed", ...checked.counterexample === undefined ? {} : { counterexample: checked.counterexample },
-      ...checked.counterexample === undefined ? {} : { reason: checked.counterexample.reason } };
-    if (checked.status === "held" && report.status === "held") {
-      const difference = firstDifference(specification, mutant, options);
-      if (difference.status === "same") return { description: mutation.description, status: "equivalent" };
-      if (difference.status === "differs") return { description: mutation.description, status: "gap", reason: difference.counterexample.reason, counterexample: difference.counterexample };
-      return { description: mutation.description, status: "undetermined", reason: difference.reason };
-    }
-    const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
-    // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
-    const { terminal: _terminal, ...sampledSpecification } = mutant;
-    const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
-    if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description: mutation.description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
-    return { description: mutation.description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
-  });
+  const mutants = all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: { ...specification.machine, update: mutation.update as never } }, mutation.description, options));
   return { ...report, mutants, ...all.length > maxMutants ? { mutantsOmitted: all.length - maxMutants } : {} };
+}
+
+// What checking `mutant` says against the original: killed when a property fails, otherwise whether it does anything the original does not. `original` has its
+// starts listed; the mutant's are listed here, since a change to `initialFrom` changes them.
+function judged<State, Command>(original: MachineSpecification<State, Command>, report: MachineReport<State, Command>, mutant: MachineSpecification<State, Command>,
+  description: string, options: Parameters<typeof checkMachine>[1] & object): MutantReport<State, Command> {
+  const checked = checkMachine(mutant, options);
+  if (checked.status === "broken") return { description, status: "killed", ...checked.counterexample === undefined ? {} : { counterexample: checked.counterexample },
+    ...checked.counterexample === undefined ? {} : { reason: checked.counterexample.reason } };
+  if (checked.status === "held" && report.status === "held") {
+    const listed = withStarts(mutant, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    if ("reason" in listed) return { description, status: "undetermined", reason: listed.reason };
+    const start = listed.specification.machine.initial.find(item => !original.machine.initial.some(other => deepEqual(other, item)))
+      ?? original.machine.initial.find(item => !listed.specification.machine.initial.some(other => deepEqual(other, item)));
+    if (start !== undefined) {
+      const counterexample: MachineTrace<State, Command> = { start, commands: [], steps: [], reason: `The mutant starts from a state the original does not, or the original from one the mutant does not: ${JSON.stringify(start, (_key, value) => typeof value === "bigint" ? `${value}n` : value)}` };
+      return { description, status: "gap", reason: counterexample.reason, counterexample };
+    }
+    const difference = firstDifference(original, listed.specification, options);
+    if (difference.status === "same") return { description, status: "equivalent" };
+    if (difference.status === "differs") return { description, status: "gap", reason: difference.counterexample.reason, counterexample: difference.counterexample };
+    return { description, status: "undetermined", reason: difference.reason };
+  }
+  const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
+  // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
+  const { terminal: _terminal, ...sampledSpecification } = mutant;
+  const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
+  if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
+  return { description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
+}
+
+// The named places of the machine, after each mutant is checked to name some and only places the machine declares: refused before anything is searched, whether
+// or not the machine holds.
+function checkedSites<State, Command>(specification: MachineSpecification<State, Command>, declared: NonNullable<MachineCheckOptions["mutants"]>) {
+  const machine = specification.machine;
+  const sites = sitesOf(machine.update, machine.initialFrom?.where, machine.initialFrom?.derive);
+  for (const [name, replacements] of Object.entries(declared)) {
+    const places = Object.keys(replacements);
+    if (places.length === 0) throw new SpecificationError(`Mutant ${name} replaces no mutation site`);
+    for (const place of places) {
+      if (!sites.has(place)) throw new SpecificationError(`Mutant ${name} replaces ${place}, which the machine does not declare as a mutation site (it declares: ${[...sites.keys()].join(", ") || "none"})`);
+    }
+  }
+  return sites;
+}
+
+// The mutants written by hand (`mutants`), each the machine with the named places replaced.
+function withCustomMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
+  options: Parameters<typeof checkMachine>[1] & object, declared: NonNullable<MachineCheckOptions["mutants"]>, sites: ReturnType<typeof checkedSites>): MachineReport<State, Command> {
+  const { mutate: _mutate, maxMutants: _maxMutants, ...plain } = options;
+  const machine = specification.machine;
+  if (report.status === "broken") return { ...report, mutants: report.mutants ?? [] };
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  // Where the starts are too many to list, `original` is not read: the original did not hold (it is `undetermined` at best), so a mutant is killed by a violation (a real
+  // counterexample, from the starts `sampleStarts` draws) or undetermined, never a gap.
+  const custom = Object.entries(declared).map(([name, replacements]): MutantReport<State, Command> =>
+    judged("reason" in listed ? specification : listed.specification, report, { ...specification, machine: mutatedMachine(machine, sites, replacements) as never }, name, plain));
+  return { ...report, mutants: [...custom, ...report.mutants ?? []] };
 }

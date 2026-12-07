@@ -2,6 +2,8 @@ import { effect, isEffectRecord } from "./machine.js";
 import type { Effect } from "./machine.js";
 import { childrenOf, expressionOf, nodeOf } from "./model.js";
 import type { Node } from "./model.js";
+import { SpecificationError } from "./errors.js";
+import { siteKey, siteOf } from "./mutation-site.js";
 import { conditionOf, describeRule, isTerm } from "./rule.js";
 import type { Operator, Rule } from "./rule.js";
 
@@ -47,17 +49,34 @@ function variantsOf(rule: Rule): readonly { readonly changed: string; readonly r
   return out;
 }
 
+const RULE_KINDS = new Set(["compare", "and", "or", "not", "all", "any", "relation"]);
+const isRule = (value: unknown): value is Rule =>
+  typeof value === "object" && value !== null && !isTerm(value) && nodeOf(value) === undefined && RULE_KINDS.has((value as { kind?: string }).kind ?? "");
+
+// `rule` with `go` applied to the rules it is made of; the rule itself when none changes, so identity says whether anything did.
+function rebuiltRule(rule: Rule, go: (value: unknown) => unknown): Rule {
+  switch (rule.kind) {
+    case "and": case "or": {
+      const rules = rule.rules.map(part => go(part) as Rule);
+      return rules.every((part, index) => part === rule.rules[index]) ? rule : conditionOf({ ...rule, rules });
+    }
+    case "not": { const inner = go(rule.rule) as Rule; return inner === rule.rule ? rule : conditionOf({ ...rule, rule: inner }); }
+    case "all": case "any": { const each = go(rule.each) as Rule; return each === rule.each ? rule : conditionOf({ ...rule, each }); }
+    default: return rule;
+  }
+}
+
 const isPlain = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !isTerm(value) && nodeOf(value) === undefined && Object.getPrototypeOf(value) === Object.prototype;
 
-// `template` with every `from` replaced by `to` (a node shared by two places changes in both).
-function replaced(template: unknown, from: Node, to: unknown): unknown {
+// `template` with every `from` (a node, or a record a mutation site wraps) replaced by `to` (one shared by two places changes in both).
+function replaced(template: unknown, from: object, to: unknown): unknown {
   const memo = new Map<unknown, unknown>();
   const go = (value: unknown): unknown => {
     if (typeof value === "object" && value !== null && memo.has(value)) return memo.get(value);
     const node = nodeOf(value);
     let result = value;
-    if (node === from) result = to;
+    if (node === from || value === from) result = to;
     else if (node !== undefined) {
       const rebuilt = ((): Node => {
         switch (node.kind) {
@@ -65,14 +84,17 @@ function replaced(template: unknown, from: Node, to: unknown): unknown {
           case "map": return { ...node, values: go(node.values), body: go(node.body) };
           case "fold": return { ...node, values: go(node.values), initial: go(node.initial), body: go(node.body) };
           case "call": return { ...node, input: go(node.input) };
-          case "choose": return { ...node, yes: go(node.yes), no: go(node.no) };
+          case "choose": return { ...node, condition: go(node.condition) as Rule, yes: go(node.yes), no: go(node.no) };
           case "construct": return { ...node, value: go(node.value) };
           default: return { ...node, left: go(node.left), right: go(node.right) };
         }
       })();
       const next = expressionOf(rebuilt);
       const after = childrenOf(next);
-      result = childrenOf(value).every((child, index) => child === after[index]) ? value : next;
+      const conditionChanged = node.kind === "choose" && (rebuilt as Choose).condition !== node.condition;
+      result = !conditionChanged && childrenOf(value).every((child, index) => child === after[index]) ? value : next;
+    } else if (isRule(value)) {
+      result = rebuiltRule(value, go);
     } else if (Array.isArray(value)) {
       const items = value.map(go);
       result = items.every((item, index) => item === value[index]) ? value : items;
@@ -118,4 +140,41 @@ export function mutationsOf(update: unknown): readonly Mutation[] {
     out.push({ description: `delete the guard ${describeRule(choice.condition)}`, update: replaced(update, choice, choice.yes) });
   }
   return out;
+}
+
+export interface SitePlace { readonly key: object; readonly context: unknown; readonly path?: readonly string[] }
+
+// The places of a machine named with `mutationSite`, by name, in the order a walk of `templates` first reaches them. A choice's condition is read too
+// (`childrenOf` leaves it out, as a mutation replaces the choice as a whole), but only as the condition itself, never what it is made of.
+export function sitesOf(...templates: readonly unknown[]): ReadonlyMap<string, readonly SitePlace[]> {
+  const found = new Map<string, SitePlace[]>();
+  const seen = new Set<unknown>();
+  const visit = (value: unknown) => {
+    if (typeof value === "object" && value !== null) { if (seen.has(value)) return; seen.add(value); }
+    const place = siteOf(value);
+    const key = siteKey(value);
+    if (place !== undefined && key !== undefined) found.set(place.name, [...found.get(place.name) ?? [], { key, context: place.context, ...place.path === undefined ? {} : { path: place.path } }]);
+    const node = nodeOf(value);
+    if (node?.kind === "choose") visit(node.condition);
+    for (const child of childrenOf(value)) visit(child);
+  };
+  for (const template of templates) visit(template);
+  return found;
+}
+
+// The machine with each named site replaced: in `update`, and in the `where` and `derive` of `initialFrom`, which is how a change to the starts is written.
+// A replacement that is a function (and no term, which may be one) is handed the context of each place it replaces.
+export function mutatedMachine<M extends { readonly update: unknown; readonly initialFrom?: { readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> } }>(
+  machine: M, sites: ReadonlyMap<string, readonly SitePlace[]>, replacements: Readonly<Record<string, unknown>>): M {
+  const change = (template: unknown) => Object.entries(replacements).reduce((current, [name, to]) =>
+    sites.get(name)!.reduce((inner, place) => {
+      const given = typeof to === "function" && !isTerm(to) ? (to as (context: unknown) => unknown)(place.context) : to;
+      const leaf = place.path === undefined ? given : place.path.reduce<unknown>((record, field) => (record as Record<string, unknown> | undefined)?.[field], given);
+      if (leaf === undefined) throw new SpecificationError(place.path === undefined ? `The replacement of ${name} is undefined` : `The replacement of ${name} has no ${place.path.join(".")}, which the place it replaces holds`);
+      return replaced(inner, place.key, leaf);
+    }, current), template);
+  const from = machine.initialFrom;
+  return { ...machine, update: change(machine.update),
+    ...from === undefined ? {} : { initialFrom: { ...from, ...from.where === undefined ? {} : { where: change(from.where) },
+      ...from.derive === undefined ? {} : { derive: change(from.derive) as Readonly<Record<string, unknown>> } } } };
 }
