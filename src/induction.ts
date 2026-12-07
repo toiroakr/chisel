@@ -30,12 +30,11 @@ export function inductionCounterexample(specification: MachineSpecification<unkn
   const commands = domainOf(specification.machine.command as never, limit).values;
   for (const state of states) for (const command of commands) {
     for (const outcome of runMachineOutcomes(specification.machine, state, command, { crashes: specification.crashes })) {
-      if (outcome.error instanceof MachineLimitError) continue;
-      const steps = outcome.result?.steps ?? (outcome.error instanceof MachineFailure ? outcome.error.steps as readonly MachineStep<unknown, unknown>[] : []);
+      const steps = outcome.result?.steps ?? (outcome.error instanceof MachineFailure || outcome.error instanceof MachineLimitError ? outcome.error.steps as readonly MachineStep<unknown, unknown>[] : []);
       for (const step of steps) for (const invariant of open) {
-        if (holds(invariant, step.after) !== false) continue;
+        if (holds(invariant, step.after) !== false || !specification.invariants.every(item => holds(item, step.before) === true)) continue;
         const reached = reachability === "held" ? false : "unknown";
-        return { invariant: invariant.name, state, command, next: step.after, reached, reason: `${invariant.name} holds in the state and fails after the command; the state is ${reached === false ? "not a settled state of any run the bounded search explored" : "not known to be reached (the bounded search was cut off or skipped)"}, so either the invariant needs strengthening with one more invariant or the machine is wrong` };
+        return { invariant: invariant.name, state: step.before, command: step.command, next: step.after, reached, reason: `${invariant.name} holds in the state and fails after the command; the state is ${reached === false ? "not a settled state of any run the bounded search explored" : "not known to be reached (the bounded search was cut off or skipped)"}, so either the invariant needs strengthening with one more invariant or the machine is wrong` };
       }
     }
   }
