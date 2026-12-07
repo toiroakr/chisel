@@ -705,7 +705,11 @@ export class Compiler {
       return this.moved(node, names);
     }
     if (node?.kind === "operation") {
-      if (node.operator === "append") return `Append(${this.value(node.left, names)}, ${this.value(node.right, names)})`;
+      if (node.operator === "append") {
+        const array = this.arrayOf(node.left);
+        if (array === undefined) throw new SpecificationError("TLA+ translation cannot preserve append of anything but an array field of the state or the command, or an append to one: the element is written in the scale and kind its schema gives it");
+        return `Append(${this.value(node.left, names)}, ${this.value(node.right, names, false, array.element as AnySchema)})`;
+      }
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
       // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
@@ -776,6 +780,13 @@ export class Compiler {
   }
 
   // An instant moved by a whole number of clock units, as its nanoseconds. A time of day wraps at midnight, a date or date-time is not carried, and `between` counts toward zero where `\\div` floors.
+  private arrayOf(node: unknown): ArraySchema<unknown> | undefined {
+    const operation = nodeOf(node) as { readonly kind: string; readonly operator?: string; readonly left?: unknown } | undefined;
+    if (operation?.kind === "operation" && operation.operator === "append") return this.arrayOf(operation.left);
+    const data = isTerm(node) ? termData(node) : undefined;
+    const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+    return array?.kind === "array" ? array as ArraySchema<unknown> : undefined;
+  }
   private moved(node: { readonly operator: string; readonly left: unknown; readonly right: unknown; readonly unit: string }, names: Names): string {
     if (node.operator === "between") throw new SpecificationError("Inductive proof does not support between of temporal values (it counts whole units toward zero, which TLA+ `\\div` does not)");
     const length = instantUnit(node.unit);
