@@ -202,10 +202,11 @@ export function mutatedMachine<M extends { readonly update: unknown; readonly in
         if (leaf === undefined) throw new SpecificationError(`The replacement of ${name} has no ${path.join(".")}, which the place it replaces holds`);
         return leaf;
       });
-      if (values.length > 0 && !values.every(value => deepEqual(value, values[0]))) throw new SpecificationError(`The replacement of ${name} gives different values to one leaf held in two fields`);
+      const leaves = values.filter((_, index) => place.paths[index] !== undefined);
+      if (leaves.length > 0 && !leaves.every(value => deepEqual(value, leaves[0]))) throw new SpecificationError(`The replacement of ${name} gives different values to one leaf held in two fields`);
       if (!isRecord(given) && place.paths[0] !== undefined) continue;
       if (given === undefined) throw new SpecificationError(`The replacement of ${name} is undefined`);
-      chosen.set(place.key, values[0]);
+      chosen.set(place.key, place.paths.includes(undefined) ? given : values[0]);
     }
   }
   const change = (template: unknown) => replacedAll(template, chosen);

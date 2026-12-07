@@ -203,6 +203,11 @@ describe("replacing sites in one walk", () => {
     expect(mutatedMachine(machine, both, { pair: { x: { n: 2 }, y: { n: 2 } } }).update).toStrictEqual({ x: { n: 2 }, y: { n: 2 } });
     expect(() => mutatedMachine(machine, both, { pair: { x: { n: 2 }, y: { n: 3 } } })).toThrow("gives different values to one leaf held in two fields");
   });
+  it("takes a record held whole and also as a field of itself without comparing the two", () => {
+    const record = { n: 1 };
+    const held = new Map([["rec", [{ key: record, context: undefined, paths: [undefined, ["n"]] }]]]);
+    expect(mutatedMachine({ update: record }, held, { rec: { n: 2 } }).update).toStrictEqual({ n: 2 });
+  });
   it("replaces a record held whole by an expression without reading its fields, and refuses where only its leaves are held", () => {
     const whole = { n: 1 };
     const leaf = { m: 1 };
