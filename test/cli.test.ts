@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runCommand } from "@politty/zod";
 import type { RunResult } from "@politty/zod";
@@ -139,6 +139,20 @@ describe("chisel machines", () => {
     const json = await run(["explain", file, "--json", "--mutate"]);
     expect(json.exitCode).toBe(0);
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ machine: "order fulfillment", verdict: "held", sensitivity: { total: expect.any(Number) } }]);
+  });
+  it("checks a written report against the explanation with explain --lint", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));
+    try {
+      const clean = join(directory, "clean.md");
+      await writeFile(clean, "Every state the search reached keeps the laws.\n");
+      expect((await run(["explain", file, "--lint", clean])).exitCode).toBe(0);
+      const bad = join(directory, "bad.md");
+      await writeFile(bad, "The order machine has no bugs.\n");
+      const result = await run(["explain", file, "--lint", bad]);
+      expect(result.exitCode).toBe(1);
+      expect(JSON.stringify(result)).toContain("no bugs");
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
   it("shows a case of each law with explain --examples", async () => {
     const result = await run(["explain", fixture("examples/order-machine.spec.ts"), "--examples"]);

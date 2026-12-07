@@ -39,6 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
+import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
 import type { MachineMatrix, MachineReport, MutantReport } from "./machine-check.js";
@@ -382,6 +383,7 @@ const explainCommand = defineCommand({
     json: arg(z.boolean().default(false), { description: "Print the explanations as JSON" }),
     mutate: arg(z.boolean().default(false), { description: "Also change each guard of the machine one at a time, so the explanation says which changes no law noticed" }),
     examples: arg(z.boolean().default(false), { description: "Show a concrete case of each invariant and precondition: an allowed state, a command it accepts and one it refuses" }),
+    lint: arg(z.string().optional(), { description: "Check a written report against the explanation instead of printing it: exit 1 and list each sentence that claims more than the evidence shows" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to reach (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run (default 1000)" }),
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most commands to list (default 10000)" }),
@@ -395,6 +397,14 @@ const explainCommand = defineCommand({
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
     };
     const explanations = machines.map(declaration => explainMachine(declaration, checkMachine(declaration, options), args.examples ? { examples: true } : {}));
+    if (args.lint !== undefined) {
+      const text = readFileSync(resolve(args.lint), "utf8");
+      const findings = explanations.flatMap(explanation => lintOverclaims(text, explanation).map(finding => ({ machine: explanation.machine, ...finding })));
+      const unique = [...new Map(findings.map(finding => [`${finding.sentence}|${finding.reason}`, finding])).values()];
+      for (const finding of unique) console.log(`${args.lint}: overclaim "${finding.phrase}" in "${finding.sentence}": ${finding.reason}`);
+      if (unique.length > 0) throw new Error(`${unique.length} sentence${unique.length === 1 ? " claims" : "s claim"} more than the evidence shows`);
+      return;
+    }
     if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
     else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
   },
