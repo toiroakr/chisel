@@ -11,7 +11,7 @@ export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, 
 export { array, boolean, date, decimal, datetime, instant, int, int64, jsDate, enumOf as enum, literal, number, object, rational, record, rawString, string, time, variants, tagOf } from "./schema.js";
 export { Rational } from "./exact.js";
 export type { Infer, Schema } from "./schema.js";
-export { model, arithmetic, bind, call, choose, concat, construct, fold, map, matchValue, quotient, round, divide, plus, minus, between, step } from "./model.js";
+export { model, arithmetic, bind, call, choose, concat, append, construct, fold, map, matchValue, quotient, round, divide, plus, minus, between, step } from "./model.js";
 export type { Expression, Template } from "./model.js";
 export type { Condition, Term, TermOf } from "./rule.js";
 export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js";
