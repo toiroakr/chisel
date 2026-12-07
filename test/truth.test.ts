@@ -204,9 +204,20 @@ describe("select", () => {
     }
   });
 
+  it("takes records declared as interfaces, nested ones included, and refuses a leaf that is no truth", () => {
+    interface Flags { enabled: boolean | Rule }
+    interface Table { flags: Flags; here: boolean }
+    const [yes, no]: [Table, Table] = [{ flags: { enabled: p }, here: true }, { flags: { enabled: false }, here: false }];
+    const chosen = c.select([[q, yes]], no);
+    expect(read(chosen.flags.enabled, { p: true, q: true })).toBe(true);
+    expect(read(chosen.flags.enabled, { p: true, q: false })).toBe(false);
+    // @ts-expect-error a number is no boolean and no rule
+    expect(() => c.select([], { count: 1 })).not.toThrow();
+  });
+
   it("refuses branches that name different fields, or a record joined to a constant", () => {
-    expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the branches name different fields");
-    expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: every branch must be records, or none");
+    expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the two records name different fields");
+    expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: both branches must be records, or neither");
   });
 });
 

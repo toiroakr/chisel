@@ -14,7 +14,6 @@ export { model, arithmetic, bind, call, choose, concat, construct, fold, map, ma
 export type { Expression, Template } from "./model.js";
 export type { Condition, Term, TermOf } from "./rule.js";
 export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js";
-export type { TruthTree } from "./combinators.js";
 export { fields, at } from "./fields.js";
 export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
