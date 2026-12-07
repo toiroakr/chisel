@@ -172,6 +172,74 @@ describe("ite over records of booleans", () => {
   });
 });
 
+describe("select", () => {
+  const r = rootTerm<boolean>("r").$eq(true);
+  const slots = {
+    first: { A: { here: true, fp: p }, B: { here: false, fp: q } },
+    second: { A: { here: p, fp: false }, B: { here: q, fp: true } },
+    none: { A: { here: false, fp: false }, B: { here: false, fp: false } },
+  };
+
+  it("answers the value of the first condition that holds, and the default when none does", () => {
+    expect(c.select([[false, p], [true, q], [true, r]], false)).toBe(q);
+    expect(c.select([[false, p]], q)).toBe(q);
+    expect(c.select([], q)).toBe(q);
+  });
+
+  it("chooses records nested to any depth field by field, folding the constants", () => {
+    const chosen = c.select([[true, slots.first], [p, slots.second]], slots.none);
+    expect(chosen).toStrictEqual(slots.first);
+    const open = c.select([[p, slots.first], [q, slots.second]], slots.none);
+    expect(open.A.here).toMatchObject({ kind: "or" });
+  });
+
+  it("reads each field like a chain of scalar ite", () => {
+    const branches = [[p, slots.first], [q, slots.second]] as const;
+    const chosen = c.select(branches, slots.none);
+    for (const scope of scopes) for (const table of ["A", "B"] as const) for (const key of ["here", "fp"] as const) {
+      const expected = [slots.first, slots.second, slots.none].map(slot => slot[table][key]);
+      const [yes, other, none] = expected as [boolean | Rule, boolean | Rule, boolean | Rule];
+      const scalar = c.ite(p, yes, c.ite(q, other, none));
+      expect(read(chosen[table][key], scope), `${table}.${key}`).toBe(read(scalar, scope));
+    }
+  });
+
+  it("takes records declared as interfaces, nested ones included, and refuses a leaf that is no truth", () => {
+    interface Flags { enabled: boolean | Rule }
+    interface Table { flags: Flags; here: boolean }
+    const [yes, no]: [Table, Table] = [{ flags: { enabled: p }, here: true }, { flags: { enabled: false }, here: false }];
+    const chosen = c.select([[q, yes]], no);
+    expect(read(chosen.flags.enabled, { p: true, q: true })).toBe(true);
+    expect(read(chosen.flags.enabled, { p: true, q: false })).toBe(false);
+    // @ts-expect-error a number is no boolean and no rule
+    expect(() => c.select([], { count: 1 })).not.toThrow();
+  });
+
+  it("refuses, in its type, a leaf that Object.keys would read as a record of its own: an array, a Date, a symbol-keyed field", () => {
+    const note = Symbol("note");
+    // @ts-expect-error an array is no record of booleans
+    c.select([], { list: [true] });
+    // @ts-expect-error a Date is no record of booleans
+    c.select([], { when: new Date() });
+    // @ts-expect-error a symbol-keyed field would be dropped by the walk
+    c.select([], { [note]: true });
+    // @ts-expect-error a function is no boolean and no rule
+    c.select([], { call: () => true });
+  });
+
+  it("refuses, in its type, an optional field, which a branch may leave out and the walk then reads as a different field", () => {
+    interface Flags { enabled?: boolean }
+    const optional: Flags = {};
+    // @ts-expect-error an optional field would type-check and then throw for two records naming different fields
+    c.select([], optional);
+  });
+
+  it("refuses branches that name different fields, or a record joined to a constant", () => {
+    expect(() => c.select([[p, { A: { here: true } } as never]], { A: { gone: true } })).toThrow("select: the two records name different fields");
+    expect(() => c.select([[p, true as never]], { a: true })).toThrow("select: both branches must be records, or neither");
+  });
+});
+
 describe("cond", () => {
   const State = c.object({ a: c.boolean(), b: c.boolean(), out: c.enum(["first", "second", "none"] as const) });
   const machine = (branches: (s: c.TermOf<c.Infer<typeof State>>) => readonly (readonly [c.Truth, "first" | "second"])[]) => c.machine("cond", {

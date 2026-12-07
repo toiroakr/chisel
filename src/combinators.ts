@@ -31,16 +31,41 @@ export const iff = (left: Truth, right: Truth): boolean | (Rule & Condition) => 
 const isRecord = (value: Truth | Readonly<Record<string, Truth>>): value is Readonly<Record<string, Truth>> =>
   typeof value === "object" && typeof (value as { kind?: unknown }).kind !== "string";
 
+type TruthTree = Truth | { readonly [key: string]: TruthTree };
+
+// One walk for ite and select: both name themselves in what they refuse.
+const chosenTree = (label: string, condition: Truth, yes: TruthTree, no: TruthTree): TruthTree => {
+  const [yesRecord, noRecord] = [isRecord(yes as Truth), isRecord(no as Truth)];
+  if (yesRecord !== noRecord) throw new Error(`${label}: both branches must be records, or neither`);
+  if (!yesRecord) return or(and(condition, yes as Truth), and(not(condition), no as Truth));
+  const [yesFields, noFields] = [yes as Readonly<Record<string, TruthTree>>, no as Readonly<Record<string, TruthTree>>];
+  const keys = Object.keys(yesFields);
+  if (keys.length !== Object.keys(noFields).length || keys.some(key => !Object.hasOwn(noFields, key))) throw new Error(`${label}: the two records name different fields`);
+  return Object.fromEntries(keys.map(key => [key, chosenTree(label, condition, yesFields[key]!, noFields[key]!)]));
+};
+
 export function ite(condition: Truth, yes: Truth, no: Truth): boolean | (Rule & Condition);
 export function ite<Key extends string>(condition: Truth, yes: Readonly<Record<Key, Truth>>, no: Readonly<Record<Key, Truth>>): Record<Key, Truth>;
-export function ite(condition: Truth, yes: Truth | Readonly<Record<string, Truth>>, no: Truth | Readonly<Record<string, Truth>>): Truth | Record<string, Truth> {
-  if (isRecord(yes) !== isRecord(no)) throw new Error("ite: both branches must be records, or neither");
-  if (isRecord(yes) && isRecord(no)) {
-    const keys = Object.keys(yes);
-    if (keys.length !== Object.keys(no).length || keys.some(key => !Object.hasOwn(no, key))) throw new Error("ite: the two records name different fields");
-    return Object.fromEntries(keys.map(key => [key, ite(condition, yes[key]!, no[key]!)]));
-  }
-  return or(and(condition, yes as Truth), and(not(condition), no as Truth));
+export function ite(condition: Truth, yes: TruthTree, no: TruthTree): TruthTree {
+  return chosenTree("ite", condition, yes, no);
+}
+
+// A value is a boolean, a rule, or a plain object of them nested to any depth, declared as a type alias or an interface. An array, a Date, a function and a record with a symbol or number key are no such object: the walk reads own string keys, so each would be changed silently. An optional field is none either: a branch may leave it out, and the walk then finds two records naming different fields. They leave the leaf `never`, which no value matches.
+type Widened<Value> = Value extends Truth
+  ? Truth
+  : Value extends readonly unknown[] | Date | ((...args: never[]) => unknown)
+    ? never
+    : Value extends object
+      ? [keyof Value] extends [string]
+        ? [Value] extends [Required<Value>]
+          ? { [Key in keyof Value]: Widened<Value[Key]> }
+          : never
+        : never
+      : never;
+
+// Like `cond`, but over booleans, rules and records of them, which `cond` would read as a model expression.
+export function select<Value>(branches: readonly (readonly [Truth, NoInfer<Widened<Value>>])[], otherwise: Value & Widened<Value>): Widened<Value> {
+  return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
 export function cond<Result>(branches: readonly (readonly [Truth, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
