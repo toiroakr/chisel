@@ -3,7 +3,9 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { cli } from "../src/cli.js";
 import { runCommand } from "@politty/zod";
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 type Order = { placed: boolean; amount: number };
 const Command = c.variants("type", { place: c.object({ amount: c.int().min(0).max(2) }) });
@@ -117,5 +119,41 @@ describe("model-check --mutate", () => {
     expect(reports[0].mutants.every((item: { status: string; description: string }) => ["killed", "equivalent", "gap", "undetermined"].includes(item.status) && item.description.length > 0)).toBe(true);
     const hasGap = reports[0].mutants.some((item: { status: string }) => item.status === "gap");
     expect(result.exitCode).toBe(hasGap ? 1 : 0);
+  });
+  describe("--accepted", () => {
+    const written = (content: string) => {
+      const dir = mkdtempSync(join(tmpdir(), "chisel-accepted-"));
+      const file = join(dir, "accepted.json");
+      writeFileSync(file, content);
+      return file;
+    };
+    const run = async (...extra: string[]) => {
+      const result = await runCommand(cli, ["model-check", spec, "--mutate", "--json", ...extra], { captureLogs: true });
+      const reports = JSON.parse(result.logs.entries.map(entry => entry.message).filter(text => text.startsWith("[")).join("\n"));
+      return { result, mutants: reports[0].mutants as { status: string; description: string; accepted?: string }[], reports };
+    };
+    it("lets an accepted gap pass, still marked, and lists an entry that is no gap now", async () => {
+      const gaps = (await run()).mutants.filter(item => item.status === "gap");
+      expect(gaps.length).toBeGreaterThan(0);
+      const file = written(JSON.stringify({ ...Object.fromEntries(gaps.map(item => [item.description, "the order is checked by the warehouse"])), "a change nobody makes": "it was a gap once" }));
+      const { result, mutants, reports } = await run("--accepted", file);
+      expect(result.exitCode).toBe(0);
+      expect(mutants.filter(item => item.status === "gap").every(item => item.accepted === "the order is checked by the warehouse")).toBe(true);
+      expect(reports[0].acceptedNotUsed).toStrictEqual(["a change nobody makes"]);
+    });
+    it("refuses a file that is no object of reasons, and the option without --mutate", async () => {
+      const bad = await runCommand(cli, ["model-check", spec, "--mutate", "--accepted", written("[1]")], { captureLogs: true });
+      expect(bad.error?.message).toMatch(/must be a JSON object/);
+      const alone = await runCommand(cli, ["model-check", spec, "--accepted", written("{}")], { captureLogs: true });
+      expect(alone.error?.message).toMatch(/--accepted is only used with --mutate/);
+    });
+    it("names the file when it is not valid JSON, and refuses one file for several machines", async () => {
+      const malformed = written("{not json");
+      const bad = await runCommand(cli, ["model-check", spec, "--mutate", "--accepted", malformed], { captureLogs: true });
+      expect(bad.error?.message).toContain(`${malformed} is not valid JSON`);
+      const several = resolve(import.meta.dirname, "fixtures/select-properties.spec.ts");
+      const many = await runCommand(cli, ["model-check", several, "--mutate", "--accepted", written("{}")], { captureLogs: true });
+      expect(many.error?.message).toMatch(/--accepted applies to one machine/);
+    });
   });
 });
