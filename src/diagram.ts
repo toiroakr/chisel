@@ -9,10 +9,10 @@ import { textOf } from "./explain.js";
 import { tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
 import { stateKeys } from "./state-key.js";
-import { describeOperand, independentParts, isIteration, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
+import type { IterationEntry } from "./model.js";
+import { describeOperand, independentParts, isIteration, iterationEntries, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
 import { describeRule, describeTerm, isTerm } from "./rule.js";
-import type { Rule } from "./rule.js";
-import { describeWay } from "./ways.js";
+import { describeWay, WAY_LIMIT } from "./ways.js";
 import type { Way } from "./ways.js";
 import type { AnyImplementation } from "./behavior.js";
 import type { RuleCoverage } from "./specification.js";
@@ -194,11 +194,24 @@ export type DecisionDiagram =
 function resultText(value: unknown): string {
   const node = nodeOf(value);
   if (node?.kind === "construct") return resultText(node.value);
+  // A bound local is read by what the body does with it, so the body is what the result is.
+  if (node?.kind === "bind") return resultText(node.body);
   if (Array.isArray(value)) return `[${value.map(resultText).join(", ")}]`;
   if (value !== null && typeof value === "object" && describeOperand(value) === "…") {
     return Object.entries(value).map(([key, item]) => `${key}=${resultText(item)}`).join(", ");
   }
   return describeOperand(value);
+}
+
+// The iterations some way into the model reaches, as `eachWayOf` lists them: one no choice around it lets an input reach has no body to draw.
+function reachable(expression: unknown): readonly ReturnType<typeof iterationsOf>[number][] {
+  const entries: IterationEntry[] = [];
+  let listed = true;
+  for (const entry of iterationEntries(expression)) {
+    if (entries.length >= WAY_LIMIT) { listed = false; break; }
+    entries.push(entry);
+  }
+  return [...new Set(iterationsOf(expression))].filter(iteration => !listed || entries.some(entry => entry.node === iteration));
 }
 
 export function diagramDecision(implementation: AnyImplementation, options: DecisionDiagramOptions = {}): DecisionDiagram {
@@ -224,7 +237,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
     const parts = independentParts(expression);
     const groups: { readonly within: Way["within"]; readonly template: unknown; readonly title: string }[] = [
       ...parts === undefined ? [{ within: undefined, template: expression, title: decision.id }] : parts.map(part => ({ within: part, template: partTemplate(part), title: `${decision.id}: ${partLabel(part) ?? "a part"}` })),
-      ...[...new Set(iterationsOf(expression))].map(iteration => ({ within: iteration, template: iteration.body, title: `${decision.id}: each of ${isTerm(iteration.values) ? `${describeTerm(iteration.values)}[]` : "an element"}` })),
+      ...reachable(expression).map(iteration => ({ within: iteration, template: iteration.body, title: `${decision.id}: each of ${isTerm(iteration.values) ? `${describeTerm(iteration.values)}[]` : "an element"}` })),
     ];
     for (const group of groups) {
       const body: string[] = [];
@@ -233,7 +246,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
       body.push(`    ${start}(["${label(name)}"])`);
       nodes++;
       const waysBefore = ways;
-      const conditionIds = new Map<Rule, number>();
+      const conditionIds = new Map<unknown, number>();
       for (const path of modelPaths(group.template)) {
         // A body with no choice is one way with no steps and owes nothing of its own.
         if (group.within !== undefined && isIteration(group.within) && path.steps.length === 0) continue;
@@ -241,18 +254,20 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
         let parent = start;
         let edge = "";
         const arrow = (): string => `${parent} -->${edge === "" ? "" : `|${edge}|`}`;
-        for (const choice of path.choices) {
-          if (!conditionIds.has(choice.condition)) conditionIds.set(choice.condition, conditionIds.size);
-          const key = `${parent}|${edge}|${conditionIds.get(choice.condition)}`;
+        // The steps, not the choices: a compound condition (`and`, `or`) is several steps, and each way `check` tells apart is its own path.
+        for (const step of path.steps) {
+          if (!conditionIds.has(step.distinction)) conditionIds.set(step.distinction, conditionIds.size);
+          const key = `${parent}|${edge}|${conditionIds.get(step.distinction)}`;
           let diamond = children.get(key);
           if (diamond === undefined) {
             diamond = `n${id++}`;
             children.set(key, diamond);
             nodes++;
-            body.push(`    ${arrow()} ${diamond}{"${label(describeRule(choice.condition))}"}`);
+            const asked = step.distinction.kind === "match" ? describeTerm(step.distinction.on) : describeRule(step.distinction);
+            body.push(`    ${arrow()} ${diamond}{"${label(asked)}"}`);
           }
           parent = diamond;
-          edge = choice.outcome ? "yes" : "no";
+          edge = typeof step.outcome === "boolean" ? step.outcome ? "yes" : "no" : label(step.outcome);
         }
         const way = describeWay({ steps: path.steps, choices: path.choices, exit: "otherwise", ...group.within === undefined ? {} : { within: group.within } });
         const found = options.coverage?.find(item => item.decision === decision.id && item.way === way);

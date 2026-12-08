@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { iterationsOf } from "../src/model.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
@@ -216,5 +217,42 @@ describe("diagramDecision", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.match(/subgraph/g)).toHaveLength(1);
     expect(diagram.ways).toBe(2);
+  });
+
+  it("draws a compound condition as one step per comparison so each way has its own path", () => {
+    const Input = c.variants("kind", { request: c.object({ a: c.boolean(), b: c.boolean() }) });
+    const behavior = c.behavior("both", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const both = c.implement(behavior, { cases: { request: c.model("both", input => ({ result: c.choose(input.a.$eq(true).$and(input.b.$eq(true)), 1, 0), effects: [] })) } });
+    const diagram = v.diagramDecision(both);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.ways).toBe(3);
+    expect(diagram.text).toContain('{"$.a == true"}');
+    expect(diagram.text).toContain('{"$.b == true"}');
+    // The two ways that end in 0 leave different diamonds, so a missing one is told apart.
+    expect(diagram.text.match(/\["result=0, effects=\[\]"\]/g)).toHaveLength(2);
+  });
+
+  it("draws the answer of a model whose record is bound first", () => {
+    const Input = c.variants("kind", { request: c.object({ flag: c.boolean() }) });
+    const behavior = c.behavior("bound", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const bound = c.implement(behavior, { cases: { request: c.model("bound", input => c.bind(c.object({ n: c.int() }), { n: c.choose(input.flag.$eq(true), 2, 1) }, record => ({ result: record.n, effects: [] })) as never) } });
+    const diagram = v.diagramDecision(bound);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toContain('[""]');
+    expect(diagram.text).toContain("result=");
+  });
+
+  it("leaves out an iteration body no input reaches", () => {
+    const Input = c.variants("kind", { request: c.object({ flag: c.boolean(), lines: c.array(c.object({ n: c.int() })) }) });
+    const behavior = c.behavior("unreached", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const walk = (input: { readonly lines: never }) => c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (total, line) => c.choose(line.n.$gt(0), c.arithmetic("add", total, line.n), total));
+    const unreached = c.implement(behavior, { cases: { request: c.model("unreached", input => ({
+      result: c.choose(input.flag.$eq(true), c.choose(input.flag.$eq(true), 0, walk(input as never)), 0),
+      effects: [],
+    })) } });
+    const diagram = v.diagramDecision(unreached);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toContain("each of");
+    expect(iterationsOf((unreached.cases.request as { expression: unknown }).expression)).toHaveLength(1);
   });
 });
