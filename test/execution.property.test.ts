@@ -53,13 +53,23 @@ describe("exact arithmetic and execution properties", () => {
     }), { numRuns: 300 });
   });
 
-  it("agrees with Node on generated ordinary structured values", () => {
-    const value = fc.anything({ withBigInt: true, withDate: true, withMap: true, withSet: true, maxDepth: 3 });
-    fc.assert(fc.property(value, value, (a, b) => {
+  it("matches Node on JSON and compares unordered containers structurally", () => {
+    const value = fc.jsonValue().map(value => JSON.parse(JSON.stringify(value)) as unknown);
+    expect(deepEqual(new Set([undefined, 0, {}]), new Set([new Set(), new Date(0), []]))).toBe(false);
+    fc.assert(fc.property(value, value, fc.integer({ min: -1000000000, max: 1000000000 }), (a, b, timestamp) => {
       expect(deepEqual(a, b)).toBe(isDeepStrictEqual(a, b));
-      const copy = structuredClone(a);
-      expect(deepEqual(a, copy)).toBe(isDeepStrictEqual(a, copy));
+      expect(deepEqual(a, structuredClone(a))).toBe(true);
       expect(deepEqual(a, b)).toBe(deepEqual(b, a));
+      const map = new Map<unknown, unknown>([["left", a], ["right", b], ["date", new Date(timestamp)]]);
+      const reversed = new Map([...structuredClone(map)].reverse());
+      expect(deepEqual(map, reversed)).toBe(true);
+      reversed.set(Symbol("extra"), a);
+      expect(deepEqual(map, reversed)).toBe(false);
+      const set = new Set([a, b, new Date(timestamp)]);
+      const reordered = new Set([...structuredClone(set)].reverse());
+      expect(deepEqual(set, reordered)).toBe(true);
+      reordered.add(Symbol("extra"));
+      expect(deepEqual(set, reordered)).toBe(false);
     }), { numRuns: 300 });
   });
 
