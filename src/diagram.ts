@@ -444,22 +444,28 @@ export function diagramTrace(trace: TraceLike, options: TraceDiagramOptions = {}
   }
   // Mermaid reads `#35;` as `#`, and a line ends at `;`.
   const text = (value: string) => label(value).replace(/#/g, "#35;");
-  const short = (value: unknown) => { const written = compact(value); return written.length > 60 ? `${written.slice(0, 57)}...` : written; };
-  const ids = new Map<string, string>();
+  const plain = (value: unknown): value is Record<string, unknown> => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  };
+  // A Date or a Temporal value has no enumerable keys, so only a plain record is written field by field.
+  const short = (value: unknown) => { const written = plain(value) ? compact(value) : typeof value === "string" ? value : json(value); return written.length > 60 ? `${written.slice(0, 57)}...` : written; };
+  // The machine is the first participant, apart from the effects, whatever they are named.
+  const machine = "p0";
+  const effects = new Map<string, string>();
   const idOf = (name: string) => {
-    let id = ids.get(name);
-    if (id === undefined) { id = `p${ids.size}`; ids.set(name, id); }
+    let id = effects.get(name);
+    if (id === undefined) { id = `p${effects.size + 1}`; effects.set(name, id); }
     return id;
   };
-  const machine = idOf(options.name ?? "machine");
   for (const step of trace.steps) for (const effect of step.performed ?? []) idOf(effect.name);
-  const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
   const changes = (before: unknown, after: unknown): string => {
-    if (!record(before) || !record(after)) return `state: ${short(after)}`;
+    if (!plain(before) || !plain(after)) return deepEqual(before, after) ? "no change to the state" : `state: ${short(after)}`;
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => !deepEqual(before[key], after[key]));
     return keys.length === 0 ? "no change to the state" : keys.map(key => `${key}: ${short(before[key])} → ${short(after[key])}`).join(", ");
   };
-  const lines = ["sequenceDiagram", "  participant caller", ...[...ids].map(([name, id]) => `  participant ${id} as ${text(name)}`)];
+  const lines = ["sequenceDiagram", "  participant caller", `  participant ${machine} as ${text(options.name ?? "machine")}`, ...[...effects].map(([name, id]) => `  participant ${id} as ${text(name)}`)];
   lines.push(`  Note over ${machine}: ${text(`started with ${short(trace.start)}`)}`);
   for (const step of trace.steps) {
     lines.push(`  caller->>${machine}: ${text(short(step.command))}`);
@@ -470,8 +476,9 @@ export function diagramTrace(trace: TraceLike, options: TraceDiagramOptions = {}
     if (step.died !== undefined) lines.push(`  Note over ${machine}: ${text(`the process died after ${step.died.after} effect${step.died.after === 1 ? "" : "s"}`)}`);
     lines.push(`  Note over ${machine}: ${text(changes(step.before, step.after))}`);
   }
-  const index = trace.loopState ?? trace.loop;
-  if (index !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from state ${index}`)}`);
+  // `loop` counts commands and `loopState` states, and a command that emits others takes more than one step, so only the one that is there is named.
+  if (trace.loopState !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from state ${trace.loopState}`)}`);
+  else if (trace.loop !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from command ${trace.loop + 1}`)}`);
   lines.push(`  Note over caller,${machine}: ${text(`broken: ${trace.reason}`)}`);
-  return { status: "drawn", text: `${lines.join("\n")}\n`, steps: trace.steps.length, participants: [...ids.keys()] };
+  return { status: "drawn", text: `${lines.join("\n")}\n`, steps: trace.steps.length, participants: [options.name ?? "machine", ...effects.keys()] };
 }

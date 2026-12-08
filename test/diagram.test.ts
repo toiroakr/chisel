@@ -421,6 +421,8 @@ describe("diagramTrace", () => {
     expect(diagram.text.startsWith("sequenceDiagram\n")).toBe(true);
     expect(diagram.text).toContain("participant p0 as checkout");
     expect(diagram.text).toContain("as reserve");
+    expect(diagram.text).toContain("p0->>p1: run");
+    expect(diagram.text).toContain("p1-->>p0: succeeded");
     // The process died after reserve, so charge never ran and is not a participant.
     expect(diagram.text).not.toContain("as charge");
     expect(diagram.text).toMatch(/caller->>p0: checkout/);
@@ -447,7 +449,21 @@ describe("diagramTrace", () => {
     const diagram = v.diagramTrace({ start: { note: "a;b #1" }, commands: ["go"], steps: [{ command: "go", before: { note: "a;b #1" }, after: { note: "c" } }], reason: 'law "x" broke' } as never, { name: "odd" });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).not.toMatch(/a;b/);
+    expect(diagram.text).not.toContain("#1");
+    expect(diagram.text).toContain("#35;1");
     expect(diagram.text).toContain("law 'x' broke");
+  });
+
+  it("keeps an effect named like the machine a participant of its own, and writes a value that is no record whole", () => {
+    const trace = { start: { at: new Date(0) }, commands: ["go"], steps: [{ command: "go", before: { at: new Date(0) }, after: { at: new Date(1) }, performed: [{ name: "m", outcome: "succeeded" }] }], reason: "x" } as never;
+    const diagram = v.diagramTrace(trace, { name: "m" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.participants).toStrictEqual(["m", "m"]);
+    expect(diagram.text).toContain("p0->>p1: run");
+    expect(diagram.text).toContain("at: '1970-01-01T00:00:00.000Z' → '1970-01-01T00:00:00.001Z'");
+    const looping = v.diagramTrace({ start: 0, commands: ["a"], steps: [{ command: "a", before: 0, after: 1 }], reason: "x", loop: 0 } as never);
+    if (looping.status !== "drawn") throw new Error("expected drawn");
+    expect(looping.text).toContain("repeats from command 1");
   });
 
   it("refuses a run longer than the step limit and names the way out", () => {

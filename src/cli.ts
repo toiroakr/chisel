@@ -565,6 +565,23 @@ const modelCheckCommand = defineCommand({
     if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
+    // A counterexample is drawn from `steps`, so one whose steps are the reads and writes of an interleaving is refused rather than drawn as commands it is not.
+    const writeSequences = async (reports: readonly { readonly name: string; readonly counterexample?: unknown }[]) => {
+      if (args.outSequence === undefined) return;
+      const drawn: { name: string; text: string }[] = [];
+      for (const report of reports) {
+        if (!report.counterexample) continue;
+        if (report.name.endsWith(" (interleavings)")) throw new Error(`--out-sequence: ${report.name} has steps that are a read or a write of one command, not whole commands, so they are not drawn and nothing was written`);
+        const diagram = diagramTrace(report.counterexample as never, { name: report.name, ...args.maxSteps === undefined ? {} : { maxSteps: args.maxSteps } });
+        if (diagram.status === "refused") throw new Error(`--out-sequence: ${report.name}: ${diagram.reason}; nothing was written`);
+        drawn.push({ name: report.name, text: diagram.text });
+      }
+      if (drawn.length === 0) throw new Error(`--out-sequence: no machine has a counterexample to draw (--engine tla keeps its trace as TLC wrote it), so nothing was written`);
+      const extension = extname(args.outSequence);
+      for (const [index, { name, text }] of drawn.entries()) {
+        await writeFile(drawn.length === 1 ? args.outSequence : `${args.outSequence.slice(0, args.outSequence.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`, text);
+      }
+    };
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
@@ -572,6 +589,7 @@ const modelCheckCommand = defineCommand({
         ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.runs === undefined ? {} : { runs: args.runs }),
         ...(args.steps === undefined ? {} : { steps: args.steps }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
         ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) }) }));
+      await writeSequences(reports);
       if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
@@ -646,20 +664,7 @@ const modelCheckCommand = defineCommand({
       }));
       for (const { file, text } of documents) await writeFile(file, text);
     }
-    if (args.outSequence !== undefined) {
-      const drawn: { name: string; text: string }[] = [];
-      for (const report of reports) {
-        if (!("counterexample" in report) || !report.counterexample) continue;
-        const diagram = diagramTrace(report.counterexample as never, { name: report.name, ...args.maxSteps === undefined ? {} : { maxSteps: args.maxSteps } });
-        if (diagram.status === "refused") throw new Error(`--out-sequence: ${report.name}: ${diagram.reason}; nothing was written`);
-        drawn.push({ name: report.name, text: diagram.text });
-      }
-      if (drawn.length === 0) throw new Error(`--out-sequence: no machine has a counterexample to draw (--engine tla keeps its trace as TLC wrote it), so nothing was written`);
-      const extension = extname(args.outSequence);
-      for (const [index, { name, text }] of drawn.entries()) {
-        await writeFile(drawn.length === 1 ? args.outSequence : `${args.outSequence.slice(0, args.outSequence.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`, text);
-      }
-    }
+    await writeSequences(reports);
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
