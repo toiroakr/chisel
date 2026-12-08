@@ -49,7 +49,87 @@ describe("diagramMachine", () => {
     const diagram = v.diagramMachine(orderSpecification);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.nodes).toBe(4);
-    expect(diagram.text).toContain('state "phase=issued, ordered=2, received=1" as');
+    expect(diagram.text).toContain('state "issued, 2, 1" as');
+    expect(diagram.text).not.toContain("phase=");
+  });
+
+  it("explains what the boxes and arrows mean in a legend, only for what the diagram draws", () => {
+    const plain = v.diagramMachine(orderSpecification, { view: byPhase });
+    if (plain.status !== "drawn") throw new Error("expected drawn");
+    expect(plain.text).toContain('state "legend" as legend {');
+    expect(plain.text).toContain("a state the machine reaches");
+    expect(plain.text).toContain("a command that leaves that box as it is");
+    expect(plain.text).not.toContain("dashed box");
+    const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
+    if (failing.status !== "drawn") throw new Error("expected drawn");
+    expect(failing.text).toContain("a dashed box is also reached when a write fails and the run stops there");
+    expect(failing.text).toContain("class legendStopped stopped");
+    const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase });
+    if (broken.status !== "drawn") throw new Error("expected drawn");
+    expect(broken.text).toContain("a red box breaks a law");
+    expect(broken.text).toContain("class legendViolated violated");
+    const bare = v.diagramMachine(orderSpecification, { view: byPhase, legend: false });
+    if (bare.status !== "drawn") throw new Error("expected drawn");
+    expect(bare.text).not.toContain("legend");
+  });
+
+  it("says in the legend what the values of a box are, with each field's description", () => {
+    const diagram = v.diagramMachine(orderSpecification);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("the values in a box are phase, ordered, received, in that order");
+    const one = v.diagramMachine(orderSpecification, { view: state => ({ phase: state.phase }) });
+    if (one.status !== "drawn") throw new Error("expected drawn");
+    expect(one.text).toContain("the values in a box are phase, in that order");
+  });
+
+  it("keeps two states apart whose labels read alike", () => {
+    const State = c.object({ step: c.enum(["a", "b"] as const, { labels: { a: "same", b: "same" } }) });
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("alike", {
+      state: State, command: Command, initial: [{ step: "a" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { step: "b" as const } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.nodes).toBe(2);
+  });
+
+  it("words the value of a state that is itself an enum", () => {
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("scalar", {
+      state: c.enum(["a", "b"] as const, { labels: { a: "first", b: "second" } }), command: Command, initial: ["a"],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: "b" as const }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain('state "first" as s0');
+    expect(diagram.text).toContain('state "second" as s1');
+  });
+
+  it("words a value by its enum label and a field by its description", () => {
+    const State = c.object({
+      step: c.enum(["Start", "Done"] as const, { labels: { Start: "not started", Done: "finished" } }),
+      count: c.int().describe("how many ran"),
+    });
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("labelled", {
+      state: State, command: Command, initial: [{ step: "Start", count: 0 }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { step: "Done" as const, count: 1 } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain('state "not started, 0" as s0');
+    expect(diagram.text).toContain('state "finished, 1" as s1');
+    expect(diagram.text).toContain("the values in a box are step, count (how many ran), in that order");
+    const folded = v.diagramMachine(v.specifyMachine(machine, {}), { view: state => state.step });
+    if (folded.status !== "drawn") throw new Error("expected drawn");
+    expect(folded.text).toContain('state "not started" as s0');
   });
 
   it("refuses above the node limit and names the way out", () => {
