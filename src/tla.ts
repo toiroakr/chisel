@@ -253,6 +253,8 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
 function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
   return `The TLA+ translation does not agree with the TypeScript evaluation: ${mismatches.map(item => item.what === "step"
     ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
+    : item.what === "invariant"
+      ? `at state ${JSON.stringify(item.state)} TypeScript reads the invariant ${item.invariant} as ${item.expected} and the translation as ${item.translated}`
     : item.what === "accepts what TypeScript refuses"
       ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript refuses the transition and the translation accepts it`
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;

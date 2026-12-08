@@ -113,6 +113,37 @@ describe("the translation is checked against the TypeScript it came from", () =>
     expect(outcome).toMatchObject({ kind: "mismatch", mismatches: expect.arrayContaining([{ what: "state domain" }]) });
   });
 
+  it("finds an invariant translated to break where TypeScript holds it, naming the state", async () => {
+    const spec = counter();
+    const module = v.toTla(spec);
+    expect(module.source).toMatch(/^Inv0 == .*<= 3/m);
+    const broken = { ...module, source: module.source.replace(/^Inv0 == .*/m, line => line.replace("<= 3", "<= 1")) };
+    const outcome = await validateTranslation(spec, broken);
+    expect(outcome.kind).toBe("mismatch");
+    if (outcome.kind !== "mismatch") return;
+    expect(outcome.mismatches[0]).toMatchObject({ what: "invariant", invariant: "bounded", state: 2, expected: "TRUE", translated: "FALSE" });
+  });
+
+  it("finds an invariant translated to hold where TypeScript breaks it", async () => {
+    const machine = c.machine("overflow", { state: c.int().min(0).max(3), command: B, initial: [0],
+      update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(2)), s.$plus(1), s) }) });
+    const spec = v.specifyMachine(machine, { invariants: [holdsOf("below three", s => s.$lt(3))] });
+    const module = v.toTla(spec);
+    const broken = { ...module, source: module.source.replace(/^Inv0 == .*/m, "Inv0 == TRUE") };
+    const outcome = await validateTranslation(spec, broken);
+    expect(outcome.kind).toBe("mismatch");
+    if (outcome.kind !== "mismatch") return;
+    expect(outcome.mismatches[0]).toMatchObject({ what: "invariant", invariant: "below three", state: 3, expected: "FALSE", translated: "TRUE" });
+  });
+
+  it("agrees when the invariants are translated as TypeScript reads them, and reports the broken ones too", async () => {
+    const machine = c.machine("overflow", { state: c.int().min(0).max(3), command: B, initial: [0],
+      update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(2)), s.$plus(1), s) }) });
+    const spec = v.specifyMachine(machine, { invariants: [holdsOf("below three", s => s.$lt(3))] });
+    expect(await validateTranslation(spec, v.toTla(spec))).toMatchObject({ kind: "agrees", validation: { status: "validated" } });
+    expect((await v.checkMachineTla(spec)).status).toBe("broken");
+  });
+
   it("compares the effects of a machine that declares them, with their failure states", async () => {
     const State = c.enum(["idle", "paid", "failed"] as const);
     const machine = c.machine("pay", { state: State, command: B, initial: ["idle"],

@@ -1,6 +1,8 @@
 // Translation validation: the TLA+ a machine is translated to is checked against the TypeScript that runs it, pair by pair.
 // The states and the commands are finite and listed, so for every reachable state and every command the translated `Step` is
-// evaluated by TLC and compared with what `evaluateCommand` reads off the machine, written by the renderer below. The renderer
+// evaluated by TLC and compared with what `evaluateCommand` reads off the machine, written by the renderer below. Each invariant is
+// evaluated by TLC on every reachable state too and compared with what TypeScript's `checks` answers, so a state one reads as
+// breaking the invariant and the other as keeping it is a mismatch, whichever way it goes. The renderer
 // is not the translator's `value`: a fault in how the translator writes a value or a rule shows up as a pair that disagrees,
 // not as the same fault on both sides.
 import { SpecificationError } from "./behavior.js";
@@ -13,6 +15,7 @@ import type { Machine } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { isDecimal } from "./rule.js";
 import type { AnySchema } from "./schema.js";
+import { checks } from "./world.js";
 
 export const VALIDATION_PAIR_LIMIT = 20000;
 
@@ -24,7 +27,8 @@ export interface TranslationValidation {
 }
 
 export interface TranslationMismatch {
-  readonly what: "step" | "accepts what TypeScript refuses" | "state domain" | "command domain";
+  readonly what: "step" | "accepts what TypeScript refuses" | "invariant" | "state domain" | "command domain";
+  readonly invariant?: string;
   readonly state?: unknown;
   readonly command?: unknown;
   readonly expected?: string;
@@ -162,6 +166,29 @@ export async function validateTranslation<State, Command>(
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}, ${expected[index]!.text}, ${expected[index]!.refused ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
+  const invariants = specification.invariants;
+  const invariantLines = invariants.map((_, index) => lineOf(translated, `Inv${index}`));
+  const missing = invariantLines.findIndex(line => line === "");
+  if (missing >= 0) return { kind: "unvalidated", reason: `the translation could not be validated: the module has no definition of Inv${missing}, the invariant ${invariants[missing]!.name}` };
+  const invariantRows: { readonly state: State; readonly invariant: number; readonly expected: boolean }[] = [];
+  try {
+    for (const [index, invariant] of invariants.entries()) {
+      for (const state of reached) invariantRows.push({ state, invariant: index, expected: checks(invariant.holds, state) });
+    }
+  } catch (error) {
+    if (error instanceof SpecificationError) return { kind: "unvalidated", reason: `the translation could not be validated: ${error.message}` };
+    throw error;
+  }
+  // An invariant reads the variable `state`, which the validation module does not declare, so it is taken as the parameter of an operator of its own.
+  const invariantDefinitions = invariants.flatMap((_, index) => {
+    const ids = invariantRows.flatMap((row, at) => row.invariant === index ? [at] : []);
+    const pairs = ids.map(at => `<<${chosen.length + at}, ${render(invariantRows[at]!.state, 0, machine.state as AnySchema)}, ${invariantRows[at]!.expected ? "TRUE" : "FALSE"}>>`);
+    return [
+      invariantLines[index]!.replace(`Inv${index} ==`, `Inv${index}At(state) ==`),
+      `InvPairs${index} == {${pairs.join(", ")}}`,
+      `InvBad${index} == {p[1] : p \\in {q \\in InvPairs${index}: Inv${index}At(q[2]) # q[3]}}`,
+    ];
+  });
   const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Rank"), lineOf(translated, "Step(s, c)")];
   const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
@@ -172,7 +199,8 @@ export async function validateTranslation<State, Command>(
     'Accepts(r) == IF "effects" \\in DOMAIN r THEN (\\A i \\in 1..Len(r.effects): r.effects[i].state \\in StateDomain) /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain ELSE r.state \\in StateDomain /\\ \\A j \\in 1..Len(r.commands): r.commands[j] \\in CommandDomain',
     `Pairs == {${rows.join(", ")}}`,
     // The domains the translation lists stand in the same set as the pairs: -1 for the states and -2 for the commands.
-    "Bad == {p[1] : p \\in {q \\in Pairs: IF q[5] THEN Accepts(Step(q[2], q[3])) ELSE Proj(Step(q[2], q[3])) # q[4]}} \\cup (IF StateDomainTranslated = StateDomain THEN {} ELSE {-1}) \\cup (IF CommandDomainTranslated = CommandDomain THEN {} ELSE {-2})",
+    ...invariantDefinitions,
+    `Bad == {p[1] : p \\in {q \\in Pairs: IF q[5] THEN Accepts(Step(q[2], q[3])) ELSE Proj(Step(q[2], q[3])) # q[4]}} \\cup (IF StateDomainTranslated = StateDomain THEN {} ELSE {-1}) \\cup (IF CommandDomainTranslated = CommandDomain THEN {} ELSE {-2})${invariants.map((_, index) => ` \\cup InvBad${index}`).join("")}`,
     "Init == bad = Bad", "Next == bad' = bad", "Clean == bad = {}",
   ];
   const run = async (source: string, config: string) => { try { return await check({ source, config }); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
@@ -187,6 +215,10 @@ export async function validateTranslation<State, Command>(
   if (found.includes(-1)) mismatches.push({ what: "state domain" });
   if (found.includes(-2)) mismatches.push({ what: "command domain" });
   const indexes = found.filter(index => index >= 0 && index < chosen.length);
+  for (const at of found.filter(index => index >= chosen.length).map(index => index - chosen.length).slice(0, 3)) {
+    const row = invariantRows[at]!;
+    mismatches.push({ what: "invariant", invariant: invariants[row.invariant]!.name, state: row.state, expected: row.expected ? "TRUE" : "FALSE", translated: row.expected ? "FALSE" : "TRUE" });
+  }
   for (const index of indexes.slice(0, 3)) {
     const pair = chosen[index]!;
     const probe = await run(["---- MODULE Probe ----", ...header, `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`, "VARIABLE probe", `Proj(r) == ${body.find(line => line.startsWith("Proj"))!.slice("Proj(r) == ".length)}`,
