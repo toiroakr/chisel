@@ -168,8 +168,9 @@ describe("chisel machines", () => {
     // Several implementations of one behavior are each drawn, in a fenced block of its own.
     const several = await run(["diagram", fixture("examples/equivalent.spec.ts"), "--kind", "decision"]);
     expect(several.exitCode).toBe(0);
-    expect(stdoutOf(several).match(/```mermaid/g)?.length).toBeGreaterThan(1);
+    expect(stdoutOf(several).match(/```mermaid/g)).toHaveLength(3);
     expect(stdoutOf(several)).toContain("(implementation 2)");
+    expect(stdoutOf(several)).toContain("(implementation 3)");
     const refused = await run(["diagram", file, "--kind", "decision", "--max-nodes", "3"]);
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);
