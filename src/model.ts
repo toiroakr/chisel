@@ -55,7 +55,7 @@ function localName(value?: unknown, role?: "element" | "accumulator"): string {
   return described === undefined || described === "…" ? `${LOCAL}${nextLocal++}` : `${LOCAL}${nextLocal++}@${described}`;
 }
 
-function describeOperand(value: unknown): string {
+export function describeOperand(value: unknown): string {
   if (isTerm(value)) {
     const position = positionData(value);
     if (position === undefined) return "…";

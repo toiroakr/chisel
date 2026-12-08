@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { iterationsOf } from "../src/model.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
@@ -89,5 +90,184 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain('state "done" as s1');
     expect(diagram.text).toContain("s0 --> s1: run");
     expect(diagram.text).toContain("s0 --> s0: run, script failed");
+  });
+});
+
+describe("diagramDecision", () => {
+  it("draws each choose of a model as a diamond and each result as a box", async () => {
+    const { implementation } = await import("../examples/verified.spec.js");
+    const diagram = v.diagramDecision(implementation);
+    expect(diagram.status).toBe("drawn");
+    if (diagram.status !== "drawn") return;
+    expect(diagram.text.startsWith("flowchart TD\n")).toBe(true);
+    // Two independent chooses give four ways; the second choose is drawn under each outcome of the first.
+    expect(diagram.ways).toBe(4);
+    expect(diagram.text).toContain('{"$.first == true"}');
+    expect(diagram.text).toContain('{"$.second == true"}');
+    expect(diagram.text.match(/\{"\$\.second == true"\}/g)).toHaveLength(2);
+    expect(diagram.text.match(/\["result=add\(/g)).toHaveLength(4);
+    expect(diagram.text).toContain("-->|yes|");
+    expect(diagram.text).toContain("-->|no|");
+    expect(diagram.text).toContain("add(");
+  });
+
+  it("marks a way no row takes with a different style, from what check reports", async () => {
+    const { implementation, specification } = await import("../examples/verified.spec.js");
+    const report = await c.check(specification);
+    if (report.measures.rules.status !== "complete") throw new Error("expected the ways measured");
+    const whole = v.diagramDecision(implementation, { coverage: report.measures.rules.rules });
+    if (whole.status !== "drawn") throw new Error("expected drawn");
+    // Every way of this model has a row, so nothing is marked.
+    expect(whole.coverage).toHaveLength(4);
+    expect(whole.open).toBe(0);
+    expect(whole.text).not.toContain("classDef");
+    const [first, ...rest] = report.measures.rules.rules;
+    const marked = v.diagramDecision(implementation, { coverage: [{ ...first!, status: "gap" }, ...rest] });
+    if (marked.status !== "drawn") throw new Error("expected drawn");
+    expect(marked.text).toContain("classDef open");
+    expect(marked.text).toMatch(/class n\d+ open/);
+    expect(marked.open).toBe(1);
+  });
+
+  it("refuses above the node limit", async () => {
+    const { implementation } = await import("../examples/verified.spec.js");
+    const diagram = v.diagramDecision(implementation, { maxNodes: 3 });
+    expect(diagram.status).toBe("refused");
+    if (diagram.status === "refused") expect(diagram.reason).toContain("maxNodes");
+  });
+
+  it("says which decisions it left out because they are not models", async () => {
+    const { countFlags } = await import("../examples/verified.spec.js");
+    const guarded = c.implement(countFlags, { cases: { request: c.action("fixed", { run: () => ({ result: 0, effects: [] }) }) } });
+    const diagram = v.diagramDecision(guarded);
+    expect(diagram.status).toBe("refused");
+    if (diagram.status === "refused") expect(diagram.reason).toContain("not a model");
+  });
+
+  it("greys out a way no input can take", async () => {
+    const { implementation, specification } = await import("../examples/verified.spec.js");
+    const report = await c.check(specification);
+    if (report.measures.rules.status !== "complete") throw new Error("expected the ways measured");
+    const [first, ...rest] = report.measures.rules.rules;
+    const diagram = v.diagramDecision(implementation, { coverage: [{ ...first!, status: "no row owed" }, ...rest] });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("classDef impossible");
+    expect(diagram.text).toMatch(/class n\d+ impossible/);
+    expect(diagram.open).toBe(0);
+  });
+
+  it("draws a constructed record by its fields", () => {
+    const Positive = c.data("Positive", c.object({ n: c.int().min(1) }));
+    const behavior = c.behavior("positive", { input: c.variants("kind", { input: c.object({ big: c.boolean() }) }), result: Positive, effects: c.variants("kind", {}) });
+    const made = c.implement(behavior, { constructs: [Positive], cases: { input: c.model("make", input => ({ result: c.construct(Positive, { n: c.choose(input.big.$eq(true), 2, 1) }), effects: [] })) } });
+    const diagram = v.diagramDecision(made);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.ways).toBe(2);
+    expect(diagram.text).toContain('{"$.big == true"}');
+    expect(diagram.text).toContain('["result=n=2, effects=[]"]');
+    expect(diagram.text).toContain('["result=n=1, effects=[]"]');
+  });
+
+  it("draws each independent part as a flow of its own, keyed as check keys its ways", () => {
+    const Flags = c.variants("kind", { request: c.object({ a: c.int(), b: c.int() }) });
+    const behavior = c.behavior("flags", { input: Flags, result: c.object({ left: c.int(), right: c.int() }), effects: c.variants("kind", {}) });
+    const parted = c.implement(behavior, { cases: { request: c.model("flags", input => ({ result: { left: c.choose(input.a.$gt(0), 1, 0), right: c.choose(input.b.$gt(0), 1, 0) }, effects: [] })) } });
+    const plain = v.diagramDecision(parted);
+    if (plain.status !== "drawn") throw new Error("expected drawn");
+    // Two parts of two ways each add up to four boxes, rather than the four combinations multiplying out.
+    expect(plain.ways).toBe(4);
+    expect(plain.text.match(/subgraph/g)).toHaveLength(2);
+    const marked = v.diagramDecision(parted, { coverage: [{ decision: "flags", way: "result.left: $.a > 0 holds → otherwise", status: "gap" }] });
+    if (marked.status !== "drawn") throw new Error("expected drawn");
+    expect(marked.open).toBe(1);
+  });
+
+  it("draws the choices inside a fold's body", () => {
+    const Lines = c.variants("kind", { request: c.object({ lines: c.array(c.object({ n: c.int() })) }) });
+    const behavior = c.behavior("sum", { input: Lines, result: c.int(), effects: c.variants("kind", {}) });
+    const summed = c.implement(behavior, { cases: { request: c.model("sum", input => ({ result: c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (total, line) => c.choose(line.n.$gt(0), c.arithmetic("add", total, line.n), total)), effects: [] })) } });
+    const diagram = v.diagramDecision(summed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("each of");
+    // The way around the walk, as check lists it, and the two outcomes of the body's choice.
+    expect(diagram.ways).toBe(3);
+    expect(diagram.text).toMatch(/\{"[^"]*> 0"\}/);
+  });
+
+  it("names a guard-written case in a note when another case is a model", () => {
+    const Two = c.variants("kind", { modelled: c.object({ flag: c.boolean() }), guarded: c.object({}) });
+    const behavior = c.behavior("two", { input: Two, result: c.int(), effects: c.variants("kind", {}) });
+    const mixed = c.implement(behavior, { cases: {
+      modelled: c.model("modelled", input => ({ result: c.choose(input.flag.$eq(true), 1, 0), effects: [] })),
+      guarded: c.action("fixed", { run: () => ({ result: 0, effects: [] }) }),
+    } });
+    const diagram = v.diagramDecision(mixed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.notes.join("\n")).toContain("guarded: not a model");
+  });
+
+  it("leaves an iteration body with no choice out instead of drawing an empty flow", () => {
+    const Input = c.variants("kind", { request: c.object({ lines: c.array(c.object({ n: c.int() })), flag: c.boolean() }) });
+    const behavior = c.behavior("mixed", { input: Input, result: c.object({ total: c.int(), picked: c.int() }), effects: c.variants("kind", {}) });
+    const mixed = c.implement(behavior, { cases: { request: c.model("mixed", input => ({
+      result: { total: c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (sum, line) => c.arithmetic("add", sum, line.n)), picked: c.choose(input.flag.$eq(true), 1, 0) },
+      effects: [],
+    })) } });
+    const diagram = v.diagramDecision(mixed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text.match(/subgraph/g)).toHaveLength(1);
+    expect(diagram.ways).toBe(2);
+  });
+
+  it("draws a compound condition as one step per comparison so each way has its own path", () => {
+    const Input = c.variants("kind", { request: c.object({ a: c.boolean(), b: c.boolean() }) });
+    const behavior = c.behavior("both", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const both = c.implement(behavior, { cases: { request: c.model("both", input => ({ result: c.choose(input.a.$eq(true).$and(input.b.$eq(true)), 1, 0), effects: [] })) } });
+    const diagram = v.diagramDecision(both);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.ways).toBe(3);
+    expect(diagram.text).toContain('{"$.a == true"}');
+    expect(diagram.text).toContain('{"$.b == true"}');
+    // The two ways that end in 0 leave different diamonds, so a missing one is told apart.
+    expect(diagram.text.match(/\["result=0, effects=\[\]"\]/g)).toHaveLength(2);
+  });
+
+  it("draws the answer of a model whose record is bound first", () => {
+    const Input = c.variants("kind", { request: c.object({ flag: c.boolean() }) });
+    const behavior = c.behavior("bound", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const bound = c.implement(behavior, { cases: { request: c.model("bound", input => c.bind(c.object({ n: c.int() }), { n: c.choose(input.flag.$eq(true), 2, 1) }, record => ({ result: record.n, effects: [] })) as never) } });
+    const diagram = v.diagramDecision(bound);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    // The bound record is read through the local: each way shows the value its choice gave, not an empty payload.
+    expect(diagram.text).toContain('["result=2, effects=[]"]');
+    expect(diagram.text).toContain('["result=1, effects=[]"]');
+  });
+
+  it("leaves out an iteration body no input reaches", () => {
+    const Input = c.variants("kind", { request: c.object({ flag: c.boolean(), lines: c.array(c.object({ n: c.int() })) }) });
+    const behavior = c.behavior("unreached", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const walk = (input: { readonly lines: never }) => c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (total, line) => c.choose(line.n.$gt(0), c.arithmetic("add", total, line.n), total));
+    const unreached = c.implement(behavior, { cases: { request: c.model("unreached", input => ({
+      result: c.choose(input.flag.$eq(true), c.choose(input.flag.$eq(true), 0, walk(input as never)), 0),
+      effects: [],
+    })) } });
+    const diagram = v.diagramDecision(unreached);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toContain("each of");
+    expect(iterationsOf((unreached.cases.request as { expression: unknown }).expression)).toHaveLength(1);
+  });
+
+  it("keeps a tag holding a pipe inside the quoted diamond, away from the edge syntax", () => {
+    const Choice = c.variants("type", { "a|b": c.object({}), other: c.object({}) });
+    const Input = c.variants("kind", { request: c.object({ choice: Choice }) });
+    const behavior = c.behavior("piped", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const piped = c.implement(behavior, { cases: { request: c.model("piped", input => ({
+      result: c.matchValue(Choice, input.choice as never, { "a|b": () => 1, other: () => 2 } as never),
+      effects: [],
+    }) as never) } });
+    const diagram = v.diagramDecision(piped);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain(`{"$.choice.type == 'a|b'"}`);
+    expect(diagram.text).toContain("-->|yes|");
   });
 });
