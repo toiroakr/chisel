@@ -571,7 +571,8 @@ const modelCheckCommand = defineCommand({
       const drawn: { name: string; text: string }[] = [];
       for (const report of reports) {
         if (!report.counterexample) continue;
-        if (report.name.endsWith(" (interleavings)")) throw new Error(`--out-sequence: ${report.name} has steps that are a read or a write of one command, not whole commands, so they are not drawn and nothing was written`);
+        // The report of an interleaving is named after its machine, and a machine may itself be named so, so the declarations decide.
+        if (!machines.some(item => item.name === report.name) && machines.some(item => item.interleavings !== undefined && `${item.name} (interleavings)` === report.name)) throw new Error(`--out-sequence: ${report.name} has steps that are a read or a write of one command, not whole commands, so they are not drawn and nothing was written`);
         const diagram = diagramTrace(report.counterexample as never, { name: report.name, ...args.maxSteps === undefined ? {} : { maxSteps: args.maxSteps } });
         if (diagram.status === "refused") throw new Error(`--out-sequence: ${report.name}: ${diagram.reason}; nothing was written`);
         drawn.push({ name: report.name, text: diagram.text });
