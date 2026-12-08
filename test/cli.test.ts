@@ -82,8 +82,8 @@ describe("chisel check", () => {
   it("uses a bare exported example set as the examples of its behavior", async () => {
     const checked = await run(["check", fixture("test/fixtures/bare-examples.ts")]);
     expect(checked.exitCode).toBe(0);
-    expect(stdoutOf(checked)).not.toMatch(/no example rows/);
-    expect(stdoutOf(checked)).toMatch(/specified/);
+    expect(stdoutOf(checked)).toMatch(/value: specified/);
+    expect(stdoutOf(checked)).toMatch(/doubled: specified/);
     const drawn = await run(["diagram", fixture("test/fixtures/bare-examples.ts"), "--kind", "examples"]);
     expect(drawn.exitCode).toBe(0);
     expect(stdoutOf(drawn)).not.toContain("no example rows");
