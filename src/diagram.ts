@@ -1,7 +1,7 @@
 import { domainOf } from "./domain.js";
 import { startsOf } from "./initial.js";
 import { deepEqual } from "./equal.js";
-import { runMachineOutcomes, positiveLimit } from "./machine.js";
+import { MachineLimitError, runMachineOutcomes, positiveLimit } from "./machine.js";
 import type { MachineStep } from "./machine.js";
 import { violationOf } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
@@ -46,7 +46,7 @@ interface Edge {
   readonly to: number;
   readonly text: string;
   readonly noChange: boolean;
-  step?: number;
+  steps: number[];
 }
 
 export function diagramMachine<State, Command>(specification: MachineSpecification<State, Command>, options: DiagramOptions<State> = {}): Diagram {
@@ -64,7 +64,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const view = options.view ?? ((state: State) => state);
   const nodeTexts: string[] = [];
   const nodeOf = (state: State): number => {
-    const text = label(compact(view(state)));
+    const text = compact(view(state));
     const found = nodeTexts.indexOf(text);
     if (found >= 0) return found;
     nodeTexts.push(text);
@@ -91,11 +91,15 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return index;
   };
   for (const start of starts.states) {
-    if (known(start) === undefined) add(start, undefined);
+    if (known(start) === undefined) {
+      if (states.length >= maxStates) return { status: "refused", reason: `the machine starts from more than ${maxStates} states, so the diagram is not drawn; raise maxStates` };
+      add(start, undefined);
+    }
     const broken = violationOf(specification, [{ command: undefined as Command, before: start, after: start }]);
     if (broken !== undefined) {
       if (!violations.includes(broken.reason)) violations.push(broken.reason);
       violated.add(nodeOf(start));
+      pathMarked = true;
     }
   }
   const startNodes = [...new Set(starts.states.map(nodeOf))];
@@ -108,7 +112,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       const precondition = specification.requires[tag];
       const name = precondition === undefined ? tag : `${tag} [when ${textOf(precondition)}]`;
       for (const outcome of runMachineOutcomes(machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
-        if (outcome.result === undefined) { errors++; continue; }
+        if (outcome.result === undefined) {
+          if (outcome.error instanceof MachineLimitError) return { status: "refused", reason: `${outcome.error.message}, so the diagram would leave runs out; raise maxCommands or maxOutcomes` };
+          errors++;
+          continue;
+        }
         const steps: readonly MachineStep<State, Command>[] = outcome.result.steps;
         const after = outcome.result.state;
         const cut = steps.find(step => step.performed?.some(item => item.outcome === "failed") || step.died !== undefined);
@@ -121,12 +129,12 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
         const text = noChange ? `${how} (no change)` : how;
         const id = `${fromNode}|${toNode}|${text}`;
         let edge = edgeIndex.get(id);
-        if (edge === undefined) { edge = edges.length; edges.push({ from: fromNode, to: toNode, text, noChange }); edgeIndex.set(id, edge); }
+        if (edge === undefined) { edge = edges.length; edges.push({ from: fromNode, to: toNode, text, noChange, steps: [] }); edgeIndex.set(id, edge); }
         if (cut !== undefined) stopped.add(toNode);
         let target = known(after);
         if (target === undefined) {
           if (states.length >= maxStates) {
-            return { status: "refused", reason: `more than ${maxStates} states were reached before the search ended, so the diagram is not drawn; give a view that folds them (for example state => state.phase) or declare a symmetry` };
+            return { status: "refused", reason: `more than ${maxStates} states were reached before the search ended, so the diagram is not drawn; give a view that folds them (for example state => state.phase) or raise maxStates` };
           }
           target = add(after, { from: at, edge });
         }
@@ -138,20 +146,20 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
         pathMarked = true;
         const path = [edge];
         for (let walk = at; parent[walk] !== undefined; walk = parent[walk]!.from) path.unshift(parent[walk]!.edge);
-        path.forEach((item, order) => { edges[item]!.step ??= order + 1; });
+        path.forEach((item, order) => { edges[item]!.steps.push(order + 1); });
       }
     }
   }
   if (errors > 0) notes.push(`${errors} runs ended in an error and are not drawn`);
   const nodeCount = nodeTexts.length;
   if (nodeCount > maxNodes) {
-    return { status: "refused", reason: `the machine reaches ${states.length} states (${nodeCount} nodes as viewed), more than the ${maxNodes} a diagram can show; give a view that folds them (for example state => state.phase), declare a symmetry, or raise maxNodes` };
+    return { status: "refused", reason: `the machine reaches ${states.length} states (${nodeCount} nodes as viewed), more than the ${maxNodes} a diagram can show; give a view that folds them (for example state => state.phase), or raise maxNodes` };
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
   const lines = ["stateDiagram-v2"];
-  nodeTexts.forEach((text, index) => lines.push(`    state "${text === "" ? " " : text}" as s${index}`));
+  nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.step === undefined ? "" : `counterexample ${edge.step}: `}${edge.text}`);
+  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`);
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);

@@ -428,8 +428,11 @@ const diagramCommand = defineCommand({
   run: async args => {
     const machines = await loadSpecifications(args.file, args.name);
     const fields = args.view === undefined ? undefined : args.view.split(",").map(field => field.trim()).filter(field => field !== "");
+    if (fields !== undefined && fields.length === 0) throw new UsageError("--view needs at least one state field");
     const view = fields === undefined ? undefined : (state: unknown) => {
       const record = state as Record<string, unknown>;
+      const unknown = fields.find(field => record === null || typeof record !== "object" || !Object.hasOwn(record, field));
+      if (unknown !== undefined) throw new UsageError(`--view ${unknown} is not a field of the state`);
       return fields.length === 1 ? record[fields[0]!] : Object.fromEntries(fields.map(field => [field, record[field]]));
     };
     const drawn = machines.map(declaration => {

@@ -145,9 +145,13 @@ describe("chisel machines", () => {
     const folded = await run(["diagram", file, "--view", "phase"]);
     expect(folded.exitCode).toBe(0);
     expect(stdoutOf(folded)).toContain("stateDiagram-v2");
-    expect(stdoutOf(folded)).toContain("submit");
+    expect(stdoutOf(folded)).toContain('state "draft" as');
+    expect(stdoutOf(folded)).not.toContain("ordered=");
     const refused = await run(["diagram", file, "--max-nodes", "2"]);
     expect(refused.exitCode).toBe(1);
+    expect(String(refused.error?.message)).toMatch(/a diagram can show/);
+    const typo = await run(["diagram", file, "--view", "phaze"]);
+    expect(typo.exitCode).not.toBe(0);
     const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.mmd");
     try {
       expect((await run(["diagram", file, "--view", "phase", "--out", out])).exitCode).toBe(0);
