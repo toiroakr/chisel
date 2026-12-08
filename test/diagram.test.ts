@@ -91,3 +91,53 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain("s0 --> s0: run, script failed");
   });
 });
+
+describe("diagramDecision", () => {
+  it("draws each choose of a model as a diamond and each result as a box", async () => {
+    const { implementation } = await import("../examples/verified.spec.js");
+    const diagram = v.diagramDecision(implementation);
+    expect(diagram.status).toBe("drawn");
+    if (diagram.status !== "drawn") return;
+    expect(diagram.text.startsWith("flowchart TD\n")).toBe(true);
+    // Two independent chooses give four ways; the second choose is drawn under each outcome of the first.
+    expect(diagram.ways).toBe(4);
+    expect(diagram.text).toContain('{"$.first == true"}');
+    expect(diagram.text).toContain('{"$.second == true"}');
+    expect(diagram.text).toContain("-->|yes|");
+    expect(diagram.text).toContain("-->|no|");
+    expect(diagram.text).toContain("add(");
+  });
+
+  it("marks a way no row takes with a different style, from what check reports", async () => {
+    const { implementation, specification } = await import("../examples/verified.spec.js");
+    const report = await c.check(specification);
+    if (report.measures.rules.status !== "complete") throw new Error("expected the ways measured");
+    const whole = v.diagramDecision(implementation, { coverage: report.measures.rules.rules });
+    if (whole.status !== "drawn") throw new Error("expected drawn");
+    // Every way of this model has a row, so nothing is marked.
+    expect(whole.coverage).toHaveLength(4);
+    expect(whole.open).toBe(0);
+    expect(whole.text).not.toContain("classDef");
+    const [first, ...rest] = report.measures.rules.rules;
+    const marked = v.diagramDecision(implementation, { coverage: [{ ...first!, status: "gap" }, ...rest] });
+    if (marked.status !== "drawn") throw new Error("expected drawn");
+    expect(marked.text).toContain("classDef open");
+    expect(marked.text).toMatch(/class n\d+ open/);
+    expect(marked.open).toBe(1);
+  });
+
+  it("refuses above the node limit", async () => {
+    const { implementation } = await import("../examples/verified.spec.js");
+    const diagram = v.diagramDecision(implementation, { maxNodes: 3 });
+    expect(diagram.status).toBe("refused");
+    if (diagram.status === "refused") expect(diagram.reason).toContain("maxNodes");
+  });
+
+  it("says which decisions it left out because they are not models", async () => {
+    const { countFlags } = await import("../examples/verified.spec.js");
+    const guarded = c.implement(countFlags, { cases: { request: c.action("fixed", { run: () => ({ result: 0, effects: [] }) }) } });
+    const diagram = v.diagramDecision(guarded);
+    expect(diagram.status).toBe("refused");
+    if (diagram.status === "refused") expect(diagram.reason).toContain("not a model");
+  });
+});

@@ -159,6 +159,16 @@ describe("chisel machines", () => {
       expect(await readFile(out, "utf8")).toContain("stateDiagram-v2");
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
+  it("draws the choices of a model as a flowchart with diagram --kind decision", async () => {
+    const file = fixture("examples/verified.spec.ts");
+    const drawn = await run(["diagram", file, "--kind", "decision"]);
+    expect(drawn.exitCode).toBe(0);
+    expect(stdoutOf(drawn)).toContain("flowchart TD");
+    expect(stdoutOf(drawn)).toContain('{"$.first == true"}');
+    const refused = await run(["diagram", file, "--kind", "decision", "--max-nodes", "3"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error?.message)).toMatch(/maxNodes/);
+  });
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));

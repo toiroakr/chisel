@@ -39,7 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramMachine } from "./diagram.js";
+import { diagramDecision, diagramMachine } from "./diagram.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -414,20 +414,42 @@ const explainCommand = defineCommand({
 
 const diagramCommand = defineCommand({
   name: "diagram",
-  description: "Draw the reachable states of each machine as a Mermaid state diagram: commands are the arrows, a state that breaks an invariant is marked with the shortest way to it",
+  description: "Draw a Mermaid diagram: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) or the choices of each model() as a flowchart (--kind decision)",
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
+    kind: arg(z.enum(["state", "decision"]).default("state"), { description: "What to draw: the states of a machine (state) or the choices of a model (decision)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
+    behavior: arg(z.string().optional(), { description: "The behavior whose model to draw (--kind decision)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
-    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60)" }),
+    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
     maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
   }),
   run: async args => {
+    if (args.kind === "decision") {
+      const targets = (await loadTargets(args.file, args.behavior, true)).filter(target => (target.specification.implementation ?? target.implementations?.[0]) !== undefined);
+      if (targets.length === 0) throw new Error(`${args.file} exports no implementation to draw`);
+      const drawn: string[] = [];
+      for (const target of targets) {
+        const implementation = (target.specification.implementation ?? target.implementations![0])!;
+        const report = await check({ ...target.specification, implementation });
+        const diagram = diagramDecision(implementation, {
+          ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
+          ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
+        });
+        if (diagram.status === "refused") throw new Error(`${implementation.behavior.name}: ${diagram.reason}`);
+        const notes = [...diagram.notes.map(note => `%% note: ${note}`), ...diagram.open === 0 ? [] : [`%% ${diagram.open} way${diagram.open === 1 ? "" : "s"} no row takes, drawn dashed`]];
+        drawn.push(`${targets.length > 1 ? `%% ${implementation.behavior.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`);
+      }
+      const text = drawn.join("\n");
+      if (args.out === undefined) console.log(text.trimEnd());
+      else await writeFile(resolve(args.out), text);
+      return;
+    }
     const machines = await loadSpecifications(args.file, args.name);
     const fields = args.view === undefined ? undefined : args.view.split(",").map(field => field.trim()).filter(field => field !== "");
     if (fields !== undefined && fields.length === 0) throw new UsageError("--view needs at least one state field");

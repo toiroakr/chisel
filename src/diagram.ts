@@ -9,6 +9,12 @@ import { textOf } from "./explain.js";
 import { tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
 import { stateKeys } from "./state-key.js";
+import { describeOperand, modelPaths } from "./model.js";
+import { describeRule } from "./rule.js";
+import type { Rule } from "./rule.js";
+import { describeWay } from "./ways.js";
+import type { AnyImplementation } from "./behavior.js";
+import type { RuleCoverage } from "./specification.js";
 
 export interface DiagramOptions<State> {
   // Folds the states into the nodes drawn: two states with the same view are one node. A string is the node's text as it is; anything else is written as JSON.
@@ -170,4 +176,86 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     for (const node of dashed) lines.push(`    class s${node} stopped`);
   }
   return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: nodeCount, edges: shown.length, violations, notes };
+}
+
+export interface DecisionDiagramOptions {
+  // How each way through the model was met, as `check` reports it in `measures.rules`: a way no row takes (`gap`, `answer owed`) is drawn dashed, one no input can take (`no row owed`) greyed out.
+  readonly coverage?: readonly RuleCoverage[];
+  // The most nodes drawn (default 40); past it the diagram is refused.
+  readonly maxNodes?: number;
+}
+
+export type DecisionDiagram =
+  | { readonly status: "drawn"; readonly text: string; readonly nodes: number; readonly ways: number; readonly open: number; readonly coverage: readonly RuleCoverage[]; readonly notes: readonly string[] }
+  | { readonly status: "refused"; readonly reason: string };
+
+// A result is written the way a way is: a record by its fields, a computation by its operator and operands.
+function resultText(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(resultText).join(", ")}]`;
+  if (value !== null && typeof value === "object" && describeOperand(value) === "…") {
+    return Object.entries(value).map(([key, item]) => `${key}=${resultText(item)}`).join(", ");
+  }
+  return describeOperand(value);
+}
+
+export function diagramDecision(implementation: AnyImplementation, options: DecisionDiagramOptions = {}): DecisionDiagram {
+  const maxNodes = positiveLimit(options.maxNodes, 40, "maxNodes");
+  const grouped = new Map<AnyImplementation["cases"][string], string[]>();
+  for (const [tag, decision] of Object.entries(implementation.cases)) grouped.set(decision, [...grouped.get(decision) ?? [], tag]);
+  const notes: string[] = [];
+  const lines: string[] = [];
+  const open: string[] = [];
+  const impossible: string[] = [];
+  const coverage: RuleCoverage[] = [];
+  let nodes = 0;
+  let ways = 0;
+  let id = 0;
+  for (const [decision, tags] of grouped) {
+    const name = tags.join(", ");
+    if (decision.kind !== "rules" || decision.expression === undefined) {
+      notes.push(`${name}: not a model, so it is not drawn (only model() reads as a flow)`);
+      continue;
+    }
+    const body: string[] = [];
+    const children = new Map<string, string>();
+    const start = `n${id++}`;
+    body.push(`    ${start}(["${label(name)}"])`);
+    nodes++;
+    const conditionIds = new Map<Rule, number>();
+    for (const path of modelPaths(decision.expression)) {
+      ways++;
+      let parent = start;
+      let edge = "";
+      const arrow = (): string => `${parent} -->${edge === "" ? "" : `|${edge}|`}`;
+      for (const choice of path.choices) {
+        if (!conditionIds.has(choice.condition)) conditionIds.set(choice.condition, conditionIds.size);
+        const key = `${parent}|${edge}|${conditionIds.get(choice.condition)}`;
+        let diamond = children.get(key);
+        if (diamond === undefined) {
+          diamond = `n${id++}`;
+          children.set(key, diamond);
+          nodes++;
+          body.push(`    ${arrow()} ${diamond}{"${label(describeRule(choice.condition))}"}`);
+        }
+        parent = diamond;
+        edge = choice.outcome ? "yes" : "no";
+      }
+      const way = describeWay({ steps: path.steps, choices: path.choices, exit: "otherwise" });
+      const found = options.coverage?.find(item => item.decision === decision.id && item.way === way);
+      if (found !== undefined) coverage.push(found);
+      const result = `n${id++}`;
+      nodes++;
+      body.push(`    ${arrow()} ${result}["${label(resultText(path.value))}"]`);
+      if (found?.status === "gap" || found?.status === "answer owed") open.push(result);
+      else if (found?.status === "no row owed") impossible.push(result);
+      if (nodes > maxNodes) return { status: "refused", reason: `more than ${maxNodes} nodes were needed to draw the model, so the diagram is not drawn; raise maxNodes (--max-nodes) or split the model into smaller ones` };
+    }
+    lines.push(`  subgraph ${start}s["${label(decision.id)}"]`, ...body, "  end");
+  }
+  if (lines.length === 0) return { status: "refused", reason: `${notes.length === 0 ? "the implementation has no cases" : notes.join("; ")}; there is no model to draw` };
+  const styles = [
+    ...open.length === 0 ? [] : ["  classDef open stroke-dasharray: 4 3,stroke:#c0392b", `  class ${open.join(",")} open`],
+    ...impossible.length === 0 ? [] : ["  classDef impossible stroke:#999,color:#999", `  class ${impossible.join(",")} impossible`],
+  ];
+  return { status: "drawn", text: `flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
 }

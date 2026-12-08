@@ -886,6 +886,10 @@ A table of states and commands is hard to read as text. `chisel diagram <file>` 
 
 The diagram draws what the exploration reached and is not a claim that the laws hold; a draw is cut off, never partial: where a limit stops the exploration the diagram is refused instead of drawn from the states seen so far.
 
+### The choices of a model as a flowchart
+
+`chisel diagram <file> --kind decision` (`diagramDecision(implementation, { coverage })` in `@toiroakr/chisel/verification`) draws each `model()` of an implementation as a Mermaid `flowchart`: every `choose` is a diamond holding its condition in the words `check` uses, its `yes` and `no` outcomes are the arrows, and each result is a box (`result=add(1, 0), effects=[]`). A model with several independent choices draws the later one under each outcome of the earlier one, one box per way, so the boxes are exactly the ways `check` counts. The CLI runs `check` first and passes its `measures.rules` as `coverage`: a way no example takes (`gap`, `answer owed`) is drawn dashed in red, and one no input can take (`no row owed`) greyed out, so a reader sees at a glance which outcomes the examples never reach. A decision written with guards instead of `model()` is named in a `%% note:` and not drawn. The diagram is refused above `--max-nodes` (default 40), and `--behavior` picks one behavior in a file with several.
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.
