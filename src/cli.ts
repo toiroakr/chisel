@@ -431,7 +431,7 @@ const diagramCommand = defineCommand({
   }),
   run: async args => {
     if (args.kind === "data") {
-      const behaviors = [...new Set((await loadTargets(args.file, args.behavior)).map(target => target.specification.examples.behavior))];
+      const behaviors = [...new Set((await loadTargets(args.file, args.behavior, true)).map(target => target.specification.examples.behavior))];
       if (behaviors.length === 0) throw new Error(`${args.file} exports no behavior to draw`);
       const schemas: Record<string, AnySchema> = {};
       for (const behavior of behaviors) {

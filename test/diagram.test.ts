@@ -385,7 +385,8 @@ describe("diagramData", () => {
     if (refused.status !== "refused") return;
     expect(refused.reason).toContain("5 entities");
     expect(refused.reason).toContain("maxNodes");
-    expect(refused.reason).toMatch(/fewer schemas|--behavior/);
+    expect(refused.reason).toContain("fewer schemas");
+    expect(refused.reason).toContain("--behavior");
   });
 
   it("refuses a node limit that is not a positive integer", () => {
