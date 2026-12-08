@@ -250,7 +250,7 @@ export type DecisionDiagram =
   | { readonly status: "refused"; readonly reason: string };
 
 // A result is written the way a way is: a record by its fields, a computation by its operator and operands. A bound local is replaced by the value it was bound to, so what a result reads of it is shown.
-function resultText(value: unknown, bound: ReadonlyMap<string, unknown> = new Map()): string {
+export function resultText(value: unknown, bound: ReadonlyMap<string, unknown> = new Map()): string {
   // A term is a Proxy that holds no entries, so it is read before anything is taken apart as a record.
   if (isTerm(value)) {
     const path = positionData(value)?.path;
@@ -271,7 +271,7 @@ function resultText(value: unknown, bound: ReadonlyMap<string, unknown> = new Ma
 }
 
 // The iterations some way into the model reaches, as `eachWayOf` lists them: one no choice around it lets an input reach has no body to draw.
-function reachable(expression: unknown): readonly ReturnType<typeof iterationsOf>[number][] {
+export function reachable(expression: unknown): readonly ReturnType<typeof iterationsOf>[number][] {
   const entries: IterationEntry[] = [];
   let listed = true;
   for (const entry of iterationEntries(expression)) {

@@ -175,6 +175,20 @@ describe("chisel machines", () => {
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);
   });
+  it("writes a decision table with diagram --kind table", async () => {
+    const file = fixture("examples/verified.spec.ts");
+    const drawn = await run(["diagram", file, "--kind", "table"]);
+    expect(drawn.exitCode).toBe(0);
+    expect(stdoutOf(drawn)).toContain("| Input case | Condition | Result | Example rows |");
+    expect(stdoutOf(drawn)).toContain("$.first == true holds and $.second == true fails");
+    expect(stdoutOf(drawn)).toContain("a row takes it");
+    const several = await run(["diagram", fixture("examples/equivalent.spec.ts"), "--kind", "table"]);
+    expect(several.exitCode).toBe(0);
+    expect(stdoutOf(several)).toContain("(implementation 2)");
+    const limited = await run(["diagram", file, "--kind", "table", "--max-nodes", "2"]);
+    expect(limited.exitCode).toBe(1);
+    expect(String(limited.error?.message)).toMatch(/maxRows/);
+  });
   it("draws the data of the behaviors as an entity-relationship diagram with diagram --kind data", async () => {
     const file = fixture("examples/order-cancellation.spec.ts");
     const drawn = await run(["diagram", file, "--kind", "data"]);

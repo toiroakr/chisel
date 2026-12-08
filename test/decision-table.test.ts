@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+
+// Two cases of the input: `expired` is decided by a model that chooses, `pending` by a model that does not,
+// `gone` has no case written at all, and `legacy` is decided by code the table cannot read.
+const Input = c.variants("kind", {
+  expired: c.object({ big: c.boolean() }),
+  pending: c.object({}),
+  gone: c.object({}),
+  legacy: c.object({}),
+});
+const decide = c.behavior("decide", {
+  input: Input,
+  result: c.enum(["delete", "keep"] as const),
+  effects: c.variants("kind", {}),
+});
+const complete = c.implement(decide, {
+  cases: {
+    expired: c.model("expired", input => ({ result: c.choose(input.big.$eq(true), "delete" as const, "keep" as const), effects: [] })),
+    pending: c.model("pending", () => ({ result: "keep" as const, effects: [] })),
+    gone: c.todo("not decided"),
+    legacy: c.action("legacy", { run: () => ({ result: "keep" as const, effects: [] }) }),
+  },
+});
+// `implement` insists on every case, so a case that is not written is removed afterwards.
+const { gone: _gone, ...written } = complete.cases;
+const implementation = { ...complete, cases: written } as typeof complete;
+const examples = c.examples(decide, {
+  bigOne: { given: { kind: "expired", big: true }, expect: { result: "delete", effects: [] } },
+  waiting: { given: { kind: "pending" }, expect: { result: "keep", effects: [] } },
+  old: { given: { kind: "legacy" }, expect: { result: "keep", effects: [] } },
+});
+const specification = c.spec("decide", { implementation, examples });
+
+describe("decisionTable", () => {
+  it("writes one row per way of a model, with its condition and result", () => {
+    const table = v.decisionTable(specification);
+    const expired = table.rows.filter(row => row.inputCase === "expired");
+    expect(expired.map(row => row.condition)).toStrictEqual(["$.big == true holds", "$.big == true fails"]);
+    expect(expired.map(row => row.result)).toStrictEqual(['result="delete", effects=[]', 'result="keep", effects=[]']);
+    expect(table.rows.find(row => row.inputCase === "pending")?.condition).toBe("any input of this case");
+  });
+
+  it("names an input case no implementation case takes", () => {
+    const row = v.decisionTable(specification).rows.find(item => item.inputCase === "gone");
+    expect(row).toMatchObject({ condition: "no case is written for this input", result: "none" });
+  });
+
+  it("names a case that is still a todo", () => {
+    const row = v.decisionTable(c.spec("todo", { implementation: complete, examples })).rows.find(item => item.inputCase === "gone");
+    expect(row).toMatchObject({ condition: "not decided yet (todo)", result: "none" });
+  });
+
+  it("says when the condition is outside the model, and counts the rows of that case", () => {
+    const row = v.decisionTable(specification).rows.find(item => item.inputCase === "legacy");
+    expect(row?.condition).toContain("not written as a model");
+    expect(row?.examples).toBe("1 row");
+  });
+
+  it("tells, from what check reports, which ways an example row takes", async () => {
+    const report = await c.check(specification);
+    if (report.measures.rules.status === "unavailable") throw new Error("expected the ways measured");
+    const table = v.decisionTable(specification, { coverage: report.measures.rules.rules });
+    const expired = table.rows.filter(row => row.inputCase === "expired");
+    expect(expired.map(row => row.examples)).toStrictEqual(["a row takes it", "no row takes it"]);
+  });
+
+  it("renders a Markdown table with the cells escaped", () => {
+    const table = v.decisionTable(specification);
+    const lines = table.text.trimEnd().split("\n");
+    expect(lines[0]).toBe("| Input case | Condition | Result | Example rows |");
+    expect(lines[1]).toBe("| --- | --- | --- | --- |");
+    expect(lines).toHaveLength(2 + table.rows.length);
+    expect(v.decisionTable(specification).text).not.toMatch(/[^\\]\|\|/);
+  });
+
+  it("refuses a specification with no implementation", () => {
+    expect(() => v.decisionTable(c.spec("none", { examples }))).toThrow("no implementation");
+  });
+});

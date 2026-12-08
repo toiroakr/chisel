@@ -40,6 +40,7 @@ import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecifi
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
 import { diagramData, diagramDecision, diagramMachine, diagramTrace } from "./diagram.js";
+import { decisionTable } from "./decision-table.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -418,13 +419,13 @@ const diagramCommand = defineCommand({
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
-    kind: arg(z.enum(["state", "decision", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision) or the data of the behaviors (data)" }),
+    kind: arg(z.enum(["state", "decision", "table", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table) or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
     behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
-    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data)" }),
+    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
     maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
@@ -445,6 +446,28 @@ const diagramCommand = defineCommand({
       const diagram = diagramData(schemas, args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes });
       if (diagram.status === "refused") throw new Error(diagram.reason);
       const text = `${diagram.text}${diagram.notes.map(note => `%% note: ${note}\n`).join("")}`;
+      if (args.out === undefined) console.log(text.trimEnd());
+      else await writeFile(resolve(args.out), text);
+      return;
+    }
+    if (args.kind === "table") {
+      const targets = await loadTargets(args.file, args.behavior, true);
+      const written: string[] = [];
+      for (const target of targets) {
+        const implementations = [...new Set([...target.specification.implementation === undefined ? [] : [target.specification.implementation], ...target.implementations ?? []])];
+        for (const implementation of implementations) {
+          const specification = { ...target.specification, implementation };
+          const report = await check(specification);
+          const table = decisionTable(specification, {
+            ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
+            ...args.maxNodes === undefined ? {} : { maxRows: args.maxNodes },
+          });
+          const name = implementations.length > 1 ? `${implementation.behavior.name} (implementation ${implementations.indexOf(implementation) + 1})` : implementation.behavior.name;
+          written.push(`### ${name}\n\n${table.text}`);
+        }
+      }
+      if (written.length === 0) throw new Error(`${args.file} exports no implementation to tabulate`);
+      const text = written.join("\n");
       if (args.out === undefined) console.log(text.trimEnd());
       else await writeFile(resolve(args.out), text);
       return;
