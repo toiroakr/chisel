@@ -41,6 +41,7 @@ import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
 import { diagramData, diagramDecision, diagramMachine, diagramTrace } from "./diagram.js";
 import { decisionTable } from "./decision-table.js";
+import { exampleTable } from "./example-table.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -419,7 +420,7 @@ const diagramCommand = defineCommand({
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
-    kind: arg(z.enum(["state", "decision", "table", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table) or the data of the behaviors (data)" }),
+    kind: arg(z.enum(["state", "decision", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table), a table of the example rows with only the fields that change as columns (examples), or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
     behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
@@ -446,6 +447,15 @@ const diagramCommand = defineCommand({
       const diagram = diagramData(schemas, args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes });
       if (diagram.status === "refused") throw new Error(diagram.reason);
       const text = `${diagram.text}${diagram.notes.map(note => `%% note: ${note}\n`).join("")}`;
+      if (args.out === undefined) console.log(text.trimEnd());
+      else await writeFile(resolve(args.out), text);
+      return;
+    }
+    if (args.kind === "examples") {
+      const targets = await loadTargets(args.file, args.behavior, true);
+      const written = targets.map(target => `## ${target.specification.examples.behavior.name}\n\n${exampleTable(target.specification.examples, args.maxNodes === undefined ? {} : { maxRows: args.maxNodes }).text}`);
+      if (written.length === 0) throw new Error(`${args.file} exports no examples to tabulate`);
+      const text = written.join("\n");
       if (args.out === undefined) console.log(text.trimEnd());
       else await writeFile(resolve(args.out), text);
       return;

@@ -14,6 +14,8 @@ export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";
 export { diagramMachine, diagramDecision, diagramData, diagramTrace } from "./diagram.js";
 export type { Diagram, DiagramOptions, DecisionDiagram, DecisionDiagramOptions, DataDiagram, DataDiagramOptions, TraceDiagram, TraceDiagramOptions } from "./diagram.js";
+export { exampleTable } from "./example-table.js";
+export type { ExampleSection, ExampleTable } from "./example-table.js";
 export { decisionTable } from "./decision-table.js";
 export type { DecisionRow, DecisionTable, DecisionTableOptions } from "./decision-table.js";
 export { lintOverclaims } from "./explain-lint.js";
