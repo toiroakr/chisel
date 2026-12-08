@@ -555,3 +555,65 @@ describe("diagramTrace", () => {
     expect(() => v.diagramTrace(trace, { name: "m", maxSteps: 0 })).toThrow(/maxSteps/);
   });
 });
+
+function bothMachine() {
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), a: c.boolean(), b: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("both", {
+    state: State, command: Command,
+    initial: [true, false].flatMap(a => [true, false].map(b => ({ step: "start" as const, a, b }))),
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.a.$eq(true).$and(state.b.$eq(true)), "done", "held"), state.step),
+          a: state.a, b: state.b,
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+function scriptMachine() {
+  const State = c.object({ step: c.enum(["start", "script", "done"] as const), hasScript: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("script", {
+    state: State, command: Command,
+    initial: [{ step: "start", hasScript: true }, { step: "start", hasScript: false }],
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.hasScript.$eq(true), "script", "done"), state.step),
+          hasScript: state.hasScript,
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+describe("diagramMachine guards", () => {
+  it("tells arrows with one command and one source box apart by the state field the view hides", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("advance [hasScript = true]");
+    expect(diagram.text).toContain("advance [hasScript = false]");
+    expect(diagram.text).toContain("is the condition");
+  });
+
+  it("writes the fields together when no single field decides, and says when it cuts a long condition", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/--> s\d: advance \[a = true and b = true\]/);
+    expect(diagram.text).toMatch(/--> s\d: advance \[(a = false|b = false)/);
+  });
+
+  it("writes no guard where a command has one way out of a box", () => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toMatch(/\[[^\]]* = /);
+    expect(diagram.text).not.toContain("is the condition");
+  });
+});
