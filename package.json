@@ -1,6 +1,6 @@
 {
   "name": "@toiroakr/chisel",
-  "version": "0.4.18",
+  "version": "0.4.19",
   "description": "Progressive executable specifications for TypeScript",
   "type": "module",
   "bin": {
