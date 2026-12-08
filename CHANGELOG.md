@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.4.20
+
+### Patch Changes
+
+- 6d273e3: `chisel check` and `chisel diagram --kind examples` now use a bare exported `c.examples(...)` as the examples of its behavior when no specification names that behavior, instead of pairing the behavior with an empty example set.
+
 ## 0.4.19
 
 ### Patch Changes
