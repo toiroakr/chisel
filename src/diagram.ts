@@ -32,6 +32,8 @@ export interface DiagramOptions<State> {
   readonly maxOutcomes?: number;
   // Also draw a command that leaves the state as it was, as a loop marked `no change`.
   readonly showRefusals?: boolean;
+  // Draw the legend (default true): what a plain, dashed and red box and a loop arrow mean, and what the values in a box are.
+  readonly legend?: boolean;
 }
 
 export type Diagram =
@@ -40,12 +42,36 @@ export type Diagram =
 
 const json = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
 
+// A record is written as its values alone, in field order: a field name in front of each (`step=Start`) makes a box read like a log line, and what the fields are is said once in the legend.
+const compactValues = (value: unknown, wording: (key: string | undefined, item: string) => string): string => {
+  if (typeof value === "string") return wording(undefined, value);
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    return Object.entries(value).map(([key, item]) => typeof item === "string" ? wording(key, item) : json(item)).join(", ");
+  }
+  return json(value);
+};
+
+// The trace diagram keeps the field names: a counterexample states what each field held.
 const compact = (value: unknown): string => {
   if (typeof value === "string") return value;
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     return Object.entries(value).map(([key, item]) => `${key}=${typeof item === "string" ? item : json(item)}`).join(", ");
   }
   return json(value);
+};
+
+interface Fields {
+  readonly [key: string]: { readonly labels?: { readonly [value: string]: string | undefined }; readonly values?: readonly string[]; readonly description?: string } | undefined;
+}
+
+// The state schema's fields, for the label an enum gives a value and the description a field carries.
+const fieldsOf = (schema: unknown): Fields => {
+  const shape = (schema as { readonly shape?: Fields } | undefined)?.shape ?? {};
+  // An optional field's labels and values are its inner schema's; its description is its own, which `optional()` carries up.
+  return Object.fromEntries(Object.entries(shape).map(([key, field]) => {
+    const inner = (field as { readonly kind?: string; readonly schema?: Fields[string] } | undefined);
+    return [key, inner?.kind === "optional" && inner.schema !== undefined ? { ...inner.schema, ...(field?.description === undefined ? {} : { description: field.description }) } : field];
+  }));
 };
 
 // Mermaid ends a line at `;` or a newline and a name at a double quote, so a label is written without them.
@@ -73,11 +99,24 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   if (!commands.exhaustive) notes.push(`the commands were not all listed (more than domainLimit ${domainLimit}), so a command the diagram lacks may exist`);
   const view = options.view ?? ((state: State) => state);
   const nodeTexts: string[] = [];
+  const fields = fieldsOf(machine.state);
+  // A value is worded by its enum's label; a view that is a bare string has no field to look it up under, so it is read as the one field whose enum holds it.
+  const wording = (key: string | undefined, item: string): string => {
+    if (key !== undefined) return fields[key]?.labels?.[item] ?? item;
+    const holders = [...Object.values(fields), machine.state as Fields[string]].filter(field => field?.values?.includes(item) === true);
+    return holders.length === 1 ? holders[0]!.labels?.[item] ?? item : item;
+  };
+  // A node is told apart by the view as written (field names included), never by the words drawn in it: two labels may read alike, and a value may hold the `, ` that separates them.
+  const nodeIdentities: string[] = [];
+  const nodeViews: unknown[] = [];
   const nodeOf = (state: State): number => {
-    const text = compact(view(state));
-    const found = nodeTexts.indexOf(text);
+    const shown = view(state);
+    const identity = compact(shown);
+    const found = nodeIdentities.indexOf(identity);
     if (found >= 0) return found;
-    nodeTexts.push(text);
+    nodeIdentities.push(identity);
+    nodeViews.push(shown);
+    nodeTexts.push(compactValues(shown, wording));
     return nodeTexts.length - 1;
   };
   const keys = stateKeys();
@@ -167,6 +206,23 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
   const lines = ["stateDiagram-v2"];
+  let legendStyles: { id: string; text: string; style?: string }[] = [];
+  const dashed = [...stopped].filter(node => !violated.has(node));
+  if (options.legend !== false) {
+    const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
+    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: "a state the machine reaches" }];
+    if (keys.length > 0) entries.push({ id: "legendFields", text: `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
+    if (dashed.length > 0) entries.push({ id: "legendStopped", text: "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
+    if (violated.size > 0) entries.push({ id: "legendViolated", text: "a red box breaks a law", style: "violated" });
+    lines.push('    state "legend" as legend {');
+    for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
+    if (shown.some(edge => edge.from === edge.to)) {
+      lines.push('        state "an arrow back to the same box is a command that leaves that box as it is: the state is unchanged, or only what the view hides changed" as legendLoop');
+      lines.push("        legendLoop --> legendLoop");
+    }
+    lines.push("    }");
+    legendStyles = entries.filter(entry => entry.style !== undefined);
+  }
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
   for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`);
@@ -174,11 +230,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
   }
-  const dashed = [...stopped].filter(node => !violated.has(node));
   if (dashed.length > 0) {
     lines.push("    classDef stopped stroke-dasharray: 4 4");
     for (const node of dashed) lines.push(`    class s${node} stopped`);
   }
+  for (const entry of legendStyles) lines.push(`    class ${entry.id} ${entry.style}`);
   return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: nodeCount, edges: shown.length, violations, notes };
 }
 
