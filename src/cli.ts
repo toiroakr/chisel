@@ -39,6 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
+import { diagramMachine } from "./diagram.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -408,6 +409,42 @@ const explainCommand = defineCommand({
     }
     if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
     else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
+  },
+});
+
+const diagramCommand = defineCommand({
+  name: "diagram",
+  description: "Draw the reachable states of each machine as a Mermaid state diagram: commands are the arrows, a state that breaks an invariant is marked with the shortest way to it",
+  args: z.object({
+    file: fileArg,
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
+    name: arg(z.string().optional(), { description: "The machine to draw" }),
+    view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
+    out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
+    showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
+    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60)" }),
+    maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
+  }),
+  run: async args => {
+    const machines = await loadSpecifications(args.file, args.name);
+    const fields = args.view === undefined ? undefined : args.view.split(",").map(field => field.trim()).filter(field => field !== "");
+    const view = fields === undefined ? undefined : (state: unknown) => {
+      const record = state as Record<string, unknown>;
+      return fields.length === 1 ? record[fields[0]!] : Object.fromEntries(fields.map(field => [field, record[field]]));
+    };
+    const drawn = machines.map(declaration => {
+      const diagram = diagramMachine(declaration, {
+        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals,
+        ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
+        ...args.maxStates === undefined ? {} : { maxStates: args.maxStates },
+      });
+      if (diagram.status === "refused") throw new Error(`${declaration.name}: ${diagram.reason}`);
+      const notes = [...diagram.violations.map(reason => `%% violated: ${reason}`), ...diagram.notes.map(note => `%% note: ${note}`)];
+      return `${machines.length > 1 ? `%% ${declaration.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`;
+    });
+    const text = drawn.join("\n");
+    if (args.out === undefined) console.log(text.trimEnd());
+    else await writeFile(resolve(args.out), text);
   },
 });
 
@@ -783,6 +820,7 @@ export const cli = defineCommand({
     docs: docsCommand,
     "model-check": modelCheckCommand,
     explain: explainCommand,
+    diagram: diagramCommand,
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
     "run-machine": runMachineCommand,

@@ -877,6 +877,15 @@ A report written about the result (by a person or by an agent) can claim more th
 
 The package also ships an agent skill for this conversation, [`skills/chisel-explain/SKILL.md`](skills/chisel-explain/SKILL.md): it starts from the explanation, has the reader say which bug classes matter and judge the example cases, goes through the changes no law noticed, ends with the unchecked list and lints the written report.
 
+A table of states and commands is hard to read as text. `chisel diagram <file>` (`diagramMachine(specification, options)` in `@toiroakr/chisel/verification`) explores the machine and writes its reachable states as a Mermaid `stateDiagram-v2`: each state is a node, each command an arrow labelled with its tag and, where `requires` declares one, the precondition in the words `explain` uses. A command that leaves the state as it was is left out (`--show-refusals` draws it as a loop marked `no change`). A command that changes the state but not the node (because of the view) is a loop on the node.
+
+- **Folding states.** Without a view every state is a node, written as `field=value, ...`, and the diagram is refused above the node limit (`--max-nodes`, default 60) with a message naming the ways out: a view, a declared `symmetry`, or a higher limit. `--view phase` (the option `view: state => state.phase` in the library; the CLI takes comma separated state fields) folds the states by the value of the view, so an order with a hundred quantities reads as its few phases. Exploration is capped by `--max-states` (default 10000), counted before the view folds them.
+- **Violations.** A state that breaks an invariant, or a step that breaks a transition law or a precondition, is styled `violated`, and the arrows of the shortest run to the first one are labelled `counterexample 1:`, `counterexample 2:` and so on. `diagram.violations` lists the reasons, and the CLI prints each as a `%%` comment after the diagram.
+- **Effects that fail or die.** An effect that fails (and, with `crashes`, a command that dies) is an arrow labelled `<command>, <effect> failed` or `<command>, died ...` to the state the machine is left in, drawn with a dashed outline.
+- `--out <file>` writes the diagram to a file (for example a `.mmd` file a README embeds), and with several machines in one file `--name` picks one.
+
+The diagram draws what the exploration reached and is not a claim that the laws hold; a draw is cut off, never partial: where a limit stops the exploration the diagram is refused instead of drawn from the states seen so far.
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.
