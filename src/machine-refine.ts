@@ -124,7 +124,10 @@ class Registry<T> {
     if (found === undefined) this.known.set(state, found = this.identityOf(state));
     return found;
   }
+  // How many keys were computed (and, with `hashed`, hashed): a state looked up counts whether or not it was kept, which is what a collision bound is over.
+  keysComputed = 0;
   private identityOf(state: T): { readonly key: string; readonly plain: boolean; readonly image: T } {
+    this.keysComputed++;
     const found = this.options.canonical === undefined ? { ...this.keys.of(state), image: state } : canonicalOf(this.options.canonical, (item: T) => this.keys.of(item), state);
     // As `checkMachine`'s fingerprint does, a state that is no plain data is told apart by its hash too, so the memory is bounded and two states with one hash are one.
     return this.options.hashed === true ? { ...found, key: fingerprint(found.key), plain: true } : found;
@@ -310,7 +313,7 @@ function refine<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: A
     return updateGap(symmetries, detailed, { laws: [], transitions: [], requires: {}, tagOf: () => undefined, limits: { maxCommands, maxOutcomes, crashes: abstraction.crashes?.detailed === true } }, state, detailedCommands.values as DetailedCommand[]);
   };
   let transitions = 0;
-  const counts = () => ({ states: queue.length, transitions, coarseStates: coarseList.length, hashed: queue.length + images.length });
+  const counts = () => ({ states: queue.length, transitions, coarseStates: coarseList.length, hashed: seen.keysComputed + imaged.keysComputed });
   const broken = (failure: RefinementFailure, counterexample: RefinementCounterexample<Detailed, DetailedCommand, Coarse>): Counted<Detailed, DetailedCommand, Coarse> =>
     ({ status: "broken", ...counts(), failure, reason: counterexample.reason, counterexample });
 
