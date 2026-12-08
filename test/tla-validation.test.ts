@@ -149,6 +149,16 @@ describe("the translation is checked against the TypeScript it came from", () =>
     expect(outcome.mismatches.map(item => item.invariant)).toStrictEqual(["at most three", "at most three", "at most three"]);
   });
 
+  it("reports a mismatch on a state of big integers instead of throwing", async () => {
+    const machine = c.machine("wide", { state: c.int64().min(0n).max(1n), command: B, initial: [0n],
+      update: (s: any, k: any) => ({ state: c.choose(k.$eq(true), s, s) }) });
+    const spec = v.specifyMachine(machine, { invariants: [holdsOf("small", s => s.$lte(1n))] });
+    const report = await v.checkMachineTla(spec, { validate: async (specification, module) =>
+      validateTranslation(specification, { ...module, source: module.source.replace(/^Inv0 == .*/m, "Inv0 == FALSE") }) });
+    expect(report.status).toBe("mismatch");
+    expect(report.reason).toMatch(/TypeScript reads the invariant small as TRUE and the translation as FALSE/);
+  });
+
   it("agrees when the invariants are translated as TypeScript reads them, and reports the broken ones too", async () => {
     const machine = c.machine("overflow", { state: c.int().min(0).max(3), command: B, initial: [0],
       update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(2)), s.$plus(1), s) }) });

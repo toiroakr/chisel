@@ -64,7 +64,7 @@ evaluator for TLA+) is trusted as the checker of TLC's semantics; it is not itse
 
 - **The rendering** of expressions into the text `tla-ts` reads (`src/tla.ts`, `Compiler`) is covered by the translation validation of
   `src/tla-validate.ts`, which compares the translated `Step` with `evaluateCommand` for the reachable states and commands, and each translated invariant
-  (`Inv0`, …) with TypeScript's `checks` on every reachable state, so a state one reads as breaking an invariant and the other as keeping it is a `mismatch`
+  (`Inv0`, …) with TypeScript's `checks` on the states of its walk, so a state one reads as breaking an invariant and the other as keeping it is a `mismatch`
   in either direction. A bug in the printer shows there, not in a theorem. `Machine.Complete`, `Machine.CComplete` and `Machine.IComplete` are the hypotheses this validation checks; a report whose
   `validation.status` is `sampled` checked a spread of the pairs, which does not establish them (the invariants are compared on every reachable state the walk found, up to the limit on states), and
   `checkInterleavingsTla` attaches the same record where the commands can be enumerated, though it compares only `Step`, the domains and the invariants, not the lines the interleavings module adds.
