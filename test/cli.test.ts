@@ -79,6 +79,18 @@ describe("chisel check", () => {
     expect(stdoutOf(result)).toMatch(/実装\s+なし/);
   });
 
+  it("uses a bare exported example set as the examples of its behavior", async () => {
+    const checked = await run(["check", fixture("test/fixtures/bare-examples.ts")]);
+    expect(checked.exitCode).toBe(0);
+    expect(stdoutOf(checked)).not.toMatch(/no example rows/);
+    expect(stdoutOf(checked)).toMatch(/specified/);
+    const drawn = await run(["diagram", fixture("test/fixtures/bare-examples.ts"), "--kind", "examples"]);
+    expect(drawn.exitCode).toBe(0);
+    expect(stdoutOf(drawn)).not.toContain("no example rows");
+    expect(stdoutOf(drawn)).toContain("| two |");
+    expect(stdoutOf(drawn)).toContain("| three |");
+  });
+
   it("lists unanswered examples and failures in the report", async () => {
     const result = await run(["check", fixture("test/fixtures/gap-coverage.ts")]);
     const stdout = stdoutOf(result);

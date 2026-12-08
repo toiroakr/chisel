@@ -59,6 +59,7 @@ import { reportDocument } from "./report-json.js";
 import { diagnosticLine, diagnostics, findDiagnostic, formatDiagnostic, searchDiagnostics } from "./diagnostics.js";
 import type {
   AdequacyReport,
+  ExampleSet,
   BorderCoverage,
   CoverageStatus,
   GeneratedExample,
@@ -1025,14 +1026,22 @@ async function loadTargets(file: string, behavior?: string, includeImplementatio
     });
   }
 
+  const bareRows = new Map<AnyBehavior, ExampleSet<AnyBehavior>[]>();
+  for (const value of Object.values(module)) {
+    if (!isExampleSet(value)) continue;
+    bareRows.set(value.behavior, [...(bareRows.get(value.behavior) ?? []), value]);
+    if (!exportedBehaviors.has(value.behavior)) exportedBehaviors.set(value.behavior, toIdentifier(value.behavior.name));
+  }
+
   for (const [definition, binding] of exportedBehaviors) {
     if (referenced.has(definition)) {
       continue;
     }
+    const exportedSets = [...new Set(bareRows.get(definition) ?? [])];
     targets.push({
       behaviorBinding: binding,
       specification: spec(definition.name, {
-        examples: examples(definition, {}),
+        examples: exportedSets.length === 0 ? examples(definition, {}) : { ...exportedSets[0]!, rows: exportedSets.flatMap(set => set.rows) },
       }),
       synthesized: true,
     });
@@ -1057,6 +1066,10 @@ async function loadTargets(file: string, behavior?: string, includeImplementatio
     return selected;
   }
   return loaded;
+}
+
+function isExampleSet(value: unknown): value is ExampleSet<AnyBehavior> {
+  return typeof value === "object" && value !== null && (value as Readonly<Record<string, unknown>>).kind === "example-set" && isBehavior((value as Readonly<Record<string, unknown>>).behavior);
 }
 
 function formatReport(report: AdequacyReport): string {
