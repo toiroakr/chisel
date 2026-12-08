@@ -39,7 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramDecision, diagramMachine } from "./diagram.js";
+import { diagramData, diagramDecision, diagramMachine } from "./diagram.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -414,22 +414,33 @@ const explainCommand = defineCommand({
 
 const diagramCommand = defineCommand({
   name: "diagram",
-  description: "Draw a Mermaid diagram: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) or the choices of each model() as a flowchart (--kind decision)",
+  description: "Draw a Mermaid diagram: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
-    kind: arg(z.enum(["state", "decision"]).default("state"), { description: "What to draw: the states of a machine (state) or the choices of a model (decision)" }),
+    kind: arg(z.enum(["state", "decision", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision) or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
-    behavior: arg(z.string().optional(), { description: "The behavior whose model to draw (--kind decision)" }),
+    behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
-    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions)" }),
+    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
     maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
   }),
   run: async args => {
+    if (args.kind === "data") {
+      const behaviors = [...new Set((await loadTargets(args.file, args.behavior)).map(target => target.specification.examples.behavior))];
+      if (behaviors.length === 0) throw new Error(`${args.file} exports no behavior to draw`);
+      const schemas = Object.fromEntries(behaviors.flatMap(behavior => [["input", behavior.input], ["result", behavior.result], ["effects", behavior.effects]].map(([part, schema]) => [`${behavior.name}.${part as string}`, schema as AnySchema])));
+      const diagram = diagramData(schemas, args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes });
+      if (diagram.status === "refused") throw new Error(diagram.reason);
+      const text = `${diagram.text}${diagram.notes.map(note => `%% note: ${note}\n`).join("")}`;
+      if (args.out === undefined) console.log(text.trimEnd());
+      else await writeFile(resolve(args.out), text);
+      return;
+    }
     if (args.kind === "decision") {
       const targets = await loadTargets(args.file, args.behavior, true);
       const drawn: string[] = [];

@@ -11,7 +11,10 @@ import type { AnySchema } from "./schema.js";
 import { stateKeys } from "./state-key.js";
 import type { IterationEntry } from "./model.js";
 import { describeOperand, independentParts, isIteration, iterationEntries, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
-import { describeRule, describeTerm, isTerm, positionData } from "./rule.js";
+import { describeLiteral, describeRule, describeTerm, isTerm, positionData } from "./rule.js";
+import { DATA } from "./data.js";
+import { decimalLabel } from "./schema.js";
+import type { DecimalSchema } from "./schema.js";
 import { describeWay, WAY_LIMIT } from "./ways.js";
 import type { Way } from "./ways.js";
 import type { AnyImplementation } from "./behavior.js";
@@ -298,4 +301,110 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
     ...impossible.length === 0 ? [] : ["  classDef impossible stroke:#999,color:#999", `  class ${impossible.join(",")} impossible`],
   ];
   return { status: "drawn", text: `flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
+}
+
+export interface DataDiagramOptions {
+  // The most entities drawn (default 40); past it the diagram is refused, since a picture that large explains nothing.
+  readonly maxNodes?: number;
+}
+
+export type DataDiagram =
+  | { readonly status: "drawn"; readonly text: string; readonly nodes: number; readonly edges: number; readonly notes: readonly string[] }
+  | { readonly status: "refused"; readonly reason: string };
+
+type Shaped = AnySchema & { readonly shape: Readonly<Record<string, AnySchema>> };
+
+// What the schemas declare, as an erDiagram: an object is an entity, a sum is one entity per case, and an object a field holds, a list or record of objects or a sum field is an edge.
+// Constraints sit in the comment of the field they bound; an invariant over several fields has no field to sit in, so it is a note.
+export function diagramData(schemas: Readonly<Record<string, AnySchema>>, options: DataDiagramOptions = {}): DataDiagram {
+  const maxNodes = positiveLimit(options.maxNodes, 40, "maxNodes");
+  const entities = new Map<string, string[]>();
+  const edges = new Set<string>();
+  const notes: string[] = [];
+  const own = new Map<AnySchema, string>();
+  const quoted = (name: string) => `"${label(name)}"`;
+  const word = (text: string) => label(text).replace(/\s+/g, "_") || "_";
+  const dataName = (schema: AnySchema): string | undefined => DATA in schema ? (schema as unknown as { name: string }).name : undefined;
+  const nameOf = (schema: AnySchema, fallback: string) => dataName(schema) ?? own.get(schema) ?? fallback;
+  const rulesOf = (schema: AnySchema) => schema.invariants.map(rule => describeRule(rule));
+  const noteInvariants = (entity: string, schema: AnySchema) => { for (const text of rulesOf(schema)) notes.push(`${entity}: ${text}`); };
+
+  const leafOf = (schema: AnySchema): { readonly type: string; readonly parts: string[] } => {
+    const rules = rulesOf(schema);
+    switch (schema.kind) {
+      case "decimal": return { type: decimalLabel(schema as DecimalSchema), parts: rules };
+      case "enum": {
+        const labels = (schema as { labels?: Readonly<Record<string, string>> }).labels ?? {};
+        const values = (schema as unknown as { values: readonly unknown[] }).values;
+        return { type: "enum", parts: [`one of ${values.map(value => `${describeLiteral(value)}${labels[String(value)] === undefined ? "" : ` (${labels[String(value)]})`}`).join(", ")}`, ...rules] };
+      }
+      case "literal": return { type: "literal", parts: [describeLiteral((schema as unknown as { value: unknown }).value), ...rules] };
+      default: return { type: schema.kind, parts: rules };
+    }
+  };
+
+  const row = (type: string, key: string, parts: readonly string[]): string => {
+    const comment = parts.filter(part => part !== "").map(label).join("; ");
+    return `${type} ${word(key)}${comment === "" ? "" : ` "${comment}"`}`;
+  };
+
+  const edge = (from: string, to: string, arrow: string, text: string) => edges.add(`${quoted(from)} ${arrow} ${quoted(to)} : ${quoted(text)}`);
+
+  const drawObject = (entity: string, schema: AnySchema): void => {
+    if (entities.has(entity)) return;
+    const rows: string[] = [];
+    entities.set(entity, rows);
+    noteInvariants(entity, schema);
+    for (const [key, field] of Object.entries((schema as Shaped).shape)) drawField(entity, rows, key, field);
+  };
+
+  const drawSum = (base: string, schema: AnySchema): string[] => {
+    const { discriminant, variants } = schema as unknown as { discriminant: string; variants: Readonly<Record<string, AnySchema>> };
+    if (!entities.has(`${base}@${Object.keys(variants)[0]}`)) noteInvariants(base, schema);
+    return Object.entries(variants).map(([tag, variant]) => {
+      const entity = `${base}@${tag}`;
+      if (!entities.has(entity)) {
+        drawObject(entity, variant);
+        if (!Object.hasOwn((variant as Shaped).shape, discriminant)) entities.get(entity)!.unshift(row("literal", discriminant, [describeLiteral(tag)]));
+      }
+      return entity;
+    });
+  };
+
+  const drawField = (owner: string, rows: string[], key: string, declared: AnySchema): void => {
+    const optional = declared.kind === "optional";
+    const inner = optional ? (declared as unknown as { schema: AnySchema }).schema : declared;
+    const described = declared.description ?? inner.description ?? "";
+    const left = optional ? ["may be left out"] : [];
+    const container = inner.kind === "array" || inner.kind === "record";
+    const element = !container ? inner : (inner.kind === "array" ? (inner as unknown as { element: AnySchema }).element : (inner as unknown as { value: AnySchema }).value);
+    const held = element.kind === "optional" ? (element as unknown as { schema: AnySchema }).schema : element;
+    const where = `${owner}.${key}${inner.kind === "array" ? "[]" : inner.kind === "record" ? "{}" : ""}`;
+    if (held.kind === "object") {
+      const target = nameOf(held, where);
+      drawObject(target, held);
+      edge(owner, target, container ? "||--o{" : optional ? "||--o|" : "||--||", container ? [key, ...rulesOf(inner)].join(", ") : key);
+    } else if (held.kind === "variants") {
+      for (const target of drawSum(nameOf(held, where), held)) edge(owner, target, container ? "||--o{" : "||--o|", container ? [key, ...rulesOf(inner)].join(", ") : key);
+    } else if (container) {
+      const leaf = leafOf(held);
+      rows.push(row(inner.kind, key, [described, `of ${[leaf.type, ...leaf.parts].join(" ")}`, ...rulesOf(inner), ...left]));
+    } else {
+      const leaf = leafOf(inner);
+      rows.push(row(leaf.type, key, [described, ...leaf.parts, ...left]));
+    }
+  };
+
+  for (const [key, schema] of Object.entries(schemas)) own.set(schema, dataName(schema) ?? key);
+  for (const [key, schema] of Object.entries(schemas)) {
+    const entity = nameOf(schema, key);
+    if (schema.kind === "object") drawObject(entity, schema);
+    else if (schema.kind === "variants") drawSum(entity, schema);
+    else notes.push(`${key}: its type is ${schema.kind}, not an object or a sum, so there is no entity to draw`);
+  }
+  if (entities.size > maxNodes) {
+    return { status: "refused", reason: `the schemas make ${entities.size} entities, more than the ${maxNodes} a diagram can show; draw fewer schemas (for example one behavior, --behavior) or raise maxNodes (--max-nodes)` };
+  }
+  const lines = ["erDiagram", ...[...entities].flatMap(([entity, rows]) => rows.length === 0 ? [`  ${quoted(entity)}`] : [`  ${quoted(entity)} {`, ...rows.map(item => `    ${item}`), "  }"]), ...[...edges].map(item => `  ${item}`)];
+  return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: entities.size, edges: edges.size, notes };
 }

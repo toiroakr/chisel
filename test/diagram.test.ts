@@ -271,3 +271,114 @@ describe("diagramDecision", () => {
     expect(diagram.text).toContain("-->|yes|");
   });
 });
+
+describe("diagramData", () => {
+  const Customer = c.data("Customer", c.object({
+    id: c.string().min(1).describe("the key"),
+    tier: c.enum(["basic", "gold"] as const, { labels: { basic: "default", gold: "10 percent off" } }),
+    note: c.string().optional(),
+  }));
+
+  it("draws an object as an entity whose fields carry their constraint in words", () => {
+    const diagram = v.diagramData({ Customer });
+    expect(diagram.status).toBe("drawn");
+    if (diagram.status !== "drawn") return;
+    expect(diagram.text.startsWith("erDiagram\n")).toBe(true);
+    expect(diagram.nodes).toBe(1);
+    expect(diagram.text).toContain('"Customer" {');
+    expect(diagram.text).toContain('string id "the key; length($) >= 1"');
+    expect(diagram.text).toContain(`enum tier "one of 'basic' (default), 'gold' (10 percent off)"`);
+    expect(diagram.text).toContain('string note "may be left out"');
+  });
+
+  it("draws a sum as one entity per case, each carrying the tag it is told apart by", () => {
+    const Payment = c.variants("kind", {
+      card: c.object({ number: c.string() }),
+      cash: c.object({ change: c.int().min(0) }),
+    });
+    const diagram = v.diagramData({ Payment });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.nodes).toBe(2);
+    expect(diagram.text).toContain('"Payment@card" {');
+    expect(diagram.text).toContain('"Payment@cash" {');
+    expect(diagram.text).toContain(`literal kind "'card'"`);
+    expect(diagram.text).toContain(`literal kind "'cash'"`);
+    expect(diagram.text).toContain('integer change "$ >= 0"');
+  });
+
+  it("draws a nested object, an optional one, a list of objects and a sum field as edges", () => {
+    const Address = c.data("Address", c.object({ city: c.string() }));
+    const Line = c.object({ sku: c.string(), quantity: c.int().min(1) });
+    const Payment = c.variants("kind", { card: c.object({ number: c.string() }), cash: c.object({}) });
+    const Order = c.object({
+      shipTo: Address,
+      billTo: (Address as unknown as { optional(): c.AnySchema }).optional(),
+      lines: c.array(Line).min(1),
+      payment: Payment,
+      tags: c.array(c.string()),
+    });
+    const diagram = v.diagramData({ Order });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    // Address is one entity, however many fields hold it.
+    expect(diagram.text.match(/"Address" \{/g)).toHaveLength(1);
+    expect(diagram.text).toContain('"Order" ||--|| "Address" : "shipTo"');
+    expect(diagram.text).toContain('"Order" ||--o| "Address" : "billTo"');
+    expect(diagram.text).toMatch(/"Order" \|\|--o\{ "Order\.lines\[\]" : "lines.*>= 1.*"/);
+    expect(diagram.text).toContain('"Order" ||--o| "Order.payment@card" : "payment"');
+    expect(diagram.text).toContain('"Order" ||--o| "Order.payment@cash" : "payment"');
+    // A list of plain values is an attribute, not an entity.
+    expect(diagram.text).toMatch(/array tags ".*of string.*"/);
+    expect(diagram.text).not.toContain('"Order.tags[]"');
+    // Order, Address, the lines and the two cases of the payment.
+    expect(diagram.nodes).toBe(5);
+    expect(diagram.edges).toBe(5);
+  });
+
+  it("draws a record of objects as an entity the record points to", () => {
+    const Seat = c.object({ row: c.int() });
+    const Room = c.object({ seats: c.record(Seat) });
+    const diagram = v.diagramData({ Room });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/"Room" \|\|--o\{ "Room\.seats\{\}" : "seats"/);
+  });
+
+  it("draws an entity of an object another root holds once, under the key of the root", () => {
+    const Address = c.object({ city: c.string() });
+    const Shop = c.object({ place: Address });
+    const diagram = v.diagramData({ Address, Shop });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.nodes).toBe(2);
+    expect(diagram.text).toContain('"Shop" ||--|| "Address" : "place"');
+  });
+
+  it("lists an invariant relating several fields as a note, since an entity has no place for it", () => {
+    const Stay = c.object({ start: c.int(), end: c.int() }).refine(s => s.start.$lt(s.end));
+    const diagram = v.diagramData({ Stay });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.notes).toStrictEqual([expect.stringContaining("Stay")]);
+    expect(diagram.notes[0]).toContain("start < $.end");
+  });
+
+  it("keeps characters Mermaid cannot read out of what it writes", () => {
+    const Odd = c.object({ "my key": c.string().describe('say "hi"; then leave') });
+    const diagram = v.diagramData({ Odd });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("my_key");
+    expect(diagram.text).toContain("say 'hi', then leave");
+  });
+
+  it("refuses past the node limit and names the ways out", () => {
+    const schemas = Object.fromEntries(Array.from({ length: 5 }, (_, index) => [`T${index}`, c.object({ a: c.int() })]));
+    expect(v.diagramData(schemas, { maxNodes: 5 }).status).toBe("drawn");
+    const refused = v.diagramData(schemas, { maxNodes: 4 });
+    expect(refused.status).toBe("refused");
+    if (refused.status !== "refused") return;
+    expect(refused.reason).toContain("5 entities");
+    expect(refused.reason).toContain("maxNodes");
+    expect(refused.reason).toMatch(/fewer schemas|--behavior/);
+  });
+
+  it("refuses a node limit that is not a positive integer", () => {
+    expect(() => v.diagramData({ Customer }, { maxNodes: 0 })).toThrow(/maxNodes/);
+  });
+});

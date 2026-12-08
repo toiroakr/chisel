@@ -175,6 +175,21 @@ describe("chisel machines", () => {
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);
   });
+  it("draws the data of the behaviors as an entity-relationship diagram with diagram --kind data", async () => {
+    const file = fixture("examples/order-cancellation.spec.ts");
+    const drawn = await run(["diagram", file, "--kind", "data"]);
+    expect(drawn.exitCode).toBe(0);
+    expect(stdoutOf(drawn)).toMatch(/^erDiagram\n/);
+    expect(stdoutOf(drawn)).toMatch(/\.input@/);
+    const refused = await run(["diagram", file, "--kind", "data", "--max-nodes", "1"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error?.message)).toMatch(/maxNodes/);
+    const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "data.mmd");
+    try {
+      expect((await run(["diagram", file, "--kind", "data", "--out", out])).exitCode).toBe(0);
+      expect(await readFile(out, "utf8")).toContain("erDiagram");
+    } finally { await rm(dirname(out), { recursive: true, force: true }); }
+  });
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));
