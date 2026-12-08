@@ -193,6 +193,24 @@ describe("chisel machines", () => {
       expect(await readFile(out, "utf8")).toContain("erDiagram");
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
+  it("writes a counterexample as a Mermaid sequence diagram with model-check --out-sequence", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chisel-sequence-"));
+    try {
+      const out = join(directory, "violation.mmd");
+      const file = fixture("test/fixtures/itf-counter.spec.ts");
+      const result = await run(["model-check", file, "--out-sequence", out]);
+      // The counterexample still fails the run; the diagram is written beside the report.
+      expect(result.exitCode).toBe(1);
+      const text = await readFile(out, "utf8");
+      expect(text.startsWith("sequenceDiagram\n")).toBe(true);
+      expect(text).toContain("caller->>p0: go");
+      expect(text).toContain("broken: ");
+      const held = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--out-sequence", join(directory, "none.mmd")]);
+      expect(String(held.error?.message)).toMatch(/no machine has a counterexample/);
+      const refused = await run(["model-check", file, "--out-sequence", out, "--max-steps", "1"]);
+      expect(String(refused.error?.message)).toMatch(/maxSteps/);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));

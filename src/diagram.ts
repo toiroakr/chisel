@@ -415,3 +415,63 @@ export function diagramData(schemas: Readonly<Record<string, AnySchema>>, option
   const lines = ["erDiagram", ...[...entities].flatMap(([entity, rows]) => rows.length === 0 ? [`  ${quoted(entity)}`] : [`  ${quoted(entity)} {`, ...rows.map(item => `    ${item}`), "  }"]), ...[...edges].map(item => `  ${item}`)];
   return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: entities.size, edges: edges.size, notes };
 }
+
+export interface TraceDiagramOptions {
+  // The name the machine is drawn under (the first participant).
+  readonly name?: string;
+  // The most steps drawn (default 60); past it the diagram is refused.
+  readonly maxSteps?: number;
+}
+
+export type TraceDiagram =
+  | { readonly status: "drawn"; readonly text: string; readonly steps: number; readonly participants: readonly string[] }
+  | { readonly status: "refused"; readonly reason: string };
+
+interface TraceLike {
+  readonly start: unknown;
+  readonly steps: readonly { readonly command: unknown; readonly before: unknown; readonly after: unknown; readonly performed?: readonly { readonly name: string; readonly outcome: string }[]; readonly died?: { readonly after: number } }[];
+  readonly reason: string;
+  readonly loop?: number;
+  readonly loopState?: number;
+}
+
+// A counterexample as a sequence: each command is an arrow from the caller to the machine, each effect it ran a round trip to a participant of its own (a failed one ends in a cross),
+// what the command changed in the state is a note, and the law that broke is the last note.
+export function diagramTrace(trace: TraceLike, options: TraceDiagramOptions = {}): TraceDiagram {
+  const maxSteps = positiveLimit(options.maxSteps, 60, "maxSteps");
+  if (trace.steps.length > maxSteps) {
+    return { status: "refused", reason: `the run has ${trace.steps.length} steps, more than the ${maxSteps} a diagram can show; raise maxSteps (--max-steps) or shorten the run (a smaller domain for the commands)` };
+  }
+  // Mermaid reads `#35;` as `#`, and a line ends at `;`.
+  const text = (value: string) => label(value).replace(/#/g, "#35;");
+  const short = (value: unknown) => { const written = compact(value); return written.length > 60 ? `${written.slice(0, 57)}...` : written; };
+  const ids = new Map<string, string>();
+  const idOf = (name: string) => {
+    let id = ids.get(name);
+    if (id === undefined) { id = `p${ids.size}`; ids.set(name, id); }
+    return id;
+  };
+  const machine = idOf(options.name ?? "machine");
+  for (const step of trace.steps) for (const effect of step.performed ?? []) idOf(effect.name);
+  const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+  const changes = (before: unknown, after: unknown): string => {
+    if (!record(before) || !record(after)) return `state: ${short(after)}`;
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => !deepEqual(before[key], after[key]));
+    return keys.length === 0 ? "no change to the state" : keys.map(key => `${key}: ${short(before[key])} → ${short(after[key])}`).join(", ");
+  };
+  const lines = ["sequenceDiagram", "  participant caller", ...[...ids].map(([name, id]) => `  participant ${id} as ${text(name)}`)];
+  lines.push(`  Note over ${machine}: ${text(`started with ${short(trace.start)}`)}`);
+  for (const step of trace.steps) {
+    lines.push(`  caller->>${machine}: ${text(short(step.command))}`);
+    for (const effect of step.performed ?? []) {
+      lines.push(`  ${machine}->>${idOf(effect.name)}: run`);
+      lines.push(effect.outcome === "failed" ? `  ${idOf(effect.name)}--x${machine}: failed` : `  ${idOf(effect.name)}-->>${machine}: ${text(effect.outcome)}`);
+    }
+    if (step.died !== undefined) lines.push(`  Note over ${machine}: ${text(`the process died after ${step.died.after} effect${step.died.after === 1 ? "" : "s"}`)}`);
+    lines.push(`  Note over ${machine}: ${text(changes(step.before, step.after))}`);
+  }
+  const index = trace.loopState ?? trace.loop;
+  if (index !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from state ${index}`)}`);
+  lines.push(`  Note over caller,${machine}: ${text(`broken: ${trace.reason}`)}`);
+  return { status: "drawn", text: `${lines.join("\n")}\n`, steps: trace.steps.length, participants: [...ids.keys()] };
+}

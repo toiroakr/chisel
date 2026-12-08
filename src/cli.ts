@@ -39,7 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramData, diagramDecision, diagramMachine } from "./diagram.js";
+import { diagramData, diagramDecision, diagramMachine, diagramTrace } from "./diagram.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -527,6 +527,8 @@ const modelCheckCommand = defineCommand({
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     mbt: arg(z.boolean().default(false), { description: "With --out-itf on the chisel engine, write mbt::actionTaken and mbt::nondetPicks into each state, as quint run --mbt does" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
+    outSequence: arg(z.string().optional(), { description: "Write each counterexample as a Mermaid sequence diagram to this file (several: the machine name goes before the extension)" }),
+    maxSteps: arg(z.coerce.number().int().positive().optional(), { description: "With --out-sequence, the most steps of a counterexample to draw (default 60)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
@@ -643,6 +645,20 @@ const modelCheckCommand = defineCommand({
         text: `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`,
       }));
       for (const { file, text } of documents) await writeFile(file, text);
+    }
+    if (args.outSequence !== undefined) {
+      const drawn: { name: string; text: string }[] = [];
+      for (const report of reports) {
+        if (!("counterexample" in report) || !report.counterexample) continue;
+        const diagram = diagramTrace(report.counterexample as never, { name: report.name, ...args.maxSteps === undefined ? {} : { maxSteps: args.maxSteps } });
+        if (diagram.status === "refused") throw new Error(`--out-sequence: ${report.name}: ${diagram.reason}; nothing was written`);
+        drawn.push({ name: report.name, text: diagram.text });
+      }
+      if (drawn.length === 0) throw new Error(`--out-sequence: no machine has a counterexample to draw (--engine tla keeps its trace as TLC wrote it), so nothing was written`);
+      const extension = extname(args.outSequence);
+      for (const [index, { name, text }] of drawn.entries()) {
+        await writeFile(drawn.length === 1 ? args.outSequence : `${args.outSequence.slice(0, args.outSequence.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`, text);
+      }
     }
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
