@@ -136,6 +136,19 @@ describe("the translation is checked against the TypeScript it came from", () =>
     expect(outcome.mismatches[0]).toMatchObject({ what: "invariant", invariant: "below three", state: 3, expected: "FALSE", translated: "TRUE" });
   });
 
+  it("names the second invariant when only it is translated wrongly", async () => {
+    const machine = c.machine("two laws", { state: c.int().min(0).max(3), command: B, initial: [0],
+      update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(2)), s.$plus(1), s) }) });
+    const spec = v.specifyMachine(machine, { invariants: [holdsOf("non-negative", s => s.$gte(0)), holdsOf("at most three", s => s.$lte(3))] });
+    const module = v.toTla(spec);
+    expect(await validateTranslation(spec, module)).toMatchObject({ kind: "agrees" });
+    const broken = { ...module, source: module.source.replace(/^Inv1 == .*/m, "Inv1 == FALSE") };
+    const outcome = await validateTranslation(spec, broken);
+    expect(outcome.kind).toBe("mismatch");
+    if (outcome.kind !== "mismatch") return;
+    expect(outcome.mismatches.map(item => item.invariant)).toStrictEqual(["at most three", "at most three", "at most three"]);
+  });
+
   it("agrees when the invariants are translated as TypeScript reads them, and reports the broken ones too", async () => {
     const machine = c.machine("overflow", { state: c.int().min(0).max(3), command: B, initial: [0],
       update: (s: any, k: any) => ({ state: c.choose(k.$eq(true).$and(s.$lte(2)), s.$plus(1), s) }) });
