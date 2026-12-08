@@ -156,7 +156,7 @@ describe("the translation is checked against the TypeScript it came from", () =>
     const report = await v.checkMachineTla(spec, { validate: async (specification, module) =>
       validateTranslation(specification, { ...module, source: module.source.replace(/^Inv0 == .*/m, "Inv0 == FALSE") }) });
     expect(report.status).toBe("mismatch");
-    expect(report.reason).toMatch(/TypeScript reads the invariant small as TRUE and the translation as FALSE/);
+    expect(report.reason).toMatch(/at state 0 TypeScript reads the invariant small as TRUE and the translation as FALSE/);
   });
 
   it("agrees when the invariants are translated as TypeScript reads them, and reports the broken ones too", async () => {

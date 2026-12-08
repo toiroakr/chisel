@@ -250,8 +250,9 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   return result;
 }
 
-// JSON.stringify refuses a bigint, which a state or command of an int64 field holds.
-const shown = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? item.toString() : item);
+// JSON.stringify refuses a bigint, which a state or command of an int64 field holds. It is written as its digits, as a number is,
+// through a marker no state can hold: a string with a control character is refused by the translation.
+const shown = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `\u0000${item}` : item).replace(/"\\u0000(-?\d+)"/g, "$1");
 
 function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
   return `The TLA+ translation does not agree with the TypeScript evaluation: ${mismatches.map(item => item.what === "step"
