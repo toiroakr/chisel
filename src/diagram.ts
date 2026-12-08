@@ -34,6 +34,8 @@ export interface DiagramOptions<State> {
   readonly showRefusals?: boolean;
   // Draw the legend (default true): what a plain, dashed and red box and a loop arrow mean, and what the values in a box are.
   readonly legend?: boolean;
+  // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
+  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string };
 }
 
 export type Diagram =
@@ -205,27 +207,31 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return { status: "refused", reason: `the machine reaches ${states.length} states (${nodeCount} nodes as viewed), more than the ${maxNodes} a diagram can show; give a view that folds them (for example state => state.phase), or raise maxNodes` };
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
+  // Mermaid draws an arrow back to its own box as a line cut off from the box, so such a command is written in a note beside it.
+  const loops = shown.filter(edge => edge.from === edge.to);
+  const arrows = shown.filter(edge => edge.from !== edge.to);
   const lines = ["stateDiagram-v2"];
   let legendStyles: { id: string; text: string; style?: string }[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
   if (options.legend !== false) {
     const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: "a state the machine reaches" }];
-    if (keys.length > 0) entries.push({ id: "legendFields", text: `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
-    if (dashed.length > 0) entries.push({ id: "legendStopped", text: "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
-    if (violated.size > 0) entries.push({ id: "legendViolated", text: "a red box breaks a law", style: "violated" });
+    const words = options.legendText ?? {};
+    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: words.plain ?? "a state the machine reaches" }];
+    if (keys.length > 0) entries.push({ id: "legendFields", text: words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
+    if (dashed.length > 0) entries.push({ id: "legendStopped", text: words.stopped ?? "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
+    if (violated.size > 0) entries.push({ id: "legendViolated", text: words.violated ?? "a red box breaks a law", style: "violated" });
     lines.push('    state "legend" as legend {');
+    if (loops.length > 0) entries.push({ id: "legendLoop", text: words.loops ?? "a note beside a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed" });
     for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
-    if (shown.some(edge => edge.from === edge.to)) {
-      lines.push('        state "an arrow back to the same box is a command that leaves that box as it is: the state is unchanged, or only what the view hides changed" as legendLoop');
-      lines.push("        legendLoop --> legendLoop");
-    }
     lines.push("    }");
     legendStyles = entries.filter(entry => entry.style !== undefined);
   }
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`);
+  for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`);
+  const stays = new Map<number, string[]>();
+  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], label(edge.text)]);
+  for (const [node, commands] of stays) lines.push(`    note right of s${node}`, ...commands.map(command => `        ${command}`), "    end note");
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
