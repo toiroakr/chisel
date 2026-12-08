@@ -1073,4 +1073,4 @@ The workflow authenticates with OIDC and publishes provenance; no npm token secr
 
 Run `npm exec -- vitest run test/codec.property.test.ts` to check exact integer and rational JSON codecs, optional fields, and state-key interning with fast-check. Failing runs report a seed and shrink path for reproduction.
 
-Additional generated properties cover exact arithmetic and rounding, runtime invariants, structural equality, literal generation, and finite-machine execution and counterexample replay. They run as part of the normal test suite.
+Additional generated properties in `test/execution.property.test.ts` cover exact arithmetic and rounding, runtime invariants, structural equality, literal generation, and finite-machine execution and counterexample replay. They run as part of the normal test suite.
