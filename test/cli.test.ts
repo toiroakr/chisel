@@ -181,6 +181,9 @@ describe("chisel machines", () => {
     expect(drawn.exitCode).toBe(0);
     expect(stdoutOf(drawn)).toMatch(/^erDiagram\n/);
     expect(stdoutOf(drawn)).toMatch(/\.input@/);
+    expect(stdoutOf(drawn)).toContain('"cancel-order.result@accepted"');
+    expect(stdoutOf(drawn)).toContain('"cancel-order.effects@refund"');
+    expect(stdoutOf(drawn)).toContain('"cancel-order.result@accepted" ||--|| "cancel-order.result@accepted.order"');
     const refused = await run(["diagram", file, "--kind", "data", "--max-nodes", "1"]);
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);

@@ -322,7 +322,7 @@ describe("diagramData", () => {
     // Address is one entity, however many fields hold it.
     expect(diagram.text.match(/"Address" \{/g)).toHaveLength(1);
     expect(diagram.text).toContain('"Order" ||--|| "Address" : "shipTo"');
-    expect(diagram.text).toContain('"Order" ||--o| "Address" : "billTo"');
+    expect(diagram.text).toContain('"Order" ||--o| "Address" : "billTo, may be left out"');
     expect(diagram.text).toMatch(/"Order" \|\|--o\{ "Order\.lines\[\]" : "lines.*>= 1.*"/);
     expect(diagram.text).toContain('"Order" ||--o| "Order.payment@card" : "payment"');
     expect(diagram.text).toContain('"Order" ||--o| "Order.payment@cash" : "payment"');
@@ -349,6 +349,16 @@ describe("diagramData", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.nodes).toBe(2);
     expect(diagram.text).toContain('"Shop" ||--|| "Address" : "place"');
+  });
+
+  it("draws an anonymous object held by two fields once, and keeps the description of a field that is an edge", () => {
+    const Place = c.object({ city: c.string() });
+    const Trip = c.object({ from: Place, to: Place, via: c.object({ stop: c.string() }).describe("the stop on the way") });
+    const diagram = v.diagramData({ Trip });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.nodes).toBe(3);
+    expect(diagram.text).toContain('"Trip" ||--|| "Trip.from" : "to"');
+    expect(diagram.text).toContain('"Trip" ||--|| "Trip.via" : "via, the stop on the way"');
   });
 
   it("lists an invariant relating several fields as a note, since an entity has no place for it", () => {

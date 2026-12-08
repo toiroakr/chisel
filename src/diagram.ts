@@ -325,7 +325,13 @@ export function diagramData(schemas: Readonly<Record<string, AnySchema>>, option
   const quoted = (name: string) => `"${label(name)}"`;
   const word = (text: string) => label(text).replace(/\s+/g, "_") || "_";
   const dataName = (schema: AnySchema): string | undefined => DATA in schema ? (schema as unknown as { name: string }).name : undefined;
-  const nameOf = (schema: AnySchema, fallback: string) => dataName(schema) ?? own.get(schema) ?? fallback;
+  // An object held at several places is one entity, named where it is first met.
+  const nameOf = (schema: AnySchema, fallback: string) => {
+    const known = dataName(schema) ?? own.get(schema);
+    if (known !== undefined) return known;
+    own.set(schema, fallback);
+    return fallback;
+  };
   const rulesOf = (schema: AnySchema) => schema.invariants.map(rule => describeRule(rule));
   const noteInvariants = (entity: string, schema: AnySchema) => { for (const text of rulesOf(schema)) notes.push(`${entity}: ${text}`); };
 
@@ -380,12 +386,13 @@ export function diagramData(schemas: Readonly<Record<string, AnySchema>>, option
     const element = !container ? inner : (inner.kind === "array" ? (inner as unknown as { element: AnySchema }).element : (inner as unknown as { value: AnySchema }).value);
     const held = element.kind === "optional" ? (element as unknown as { schema: AnySchema }).schema : element;
     const where = `${owner}.${key}${inner.kind === "array" ? "[]" : inner.kind === "record" ? "{}" : ""}`;
+    const labelOf = [key, described, ...container ? rulesOf(inner) : [], ...left].filter(part => part !== "").join(", ");
     if (held.kind === "object") {
       const target = nameOf(held, where);
       drawObject(target, held);
-      edge(owner, target, container ? "||--o{" : optional ? "||--o|" : "||--||", container ? [key, ...rulesOf(inner)].join(", ") : key);
+      edge(owner, target, container ? "||--o{" : optional ? "||--o|" : "||--||", labelOf);
     } else if (held.kind === "variants") {
-      for (const target of drawSum(nameOf(held, where), held)) edge(owner, target, container ? "||--o{" : "||--o|", container ? [key, ...rulesOf(inner)].join(", ") : key);
+      for (const target of drawSum(nameOf(held, where), held)) edge(owner, target, container ? "||--o{" : "||--o|", labelOf);
     } else if (container) {
       const leaf = leafOf(held);
       rows.push(row(inner.kind, key, [described, `of ${[leaf.type, ...leaf.parts].join(" ")}`, ...rulesOf(inner), ...left]));

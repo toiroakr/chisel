@@ -433,7 +433,15 @@ const diagramCommand = defineCommand({
     if (args.kind === "data") {
       const behaviors = [...new Set((await loadTargets(args.file, args.behavior)).map(target => target.specification.examples.behavior))];
       if (behaviors.length === 0) throw new Error(`${args.file} exports no behavior to draw`);
-      const schemas = Object.fromEntries(behaviors.flatMap(behavior => [["input", behavior.input], ["result", behavior.result], ["effects", behavior.effects]].map(([part, schema]) => [`${behavior.name}.${part as string}`, schema as AnySchema])));
+      const schemas: Record<string, AnySchema> = {};
+      for (const behavior of behaviors) {
+        // Two behaviors may share a name, and the later must not overwrite the earlier.
+        let base = behavior.name;
+        for (let copy = 2; Object.hasOwn(schemas, `${base}.input`); copy += 1) base = `${behavior.name} (${copy})`;
+        schemas[`${base}.input`] = behavior.input as AnySchema;
+        schemas[`${base}.result`] = behavior.result as AnySchema;
+        schemas[`${base}.effects`] = behavior.effects as AnySchema;
+      }
       const diagram = diagramData(schemas, args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes });
       if (diagram.status === "refused") throw new Error(diagram.reason);
       const text = `${diagram.text}${diagram.notes.map(note => `%% note: ${note}\n`).join("")}`;
