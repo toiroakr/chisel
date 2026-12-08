@@ -232,6 +232,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
       const start = `n${id++}`;
       body.push(`    ${start}(["${label(name)}"])`);
       nodes++;
+      const waysBefore = ways;
       const conditionIds = new Map<Rule, number>();
       for (const path of modelPaths(group.template)) {
         // A body with no choice is one way with no steps and owes nothing of its own.
@@ -263,6 +264,8 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
         else if (found?.status === "no row owed") impossible.push(result);
         if (nodes > maxNodes) return { status: "refused", reason: `more than ${maxNodes} nodes were needed to draw the model, so the diagram is not drawn; raise maxNodes (--max-nodes) or split the model into smaller ones` };
       }
+      // A group none of whose paths owes a way (an iteration body with no choice) is left out rather than drawn as an empty flow.
+      if (ways === waysBefore) { nodes--; continue; }
       lines.push(`  subgraph ${start}s["${label(group.title)}"]`, ...body, "  end");
     }
   }

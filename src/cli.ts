@@ -433,6 +433,7 @@ const diagramCommand = defineCommand({
     if (args.kind === "decision") {
       const targets = await loadTargets(args.file, args.behavior, true);
       const drawn: string[] = [];
+      const names: string[] = [];
       for (const target of targets) {
         // Every implementation of the behavior is drawn, so none is silently left out.
         const implementations = [...new Set([...target.specification.implementation === undefined ? [] : [target.specification.implementation], ...target.implementations ?? []])];
@@ -444,11 +445,14 @@ const diagramCommand = defineCommand({
           });
           if (diagram.status === "refused") throw new Error(`${implementation.behavior.name}: ${diagram.reason}`);
           const notes = [...diagram.notes.map(note => `%% note: ${note}`), ...diagram.open === 0 ? [] : [`%% ${diagram.open} way${diagram.open === 1 ? "" : "s"} no row takes, drawn dashed`]];
-          drawn.push(`${targets.length > 1 || implementations.length > 1 ? `%% ${implementation.behavior.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`);
+          drawn.push(`${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`);
+          names.push(implementations.length > 1 ? `${implementation.behavior.name} (implementation ${implementations.indexOf(implementation) + 1})` : implementation.behavior.name);
         }
       }
       if (drawn.length === 0) throw new Error(`${args.file} exports no implementation to draw`);
-      const text = drawn.join("\n");
+      // One Mermaid diagram per block: several flowcharts in one block do not parse.
+      const blocks = drawn.length === 1 ? drawn : drawn.map((text, index) => `### ${names[index]}\n\n\`\`\`mermaid\n${text}\`\`\`\n`);
+      const text = blocks.join("\n");
       if (args.out === undefined) console.log(text.trimEnd());
       else await writeFile(resolve(args.out), text);
       return;

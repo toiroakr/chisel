@@ -161,7 +161,10 @@ describe("diagramDecision", () => {
     const made = c.implement(behavior, { constructs: [Positive], cases: { input: c.model("make", input => ({ result: c.construct(Positive, { n: c.choose(input.big.$eq(true), 2, 1) }), effects: [] })) } });
     const diagram = v.diagramDecision(made);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.ways).toBe(2);
+    expect(diagram.text).toContain('{"$.big == true"}');
     expect(diagram.text).toContain('["result=n=2, effects=[]"]');
+    expect(diagram.text).toContain('["result=n=1, effects=[]"]');
   });
 
   it("draws each independent part as a flow of its own, keyed as check keys its ways", () => {
@@ -185,6 +188,8 @@ describe("diagramDecision", () => {
     const diagram = v.diagramDecision(summed);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toContain("each of");
+    // The way around the walk, as check lists it, and the two outcomes of the body's choice.
+    expect(diagram.ways).toBe(3);
     expect(diagram.text).toMatch(/\{"[^"]*> 0"\}/);
   });
 
@@ -198,5 +203,18 @@ describe("diagramDecision", () => {
     const diagram = v.diagramDecision(mixed);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.notes.join("\n")).toContain("guarded: not a model");
+  });
+
+  it("leaves an iteration body with no choice out instead of drawing an empty flow", () => {
+    const Input = c.variants("kind", { request: c.object({ lines: c.array(c.object({ n: c.int() })), flag: c.boolean() }) });
+    const behavior = c.behavior("mixed", { input: Input, result: c.object({ total: c.int(), picked: c.int() }), effects: c.variants("kind", {}) });
+    const mixed = c.implement(behavior, { cases: { request: c.model("mixed", input => ({
+      result: { total: c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (sum, line) => c.arithmetic("add", sum, line.n)), picked: c.choose(input.flag.$eq(true), 1, 0) },
+      effects: [],
+    })) } });
+    const diagram = v.diagramDecision(mixed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text.match(/subgraph/g)).toHaveLength(1);
+    expect(diagram.ways).toBe(2);
   });
 });
