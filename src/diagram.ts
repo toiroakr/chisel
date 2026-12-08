@@ -66,8 +66,12 @@ interface Fields {
 
 // The state schema's fields, for the label an enum gives a value and the description a field carries.
 const fieldsOf = (schema: unknown): Fields => {
-  const shape = (schema as { readonly shape?: Fields } | undefined)?.shape;
-  return shape ?? {};
+  const shape = (schema as { readonly shape?: Fields } | undefined)?.shape ?? {};
+  // An optional field's labels and values are its inner schema's; its description is its own, which `optional()` carries up.
+  return Object.fromEntries(Object.entries(shape).map(([key, field]) => {
+    const inner = (field as { readonly kind?: string; readonly schema?: Fields[string] } | undefined);
+    return [key, inner?.kind === "optional" && inner.schema !== undefined ? { ...inner.schema, ...(field?.description === undefined ? {} : { description: field.description }) } : field];
+  }));
 };
 
 // Mermaid ends a line at `;` or a newline and a name at a double quote, so a label is written without them.
@@ -99,14 +103,20 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // A value is worded by its enum's label; a view that is a bare string has no field to look it up under, so it is read as the one field whose enum holds it.
   const wording = (key: string | undefined, item: string): string => {
     if (key !== undefined) return fields[key]?.labels?.[item] ?? item;
-    const holders = Object.values(fields).filter(field => field?.values?.includes(item) === true);
+    const holders = [...Object.values(fields), machine.state as Fields[string]].filter(field => field?.values?.includes(item) === true);
     return holders.length === 1 ? holders[0]!.labels?.[item] ?? item : item;
   };
+  // A node is told apart by the view as written (field names included), never by the words drawn in it: two labels may read alike, and a value may hold the `, ` that separates them.
+  const nodeIdentities: string[] = [];
+  const nodeViews: unknown[] = [];
   const nodeOf = (state: State): number => {
-    const text = compactValues(view(state), wording);
-    const found = nodeTexts.indexOf(text);
+    const shown = view(state);
+    const identity = compact(shown);
+    const found = nodeIdentities.indexOf(identity);
     if (found >= 0) return found;
-    nodeTexts.push(text);
+    nodeIdentities.push(identity);
+    nodeViews.push(shown);
+    nodeTexts.push(compactValues(shown, wording));
     return nodeTexts.length - 1;
   };
   const keys = stateKeys();
@@ -199,16 +209,15 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   let legendStyles: { id: string; text: string; style?: string }[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
   if (options.legend !== false) {
-    const sample = view(states[0]!);
-    const keys = sample !== null && typeof sample === "object" && !Array.isArray(sample) ? Object.keys(sample) : [];
+    const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
     const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: "a state the machine reaches" }];
-    if (keys.length > 1) entries.push({ id: "legendFields", text: `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
+    if (keys.length > 0) entries.push({ id: "legendFields", text: `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
     if (dashed.length > 0) entries.push({ id: "legendStopped", text: "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
     if (violated.size > 0) entries.push({ id: "legendViolated", text: "a red box breaks a law", style: "violated" });
     lines.push('    state "legend" as legend {');
     for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
     if (shown.some(edge => edge.from === edge.to)) {
-      lines.push('        state "an arrow back to the same box is a command that leaves that box as it is" as legendLoop');
+      lines.push('        state "an arrow back to the same box is a command that leaves that box as it is: the state is unchanged, or only what the view hides changed" as legendLoop');
       lines.push("        legendLoop --> legendLoop");
     }
     lines.push("    }");

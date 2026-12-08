@@ -64,6 +64,10 @@ describe("diagramMachine", () => {
     if (failing.status !== "drawn") throw new Error("expected drawn");
     expect(failing.text).toContain("a dashed box is also reached when a write fails and the run stops there");
     expect(failing.text).toContain("class legendStopped stopped");
+    const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase });
+    if (broken.status !== "drawn") throw new Error("expected drawn");
+    expect(broken.text).toContain("a red box breaks a law");
+    expect(broken.text).toContain("class legendViolated violated");
     const bare = v.diagramMachine(orderSpecification, { view: byPhase, legend: false });
     if (bare.status !== "drawn") throw new Error("expected drawn");
     expect(bare.text).not.toContain("legend");
@@ -73,6 +77,37 @@ describe("diagramMachine", () => {
     const diagram = v.diagramMachine(orderSpecification);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toContain("the values in a box are phase, ordered, received, in that order");
+    const one = v.diagramMachine(orderSpecification, { view: state => ({ phase: state.phase }) });
+    if (one.status !== "drawn") throw new Error("expected drawn");
+    expect(one.text).toContain("the values in a box are phase, in that order");
+  });
+
+  it("keeps two states apart whose labels read alike", () => {
+    const State = c.object({ step: c.enum(["a", "b"] as const, { labels: { a: "same", b: "same" } }) });
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("alike", {
+      state: State, command: Command, initial: [{ step: "a" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { step: "b" as const } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.nodes).toBe(2);
+  });
+
+  it("words the value of a state that is itself an enum", () => {
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("scalar", {
+      state: c.enum(["a", "b"] as const, { labels: { a: "first", b: "second" } }), command: Command, initial: ["a"],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: "b" as const }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain('state "first" as s0');
+    expect(diagram.text).toContain('state "second" as s1');
   });
 
   it("words a value by its enum label and a field by its description", () => {
