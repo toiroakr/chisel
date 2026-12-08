@@ -250,11 +250,17 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   return result;
 }
 
+// JSON.stringify refuses a bigint, which a state or command of an int64 field holds. It is written as its digits, as a number is,
+// through a marker no state can hold: a string with a control character is refused by the translation.
+const shown = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `\u0000${item}` : item).replace(/"\\u0000(-?\d+)"/g, "$1");
+
 function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
   return `The TLA+ translation does not agree with the TypeScript evaluation: ${mismatches.map(item => item.what === "step"
-    ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
+    ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
+    : item.what === "invariant"
+      ? `at state ${shown(item.state)} TypeScript reads the invariant ${item.invariant} as ${item.expected} and the translation as ${item.translated}`
     : item.what === "accepts what TypeScript refuses"
-      ? `at state ${JSON.stringify(item.state)} and command ${JSON.stringify(item.command)} TypeScript refuses the transition and the translation accepts it`
+      ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript refuses the transition and the translation accepts it`
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;
 }
 
