@@ -415,7 +415,7 @@ const explainCommand = defineCommand({
 
 const diagramCommand = defineCommand({
   name: "diagram",
-  description: "Draw a Mermaid diagram: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
+  description: "Draw a Mermaid diagram, or write a table: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),

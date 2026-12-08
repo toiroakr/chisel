@@ -75,6 +75,30 @@ describe("decisionTable", () => {
     expect(v.decisionTable(specification).text).not.toMatch(/[^\\]\|\|/);
   });
 
+  it("escapes a pipe and a backslash in a cell, so a value cannot split the row", () => {
+    const Piped = c.variants("kind", { only: c.object({}) });
+    const piped = c.behavior("piped", { input: Piped, result: c.enum(["a|b", "c\\|d"] as const), effects: c.variants("kind", {}) });
+    const model = c.implement(piped, { cases: { only: c.model("only", () => ({ result: "a|b" as const, effects: [] })) } });
+    const table = v.decisionTable(c.spec("piped", { implementation: model, examples: c.examples(piped, {}) }));
+    expect(table.text).toContain('result="a\\|b"');
+    expect(v.decisionTable(c.spec("piped", { implementation: c.implement(piped, { cases: { only: c.model("only", () => ({ result: "c\\|d" as const, effects: [] })) } }), examples: c.examples(piped, {}) })).text).toContain(`result="c${"\\".repeat(5)}|d"`);
+  });
+
+  it("marks a way check did not measure instead of counting rows for it", async () => {
+    const report = await c.check(specification);
+    if (report.measures.rules.status === "unavailable") throw new Error("expected the ways measured");
+    const [, ...rest] = report.measures.rules.rules;
+    const table = v.decisionTable(specification, { coverage: rest });
+    expect(table.rows.filter(row => row.inputCase === "expired").map(row => row.examples)).toStrictEqual(["not measured", "no row takes it"]);
+  });
+
+  it("says an external implementation has no conditions to read, instead of listing every case as missing", () => {
+    const table = v.decisionTable(c.spec("external", { implementation: c.external(decide, "runs in a service"), examples }));
+    expect(table.rows).toHaveLength(1);
+    expect(table.rows[0]).toMatchObject({ inputCase: "all", result: "not readable" });
+    expect(table.rows[0]?.condition).toContain("runs in a service");
+  });
+
   it("refuses a specification with no implementation", () => {
     expect(() => v.decisionTable(c.spec("none", { examples }))).toThrow("no implementation");
   });

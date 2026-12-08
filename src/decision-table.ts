@@ -26,7 +26,8 @@ export interface DecisionTable {
   readonly text: string;
 }
 
-const cell = (text: string): string => text.replace(/\s+/g, " ").replace(/\|/g, "\\|");
+// A backslash is escaped first, so a literal `\|` in a value does not turn the pipe back into a column separator.
+const cell = (text: string): string => text.replace(/\\/g, "\\\\").replace(/\s+/g, " ").replace(/\|/g, "\\|");
 
 const rowsFor = (count: number): string => `${count} row${count === 1 ? "" : "s"}`;
 
@@ -49,6 +50,12 @@ function conditionOf(way: Way): string {
   return `each of ${isTerm(way.within.values) ? `${describeTerm(way.within.values)}[]` : "an element"}: ${text}`;
 }
 
+const rendered = (rows: readonly DecisionRow[]): DecisionTable => {
+  const header = ["| Input case | Condition | Result | Example rows |", "| --- | --- | --- | --- |"];
+  const body = rows.map(row => `| ${cell(row.inputCase)} | ${cell(row.condition)} | ${cell(row.result)} | ${cell(row.examples)} |`);
+  return { rows, text: `${[...header, ...body].join("\n")}\n` };
+};
+
 // A decision table from an implementation's cases: for each case of the input, the condition that selects each way, the result it gives, and whether an example row takes it.
 export function decisionTable(specification: Specification, options: DecisionTableOptions = {}): DecisionTable {
   const implementation = specification.implementation;
@@ -62,9 +69,16 @@ export function decisionTable(specification: Specification, options: DecisionTab
     if (tag !== undefined) rowsPerCase.set(tag, (rowsPerCase.get(tag) ?? 0) + 1);
   }
   const rows: DecisionRow[] = [];
+  // An external implementation and a composition keep no cases of their own, so nothing is missing from them.
+  const unreadable = implementation.external !== undefined
+    ? `external (${implementation.external.reason}), so its conditions are not in the specification`
+    : implementation.pipeline !== undefined ? "a composition of stages; tabulate each stage" : undefined;
+  if (unreadable !== undefined) {
+    return { ...rendered([{ inputCase: "all", condition: unreadable, result: "not readable", examples: rowsFor(specification.examples.rows.length) }]) };
+  }
   const add = (row: DecisionRow): void => {
     rows.push(row);
-    if (rows.length > maxRows) throw new Error(`more than ${maxRows} rows were needed, so the table is not written; raise maxRows or tabulate a smaller behavior`);
+    if (rows.length > maxRows) throw new Error(`more than ${maxRows} rows were needed, so the table is not written; raise maxRows (--max-nodes) or tabulate a smaller behavior`);
   };
   for (const tag of input.variantTags) {
     const counted = rowsFor(rowsPerCase.get(tag) ?? 0);
@@ -92,11 +106,9 @@ export function decisionTable(specification: Specification, options: DecisionTab
         if (group.within !== undefined && isIteration(group.within) && path.steps.length === 0) continue;
         const way: Way = { steps: path.steps, choices: path.choices, exit: "otherwise", ...group.within === undefined ? {} : { within: group.within } };
         const found = options.coverage?.find(item => item.decision === decision.id && item.way === describeWay(way));
-        add({ inputCase: tag, condition: conditionOf(way), result: resultText(path.value), examples: found === undefined ? counted : status[found.status] });
+        add({ inputCase: tag, condition: conditionOf(way), result: resultText(path.value), examples: found !== undefined ? status[found.status] : options.coverage === undefined ? counted : "not measured" });
       }
     }
   }
-  const header = ["| Input case | Condition | Result | Example rows |", "| --- | --- | --- | --- |"];
-  const body = rows.map(row => `| ${cell(row.inputCase)} | ${cell(row.condition)} | ${cell(row.result)} | ${cell(row.examples)} |`);
-  return { rows, text: `${[...header, ...body].join("\n")}\n` };
+  return rendered(rows);
 }
