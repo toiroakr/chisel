@@ -1,5 +1,15 @@
 # @toiroakr/chisel
 
+## 0.4.16
+
+### Patch Changes
+
+- eeef3d3: Teach the `chisel-explain` skill to draw: pick the diagram kind from the question, fold the states into a view the reader thinks in, change the view (not only the limit) when a diagram is refused, ask the reader whether each state and arrow is right, and always use the output of `chisel diagram` and `--out-sequence` instead of a hand-drawn picture.
+- d9bc481: Add `diagramData` (in `@toiroakr/chisel/verification`) and `chisel diagram --kind data`: the objects and sums the schemas declare as a Mermaid entity-relationship diagram, with each field's constraint in words, nested objects, lists and sum fields as edges, invariants over several fields as notes, and a refusal above the node limit.
+- 0d35dc7: Add `diagramDecision` (in `@toiroakr/chisel/verification`) and `chisel diagram --kind decision`: the choices of a `model()` as a Mermaid flowchart, with each condition a diamond, each result a box, ways no example takes drawn dashed and ways no input can take greyed out, and a refusal above the node limit.
+- e8d59d6: Add `diagramTrace` (in `@toiroakr/chisel/verification`) and `chisel model-check --out-sequence`: a counterexample as a Mermaid sequence diagram, with each command an arrow, each effect a participant (a failure or a death marked), the changed state fields as notes and the broken law as the last note, and a refusal above the step limit.
+- 96b079c: The translation validation of `checkMachineTla` and `checkInterleavingsTla` now compares each translated invariant with TypeScript, on the reachable states it walks. A translation that reads an invariant as broken where TypeScript holds it, or as held where TypeScript breaks it, is a `mismatch` naming the invariant and the state (`at state 2 TypeScript reads the invariant bounded as TRUE and the translation as FALSE`), where before only `Step` and the two domains were compared and such a fault gave a wrong `held` or `broken`. The walk stops at `validationLimit` states, and `checkInterleavingsTla` validates only where the commands can be enumerated; the report's `validation.status` says whether every reachable pair was compared (`validated`) or a spread of them (`sampled`).
+
 ## 0.4.15
 
 ### Patch Changes
