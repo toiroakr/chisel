@@ -100,4 +100,17 @@ describe("exampleTable", () => {
     expect(() => v.exampleTable(table, { maxRows: 2 })).toThrow(/maxRows \(--max-nodes\)/);
     expect(v.exampleTable(table, { maxRows: 4 }).sections).toHaveLength(2);
   });
+
+  it("leaves the discriminant out even when its name is not an identifier", () => {
+    const odd = c.behavior("odd", {
+      input: c.variants("a.b", { go: c.object({ n: c.int() }) }),
+      result: c.variants("kind", { done: c.object({}) }),
+      effects: c.variants("kind", { none: c.object({}) }),
+    });
+    const rows = c.examples(odd, {
+      one: { given: { "a.b": "go", n: 1 }, expect: { result: { kind: "done" }, effects: [] } },
+      two: { given: { "a.b": "go", n: 2 }, expect: { result: { kind: "done" }, effects: [] } },
+    });
+    expect(v.exampleTable(rows).sections[0]!.columns).toStrictEqual(["given.n"]);
+  });
 });

@@ -64,7 +64,7 @@ export function exampleTable<B extends AnyBehavior>(examples: ExampleSet<B>, opt
   if (examples.rows.length > maxRows) throw new Error(`${examples.behavior.name} has ${examples.rows.length} example rows, more than ${maxRows}, so the table is not written; raise maxRows (--max-nodes) or tabulate a smaller set`);
   const input = examples.behavior.input;
   if (!isVariantsSchema(input)) throw new Error(`${examples.behavior.name} does not take a sum of cases, so its rows are not grouped`);
-  const discriminant = `given.${String(input.discriminant)}`;
+  const discriminant = `given${keyAt(String(input.discriminant))}`;
   const byCase = new Map<string, { name: string; cells: Map<string, unknown>; owed: string | undefined }[]>();
   for (const row of examples.rows) {
     const tag = tagOf(input, row.given) ?? "unknown";
