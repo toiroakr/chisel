@@ -103,6 +103,8 @@ describe("diagramDecision", () => {
     expect(diagram.ways).toBe(4);
     expect(diagram.text).toContain('{"$.first == true"}');
     expect(diagram.text).toContain('{"$.second == true"}');
+    expect(diagram.text.match(/\{"\$\.second == true"\}/g)).toHaveLength(2);
+    expect(diagram.text.match(/\["result=add\(/g)).toHaveLength(4);
     expect(diagram.text).toContain("-->|yes|");
     expect(diagram.text).toContain("-->|no|");
     expect(diagram.text).toContain("add(");
@@ -139,5 +141,62 @@ describe("diagramDecision", () => {
     const diagram = v.diagramDecision(guarded);
     expect(diagram.status).toBe("refused");
     if (diagram.status === "refused") expect(diagram.reason).toContain("not a model");
+  });
+
+  it("greys out a way no input can take", async () => {
+    const { implementation, specification } = await import("../examples/verified.spec.js");
+    const report = await c.check(specification);
+    if (report.measures.rules.status !== "complete") throw new Error("expected the ways measured");
+    const [first, ...rest] = report.measures.rules.rules;
+    const diagram = v.diagramDecision(implementation, { coverage: [{ ...first!, status: "no row owed" }, ...rest] });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("classDef impossible");
+    expect(diagram.text).toMatch(/class n\d+ impossible/);
+    expect(diagram.open).toBe(0);
+  });
+
+  it("draws a constructed record by its fields", () => {
+    const Positive = c.data("Positive", c.object({ n: c.int().min(1) }));
+    const behavior = c.behavior("positive", { input: c.variants("kind", { input: c.object({ big: c.boolean() }) }), result: Positive, effects: c.variants("kind", {}) });
+    const made = c.implement(behavior, { constructs: [Positive], cases: { input: c.model("make", input => ({ result: c.construct(Positive, { n: c.choose(input.big.$eq(true), 2, 1) }), effects: [] })) } });
+    const diagram = v.diagramDecision(made);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain('["result=n=2, effects=[]"]');
+  });
+
+  it("draws each independent part as a flow of its own, keyed as check keys its ways", () => {
+    const Flags = c.variants("kind", { request: c.object({ a: c.int(), b: c.int() }) });
+    const behavior = c.behavior("flags", { input: Flags, result: c.object({ left: c.int(), right: c.int() }), effects: c.variants("kind", {}) });
+    const parted = c.implement(behavior, { cases: { request: c.model("flags", input => ({ result: { left: c.choose(input.a.$gt(0), 1, 0), right: c.choose(input.b.$gt(0), 1, 0) }, effects: [] })) } });
+    const plain = v.diagramDecision(parted);
+    if (plain.status !== "drawn") throw new Error("expected drawn");
+    // Two parts of two ways each add up to four boxes, rather than the four combinations multiplying out.
+    expect(plain.ways).toBe(4);
+    expect(plain.text.match(/subgraph/g)).toHaveLength(2);
+    const marked = v.diagramDecision(parted, { coverage: [{ decision: "flags", way: "result.left: $.a > 0 holds → otherwise", status: "gap" }] });
+    if (marked.status !== "drawn") throw new Error("expected drawn");
+    expect(marked.open).toBe(1);
+  });
+
+  it("draws the choices inside a fold's body", () => {
+    const Lines = c.variants("kind", { request: c.object({ lines: c.array(c.object({ n: c.int() })) }) });
+    const behavior = c.behavior("sum", { input: Lines, result: c.int(), effects: c.variants("kind", {}) });
+    const summed = c.implement(behavior, { cases: { request: c.model("sum", input => ({ result: c.fold(c.object({ n: c.int() }), c.int(), input.lines, 0, (total, line) => c.choose(line.n.$gt(0), c.arithmetic("add", total, line.n), total)), effects: [] })) } });
+    const diagram = v.diagramDecision(summed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("each of");
+    expect(diagram.text).toMatch(/\{"[^"]*> 0"\}/);
+  });
+
+  it("names a guard-written case in a note when another case is a model", () => {
+    const Two = c.variants("kind", { modelled: c.object({ flag: c.boolean() }), guarded: c.object({}) });
+    const behavior = c.behavior("two", { input: Two, result: c.int(), effects: c.variants("kind", {}) });
+    const mixed = c.implement(behavior, { cases: {
+      modelled: c.model("modelled", input => ({ result: c.choose(input.flag.$eq(true), 1, 0), effects: [] })),
+      guarded: c.action("fixed", { run: () => ({ result: 0, effects: [] }) }),
+    } });
+    const diagram = v.diagramDecision(mixed);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.notes.join("\n")).toContain("guarded: not a model");
   });
 });

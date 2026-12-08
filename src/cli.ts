@@ -431,20 +431,23 @@ const diagramCommand = defineCommand({
   }),
   run: async args => {
     if (args.kind === "decision") {
-      const targets = (await loadTargets(args.file, args.behavior, true)).filter(target => (target.specification.implementation ?? target.implementations?.[0]) !== undefined);
-      if (targets.length === 0) throw new Error(`${args.file} exports no implementation to draw`);
+      const targets = await loadTargets(args.file, args.behavior, true);
       const drawn: string[] = [];
       for (const target of targets) {
-        const implementation = (target.specification.implementation ?? target.implementations![0])!;
-        const report = await check({ ...target.specification, implementation });
-        const diagram = diagramDecision(implementation, {
-          ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
-          ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
-        });
-        if (diagram.status === "refused") throw new Error(`${implementation.behavior.name}: ${diagram.reason}`);
-        const notes = [...diagram.notes.map(note => `%% note: ${note}`), ...diagram.open === 0 ? [] : [`%% ${diagram.open} way${diagram.open === 1 ? "" : "s"} no row takes, drawn dashed`]];
-        drawn.push(`${targets.length > 1 ? `%% ${implementation.behavior.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`);
+        // Every implementation of the behavior is drawn, so none is silently left out.
+        const implementations = [...new Set([...target.specification.implementation === undefined ? [] : [target.specification.implementation], ...target.implementations ?? []])];
+        for (const implementation of implementations) {
+          const report = await check({ ...target.specification, implementation });
+          const diagram = diagramDecision(implementation, {
+            ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
+            ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
+          });
+          if (diagram.status === "refused") throw new Error(`${implementation.behavior.name}: ${diagram.reason}`);
+          const notes = [...diagram.notes.map(note => `%% note: ${note}`), ...diagram.open === 0 ? [] : [`%% ${diagram.open} way${diagram.open === 1 ? "" : "s"} no row takes, drawn dashed`]];
+          drawn.push(`${targets.length > 1 || implementations.length > 1 ? `%% ${implementation.behavior.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`);
+        }
       }
+      if (drawn.length === 0) throw new Error(`${args.file} exports no implementation to draw`);
       const text = drawn.join("\n");
       if (args.out === undefined) console.log(text.trimEnd());
       else await writeFile(resolve(args.out), text);
