@@ -415,3 +415,70 @@ export function diagramData(schemas: Readonly<Record<string, AnySchema>>, option
   const lines = ["erDiagram", ...[...entities].flatMap(([entity, rows]) => rows.length === 0 ? [`  ${quoted(entity)}`] : [`  ${quoted(entity)} {`, ...rows.map(item => `    ${item}`), "  }"]), ...[...edges].map(item => `  ${item}`)];
   return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: entities.size, edges: edges.size, notes };
 }
+
+export interface TraceDiagramOptions {
+  // The name the machine is drawn under (the first participant).
+  readonly name?: string;
+  // The most steps drawn (default 60); past it the diagram is refused.
+  readonly maxSteps?: number;
+}
+
+export type TraceDiagram =
+  | { readonly status: "drawn"; readonly text: string; readonly steps: number; readonly participants: readonly string[] }
+  | { readonly status: "refused"; readonly reason: string };
+
+interface TraceLike {
+  readonly start: unknown;
+  readonly steps: readonly { readonly command: unknown; readonly before: unknown; readonly after: unknown; readonly performed?: readonly { readonly name: string; readonly outcome: string }[]; readonly died?: { readonly after: number } }[];
+  readonly reason: string;
+  readonly loop?: number;
+  readonly loopState?: number;
+}
+
+// A counterexample as a sequence: each command is an arrow from the caller to the machine, each effect it ran a round trip to a participant of its own (a failed one ends in a cross),
+// what the command changed in the state is a note, and the law that broke is the last note.
+export function diagramTrace(trace: TraceLike, options: TraceDiagramOptions = {}): TraceDiagram {
+  const maxSteps = positiveLimit(options.maxSteps, 60, "maxSteps");
+  if (trace.steps.length > maxSteps) {
+    return { status: "refused", reason: `the run has ${trace.steps.length} steps, more than the ${maxSteps} a diagram can show; raise maxSteps (--max-steps) or shorten the run (a smaller domain for the commands)` };
+  }
+  // Mermaid reads `#35;` as `#`, and a line ends at `;`.
+  const text = (value: string) => label(value).replace(/#/g, "#35;");
+  const plain = (value: unknown): value is Record<string, unknown> => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  };
+  // A Date or a Temporal value has no enumerable keys, so only a plain record is written field by field.
+  const short = (value: unknown) => { const written = plain(value) ? compact(value) : typeof value === "string" ? value : json(value); return written.length > 60 ? `${written.slice(0, 57)}...` : written; };
+  // The machine is the first participant, apart from the effects, whatever they are named.
+  const machine = "p0";
+  const effects = new Map<string, string>();
+  const idOf = (name: string) => {
+    let id = effects.get(name);
+    if (id === undefined) { id = `p${effects.size + 1}`; effects.set(name, id); }
+    return id;
+  };
+  for (const step of trace.steps) for (const effect of step.performed ?? []) idOf(effect.name);
+  const changes = (before: unknown, after: unknown): string => {
+    if (!plain(before) || !plain(after)) return deepEqual(before, after) ? "no change to the state" : `state: ${short(after)}`;
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => !deepEqual(before[key], after[key]));
+    return keys.length === 0 ? "no change to the state" : keys.map(key => `${key}: ${short(before[key])} → ${short(after[key])}`).join(", ");
+  };
+  const lines = ["sequenceDiagram", "  participant caller", `  participant ${machine} as ${text(options.name ?? "machine")}`, ...[...effects].map(([name, id]) => `  participant ${id} as ${text(name)}`)];
+  lines.push(`  Note over ${machine}: ${text(`started with ${short(trace.start)}`)}`);
+  for (const step of trace.steps) {
+    lines.push(`  caller->>${machine}: ${text(short(step.command))}`);
+    for (const effect of step.performed ?? []) {
+      lines.push(`  ${machine}->>${idOf(effect.name)}: run`);
+      lines.push(effect.outcome === "failed" ? `  ${idOf(effect.name)}--x${machine}: failed` : `  ${idOf(effect.name)}-->>${machine}: ${text(effect.outcome)}`);
+    }
+    if (step.died !== undefined) lines.push(`  Note over ${machine}: ${text(`the process died after ${step.died.after} effect${step.died.after === 1 ? "" : "s"}`)}`);
+    lines.push(`  Note over ${machine}: ${text(changes(step.before, step.after))}`);
+  }
+  // `loop` counts commands and `loopState` states, and a command that emits others takes more than one step, so only the one that is there is named.
+  if (trace.loopState !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from state ${trace.loopState}`)}`);
+  else if (trace.loop !== undefined) lines.push(`  Note over caller,${machine}: ${text(`the run repeats from command ${trace.loop + 1}`)}`);
+  lines.push(`  Note over caller,${machine}: ${text(`broken: ${trace.reason}`)}`);
+  return { status: "drawn", text: `${lines.join("\n")}\n`, steps: trace.steps.length, participants: [options.name ?? "machine", ...effects.keys()] };
+}

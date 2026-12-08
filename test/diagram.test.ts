@@ -393,3 +393,85 @@ describe("diagramData", () => {
     expect(() => v.diagramData({ Customer }, { maxNodes: 0 })).toThrow(/maxNodes/);
   });
 });
+
+describe("diagramTrace", () => {
+  const State = c.object({ reserved: c.boolean(), charged: c.boolean() });
+  type Checkout = c.Infer<typeof State>;
+  const none: Checkout = { reserved: false, charged: false };
+  const checkout = c.machine("checkout", {
+    state: State, command: c.enum(["checkout"] as const), initial: [none],
+    update: state => ({
+      effects: [
+        c.effect<Checkout>("reserve", { reserved: true, charged: state.charged }, { failure: state }),
+        c.effect<Checkout>("charge", { reserved: true, charged: true }, { failure: state }),
+      ],
+    }),
+  });
+  const leak = c.invariant<Checkout>("a reservation is never left unpaid", state => state.reserved.$eq(false).$or(state.charged.$eq(true)));
+  const broken = () => {
+    const report = v.checkMachine(v.specifyMachine(checkout, { invariants: [leak], crashes: true }));
+    if (report.status !== "broken" || report.counterexample === undefined) throw new Error("expected a counterexample");
+    return report.counterexample;
+  };
+
+  it("tells a counterexample as a sequence: the command, each effect, what changed and the law that broke", () => {
+    const diagram = v.diagramTrace(broken(), { name: "checkout" });
+    expect(diagram.status).toBe("drawn");
+    if (diagram.status !== "drawn") return;
+    expect(diagram.text.startsWith("sequenceDiagram\n")).toBe(true);
+    expect(diagram.text).toContain("participant p0 as checkout");
+    expect(diagram.text).toContain("as reserve");
+    expect(diagram.text).toContain("p0->>p1: run");
+    expect(diagram.text).toContain("p1-->>p0: succeeded");
+    // The process died after reserve, so charge never ran and is not a participant.
+    expect(diagram.text).not.toContain("as charge");
+    expect(diagram.text).toMatch(/caller->>p0: checkout/);
+    expect(diagram.text).toContain("started with reserved=false, charged=false");
+    expect(diagram.text).toContain("reserved: false → true");
+    expect(diagram.text).toContain("the process died after 1 effect");
+    expect(diagram.text.trimEnd().split("\n").at(-1)).toContain("a reservation is never left unpaid");
+    expect(diagram.steps).toBe(1);
+  });
+
+  it("marks an effect that failed", () => {
+    const failing = c.machine("failing", {
+      state: State, command: c.enum(["go"] as const), initial: [none],
+      update: () => ({ effects: [c.effect<Checkout>("reserve", none, { failure: { reserved: true, charged: false } })] }),
+    });
+    const report = v.checkMachine(v.specifyMachine(failing, { invariants: [leak] }));
+    if (report.status !== "broken" || report.counterexample === undefined) throw new Error("expected a counterexample");
+    const diagram = v.diagramTrace(report.counterexample, { name: "failing" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("p1--xp0: failed");
+  });
+
+  it("keeps characters Mermaid cannot read out of what it writes", () => {
+    const diagram = v.diagramTrace({ start: { note: "a;b #1" }, commands: ["go"], steps: [{ command: "go", before: { note: "a;b #1" }, after: { note: "c" } }], reason: 'law "x" broke' } as never, { name: "odd" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toMatch(/a;b/);
+    expect(diagram.text).not.toContain("#1");
+    expect(diagram.text).toContain("#35;1");
+    expect(diagram.text).toContain("law 'x' broke");
+  });
+
+  it("keeps an effect named like the machine a participant of its own, and writes a value that is no record whole", () => {
+    const trace = { start: { at: new Date(0) }, commands: ["go"], steps: [{ command: "go", before: { at: new Date(0) }, after: { at: new Date(1) }, performed: [{ name: "m", outcome: "succeeded" }] }], reason: "x" } as never;
+    const diagram = v.diagramTrace(trace, { name: "m" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.participants).toStrictEqual(["m", "m"]);
+    expect(diagram.text).toContain("p0->>p1: run");
+    expect(diagram.text).toContain("at: '1970-01-01T00:00:00.000Z' → '1970-01-01T00:00:00.001Z'");
+    const looping = v.diagramTrace({ start: 0, commands: ["a"], steps: [{ command: "a", before: 0, after: 1 }], reason: "x", loop: 0 } as never);
+    if (looping.status !== "drawn") throw new Error("expected drawn");
+    expect(looping.text).toContain("repeats from command 1");
+  });
+
+  it("refuses a run longer than the step limit and names the way out", () => {
+    const trace = { start: { n: 0 }, commands: Array(5).fill("go"), steps: Array.from({ length: 5 }, (_, index) => ({ command: "go", before: { n: index }, after: { n: index + 1 } })), reason: "too far" } as never;
+    expect(v.diagramTrace(trace, { name: "m", maxSteps: 5 }).status).toBe("drawn");
+    const refused = v.diagramTrace(trace, { name: "m", maxSteps: 4 });
+    expect(refused.status).toBe("refused");
+    if (refused.status === "refused") expect(refused.reason).toContain("maxSteps");
+    expect(() => v.diagramTrace(trace, { name: "m", maxSteps: 0 })).toThrow(/maxSteps/);
+  });
+});

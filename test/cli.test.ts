@@ -193,6 +193,36 @@ describe("chisel machines", () => {
       expect(await readFile(out, "utf8")).toContain("erDiagram");
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
+  it("writes a counterexample as a Mermaid sequence diagram with model-check --out-sequence", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chisel-sequence-"));
+    try {
+      const out = join(directory, "violation.mmd");
+      const file = fixture("test/fixtures/itf-counter.spec.ts");
+      const result = await run(["model-check", file, "--out-sequence", out]);
+      // The counterexample still fails the run; the diagram is written beside the report.
+      expect(result.exitCode).toBe(1);
+      const text = await readFile(out, "utf8");
+      expect(text.startsWith("sequenceDiagram\n")).toBe(true);
+      expect(text).toContain("caller->>p0: go");
+      expect(text).toContain("broken: ");
+      const held = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--out-sequence", join(directory, "none.mmd")]);
+      expect(String(held.error?.message)).toMatch(/no machine has a counterexample/);
+      const kept = join(directory, "kept.mmd");
+      await writeFile(kept, "sentinel");
+      const refused = await run(["model-check", file, "--out-sequence", kept, "--max-steps", "1"]);
+      expect(refused.exitCode).toBe(1);
+      expect(String(refused.error?.message)).toMatch(/maxSteps/);
+      expect(await readFile(kept, "utf8")).toBe("sentinel");
+      // The steps of an interleaving are reads and writes, not commands, so they are refused rather than drawn as commands.
+      const interleaved = await run(["model-check", fixture("test/fixtures/interleave-shop.spec.ts"), "--out-sequence", join(directory, "shop.mmd")]);
+      expect(String(interleaved.error?.message)).toMatch(/not whole commands|no machine has a counterexample/);
+      // A simulated counterexample is drawn too.
+      const simulated = join(directory, "simulated.mmd");
+      const sim = await run(["model-check", file, "--simulate", "--seed", "1", "--out-sequence", simulated]);
+      expect(sim.exitCode).toBe(1);
+      expect((await readFile(simulated, "utf8")).startsWith("sequenceDiagram\n")).toBe(true);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));

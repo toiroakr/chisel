@@ -39,7 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramData, diagramDecision, diagramMachine } from "./diagram.js";
+import { diagramData, diagramDecision, diagramMachine, diagramTrace } from "./diagram.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -527,6 +527,8 @@ const modelCheckCommand = defineCommand({
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     mbt: arg(z.boolean().default(false), { description: "With --out-itf on the chisel engine, write mbt::actionTaken and mbt::nondetPicks into each state, as quint run --mbt does" }),
     outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
+    outSequence: arg(z.string().optional(), { description: "Write each counterexample as a Mermaid sequence diagram to this file (several: the machine name goes before the extension)" }),
+    maxSteps: arg(z.coerce.number().int().positive().optional(), { description: "With --out-sequence, the most steps of a counterexample to draw (default 60)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
@@ -563,6 +565,24 @@ const modelCheckCommand = defineCommand({
     if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
+    // A counterexample is drawn from `steps`, so one whose steps are the reads and writes of an interleaving is refused rather than drawn as commands it is not.
+    const writeSequences = async (reports: readonly { readonly name: string; readonly counterexample?: unknown }[]) => {
+      if (args.outSequence === undefined) return;
+      const drawn: { name: string; text: string }[] = [];
+      for (const report of reports) {
+        if (!report.counterexample) continue;
+        // The report of an interleaving is named after its machine, and a machine may itself be named so, so the declarations decide.
+        if (!machines.some(item => item.name === report.name) && machines.some(item => item.interleavings !== undefined && `${item.name} (interleavings)` === report.name)) throw new Error(`--out-sequence: ${report.name} has steps that are a read or a write of one command, not whole commands, so they are not drawn and nothing was written`);
+        const diagram = diagramTrace(report.counterexample as never, { name: report.name, ...args.maxSteps === undefined ? {} : { maxSteps: args.maxSteps } });
+        if (diagram.status === "refused") throw new Error(`--out-sequence: ${report.name}: ${diagram.reason}; nothing was written`);
+        drawn.push({ name: report.name, text: diagram.text });
+      }
+      if (drawn.length === 0) throw new Error(`--out-sequence: no machine has a counterexample to draw (--engine tla keeps its trace as TLC wrote it), so nothing was written`);
+      const extension = extname(args.outSequence);
+      for (const [index, { name, text }] of drawn.entries()) {
+        await writeFile(drawn.length === 1 ? args.outSequence : `${args.outSequence.slice(0, args.outSequence.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`, text);
+      }
+    };
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
@@ -570,6 +590,7 @@ const modelCheckCommand = defineCommand({
         ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.runs === undefined ? {} : { runs: args.runs }),
         ...(args.steps === undefined ? {} : { steps: args.steps }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
         ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) }) }));
+      await writeSequences(reports);
       if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
@@ -644,6 +665,7 @@ const modelCheckCommand = defineCommand({
       }));
       for (const { file, text } of documents) await writeFile(file, text);
     }
+    await writeSequences(reports);
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
