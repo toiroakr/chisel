@@ -81,6 +81,7 @@
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "^5.0.1",
     "esbuild": "0.28.2",
+    "fast-check": "^4.11.0",
     "pkg-pr-new": "0.0.95",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.0.2",
