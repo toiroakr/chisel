@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { refinementOf } from "../src/machine-refine.js";
+import { runMachineOutcomes } from "../src/machine.js";
 
 const PHASES = ["pending", "planned", "applying", "applied", "verified"] as const;
 const Table = c.object({ phase: c.enum(PHASES), flagged: c.boolean() });
@@ -9,7 +10,7 @@ type Progress = "none" | "some" | "all";
 
 // Interchangeable tables, each advanced one phase at a time (one applying at a time) and flaggable, refined onto none / some / all of them verified.
 // `special` is the one table whose update differs, so the machine is not symmetric; `unsound` lets a flag undo the work, which the coarse machine never does.
-function detailedOf(names: readonly string[], options: { special?: string; unsound?: boolean; startsFrom?: boolean } = {}) {
+function detailedOf(names: readonly string[], options: { special?: string; unsound?: boolean; startsFrom?: boolean; stuckWhenFlagged?: boolean } = {}) {
   const Names = c.enum(names as readonly [string, ...string[]]);
   const State = c.object({ tables: c.object(Object.fromEntries(names.map(name => [name, Table]))) });
   const Command = c.variants("op", { advance: c.object({ table: Names }), flag: c.object({ table: Names }) });
@@ -22,7 +23,7 @@ function detailedOf(names: readonly string[], options: { special?: string; unsou
       const next = name === options.special
         ? c.choose(phase(name).$eq("pending"), "applying", "verified")
         : c.choose(phase(name).$eq("pending"), "planned", c.choose(phase(name).$eq("planned"), "applying", c.choose(phase(name).$eq("applying"), "applied", "verified")));
-      const held = phase(name).$eq("planned").$and(busy(name));
+      const held = options.stuckWhenFlagged === true ? state.tables[name].flagged.$eq(true) : phase(name).$eq("planned").$and(busy(name));
       const flagged = c.choose(command.op.$eq("flag").$and(mine), true, state.tables[name].flagged);
       const undone = options.unsound === true
         ? c.choose(command.op.$eq("flag").$and(mine).$and(phase(name).$eq("verified")), "pending", phase(name))
@@ -73,7 +74,13 @@ describe("checkRefinement with symmetry", () => {
     const report = v.checkRefinement(refines(three, detailedOf(three, { unsound: true })), { symmetry: symmetric(three) });
     expect(report.status).toBe("broken");
     expect(report.failure).toBe("unsound step");
+    expect(report.counterexample).toBeDefined();
     expect(report.counterexample!.commands.length).toBeGreaterThan(0);
+    // Running the commands again from the start reaches the state the last step ends in.
+    const machine = detailedOf(three, { unsound: true });
+    let state: unknown = report.counterexample!.start;
+    for (const command of report.counterexample!.commands) state = runMachineOutcomes(machine as never, state as never, command as never, { maxCommands: 1000, maxOutcomes: 1000, parsed: true })[0]!.result!.state;
+    expect(state).toStrictEqual(report.counterexample!.steps.at(-1)!.after);
   });
 
   it("is undetermined, naming the state and its image, where the map tells the interchangeable names apart", () => {
@@ -84,7 +91,8 @@ describe("checkRefinement with symmetry", () => {
 
   it("is undetermined where the machine itself tells the names apart, as checkMachine refuses a symmetry that does not hold", () => {
     const report = v.checkRefinement(refines(three, detailedOf(three, { special: "a" })), { symmetry: symmetric(three) });
-    expect(report.status).not.toBe("held");
+    expect(report.status).toBe("undetermined");
+    expect(report.reason).toContain("symmetry");
   });
 
   it("reaches the four tables that the exact search takes tens of thousands of states for", () => {
@@ -95,6 +103,11 @@ describe("checkRefinement with symmetry", () => {
 });
 
 describe("checkRefinement with fingerprint", () => {
+  it("counts the keys it hashed, the states mapped as well as those queued, in its collision bound", () => {
+    const hashed = v.checkRefinement(refines(three), { fingerprint: true });
+    expect(hashed.fingerprint!.collisionBound).toBeGreaterThan((hashed.states * (hashed.states - 1)) / 2 ** 129);
+  });
+
   it("answers as the exact search does, and says it is probabilistic", () => {
     const exact = v.checkRefinement(refines(three));
     const hashed = v.checkRefinement(refines(three), { fingerprint: true });
@@ -111,6 +124,7 @@ describe("checkRefinement with fingerprint", () => {
     const report = v.checkRefinement(refines(three, detailedOf(three, { unsound: true })), { fingerprint: true });
     expect(report.status).toBe("broken");
     expect(report.failure).toBe("unsound step");
+    expect(report.counterexample).toBeDefined();
     expect(report.counterexample!.start).toStrictEqual({ tables: { a: { phase: "pending", flagged: false }, b: { phase: "pending", flagged: false }, c: { phase: "pending", flagged: false } } });
     expect(report.fingerprint).toBeDefined();
   });
@@ -145,7 +159,17 @@ describe("checkRefinement with sampleStarts", () => {
     const report = v.checkRefinement(refines(three, detailedOf(three, { startsFrom: true, unsound: true })), { domainLimit: 4, sampleStarts: 8, seed: 1 });
     expect(report.status).toBe("broken");
     expect(report.failure).toBe("unsound step");
+    expect(report.counterexample).toBeDefined();
+    expect(report.counterexample!.commands.length).toBeGreaterThan(0);
     expect(report.sample).toBeDefined();
+  });
+
+  it("does not call a start that misses a terminal state broken: the starts not drawn may reach it", () => {
+    const coarseSpec = v.specifyMachine(coarse as never, { terminal: (state: any) => state.progress.$eq("all") } as never);
+    const stuck = v.abstracts("stuck", detailedOf(three, { startsFrom: true, stuckWhenFlagged: true }) as never, coarseSpec as never, { map: mapOf(three) as never });
+    const outcomes = [1, 2, 3, 4, 5, 6, 7, 8].map(seed => v.checkRefinement(stuck, { domainLimit: 7, sampleStarts: 1, seed }));
+    expect(outcomes.every(report => report.status !== "broken" && report.status !== "held")).toBe(true);
+    expect(outcomes.some(report => report.reason!.includes("does not reach every terminal state"))).toBe(true);
   });
 
   it("gives the same sample for the same seed", () => {

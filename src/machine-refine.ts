@@ -126,7 +126,8 @@ class Registry<T> {
   }
   private identityOf(state: T): { readonly key: string; readonly plain: boolean; readonly image: T } {
     const found = this.options.canonical === undefined ? { ...this.keys.of(state), image: state } : canonicalOf(this.options.canonical, (item: T) => this.keys.of(item), state);
-    return this.options.hashed === true && found.plain ? { ...found, key: fingerprint(found.key) } : found;
+    // As `checkMachine`'s fingerprint does, a state that is no plain data is told apart by its hash too, so the memory is bounded and two states with one hash are one.
+    return this.options.hashed === true ? { ...found, key: fingerprint(found.key), plain: true } : found;
   }
   find(state: T): number | undefined {
     const { key, plain, image } = this.identity(state);
@@ -150,17 +151,20 @@ const SYMMETRY_STRIDE = 1021;
 export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
   options: RefinementOptions = {}): RefinementReport<Detailed, DetailedCommand, Coarse> {
   const symmetries = options.symmetry === undefined ? undefined : compileSymmetry(abstraction.detailed.name, options.symmetry);
-  const searched = options.sampleStarts === undefined ? refine(abstraction, options, symmetries) : sampled(abstraction, options, symmetries);
+  const { hashed, ...searched } = options.sampleStarts === undefined ? refine(abstraction, options, symmetries) : sampled(abstraction, options, symmetries);
   return {
     ...searched,
     ...symmetries === undefined ? {} : { symmetry: { permutations: symmetries.all.length } },
-    ...options.fingerprint ? { fingerprint: { bits: 128 as const, collisionBound: collisionBound(searched.states + searched.transitions) } } : {},
+    ...options.fingerprint ? { fingerprint: { bits: 128 as const, collisionBound: collisionBound(hashed) } } : {},
   };
 }
 
 // The starts drawn, each checked on its own as a machine with that one start; with no violation the answer is `undetermined`, since the starts not drawn were not checked.
+// `hashed` is how many keys the search hashed (every state queued and every state mapped), which is what a fingerprint's collision bound counts.
+type Counted<Detailed, DetailedCommand, Coarse> = RefinementReport<Detailed, DetailedCommand, Coarse> & { readonly hashed: number };
+
 function sampled<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
-  options: RefinementOptions, symmetries: Symmetries | undefined): RefinementReport<Detailed, DetailedCommand, Coarse> {
+  options: RefinementOptions, symmetries: Symmetries | undefined): Counted<Detailed, DetailedCommand, Coarse> {
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const listed = startsOf(abstraction.detailed, domainLimit);
   // Where the starts fit, the sample is not needed and the answer is the exact one.
@@ -171,29 +175,32 @@ function sampled<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: 
   const { initialFrom: _from, ...machine } = abstraction.detailed;
   const starts = sampledStarts(abstraction.detailed, count, seed);
   const sample = { starts: starts.length, candidates: listed.candidates, seed };
-  let states = 0, transitions = 0, coarseStates = 0;
+  let states = 0, transitions = 0, coarseStates = 0, hashed = 0;
   const cut: string[] = [];
   for (const [index, start] of starts.entries()) {
     const report = refine({ ...abstraction, detailed: { ...machine, initial: [start] } as typeof abstraction.detailed }, options, symmetries);
     states += report.states;
     transitions += report.transitions;
+    hashed += report.hashed;
     coarseStates = Math.max(coarseStates, report.coarseStates);
-    if (report.status === "broken") return { ...report, states, transitions, sample, reason: `${report.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
+    // A start reaches only what is reachable from it, so one that misses a terminal state says nothing about the starts not tried.
+    if (report.status === "broken" && report.failure === "outcome") cut.push(`start ${index + 1} does not reach every terminal state of ${abstraction.coarse.name}: ${report.reason ?? "outcome"}`);
+    else if (report.status === "broken") return { ...report, states, transitions, hashed, sample, reason: `${report.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
     if (report.status === "undetermined") cut.push(`start ${index + 1} is cut off: ${report.reason ?? "undetermined"}`);
   }
-  return { status: "undetermined", states, transitions, coarseStates, sample,
+  return { status: "undetermined", states, transitions, coarseStates, hashed, sample,
     reason: `${starts.length} sampled starts of ${listed.candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each checked exhaustively" : `${cut.length} of them cut off before the check ended`}, ${states} states in all, no violation; the other starts were not checked, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
 }
 
 function refine<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
-  options: RefinementOptions, symmetries: Symmetries | undefined): RefinementReport<Detailed, DetailedCommand, Coarse> {
+  options: RefinementOptions, symmetries: Symmetries | undefined): Counted<Detailed, DetailedCommand, Coarse> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const { detailed, coarse } = abstraction;
-  const undetermined = (reason: string, counts = { states: 0, transitions: 0, coarseStates: 0 }): RefinementReport<Detailed, DetailedCommand, Coarse> => ({ status: "undetermined", ...counts, reason });
+  const undetermined = (reason: string, counts = { states: 0, transitions: 0, coarseStates: 0, hashed: 0 }): Counted<Detailed, DetailedCommand, Coarse> => ({ status: "undetermined", ...counts, reason });
 
   const detailedStarts = startsOf(detailed, domainLimit);
   if (detailedStarts.status === "too many") return undetermined(detailedStarts.reason);
@@ -303,8 +310,8 @@ function refine<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: A
     return updateGap(symmetries, detailed, { laws: [], transitions: [], requires: {}, tagOf: () => undefined, limits: { maxCommands, maxOutcomes, crashes: abstraction.crashes?.detailed === true } }, state, detailedCommands.values as DetailedCommand[]);
   };
   let transitions = 0;
-  const counts = () => ({ states: queue.length, transitions, coarseStates: coarseList.length });
-  const broken = (failure: RefinementFailure, counterexample: RefinementCounterexample<Detailed, DetailedCommand, Coarse>): RefinementReport<Detailed, DetailedCommand, Coarse> =>
+  const counts = () => ({ states: queue.length, transitions, coarseStates: coarseList.length, hashed: queue.length + images.length });
+  const broken = (failure: RefinementFailure, counterexample: RefinementCounterexample<Detailed, DetailedCommand, Coarse>): Counted<Detailed, DetailedCommand, Coarse> =>
     ({ status: "broken", ...counts(), failure, reason: counterexample.reason, counterexample });
 
   try {
