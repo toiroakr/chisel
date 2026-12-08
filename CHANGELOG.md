@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.4.17
+
+### Patch Changes
+
+- 088151f: `chisel diagram` (state diagrams) now draws a legend that explains only what the diagram contains (plain, dashed and red boxes, a loop arrow, and what the values in a box are), writes a box as its values alone instead of `field=value`, and uses an enum's `labels` for a value and a field's `describe` text in the legend. Pass `legend: false` to `diagramMachine` to leave the legend out.
+- 4cfb2ab: The `chisel-explain` skill now says which form to show for which question (a decision table, a state diagram with a legend, a list of laws with how sure the check is, a table of the fields that change between examples, a timeline only for a real violation), never to paste identifiers as sentences, to read the definition before rewording it and mark the rewording as its own, and the fixed words for how sure a check is.
+
 ## 0.4.16
 
 ### Patch Changes
