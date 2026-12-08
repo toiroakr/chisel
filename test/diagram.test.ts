@@ -575,6 +575,27 @@ function bothMachine() {
   });
 }
 
+function longMachine() {
+  const names = ["theFirstRequirementOfTheLongConditionIsMet", "theSecondRequirementOfTheLongConditionIsMet", "theThirdRequirementOfTheLongConditionIsMet"] as const;
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), [names[0]]: c.boolean(), [names[1]]: c.boolean(), [names[2]]: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  const flags = [true, false];
+  return c.machine("long", {
+    state: State, command: Command,
+    initial: flags.flatMap(x => flags.flatMap(y => flags.map(z => ({ step: "start" as const, [names[0]]: x, [names[1]]: y, [names[2]]: z })))),
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state[names[0]].$eq(true).$or(state[names[1]].$eq(true)).$or(state[names[2]].$eq(true)), "done", "held"), state.step),
+          [names[0]]: state[names[0]], [names[1]]: state[names[1]], [names[2]]: state[names[2]],
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
 function scriptMachine() {
   const State = c.object({ step: c.enum(["start", "script", "done"] as const), hasScript: c.boolean() });
   type S = c.Infer<typeof State>;
@@ -608,6 +629,12 @@ describe("diagramMachine guards", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toMatch(/--> s\d: advance \[a = true and b = true\]/);
     expect(diagram.text).toMatch(/--> s\d: advance \[(a = false|b = false)/);
+  });
+
+  it("cuts a condition longer than the limit to its shortest case and a count of the others", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/advance \[theFirstRequirementOfTheLongConditionIsMet = true or \d+ more\]/);
   });
 
   it("writes no guard where a command has one way out of a box", () => {

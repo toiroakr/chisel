@@ -39,7 +39,7 @@ export interface DiagramOptions<State> {
 const GUARD_SOURCE_LIMIT = 20000;
 // A guard longer than this is cut to its shortest condition and a count of the others.
 const GUARD_TEXT_LIMIT = 120;
-const GUARD_DEPTH = 6;
+const GUARD_DEPTH = 12;
 
 // The leaves of a value as dotted paths with their JSON text, in the order the value declares them.
 function leavesOf(value: unknown, path: string, into: Map<string, string>): void {
@@ -52,29 +52,35 @@ function leavesOf(value: unknown, path: string, into: Map<string, string>): void
 
 interface Taken { readonly leaves: Map<string, string>; readonly edge: number }
 
+// A field the state does not hold (an optional left out) is its own value, apart from any text it may hold.
+const ABSENT = Symbol("absent");
+
 // A decision tree over the full state and command: each split is a field, each leaf the one arrow taken there. It reads off, per arrow, the conditions that lead to it. Undefined where two sources alike in every field took different arrows (the model is not decided by the state), or where the tree grows past its depth.
 function guardTree(items: readonly Taken[], depth: number): Map<number, string[][]> | undefined {
   const edges = [...new Set(items.map(item => item.edge))];
   if (edges.length === 1) return new Map([[edges[0]!, [[]]]]);
   if (depth === 0) return undefined;
   const paths = [...new Set(items.flatMap(item => [...item.leaves.keys()]))].filter(path => new Set(items.map(item => item.leaves.get(path))).size > 1);
-  let best: { path: string; groups: Map<string, Taken[]>; mixed: number } | undefined;
+  let best: { path: string; groups: Map<string | typeof ABSENT, Taken[]>; mixed: number } | undefined;
   for (const path of paths) {
-    const groups = new Map<string, Taken[]>();
-    for (const item of items) groups.set(item.leaves.get(path) ?? "", [...groups.get(item.leaves.get(path) ?? "") ?? [], item]);
+    const groups = new Map<string | typeof ABSENT, Taken[]>();
+    for (const item of items) {
+      const value = item.leaves.get(path) ?? ABSENT;
+      groups.set(value, [...groups.get(value) ?? [], item]);
+    }
     const mixed = [...groups.values()].filter(group => new Set(group.map(item => item.edge)).size > 1).reduce((sum, group) => sum + group.length, 0);
     if (best === undefined || mixed < best.mixed) best = { path, groups, mixed };
     if (mixed === 0) break;
   }
   if (best === undefined) return undefined;
   const result = new Map<number, string[][]>();
-  const pure = new Map<number, string[]>();
+  const pure = new Map<number, (string | typeof ABSENT)[]>();
   for (const [value, group] of best.groups) {
     const sub = guardTree(group, depth - 1);
     if (sub === undefined) return undefined;
     for (const [edge, clauses] of sub) {
       if (clauses.length === 1 && clauses[0]!.length === 0) { pure.set(edge, [...pure.get(edge) ?? [], value]); continue; }
-      result.set(edge, [...result.get(edge) ?? [], ...clauses.map(clause => [`${best!.path} = ${value}`, ...clause])]);
+      result.set(edge, [...result.get(edge) ?? [], ...clauses.map(clause => [`${best!.path} = ${value === ABSENT ? "absent" : value}`, ...clause])]);
     }
   }
   for (const [edge, values] of pure) result.set(edge, [...result.get(edge) ?? [], [`${best.path} = ${values.join(" | ")}`]]);
@@ -83,9 +89,10 @@ function guardTree(items: readonly Taken[], depth: number): Map<number, string[]
 
 // Arrows that leave one box with one command and arrive at different boxes: a guard says which fields of the whole state and command, including what the view hides, decide between them, the way a statechart writes `event [guard]`.
 function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>[], shown: readonly Edge[]): Map<Edge, string> {
+  const visible = new Set(shown);
   const groups = new Map<string, number[]>();
   edges.forEach((edge, index) => {
-    if (!shown.includes(edge) || edge.from === edge.to && edge.noChange) return;
+    if (!visible.has(edge)) return;
     const key = `${edge.from}|${edge.text}`;
     groups.set(key, [...groups.get(key) ?? [], index]);
   });
@@ -100,7 +107,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       if (clauses.length === 0) continue;
       const written = clauses.map(clause => clause.join(" and ")).sort((a, b) => a.length - b.length);
       const text = written.join(" or ");
-      guards.set(edges[index]!, text.length <= GUARD_TEXT_LIMIT ? ` [${text}]` : ` [${written[0]} or ${written.length - 1} more]`);
+      guards.set(edges[index]!, text.length <= GUARD_TEXT_LIMIT || written.length === 1 ? ` [${text}]` : ` [${written[0]} or ${written.length - 1} more]`);
     }
   }
   return guards;
@@ -300,7 +307,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}${guards.get(edge) ?? ""}`);
+  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
