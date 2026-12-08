@@ -32,17 +32,32 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain("[*] --> s0");
     // submit emits allocate, so the run ends in issued; its precondition is not declared, so the label is the command alone.
     expect(diagram.text).toContain("s0 --> s1: submit");
-    // receive keeps the phase but changes the received count: it is a loop on issued, labelled with its precondition in words.
-    expect(diagram.text).toMatch(/s1 --> s1: receive .*phase == ['"]issued/);
+    // receive keeps the phase but changes the received count: Mermaid draws a loop as a line cut off from its box, so it is a note beside issued, labelled with its precondition in words.
+    expect(diagram.text).not.toMatch(/(s\d+) --> \1:/);
+    expect(diagram.text).toMatch(/note right of s1\n\s+receive .*phase == ['"]issued[\s\S]*end note/);
+  });
+
+  it("writes the commands that leave a box where it is in a note beside it, never as an arrow back to the box", () => {
+    const loud = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });
+    if (loud.status !== "drawn") throw new Error("expected drawn");
+    expect(loud.text).not.toMatch(/(s\d+) --> \1:/);
+    expect(loud.text).toMatch(/note right of s0\n\s+allocate .*\(no change\)/);
+  });
+
+  it("takes the wording of the legend from the caller", () => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase, legendText: { plain: "a reachable state", loops: "a note beside a box lists the commands that stay in it" } });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("a reachable state");
+    expect(diagram.text).toContain("a note beside a box lists the commands that stay in it");
+    expect(diagram.text).not.toContain("a state the machine reaches");
   });
 
   it("leaves a command that changes nothing out, and draws it with showRefusals", () => {
     const quiet = v.diagramMachine(orderSpecification, { view: byPhase });
     const loud = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });
     if (quiet.status !== "drawn" || loud.status !== "drawn") throw new Error("expected both drawn");
-    expect(quiet.text).not.toContain("s0 --> s0");
-    expect(loud.text).toContain("s0 --> s0: allocate");
-    expect(loud.text).toContain("no change");
+    expect(quiet.text).not.toContain("allocate");
+    expect(loud.text).toMatch(/allocate .*\(no change\)/);
   });
 
   it("draws each state as it is when there is no view and the machine is small", () => {
@@ -58,7 +73,8 @@ describe("diagramMachine", () => {
     if (plain.status !== "drawn") throw new Error("expected drawn");
     expect(plain.text).toContain('state "legend" as legend {');
     expect(plain.text).toContain("a state the machine reaches");
-    expect(plain.text).toContain("a command that leaves that box as it is");
+    expect(plain.text).toContain("a note beside a box lists the commands that leave that box as it is");
+    expect(plain.text).not.toContain("legendLoop -->");
     expect(plain.text).not.toContain("dashed box");
     const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
     if (failing.status !== "drawn") throw new Error("expected drawn");
@@ -169,7 +185,7 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain('state "none" as s0');
     expect(diagram.text).toContain('state "done" as s1');
     expect(diagram.text).toContain("s0 --> s1: run");
-    expect(diagram.text).toContain("s0 --> s0: run, script failed");
+    expect(diagram.text).toMatch(/note right of s0\n\s+run, script failed/);
   });
 });
 
