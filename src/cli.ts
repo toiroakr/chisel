@@ -420,7 +420,7 @@ const diagramCommand = defineCommand({
   args: z.object({
     file: fileArg,
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
-    kind: arg(z.enum(["state", "decision", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table) a table of the example rows with only the fields that change as columns (examples) or the data of the behaviors (data)" }),
+    kind: arg(z.enum(["state", "decision", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table), a table of the example rows with only the fields that change as columns (examples), or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
     behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
@@ -453,7 +453,7 @@ const diagramCommand = defineCommand({
     }
     if (args.kind === "examples") {
       const targets = await loadTargets(args.file, args.behavior, true);
-      const written = targets.map(target => `## ${target.specification.examples.behavior.name}\n\n${exampleTable(target.specification.examples).text}`);
+      const written = targets.map(target => `## ${target.specification.examples.behavior.name}\n\n${exampleTable(target.specification.examples, args.maxNodes === undefined ? {} : { maxRows: args.maxNodes }).text}`);
       if (written.length === 0) throw new Error(`${args.file} exports no examples to tabulate`);
       const text = written.join("\n");
       if (args.out === undefined) console.log(text.trimEnd());

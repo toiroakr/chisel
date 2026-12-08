@@ -54,4 +54,50 @@ describe("exampleTable", () => {
   it("says when there are no rows", () => {
     expect(v.exampleTable(c.examples(behavior, {})).text).toContain("no example rows");
   });
+
+  it("keeps the spaces and brackets inside a string value as written", () => {
+    const spaced = c.examples(behavior, {
+      a: { given: { kind: "cancel", reason: "a  b" }, expect: { result: { kind: "refused", because: "x, ]" }, effects: [] } },
+      b: { given: { kind: "cancel", reason: "c" }, expect: { result: { kind: "refused", because: "x, ]" }, effects: [] } },
+    });
+    const { text } = v.exampleTable(spaced);
+    expect(text).toContain('"a  b"');
+    expect(text).toContain('expect.result.because = "x, ]"');
+  });
+
+  it("keeps a column when a todo row leaves the answer out, instead of calling it the same in every row", () => {
+    const mixed = c.examples(behavior, {
+      a: { given: { kind: "cancel", reason: "x" }, expect: { result: { kind: "refused", because: "late" }, effects: [] } },
+      b: { given: { kind: "cancel", reason: "y" }, expect: c.todo("decide") },
+    });
+    const section = v.exampleTable(mixed).sections[0]!;
+    expect(section.constants).toStrictEqual({});
+    expect(section.columns).toContain("expect.result.because");
+    expect(section.rows[1]).toStrictEqual(["b", '"y"', "—", "—", "—"]);
+  });
+
+  it("tells a key holding a dot from a nested record", () => {
+    const dotted = c.behavior("dotted", {
+      input: c.variants("kind", { go: c.object({ "a.b": c.string(), a: c.object({ b: c.string() }) }) }),
+      result: c.variants("kind", { done: c.object({}) }),
+      effects: c.variants("kind", { none: c.object({}) }),
+    });
+    const rows = c.examples(dotted, {
+      one: { given: { kind: "go", "a.b": "outer1", a: { b: "inner1" } }, expect: { result: { kind: "done" }, effects: [] } },
+      two: { given: { kind: "go", "a.b": "outer2", a: { b: "inner2" } }, expect: { result: { kind: "done" }, effects: [] } },
+    });
+    expect(v.exampleTable(rows).sections[0]!.columns).toStrictEqual(['given["a.b"]', "given.a.b"]);
+  });
+
+  it("writes a line break in a row name as <br> and keeps the name in the section", () => {
+    const named = c.examples(behavior, { "first\nsecond": { given: { kind: "cancel", reason: "x" }, expect: c.todo("decide") } });
+    const result = v.exampleTable(named);
+    expect(result.sections[0]!.rows[0]![0]).toBe("first\nsecond");
+    expect(result.text).toContain("| first<br>second |");
+  });
+
+  it("refuses more rows than maxRows", () => {
+    expect(() => v.exampleTable(table, { maxRows: 2 })).toThrow(/maxRows \(--max-nodes\)/);
+    expect(v.exampleTable(table, { maxRows: 4 }).sections).toHaveLength(2);
+  });
 });

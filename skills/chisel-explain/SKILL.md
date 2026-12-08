@@ -25,7 +25,7 @@ Pick the form from what the person wants to know, not from what the tool prints 
 | How sure the check is of each law | a list of the laws, each with its certainty and the mistakes it can catch | `chisel explain <file> --mutate` |
 | A real violation: how one run broke a law | a timeline of the run | `chisel model-check <file> --out-sequence run.mmd` |
 | How a decision comes out for each kind of input, and which inputs no case is written for | a decision table: one row per way of each case of the input, with the condition, the result and whether an example row takes it (where the condition is code and not a `model()`, the row says so; say it as it is, do not fill in a condition) | `chisel diagram <file> --kind table` |
-| What values the inputs take | a table of examples: one column for each field that changes from row to row, and the fields that are the same in every row written once above the table | `chisel diagram <file> --kind examples` |
+| What the example inputs and answers are | a table of examples: one column for each field that changes from row to row, and the fields that are the same in every row written once above the table | `chisel diagram <file> --kind examples` |
 
 Do not offer the flowchart (`--kind decision`) or the entity diagram (`--kind data`) for now: a model that answers case by case draws boxes with no condition in them (the flowchart prints a condition only where the model writes a choice), and people found the entity diagram hard to read.
 

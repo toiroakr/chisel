@@ -195,6 +195,9 @@ describe("chisel machines", () => {
     expect(stdoutOf(drawn)).toContain("## count-flags");
     expect(stdoutOf(drawn)).toContain("| row | given.first | given.second | expect.result |");
     expect(stdoutOf(drawn)).toContain("Same in every row: expect.effects = []");
+    const limited = await run(["diagram", fixture("examples/verified.spec.ts"), "--kind", "examples", "--max-nodes", "1"]);
+    expect(limited.exitCode).toBe(1);
+    expect(String(limited.error?.message)).toMatch(/maxRows/);
   });
   it("draws the data of the behaviors as an entity-relationship diagram with diagram --kind data", async () => {
     const file = fixture("examples/order-cancellation.spec.ts");
