@@ -53,7 +53,7 @@ export interface Explanation {
   readonly unchecked: readonly string[];
 }
 
-const textOf = (holds: unknown): string => {
+export const textOf = (holds: unknown): string => {
   try { return describeRule(holds as Rule); } catch { return "a model expression"; }
 };
 

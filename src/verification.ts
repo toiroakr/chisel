@@ -12,6 +12,8 @@ export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, R
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";
+export { diagramMachine } from "./diagram.js";
+export type { Diagram, DiagramOptions } from "./diagram.js";
 export { lintOverclaims } from "./explain-lint.js";
 export type { Overclaim } from "./explain-lint.js";
 export type { Claim, Evidence, Explanation, Goal, LawExample, ExampleOptions, Sensitivity } from "./explain.js";

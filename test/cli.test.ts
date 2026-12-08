@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runCommand } from "@politty/zod";
 import type { RunResult } from "@politty/zod";
@@ -139,6 +139,25 @@ describe("chisel machines", () => {
     const json = await run(["explain", file, "--json", "--mutate"]);
     expect(json.exitCode).toBe(0);
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ machine: "order fulfillment", verdict: "held", sensitivity: { total: expect.any(Number) } }]);
+  });
+  it("draws a machine as a Mermaid state diagram with diagram, folding by --view", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const folded = await run(["diagram", file, "--view", "phase"]);
+    expect(folded.exitCode).toBe(0);
+    expect(stdoutOf(folded)).toContain("stateDiagram-v2");
+    expect(stdoutOf(folded)).toContain('state "draft" as');
+    expect(stdoutOf(folded)).not.toContain("ordered=");
+    const refused = await run(["diagram", file, "--max-nodes", "2"]);
+    expect(refused.exitCode).toBe(1);
+    expect(String(refused.error?.message)).toMatch(/a diagram can show/);
+    const typo = await run(["diagram", file, "--view", "phaze"]);
+    expect(String(typo.error?.message)).toMatch(/is not a field of the state/);
+    expect(typo.exitCode).toBe(1);
+    const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.mmd");
+    try {
+      expect((await run(["diagram", file, "--view", "phase", "--out", out])).exitCode).toBe(0);
+      expect(await readFile(out, "utf8")).toContain("stateDiagram-v2");
+    } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
