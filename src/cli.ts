@@ -424,6 +424,8 @@ const diagramCommand = defineCommand({
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
     maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
+    maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
   }),
   run: async args => {
     const machines = await loadSpecifications(args.file, args.name);
@@ -440,6 +442,8 @@ const diagramCommand = defineCommand({
         ...view === undefined ? {} : { view }, showRefusals: args.showRefusals,
         ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
         ...args.maxStates === undefined ? {} : { maxStates: args.maxStates },
+        ...args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands },
+        ...args.maxOutcomes === undefined ? {} : { maxOutcomes: args.maxOutcomes },
       });
       if (diagram.status === "refused") throw new Error(`${declaration.name}: ${diagram.reason}`);
       const notes = [...diagram.violations.map(reason => `%% violated: ${reason}`), ...diagram.notes.map(note => `%% note: ${note}`)];

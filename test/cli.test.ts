@@ -151,7 +151,8 @@ describe("chisel machines", () => {
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/a diagram can show/);
     const typo = await run(["diagram", file, "--view", "phaze"]);
-    expect(typo.exitCode).not.toBe(0);
+    expect(String(typo.error?.message)).toMatch(/is not a field of the state/);
+    expect(typo.exitCode).toBe(1);
     const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.mmd");
     try {
       expect((await run(["diagram", file, "--view", "phase", "--out", out])).exitCode).toBe(0);

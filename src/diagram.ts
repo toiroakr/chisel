@@ -113,7 +113,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       const name = precondition === undefined ? tag : `${tag} [when ${textOf(precondition)}]`;
       for (const outcome of runMachineOutcomes(machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })) {
         if (outcome.result === undefined) {
-          if (outcome.error instanceof MachineLimitError) return { status: "refused", reason: `${outcome.error.message}, so the diagram would leave runs out; raise maxCommands or maxOutcomes` };
+          if (outcome.error instanceof MachineLimitError) return { status: "refused", reason: `${outcome.error.message}, so the diagram would leave runs out; raise maxCommands or maxOutcomes (--max-commands, --max-outcomes)` };
           errors++;
           continue;
         }
