@@ -3,7 +3,9 @@ import { SpecificationError } from "./behavior.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
-import { startsOf } from "./initial.js";
+import { sampledStarts, startsOf } from "./initial.js";
+import { canonicalOf, compileSymmetry, updateGap } from "./machine-symmetry.js";
+import type { Symmetries, Symmetry } from "./machine-symmetry.js";
 import { MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
 import type { Machine, MachineStep } from "./machine.js";
 import type { MachineReport, MachineSpecification } from "./machine-check.js";
@@ -13,7 +15,7 @@ import { registerAt } from "./at-term.js";
 import { rootTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import type { AnySchema } from "./schema.js";
-import { stateKeys } from "./state-key.js";
+import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { checks } from "./world.js";
 
 // `map` takes a state of the detailed machine to a state of the coarse one. It is read as a model expression, so a choice over the detailed state is written with `choose`.
@@ -67,6 +69,14 @@ export interface RefinementOptions {
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
   readonly domainLimit?: number;
+  // Interchangeable names of the detailed machine (as `checkMachine`'s `symmetry`): one state of each orbit is explored. The map must give the same coarse state
+  // for a state and every permutation of it, which the search holds a sample of the states it explores to, and the machine's update must be symmetric too.
+  readonly symmetry?: readonly Symmetry[];
+  // Keep a 128-bit hash of each state's key in place of the key: probabilistic (`RefinementReport.fingerprint`), as `checkMachine`'s.
+  readonly fingerprint?: boolean;
+  // Where the detailed machine's starts are too many to list, check this many drawn from `initialFrom` (with `seed`) each on its own; the answer is never `held`.
+  readonly sampleStarts?: number;
+  readonly seed?: number;
 }
 
 export type RefinementFailure = "start" | "not total" | "unsound step" | "outcome";
@@ -91,6 +101,12 @@ export interface RefinementReport<Detailed = unknown, DetailedCommand = unknown,
   readonly counterexample?: RefinementCounterexample<Detailed, DetailedCommand, Coarse>;
   // Coarse states the coarse specification calls terminal that no reachable detailed state maps to.
   readonly unreached?: readonly Coarse[];
+  // Only with `symmetry`: `states` counts one state of each orbit, found by trying this many permutations of the declared names on each.
+  readonly symmetry?: { readonly permutations: number };
+  // Only with `fingerprint`: the answer is probabilistic, as `MachineReport.fingerprint` says.
+  readonly fingerprint?: { readonly bits: 128; readonly collisionBound: number };
+  // Only with `sampleStarts` where the starts were too many to list.
+  readonly sample?: { readonly starts: number; readonly candidates: string; readonly seed: number };
 }
 
 // States told apart the way the search of `checkMachine` tells them: by key, and by `deepEqual` where the key is not plain data.
@@ -98,14 +114,32 @@ class Registry<T> {
   private readonly keys = stateKeys();
   private readonly exact = new Map<string, number>();
   private readonly loose = new Map<string, { state: T; index: number }[]>();
+  // `canonical` takes a state to its orbit's key (and the image that stands for it), `hashed` keeps a hash of a plain key in place of the key.
+  constructor(private readonly options: { readonly canonical?: Symmetries; readonly hashed?: boolean } = {}) {}
+  // A state is asked about several times (is it seen, is it added, what is its image), and under a symmetry each costs a key for every permutation, so an object's identity is kept while the object lives.
+  private readonly known = new WeakMap<object, { readonly key: string; readonly plain: boolean; readonly image: T }>();
+  private identity(state: T): { readonly key: string; readonly plain: boolean; readonly image: T } {
+    if (typeof state !== "object" || state === null) return this.identityOf(state);
+    let found = this.known.get(state);
+    if (found === undefined) this.known.set(state, found = this.identityOf(state));
+    return found;
+  }
+  // How many keys were computed (and, with `hashed`, hashed): a state looked up counts whether or not it was kept, which is what a collision bound is over.
+  keysComputed = 0;
+  private identityOf(state: T): { readonly key: string; readonly plain: boolean; readonly image: T } {
+    this.keysComputed++;
+    const found = this.options.canonical === undefined ? { ...this.keys.of(state), image: state } : canonicalOf(this.options.canonical, (item: T) => this.keys.of(item), state);
+    // As `checkMachine`'s fingerprint does, a state that is no plain data is told apart by its hash too, so the memory is bounded and two states with one hash are one.
+    return this.options.hashed === true ? { ...found, key: fingerprint(found.key), plain: true } : found;
+  }
   find(state: T): number | undefined {
-    const { key, plain } = this.keys.of(state);
-    return plain ? this.exact.get(key) : this.loose.get(key)?.find(other => deepEqual(other.state, state))?.index;
+    const { key, plain, image } = this.identity(state);
+    return plain ? this.exact.get(key) : this.loose.get(key)?.find(other => deepEqual(other.state, image))?.index;
   }
   add(state: T, index: number): void {
-    const { key, plain } = this.keys.of(state);
+    const { key, plain, image } = this.identity(state);
     if (plain) this.exact.set(key, index);
-    else this.loose.set(key, [...this.loose.get(key) ?? [], { state, index }]);
+    else this.loose.set(key, [...this.loose.get(key) ?? [], { state: image, index }]);
   }
 }
 
@@ -113,15 +147,63 @@ const textOf = (value: unknown): string => JSON.stringify(value, (_key, item) =>
 
 class Cut extends Error {}
 
+// How many of the first states explored, and then every this-many-th, the declared symmetry is held to (the update's symmetry and the map's invariance).
+const SYMMETRY_SAMPLE = 64;
+const SYMMETRY_STRIDE = 1021;
+
 export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
   options: RefinementOptions = {}): RefinementReport<Detailed, DetailedCommand, Coarse> {
+  const symmetries = options.symmetry === undefined ? undefined : compileSymmetry(abstraction.detailed.name, options.symmetry);
+  const { hashed, ...searched } = options.sampleStarts === undefined ? refine(abstraction, options, symmetries) : sampled(abstraction, options, symmetries);
+  return {
+    ...searched,
+    ...symmetries === undefined ? {} : { symmetry: { permutations: symmetries.all.length } },
+    ...options.fingerprint ? { fingerprint: { bits: 128 as const, collisionBound: collisionBound(hashed) } } : {},
+  };
+}
+
+// The starts drawn, each checked on its own as a machine with that one start; with no violation the answer is `undetermined`, since the starts not drawn were not checked.
+// `hashed` is how many keys the search hashed (every state queued and every state mapped), which is what a fingerprint's collision bound counts.
+type Counted<Detailed, DetailedCommand, Coarse> = RefinementReport<Detailed, DetailedCommand, Coarse> & { readonly hashed: number };
+
+function sampled<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
+  options: RefinementOptions, symmetries: Symmetries | undefined): Counted<Detailed, DetailedCommand, Coarse> {
+  const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const listed = startsOf(abstraction.detailed, domainLimit);
+  // Where the starts fit, the sample is not needed and the answer is the exact one.
+  if (listed.status !== "too many") return refine(abstraction, options, symmetries);
+  const count = positiveLimit(options.sampleStarts, 1, "sampleStarts");
+  const seed = options.seed ?? 1;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
+  const { initialFrom: _from, ...machine } = abstraction.detailed;
+  const starts = sampledStarts(abstraction.detailed, count, seed);
+  const sample = { starts: starts.length, candidates: listed.candidates, seed };
+  let states = 0, transitions = 0, coarseStates = 0, hashed = 0;
+  const cut: string[] = [];
+  for (const [index, start] of starts.entries()) {
+    const report = refine({ ...abstraction, detailed: { ...machine, initial: [start] } as typeof abstraction.detailed }, options, symmetries);
+    states += report.states;
+    transitions += report.transitions;
+    hashed += report.hashed;
+    coarseStates = Math.max(coarseStates, report.coarseStates);
+    // A start reaches only what is reachable from it, so one that misses a terminal state says nothing about the starts not tried.
+    if (report.status === "broken" && report.failure === "outcome") cut.push(`start ${index + 1} does not reach every terminal state of ${abstraction.coarse.name}: ${report.reason ?? "outcome"}`);
+    else if (report.status === "broken") return { ...report, states, transitions, hashed, sample, reason: `${report.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
+    if (report.status === "undetermined") cut.push(`start ${index + 1} is cut off: ${report.reason ?? "undetermined"}`);
+  }
+  return { status: "undetermined", states, transitions, coarseStates, hashed, sample,
+    reason: `${starts.length} sampled starts of ${listed.candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each checked exhaustively" : `${cut.length} of them cut off before the check ended`}, ${states} states in all, no violation; the other starts were not checked, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
+}
+
+function refine<Detailed, DetailedCommand, Coarse, CoarseCommand>(abstraction: Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand>,
+  options: RefinementOptions, symmetries: Symmetries | undefined): Counted<Detailed, DetailedCommand, Coarse> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const { detailed, coarse } = abstraction;
-  const undetermined = (reason: string, counts = { states: 0, transitions: 0, coarseStates: 0 }): RefinementReport<Detailed, DetailedCommand, Coarse> => ({ status: "undetermined", ...counts, reason });
+  const undetermined = (reason: string, counts = { states: 0, transitions: 0, coarseStates: 0, hashed: 0 }): Counted<Detailed, DetailedCommand, Coarse> => ({ status: "undetermined", ...counts, reason });
 
   const detailedStarts = startsOf(detailed, domainLimit);
   if (detailedStarts.status === "too many") return undetermined(detailedStarts.reason);
@@ -135,7 +217,7 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
   if (!coarseCommands.exhaustive) incomplete.push(`the commands of ${coarse.name} were not all enumerated`);
 
   type Image = { readonly value: Coarse } | { readonly error: string };
-  const imaged = new Registry<Detailed>();
+  const imaged = new Registry<Detailed>({ ...symmetries === undefined ? {} : { canonical: symmetries }, hashed: options.fingerprint === true });
   const images: Image[] = [];
   const coarseSeen = new Registry<Coarse>();
   const coarseList: Coarse[] = [];
@@ -146,9 +228,7 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
     coarseList.push(state);
     return coarseList.length - 1;
   };
-  const imageOf = (state: Detailed): Image => {
-    const known = imaged.find(state);
-    if (known !== undefined) return images[known]!;
+  const computed = (state: Detailed): Image => {
     let image: Image;
     try {
       const parsed = coarse.state.parse(interpret(abstraction.map, { state }));
@@ -157,6 +237,12 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
       if (error instanceof EvaluationLimit) throw error;
       image = { error: `the map fails: ${error instanceof Error ? error.message : String(error)}` };
     }
+    return image;
+  };
+  const imageOf = (state: Detailed): Image => {
+    const known = imaged.find(state);
+    if (known !== undefined) return images[known]!;
+    const image = computed(state);
     imaged.add(state, images.length);
     images.push(image);
     if ("value" in image) coarseIndex(image.value);
@@ -187,17 +273,48 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
     return { allowed, proved: allowed || (coarseCommands.exhaustive && !known.limited) };
   };
 
-  interface Node { readonly state: Detailed; readonly parent: number | undefined; readonly command?: DetailedCommand; readonly steps: readonly MachineStep<Detailed, DetailedCommand>[]; readonly depth: number }
-  const nodes: Node[] = [];
-  const seen = new Registry<Detailed>();
+  // The states found, in the order found. A state of plain data waits as its key (read back when it is expanded) and its object is dropped once expanded; what a
+  // step went through is not kept, since the trace to a state is rebuilt by running its commands again from the start (a counterexample is the only thing that needs it).
+  const queue = new Nodes<Detailed>();
+  const startStates = new Map<number, Detailed>();
+  const keys = stateKeys();
+  const seen = new Registry<Detailed>({ ...symmetries === undefined ? {} : { canonical: symmetries }, hashed: options.fingerprint === true });
+  const enqueue = (state: Detailed, at: { readonly parent?: number; readonly command?: number; readonly outcome: number; readonly depth: number; readonly root?: number }) => {
+    const { key, plain } = keys.of(state);
+    return queue.push(plain ? undefined : state, { ...at, ...plain ? { key } : {} });
+  };
+  const stateAt = (index: number): Detailed => { const key = queue.key(index); return (key === undefined ? queue.state(index) : keys.decode(key)) as Detailed; };
+  const runLimits = { maxCommands, maxOutcomes, parsed: true, crashes: abstraction.crashes?.detailed === true };
   const pathTo = (index: number): { start: Detailed; commands: DetailedCommand[]; steps: MachineStep<Detailed, DetailedCommand>[] } => {
-    const chain: Node[] = [];
-    for (let at: number | undefined = index; at !== undefined; at = nodes[at]!.parent) chain.unshift(nodes[at]!);
-    return { start: chain[0]!.state, commands: chain.slice(1).map(node => node.command!), steps: chain.slice(1).flatMap(node => node.steps) };
+    const chain: number[] = [];
+    for (let at: number | undefined = index; at !== undefined; at = queue.parent(at)) chain.unshift(at);
+    const start = startStates.get(queue.root(index))!;
+    const commands: DetailedCommand[] = [], steps: MachineStep<Detailed, DetailedCommand>[] = [];
+    let state: Detailed = start;
+    for (const at of chain.slice(1)) {
+      const command = detailedCommands.values[queue.command(at)] as DetailedCommand;
+      const result = runMachineOutcomes(detailed, state, command, runLimits)[queue.outcome(at)]!.result!;
+      commands.push(command);
+      steps.push(...result.steps);
+      state = result.state;
+    }
+    return { start, commands, steps };
+  };
+  // The declared symmetry is held, on the states explored, to what makes one state of an orbit stand for the rest: the map answers alike for a state and its images
+  // (which checkRefinement alone can say), and so does the machine's update.
+  const symmetryGap = (state: Detailed): string | undefined => {
+    if (symmetries === undefined) return undefined;
+    const here = imageOf(state);
+    for (const permutation of symmetries.tested) {
+      const there = computed(permutation.state(state));
+      const alike = "value" in here && "value" in there ? deepEqual(here.value, there.value) : "error" in here && "error" in there;
+      if (!alike) return `The map is not invariant under the declared symmetry ${permutation.label}: it gives ${"value" in here ? textOf(here.value) : here.error} for ${textOf(state)} and ${"value" in there ? textOf(there.value) : there.error} for its image ${textOf(permutation.state(state))}`;
+    }
+    return updateGap(symmetries, detailed, { laws: [], transitions: [], requires: {}, tagOf: () => undefined, limits: { maxCommands, maxOutcomes, crashes: abstraction.crashes?.detailed === true } }, state, detailedCommands.values as DetailedCommand[]);
   };
   let transitions = 0;
-  const counts = () => ({ states: nodes.length, transitions, coarseStates: coarseList.length });
-  const broken = (failure: RefinementFailure, counterexample: RefinementCounterexample<Detailed, DetailedCommand, Coarse>): RefinementReport<Detailed, DetailedCommand, Coarse> =>
+  const counts = () => ({ states: queue.length, transitions, coarseStates: coarseList.length, hashed: seen.keysComputed + imaged.keysComputed });
+  const broken = (failure: RefinementFailure, counterexample: RefinementCounterexample<Detailed, DetailedCommand, Coarse>): Counted<Detailed, DetailedCommand, Coarse> =>
     ({ status: "broken", ...counts(), failure, reason: counterexample.reason, counterexample });
 
   try {
@@ -212,15 +329,21 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
         return broken("start", { start, commands: [], steps: [], coarse: { after: image.value }, reason: `The start ${textOf(start)} maps to ${textOf(image.value)}, which is no start of ${coarse.name}` });
       }
       // A start past the budget is still held to the start obligations; it only goes unexplored.
-      if (nodes.length === maxStates) { cutByStates = true; continue; }
-      seen.add(start, nodes.length);
-      nodes.push({ state: start, parent: undefined, steps: [], depth: 0 });
+      if (queue.length === maxStates) { cutByStates = true; continue; }
+      seen.add(start, queue.length);
+      startStates.set(queue.length, start);
+      enqueue(start, { outcome: 0, depth: 0 });
     }
     // A limit stops the search from taking new states, never the check of a step already reached: a violation on the boundary is still found.
-    for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index]!;
-      for (const command of detailedCommands.values as DetailedCommand[]) {
-        for (const outcome of runMachineOutcomes(detailed, node.state, command, { maxCommands, maxOutcomes, parsed: true, crashes: abstraction.crashes?.detailed === true })) {
+    for (let index = 0; index < queue.length; index++) {
+      const current = stateAt(index);
+      const depth = queue.depth(index);
+      if (symmetries !== undefined && (index < SYMMETRY_SAMPLE || index % SYMMETRY_STRIDE === 0)) {
+        const gap = symmetryGap(current);
+        if (gap !== undefined) return undetermined(gap, counts());
+      }
+      for (const [commandIndex, command] of (detailedCommands.values as DetailedCommand[]).entries()) {
+        for (const [outcomeIndex, outcome] of runMachineOutcomes(detailed, current, command, runLimits).entries()) {
           transitions++;
           if (outcome.result === undefined) {
             if (outcome.error instanceof MachineLimitError) return undetermined(`A run of ${detailed.name} reached a limit: ${outcome.error.message}`, counts());
@@ -241,12 +364,13 @@ export function checkRefinement<Detailed, DetailedCommand, Coarse, CoarseCommand
           }
           const state = outcome.result.state;
           if (seen.find(state) !== undefined) continue;
-          if (node.depth >= maxDepth) { cutByDepth = true; continue; }
-          if (nodes.length === maxStates) { cutByStates = true; continue; }
-          seen.add(state, nodes.length);
-          nodes.push({ state, parent: index, command, steps: outcome.result.steps, depth: node.depth + 1 });
+          if (depth >= maxDepth) { cutByDepth = true; continue; }
+          if (queue.length === maxStates) { cutByStates = true; continue; }
+          seen.add(state, queue.length);
+          enqueue(state, { parent: index, command: commandIndex, outcome: outcomeIndex, depth: depth + 1, root: queue.root(index) });
         }
       }
+      queue.release(index);
     }
     if (cutByStates) return undetermined(`Reached maxStates (${maxStates}) before exploring every reachable state`, counts());
     if (cutByDepth) return undetermined(`Reached maxDepth (${maxDepth}) before exploring every reachable state`, counts());
@@ -301,7 +425,9 @@ export function refinementOf(abstraction: Abstraction, options: RefinementOption
   const key = textOf([options.maxStates, options.maxDepth, options.maxCommands, options.maxOutcomes, options.domainLimit]);
   const known = ANSWERED.get(abstraction);
   if (known?.key === key) return known.report;
-  const report = checkRefinement(abstraction, options) as RefinementReport;
+  // Only the limits: the exploration options of the check that holds the coarse machine in a field (`fingerprint`, `sampleStarts`, `symmetry`) are about the larger machine, not the detailed one.
+  const limits = Object.fromEntries((["maxStates", "maxDepth", "maxCommands", "maxOutcomes", "domainLimit"] as const).flatMap(name => options[name] === undefined ? [] : [[name, options[name]]]));
+  const report = checkRefinement(abstraction, limits) as RefinementReport;
   ANSWERED.set(abstraction, { key, report });
   return report;
 }
