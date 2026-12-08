@@ -11,7 +11,7 @@ import type { AnySchema } from "./schema.js";
 import { stateKeys } from "./state-key.js";
 import type { IterationEntry } from "./model.js";
 import { describeOperand, independentParts, isIteration, iterationEntries, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
-import { describeRule, describeTerm, isTerm } from "./rule.js";
+import { describeRule, describeTerm, isTerm, positionData } from "./rule.js";
 import { describeWay, WAY_LIMIT } from "./ways.js";
 import type { Way } from "./ways.js";
 import type { AnyImplementation } from "./behavior.js";
@@ -190,15 +190,23 @@ export type DecisionDiagram =
   | { readonly status: "drawn"; readonly text: string; readonly nodes: number; readonly ways: number; readonly open: number; readonly coverage: readonly RuleCoverage[]; readonly notes: readonly string[] }
   | { readonly status: "refused"; readonly reason: string };
 
-// A result is written the way a way is: a record by its fields, a computation by its operator and operands.
-function resultText(value: unknown): string {
+// A result is written the way a way is: a record by its fields, a computation by its operator and operands. A bound local is replaced by the value it was bound to, so what a result reads of it is shown.
+function resultText(value: unknown, bound: ReadonlyMap<string, unknown> = new Map()): string {
+  // A term is a Proxy that holds no entries, so it is read before anything is taken apart as a record.
+  if (isTerm(value)) {
+    const path = positionData(value)?.path;
+    if (path !== undefined && bound.has(path[0]!)) {
+      const read = path.slice(1).reduce<unknown>((held, key) => (held as Record<string, unknown> | undefined)?.[key], bound.get(path[0]!));
+      return resultText(read, bound);
+    }
+    return describeOperand(value);
+  }
   const node = nodeOf(value);
-  if (node?.kind === "construct") return resultText(node.value);
-  // A bound local is read by what the body does with it, so the body is what the result is.
-  if (node?.kind === "bind") return resultText(node.body);
-  if (Array.isArray(value)) return `[${value.map(resultText).join(", ")}]`;
+  if (node?.kind === "construct") return resultText(node.value, bound);
+  if (node?.kind === "bind") return resultText(node.body, new Map(bound).set(node.name, node.value));
+  if (Array.isArray(value)) return `[${value.map(item => resultText(item, bound)).join(", ")}]`;
   if (value !== null && typeof value === "object" && describeOperand(value) === "…") {
-    return Object.entries(value).map(([key, item]) => `${key}=${resultText(item)}`).join(", ");
+    return Object.entries(value).map(([key, item]) => `${key}=${resultText(item, bound)}`).join(", ");
   }
   return describeOperand(value);
 }
@@ -267,7 +275,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
             body.push(`    ${arrow()} ${diamond}{"${label(asked)}"}`);
           }
           parent = diamond;
-          edge = typeof step.outcome === "boolean" ? step.outcome ? "yes" : "no" : label(step.outcome);
+          edge = typeof step.outcome === "boolean" ? step.outcome ? "yes" : "no" : label(step.outcome).replace(/\|/g, "/");
         }
         const way = describeWay({ steps: path.steps, choices: path.choices, exit: "otherwise", ...group.within === undefined ? {} : { within: group.within } });
         const found = options.coverage?.find(item => item.decision === decision.id && item.way === way);

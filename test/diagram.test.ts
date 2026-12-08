@@ -238,8 +238,9 @@ describe("diagramDecision", () => {
     const bound = c.implement(behavior, { cases: { request: c.model("bound", input => c.bind(c.object({ n: c.int() }), { n: c.choose(input.flag.$eq(true), 2, 1) }, record => ({ result: record.n, effects: [] })) as never) } });
     const diagram = v.diagramDecision(bound);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).not.toContain('[""]');
-    expect(diagram.text).toContain("result=");
+    // The bound record is read through the local: each way shows the value its choice gave, not an empty payload.
+    expect(diagram.text).toContain('["result=2, effects=[]"]');
+    expect(diagram.text).toContain('["result=1, effects=[]"]');
   });
 
   it("leaves out an iteration body no input reaches", () => {
@@ -254,5 +255,19 @@ describe("diagramDecision", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).not.toContain("each of");
     expect(iterationsOf((unreached.cases.request as { expression: unknown }).expression)).toHaveLength(1);
+  });
+
+  it("keeps a tag holding a pipe inside the quoted diamond, away from the edge syntax", () => {
+    const Choice = c.variants("type", { "a|b": c.object({}), other: c.object({}) });
+    const Input = c.variants("kind", { request: c.object({ choice: Choice }) });
+    const behavior = c.behavior("piped", { input: Input, result: c.int(), effects: c.variants("kind", {}) });
+    const piped = c.implement(behavior, { cases: { request: c.model("piped", input => ({
+      result: c.matchValue(Choice, input.choice as never, { "a|b": () => 1, other: () => 2 } as never),
+      effects: [],
+    }) as never) } });
+    const diagram = v.diagramDecision(piped);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain(`{"$.choice.type == 'a|b'"}`);
+    expect(diagram.text).toContain("-->|yes|");
   });
 });
