@@ -52,6 +52,33 @@ describe("diagramMachine", () => {
     expect(diagram.text).not.toContain("a state the machine reaches");
   });
 
+  it("replaces every line of the legend the caller words, whichever the diagram draws", () => {
+    const words = { plain: "plain words", fields: "fields words", stopped: "stopped words", violated: "violated words", loops: "loops words" };
+    const records = v.diagramMachine(orderSpecification, { legendText: words });
+    const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label, legendText: words });
+    const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase, legendText: words });
+    if (records.status !== "drawn" || failing.status !== "drawn" || broken.status !== "drawn") throw new Error("expected drawn");
+    expect(records.text).toContain("fields words");
+    expect(failing.text).toContain("stopped words");
+    expect(failing.text).toContain("loops words");
+    expect(broken.text).toContain("violated words");
+    for (const diagram of [records, failing, broken]) expect(diagram.text).toContain("plain words");
+  });
+
+  it("writes a command named like the end of a note so that it does not close the note", () => {
+    const State = c.object({ label: c.enum(["only"] as const), seen: c.int().min(0).max(1) });
+    type Counted = c.Infer<typeof State>;
+    const Command = c.variants("type", { "end note": c.object({}) });
+    const machine = c.machine("counter", {
+      state: State, command: Command, initial: [{ label: "only", seen: 0 }],
+      update: (state: any) => ({ state: { label: state.label, seen: c.choose<Counted["seen"]>(state.seen.$eq(0), 1, state.seen) }, commands: [] }),
+    } as never) as unknown as v.MachineSpecification<Counted, unknown>["machine"];
+    const diagram = v.diagramMachine(v.specifyMachine(machine as never, {}) as never, { view: (state: Counted) => state.label });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("(end note)");
+    expect(diagram.text.match(/^\s+end note\s*$/gm)?.length).toBe(1);
+  });
+
   it("leaves a command that changes nothing out, and draws it with showRefusals", () => {
     const quiet = v.diagramMachine(orderSpecification, { view: byPhase });
     const loud = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });

@@ -30,9 +30,9 @@ export interface DiagramOptions<State> {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
-  // Also draw a command that leaves the state as it was, as a loop marked `no change`.
+  // Also list a command that leaves the state as it was, in the note beside its box, marked `(no change)`.
   readonly showRefusals?: boolean;
-  // Draw the legend (default true): what a plain, dashed and red box and a loop arrow mean, and what the values in a box are.
+  // Draw the legend (default true): what a plain, dashed and red box and the note beside a box mean, and what the values in a box are.
   readonly legend?: boolean;
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
   readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string };
@@ -230,7 +230,9 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
   for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`);
   const stays = new Map<number, string[]>();
-  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], label(edge.text)]);
+  // A line reading `end note` would close the note early, so it is written in parentheses.
+  const noted = (text: string): string => /^end\s+note$/i.test(text.trim()) ? `(${text.trim()})` : text;
+  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], noted(`${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(edge.text)}`)]);
   for (const [node, commands] of stays) lines.push(`    note right of s${node}`, ...commands.map(command => `        ${command}`), "    end note");
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
