@@ -389,7 +389,7 @@ describe("a line beside a border between a string's length and its transformed l
     expect(beside.length).toBe(1);
     // Writing the trimmed length moves the length too: the row stands where both read as named.
     const [length, trimmed] = beside[0]!.input!.split(", ").map(part => Number(part.split(" = ")[1]));
-    const offered = c.generate(rows, implementation).rows.filter(row => row.name.includes("隣の線"));
+    const offered = c.generate(rows, implementation).rows.filter(row => row.name.includes("line beside"));
     expect(offered.length).toBe(1);
     const code = (offered[0]!.given as { code: string }).code;
     expect([[...code].length, code.trim().length]).toStrictEqual([length, trimmed]);
@@ -458,7 +458,7 @@ describe("a bound no transformed value reads as", () => {
     const implementation = c.implement(definition, { cases: { request: c.model("yes", () => yes) } });
     const report = await c.check(c.spec("coded", { implementation, examples: c.examples(definition, {}) }));
     expect(report.modelIssues).toStrictEqual([
-      '@request.code: 不変条件を満たす値がありません (invariant lowercase($) == "ABC")',
+      '@request.code: no value satisfies the invariants (invariant lowercase($) == "ABC")',
     ]);
   });
 
@@ -470,7 +470,7 @@ describe("a bound no transformed value reads as", () => {
     expect(report.measures.arms).toStrictEqual({
       status: "complete",
       arms: [
-        { decision: "guarded", guard: 'lowercase($.code) == "ABC"', arm: "holds", status: "no row owed", reason: "ガードの条件がこの値について両立しない" },
+        { decision: "guarded", guard: 'lowercase($.code) == "ABC"', arm: "holds", status: "no row owed", reason: "the guard conditions cannot hold together for this value" },
         { decision: "guarded", guard: 'lowercase($.code) == "ABC"', arm: "else", status: "met" },
       ],
     });

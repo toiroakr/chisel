@@ -63,7 +63,7 @@ export function pairCoverage(
       if (!interactions.together(left.position.segments, right.position.segments)) continue;
       for (const first of left.classes) for (const second of right.classes) {
         if (obligations.length >= limits.obligations) {
-          notRead.push(`組み合わせが上限の${limits.obligations}通りを超える`);
+          notRead.push(`more combinations than the limit of ${limits.obligations}`);
           return result();
         }
         let sharedCollection = -1;
@@ -88,7 +88,7 @@ export function pairCoverage(
         const rightAt = finiteCoordinateOf(definition, right.position, second);
         if (leftAt !== undefined && rightAt !== undefined && leftAt.tag === rightAt.tag &&
           refusedTogether(leftAt.scope, [leftAt, rightAt], limits.candidates)) {
-          obligations.push({ ...base, status: "no row owed", reason: "不変条件を保つ値の組に、この組み合わせを持つものがない" });
+          obligations.push({ ...base, status: "no row owed", reason: "no combination of values that keeps the invariants holds this combination" });
           continue;
         }
         const domain = searched ??= domainOf(definition.input, limits.candidates, constantsOf(rules));
@@ -106,8 +106,8 @@ export function pairCoverage(
           }
         }
         const obligation: PairObligation = given !== undefined ? { ...base, status: "gap" }
-          : domain.exhaustive ? { ...base, status: "no row owed", reason: "入力の全値を調べ、この組み合わせを持つ値がない" }
-          : { ...base, status: "undecided", reason: attempted >= limits.candidates ? `候補探索が上限の${limits.candidates}回に達した` : "組み合わせの証拠を構築できず、実現不能とも証明できない" };
+          : domain.exhaustive ? { ...base, status: "no row owed", reason: "every value of the input was examined and none holds this combination" }
+          : { ...base, status: "undecided", reason: attempted >= limits.candidates ? `the search for candidates reached its limit of ${limits.candidates}` : "no evidence of the combination could be built, and it cannot be proved impossible" };
         obligations.push(obligation);
         if (given !== undefined) witnesses.push({ obligation, given });
       }

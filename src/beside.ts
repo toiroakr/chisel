@@ -7,7 +7,7 @@ export type Beside =
   | { readonly status: "not told"; readonly another: string; readonly input?: string }
   | { readonly status: "undecided"; readonly reason: string };
 
-export const allOnOneSide = "境界に届いた行がすべて境界の外側にある";
+export const allOnOneSide = "every row that reached the border lies outside it";
 
 export interface LineBeside {
   readonly weights: readonly number[];

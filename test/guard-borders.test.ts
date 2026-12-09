@@ -993,7 +993,7 @@ describe("a border an input invariant draws between two positions", () => {
     expect({
       borders: report.borders.filter(border => border.rule.startsWith("invariant")),
       modelIssues: report.modelIssues,
-    }).toStrictEqual({ borders: [], modelIssues: ["@入力済み: 不変条件を満たす値がありません (invariant $.数量 < $.数量)"] });
+    }).toStrictEqual({ borders: [], modelIssues: ["@入力済み: no value satisfies the invariants (invariant $.数量 < $.数量)"] });
   });
 
   it("reports a self-cancelling invariant on decimals compared with a decimal that no value keeps as a model error", async () => {
@@ -1006,7 +1006,7 @@ describe("a border an input invariant draws between two positions", () => {
     });
     const report = await check(spec("小数", { examples: examples(小数, {}) }));
 
-    expect(report.modelIssues).toStrictEqual(["@入力済み: 不変条件を満たす値がありません (invariant 0 != 0)"]);
+    expect(report.modelIssues).toStrictEqual(["@入力済み: no value satisfies the invariants (invariant 0 != 0)"]);
   });
 
   it("reports invariants on two positions that leave no value even when an expression over them is also ordered", async () => {
@@ -1023,7 +1023,7 @@ describe("a border an input invariant draws between two positions", () => {
     const report = await check(spec("矛盾と式", { examples: examples(矛盾と式, {}) }));
 
     expect(report.modelIssues).toStrictEqual([
-      "@入力済み.数量 − @入力済み.上限: 不変条件を満たす値がありません (invariant $.数量 <= $.上限, invariant $.上限 < $.数量)",
+      "@入力済み.数量 − @入力済み.上限: no value satisfies the invariants (invariant $.数量 <= $.上限, invariant $.上限 < $.数量)",
     ]);
   });
 
@@ -1090,7 +1090,7 @@ describe("a border an input invariant draws between two positions", () => {
     const report = await check(spec("矛盾する", { examples: examples(矛盾する, {}) }));
 
     expect(report.modelIssues).toStrictEqual([
-      "@入力済み.数量 − @入力済み.上限: 不変条件を満たす値がありません (invariant $.数量 <= $.上限, invariant $.上限 < $.数量)",
+      "@入力済み.数量 − @入力済み.上限: no value satisfies the invariants (invariant $.数量 <= $.上限, invariant $.上限 < $.数量)",
     ]);
   });
 

@@ -951,7 +951,7 @@ describe("a row that reaches a decision still todo", () => {
 
     expect({ failures: report.failures, incompleteness: report.incompleteness }).toStrictEqual({
       failures: [],
-      incompleteness: [{ kind: "row not run", subject: "publish draft", reason: "判断が未定（draft）" }],
+      incompleteness: [{ kind: "row not run", subject: "publish draft", reason: "decision pending (draft)" }],
     });
   });
 });

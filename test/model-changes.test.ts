@@ -78,9 +78,9 @@ describe("what to change in a model before measuring it", () => {
       },
     ]);
     expect(report.toBeChangedFirst[0]!.message).toBe(
-      "見積る: 道筋が8本あり、上限の4本を超えるため計測しない。道筋はresult.甲（2本）、result.乙（2本）、result.丙（4本）を足した数になる（互いの値を読まない部分なので、別々に数える）。" +
-        "result.丙（「$.d > 10」「$.d > 5」「$.d > 0」で選ぶ、4本）をbehaviorとして宣言し、dependencyとしてcall(deps.…)で呼べば、その選択はそのbehaviorのレポートで一度ずつ計測され、ここでは答えを値として読むので、このdecisionの道筋は4本になる。" +
-        "いまのまま計測するには上限（--feasibility-ways）を8以上にする。",
+      "見積る: 8 ways, over the limit of 4, so it is not measured. The number of ways is the sum of result.甲 (2 ways), result.乙 (2 ways), result.丙 (4 ways) (the parts read nothing one another computes, so they are counted separately)." +
+        ' Declare result.丙 (chosen by "$.d > 10", "$.d > 5", "$.d > 0", 4 ways) as a behavior and call it as a dependency with call(deps.…): the choices there are then measured once each in the report of that behavior, and here the answer is read as a value, so this decision has 4 ways.' +
+        " Otherwise, raise the limit (--feasibility-ways) to 8 or more to measure it as it is.",
     );
     expect(report.measures.rules).toStrictEqual({ status: "unavailable", reason: "not measured", notRead: ["見積る"] });
     expect(report.adequate).toBe(false);
@@ -109,7 +109,7 @@ describe("what to change in a model before measuring it", () => {
         ],
       },
     ]);
-    expect(report.toBeChangedFirst[0]!.message).toContain("guard 1（4本）、guard 2（4本）をそれぞれbehaviorにしてcomposeでつなげば、各段は上限の内で計測される。");
+    expect(report.toBeChangedFirst[0]!.message).toContain("Make each of guard 1 (4 ways), guard 2 (4 ways) a behavior of its own and join them with compose, and each stage is measured within the limit.");
   });
 
   it("says where no split brings the decision within the limit", async () => {
@@ -118,7 +118,7 @@ describe("what to change in a model before measuring it", () => {
     });
 
     expect(report.toBeChangedFirst.map(change => change.kind)).toStrictEqual(["none"]);
-    expect(report.toBeChangedFirst[0]!.message).toContain("guardを段に分けても上限の内に収まらない");
+    expect(report.toBeChangedFirst[0]!.message).toContain("Even split into stages, the guards do not fit within the limit");
   });
 
   it("writes the change into the JSON report its schema accepts", async () => {
@@ -134,11 +134,11 @@ describe("the phases a check says it is on", () => {
     await c.check(c.spec("見積", { examples: c.examples(見積, {}), implementation: 見積る }), { progress: phase => phases.push(phase) });
 
     expect(phases).toStrictEqual([
-      "見積: 例の行を実行中",
-      "見積: 分岐と道筋を計測中",
-      "見積: foldの書き換えを確かめ中",
-      "見積: 構築を証明中",
-      "見積: 停止を調べ中",
+      "見積: running the example rows",
+      "見積: measuring branches and ways",
+      "見積: checking fold rewrites",
+      "見積: proving constructions",
+      "見積: checking stops",
     ]);
   });
 });

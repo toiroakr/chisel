@@ -38,7 +38,7 @@ describe("pair obligations", () => {
     }) });
     const report = await c.check(c.spec("labels", { examples: c.examples(labels, {}) }));
     expect(report.measures.pairs.obligations.find(pair => pair.classes[0] === "false" && pair.classes[1] === "true"))
-      .toStrictEqual({ positions: ["@input.attached", "@input.name.given"], classes: ["false", "true"], status: "no row owed", reason: "不変条件を保つ値の組に、この組み合わせを持つものがない" });
+      .toStrictEqual({ positions: ["@input.attached", "@input.name.given"], classes: ["false", "true"], status: "no row owed", reason: "no combination of values that keeps the invariants holds this combination" });
     expect(report.measures.pairs.status).toBe("complete");
   });
 

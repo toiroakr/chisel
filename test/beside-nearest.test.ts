@@ -29,7 +29,7 @@ describe("a border on a computed value sought beside the nearest runs", () => {
     const { notComposed } = c.generate(c.examples(査定, {}), 七倍);
 
     expect(notComposed.filter(item => item.startsWith("@request.choose OFF"))).toStrictEqual([
-      expect.stringMatching(/^@request\.choose OFF \(= 7776\) — \d+件の実行と、近いものから\d+件の隣の行を試したが、点に届く行は見つからない（最も近い差は1）$/),
+      expect.stringMatching(/^@request\.choose OFF \(= 7776\) — tried \d+ runs and \d+ neighbouring rows from the nearest; none reached the point \(the nearest difference was 1\)$/),
     ]);
   });
 });

@@ -45,15 +45,15 @@ export function changeOf(decision: RulesDecision<unknown, unknown, unknown>, lim
 }
 
 // The message a summary prints for a decision left for a change.
-export const toBeChangedFirst = "計測しない（先に変更する）";
+export const toBeChangedFirst = "not measured (to be changed first)";
 
 function format(ways: bigint): string {
   return ways.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 function conditionsText(conditions: readonly string[]): string {
-  const shown = conditions.slice(0, 3).map(condition => `「${condition}」`).join("");
-  return conditions.length > 3 ? `${shown}ほか${conditions.length - 3}つ` : shown;
+  const shown = conditions.slice(0, 3).map(condition => `"${condition}"`).join(", ");
+  return conditions.length > 3 ? `${shown} and ${conditions.length - 3} more` : shown;
 }
 
 // --- counting ----------------------------------------------------------------
@@ -100,7 +100,7 @@ function pathChildren(template: unknown): readonly unknown[] {
 // Where each child of a node stands, as the report names it.
 function labelled(template: unknown, at: string): { readonly paths: readonly (readonly [unknown, string])[]; readonly body?: readonly [unknown, string] } {
   const node = nodeOf(template);
-  const join = (key: string) => (at === "答え" ? key : `${at}.${key}`);
+  const join = (key: string) => (at === "answer" ? key : `${at}.${key}`);
   if (node === undefined) {
     if (isTerm(template) || template === null || typeof template !== "object") return { paths: [] };
     if (Array.isArray(template)) return { paths: template.map((child, index) => [child, `${at}[${index}]`] as const) };
@@ -110,22 +110,22 @@ function labelled(template: unknown, at: string): { readonly paths: readonly (re
     case "choose": {
       const condition = describeRule(node.condition as Rule);
       // The field the choice stands in, so two choices on one condition are told apart.
-      const where = at === "答え" ? "" : `${at}の`;
-      return { paths: [[node.yes, `${where}「${condition}」が成り立つ側`], [node.no, `${where}「${condition}」が成り立たない側`]] };
+      const where = at === "answer" ? "" : ` of ${at}`;
+      return { paths: [[node.yes, `the side${where} where "${condition}" holds`], [node.no, `the side${where} where "${condition}" fails`]] };
     }
     case "bind":
-      return { paths: [[node.value, `${at}で束ねる値`], [node.body, at]] };
+      return { paths: [[node.value, `the value bound in ${at}`], [node.body, at]] };
     case "map":
-      return { paths: [[node.values, `${at}のmapが回す値`]], body: [node.body, `${at}のmapの本体`] };
+      return { paths: [[node.values, `the values the map in ${at} runs over`]], body: [node.body, `the body of the map in ${at}`] };
     case "fold":
-      return { paths: [[node.values, `${at}のfoldが回す値`], [node.initial, `${at}のfoldの初期値`]], body: [node.body, `${at}のfoldの本体`] };
+      return { paths: [[node.values, `the values the fold in ${at} runs over`], [node.initial, `the initial value of the fold in ${at}`]], body: [node.body, `the body of the fold in ${at}`] };
     case "call":
-      return { paths: [[node.input, `${at}のcallの引数`]] };
+      return { paths: [[node.input, `the argument of the call in ${at}`]] };
     case "construct":
       return { paths: [[node.value, at]] };
     case "operation":
     case "temporal":
-      return { paths: [[node.left, `${at}の${node.operator}の左`], [node.right, `${at}の${node.operator}の右`]] };
+      return { paths: [[node.left, `the left of the ${node.operator} in ${at}`], [node.right, `the right of the ${node.operator} in ${at}`]] };
   }
 }
 
@@ -173,7 +173,7 @@ function treeOf(expression: unknown): TreeNode[] {
     entry.size = 1 + entry.children.reduce((sum, child) => sum + nodes[child]!.size, 0) + entry.bodies.reduce((sum, child) => sum + nodes[child]!.size, 0);
     return id;
   };
-  build(expression, "答え", undefined, undefined);
+  build(expression, "answer", undefined, undefined);
   return nodes;
 }
 
@@ -275,17 +275,17 @@ function expressionChange(decision: string, expression: unknown, limit: number):
   }
   const remaining = counted(nodes, cut).total;
   const factors = factorsOf(expression).filter(item => item.ways > 1n);
-  const listed = factors.map(item => `${item.at}（${format(item.ways)}本）`).join("、");
+  const listed = factors.map(item => `${item.at} (${format(item.ways)} ways)`).join(", ");
   const product = factors.length <= 1 ? "" : independentParts(expression) !== undefined
-    ? `道筋は${listed}を足した数になる（互いの値を読まない部分なので、別々に数える）。`
-    : `道筋は${listed}の掛け算で増える。`;
-  const head = `${decision}: 道筋が${format(ways)}本あり、上限の${format(bound)}本を超えるため計測しない。${product}`;
-  const tail = `いまのまま計測するには上限（--feasibility-ways）を${format(ways)}以上にする。`;
+    ? ` The number of ways is the sum of ${listed} (the parts read nothing one another computes, so they are counted separately).`
+    : ` The number of ways grows as the product of ${listed}.`;
+  const head = `${decision}: ${format(ways)} ways, over the limit of ${format(bound)}, so it is not measured.${product}`;
+  const tail = `raise the limit (--feasibility-ways) to ${format(ways)} or more to measure it as it is.`;
   if (cut.size === 0 || remaining > bound) {
-    return { decision, figure: "ways", limit, ways: ways.toString(), kind: "none", parts: [], message: `${head}上限の内に収まる部分をbehaviorとして切り出しても、残りが上限の内に収まらない。選択を減らすか、${tail}` };
+    return { decision, figure: "ways", limit, ways: ways.toString(), kind: "none", parts: [], message: `${head} Even if the parts that fit within the limit are cut out as behaviors, what remains does not fit within the limit. Reduce the choices, or ${tail}` };
   }
   const parts = [...cut].sort((a, b) => a - b).map((id): ModelChangePart => ({ at: nodes[id]!.at, conditions: conditionsIn(nodes[id]!.template), ways: own(id).toString() }));
-  const named = parts.map(part => `${part.at}${part.conditions.length === 0 ? "" : `（${conditionsText(part.conditions)}で選ぶ、${format(BigInt(part.ways))}本）`}`).join("と");
+  const named = parts.map(part => `${part.at}${part.conditions.length === 0 ? "" : ` (chosen by ${conditionsText(part.conditions)}, ${format(BigInt(part.ways))} ways)`}`).join(" and ");
   return {
     decision,
     figure: "ways",
@@ -294,7 +294,7 @@ function expressionChange(decision: string, expression: unknown, limit: number):
     kind: "behavior",
     parts,
     remaining: remaining.toString(),
-    message: `${head}${named}をbehaviorとして宣言し、dependencyとしてcall(deps.…)で呼べば、その選択はそのbehaviorのレポートで一度ずつ計測され、ここでは答えを値として読むので、このdecisionの道筋は${format(remaining)}本になる。${tail}`,
+    message: `${head} Declare ${named} as ${parts.length === 1 ? "a behavior" : "behaviors"} and call ${parts.length === 1 ? "it" : "them"} as a dependency with call(deps.…): the choices there are then measured once each in the report of ${parts.length === 1 ? "that behavior" : "those behaviors"}, and here the answer is read as a value, so this decision has ${format(remaining)} ways. Otherwise, ${tail}`,
   };
 }
 
@@ -327,7 +327,7 @@ function factorsOf(expression: unknown): readonly { readonly at: string; readonl
     const labels = new Map(labelled(template, at).paths.map(([child, label]) => [child, label]));
     for (const child of children) walk(child, labels.get(child) ?? at);
   };
-  walk(expression, "答え");
+  walk(expression, "answer");
   return factors;
 }
 
@@ -368,8 +368,8 @@ function guardsChange(decision: RulesDecision<unknown, unknown, unknown>, limit:
   const ways = waysOf(0, end);
   const bound = BigInt(limit);
   if (ways <= bound) return undefined;
-  const head = `${decision.id}: 道筋が${format(ways)}本あり、上限の${format(bound)}本を超えるため計測しない。guardを順に通る道筋は、各guardが成り立つ道筋の掛け算で増える。`;
-  const tail = `いまのまま計測するには上限（--feasibility-ways）を${format(ways)}以上にする。`;
+  const head = `${decision.id}: ${format(ways)} ways, over the limit of ${format(bound)}, so it is not measured. The ways through the guards in order grow as the product of the ways in which each guard holds.`;
+  const tail = `raise the limit (--feasibility-ways) to ${format(ways)} or more to measure it as it is.`;
   const stages: { from: number; to: number; ways: bigint }[] = [];
   let from = 0;
   while (from < end) {
@@ -381,12 +381,12 @@ function guardsChange(decision: RulesDecision<unknown, unknown, unknown>, limit:
   }
   const label = (stage: { from: number; to: number }) => {
     const last = Math.min(stage.to, n);
-    const guards = stage.from >= n ? "" : stage.from + 1 === last ? `guard ${stage.from + 1}` : `guard ${stage.from + 1}〜${last}`;
+    const guards = stage.from >= n ? "" : stage.from + 1 === last ? `guard ${stage.from + 1}` : `guards ${stage.from + 1}-${last}`;
     const match = matched && stage.to === end ? "match" : "";
-    return [guards, match].filter(part => part !== "").join("と");
+    return [guards, match].filter(part => part !== "").join(" and ");
   };
   if (stages.length < 2) {
-    return { decision: decision.id, figure: "ways", limit, ways: ways.toString(), kind: "none", parts: [], message: `${head}guardを段に分けても上限の内に収まらない。一つの条件の書き方を減らすか、${tail}` };
+    return { decision: decision.id, figure: "ways", limit, ways: ways.toString(), kind: "none", parts: [], message: `${head} Even split into stages, the guards do not fit within the limit. Write fewer ways into a single condition, or ${tail}` };
   }
   const parts = stages.map((stage): ModelChangePart => ({
     at: label(stage),
@@ -400,6 +400,6 @@ function guardsChange(decision: RulesDecision<unknown, unknown, unknown>, limit:
     ways: ways.toString(),
     kind: "stages",
     parts,
-    message: `${head}${stages.map(stage => `${label(stage)}（${format(stage.ways)}本）`).join("、")}をそれぞれbehaviorにしてcomposeでつなげば、各段は上限の内で計測される。${tail}`,
+    message: `${head} Make each of ${stages.map(stage => `${label(stage)} (${format(stage.ways)} ways)`).join(", ")} a behavior of its own and join them with compose, and each stage is measured within the limit. Otherwise, ${tail}`,
   };
 }

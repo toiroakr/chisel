@@ -456,7 +456,7 @@ export async function check(
     started = true;
     options.progress?.(`${definition.name}: ${phase}`);
   };
-  progress("例の行を実行中");
+  progress("running the example rows");
   const walkRows: WalkRow[] = [];
   const stopRows: StopRow[] = [];
   const coveredInputs = new Set<string>();
@@ -512,7 +512,7 @@ export async function check(
     incompleteness.push({
       kind: "row not run",
       subject: row.name,
-      reason: `外部の段のため実行できない（${externals.join("、")}）`,
+      reason: `cannot run: external stage (${externals.join(", ")})`,
     });
     return true;
   };
@@ -598,7 +598,7 @@ export async function check(
         } catch (error) {
           const open = openDecisionIn(implementation, error);
           if (open !== undefined) {
-            incompleteness.push({ kind: "row not run", subject: row.name, reason: `判断が未定（${open}）` });
+            incompleteness.push({ kind: "row not run", subject: row.name, reason: `decision pending (${open})` });
           } else if (isOutOfRoom(error)) {
             incompleteness.push({ kind: "out of room", subject: row.name, reason: (error as Error).message });
           } else {
@@ -729,7 +729,7 @@ export async function check(
       }
       const open = openDecisionIn(implementation, error);
       if (open !== undefined) {
-        incompleteness.push({ kind: "row not run", subject: row.name, reason: `判断が未定（${open}）` });
+        incompleteness.push({ kind: "row not run", subject: row.name, reason: `decision pending (${open})` });
       } else if (isOutOfRoom(error)) {
         incompleteness.push({ kind: "out of room", subject: row.name, reason: (error as Error).message });
       } else if (failure !== undefined) {
@@ -790,7 +790,7 @@ export async function check(
     const emptied = emptiedBy(borders);
     return emptied === undefined
       ? []
-      : [`${path}: 不変条件を満たす値がありません (${emptied.map(border => border.rule).join(", ")})`];
+      : [`${path}: no value satisfies the invariants (${emptied.map(border => border.rule).join(", ")})`];
   }).concat(invariantContradictionsOf(definition));
   const partitions = positions.map((position, index): PartitionCoverage => {
     const drawn = guardPartitions.find(partition =>
@@ -932,11 +932,11 @@ export async function check(
     borders.every(border => border.beside?.status !== "not told");
 
   // A light check measures neither, so the plans it would read stay unmade.
-  progress("分岐と道筋を計測中");
+  progress("measuring branches and ways");
   const plans = light ? new Map<unknown, WayPlan>() : plansOf(specification.implementation, combinations, wayLimit);
   const toBeChangedFirst = light ? [] : changesFrom(specification.implementation, plans, wayLimit);
   const measuredPastLimit = light || options.toTheEnd !== true ? [] : pastLimitOf(specification.implementation, plans, limitGiven);
-  progress("foldの書き換えを確かめ中");
+  progress("checking fold rewrites");
   const walks = light ? [] : walksOf(specification.implementation, walkRows, (expected, actual) => answers(definition, expected as Expected<AnyBehavior>, actual), given => tagOf(definition.input, given));
   const notMeasured: Measure & RulesMeasure = { status: "unavailable", reason: "not measured", notRead: [definition.name] };
   const arms = light && specification.implementation !== undefined ? notMeasured : measureArms(specification.implementation, armsMet, armsOwed, combinations, plans, usableFakes);
@@ -959,9 +959,9 @@ export async function check(
     unreadComparisons.length === 0
       ? { status: "complete" }
       : { status: "partial", notRead: unreadComparisons };
-  progress("構築を証明中");
+  progress("proving constructions");
   const constructions: ProofReport = specification.implementation === undefined || light ? { status: "undetermined", decisions: [] } : verify(specification.implementation, { candidates: combinations, ways: wayLimit });
-  progress("停止を調べ中");
+  progress("checking stops");
   const stops = light ? [] : stopsOf(specification.implementation, stopRows, { candidates: combinations, proof: constructions });
   const found: Verdict =
     !adequate || armGap || constructions.status === "refuted" || walks.some(walk => walk.status === "not told") || stops.some(stop => stop.status === "may stop")
@@ -1110,7 +1110,7 @@ export function generate(
   );
   const definition = target.kind === "behavior" ? target : target.behavior;
   const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
-  options.progress?.(`${definition.name}: 行を組み立て中`);
+  options.progress?.(`${definition.name}: composing rows`);
   const rows =
     target.kind === "behavior" ? [] : target.rows.filter(row => definition.input.parse(row.given).success);
   const existing = new Set(
@@ -1178,7 +1178,7 @@ export function generate(
   // fake row answering there, asked by an input the row can write.
   const askedOf = (locals: readonly string[]): string => {
     const called = [...new Set(locals.map(localLabel).filter(label => label.endsWith("()")))];
-    return called.length === 0 ? "" : ` — ${called.join("・")}がそう答えるfakeの行がない`;
+    return called.length === 0 ? "" : ` — no fake row where ${called.join(", ")} answers so`;
   };
   const generated: GeneratedExample[] = [];
   const notComposed: string[] = [];
@@ -1216,7 +1216,7 @@ export function generate(
   )) {
     const given = placeholderForOf(definition.input, tag);
     offer(
-      { name: `${definition.name}: ${tag}`, given, reason: `${tag}の期待結果を人間が決める必要があります`, ...withFrom(given) },
+      { name: `${definition.name}: ${tag}`, given, reason: `a human must decide the expected result of ${tag}`, ...withFrom(given) },
       given,
     );
   }
@@ -1237,7 +1237,7 @@ export function generate(
         offer({
           name: `${definition.name}: ${position.path} = ${className}`,
           given: position.place(origin, className),
-          reason: `${position.path}が${className}の期待結果を人間が決める必要があります`,
+          reason: `a human must decide the expected result for ${position.path} at ${className}`,
           ...withFrom(origin),
         }, origin);
       }
@@ -1263,7 +1263,7 @@ export function generate(
           offer({
             name: `${definition.name}: ${position.path} ${point.role} (${point.relation})`,
             given,
-            reason: `${position.path}の${point.role}点（${point.relation}）の期待結果を人間が決める必要があります`,
+            reason: `a human must decide the expected result at the ${point.role} point (${point.relation}) of ${position.path}`,
             ...withFrom(origin),
           }, origin);
         }
@@ -1285,13 +1285,13 @@ export function generate(
       );
       if (!standsIn && item.witness === undefined) {
         // Owed all the same: no law refutes it, though no value was found (ADR-0130).
-        notComposed.push(`${drawn.path} = ${item.name}: スキーマが受け付ける値が見つからない`);
+        notComposed.push(`${drawn.path} = ${item.name}: no value the schema accepts was found`);
       } else if (!standsIn) {
         const origin = originFor(position);
         offer({
           name: `${definition.name}: ${drawn.path} = ${item.name}`,
           given: position.write(origin, "value", item.witness),
-          reason: `${drawn.path}が${item.name}の期待結果を人間が決める必要があります`,
+          reason: `a human must decide the expected result for ${drawn.path} at ${item.name}`,
           ...withFrom(origin),
         }, origin);
       }
@@ -1364,7 +1364,7 @@ export function generate(
         offer({
           name: `${definition.name}: ${drawn.path} ${point.role} (${point.relation})`,
           given,
-          reason: `${drawn.path}の${point.role}点（${point.relation}）の期待結果を人間が決める必要があります`,
+          reason: `a human must decide the expected result at the ${point.role} point (${point.relation}) of ${drawn.path}`,
           ...withFrom(searchedStandIns.has(given) ? given : origin),
         }, origin);
       }
@@ -1395,14 +1395,14 @@ export function generate(
   // row is offered beside a border whose computation another border tells.
   for (const { computation, drawn, found } of untold) {
     if (toldComputations.has(computation)) continue;
-    const label = `${drawn.path} 隣の線 (${found.beside.another})`;
+    const label = `${drawn.path} line beside (${found.beside.another})`;
     if (found.given === undefined) {
       notComposed.push(label);
     } else {
       offer({
         name: `${definition.name}: ${label}`,
         given: found.given,
-        reason: `${drawn.path}を${found.beside.another}と見分ける行の期待結果を人間が決める必要があります`,
+        reason: `a human must decide the expected result of the row telling ${drawn.path} from ${found.beside.another}`,
         ...(found.deps === undefined ? withFrom(found.given) : { with: { ...standIns, ...(found.deps as object) } }),
       });
     }
@@ -1432,7 +1432,7 @@ export function generate(
         offer({
           name: `${definition.name}: ${drawn.path} ${point.role} (${point.relation})`,
           given,
-          reason: `${drawn.path}の${point.role}点（${point.relation}）の期待結果を人間が決める必要があります`,
+          reason: `a human must decide the expected result at the ${point.role} point (${point.relation}) of ${drawn.path}`,
           ...withFrom(origin),
         }, origin);
       }
@@ -1473,7 +1473,7 @@ export function generate(
         if (position?.kind !== "divided") {
           return undefined;
         }
-        given = position.place(given, value === undefined ? "なし" : String(value));
+        given = position.place(given, value === undefined ? "absent" : String(value));
       }
       return given;
     };
@@ -1483,7 +1483,7 @@ export function generate(
     ];
     const plan = plans.get(decision);
     if (plan?.kind === "too many") {
-      notComposed.push(`${decision.id}: ${tooManyWays(wayLimit)}ため組み立てない`);
+      notComposed.push(`${decision.id}: not composed (${tooManyWays(wayLimit)})`);
       continue;
     }
     const candidates =
@@ -1519,7 +1519,7 @@ export function generate(
         offer({
           name: `${definition.name}: ${decision.id} ${describeWay(way)}`,
           given: composed.given,
-          reason: `${decision.id}の道筋（${describeWay(way)}）の期待結果を人間が決める必要があります`,
+          reason: `a human must decide the expected result of the way of ${decision.id} (${describeWay(way)})`,
           ...withFrom(composed.origin),
         });
       } else {
@@ -1631,7 +1631,7 @@ export function generate(
   for (const { obligation, given } of pairs.witnesses) {
     if (generated.some(row => deepEqual(row.given, given))) continue;
     offer({ name: `${definition.name}: ${obligation.positions[0]} = ${obligation.classes[0]} × ${obligation.positions[1]} = ${obligation.classes[1]}`, given,
-      reason: "組み合わせの期待結果を人間が決める必要があります", ...withFrom(given) });
+      reason: "a human must decide the expected result of the combination", ...withFrom(given) });
   }
   notComposed.push(...pairs.measure.notRead, ...pairs.measure.obligations.filter(pair => pair.status === "undecided").map(pair => `${pair.positions.join(" × ")}: ${pair.classes.join(" × ")} (${pair.reason})`));
   if (implementation !== undefined) {
@@ -1670,9 +1670,9 @@ function suggestedRowsFor(
           if (given === undefined || !definition.input.parse(given).success || seen.some(other => deepEqual(other, given))) continue;
           seen.push(given);
           suggested.push({
-            name: `${definition.name}: ${call.dependency}()の記録行「${recorded.name}」の入力を${describeArgument(call.input)}で尋ねる`,
+            name: `${definition.name}: ask ${call.dependency}() the input of recorded row "${recorded.name}" with ${describeArgument(call.input)}`,
             given,
-            reason: "提案する入力（満たしていない義務はない）",
+            reason: "suggested input (no obligation is unmet)",
             suggested: true,
             origin: origin.given,
           });
@@ -1711,7 +1711,7 @@ function walkRowsFor(
     if (open.length === 0) continue;
     const label = `${fold.decision.id}: ${fold.label}`;
     if (fold.over === undefined) {
-      notComposed.push(`${label}: 歩くリストが入力の欄ではないため、二つ以上の要素を歩く行を組み立てない`);
+      notComposed.push(`${label}: the walked list is not an input field, so no row walking two or more elements is composed`);
       continue;
     }
     const path = fold.over;
@@ -1753,14 +1753,14 @@ function walkRowsFor(
       }
     }
     if (best === undefined) {
-      notComposed.push(`${label}: 書き換え（${open.join("・")}）を見分ける二つ以上の要素の行が見つからない`);
+      notComposed.push(`${label}: no row with two or more elements tells the rewrites (${open.join(", ")}) apart`);
       continue;
     }
     if ([...generated, ...offered].some(row => deepEqual(row.given, best!.given))) continue;
     offered.push({
-      name: `${label} を二つ以上の要素で歩く`,
+      name: `${label} walked with two or more elements`,
       given: best.given,
-      reason: "foldの各段階が前の段階の答えを読むことを確かめる行の期待結果を人間が決める必要があります",
+      reason: "a human must decide the expected result of the row checking that each step of the fold reads the answer of the step before",
       origin: best.origin.given,
     });
   }
@@ -1776,7 +1776,7 @@ function describeArgument(argument: unknown): string {
     else if (value !== null && typeof value === "object") for (const child of Object.values(value)) walk(child);
   };
   walk(argument);
-  return read.length === 0 ? "定数" : read.join("・");
+  return read.length === 0 ? "constant" : read.join(", ");
 }
 
 function writtenAt(given: unknown, path: readonly string[], value: unknown): unknown {
@@ -2368,14 +2368,14 @@ function wayFeasibility(
 ): Feasibility {
   const settled = way.steps.find(step =>
     step.distinction.kind !== "match" && termPaths(step.distinction).length === 0 && holds(step.distinction, {}) !== step.outcome);
-  if (settled !== undefined) return { kind: "infeasible", reason: "値を読まない条件で、この結果にならない" };
+  if (settled !== undefined) return { kind: "infeasible", reason: "a condition that reads no value cannot come out this way" };
   // An iteration entered several ways is reachable where any of them is.
   const entries = (way.entered ?? [[]]).map(entered => {
     const entering = withEntry(way, entered);
     return feasibilityOf(entering, scopeOf(implementation, tag, decision as { readonly expression?: unknown }, entering), undefined, combinations);
   });
   const found = entries.find(item => item.kind === "feasible") ?? entries.find(item => item.kind === "undecided") ?? entries[0]!;
-  if (found.kind === "feasible" && way.entryUnlisted === true) return { kind: "undecided", reason: "反復に入る道筋が多すぎて、すべては調べきれない" };
+  if (found.kind === "feasible" && way.entryUnlisted === true) return { kind: "undecided", reason: "too many ways into the iteration to check them all" };
   const expression = (decision as { readonly expression?: unknown }).expression;
   if (found.kind !== "feasible" || expression === undefined) return found;
   const read = opaqueRead(way, decision);
@@ -2385,12 +2385,12 @@ function wayFeasibility(
   const searched = searchedWays(implementation, tag, decision, combinations, fakes);
   if (searched.possible.some(item => item.within === way.within && sameSteps(item.steps, way.steps))) return found;
   if (searched.exhaustive) {
-    return { kind: "infeasible", reason: "入力の全値を試し、この道筋を通る値がない" };
+    return { kind: "infeasible", reason: "every input value was tried and none takes this way" };
   }
   const factored = factoredSearch(way, implementation, tag, decision, combinations);
   if (factored === "found") return found;
-  if (factored === "none") return { kind: "infeasible", reason: "積が定数になる因数の組をすべて試し、この道筋を通るものがない" };
-  return { kind: "undecided", reason: `${[...new Set(read.map(localLabel))].join("・")}はモデルが計算する値で、試した入力ではこの道筋を通らない` };
+  if (factored === "none") return { kind: "infeasible", reason: "every factor pair whose product is the constant was tried and none takes this way" };
+  return { kind: "undecided", reason: `${[...new Set(read.map(localLabel))].join(", ")} is computed by the model, and no input tried takes this way` };
 }
 
 // Whether what a dependency is asked may change what a way takes: unless its
@@ -2453,7 +2453,7 @@ function outsideRange(way: Way, implementation: Implementation<AnyBehavior>, tag
       }
     };
     if (!meets(step.outcome)) {
-      return `${localLabel(position.path[0]!)}が取りうる範囲（${String(range.low)}〜${String(range.high)}）では、この結果にならない`;
+      return `cannot come out this way within the range ${localLabel(position.path[0]!)} can take (${String(range.low)} to ${String(range.high)})`;
     }
   }
   return undefined;
@@ -2557,7 +2557,7 @@ function besideTheNearest(
   coordinates: (given: unknown, deps: unknown) => readonly unknown[],
 ): { readonly given?: unknown; readonly with?: unknown; readonly tried: string } {
   const target = numeric(point.witness);
-  if (target === undefined || runs.length === 0) return { tried: `${runs.length}件の実行を試したが、点に届く行は見つからない` };
+  if (target === undefined || runs.length === 0) return { tried: `tried ${runs.length} runs; none reached the point` };
   const distance = (given: unknown, deps: unknown): number | undefined => {
     const values = coordinates(given, deps).map(numeric).filter((value): value is number => value !== undefined);
     return values.length === 0 ? undefined : Math.min(...values.map(value => Math.abs(value - target)));
@@ -2604,7 +2604,7 @@ function besideTheNearest(
       return { given: current.given, ...(current.with === undefined ? {} : { with: current.with }), tried: "" };
     }
   }
-  return { tried: `${runs.length}件の実行と、近いものから${steps}件の隣の行を試したが、点に届く行は見つからない${nearest === undefined ? "" : `（最も近い差は${nearest}）`}` };
+  return { tried: `tried ${runs.length} runs and ${steps} neighbouring rows from the nearest; none reached the point${nearest === undefined ? "" : ` (the nearest difference was ${nearest})`}` };
 }
 
 function numeric(value: unknown): number | undefined {
@@ -2754,8 +2754,8 @@ function pointFeasibility(
   if (read.length === 0) return reachOf(drawn, point, combinations, wayLimit);
   const searched = searchedWays(implementation, origin.tag, origin.decision, combinations, fakes);
   if ([...searched.reached, ...searched.witnessed.map(item => item.comparison)].some(item => item.rule === drawn.comparison && point.contains(drawn.coordinateOf(item)))) return [{ kind: "feasible" }];
-  if (searched.exhaustive) return [{ kind: "infeasible", reason: "入力と依存の答えの全値を試し、この点に届く値がない" }];
-  return [{ kind: "undecided", reason: `${[...new Set(read.map(localLabel))].join("・")}はモデルが計算する値で、試した入力ではこの点に届かない` }];
+  if (searched.exhaustive) return [{ kind: "infeasible", reason: "every input and dependency answer was tried and none reaches this point" }];
+  return [{ kind: "undecided", reason: `${[...new Set(read.map(localLabel))].join(", ")} is computed by the model, and no input tried reaches this point` }];
 }
 
 function reachOf(
@@ -2812,7 +2812,7 @@ function reachOf(
   return prefixes.length === 0
     ? [{ kind: "feasible" }]
     : prefixes.map(steps => feasibilityOf({ steps: [...steps, ...inCases] }, scope, placement, combinations))
-      .map((found): Feasibility => unlisted && found.kind === "feasible" ? { kind: "undecided", reason: "反復に入る道筋が多すぎて、すべては調べきれない" } : found);
+      .map((found): Feasibility => unlisted && found.kind === "feasible" ? { kind: "undecided", reason: "too many ways into the iteration to check them all" } : found);
 }
 
 function scopeOf(
@@ -3090,7 +3090,7 @@ async function disregardBroken(
       incompleteness: {
         kind: "disregards not checked",
         subject: row.name,
-        reason: `disregardsの組み合わせの候補が${candidates}通りあり、上限の${limits.candidates}通りを超えるため数えていない`,
+        reason: `${candidates} candidate disregards combinations exceed the limit of ${limits.candidates}, so they were not counted`,
       },
     };
   }
@@ -3125,7 +3125,7 @@ async function disregardBroken(
       incompleteness: {
         kind: "disregards not checked",
         subject: row.name,
-        reason: `disregardsの組み合わせが${combinations.length}通りあり、上限の${limits.combinations}通りを超えるため確かめていない`,
+        reason: `${combinations.length} disregards combinations exceed the limit of ${limits.combinations}, so they were not checked`,
       },
     };
   }

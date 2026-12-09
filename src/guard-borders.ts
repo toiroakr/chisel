@@ -163,7 +163,7 @@ export function invariantContradictionsOf(definition: AnyBehavior): readonly str
     settledAlone(rule) === false &&
     !readPathsOf(rule).some(path => mayBeLeftOut(definition, [...frame.segments, ...path.map(key => `.${key}`)]))
       ? [
-          `${frame.path}: 不変条件を満たす値がありません (invariant ${rule.name === undefined ? "" : `${rule.name}: `}${describeRule(rule, frame.label)})`,
+          `${frame.path}: no value satisfies the invariants (invariant ${rule.name === undefined ? "" : `${rule.name}: `}${describeRule(rule, frame.label)})`,
         ]
       : [],
   );
@@ -1026,7 +1026,7 @@ export function comparisonsNotReadOf(implementation: AnyImplementation): readonl
   }
   const crowded = [...places.values()]
     .filter(place => place.rules.length > RELATION_LIMIT)
-    .map(place => `${place.path}: 関係が${place.rules.length}個あり、上限の${RELATION_LIMIT}個を超えるため組み合わせを引かない`);
+    .map(place => `${place.path}: ${place.rules.length} relations, more than the limit of ${RELATION_LIMIT}, so their combinations are not drawn`);
   return [...unread, ...crowded];
 }
 

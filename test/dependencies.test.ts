@@ -454,7 +454,7 @@ describe("a value dependency read in a guard condition", () => {
       given: { 状態: "申込済み", 希望日時: 今 },
       with: { 現在時刻: 今 },
       reason:
-        "deps.現在時刻 − @申込済み.希望日時のOFF点（= 0）の期待結果を人間が決める必要があります",
+        "a human must decide the expected result at the OFF point (= 0) of deps.現在時刻 − @申込済み.希望日時",
     });
   });
 });

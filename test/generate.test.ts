@@ -85,9 +85,9 @@ describe("generateExamples for classes", () => {
 
     expect(generate(existing).rows).toStrictEqual([
       {
-        name: "注文を確定する: @商品あり.クーポン = あり",
+        name: "注文を確定する: @商品あり.クーポン = present",
         given: { 状態: "商品あり", カートID: "<カートID>", クーポン: "<クーポン>" },
-        reason: "@商品あり.クーポンがありの期待結果を人間が決める必要があります",
+        reason: "a human must decide the expected result for @商品あり.クーポン at present",
       },
     ]);
   });
@@ -95,7 +95,7 @@ describe("generateExamples for classes", () => {
   it("lets the row composed for a case stand in the classes its placeholder falls in", () => {
     expect(generate(注文を確定する).rows.map(row => row.name)).toStrictEqual([
       "注文を確定する: 商品あり",
-      "注文を確定する: @商品あり.クーポン = あり",
+      "注文を確定する: @商品あり.クーポン = present",
     ]);
   });
 
@@ -150,12 +150,12 @@ describe("generateExamples for border points", () => {
       {
         name: "数量を確定する: 入力済み",
         given: { 状態: "入力済み", 数量: 1 },
-        reason: "入力済みの期待結果を人間が決める必要があります",
+        reason: "a human must decide the expected result of 入力済み",
       },
       {
         name: "数量を確定する: @入力済み.数量 IN (> 1)",
         given: { 状態: "入力済み", 数量: 2 },
-        reason: "@入力済み.数量のIN点（> 1）の期待結果を人間が決める必要があります",
+        reason: "a human must decide the expected result at the IN point (> 1) of @入力済み.数量",
       },
     ]);
   });

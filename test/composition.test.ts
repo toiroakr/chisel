@@ -821,7 +821,7 @@ describe("a composition whose stages are still todo", () => {
         { variant: "価格を付ける: 有効", reason: "有効の判断が未定" },
       ],
       incompleteness: [
-        { kind: "row not run", subject: "2個", reason: "判断が未定（検証する: 申込）" },
+        { kind: "row not run", subject: "2個", reason: "decision pending (検証する: 申込)" },
       ],
     });
   });

@@ -114,7 +114,7 @@ describe("telling a border from the lines beside it", () => {
   it("offers a row at the input that tells each border from the line beside it", () => {
     const { rows } = generate(examples(判定する, southersRows), 三つの線);
 
-    expect(rows.filter(offered => offered.name.includes("隣の線")).map(offered => offered.given)).toStrictEqual([
+    expect(rows.filter(offered => offered.name.includes("line beside")).map(offered => offered.given)).toStrictEqual([
       { 状態: "入力済み", x: 1, y: 3 },
       { 状態: "入力済み", x: 1, y: 0 },
       { 状態: "入力済み", x: 14, y: 23 },
@@ -150,7 +150,7 @@ describe("telling a border from the lines beside it", () => {
       上限までの線,
     );
 
-    expect(rows.filter(offered => offered.name.includes("隣の線")).map(offered => offered.with)).toStrictEqual([
+    expect(rows.filter(offered => offered.name.includes("line beside")).map(offered => offered.with)).toStrictEqual([
       { 上限: 100 },
     ]);
   });
@@ -162,7 +162,7 @@ describe("telling a border from the lines beside it", () => {
       上限までの線,
     );
 
-    expect(rows.filter(offered => offered.name.includes("隣の線")).map(offered => offered.with)).toStrictEqual([
+    expect(rows.filter(offered => offered.name.includes("line beside")).map(offered => offered.with)).toStrictEqual([
       { 上限: 100 },
     ]);
   });
@@ -199,7 +199,7 @@ describe("a computation cut at several places owes its weights once", () => {
   it("offers no row beside a border whose computation is told at another", () => {
     const { rows: generated } = generate(examples(判定する, rows), 二つの閾値);
 
-    expect(generated.filter(row => row.name.includes("隣の線"))).toStrictEqual([]);
+    expect(generated.filter(row => row.name.includes("line beside"))).toStrictEqual([]);
   });
 });
 

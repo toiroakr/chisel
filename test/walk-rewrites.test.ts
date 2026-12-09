@@ -30,8 +30,8 @@ describe("a fold owes a row whose step reads what an earlier step answered", () 
     const report = await c.check(c.spec("合計", { examples: rowsOf({ 空: [], 一つ: [1] }), implementation: 足す }));
 
     expect(report.walks).toStrictEqual([
-      { decision: "足す", walk: "fold over $.lines", rewrite: "after one step", status: "not told", reason: "二つ目の要素まで歩く答えのある行がない" },
-      { decision: "足す", walk: "fold over $.lines", rewrite: "from the seed", status: "not told", reason: "二つ目の要素まで歩く答えのある行がない" },
+      { decision: "足す", walk: "fold over $.lines", rewrite: "after one step", status: "not told", reason: "no answered row walks as far as a second element" },
+      { decision: "足す", walk: "fold over $.lines", rewrite: "from the seed", status: "not told", reason: "no answered row walks as far as a second element" },
     ]);
     expect(report.verdict).toBe("not_satisfied");
     expect(validate(schema as never, reportDocument([report], { id: "x", name: "x" }))).toStrictEqual([]);
@@ -81,7 +81,7 @@ describe("a fold owes a row whose step reads what an earlier step answered", () 
     const walked = rows.filter(row => row.name.includes("fold over"));
 
     expect(walked.map(row => [row.name, row.given])).toStrictEqual([
-      ["足す: fold over $.lines を二つ以上の要素で歩く", { kind: "order", lines: [1, 1] }],
+      ["足す: fold over $.lines walked with two or more elements", { kind: "order", lines: [1, 1] }],
     ]);
   });
 });

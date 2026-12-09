@@ -84,7 +84,7 @@ describe("the analysis names an invariant given a name", () => {
     const report = await check(spec("数える", { examples: examples(数える, {}) }));
 
     expect({ modelIssues: report.modelIssues, borders: report.borders.map(border => border.rule) }).toStrictEqual({
-      modelIssues: ["@入力済み.数: 不変条件を満たす値がありません (invariant 十以上: $ >= 10, invariant $ <= 5)"],
+      modelIssues: ["@入力済み.数: no value satisfies the invariants (invariant 十以上: $ >= 10, invariant $ <= 5)"],
       borders: [
         "invariant 十以上: $ >= 10",
         "invariant $ <= 5",

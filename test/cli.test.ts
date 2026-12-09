@@ -33,7 +33,7 @@ describe("chisel check", () => {
 
     expect(result.exitCode).toBe(0);
     expect(stdoutOf(result)).toMatch(/order cancellation \(cancel-order\)/);
-    expect(stdoutOf(result)).toMatch(/充足度: 不完全/);
+    expect(stdoutOf(result)).toMatch(/adequacy: not satisfied/);
   });
 
   it("exits 1 in --strict mode when the specification is inadequate", async () => {
@@ -44,8 +44,8 @@ describe("chisel check", () => {
     ]);
 
     expect(result.exitCode).toBe(1);
-    expect(stdoutOf(result)).toMatch(/充足度: 不完全/);
-    expect(result.error?.message).toMatch(/充足度が不完全なspecificationがあります/);
+    expect(stdoutOf(result)).toMatch(/adequacy: not satisfied/);
+    expect(result.error?.message).toMatch(/Some specification is not adequate/);
   });
 
   it("fails with a missing-argument message when no file is given", async () => {
@@ -60,7 +60,7 @@ describe("chisel check", () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.error?.message).toMatch(
-      /exportされたbehaviorまたはspecificationがありません/,
+      /exports no behavior or specification/,
     );
   });
 
@@ -76,7 +76,7 @@ describe("chisel check", () => {
 
     expect(result.exitCode).toBe(0);
     expect(stdoutOf(result)).toMatch(/unreferenced \(unreferenced\)/);
-    expect(stdoutOf(result)).toMatch(/実装\s+なし/);
+    expect(stdoutOf(result)).toMatch(/implementation\s+absent/);
   });
 
   it("uses a bare exported example set as the examples of its behavior", async () => {
@@ -95,7 +95,7 @@ describe("chisel check", () => {
     const result = await run(["check", fixture("test/fixtures/gap-coverage.ts")]);
     const stdout = stdoutOf(result);
 
-    expect(stdout).toMatch(/! 未回答のexample: ready — undecided/);
+    expect(stdout).toMatch(/! unanswered example: ready — undecided/);
     expect(stdout).not.toMatch(/依存関係の誤り/);
     expect(stdout).toMatch(/✗ archived: Expected/);
   });
@@ -565,7 +565,7 @@ describe("chisel check with a position the invariants leave empty", () => {
     const result = await run(["check", fixture("test/fixtures/empty-position.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^  ! モデルの誤り: @入力済み\.数量: 不変条件を満たす値がありません \(invariant \$ >= 10, invariant \$ <= 5\)$/m,
+      /^  ! model error: @入力済み\.数量: no value satisfies the invariants \(invariant \$ >= 10, invariant \$ <= 5\)$/m,
     );
   });
 });
@@ -575,7 +575,7 @@ describe("chisel check with a way no row can take", () => {
     const result = await run(["check", fixture("test/fixtures/infeasible-way.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^    行は不要 \(no row owed\): ガードの条件がこの値について両立しない — 1件$/m,
+      /^    no row owed: the guard conditions cannot hold together for this value — 1$/m,
     );
   });
 });
@@ -584,7 +584,7 @@ describe("chisel check with an input case the input sum refuses", () => {
   it("prints the case as excluded beside the input coverage", async () => {
     const result = await run(["check", fixture("test/fixtures/refused-case.ts")]);
 
-    expect(stdoutOf(result)).toMatch(/^  入力variant +0\/1; 未網羅 入力済み; 除外 廃止 \(excluded\)$/m);
+    expect(stdoutOf(result)).toMatch(/^  input variants +0\/1; missing 入力済み; excluded 廃止$/m);
   });
 });
 
@@ -594,9 +594,9 @@ describe("chisel check with ensures clauses", () => {
     const stdout = stdoutOf(result);
 
     expect([
-      /^    入力を写す: value\.数量 >= input\.数量 — 導出可能 \(derivable\)$/m.test(stdout),
-      /^    商品は同じ: value\.商品ID == input\.商品ID — 完全一致 \(exact match\)$/m.test(stdout),
-      /^    述べられていない結果: 保留$/m.test(stdout),
+      /^    入力を写す: value\.数量 >= input\.数量 — derivable$/m.test(stdout),
+      /^    商品は同じ: value\.商品ID == input\.商品ID — exact match$/m.test(stdout),
+      /^    results not stated: 保留$/m.test(stdout),
     ]).toStrictEqual([true, true, true]);
   });
 });
@@ -608,8 +608,8 @@ describe("chisel check with a composition", () => {
 
     expect([
       /^見積 \(見積もる\)$/m.test(stdout),
-      /^  結果variant +1\/2; 未網羅 無効$/m.test(stdout),
-      /^  分岐 +対象なし \(not applicable\)$/m.test(stdout),
+      /^  result variants +1\/2; missing 無効$/m.test(stdout),
+      /^  arms +not applicable$/m.test(stdout),
     ]).toStrictEqual([true, true, true]);
   });
 });
@@ -619,7 +619,7 @@ describe("chisel check with disregards it did not check", () => {
     const result = await run(["check", fixture("test/fixtures/disregards-not-checked.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^  ! disregardsを確かめていない行: 全部倒れた — disregardsの組み合わせが511通りあり、上限の255通りを超えるため確かめていない$/m,
+      /^  ! row whose disregards were not checked: 全部倒れた — 511 disregards combinations exceed the limit of 255, so they were not checked$/m,
     );
   });
 });
@@ -633,7 +633,7 @@ describe("chisel check with the limits of the disregards check", () => {
       "1000",
     ]);
 
-    expect(stdoutOf(result)).not.toMatch(/disregardsを確かめていない行/);
+    expect(stdoutOf(result)).not.toMatch(/row whose disregards were not checked/);
   });
 
   it("takes the limit on the candidates it counts from an option", async () => {
@@ -645,7 +645,7 @@ describe("chisel check with the limits of the disregards check", () => {
     ]);
 
     expect(stdoutOf(result)).toMatch(
-      /^  ! disregardsを確かめていない行: 全部倒れた — disregardsの組み合わせの候補が511通りあり、上限の10通りを超えるため数えていない$/m,
+      /^  ! row whose disregards were not checked: 全部倒れた — 511 candidate disregards combinations exceed the limit of 10, so they were not counted$/m,
     );
   });
 });
@@ -660,7 +660,7 @@ describe("chisel check with the limit of the combinations feasibility tries", ()
     ]);
 
     expect(stdoutOf(result)).toMatch(
-      /^    未決 \(undecided\): 不変条件とあわせて調べる値の組が上限の1通りを超える — 1件$/m,
+      /^    undecided: more combinations of values to try together with the invariants than the limit of 1 — 1$/m,
     );
   });
 });
@@ -669,7 +669,7 @@ describe("chisel check and generate with the limit of the ways listed", () => {
   it("leaves a decision with more ways than the limit unmeasured in check", async () => {
     const result = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "3"]);
 
-    expect(stdoutOf(result)).toMatch(/^  道筋 +計測しない \(not measured, to be changed first\): 多い（先に変更する）$/m);
+    expect(stdoutOf(result)).toMatch(/^  ways +not measured, to be changed first: 多い \(to be changed first\)$/m);
   });
 
   it("measures the decision past the limit with --to-the-end and says so, while --strict still fails without it", async () => {
@@ -687,15 +687,15 @@ describe("chisel check and generate with the limit of the ways listed", () => {
     const result = await run(["check", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "5"]);
     const stdout = stdoutOf(result);
 
-    expect(stdout).toMatch(/^計測の前に:\n  ↻ 多い: 道筋が13本あり、上限の5本を超えるため計測しない。/);
-    expect(stdout).toContain("guard 1（4本）、guard 2（4本）をそれぞれbehaviorにしてcomposeでつなげば、各段は上限の内で計測される。");
-    expect(stdout.indexOf("計測の前に:")).toBeLessThan(stdout.indexOf("多さ (数える)"));
+    expect(stdout).toMatch(/^Before measuring:\n  ↻ 多い: 13 ways, over the limit of 5, so it is not measured\./);
+    expect(stdout).toContain("Make each of guard 1 (4 ways), guard 2 (4 ways) a behavior of its own and join them with compose, and each stage is measured within the limit.");
+    expect(stdout.indexOf("Before measuring:")).toBeLessThan(stdout.indexOf("多さ (数える)"));
   });
 
   it("names such a decision instead of composing its ways in generate", async () => {
     const result = await run(["generate", fixture("test/fixtures/many-ways.ts"), "--feasibility-ways", "3"]);
 
-    expect(stdoutOf(result)).toMatch(/^\/\/ 組み立てられなかった道筋: 多い: 道筋が上限の3本を超えるため組み立てない$/m);
+    expect(stdoutOf(result)).toMatch(/^\/\/ Way not composed: 多い: not composed \(more ways than the limit of 3\)$/m);
   });
 });
 
@@ -703,8 +703,8 @@ describe("chisel generate with rows suggested from a called behavior", () => {
   it("counts the suggested rows apart from the rows owed", async () => {
     const result = await run(["generate", fixture("test/fixtures/suggested.ts")]);
 
-    expect(stdoutOf(result)).toMatch(/^\/\/ 義務のある行 0件、提案する行 1件（義務はない）$/m);
-    expect(stdoutOf(result)).toContain("在庫()の記録行「商品-Bは0個」の入力を$.商品IDで尋ねる");
+    expect(stdoutOf(result)).toMatch(/^\/\/ 0 rows owed, 1 suggested rows \(nothing owed\)$/m);
+    expect(stdoutOf(result)).toContain("ask 在庫() the input of recorded row \\\"商品-Bは0個\\\" with $.商品ID");
   });
 });
 
@@ -712,7 +712,7 @@ describe("chisel check with a step a run stops at under a stand-in", () => {
   it("prints the stand-in the run stopped with beside its input", async () => {
     const result = await run(["check", fixture("test/fixtures/stops-with.ts")]);
 
-    expect(stdoutOf(result)).toMatch(/実行が止まりうる: 平均を出す: quotient\(\$\.合計, deps\.人数\) — 入力 \{(?=[^}]*種別: "入力済み")(?=[^}]*合計: 0)[^}]*\}、with \{(?=[^}]*人数: 0)[^}]*\}/s);
+    expect(stdoutOf(result)).toMatch(/the run may stop: 平均を出す: quotient\(\$\.合計, deps\.人数\) — input \{(?=[^}]*種別: "入力済み")(?=[^}]*合計: 0)[^}]*\}, with \{(?=[^}]*人数: 0)[^}]*\}/s);
   });
 });
 
@@ -721,7 +721,7 @@ describe("chisel check with an external implementation", () => {
     const result = await run(["check", fixture("test/fixtures/external.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^  ! 実行できなかった行: 商品Aは10個 — 外部の段のため実行できない（在庫を照会する: 在庫サービスが答える）$/m,
+      /^  ! row that could not run: 商品Aは10個 — cannot run: external stage \(在庫を照会する: 在庫サービスが答える\)$/m,
     );
   });
 });
@@ -763,7 +763,7 @@ describe("chisel generate", () => {
         '      state: "ready",',
         '      id: "<id>",',
         "    },",
-        '    expect: c.todo("readyの期待結果を人間が決める必要があります"),',
+        '    expect: c.todo("a human must decide the expected result of ready"),',
         "  },",
       ].join("\n"),
     );
@@ -771,11 +771,11 @@ describe("chisel generate", () => {
       [
         "export const unreferencedBehaviorImplementation = c.implement(unreferencedBehavior, {",
         "  cases: {",
-        '    ready: c.todo("readyの判断を決める必要があります"),',
-        '    archived: c.todo("archivedの判断を決める必要があります"),',
+        '    ready: c.todo("decision for ready is yet to be decided"),',
+        '    archived: c.todo("decision for archived is yet to be decided"),',
         "  },",
         "  controls: {",
-        '    none: c.todo("noneの制御を決める必要があります"),',
+        '    none: c.todo("control for none is yet to be decided"),',
         "  },",
         "});",
       ].join("\n"),
@@ -801,7 +801,7 @@ describe("chisel generate", () => {
     const result = await run(["generate", fixture("test/fixtures/gap-coverage.ts")]);
 
     expect(result.exitCode).toBe(0);
-    expect(stdoutOf(result)).toMatch(/^inlineCheck: 未網羅の入力variantはありません$/m);
+    expect(stdoutOf(result)).toMatch(/^inlineCheck: no input variant is uncovered$/m);
   });
 });
 
@@ -827,8 +827,8 @@ describe("cli entry point (subprocess)", () => {
 
     expect(result.status).toBe(1);
     expect(result.stdout).toMatch(/order cancellation \(cancel-order\)/);
-    expect(result.stdout).toMatch(/充足度: 不完全/);
-    expect(result.stderr).toMatch(/充足度が不完全なspecificationがあります/);
+    expect(result.stdout).toMatch(/adequacy: not satisfied/);
+    expect(result.stderr).toMatch(/Some specification is not adequate/);
   }, 30_000);
 
   it("says a run of --to-the-end cut by --timeout is undetermined, and exits 1", () => {
@@ -851,26 +851,26 @@ describe("chisel check with classes", () => {
   }
 
   it("prints each divided position with the classes no row is in", async () => {
-    expect(await report()).toMatch(/^    @商品あり\.クーポン +1\/2; 未網羅 あり$/m);
+    expect(await report()).toMatch(/^    @商品あり\.クーポン +1\/2; missing present$/m);
   });
 
   it("prints the positions the model draws no line through as not derivable", async () => {
     expect(await report()).toMatch(
-      /^  導出できない位置 +@商品あり\.カートID, @商品あり\.クーポン\? \(not derivable\)$/m,
+      /^  not derivable +@商品あり\.カートID, @商品あり\.クーポン\?$/m,
     );
   });
 
   it("prints how far the rows got for each input case", async () => {
-    expect(await report()).toMatch(/^  証拠（入力） +商品あり: specified・executed・verified$/m);
+    expect(await report()).toMatch(/^  evidence \(input\) +商品あり: specified, executed, verified$/m);
   });
 
   it("prints how far the rows got for each effect case", async () => {
-    expect(await report()).toMatch(/^  証拠（作用） +決済要求: specified・observed・verified$/m);
+    expect(await report()).toMatch(/^  evidence \(effects\) +決済要求: specified, observed, verified$/m);
   });
 
   it("prints arms as not measured and names the decisions it could not read", async () => {
     expect(await report()).toMatch(
-      /^  分岐 +計測不能 \(not measured\); 読めないdecision: 確定する$/m,
+      /^  arms +not measured; decisions not read: 確定する$/m,
     );
   });
 
@@ -878,12 +878,12 @@ describe("chisel check with classes", () => {
     const result = await run(["check", fixture("test/fixtures/pairs.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^  組み合わせ \(pairs\) +@入力済み\.ギフト × @入力済み\.速達 1\/4$/m,
+      /^  pairs +@入力済み\.ギフト × @入力済み\.速達 1\/4$/m,
     );
   });
 
   it("prints the verdict in both words", async () => {
-    expect(await report()).toMatch(/^充足度: 不完全 \(not_satisfied\)$/m);
+    expect(await report()).toMatch(/^adequacy: not satisfied$/m);
   });
 });
 
@@ -894,7 +894,7 @@ describe("chisel check with borders", () => {
   }
 
   it("prints a class the rules refuse as excluded", async () => {
-    expect(await report()).toMatch(/^    @入力済み\.同意 +1\/1; 除外 false \(excluded\)$/m);
+    expect(await report()).toMatch(/^    @入力済み\.同意 +1\/1; excluded false$/m);
   });
 
   it("prints each border with the rule that drew it", async () => {
@@ -906,9 +906,9 @@ describe("chisel check with borders", () => {
 
     expect([
       /^      ON  = 1 +met$/m.test(text),
-      /^      OFF = 0 +除外 \(excluded\)$/m.test(text),
-      /^      IN  > 1 +! 行がない \(gap\)$/m.test(text),
-      /^      OUT < 0 +除外 \(excluded\)$/m.test(text),
+      /^      OFF = 0 +excluded$/m.test(text),
+      /^      IN  > 1 +! gap$/m.test(text),
+      /^      OUT < 0 +excluded$/m.test(text),
     ]).toStrictEqual([true, true, true, true]);
   });
 });
@@ -918,7 +918,7 @@ describe("chisel check with a border no row tells from a line beside it", () => 
     const result = await run(["check", fixture("test/fixtures/beside.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^      隣の線 +! -@入力済み\.x \+ @入力済み\.y = 0 と見分ける行がない: @入力済み\.x = 1, @入力済み\.y = 2 に行を書く$/m,
+      /^      line beside +! no row tells it from -@入力済み\.x \+ @入力済み\.y = 0: write a row at @入力済み\.x = 1, @入力済み\.y = 2$/m,
     );
   });
 });
@@ -933,9 +933,9 @@ describe("chisel check and generate with a rules decision", () => {
     const text = await output("check");
 
     expect([
-      /^  分岐 +計測済み \(complete\)$/m.test(text),
+      /^  arms +measured \(complete\)$/m.test(text),
       /^    在庫を確かめる: guard all\(\$\.明細, \$\.明細\[\]\.数量 <= \$\.明細\[\]\.在庫数\) holds +met$/m.test(text),
-      /^    在庫を確かめる: guard all\(\$\.明細, \$\.明細\[\]\.数量 <= \$\.明細\[\]\.在庫数\) else +! 行がない \(gap\)$/m.test(text),
+      /^    在庫を確かめる: guard all\(\$\.明細, \$\.明細\[\]\.数量 <= \$\.明細\[\]\.在庫数\) else +! gap$/m.test(text),
     ]).toStrictEqual([true, true, true]);
   });
 
@@ -943,13 +943,13 @@ describe("chisel check and generate with a rules decision", () => {
     const text = await output("check");
 
     expect([
-      /^  道筋 +計測済み \(complete\)$/m.test(text),
+      /^  ways +measured \(complete\)$/m.test(text),
       /^    在庫を確かめる: all\(\$\.明細, \$\.明細\[\]\.数量 <= \$\.明細\[\]\.在庫数\) holds → otherwise +met$/m.test(text),
     ]).toStrictEqual([true, true]);
   });
 
   it("says every comparison in the guards could be read", async () => {
-    expect(await output("check")).toMatch(/^  比較 +すべて読めた \(complete\)$/m);
+    expect(await output("check")).toMatch(/^  comparisons +all read \(complete\)$/m);
   });
 
   it("generates rows at the points of a guard border", async () => {
@@ -962,7 +962,7 @@ describe("chisel generate with a way it could not compose", () => {
     const result = await run(["generate", fixture("test/fixtures/uncomposable.ts")]);
 
     expect(stdoutOf(result)).toMatch(
-      /^\/\/ 組み立てられなかった道筋: 並び: \$\.姓 < \$\.名 holds → otherwise$/m,
+      /^\/\/ Way not composed: 並び: \$\.姓 < \$\.名 holds → otherwise$/m,
     );
   });
 });
@@ -973,14 +973,14 @@ describe("chisel generate --ways", () => {
   it("names a way no single move reaches as a comment by default", async () => {
     const result = await run(["generate", fixture("test/fixtures/finite-ways.ts")]);
 
-    expect(stdoutOf(result)).toContain(`// 組み立てられなかった道筋: 両方そろえば: ${way}`);
+    expect(stdoutOf(result)).toContain(`// Way not composed: 両方そろえば: ${way}`);
   });
 
   it("writes a row for that way when asked to compose ways", async () => {
     const result = await run(["generate", fixture("test/fixtures/finite-ways.ts"), "--ways"]);
     const text = stdoutOf(result);
 
-    expect([text.includes(`${JSON.stringify(`判定する: 両方そろえば ${way}`)}: {`), text.includes("組み立てられなかった道筋")]).toStrictEqual([
+    expect([text.includes(`${JSON.stringify(`判定する: 両方そろえば ${way}`)}: {`), text.includes("Way not composed")]).toStrictEqual([
       true,
       false,
     ]);
@@ -996,7 +996,7 @@ describe("chisel generate with the limit of the combinations feasibility tries",
       "1",
     ]);
 
-    expect(stdoutOf(result)).toMatch(/^\/\/ 組み立てられなかった道筋: 決まる: @入力済み\.乙 = v: /m);
+    expect(stdoutOf(result)).toMatch(/^\/\/ Way not composed: 決まる: @入力済み\.乙 = v: /m);
   });
 });
 
@@ -1138,11 +1138,11 @@ describe("chisel run", () => {
   it("refuses a selected declaration with no implementation", async () => {
     const result = await run(["run", fixture("test/fixtures/run.ts"), "--behavior", "unimplemented", "--input", "{}"]);
     expect(result.exitCode).toBe(1);
-    expect(result.error?.message).toContain("implementationがありません");
+    expect(result.error?.message).toContain("No implementation can run");
   });
 
   it.each([
-    ["{", "有効なJSON"],
+    ["{", "valid JSON"],
     [JSON.stringify({ type: "request", amount: 10, date: "2026-10-03" }), "$.amount"],
     [JSON.stringify({ type: "request", amount: "1", date: "wrong" }), "$.date"],
     [JSON.stringify({ type: "request", amount: "1", date: "2026-10-03", extra: true }), "$.extra"],
@@ -1175,14 +1175,14 @@ it("refuses ambiguous execution and selects it by behavior name", async () => {
   const args = ["run", fixture("test/fixtures/run-ambiguous.ts"), "--input", JSON.stringify({ type: "request", amount: "1.25", date: "2026-10-03" })];
   const ambiguous = await run(args);
   expect(ambiguous.exitCode).toBe(1);
-  expect(ambiguous.error?.message).toContain("一意に選べません");
+  expect(ambiguous.error?.message).toContain("Cannot choose a single implementation");
   expect((await run([...args, "--behavior", "invoice"])).exitCode).toBe(0);
 });
 
 it("refuses a CLI run that needs injected dependencies", async () => {
   const result = await run(["run", fixture("test/fixtures/run-dependency.ts"), "--input", '{"type":"query"}']);
   expect(result.exitCode).toBe(1);
-  expect(result.error?.message).toContain("依存関係があります");
+  expect(result.error?.message).toContain("has dependencies");
   expect(stdoutOf(result)).toBe("");
 });
 
@@ -1190,7 +1190,7 @@ describe("static guarantees", () => {
   it("accepts a fully inspected implementation in strict mode", async () => {
     const result = await run(["check", fixture("examples/verified.spec.ts"), "--strict"]);
     expect(result.exitCode).toBe(0);
-    expect(stdoutOf(result)).toContain("構築の保証           verified");
+    expect(stdoutOf(result)).toContain("constructions        verified");
   });
   it("provides a build gate for universal construction proofs", async () => {
     const result = await run(["verify", fixture("examples/verified.spec.ts"), "--json"]);

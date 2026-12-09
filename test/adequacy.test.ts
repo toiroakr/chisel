@@ -59,8 +59,8 @@ describe("equivalence partitions in the adequacy report", () => {
       {
         path: "@商品あり.クーポン",
         kind: "divided",
-        covered: ["なし"],
-        missing: ["あり"],
+        covered: ["absent"],
+        missing: ["present"],
         excluded: [],
       },
       { path: "@商品あり.クーポン?", kind: "not-derivable" },
@@ -83,7 +83,7 @@ describe("equivalence partitions in the adequacy report", () => {
       path: "@商品あり.クーポン",
       kind: "divided",
       covered: [],
-      missing: ["なし", "あり"],
+      missing: ["absent", "present"],
       excluded: [],
     });
   });
@@ -551,7 +551,7 @@ describe("a position the invariants leave empty", () => {
 
   it("reports the position as a model error", async () => {
     expect((await report()).modelIssues).toStrictEqual([
-      "@入力済み.数量: 不変条件を満たす値がありません (invariant $ >= 10, invariant $ <= 5)",
+      "@入力済み.数量: no value satisfies the invariants (invariant $ >= 10, invariant $ <= 5)",
     ]);
   });
 
@@ -574,13 +574,13 @@ describe("a time the invariants push past an end of the day", () => {
 
   it("reports a time later than the last nanosecond of a day as a model error", async () => {
     expect(await issues(time().gt(Temporal.PlainTime.from("23:59:59.999999999")))).toStrictEqual([
-      "@入力済み.開始: 不変条件を満たす値がありません (invariant $ > 23:59:59.999999999)",
+      "@入力済み.開始: no value satisfies the invariants (invariant $ > 23:59:59.999999999)",
     ]);
   });
 
   it("reports a time earlier than midnight as a model error", async () => {
     expect(await issues(time().lt(Temporal.PlainTime.from("00:00")))).toStrictEqual([
-      "@入力済み.開始: 不変条件を満たす値がありません (invariant $ < 00:00:00)",
+      "@入力済み.開始: no value satisfies the invariants (invariant $ < 00:00:00)",
     ]);
   });
 });

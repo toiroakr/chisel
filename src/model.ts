@@ -648,7 +648,7 @@ export function independentParts(template: unknown): readonly Node[] | undefined
     if (!parts.includes(node)) {
       parts.push(node);
       partTemplates.set(node, value);
-      if (!partLabels.has(node)) partLabels.set(node, at === "" ? "答え" : at);
+      if (!partLabels.has(node)) partLabels.set(node, at === "" ? "answer" : at);
     }
   };
   collect(template, "");

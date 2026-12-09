@@ -65,20 +65,20 @@ const mirrored: Readonly<Record<Operator, Operator>> = {
   "!=": "!=",
 };
 
-export const contradicts = "ガードの条件がこの値について両立しない";
-export const unreadable = "読めない条件が同じ値を読む別の条件と重なる";
-export const unreached = "どの値の組もこの分岐を通らない";
+export const contradicts = "the guard conditions cannot hold together for this value";
+export const unreadable = "a condition that cannot be read overlaps another condition reading the same value";
+export const unreached = "no combination of values passes through this arm";
 
 // How many combinations of finite values feasibility tries against the
 // invariants relating them, before leaving a way or a point undecided.
 export const FEASIBILITY_COMBINATION_LIMIT = 4096;
 
 export function tooManyWays(limit: number): string {
-  return `道筋が上限の${limit}本を超える`;
+  return `more ways than the limit of ${limit}`;
 }
 
 export function tooManyCombinations(limit: number): string {
-  return `不変条件とあわせて調べる値の組が上限の${limit}通りを超える`;
+  return `more combinations of values to try together with the invariants than the limit of ${limit}`;
 }
 
 export type Placement =
