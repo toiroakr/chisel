@@ -1000,6 +1000,33 @@ describe("what a cut condition hides is written in the marker", () => {
   }
   const byStep = (state: { step: string }) => state.step;
 
+  function twoArrowsMachine() {
+    const State = c.object({ step: c.enum(["start", "done", "held"] as const), stage: c.enum(["a", "b", "c", "d"] as const), shipsAScript: c.boolean() });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const stages = ["a", "b", "c", "d"] as const;
+    return c.machine("twoArrows", {
+      state: State, command: Command,
+      initial: stages.flatMap(stage => [true, false].map(shipsAScript => ({ step: "start" as const, stage, shipsAScript }))),
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({
+          state: {
+            step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.shipsAScript.$eq(true).$or(state.stage.$ne("d")), "done", "held"), state.step),
+            stage: state.stage, shipsAScript: state.shipsAScript,
+          },
+          commands: [],
+        }),
+      } as never),
+    });
+  }
+
+  it("keeps on an arrow the field with the fewest values when several fields rule out the other arrows alike", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(twoArrowsMachine(), {}), { view: byStep, guardLimit: 5 });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/^ {4}s\d+ --> s\d+: advance \[shipsAScript = false and …\]$/m);
+    expect(diagram.text).toMatch(/%% guard s\d+ --> s\d+: advance \[stage = d and shipsAScript = false\]/);
+  });
+
   it("writes and … where more fields of the shown case follow, and or … only where the shown case is complete and other cases follow", () => {
     const diagram = v.diagramMachine(v.specifyMachine(eitherMachine() as never, {}) as never, { view: byStep, guardLimit: 30 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
