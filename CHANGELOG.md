@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.4.21
+
+### Patch Changes
+
+- 6e1e4b8: `chisel diagram` writes a guard after a command when two arrows leave one box with the same command, naming the fields of the whole state and command (including those the view hides) that decide between them, e.g. `advance [hasScript = true]`. A guard is left off where the state does not decide between the arrows, and one longer than 120 characters is cut to its shortest case and `or N more`; the legend explains the brackets.
+- 12ebcff: The decision table words a case by its `.describe(...)` in the Condition column and writes the result as the answer's value without `result=` or empty `effects=[]`.
+
 ## 0.4.20
 
 ### Patch Changes
