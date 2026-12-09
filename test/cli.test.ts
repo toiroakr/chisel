@@ -193,6 +193,8 @@ describe("chisel machines", () => {
       const typo = await run(["diagram", file, "--view", "phase", "--legend-text", words]);
       expect(typo.exitCode).toBe(1);
       expect(String(typo.error?.message)).toMatch(/unknown key "arow"/);
+      await writeFile(words, JSON.stringify({ shared: "heading" }));
+      expect(String((await run(["diagram", file, "--view", "phase", "--legend-text", words])).error?.message)).toMatch(/unknown key "shared"/);
       await writeFile(words, JSON.stringify({ arrow: 3 }));
       expect(String((await run(["diagram", file, "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
       const missing = await run(["diagram", file, "--legend-text", join(dir, "missing.json")]);
