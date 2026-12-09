@@ -37,8 +37,24 @@ export interface DiagramOptions<State> {
   // Where the legend goes in `text` (default "inline"): in the figure, left out ("none", or false), or alone as a diagram of its own ("only"). The result's `legend` holds that standalone legend whatever this says, so it can be drawn as a separate image beside the figure.
   readonly legend?: boolean | "inline" | "none" | "only";
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
-  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly arrow?: string; readonly cut?: string; readonly counterexample?: string; readonly loopsFailed?: string; readonly loopsDied?: string; readonly loopsUnchanged?: string };
+  readonly legendText?: { readonly [Key in keyof typeof legendWords]?: string };
 }
+
+// The legend's English wording, by the keys `legendText` takes: what `chisel diagram --legend-words` prints for a translator to start from. `{fields}` in `fields` stands for the list of the box's fields, which only the machine knows.
+export const legendWords = {
+  plain: "a box is a state the machine reaches",
+  fields: "the values in a box are {fields}, in that order",
+  arrow: "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to",
+  guards: "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold",
+  cut: "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow",
+  counterexample: "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step",
+  loops: "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides",
+  loopsFailed: "the write (effect) of the command failed, and the machine stays in this box",
+  loopsDied: "the process died, and the machine stays in this box",
+  loopsUnchanged: "the command was accepted and changed nothing",
+  stopped: "a dashed box is also reached when a write fails and the run stops there",
+  violated: "a red box breaks a law",
+} as const;
 
 const GUARD_SOURCE_LIMIT = 20000;
 // A guard longer than the limit the caller gives is cut at its first connective, and the marker says what follows: `and …` more fields of the shortest condition, or `or …` other conditions once it is complete.
@@ -398,7 +414,8 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const counterexampleOf = (edge: { steps: number[] }): string => edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")} - `;
   const legendClasses: string[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
-  const words = options.legendText ?? {};
+  const words: Partial<Record<keyof typeof legendWords, string>> = options.legendText ?? {};
+  const say = (key: keyof typeof legendWords): string => words[key] ?? legendWords[key];
   // Mermaid draws a note's text outside its yellow box and an arrow back to its own box cut off from the box, so a note is a yellow box of its own joined by a plain arrow, and a command that stays in its box is listed in one.
   const stays = new Map<number, string[]>();
   // A box lists the form of what stays in it (`command, effect failed`), not each command's own name, which would bury the figure; the names are in the `%% stays` lines.
@@ -415,22 +432,22 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const cutGuards = [...guards.values()].some(guard => guard.shown !== guard.full);
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-  const boxWords = [words.plain ?? "a box is a state the machine reaches", ...fieldKeys.length > 0 ? [words.fields ?? `the values in a box are ${fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order`] : []];
+  const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
   const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
-  if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: words.arrow ?? "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to" });
-  if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
-  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and …]", text: words.cut ?? "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow" });
-  if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
+  if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: say("arrow") });
+  if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: say("guards") });
+  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and …]", text: say("cut") });
+  if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: say("counterexample") });
   // A yellow box lists a command in one of four forms, and each form present is a row of the legend drawn as the box writes it.
   const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
-    { kind: "hidden", id: "legendNote", sample: "command", text: words.loops ?? "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides" },
-    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the write (effect) of the command failed, and the machine stays in this box" },
-    { kind: "died", id: "legendNoteDied", sample: "command, died", text: words.loopsDied ?? "the process died, and the machine stays in this box" },
-    { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: words.loopsUnchanged ?? "the command was accepted and changed nothing" },
+    { kind: "hidden", id: "legendNote", sample: "command", text: say("loops") },
+    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: say("loopsFailed") },
+    { kind: "died", id: "legendNoteDied", sample: "command, died", text: say("loopsDied") },
+    { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: say("loopsUnchanged") },
   ];
   for (const form of loopForms) if (loops.some(edge => edge.kind === form.kind)) meanings.push({ id: form.id, sample: form.sample, text: form.text, note: true });
-  const stoppedText = words.stopped ?? "a dashed box is also reached when a write fails and the run stops there";
-  const violatedText = words.violated ?? "a red box breaks a law";
+  const stoppedText = say("stopped");
+  const violatedText = say("violated");
   const legendMode = options.legend === false || options.legend === "none" ? "none" : options.legend === "only" ? "only" : "inline";
   const legend: string[] = [];
   if (legendMode === "inline") {

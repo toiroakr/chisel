@@ -39,7 +39,7 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramData, diagramDecision, diagramMachine, diagramTrace } from "./diagram.js";
+import { diagramData, diagramDecision, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
 import { decisionTable } from "./decision-table.js";
 import { exampleTable } from "./example-table.js";
 import { lintOverclaims } from "./explain-lint.js";
@@ -415,7 +415,7 @@ const explainCommand = defineCommand({
   },
 });
 
-const LEGEND_KEYS = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"] as const;
+const LEGEND_KEYS = Object.keys(legendWords);
 
 // The wording a JSON file gives the legend: an object of strings under the keys `legendText` takes, and no other key, so a misspelt one is not silently ignored.
 function legendWordsOf(file: string): Record<string, string> {
@@ -423,7 +423,7 @@ function legendWordsOf(file: string): Record<string, string> {
   try { words = JSON.parse(readFileSync(resolve(file), "utf8")); } catch (error) { throw new UsageError(`--legend-text ${file}: ${(error as Error).message}`); }
   if (words === null || typeof words !== "object" || Array.isArray(words)) throw new UsageError(`--legend-text ${file} must hold a JSON object of strings`);
   for (const [key, value] of Object.entries(words)) {
-    if (!(LEGEND_KEYS as readonly string[]).includes(key)) throw new UsageError(`--legend-text ${file}: unknown key "${key}"; the keys are ${LEGEND_KEYS.join(", ")}`);
+    if (!LEGEND_KEYS.includes(key)) throw new UsageError(`--legend-text ${file}: unknown key "${key}"; the keys are ${LEGEND_KEYS.join(", ")}`);
     if (typeof value !== "string") throw new UsageError(`--legend-text ${file}: "${key}" must be a string`);
   }
   return words as Record<string, string>;
@@ -433,7 +433,8 @@ const diagramCommand = defineCommand({
   name: "diagram",
   description: "Draw a Mermaid diagram, or write a table: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
   args: z.object({
-    file: fileArg,
+    file: arg(z.string().optional(), { positional: true, description: "The spec file exporting a behavior or specification (not needed with --legend-words)" }),
+    legendWords: arg(z.boolean().default(false), { description: "Print the English wording of the legend as a JSON object, keyed as --legend-text takes it, and stop: translate the values and pass the file back with --legend-text. {fields} in \"fields\" stands for the list of the box's fields" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
     kind: arg(z.enum(["state", "decision", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table), a table of the example rows with only the fields that change as columns (examples), or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
@@ -451,6 +452,8 @@ const diagramCommand = defineCommand({
     maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
   }),
   run: async args => {
+    if (args.legendWords) { console.log(JSON.stringify(legendWords, null, 2)); return; }
+    if (args.file === undefined) throw new UsageError("Missing required argument <file>");
     if (args.kind === "data") {
       const behaviors = [...new Set((await loadTargets(args.file, args.behavior, true)).map(target => target.specification.examples.behavior))];
       if (behaviors.length === 0) throw new Error(`${args.file} exports no behavior to draw`);
