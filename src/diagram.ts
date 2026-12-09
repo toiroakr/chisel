@@ -422,8 +422,8 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // A yellow box lists a command in one of four forms, and each form present is a row of the legend drawn as the box writes it.
   const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
     { kind: "hidden", id: "legendNote", sample: "command", text: words.loops ?? "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides" },
-    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the write (effect) of the command failed, so the state stayed as it was" },
-    { kind: "died", id: "legendNoteDied", sample: "command, died", text: words.loopsDied ?? "the process died, so the state stayed as the last effect left it" },
+    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the write (effect) of the command failed, and the machine stays in this box" },
+    { kind: "died", id: "legendNoteDied", sample: "command, died", text: words.loopsDied ?? "the process died, and the machine stays in this box" },
     { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: words.loopsUnchanged ?? "the command was accepted and changed nothing" },
   ];
   for (const form of loopForms) if (loops.some(edge => edge.kind === form.kind)) meanings.push({ id: form.id, sample: form.sample, text: form.text, note: true });
@@ -469,7 +469,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // The whole condition of every arrow with one, whether or not the arrow shows it cut: a tool or the skill reads it from here.
   for (const edge of shown) {
     const guard = guards.get(edge);
-    if (guard !== undefined) lines.push(`    %% guard s${edge.from} --> s${edge.to}: ${edge.text}${guard.full.replace(/\s+/g, " ")}`);
+    if (guard !== undefined) lines.push(`    %% guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.full}`.replace(/\s+/g, " ")}`);
   }
   noteBoxes.forEach((note, index) => { for (const node of note.nodes) lines.push(`    s${node} --> n${index}`); });
   const usesNote = noteBoxes.length > 0 || legendClasses.some(line => line.endsWith(" note"));
