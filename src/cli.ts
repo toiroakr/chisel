@@ -415,7 +415,7 @@ const explainCommand = defineCommand({
   },
 });
 
-const LEGEND_KEYS = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "stopped", "violated", "shared"] as const;
+const LEGEND_KEYS = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated", "shared"] as const;
 
 // The wording a JSON file gives the legend: an object of strings under the keys `legendText` takes, and no other key, so a misspelt one is not silently ignored.
 function legendWordsOf(file: string): Record<string, string> {
@@ -443,7 +443,8 @@ const diagramCommand = defineCommand({
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
     legend: arg(z.enum(["inline", "none", "only"]).default("inline"), { description: "Where the legend of a state diagram goes: inside the figure (inline), left out (none), or alone as a diagram of its own (only), to be drawn as a separate image" }),
     legendOut: arg(z.string().optional(), { description: "Also write the legend of a state diagram, as a diagram of its own, to this file (with --legend none the figure then has none)" }),
-    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, fields, arrow, guards, cut, counterexample, loops, stopped, violated, shared)" }),
+    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, fields, arrow, guards, cut, counterexample, loops, loopsFailed, loopsDied, loopsUnchanged, stopped, violated, shared)" }),
+    guardLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most characters of a condition on an arrow of a state diagram (default: no limit, the whole condition). A longer one is cut to the first fields of its shortest case and marked with an ellipsis; the %% guard line of the arrow keeps the whole condition" }),
     maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
@@ -544,6 +545,7 @@ const diagramCommand = defineCommand({
       const diagram = diagramMachine(declaration, {
         ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend,
         ...legendText === undefined ? {} : { legendText },
+        ...args.guardLimit === undefined ? {} : { guardLimit: args.guardLimit },
         ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
         ...args.maxStates === undefined ? {} : { maxStates: args.maxStates },
         ...args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands },
