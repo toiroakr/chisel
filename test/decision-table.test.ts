@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import * as lean from "../src/lean/index.js";
 
 // Two cases of the input: `expired` is decided by a model that chooses, `pending` by a model that does not,
 // `gone` has no case written at all, and `legacy` is decided by code the table cannot read.
@@ -41,6 +42,12 @@ describe("decisionTable", () => {
     expect(expired.map(row => row.result)).toStrictEqual(['"delete"', '"keep"']);
     expect(table.rows.find(row => row.inputCase === "pending")?.condition).toBe("the expiry is still ahead");
     expect(table.rows.find(row => row.inputCase === "pending")?.result).toBe('"keep"');
+  });
+
+  it("shows the description a case of the lean root carries as its condition", () => {
+    const only = lean.behavior("leanOnly", { input: lean.variants("kind", { plain: lean.describe(lean.object({}), "the expiry is still ahead") }), result: lean.enum(["keep"] as const), effects: lean.variants("kind", {}) });
+    const table = v.decisionTable(c.spec("leanOnly", { implementation: c.implement(only as never, { cases: { plain: c.model("plain", () => ({ result: "keep" as const, effects: [] })) } } as never), examples: c.examples(only as never, {}) }) as never);
+    expect(table.rows[0]?.condition).toBe("the expiry is still ahead");
   });
 
   it("keeps the placeholder for a case nothing describes", () => {

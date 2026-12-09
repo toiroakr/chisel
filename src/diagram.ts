@@ -53,13 +53,16 @@ function leavesOf(value: unknown, path: string, into: Map<string, string>): void
   into.set(path, typeof value === "string" ? value : json(value));
 }
 
+// How a condition on one leaf of the state or command reads: `path = value`, or in the model's words where the schema gives them.
+type GuardWords = (path: string, values: readonly (string | typeof ABSENT)[]) => string;
+
 interface Taken { readonly leaves: Map<string, string>; readonly edge: number }
 
 // A field the state does not hold (an optional left out) is its own value, apart from any text it may hold.
 const ABSENT = Symbol("absent");
 
 // A decision tree over the full state and command: each split is a field, each leaf the one arrow taken there. It reads off, per arrow, the conditions that lead to it. Undefined where two sources alike in every field took different arrows (the model is not decided by the state), or where the tree grows past its depth.
-function guardTree(items: readonly Taken[], depth: number): Map<number, string[][]> | undefined {
+function guardTree(items: readonly Taken[], depth: number, say: GuardWords): Map<number, string[][]> | undefined {
   const edges = [...new Set(items.map(item => item.edge))];
   if (edges.length === 1) return new Map([[edges[0]!, [[]]]]);
   if (depth === 0) return undefined;
@@ -79,19 +82,19 @@ function guardTree(items: readonly Taken[], depth: number): Map<number, string[]
   const result = new Map<number, string[][]>();
   const pure = new Map<number, (string | typeof ABSENT)[]>();
   for (const [value, group] of best.groups) {
-    const sub = guardTree(group, depth - 1);
+    const sub = guardTree(group, depth - 1, say);
     if (sub === undefined) return undefined;
     for (const [edge, clauses] of sub) {
       if (clauses.length === 1 && clauses[0]!.length === 0) { pure.set(edge, [...pure.get(edge) ?? [], value]); continue; }
-      result.set(edge, [...result.get(edge) ?? [], ...clauses.map(clause => [`${best!.path} = ${value === ABSENT ? "absent" : value}`, ...clause])]);
+      result.set(edge, [...result.get(edge) ?? [], ...clauses.map(clause => [say(best!.path, [value]), ...clause])]);
     }
   }
-  for (const [edge, values] of pure) result.set(edge, [...result.get(edge) ?? [], [`${best.path} = ${values.map(value => value === ABSENT ? "absent" : value).join(" | ")}`]]);
+  for (const [edge, values] of pure) result.set(edge, [...result.get(edge) ?? [], [say(best.path, values)]]);
   return result;
 }
 
 // Arrows that leave one box with one command and arrive at different boxes: a guard says which fields of the whole state and command, including what the view hides, decide between them, the way a statechart writes `event [guard]`.
-function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>[], shown: readonly Edge[]): Map<Edge, string> {
+function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>[], shown: readonly Edge[], say: GuardWords): Map<Edge, string> {
   const visible = new Set(shown);
   const groups = new Map<string, number[]>();
   edges.forEach((edge, index) => {
@@ -103,7 +106,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
   for (const members of groups.values()) {
     if (members.length < 2 || members.some(index => sources[index]!.size >= GUARD_SOURCE_LIMIT)) continue;
     const items: Taken[] = members.flatMap(index => [...sources[index]!.values()].map(source => { const leaves = new Map<string, string>(); leavesOf(source, "", leaves); return { leaves, edge: index }; }));
-    const tree = guardTree(items, GUARD_DEPTH);
+    const tree = guardTree(items, GUARD_DEPTH, say);
     if (tree === undefined) continue;
     for (const index of members) {
       const clauses = (tree.get(index) ?? []).map(clause => clause.map(literal => literal.replace(/^state\./, "")));
@@ -186,6 +189,16 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     if (key !== undefined) return fields[key]?.labels?.[item] ?? item;
     const holders = [...Object.values(fields), machine.state as Fields[string]].filter(field => field?.values?.includes(item) === true);
     return holders.length === 1 ? holders[0]!.labels?.[item] ?? item : item;
+  };
+  // A guard names a field by its description and a value by its enum label, where the model gives them; a field it does not describe keeps its path and value as they are.
+  const commandFields: Fields = Object.assign({}, ...Object.values((machine.command as { readonly variants?: Record<string, unknown> } | undefined)?.variants ?? {}).map(fieldsOf));
+  const guardWords: GuardWords = (path, values) => {
+    const key = path.replace(/^(state|command)\./, "");
+    const field = path.startsWith("state.") ? fields[key] : path.startsWith("command.") ? commandFields[key] : undefined;
+    const shown = values.map(value => value === ABSENT ? "absent" : field?.labels?.[value] ?? value);
+    const labelled = field?.labels !== undefined && values.every(value => value !== ABSENT && field.labels![value] !== undefined);
+    if (labelled) return shown.join(" | ");
+    return `${field?.description ?? (path.startsWith("state.") ? key : path)} = ${shown.join(" | ")}`;
   };
   // A node is told apart by the view as written (field names included), never by the words drawn in it: two labels may read alike, and a value may hold the `, ` that separates them.
   const nodeIdentities: string[] = [];
@@ -289,7 +302,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return { status: "refused", reason: `the machine reaches ${states.length} states (${nodeCount} nodes as viewed), more than the ${maxNodes} a diagram can show; give a view that folds them (for example state => state.phase), or raise maxNodes` };
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
-  const guards = guardsOf(edges, sources, shown);
+  const guards = guardsOf(edges, sources, shown, guardWords);
   // Mermaid draws an arrow back to its own box as a line cut off from the box, so such a command is written in a note beside it.
   const loops = shown.filter(edge => edge.from === edge.to);
   const arrows = shown.filter(edge => edge.from !== edge.to);
