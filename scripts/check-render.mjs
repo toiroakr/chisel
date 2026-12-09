@@ -29,6 +29,8 @@ for (const file of files) {
     document.getElementById("out").innerHTML = svg;
     const root = document.querySelector("#out svg");
     const found = [];
+    // the messages of a sequence diagram sit between the lifelines, in no box
+    const sequence = root.getAttribute("aria-roledescription") === "sequence";
     const rects = [...root.querySelectorAll("rect")].map((r) => ({ r, b: r.getBoundingClientRect() })).filter((x) => x.b.width > 8 && x.b.height > 8);
     for (const t of root.querySelectorAll("text")) {
       const tb = t.getBoundingClientRect();
@@ -38,7 +40,7 @@ for (const file of files) {
       // the smallest rect whose centre area holds the text's centre is its box
       const holders = rects.filter((x) => cx >= x.b.left && cx <= x.b.right && cy >= x.b.top && cy <= x.b.bottom).sort((a, b) => a.b.width * a.b.height - b.b.width * b.b.height);
       const box = holders[0];
-      if (!box) { if (!t.closest(".edgeLabel, .label, .edgeLabels")) found.push(`text is outside every box: "${t.textContent.trim().slice(0, 60)}"`); continue; }
+      if (!box) { if (!sequence && !t.closest(".edgeLabel, .label, .edgeLabels")) found.push(`text is outside every box: "${t.textContent.trim().slice(0, 60)}"`); continue; }
       const over = Math.max(box.b.left - tb.left, tb.right - box.b.right, box.b.top - tb.top, tb.bottom - box.b.bottom);
       if (over > 1.5) found.push(`text sticks out by ${Math.round(over)}px: "${t.textContent.trim().slice(0, 60)}"`);
     }
