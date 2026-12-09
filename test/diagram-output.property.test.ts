@@ -127,7 +127,7 @@ describe("emitted Mermaid parses", () => {
   });
 
   it("parses the standalone legend of every machine, whatever words the caller gives it", async () => {
-    const words = { plain: 'a "quoted"; state', arrow: "矢印の先へ移る。これは、とても長い説明で、折り返しが必要になるほどの長さがあります。", guards: "when a = b; and c", cut: "…", loops: "same", stopped: "dashed", violated: "red", counterexample: "N" };
+    const words = { plain: '`phase` is a "quoted"; state', arrow: "矢印の先へ移る。これは、とても長い説明で、折り返しが必要になるほどの長さがあります。", guards: "when a = b; and c", cut: "…", loops: "same", stopped: "dashed", violated: "red", counterexample: "N" };
     await fc.assert(fc.asyncProperty(table, async rows => {
       for (const legendText of [undefined, words]) {
         const diagram = v.diagramMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legend: "only", ...legendText === undefined ? {} : { legendText } });

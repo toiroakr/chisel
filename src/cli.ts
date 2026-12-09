@@ -536,6 +536,7 @@ const diagramCommand = defineCommand({
       if (unknown !== undefined) throw new UsageError(`--view ${unknown} is not a field of the state`);
       return fields.length === 1 ? record[fields[0]!] : Object.fromEntries(fields.map(field => [field, record[field]]));
     };
+    if (args.legend === "only" && machines.length > 1) throw new UsageError("--legend only draws the legend of one machine: pass --name");
     if (args.legendOut !== undefined && machines.length > 1) throw new UsageError("--legend-out writes the legend of one machine: pass --name");
     const legendText = args.legendText === undefined ? undefined : legendWordsOf(args.legendText);
     const legends: string[] = [];

@@ -366,8 +366,10 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   // The standalone legend is a flowchart left to right, one chain per mark: a sample of the mark, then what it means. Chains of the same length put their parts in the same columns, so the samples and the meanings line up; a flowchart also draws an edge label on a straight line between two boxes, where a state diagram bends the line through the label.
   const standalone = ((): string => {
-    const meaning = (id: string, words: string): string => `${id}["${label(wrapped(words))}"]:::legendMeaning`;
-    const sample = (id: string, text: string, kind = ""): string => `${id}["${label(text)}"]${kind === "" ? "" : `:::${kind}`}`;
+    // A label that opens with a backtick is read as a Markdown string, which wants a closing one, so a backtick is written as its entity.
+    const flowLabel = (text: string): string => label(text).replaceAll("`", "#96;");
+    const meaning = (id: string, words: string): string => `${id}["${flowLabel(wrapped(words))}"]:::legendMeaning`;
+    const sample = (id: string, text: string, kind = ""): string => `${id}["${flowLabel(text)}"]${kind === "" ? "" : `:::${kind}`}`;
     const filler = (id: string): string => `${id}[" "]:::legendMeaning`;
     const chains: string[] = [`    ${sample("legendBoxSample", "A")} ~~~ ${filler("legendBoxFill")} ~~~ ${meaning("legendBox", boxWords.join("<br/>"))}`];
     for (const entry of meanings) {

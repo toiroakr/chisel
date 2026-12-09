@@ -303,6 +303,12 @@ describe("chisel machines", () => {
       expect(result.error?.message).toContain("1 sentence claims more than the evidence shows");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+  it("asks for --name when the legend alone is wanted of several machines", async () => {
+    const result = await run(["diagram", fixture("test/fixtures/select-properties.spec.ts"), "--legend", "only"]);
+    expect(result.exitCode).toBe(1);
+    expect(String(result.error?.message)).toContain("--legend only draws the legend of one machine: pass --name");
+  });
+
   it("asks for --name when --lint would read a report against several machines", async () => {
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));
     try {
