@@ -35,7 +35,7 @@ export interface DiagramOptions<State> {
   // Draw the legend (default true): what a plain, dashed and red box and the note beside a box mean, and what the values in a box are.
   readonly legend?: boolean;
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
-  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly shared?: string };
+  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly shared?: string; readonly arrow?: string; readonly cut?: string; readonly counterexample?: string };
 }
 
 const GUARD_SOURCE_LIMIT = 20000;
@@ -306,39 +306,51 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // Mermaid draws an arrow back to its own box as a line cut off from the box, so such a command is written in a note beside it.
   const loops = shown.filter(edge => edge.from === edge.to);
   const arrows = shown.filter(edge => edge.from !== edge.to);
-  const lines = ["stateDiagram-v2"];
-  let legendStyles: { id: string; text: string; style?: string }[] = [];
+  // Not a colon: Mermaid reads the second colon of an arrow line as the start of a new description and refuses the diagram.
+  const counterexampleOf = (edge: { steps: number[] }): string => edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")} - `;
+  const legendClasses: string[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
   const words = options.legendText ?? {};
-  if (options.legend !== false) {
-    const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: words.plain ?? "a state the machine reaches" }];
-    if (keys.length > 0) entries.push({ id: "legendFields", text: words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
-    if (dashed.length > 0) entries.push({ id: "legendStopped", text: words.stopped ?? "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
-    if (violated.size > 0) entries.push({ id: "legendViolated", text: words.violated ?? "a red box breaks a law", style: "violated" });
-    lines.push('    state "legend" as legend {');
-    if (loops.length > 0) entries.push({ id: "legendLoop", text: words.loops ?? "a note beside a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed" });
-    if (guards.size > 0) entries.push({ id: "legendGuard", text: words.guards ?? "[a = b] after a command is the condition, on the whole state and command including what the view hides, under which that arrow is taken, and … marks a longer condition cut to its first fields with the other cases left out" });
-    // Mermaid lays boxes that share no arrow side by side, so a box per line widens the figure and shrinks the diagram; the lines that need no sample of a style are stacked in one box with `<br/>`.
-    const plainLines = entries.filter(entry => entry.style === undefined);
-    legendStyles = entries.filter(entry => entry.style !== undefined);
-    for (const entry of [{ id: "legendNotes", text: plainLines.map(entry => label(entry.text)).join("<br/>"), raw: true }, ...legendStyles]) lines.push(`        state "${"raw" in entry ? entry.text : label(entry.text)}" as ${entry.id}`);
-    lines.push("    }");
-  }
-  nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
-  for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
+  // Mermaid draws a note's text outside its yellow box and an arrow back to its own box cut off from the box, so a note is a yellow box of its own joined by a plain arrow, and a command that stays in its box is listed in one.
   const stays = new Map<number, string[]>();
-  // Mermaid releases before 11.13 close a note at any `end note` in its text, so the space in each is a non-breaking one.
-  const noted = (text: string): string => text.replace(/end\s+note/gi, match => match.replace(/\s+/, "\u00a0"));
-  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], noted(`${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`)]);
+  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], `${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`]);
   // Boxes that leave the same commands where they are share one note, since the same list beside every box buries the diagram.
   const shared = new Map<string, number[]>();
   for (const [node, commands] of stays) shared.set(commands.join("\n"), [...shared.get(commands.join("\n")) ?? [], node]);
-  for (const [text, nodes] of shared) {
-    const heading = nodes.length > 1 ? [noted(label(`${words.shared ?? "the same in"} ${nodes.map(node => nodeTexts[node]!).join(", ")}:`))] : [];
-    lines.push(`    note right of s${nodes[0]}`, ...[...heading, ...text.split("\n")].map(line => `        ${line}`), "    end note");
+  const noteBoxes = [...shared].map(([text, nodes]) => ({ nodes, text: [...nodes.length > 1 ? [label(`${words.shared ?? "the same in"} ${nodes.map(node => nodeTexts[node]!).join(", ")}:`)] : [], ...text.split("\n")].join("<br/>") }));
+  const cutGuards = [...guards.values()].some(text => text.endsWith(" …]"));
+  // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
+  // A sample arrow leads from the sample box to a bare text, so the meaning reads on the right of its sample.
+  const legend: string[] = [];
+  if (options.legend !== false) {
+    const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
+    const boxWords = [words.plain ?? "a box is a state the machine reaches", ...keys.length > 0 ? [words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order`] : []];
+    const text = (id: string, words: string): string => `        state "${label(words)}" as ${id}`;
+    const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
+    if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: words.arrow ?? "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to" });
+    if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
+    if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and c = d …]", text: words.cut ?? "… inside a bracket means the condition is longer, and only its first fields are shown" });
+    if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
+    if (loops.length > 0) meanings.push({ id: "legendNote", sample: "command (no change)", text: words.loops ?? "a yellow box joined to a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed", note: true });
+    legend.push('    state "legend" as legend {', "        direction LR", text("legendBox", boxWords.join("<br/>")));
+    for (const entry of meanings) legend.push(text(entry.id, entry.note === true ? `${entry.sample}<br/>${entry.text}` : entry.text), `        legendBox --> ${entry.id}${entry.note === true || entry.sample === undefined ? "" : `: ${entry.sample}`}`);
+    if (dashed.length > 0) legend.push(text("legendStopped", words.stopped ?? "a dashed box is also reached when a write fails and the run stops there"));
+    if (violated.size > 0) legend.push(text("legendViolated", words.violated ?? "a red box breaks a law"));
+    legend.push("    }");
+    legendClasses.push(...meanings.map(entry => `    class ${entry.id} ${entry.note === true ? "note" : "legendMeaning"}`));
+    if (dashed.length > 0) legendClasses.push("    class legendStopped stopped");
+    if (violated.size > 0) legendClasses.push("    class legendViolated violated");
   }
+  const lines = ["stateDiagram-v2", ...legend];
+  nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
+  noteBoxes.forEach((note, index) => lines.push(`    state "${note.text}" as n${index}`));
+  for (const node of startNodes) lines.push(`    [*] --> s${node}`);
+  for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
+  noteBoxes.forEach((note, index) => { for (const node of note.nodes) lines.push(`    s${node} --> n${index}`); });
+  const usesNote = noteBoxes.length > 0 || legendClasses.some(line => line.endsWith(" note"));
+  if (usesNote) lines.push("    classDef note fill:#ffc,stroke:#aa3,color:#330");
+  if (legendClasses.some(line => line.endsWith(" legendMeaning"))) lines.push("    classDef legendMeaning fill:none,stroke:none");
+  noteBoxes.forEach((_, index) => lines.push(`    class n${index} note`));
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
@@ -347,7 +359,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     lines.push("    classDef stopped stroke-dasharray: 4 4");
     for (const node of dashed) lines.push(`    class s${node} stopped`);
   }
-  for (const entry of legendStyles) lines.push(`    class ${entry.id} ${entry.style}`);
+  lines.push(...legendClasses);
   return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: nodeCount, edges: shown.length, violations, notes };
 }
 

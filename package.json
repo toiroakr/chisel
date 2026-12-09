@@ -62,7 +62,8 @@
     "prepublishOnly": "npm run check && npm run build",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
-    "release": "changeset publish"
+    "release": "changeset publish",
+    "check:render": "node scripts/check-render.mjs"
   },
   "engines": {
     "node": "^22.22.0 || ^24.15.0 || >=26.0.0"
@@ -85,6 +86,7 @@
     "jsdom": "^31.0.1",
     "mermaid": "^12.4.1",
     "pkg-pr-new": "0.0.95",
+    "puppeteer-core": "^26.0.0",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.0.2",
     "vitest": "^5.0.1"
