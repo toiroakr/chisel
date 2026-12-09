@@ -1,5 +1,5 @@
 import { tagOf, isVariantsSchema } from "./schema.js";
-import { independentParts, isIteration, modelPaths, partLabel, partTemplate } from "./model.js";
+import { independentParts, isIteration, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
 import { describeRule, describeTerm, isTerm } from "./rule.js";
 import { describeWay } from "./ways.js";
 import type { Way } from "./ways.js";
@@ -39,12 +39,23 @@ const status: Record<RuleCoverage["status"], string> = {
   undecided: "not decided",
 };
 
+// The answer as `field = value`, without the `result=` of the answer's own record and without effects when there are none; a bind or construct around the record is read through, as `resultText` does.
+function resultOf(value: unknown, bound: ReadonlyMap<string, unknown> = new Map()): string {
+  const held = nodeOf(value);
+  if (held?.kind === "bind") return resultOf(held.body, new Map(bound).set(held.name, held.value));
+  if (held?.kind === "construct") return resultOf(held.value, bound);
+  if (held !== undefined || value === null || typeof value !== "object" || Array.isArray(value) || isTerm(value)) return resultText(value, bound);
+  const shown = Object.entries(value as Record<string, unknown>).filter(([key, item]) => key !== "effects" || resultText(item, bound) !== "[]");
+  if (!shown.some(([key]) => key === "result")) return resultText(value, bound);
+  return shown.map(([key, item]) => key === "result" ? resultText(item, bound) : `${key}=${resultText(item, bound)}`).join(", ");
+}
+
 // What chooses the way, in the words `check` uses; the way's exit (`otherwise`) is not a condition.
-function conditionOf(way: Way): string {
+function conditionOf(way: Way, description?: string): string {
   const steps = way.steps.map(step => step.distinction.kind === "match"
     ? `${describeTerm(step.distinction.on)} is ${String(step.outcome)}`
     : `${describeRule(step.distinction)} ${step.outcome ? "holds" : "fails"}`);
-  const text = steps.length === 0 ? "any input of this case" : steps.join(" and ");
+  const text = steps.length === 0 ? description ?? "any input of this case" : steps.join(" and ");
   if (way.within === undefined) return text;
   if (!isIteration(way.within)) return `${partLabel(way.within) ?? "a part"}: ${text}`;
   return `each of ${isTerm(way.within.values) ? `${describeTerm(way.within.values)}[]` : "an element"}: ${text}`;
@@ -96,6 +107,7 @@ export function decisionTable(specification: Specification, options: DecisionTab
       continue;
     }
     const expression = decision.expression;
+    const caseDescription = (input.variants[tag] as { readonly description?: string } | undefined)?.description;
     const parts = independentParts(expression);
     const groups: { readonly within: Way["within"]; readonly template: unknown }[] = [
       ...parts === undefined ? [{ within: undefined, template: expression }] : parts.map(part => ({ within: part, template: partTemplate(part) })),
@@ -106,7 +118,7 @@ export function decisionTable(specification: Specification, options: DecisionTab
         if (group.within !== undefined && isIteration(group.within) && path.steps.length === 0) continue;
         const way: Way = { steps: path.steps, choices: path.choices, exit: "otherwise", ...group.within === undefined ? {} : { within: group.within } };
         const found = options.coverage?.find(item => item.decision === decision.id && item.way === describeWay(way));
-        add({ inputCase: tag, condition: conditionOf(way), result: resultText(path.value), examples: found !== undefined ? status[found.status] : options.coverage === undefined ? counted : "not measured" });
+        add({ inputCase: tag, condition: conditionOf(way, caseDescription), result: resultOf(path.value), examples: found !== undefined ? status[found.status] : options.coverage === undefined ? counted : "not measured" });
       }
     }
   }
