@@ -38,7 +38,7 @@ for (const file of files) {
       // the smallest rect whose centre area holds the text's centre is its box
       const holders = rects.filter((x) => cx >= x.b.left && cx <= x.b.right && cy >= x.b.top && cy <= x.b.bottom).sort((a, b) => a.b.width * a.b.height - b.b.width * b.b.height);
       const box = holders[0];
-      if (!box) continue;
+      if (!box) { if (!t.closest(".edgeLabel, .label, .edgeLabels")) found.push(`text is outside every box: "${t.textContent.trim().slice(0, 60)}"`); continue; }
       const over = Math.max(box.b.left - tb.left, tb.right - box.b.right, box.b.top - tb.top, tb.bottom - box.b.bottom);
       if (over > 1.5) found.push(`text sticks out by ${Math.round(over)}px: "${t.textContent.trim().slice(0, 60)}"`);
     }

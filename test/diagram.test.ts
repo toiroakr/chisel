@@ -35,6 +35,7 @@ describe("diagramMachine", () => {
     // receive keeps the phase but changes the received count: Mermaid draws a loop as a line cut off from its box, so it is a note beside issued, labelled with its precondition in words.
     expect(diagram.text).not.toMatch(/(s\d+) --> \1:/);
     expect(diagram.text).toMatch(/state "receive [^"]*phase == '?issued[^"]*" as n0/);
+    expect(diagram.text).toContain("s1 --> n0\n");
     expect(diagram.text).not.toContain("note right of");
   });
 
@@ -107,6 +108,7 @@ describe("diagramMachine", () => {
     expect(legendIds(plain.text)).toStrictEqual(["legendBox", "legendArrow", "legendNote"]);
     expect(plain.text).toContain("legendBox --> legendArrow: command\n");
     expect(plain.text).toContain("legendBox --> legendNote\n");
+    expect(plain.text).toMatch(/state "command \(no change\)<br\/>a yellow box joined/);
     expect(plain.text).toContain("class legendNote note");
     const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
     if (failing.status !== "drawn") throw new Error("expected drawn");
@@ -755,6 +757,7 @@ describe("diagramMachine loops shared by several boxes", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.match(/ as n\d+$/gm)?.length).toBe(1);
     expect(diagram.text).toMatch(/the same in a, b, c:<br\/>stay/);
+    for (const box of ["s0", "s1", "s2"]) expect(diagram.text).toContain(`${box} --> n0\n`);
   });
 
   it("takes the words that introduce the shared list from the caller", () => {

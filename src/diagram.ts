@@ -331,9 +331,9 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
     if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and c = d …]", text: words.cut ?? "… inside a bracket means the condition is longer, and only its first fields are shown" });
     if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
-    if (loops.length > 0) meanings.push({ id: "legendNote", text: words.loops ?? "a yellow box joined to a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed", note: true });
+    if (loops.length > 0) meanings.push({ id: "legendNote", sample: "command (no change)", text: words.loops ?? "a yellow box joined to a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed", note: true });
     legend.push('    state "legend" as legend {', "        direction LR", text("legendBox", boxWords.join("<br/>")));
-    for (const entry of meanings) legend.push(text(entry.id, entry.text), `        legendBox --> ${entry.id}${entry.sample === undefined ? "" : `: ${entry.sample}`}`);
+    for (const entry of meanings) legend.push(text(entry.id, entry.note === true ? `${entry.sample}<br/>${entry.text}` : entry.text), `        legendBox --> ${entry.id}${entry.note === true || entry.sample === undefined ? "" : `: ${entry.sample}`}`);
     if (dashed.length > 0) legend.push(text("legendStopped", words.stopped ?? "a dashed box is also reached when a write fails and the run stops there"));
     if (violated.size > 0) legend.push(text("legendViolated", words.violated ?? "a red box breaks a law"));
     legend.push("    }");
