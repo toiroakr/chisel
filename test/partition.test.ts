@@ -23,13 +23,13 @@ function summary(position: Position) {
 }
 
 describe("positionsOf", () => {
-  it("divides an optional field into the classes なし and あり", () => {
+  it("divides an optional field into the classes absent and present", () => {
     const Cart = variants("状態", {
       商品あり: object({ クーポン: string().optional() }),
     });
 
     expect(positionsOf(Cart).map(summary)).toStrictEqual([
-      { path: "@商品あり.クーポン", classes: ["なし", "あり"] },
+      { path: "@商品あり.クーポン", classes: ["absent", "present"] },
       { path: "@商品あり.クーポン?", kind: "not-derivable" },
     ]);
   });
@@ -125,13 +125,13 @@ describe("positionsOf", () => {
     ]);
   });
 
-  it("takes what an optional holds apart under あり", () => {
+  it("takes what an optional holds apart under present", () => {
     const Cart = variants("状態", {
       商品あり: object({ クーポン: object({ 自動適用: boolean() }).optional() }),
     });
 
     expect(positionsOf(Cart).map(summary)).toStrictEqual([
-      { path: "@商品あり.クーポン", classes: ["なし", "あり"] },
+      { path: "@商品あり.クーポン", classes: ["absent", "present"] },
       { path: "@商品あり.クーポン?.自動適用", classes: ["true", "false"] },
     ]);
   });
@@ -151,14 +151,14 @@ describe("DividedPosition.classify", () => {
     DividedPosition,
   ];
 
-  it("reads a missing optional field as なし", () => {
-    expect(クーポン.classify({ 状態: "商品あり", 明細: [] })).toStrictEqual(["なし"]);
+  it("reads a missing optional field as absent", () => {
+    expect(クーポン.classify({ 状態: "商品あり", 明細: [] })).toStrictEqual(["absent"]);
   });
 
-  it("reads a present optional field as あり", () => {
+  it("reads a present optional field as present", () => {
     expect(
       クーポン.classify({ 状態: "商品あり", クーポン: "C-1", 明細: [] }),
-    ).toStrictEqual(["あり"]);
+    ).toStrictEqual(["present"]);
   });
 
   it("reads nothing where the value is another case than the one the position stands under", () => {

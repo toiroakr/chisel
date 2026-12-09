@@ -234,7 +234,7 @@ export function action<Input, Result, Effect, Deps = unknown>(
   };
 }
 
-export function todo(reason = "まだ決めていません"): Todo {
+export function todo(reason = "not decided yet"): Todo {
   return { kind: "todo", reason };
 }
 

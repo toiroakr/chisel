@@ -238,10 +238,10 @@ function positionAt(
     return [
       divided(
         path,
-        ["なし", "あり"],
+        ["absent", "present"],
         focus,
-        value => (value === undefined ? "なし" : "あり"),
-        className => (className === "なし" ? undefined : placeholderOf(inner, field)),
+        value => (value === undefined ? "absent" : "present"),
+        className => (className === "absent" ? undefined : placeholderOf(inner, field)),
         undefined,
         // A guard reads the field, not what the optional holds, so its points
         // are written here, kept to what the held string's invariants take.

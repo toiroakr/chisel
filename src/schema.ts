@@ -475,7 +475,7 @@ function plain(kind: string, type: PlainType, placeholder: string): AnySchema {
 // Exported as `enum`, a word a function may not be named. Each value is a class
 // of the position the enum stands at, the way a boolean is two.
 // What each value means is its second argument, as zod takes its options there:
-// enum(["DRAFT", "SUBMITTED"], { labels: { DRAFT: "下書き", SUBMITTED: "申請中" } }).
+// enum(["DRAFT", "SUBMITTED"], { labels: { DRAFT: "Draft", SUBMITTED: "Submitted" } }).
 export function enumOf<const T extends string>(
   values: readonly [T, ...T[]],
   options: { readonly labels?: { readonly [Value in T]?: string } } = {},

@@ -23,8 +23,8 @@ describe("a stop is said of the step the run stops at", () => {
         decision: "割る",
         at: "quotient($.total, $.count)",
         status: "may stop",
-        reason: "この入力の実行はquotient($.total, $.count)で止まる",
-        keeping: "$.countに .refine(v => v.$ne(0)) を宣言すれば、quotient($.total, $.count)で止まる実行はなくなる",
+        reason: "running this input stops at quotient($.total, $.count)",
+        keeping: "declare .refine(v => v.$ne(0)) on $.count, and no run stops at quotient($.total, $.count) any more",
         stopsAtNought: true,
       },
     ]);

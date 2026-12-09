@@ -38,8 +38,8 @@ describe("disregards", () => {
       "承認する: 下書き",
       "承認する: 提出済み",
       "承認する: @提出済み.至急 = true",
-      "承認する: @提出済み.明細[].領収書 = あり",
-      "承認する: @提出済み.至急 = true × @提出済み.明細[].領収書 = あり",
+      "承認する: @提出済み.明細[].領収書 = present",
+      "承認する: @提出済み.至急 = true × @提出済み.明細[].領収書 = present",
     ]);
   });
 });
@@ -71,7 +71,7 @@ describe("disregards with $default", () => {
     expect(generate(承認する).rows.map(row => row.name)).toStrictEqual([
       "承認する: 下書き",
       "承認する: 提出済み",
-      "承認する: @提出済み.明細[].領収書 = あり",
+      "承認する: @提出済み.明細[].領収書 = present",
     ]);
   });
 
@@ -99,7 +99,7 @@ describe("disregarding a whole case", () => {
     expect(generate(承認する).rows.map(row => row.name)).toStrictEqual([
       "承認する: 下書き",
       "承認する: 提出済み",
-      "承認する: @下書き.明細[].領収書 = あり",
+      "承認する: @下書き.明細[].領収書 = present",
     ]);
   });
 });
@@ -366,7 +366,7 @@ describe("check holds disregarded fields together", () => {
         {
           kind: "disregards not checked",
           subject: "全部倒れた",
-          reason: "disregardsの組み合わせが511通りあり、上限の255通りを超えるため確かめていない",
+          reason: "511 disregards combinations exceed the limit of 255, so they were not checked",
         },
       ],
       verdict: "undetermined",
@@ -388,7 +388,7 @@ describe("what disregards does not hide", () => {
     const report = await check(spec("数量", { examples: examples(数量を決める, {}) }));
 
     expect(report.modelIssues).toStrictEqual([
-      "@入力済み.数量: 不変条件を満たす値がありません (invariant $ >= 10, invariant $ <= 5)",
+      "@入力済み.数量: no value satisfies the invariants (invariant $ >= 10, invariant $ <= 5)",
     ]);
   });
 
@@ -488,7 +488,7 @@ describe("disregards under an optional object", () => {
 
     expect(generate(承認する).rows.map(row => row.name)).toStrictEqual([
       "承認する: 提出済み",
-      "承認する: @提出済み.詳細 = あり",
+      "承認する: @提出済み.詳細 = present",
     ]);
   });
 });
@@ -644,7 +644,7 @@ describe("the limit on disregarded combinations counts only those the input can 
     );
 
     expect(report.incompleteness.map(item => item.reason)).toStrictEqual([
-      "disregardsの組み合わせの候補が8191通りあり、上限の4096通りを超えるため数えていない",
+      "8191 candidate disregards combinations exceed the limit of 4096, so they were not counted",
     ]);
   });
 });
@@ -920,7 +920,7 @@ describe("the limits of the disregards check are the caller's", () => {
     const report = await check(受付, { disregards: { combinations: 2 } });
 
     expect(report.incompleteness.map(item => item.reason)).toStrictEqual([
-      "disregardsの組み合わせが3通りあり、上限の2通りを超えるため確かめていない",
+      "3 disregards combinations exceed the limit of 2, so they were not checked",
     ]);
   });
 
@@ -928,7 +928,7 @@ describe("the limits of the disregards check are the caller's", () => {
     const report = await check(受付, { disregards: { candidates: 2 } });
 
     expect(report.incompleteness.map(item => item.reason)).toStrictEqual([
-      "disregardsの組み合わせの候補が3通りあり、上限の2通りを超えるため数えていない",
+      "3 candidate disregards combinations exceed the limit of 2, so they were not counted",
     ]);
   });
 
@@ -1028,7 +1028,7 @@ describe("check moves a disregarded field away from what it holds", () => {
     expect(report.failures).toStrictEqual([
       {
         name: "詳細あり",
-        message: "承認する disregards @提出済み.詳細, but its answer changed when @提出済み.詳細 was なし",
+        message: "承認する disregards @提出済み.詳細, but its answer changed when @提出済み.詳細 was absent",
       },
     ]);
   });

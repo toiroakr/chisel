@@ -98,7 +98,7 @@ export function stopsOf(
     return [
       ...stopsOf(first, rows, options),
       ...stopsOf(second, [], options).map((stop): StopCoverage => stop.status === "may stop"
-        ? { decision: stop.decision, at: stop.at, status: "not resolved", reason: `この段が止まる入力は見つかったが、前の段がその入力を渡すかは決まらない（${stop.reason ?? ""}）` }
+        ? { decision: stop.decision, at: stop.at, status: "not resolved", reason: `an input that stops this stage was found, but whether the stage before hands it that input is not settled (${stop.reason ?? ""})` }
         : stop),
     ];
   }
@@ -167,17 +167,17 @@ export function stopsOf(
           status: "may stop",
           input: found.given,
           ...(found.deps === undefined ? {} : { with: found.deps }),
-          reason: `この入力の実行は${base.at}で止まる`,
+          reason: `running this input stops at ${base.at}`,
           ...keepingFor(step),
         });
       } else if (domain?.exhaustive && !incomplete) {
-        coverage.push({ ...base, status: "never stops", reason: "有効な入力をすべて実行した" });
+        coverage.push({ ...base, status: "never stops", reason: "every valid input was run" });
       } else if (step.node.kind === "construct" && proved) {
-        coverage.push({ ...base, status: "never stops", reason: "構築の証明が成り立つ" });
+        coverage.push({ ...base, status: "never stops", reason: "the proof of the construction holds" });
       } else if (step.node.kind !== "construct" && scopes.every(scope => completes(step.template, scope, []))) {
-        coverage.push({ ...base, status: "never stops", reason: "読む値の範囲で演算の答えが正確に収まる" });
+        coverage.push({ ...base, status: "never stops", reason: "over the range of the values it reads, the operation's answer is always exact" });
       } else {
-        coverage.push({ ...base, status: "not resolved", reason: "止まる入力は見つからず、止まらないことも示せない" });
+        coverage.push({ ...base, status: "not resolved", reason: "no input that stops it was found, and that it never stops cannot be shown" });
       }
     }
   }
@@ -192,7 +192,7 @@ function keepingFor(step: Step): { readonly keeping?: string } {
   if (node.kind !== "operation" || node.operator !== "quotient" || !isTerm(node.right)) return {};
   const position = positionData(node.right as Term<unknown>);
   if (position === undefined || position.measure !== "value" || position.path.some(key => key.startsWith("#"))) return {};
-  return { keeping: `${describeTerm(node.right as Term<unknown>)}に .refine(v => v.$ne(0)) を宣言すれば、${describeStep(step.template)}で止まる実行はなくなる` };
+  return { keeping: `declare .refine(v => v.$ne(0)) on ${describeTerm(node.right as Term<unknown>)}, and no run stops at ${describeStep(step.template)} any more` };
 }
 
 const EDGES: readonly unknown[] = [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, 0, 1, -1];

@@ -58,7 +58,7 @@ describe("a match over a dependency's answer", () => {
 
   it("names what a fake must answer where no fake row does", () => {
     expect(c.generate(c.examples(price, {}), implementation).notComposed).toContain(
-      'price: lookup().kind == "missing" holds → otherwise — lookup()がそう答えるfakeの行がない',
+      'price: lookup().kind == "missing" holds → otherwise — no fake row where lookup() answers so',
     );
   });
 

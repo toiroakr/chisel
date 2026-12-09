@@ -132,7 +132,7 @@ describe("ways measured by the combinations of finite values a decision reads", 
       report.borders
         .filter(border => border.path === "@入力済み.数")
         .flatMap(border => border.points.map(point => `${point.status} ${point.reason ?? ""}`)),
-    ).toStrictEqual(Array(8).fill("undecided 道筋が上限の3本を超える"));
+    ).toStrictEqual(Array(8).fill("undecided more ways than the limit of 3"));
   });
 });
 

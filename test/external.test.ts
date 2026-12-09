@@ -46,7 +46,7 @@ describe("an external implementation", () => {
         {
           kind: "row not run",
           subject: "商品Aは10個",
-          reason: "外部の段のため実行できない（在庫を照会する: 在庫サービスが答える）",
+          reason: "cannot run: external stage (在庫を照会する: 在庫サービスが答える)",
         },
       ],
       pending: [],

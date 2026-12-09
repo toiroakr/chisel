@@ -204,9 +204,9 @@ describe("the combinations feasibility tries against invariants", () => {
     const rules = report.measures.rules.status === "unavailable" ? [] : report.measures.rules.rules;
 
     expect(rules.map(rule => `${rule.way}: ${rule.status} ${rule.reason ?? ""}`)).toStrictEqual([
-      '$.甲 == "x" holds, $.乙 == "y" holds → otherwise: no row owed ガードの条件がこの値について両立しない',
+      '$.甲 == "x" holds, $.乙 == "y" holds → otherwise: no row owed the guard conditions cannot hold together for this value',
       '$.甲 == "x" holds, $.乙 == "y" fails → else of guard 1: gap ',
-      '$.甲 == "x" fails → else of guard 1: undecided 不変条件とあわせて調べる値の組が上限の1通りを超える',
+      '$.甲 == "x" fails → else of guard 1: undecided more combinations of values to try together with the invariants than the limit of 1',
     ]);
   });
 

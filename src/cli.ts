@@ -79,49 +79,49 @@ interface LoadedTarget {
 
 const fileArg = arg(z.string({ error: "Missing required argument <file>" }), {
   positional: true,
-  description: "behaviorまたはspecificationをexportしたspecファイル",
+  description: "The spec file exporting a behavior or specification",
 });
 
 const pairArgs = {
-  pairObligations: arg(z.coerce.number().int().positive().optional(), { description: "検査する組み合わせ義務の上限（既定20000）" }),
-  pairCandidates: arg(z.coerce.number().int().positive().optional(), { description: "組み合わせを構築する候補の上限（既定4096）" }),
+  pairObligations: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the pair obligations checked (default 20000)" }),
+  pairCandidates: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the candidates tried to build a combination (default 4096)" }),
 };
 function pairOptions(args: { pairObligations?: number | undefined; pairCandidates?: number | undefined }) {
   return { ...(args.pairObligations === undefined ? {} : { obligations: args.pairObligations }), ...(args.pairCandidates === undefined ? {} : { candidates: args.pairCandidates }) };
 }
 
 const behaviorArg = arg(z.string().optional(), {
-  description: "宣言したbehavior名に一致するspecificationだけを対象にする",
+  description: "Only target the specification whose declared behavior name matches",
 });
 
 const checkCommand = defineCommand({
   name: "check",
-  description: "specificationの充足度を報告する",
+  description: "Report how adequate a specification is",
   args: z.object({
     file: fileArg,
     behavior: behaviorArg,
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込を含む実行上限（ミリ秒）" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module" }),
     strict: arg(z.boolean().default(false), {
-      description: "充足度が不完全なら終了コード1で失敗する",
+      description: "Fail with exit code 1 when the specification is not adequate",
     }),
     json: arg(z.boolean().default(false), {
-      description: "レポートをJSONで出力する",
+      description: "Print the report as JSON",
     }),
     level: arg(z.enum(["light", "full"]).default("full"), {
       description: "light skips the searching and proving stages and never answers satisfied; full (default) runs everything",
     }),
     disregardCombinations: arg(z.coerce.number().int().positive().optional(), {
-      description: "disregardsの確認で試す組み合わせの上限（既定は255）",
+      description: "Limit on the combinations tried when checking disregards (default 255)",
     }),
     disregardCandidates: arg(z.coerce.number().int().positive().optional(), {
-      description: "disregardsの確認で数える候補の上限（既定は4096）",
+      description: "Limit on the candidates counted when checking disregards (default 4096)",
     }),
     ...pairArgs,
     feasibilityCombinations: arg(z.coerce.number().int().positive().optional(), {
-      description: "不変条件とあわせて道筋や境界点を確かめるときに試す値の組の上限（既定は4096）",
+      description: "Limit on the value combinations tried when checking ways and border points together with invariants (default 4096)",
     }),
     feasibilityWays: arg(z.coerce.number().int().positive().optional(), {
-      description: "decisionごとにたどる道筋の上限。超えたdecisionは計測しない（既定は10000）",
+      description: "Limit on the ways followed per decision; a decision with more is not measured (default 10000)",
     }),
     toTheEnd: arg(z.boolean().default(false), {
       description: "Lift the limit on the ways: measure a decision with more ways than --feasibility-ways as written, --feasibility-combinations and the worker heap still apply (a run cut by --timeout is undetermined, never satisfied)",
@@ -163,27 +163,27 @@ const checkCommand = defineCommand({
       }
     }
     if (args.strict && reports.some(report => report.verdict !== "satisfied")) {
-      throw new Error("充足度が不完全なspecificationがあります");
+      throw new Error("Some specification is not adequate");
     }
   },
 });
 
 const generateCommand = defineCommand({
   name: "generate",
-  description: "未網羅の入力variantに対するexampleの雛形を出力する",
+  description: "Print example templates for the input variants not yet covered",
   args: z.object({
     file: fileArg,
     behavior: behaviorArg,
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込を含む実行上限（ミリ秒）" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module" }),
     ways: arg(z.boolean().default(false), {
-      description: "1か所を動かすだけでは通れない道筋も、有限の値をまとめて書き込んで行を出力する",
+      description: "Also print rows for ways that moving one position cannot take, by writing finite values together",
     }),
     ...pairArgs,
     feasibilityCombinations: arg(z.coerce.number().int().positive().optional(), {
-      description: "不変条件とあわせて行を組み立てるときに試す値の組の上限（既定は4096）",
+      description: "Limit on the value combinations tried when composing rows together with invariants (default 4096)",
     }),
     feasibilityWays: arg(z.coerce.number().int().positive().optional(), {
-      description: "decisionごとにたどる道筋の上限。超えたdecisionの道筋は組み立てない（既定は10000）",
+      description: "Limit on the ways followed per decision; the ways of a decision with more are not composed (default 10000)",
     }),
   }),
   run: async args => {
@@ -202,7 +202,7 @@ const generateCommand = defineCommand({
       );
       return [
         formatGeneratedExamples(target, generated),
-        ...notComposed.map(way => `// 組み立てられなかった道筋: ${way}`),
+        ...notComposed.map(way => `// Way not composed: ${way}`),
       ];
     });
     if (targets.some(target => target.synthesized)) {
@@ -218,13 +218,13 @@ const generateCommand = defineCommand({
 
 const runCommand = defineCommand({
   name: "run",
-  description: "JSON入力で実装を1回実行し、結果と副作用をJSONで出力する",
+  description: "Run the implementation once on JSON input and print the result and effects as JSON",
   args: z.object({
     file: fileArg,
     behavior: behaviorArg,
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込を含む実行上限（ミリ秒）" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module" }),
     input: arg(z.string({ error: "Missing required option --input" }), {
-      description: "入力のJSON。DecimalとTemporalは文字列で指定する",
+      description: "The input as JSON; write Decimal and Temporal values as strings",
     }),
   }),
   run: async args => {
@@ -232,19 +232,19 @@ const runCommand = defineCommand({
     const implementations = [...new Set(targets.flatMap(target => target.implementations ?? []))];
     if (implementations.length !== 1) {
       throw new Error(implementations.length === 0
-        ? "実行できるimplementationがありません。specに実装を指定するかimplementationをexportしてください"
-        : "implementationを一意に選べません。--behaviorで実装が1つのbehaviorを指定してください");
+        ? "No implementation can run. Give the spec an implementation or export one"
+        : "Cannot choose a single implementation. Name a behavior with exactly one implementation using --behavior");
     }
     const implementation = implementations[0]!;
     const definition = implementation.behavior;
     if (Object.keys(definition.dependencies).length > 0) {
-      throw new Error(`${definition.name}には依存関係があります。performで依存関係を渡して実行してください`);
+      throw new Error(`${definition.name} has dependencies. Run it with perform and pass the dependencies`);
     }
     let json: unknown;
     try {
       json = JSON.parse(args.input);
     } catch {
-      throw new Error("--inputは有効なJSONで指定してください");
+      throw new Error("--input must be valid JSON");
     }
     const input = decode(definition.input, json);
     if (!input.success) {
@@ -261,24 +261,24 @@ const runCommand = defineCommand({
 
 const verifyCommand = defineCommand({
   name: "verify",
-  description: "全入力で構築と事後条件を証明できるか検査する（未判定も失敗）",
+  description: "Check that construction and postconditions are proved for every input (undetermined also fails)",
   args: z.object({
     file: fileArg, behavior: behaviorArg,
-    json: arg(z.boolean().default(false), { description: "証明結果をJSONで出力する" }),
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込を含む実行上限（ミリ秒）" }),
-    candidates: arg(z.coerce.number().int().positive().default(4096), { description: "全入力の列挙上限" }),
-    ways: arg(z.coerce.number().int().positive().default(10000), { description: "構築経路の列挙上限" }),
+    json: arg(z.boolean().default(false), { description: "Print the proof result as JSON" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module" }),
+    candidates: arg(z.coerce.number().int().positive().default(4096), { description: "Limit on the inputs enumerated" }),
+    ways: arg(z.coerce.number().int().positive().default(10000), { description: "Limit on the construction paths enumerated" }),
   }),
   run: async args => {
     const targets = await loadTargets(args.file, args.behavior, true);
     const implementations = [...new Set(targets.flatMap(target => target.implementations ?? []))];
-    if (!implementations.length) throw new Error("検証するimplementationがありません");
+    if (!implementations.length) throw new Error("No implementation to verify");
     const proofs = implementations.map(implementation => ({ behavior: implementation.behavior.name, ...verify(implementation, { candidates: args.candidates, ways: args.ways }) }));
     if (args.json) console.log(JSON.stringify(proofs, jsonReplacer, 2));
     else for (const proof of proofs) for (const decision of proof.decisions) {
       console.log(decision.status === "verified" ? `${proof.behavior}/${decision.decision}: verified` : diagnosticLine("CHISEL001", resolve(args.file), `${proof.behavior}/${decision.decision}: ${decision.status}: ${decision.reason}`));
     }
-    if (proofs.some(proof => proof.status !== "verified")) throw new Error("構築の保証を証明できないimplementationがあります");
+    if (proofs.some(proof => proof.status !== "verified")) throw new Error("Some implementation has a construction guarantee that could not be proved");
   },
 });
 
@@ -568,17 +568,17 @@ const diagramCommand = defineCommand({
 
 const modelCheckCommand = defineCommand({
   name: "model-check",
-  description: "有限コマンド領域の全到達状態を検査する",
+  description: "Check every reachable state over a finite command domain",
   args: z.object({
     file: fileArg,
-    name: arg(z.string().optional(), { description: "検査するmachine名" }),
-    json: arg(z.boolean().default(false), { description: "検査結果をJSONで出力する" }),
-    engine: arg(z.enum(["chisel", "tla"]).default("chisel"), { description: "状態探索エンジン（chisel / tla）" }),
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込と検査の実行上限（ミリ秒）" }),
-    maxStates: arg(z.coerce.number().int().positive().optional(), { description: "到達状態の上限（既定10000）" }),
+    name: arg(z.string().optional(), { description: "The machine to check" }),
+    json: arg(z.boolean().default(false), { description: "Print the check result as JSON" }),
+    engine: arg(z.enum(["chisel", "tla"]).default("chisel"), { description: "State exploration engine (chisel / tla)" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module and checking" }),
+    maxStates: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the reachable states (default 10000)" }),
     maxDepth: arg(z.coerce.number().int().positive().optional(), { description: "The longest command sequence to explore, one more command is still checked from the states at that depth (default unbounded; not applied to interleavings)" }),
-    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
-    domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "コマンドの列挙上限（既定10000）" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the follow-up commands run (default 1000)" }),
+    domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the commands enumerated (default 10000)" }),
     maxMemory: arg(z.coerce.number().positive().optional(), { description: "With --engine chisel, stop when the heap in use passes this many megabytes and answer undetermined with the states reached, instead of running out of memory" }),
     fingerprint: arg(z.boolean().default(false), { description: "With --engine chisel, keep a 128-bit hash of each state instead of the state (as TLC does): less memory, and a held answer is then probabilistic (not with liveness)" }),
     jobs: arg(z.coerce.number().int().positive().default(1), { description: "With --engine chisel, search the groups of starts that differ in a field no command changes in this many worker threads (default 1); the report is the same whatever the number" }),
@@ -602,7 +602,7 @@ const modelCheckCommand = defineCommand({
   run: async args => {
     if (args.only.length > 0 && args.except.length > 0) throw new UsageError("--only and --except cannot be used together");
     if (args.engine === "tla" && args.maxStates !== undefined) {
-      throw new Error("--max-statesは--engine tlaでは使えません");
+      throw new Error("--max-states cannot be used with --engine tla");
     }
     if (args.engine === "tla" && args.maxDepth !== undefined) {
       throw new Error("--max-depth is not used with --engine tla");
@@ -789,19 +789,19 @@ function acceptedFrom(path: string): Record<string, string> {
 
 const tlaCommand = defineCommand({
   name: "tla",
-  description: "実行可能なmachine定義からTLA+のモジュールと設定を生成する",
+  description: "Generate a TLA+ module and its configuration from an executable machine definition",
   args: z.object({
     file: fileArg,
-    name: arg(z.string().optional(), { description: "変換するmachine名" }),
-    outputDir: arg(z.string().optional(), { description: "生成した.tlaと.cfgを保存するディレクトリ" }),
-    force: arg(z.boolean().default(false), { description: "既存の.tlaと.cfgを置き換える" }),
-    domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "状態とコマンドの列挙上限" }),
-    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "実行上限（ミリ秒）" }),
+    name: arg(z.string().optional(), { description: "The machine to translate" }),
+    outputDir: arg(z.string().optional(), { description: "Directory to save the generated .tla and .cfg" }),
+    force: arg(z.boolean().default(false), { description: "Replace existing .tla and .cfg files" }),
+    domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the states and commands enumerated" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the follow-up commands run (default 1000)" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds" }),
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
-    if (declarations.length !== 1) throw new Error("machineを一意に選べません。--nameで指定してください");
+    if (declarations.length !== 1) throw new Error("Cannot choose a single machine. Name one with --name");
     const module = toTla(declarations[0]!, {
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
@@ -855,12 +855,12 @@ async function writeTlaPair(directory: string, name: string, source: string, con
 
 const proveMachineCommand = defineCommand({
   name: "prove-machine",
-  description: "初期条件と状態遷移の帰納的な保存を静的に証明する",
+  description: "Statically prove that the initial condition and the transitions inductively preserve the invariants",
   args: z.object({
     file: fileArg,
-    name: arg(z.string().optional(), { description: "証明するmachine名" }),
-    json: arg(z.boolean().default(false), { description: "証明義務をJSONで出力する" }),
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "証明の実行上限（ミリ秒）" }),
+    name: arg(z.string().optional(), { description: "The machine to prove" }),
+    json: arg(z.boolean().default(false), { description: "Print the proof obligations as JSON" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for the proof" }),
     backend: arg(z.enum(["tla", "lean"]).default("tla"), { description: "The proof backend (lean proves for every value, checked by Lean)" }),
     lean: arg(z.string().optional(), { description: "The lean executable of --backend lean (default: $CHISEL_LEAN, else lean on the path)" }),
   }),
@@ -879,30 +879,30 @@ const proveMachineCommand = defineCommand({
       if ("induction" in report && report.induction) console.log(`  counterexample to induction: state ${JSON.stringify(report.induction.state, jsonReplacer)}, command ${JSON.stringify(report.induction.command, jsonReplacer)} → ${JSON.stringify(report.induction.next, jsonReplacer)} breaks ${report.induction.invariant} (${report.induction.reached === false ? "state not reached" : "state not known to be reached"}); ${report.induction.reason}`);
       for (const obligation of report.obligations) console.log(`  ${obligation.name}: ${obligation.status}${obligation.reason ? ` — ${obligation.reason}` : ""}`);
     }
-    if (reports.some(report => report.status !== "proved")) throw new Error("証明できないmachineがあります");
+    if (reports.some(report => report.status !== "proved")) throw new Error("Some machine could not be proved");
   },
 });
 
 const runMachineCommand = defineCommand({
   name: "run-machine",
-  description: "machineにコマンドを適用して次の状態と全遷移をJSONで出力する",
+  description: "Apply a command to a machine and print the next state and every transition as JSON",
   args: z.object({
     file: fileArg,
-    name: arg(z.string().optional(), { description: "実行するmachine名" }),
-    state: arg(z.string({ error: "Missing required option --state" }), { description: "現在の状態（JSON）" }),
-    command: arg(z.string({ error: "Missing required option --command" }), { description: "コマンド（JSON）" }),
-    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "後続コマンドの実行上限（既定1000）" }),
-    fail: arg(z.string().optional(), { description: "失敗させるeffect名（カンマ区切り）" }),
-    dieAfter: arg(z.coerce.number().int().min(0).optional(), { description: "effectを持つコマンドをこの数のeffectの後でプロセスを死なせる（0なら最初のeffectの前）" }),
-    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "モジュール読込と実行の上限（ミリ秒）" }),
+    name: arg(z.string().optional(), { description: "The machine to run" }),
+    state: arg(z.string({ error: "Missing required option --state" }), { description: "The current state (JSON)" }),
+    command: arg(z.string({ error: "Missing required option --command" }), { description: "The command (JSON)" }),
+    maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "Limit on the follow-up commands run (default 1000)" }),
+    fail: arg(z.string().optional(), { description: "Effects to fail, comma-separated" }),
+    dieAfter: arg(z.coerce.number().int().min(0).optional(), { description: "Kill the process of a command with effects after this many effects (0 kills it before the first effect)" }),
+    timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds, including loading the module and running" }),
   }),
   run: async args => {
     const machines = await loadMachines(args.file, args.name);
-    if (machines.length !== 1) throw new Error("machineを一意に選べません。--nameで指定してください");
+    if (machines.length !== 1) throw new Error("Cannot choose a single machine. Name one with --name");
     const declaration = machines[0]!;
     let state: unknown, command: unknown;
     try { state = JSON.parse(args.state); command = JSON.parse(args.command); }
-    catch { throw new Error("--stateと--commandは有効なJSONで指定してください"); }
+    catch { throw new Error("--state and --command must be valid JSON"); }
     const decodedState = decode(declaration.state, state);
     const decodedCommand = decode(declaration.command, command);
     if (!decodedState.success || !decodedCommand.success) {
@@ -919,7 +919,7 @@ const runMachineCommand = defineCommand({
 
 // A file that exports no machine of a kind is no failure for repl, which takes either; any other error (a syntax error, a failing import) is the user's to see.
 function missingExport(error: unknown): never[] {
-  if (error instanceof Error && /machine(?: specification)?\u304c\u3042\u308a\u307e\u305b\u3093$/.test(error.message)) return [];
+  if (error instanceof Error && / exports no machine(?: specification)?$/.test(error.message)) return [];
   throw error;
 }
 
@@ -949,7 +949,7 @@ function jsonReplacer(_key: string, value: unknown): unknown { return typeof val
 
 export const cli = defineCommand({
   name: "chisel",
-  description: "実行可能な業務仕様を段階的に育てるツールキット",
+  description: "A toolkit for growing an executable business specification step by step",
   subCommands: {
     check: checkCommand,
     generate: generateCommand,
@@ -971,10 +971,10 @@ export const cli = defineCommand({
 async function loadMachines(file: string, name?: string): Promise<readonly Machine<unknown, unknown>[]> {
   const module = (await tsImport(pathToFileURL(resolve(file)).href, import.meta.url)) as Readonly<Record<string, unknown>>;
   const declarations = [...new Set(Object.values(module).filter(isMachine))];
-  if (declarations.length === 0) throw new Error(`${file}にexportされたmachineがありません`);
+  if (declarations.length === 0) throw new Error(`${file} exports no machine`);
   if (name === undefined) return declarations;
   const selected = declarations.filter(declaration => declaration.name === name);
-  if (selected.length === 0) throw new Error(`machine ${name}がありません。選択できるmachine: ${declarations.map(item => item.name).join(", ")}`);
+  if (selected.length === 0) throw new Error(`No machine ${name}. Available machines: ${declarations.map(item => item.name).join(", ")}`);
   return selected;
 }
 
@@ -1006,12 +1006,12 @@ function selectedProperties(machines: readonly MachineSpecification<unknown, unk
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {
   const module = (await tsImport(pathToFileURL(resolve(file)).href, import.meta.url)) as Readonly<Record<string, unknown>>;
   const declarations = [...new Set(Object.values(module).filter(isMachineSpecification))];
-  if (declarations.length === 0) throw new Error(`${file}にexportされたmachine specificationがありません`);
+  if (declarations.length === 0) throw new Error(`${file} exports no machine specification`);
   const duplicate = declarations.find((declaration, index) => declarations.findIndex(other => other.name === declaration.name) !== index);
-  if (duplicate) throw new Error(`machine specification ${duplicate.name} が重複しています。specifyMachineのnameで区別してください`);
+  if (duplicate) throw new Error(`machine specification ${duplicate.name} is declared more than once. Tell them apart with the name of specifyMachine`);
   if (name === undefined) return declarations;
   const selected = declarations.filter(declaration => declaration.name === name);
-  if (selected.length === 0) throw new Error(`machine ${name}がありません。選択できるmachine: ${declarations.map(item => item.name).join(", ")}`);
+  if (selected.length === 0) throw new Error(`No machine ${name}. Available machines: ${declarations.map(item => item.name).join(", ")}`);
   return selected;
 }
 
@@ -1077,7 +1077,7 @@ async function loadTargets(file: string, behavior?: string, includeImplementatio
   }
 
   if (targets.length === 0) {
-    throw new Error(`${file}にexportされたbehaviorまたはspecificationがありません`);
+    throw new Error(`${file} exports no behavior or specification`);
   }
   const loaded = targets.map(target => ({
     ...target,
@@ -1090,7 +1090,7 @@ async function loadTargets(file: string, behavior?: string, includeImplementatio
     const selected = loaded.filter(target => target.specification.examples.behavior.name === behavior);
     if (selected.length === 0) {
       const names = [...new Set(targets.map(target => target.specification.examples.behavior.name))];
-      throw new Error(`behavior ${behavior}がありません。選択できるbehavior: ${names.join(", ")}`);
+      throw new Error(`No behavior ${behavior}. Available behaviors: ${names.join(", ")}`);
     }
     return selected;
   }
@@ -1102,34 +1102,34 @@ function isExampleSet(value: unknown): value is ExampleSet<AnyBehavior> {
 }
 
 function formatReport(report: AdequacyReport): string {
-  const implementation = report.implementation === "present" ? "あり" : "なし";
+  const implementation = report.implementation === "present" ? "present" : "absent";
   const lines = [
     `${report.specification} (${report.behavior})`,
-    formatCoverage("入力variant", report.input),
-    formatCoverage("結果variant", report.result),
-    formatCoverage("作用variant", report.effects),
+    formatCoverage("input variants", report.input),
+    formatCoverage("result variants", report.result),
+    formatCoverage("effect variants", report.effects),
     ...formatPartitions(report.partitions),
     ...formatBorders(report.borders),
     ...formatPairs(report.pairs),
     ...report.measures.pairs.obligations.filter(pair => pair.status !== "met" && pair.status !== "no row owed").map(pair => `    ${pair.status === "gap" || pair.status === "answer owed" ? "!" : "?"} ${pair.positions.join(" × ")}: ${pair.classes.join(" × ")} (${pair.status})${pair.reason === undefined ? "" : ` — ${pair.reason}`}`),
     ...countedPairs(report.measures.pairs.obligations),
-    ...report.measures.pairs.notRead.map(reason => `    ? 組み合わせ未計測: ${reason}`),
+    ...report.measures.pairs.notRead.map(reason => `    ? pairs not measured: ${reason}`),
     ...(report.measures.pairs.groups ?? []).map(item => item.status === "read" ? `    pair groups ${item.case}: ${item.fields.map(group => group.join(" × ")).join(" | ")} (fields of different groups are not combined)` : `    ? pair groups ${item.case}: body not read, every position is combined`),
-    ...formatEvidence("証拠（入力）", report.evidence.input, ["specified", "executed", "verified"]),
-    ...formatEvidence("証拠（結果）", report.evidence.result, ["specified", "observed", "verified"]),
-    ...formatEvidence("証拠（作用）", report.evidence.effects, ["specified", "observed", "verified"]),
-    `  実装                 ${implementation}`,
-    `  分岐                 ${formatMeasure(report.measures.arms, report.toBeChangedFirst)}`,
+    ...formatEvidence("evidence (input)", report.evidence.input, ["specified", "executed", "verified"]),
+    ...formatEvidence("evidence (result)", report.evidence.result, ["specified", "observed", "verified"]),
+    ...formatEvidence("evidence (effects)", report.evidence.effects, ["specified", "observed", "verified"]),
+    `  implementation       ${implementation}`,
+    `  arms                 ${formatMeasure(report.measures.arms, report.toBeChangedFirst)}`,
     ...formatArms(report.measures.arms),
-    `  道筋                 ${formatMeasure(report.measures.rules, report.toBeChangedFirst)}`,
+    `  ways                 ${formatMeasure(report.measures.rules, report.toBeChangedFirst)}`,
     ...formatRules(report.measures.rules),
-    `  比較                 ${
+    `  comparisons          ${
       report.measures.comparisons.status === "complete"
-        ? "すべて読めた (complete)"
-        : `一部のみ (partial); 読めない比較: ${report.measures.comparisons.notRead.join(", ")}`
+        ? "all read (complete)"
+        : `partial; comparisons not read: ${report.measures.comparisons.notRead.join(", ")}`
     }`,
     ...formatEnsures(report.ensures),
-    `  構築の保証           ${report.measures.constructions.status}`,
+    `  constructions        ${report.measures.constructions.status}`,
     ...report.measures.constructions.decisions.map(proof => `    ${proof.decision}: ${proof.status} — ${proof.reason}`),
     ...report.measuredPastLimit.map(past => `  ↻ measured to the end with --to-the-end: ${past.decision} has ${past.ways} ways, past the limit of ${past.limit}`),
     ...formatWalks(report.walks),
@@ -1137,31 +1137,31 @@ function formatReport(report: AdequacyReport): string {
   ];
 
   for (const row of report.unanswered) {
-    lines.push(`  ! 未回答のexample: ${row.name} — ${row.reason}`);
+    lines.push(`  ! unanswered example: ${row.name} — ${row.reason}`);
   }
   for (const pending of report.pendingDecisions) {
-    lines.push(`  ! 実装保留: ${pending.variant} — ${pending.reason}`);
+    lines.push(`  ! implementation pending: ${pending.variant} — ${pending.reason}`);
   }
   for (const gap of report.controlGaps) {
-    lines.push(`  ! 制御未決定: ${gap.effect} — ${gap.reason}`);
+    lines.push(`  ! control undecided: ${gap.effect} — ${gap.reason}`);
   }
   for (const item of report.incompleteness) {
     if (item.kind === "disregards not checked") {
-      lines.push(`  ! disregardsを確かめていない行: ${item.subject} — ${item.reason}`);
+      lines.push(`  ! row whose disregards were not checked: ${item.subject} — ${item.reason}`);
     } else if (item.kind === "out of room") {
-      lines.push(`  ? 実行環境の余地が足りず答えを書けなかった行（OutOfRoom）: ${item.subject} — ${item.reason}`);
+      lines.push(`  ? row whose answer had no room to be written (OutOfRoom): ${item.subject} — ${item.reason}`);
     } else if (!report.failures.some(failure => failure.name === item.subject)) {
-      lines.push(`  ! 実行できなかった行: ${item.subject} — ${item.reason}`);
+      lines.push(`  ! row that could not run: ${item.subject} — ${item.reason}`);
     }
   }
   for (const issue of report.modelIssues) {
-    lines.push(`  ! モデルの誤り: ${issue}`);
+    lines.push(`  ! model error: ${issue}`);
   }
   for (const issue of report.fakeIssues) {
-    lines.push(`  ! fake の誤り: ${issue}`);
+    lines.push(`  ! fake error: ${issue}`);
   }
   for (const warning of report.fakeWarnings) {
-    lines.push(`  ! fake と記録済みの例の不一致（警告）: ${warning}`);
+    lines.push(`  ! fake disagrees with a recorded example (warning): ${warning}`);
   }
   for (const failure of report.failures) {
     lines.push(`  ✗ ${failure.name}: ${failure.message}`);
@@ -1170,14 +1170,14 @@ function formatReport(report: AdequacyReport): string {
   if (report.skipped !== undefined) {
     lines.push(`  skipped stages (--level light): ${report.skipped.join(", ")}`);
   }
-  lines.push(`充足度: ${verdictLabels[report.verdict]} (${report.verdict})`);
+  lines.push(`adequacy: ${verdictLabels[report.verdict]}`);
   return lines.join("\n");
 }
 
 const verdictLabels: Readonly<Record<Verdict, string>> = {
-  satisfied: "完全",
-  not_satisfied: "不完全",
-  undetermined: "未確定",
+  satisfied: "satisfied",
+  not_satisfied: "not satisfied",
+  undetermined: "undetermined",
 };
 
 function formatPartitions(partitions: readonly PartitionCoverage[]): string[] {
@@ -1186,15 +1186,15 @@ function formatPartitions(partitions: readonly PartitionCoverage[]): string[] {
     partition.kind === "divided" ? [partition] : [],
   );
   if (divided.length > 0) {
-    lines.push("  クラス");
+    lines.push("  classes");
     for (const partition of divided) {
       const total = partition.covered.length + partition.missing.length;
       const missing =
-        partition.missing.length === 0 ? "" : `; 未網羅 ${partition.missing.join(", ")}`;
+        partition.missing.length === 0 ? "" : `; missing ${partition.missing.join(", ")}`;
       const excluded =
         partition.excluded.length === 0
           ? ""
-          : `; 除外 ${partition.excluded.join(", ")} (excluded)`;
+          : `; excluded ${partition.excluded.join(", ")}`;
       lines.push(
         `    ${padDisplay(partition.path, 19)} ${partition.covered.length}/${total}${missing}${excluded}`,
       );
@@ -1203,7 +1203,7 @@ function formatPartitions(partitions: readonly PartitionCoverage[]): string[] {
   const undivided = partitions.filter(partition => partition.kind === "not-derivable");
   if (undivided.length > 0) {
     lines.push(
-      `  ${padDisplay("導出できない位置", 21)} ${undivided.map(partition => partition.path).join(", ")} (not derivable)`,
+      `  ${padDisplay("not derivable", 21)} ${undivided.map(partition => partition.path).join(", ")}`,
     );
   }
   return lines;
@@ -1211,22 +1211,22 @@ function formatPartitions(partitions: readonly PartitionCoverage[]): string[] {
 
 const pointStatusLabels: Readonly<Record<BorderCoverage["points"][number]["status"], string>> = {
   met: "met",
-  gap: "! 行がない (gap)",
-  excluded: "除外 (excluded)",
-  "not named": "隣の値なし (not named)",
-  "no point": "点なし (no point)",
-  "no row owed": "行は不要 (no row owed)",
-  undecided: "未決 (undecided)",
+  gap: "! gap",
+  excluded: "excluded",
+  "not named": "not named",
+  "no point": "no point",
+  "no row owed": "no row owed",
+  undecided: "undecided",
 };
 
 function besideLabel(beside: Beside): string {
   switch (beside.status) {
     case "told":
-      return "見分けた (told)";
+      return "told";
     case "not told":
-      return `! ${beside.another} と見分ける行がない${beside.input === undefined ? "" : `: ${beside.input} に行を書く`}`;
+      return `! no row tells it from ${beside.another}${beside.input === undefined ? "" : `: write a row at ${beside.input}`}`;
     case "undecided":
-      return `未決 (undecided): ${beside.reason}`;
+      return `undecided: ${beside.reason}`;
   }
 }
 
@@ -1235,14 +1235,14 @@ function formatBorders(borders: readonly BorderCoverage[]): string[] {
     return [];
   }
   return [
-    "  境界",
+    "  borders",
     ...borders.flatMap(border => [
       `    ${padDisplay(border.path, 19)} ${border.rule}`,
       ...border.points.map(
         point =>
           `      ${point.role.padEnd(3)} ${padDisplay(point.relation, 20)} ${pointStatusLabels[point.status]}`,
       ),
-      ...(border.beside === undefined ? [] : [`      ${padDisplay("隣の線", 24)} ${besideLabel(border.beside)}`]),
+      ...(border.beside === undefined ? [] : [`      ${padDisplay("line beside", 24)} ${besideLabel(border.beside)}`]),
     ]),
   ];
 }
@@ -1254,7 +1254,7 @@ function formatPairs(pairs: AdequacyReport["pairs"]): string[] {
   const counts = pairs.map(
     pair => `${pair.positions[0]} × ${pair.positions[1]} ${pair.reached}/${pair.total}`,
   );
-  return [`  ${padDisplay("組み合わせ (pairs)", 21)} ${counts.join(", ")}`];
+  return [`  ${padDisplay("pairs", 21)} ${counts.join(", ")}`];
 }
 
 function formatEvidence<Grade extends string>(
@@ -1267,7 +1267,7 @@ function formatEvidence<Grade extends string>(
   }
   const cases = evidence.map(item => {
     const reached = grades.filter(grade => item[grade]);
-    return `${item.case}: ${reached.length === 0 ? "なし" : reached.join("・")}`;
+    return `${item.case}: ${reached.length === 0 ? "none" : reached.join(", ")}`;
   });
   return [`  ${padDisplay(label, 21)} ${cases.join(", ")}`];
 }
@@ -1282,13 +1282,13 @@ function padDisplay(value: string, width: number): string {
 
 const armStatusLabels: Readonly<Record<"met" | "gap" | "answer owed", string>> = {
   met: "met",
-  gap: "! 行がない (gap)",
-  "answer owed": "! 期待結果が未回答 (answer owed)",
+  gap: "! gap",
+  "answer owed": "! answer owed",
 };
 
 const countedLabels: Readonly<Record<"no row owed" | "undecided", string>> = {
-  "no row owed": "行は不要 (no row owed)",
-  undecided: "未決 (undecided)",
+  "no row owed": "no row owed",
+  undecided: "undecided",
 };
 
 // A pair no row is owed is counted under its reason, as an arm or a way is.
@@ -1299,7 +1299,7 @@ function countedPairs(obligations: AdequacyReport["measures"]["pairs"]["obligati
     const key = `${countedLabels["no row owed"]}: ${pair.reason ?? ""}`;
     counted.set(key, (counted.get(key) ?? 0) + 1);
   }
-  return [...counted].map(([key, count]) => `    ${key} — ${count}件`);
+  return [...counted].map(([key, count]) => `    ${key} — ${count}`);
 }
 
 function formatLines<T extends { readonly status: CoverageStatus; readonly reason?: string }>(
@@ -1317,7 +1317,7 @@ function formatLines<T extends { readonly status: CoverageStatus; readonly reaso
     }
   }
   for (const [key, count] of counted) {
-    lines.push(`    ${key} — ${count}件`);
+    lines.push(`    ${key} — ${count}`);
   }
   return lines;
 }
@@ -1337,11 +1337,11 @@ function formatRules(measure: RulesMeasure): string[] {
 }
 
 const classificationLabels: Readonly<Record<EnsuresClassification, string>> = {
-  derivable: "導出可能 (derivable)",
-  "exact match": "完全一致 (exact match)",
-  "always holds": "常に成立 (always holds)",
-  "never holds": "決して成立しない (never holds)",
-  "runtime only": "実行時のみ (runtime only)",
+  derivable: "derivable",
+  "exact match": "exact match",
+  "always holds": "always holds",
+  "never holds": "never holds",
+  "runtime only": "runtime only",
 };
 
 function formatEnsures(ensures: EnsuresReport): string[] {
@@ -1356,23 +1356,23 @@ function formatEnsures(ensures: EnsuresReport): string[] {
     ),
     ...(ensures.unstated.length === 0
       ? []
-      : [`    述べられていない結果: ${ensures.unstated.join(", ")}`]),
+      : [`    results not stated: ${ensures.unstated.join(", ")}`]),
   ];
 }
 
 function formatMeasure(measure: Measure | RulesMeasure, changes: readonly ModelChange[] = []): string {
   const toChange = new Set(changes.map(change => change.decision));
-  const named = (ids: readonly string[]) => ids.map(id => (toChange.has(id) ? `${id}（先に変更する）` : id)).join(", ");
+  const named = (ids: readonly string[]) => ids.map(id => (toChange.has(id) ? `${id} (to be changed first)` : id)).join(", ");
   switch (measure.status) {
     case "complete":
-      return "計測済み (complete)";
+      return "measured (complete)";
     case "partial":
-      return `一部のみ (partial); 読めないdecision: ${named(measure.notRead)}`;
+      return `partial; decisions not read: ${named(measure.notRead)}`;
     case "unavailable":
-      if (measure.reason === "not applicable") return "対象なし (not applicable)";
+      if (measure.reason === "not applicable") return "not applicable";
       return measure.notRead.every(id => toChange.has(id))
-        ? `計測しない (not measured, to be changed first): ${named(measure.notRead)}`
-        : `計測不能 (not measured); 読めないdecision: ${named(measure.notRead)}`;
+        ? `not measured, to be changed first: ${named(measure.notRead)}`
+        : `not measured; decisions not read: ${named(measure.notRead)}`;
   }
 }
 
@@ -1381,10 +1381,10 @@ function formatStops(stops: AdequacyReport["stops"]): string[] {
   if (shown.length === 0) return [];
   const count = (status: string) => stops.filter(stop => stop.status === status).length;
   return [
-    `  停止                 止まりうる ${count("may stop")}   未解決 ${count("not resolved")}`,
+    `  stops                may stop ${count("may stop")}   not resolved ${count("not resolved")}`,
     ...shown.map(stop => stop.status === "may stop"
-      ? `    ! 実行が止まりうる: ${stop.decision}: ${stop.at} — 入力 ${formatTypeScriptValue(stop.input)}${stop.with === undefined ? "" : `、with ${formatTypeScriptValue(stop.with)}`}${stop.keeping === undefined ? "" : `。${stop.keeping}`}`
-      : `    ? 停止が未解決: ${stop.decision}: ${stop.at} — ${stop.reason}`),
+      ? `    ! the run may stop: ${stop.decision}: ${stop.at} — input ${formatTypeScriptValue(stop.input)}${stop.with === undefined ? "" : `, with ${formatTypeScriptValue(stop.with)}`}${stop.keeping === undefined ? "" : `. ${stop.keeping}`}`
+      : `    ? stop unresolved: ${stop.decision}: ${stop.at} — ${stop.reason}`),
   ];
 }
 
@@ -1392,20 +1392,20 @@ function formatWalks(walks: AdequacyReport["walks"]): string[] {
   if (walks.length === 0) return [];
   const told = walks.filter(walk => walk.status === "told" || walk.status === "no row owed").length;
   return [
-    `  foldの書き換え       ${told}/${walks.length}`,
+    `  fold rewrites        ${told}/${walks.length}`,
     ...walks.filter(walk => walk.status === "not told" || walk.status === "undecided").map(walk =>
       walk.status === "not told"
         ? `    ! ${describeWalk(walk)}${walk.reason === undefined ? "" : ` — ${walk.reason}`}`
-        : `    ? ${walk.decision}: ${walk.walk}の書き換え（${walk.rewrite}）を見分けられたか決められない${walk.reason === undefined ? "" : ` — ${walk.reason}`}`),
+        : `    ? ${walk.decision}: cannot decide whether the rewrite of ${walk.walk} (${walk.rewrite}) was told apart${walk.reason === undefined ? "" : ` — ${walk.reason}`}`),
   ];
 }
 
 // What to change in the model, printed before the measurement starts.
 function formatChanges(changes: readonly ModelChange[]): string {
   return [
-    "計測の前に:",
+    "Before measuring:",
     ...changes.map(change => `  ↻ ${change.message}`),
-    "  ここに述べたことは計測の結果で変わらない。計測を待たずにモデルを変更し、変更してから計測できる。",
+    "  What is said here does not change with the measurement. Change the model without waiting for it, then measure.",
   ].join("\n");
 }
 
@@ -1414,9 +1414,9 @@ function formatCoverage(
   coverage: AdequacyReport["input"],
 ): string {
   const missing =
-    coverage.missing.length === 0 ? "" : `; 未網羅 ${coverage.missing.join(", ")}`;
+    coverage.missing.length === 0 ? "" : `; missing ${coverage.missing.join(", ")}`;
   const excluded =
-    coverage.excluded.length === 0 ? "" : `; 除外 ${coverage.excluded.join(", ")} (excluded)`;
+    coverage.excluded.length === 0 ? "" : `; excluded ${coverage.excluded.join(", ")}`;
   return `  ${label.padEnd(19)} ${coverage.covered.length}/${coverage.total}${missing}${excluded}`;
 }
 
@@ -1426,11 +1426,11 @@ function formatGeneratedExamples(
 ): string {
   const binding = target.behaviorBinding;
   if (generated.length === 0) {
-    return `${binding}: 未網羅の入力variantはありません`;
+    return `${binding}: no input variant is uncovered`;
   }
 
   const suggested = generated.filter(row => row.suggested === true).length;
-  const header = suggested === 0 ? "" : `// 義務のある行 ${generated.length - suggested}件、提案する行 ${suggested}件（義務はない）\n`;
+  const header = suggested === 0 ? "" : `// ${generated.length - suggested} rows owed, ${suggested} suggested rows (nothing owed)\n`;
   const rows = header + generated.map(row => `${formatGeneratedExample(row)},\n`).join("");
   if (!target.synthesized) {
     return target.specification.implementation === undefined
@@ -1453,14 +1453,14 @@ function formatGeneratedExamples(
 function formatImplementationScaffold(target: LoadedTarget): string {
   const definition = target.specification.examples.behavior;
   const entries = (tags: readonly string[], what: string) =>
-    tags.map(tag => `    ${formatKey(tag)}: c.todo(${JSON.stringify(`${tag}の${what}を決める必要があります`)}),`);
+    tags.map(tag => `    ${formatKey(tag)}: c.todo(${JSON.stringify(`${what} for ${tag} is yet to be decided`)}),`);
   const controls = definition.effects.variantTags;
   return [
     `export const ${target.behaviorBinding}Implementation = c.implement(${target.behaviorBinding}, {`,
     "  cases: {",
-    ...entries(definition.input.variantTags, "判断"),
+    ...entries(definition.input.variantTags, "decision"),
     "  },",
-    ...(controls.length === 0 ? [] : ["  controls: {", ...entries(controls, "制御"), "  },"]),
+    ...(controls.length === 0 ? [] : ["  controls: {", ...entries(controls, "control"), "  },"]),
     "});",
   ].join("\n");
 }

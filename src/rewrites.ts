@@ -188,7 +188,7 @@ export function walksOf(
     for (const walk of walks) {
       const base = { decision: fold.decision.id, walk: fold.label, rewrite: walk };
       if (fold.single) {
-        coverage.push({ ...base, status: "no row owed", reason: "リストが要素を一つしか持たない" });
+        coverage.push({ ...base, status: "no row owed", reason: "the list never holds more than one element" });
         continue;
       }
       let told: string | undefined;
@@ -199,15 +199,15 @@ export function walksOf(
         else if (outcome) { told = row.name; break; }
       }
       if (told !== undefined) coverage.push({ ...base, status: "told", row: told });
-      else if (pending) coverage.push({ ...base, status: "undecided", reason: "同期に実行できない行がある" });
+      else if (pending) coverage.push({ ...base, status: "undecided", reason: "a row cannot be run synchronously" });
       else coverage.push({
         ...base,
         status: "not told",
         reason: entered.length === 0
-          ? "答えのある行がfoldに入らない"
+          ? "no answered row enters the fold"
           : second.length === 0
-            ? "二つ目の要素まで歩く答えのある行がない"
-            : "二つ以上の要素を歩く行も、書き換えで答えが変わらない",
+            ? "no answered row walks as far as a second element"
+            : "the rows that walk two or more elements answer the same after the rewrite",
       });
     }
   }
@@ -216,6 +216,6 @@ export function walksOf(
 
 // A short sentence a report writes for a rewrite no row tells apart.
 export function describeWalk(item: WalkCoverage): string {
-  const rewrite = item.rewrite === "after one step" ? "最初の要素で止めても" : "各段階に前の答えの代わりに初期値を渡しても";
-  return `${item.decision}: ${item.walk}を${rewrite}答えの変わる行がない`;
+  const rewrite = item.rewrite === "after one step" ? "stopping after the first element" : "handing every step the initial value in place of the previous answer";
+  return `${item.decision}: no row answers differently from ${item.walk} after ${rewrite}`;
 }

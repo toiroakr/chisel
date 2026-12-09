@@ -53,7 +53,7 @@ describe("check --level", () => {
     expect(light.exitCode).toBe(0);
     const text = light.logs.entries.map(entry => String(entry.message)).join("\n");
     expect(text).toContain("skipped stages (--level light): " + stages.join(", "));
-    expect(text).toContain("(undetermined)");
+    expect(text).toContain("adequacy: undetermined");
     const strict = await runCommand(cli, ["check", fixture("examples/verified.spec.ts"), "--level", "light", "--strict"], { captureLogs: true });
     expect(strict.exitCode).toBe(1);
     const full = await runCommand(cli, ["check", fixture("examples/verified.spec.ts"), "--strict"], { captureLogs: true });
