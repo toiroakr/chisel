@@ -37,7 +37,7 @@ export interface DiagramOptions<State> {
   // Where the legend goes in `text` (default "inline"): in the figure, left out ("none", or false), or alone as a diagram of its own ("only"). The result's `legend` holds that standalone legend whatever this says, so it can be drawn as a separate image beside the figure.
   readonly legend?: boolean | "inline" | "none" | "only";
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
-  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly shared?: string; readonly arrow?: string; readonly cut?: string; readonly counterexample?: string; readonly loopsFailed?: string; readonly loopsDied?: string; readonly loopsUnchanged?: string };
+  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly arrow?: string; readonly cut?: string; readonly counterexample?: string; readonly loopsFailed?: string; readonly loopsDied?: string; readonly loopsUnchanged?: string };
 }
 
 const GUARD_SOURCE_LIMIT = 20000;
@@ -399,11 +399,17 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const words = options.legendText ?? {};
   // Mermaid draws a note's text outside its yellow box and an arrow back to its own box cut off from the box, so a note is a yellow box of its own joined by a plain arrow, and a command that stays in its box is listed in one.
   const stays = new Map<number, string[]>();
-  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], `${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`]);
-  // Boxes that leave the same commands where they are share one note, since the same list beside every box buries the diagram.
+  // A box lists the form of what stays in it (`command, effect failed`), not each command's own name, which would bury the figure; the names are in the `%% stays` lines.
+  const formOf = (edge: Edge): string => edge.steps.length > 0 ? `${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}` : edge.kind === "failed" ? "command, effect failed" : edge.kind === "died" ? "command, died" : edge.kind === "unchanged" ? "command (no change)" : "command";
+  for (const edge of loops) {
+    const held = stays.get(edge.from) ?? [];
+    const form = formOf(edge);
+    stays.set(edge.from, held.includes(form) ? held : [...held, form]);
+  }
+  // Boxes that leave the same forms where they are share one yellow box, with no heading: the arrows into it say which boxes they are.
   const shared = new Map<string, number[]>();
   for (const [node, commands] of stays) shared.set(commands.join("\n"), [...shared.get(commands.join("\n")) ?? [], node]);
-  const noteBoxes = [...shared].map(([text, nodes]) => ({ nodes, text: [...nodes.length > 1 ? [label(`${words.shared ?? "the same in"} ${nodes.map(node => nodeTexts[node]!).join(", ")}:`)] : [], ...text.split("\n")].join("<br/>") }));
+  const noteBoxes = [...shared].map(([text, nodes]) => ({ nodes, text: text.split("\n").join("<br/>") }));
   const cutGuards = [...guards.values()].some(guard => guard.shown.endsWith(" …]"));
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
@@ -417,7 +423,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
     { kind: "hidden", id: "legendNote", sample: "command", text: words.loops ?? "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides" },
     { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the write (effect) of the command failed, so the state stayed as it was" },
-    { kind: "died", id: "legendNoteDied", sample: "command, died after effect 1", text: words.loopsDied ?? "the process died after the effect named, so the state stayed as that effect left it" },
+    { kind: "died", id: "legendNoteDied", sample: "command, died", text: words.loopsDied ?? "the process died, so the state stayed as the last effect left it" },
     { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: words.loopsUnchanged ?? "the command was accepted and changed nothing" },
   ];
   for (const form of loopForms) if (loops.some(edge => edge.kind === form.kind)) meanings.push({ id: form.id, sample: form.sample, text: form.text, note: true });
@@ -458,6 +464,8 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   noteBoxes.forEach((note, index) => lines.push(`    state "${note.text}" as n${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
   for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`);
+  // What stays in each box, by name: the yellow box shows only the form, so a reader who wants the commands finds them here.
+  for (const edge of loops) lines.push(`    %% stays s${edge.from}: ${label(`${edge.text}${guards.get(edge)?.full ?? ""}`)}`);
   // The whole condition of every arrow with one, whether or not the arrow shows it cut: a tool or the skill reads it from here.
   for (const edge of shown) {
     const guard = guards.get(edge);

@@ -35,7 +35,8 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain("s0 --> s1: submit");
     // receive keeps the phase but changes the received count: Mermaid draws a loop as a line cut off from its box, so it is a note beside issued, labelled with its precondition in words.
     expect(diagram.text).not.toMatch(/(s\d+) --> \1:/);
-    expect(diagram.text).toMatch(/state "receive [^"]*phase == '?issued[^"]*" as n0/);
+    expect(diagram.text).toMatch(/state "command" as n0/);
+    expect(diagram.text).toMatch(/%% stays s1: receive /);
     expect(diagram.text).toContain("s1 --> n0\n");
     expect(diagram.text).not.toContain("note right of");
   });
@@ -44,7 +45,8 @@ describe("diagramMachine", () => {
     const loud = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });
     if (loud.status !== "drawn") throw new Error("expected drawn");
     expect(loud.text).not.toMatch(/(s\d+) --> \1:/);
-    expect(loud.text).toMatch(/state "[^"]*allocate [^"]*\(no change\)[^"]*" as n\d+/);
+    expect(loud.text).toMatch(/state "[^"]*command \(no change\)[^"]*" as n\d+/);
+    expect(loud.text).toMatch(/%% stays s\d+: allocate [^\n]*\(no change\)/);
     expect(loud.text).toMatch(/s0 --> n0/);
   });
 
@@ -315,7 +317,9 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain('state "none" as s0');
     expect(diagram.text).toContain('state "done" as s1');
     expect(diagram.text).toContain("s0 --> s1: run");
-    expect(diagram.text).toMatch(/state "the same in none, done:<br\/>run, script failed[^"]*" as n0/);
+    expect(diagram.text).toMatch(/state "command, effect failed" as n0/);
+    expect(diagram.text).toMatch(/%% stays s0: run, script failed/);
+    expect(diagram.text.split("\n").filter(line => line.includes(" as n0"))[0]).not.toMatch(/script|run/);
   });
 });
 
@@ -812,28 +816,15 @@ function toggleMachine() {
   });
 }
 
-describe("diagramMachine loops shared by several boxes", () => {
-  it("writes a list of commands that leave several boxes as they are once, naming the boxes", () => {
+describe("a yellow box shared by several boxes", () => {
+  it("is one box with no heading, joined by an arrow from each box that leaves its command where it is", () => {
     const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.match(/ as n\d+$/gm)?.length).toBe(1);
-    expect(diagram.text).toMatch(/the same in a, b, c:<br\/>stay/);
+    expect(diagram.text).toMatch(/state "command \(no change\)" as n0/);
+    expect(diagram.text).not.toContain("the same in");
+    expect(diagram.text).toMatch(/%% stays s0: stay/);
     for (const box of ["s0", "s1", "s2"]) expect(diagram.text).toContain(`${box} --> n0\n`);
-  });
-
-  it("takes the words that introduce the shared list from the caller", () => {
-    const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legendText: { shared: "en cada caja" } });
-    if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).toContain("en cada caja a, b, c:");
-  });
-});
-
-describe("diagramMachine shared loop notes and Mermaid's note terminator", () => {
-  it("writes the words that head a shared note as they are, since a note is a box and no longer ends at \"end note\"", () => {
-    const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legendText: { shared: "end note in" } });
-    if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).toContain("end note in a, b, c:");
-    expect(diagram.text).not.toContain("note right of");
   });
 });
 
@@ -951,7 +942,7 @@ describe("what the skill ships", () => {
 
   it("ships the legend wording in Japanese under the keys legendText takes, and the legend uses it", () => {
     const words = JSON.parse(shipped("legend.ja.json")) as Record<string, string>;
-    expect(Object.keys(words).sort()).toStrictEqual(["arrow", "counterexample", "cut", "guards", "loops", "loopsDied", "loopsFailed", "loopsUnchanged", "plain", "shared", "stopped", "violated"]);
+    expect(Object.keys(words).sort()).toStrictEqual(["arrow", "counterexample", "cut", "guards", "loops", "loopsDied", "loopsFailed", "loopsUnchanged", "plain", "stopped", "violated"]);
     const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase, legend: "only", legendText: words, showRefusals: true });
     if (broken.status !== "drawn") throw new Error("expected drawn");
     // A line break stands where a space was dropped, so the lines are compared without either.
