@@ -1,0 +1,25 @@
+// The Mermaid configuration the diagrams are drawn and checked with (`mmdc -c skills/chisel-explain/mermaid.json`). Plain text labels (`htmlLabels: false`), since Mermaid's HTML labels are clipped by the box that holds them; a white patch behind an arrow's label, so a line that runs under the label does not strike through it.
+export const diagramStyle = {
+  theme: "base",
+  htmlLabels: false,
+  flowchart: { htmlLabels: false, wrappingWidth: 640, nodeSpacing: 24, rankSpacing: 14, padding: 8, subGraphTitleMargin: { top: 0, bottom: 0 } },
+  state: { htmlLabels: false },
+  themeCSS: ".edgeLabel rect, .labelBkg { opacity: 1 !important; fill: #ffffff !important; } .edgeLabel text { fill: #1e1b4b; }",
+  themeVariables: {
+    fontFamily: "Helvetica, Arial, 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic', sans-serif",
+    fontSize: "15px",
+    background: "#ffffff",
+    primaryColor: "#eef2ff",
+    primaryBorderColor: "#6366f1",
+    primaryTextColor: "#1e1b4b",
+    lineColor: "#475569",
+    edgeLabelBackground: "#ffffff",
+    labelBackground: "#ffffff",
+    stateBkg: "#eef2ff",
+    transitionColor: "#475569",
+    transitionLabelColor: "#1e1b4b",
+    compositeBackground: "#ffffff",
+    compositeBorder: "#cbd5e1",
+    compositeTitleBackground: "#f1f5f9",
+  },
+} as const;

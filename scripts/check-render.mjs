@@ -11,6 +11,9 @@ const mermaidJs = process.env.MERMAID_JS ?? require.resolve("mermaid/dist/mermai
 const chrome = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => path !== undefined && existsSync(path));
 if (chrome === undefined) { console.error("no Chrome found: set CHROME_PATH"); process.exit(2); }
 
+// The configuration the figures are drawn with, so a figure is checked as it will look; CHECK_RENDER_CONFIG points at another.
+const config = JSON.parse(readFileSync(process.env.CHECK_RENDER_CONFIG ?? new URL("../skills/chisel-explain/mermaid.json", import.meta.url), "utf8"));
+
 const files = process.argv.slice(2);
 if (files.length === 0) { console.error("usage: node scripts/check-render.mjs <diagram.mmd> ..."); process.exit(2); }
 
@@ -21,9 +24,9 @@ for (const file of files) {
   await page.setContent("<html><body><div id='out'></div></body></html>");
   await page.addScriptTag({ path: mermaidJs });
   const text = readFileSync(file, "utf8");
-  const problems = await page.evaluate(async (src) => {
+  const problems = await page.evaluate(async (src, config) => {
     // eslint-disable-next-line no-undef
-    mermaid.initialize({ startOnLoad: false, htmlLabels: false, flowchart: { htmlLabels: false }, state: { htmlLabels: false }, themeVariables: { fontFamily: "Helvetica, Arial, sans-serif" } });
+    mermaid.initialize({ startOnLoad: false, ...config });
     // eslint-disable-next-line no-undef
     const { svg } = await mermaid.render("chk", src);
     document.getElementById("out").innerHTML = svg;
@@ -55,7 +58,7 @@ for (const file of files) {
       if (!touches(a) || !touches(b)) found.push(`an arrow does not reach a box at ${!touches(a) ? "its start" : "its end"}`);
     }
     return found;
-  }, text);
+  }, text, config);
   console.log(`${file}: ${problems.length === 0 ? "ok" : problems.length + " problem(s)"}`);
   for (const p of problems) console.log("  - " + p);
   bad += problems.length;

@@ -171,6 +171,35 @@ describe("chisel machines", () => {
       expect(await readFile(out, "utf8")).toContain("stateDiagram-v2");
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
+  it("draws the legend of a state diagram apart from the figure with --legend and --legend-out, worded by --legend-text", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const dir = await mkdtemp(join(tmpdir(), "chisel-legend-"));
+    try {
+      const only = await run(["diagram", file, "--view", "phase", "--legend", "only"]);
+      expect(only.exitCode).toBe(0);
+      expect(stdoutOf(only)).toMatch(/^flowchart LR/);
+      expect(stdoutOf(only)).not.toContain("stateDiagram-v2");
+      const none = await run(["diagram", file, "--view", "phase", "--legend", "none"]);
+      expect(stdoutOf(none)).toContain("stateDiagram-v2");
+      expect(stdoutOf(none)).not.toContain("legend");
+      const words = join(dir, "words.json");
+      await writeFile(words, JSON.stringify({ arrow: "矢印の先へ移る" }));
+      const figure = join(dir, "figure.mmd");
+      const legend = join(dir, "legend.mmd");
+      expect((await run(["diagram", file, "--view", "phase", "--legend", "none", "--legend-out", legend, "--legend-text", words, "--out", figure])).exitCode).toBe(0);
+      expect(await readFile(figure, "utf8")).not.toContain("legend");
+      expect(await readFile(legend, "utf8")).toContain("矢印の先へ移る");
+      await writeFile(words, JSON.stringify({ arow: "typo" }));
+      const typo = await run(["diagram", file, "--view", "phase", "--legend-text", words]);
+      expect(typo.exitCode).toBe(1);
+      expect(String(typo.error?.message)).toMatch(/unknown key "arow"/);
+      await writeFile(words, JSON.stringify({ arrow: 3 }));
+      expect(String((await run(["diagram", file, "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
+      const missing = await run(["diagram", file, "--legend-text", join(dir, "missing.json")]);
+      expect(missing.exitCode).toBe(1);
+      expect(String(missing.error?.message)).toMatch(/--legend-text .*missing\.json/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   it("draws the choices of a model as a flowchart with diagram --kind decision", async () => {
     const file = fixture("examples/verified.spec.ts");
     const drawn = await run(["diagram", file, "--kind", "decision"]);
