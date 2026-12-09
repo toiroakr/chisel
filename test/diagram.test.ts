@@ -65,7 +65,7 @@ describe("diagramMachine", () => {
     for (const diagram of [records, failing, broken]) expect(diagram.text).toContain("plain words");
   });
 
-  it("writes a command named like the end of a note so that it does not close the note", () => {
+  it("writes a command whose name holds the end of a note so that it does not close the note", () => {
     const State = c.object({ label: c.enum(["only"] as const), seen: c.int().min(0).max(1) });
     type Counted = c.Infer<typeof State>;
     const Command = c.variants("type", { "end note": c.object({}) });
@@ -75,7 +75,7 @@ describe("diagramMachine", () => {
     } as never) as unknown as v.MachineSpecification<Counted, unknown>["machine"];
     const diagram = v.diagramMachine(v.specifyMachine(machine as never, {}) as never, { view: (state: Counted) => state.label });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).toContain("(end note)");
+    expect(diagram.text).toContain("end\u00a0note");
     expect(diagram.text.match(/^\s+end note\s*$/gm)?.length).toBe(1);
   });
 

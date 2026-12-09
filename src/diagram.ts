@@ -312,8 +312,8 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
   for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
   const stays = new Map<number, string[]>();
-  // A line reading `end note` would close the note early, so it is written in parentheses.
-  const noted = (text: string): string => /^end\s+note$/i.test(text.trim()) ? `(${text.trim()})` : text;
+  // Mermaid releases before 11.13 close a note at any `end note` in its text, so the space in each is a non-breaking one.
+  const noted = (text: string): string => text.replace(/end\s+note/gi, match => match.replace(/\s+/, "\u00a0"));
   for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], noted(`${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`)]);
   for (const [node, commands] of stays) lines.push(`    note right of s${node}`, ...commands.map(command => `        ${command}`), "    end note");
   if (violated.size > 0) {
