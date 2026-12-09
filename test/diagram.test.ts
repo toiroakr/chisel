@@ -596,6 +596,22 @@ function longMachine() {
   });
 }
 
+function noteMachine() {
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), note: c.string().optional() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("note", {
+    state: State, command: Command,
+    initial: [{ step: "start" as const }, { step: "start" as const, note: "" }],
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.note.$eq("x"), "done", "held"), state.step), note: state.note },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
 function scriptMachine() {
   const State = c.object({ step: c.enum(["start", "script", "done"] as const), hasScript: c.boolean() });
   type S = c.Infer<typeof State>;
@@ -635,6 +651,12 @@ describe("diagramMachine guards", () => {
     const diagram = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toMatch(/advance \[theFirstRequirementOfTheLongConditionIsMet = true or \d+ more\]/);
+  });
+
+  it("tells a field left out from an empty string", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(noteMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/advance \[note = absent\]/);
   });
 
   it("writes no guard where a command has one way out of a box", () => {

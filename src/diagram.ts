@@ -83,7 +83,7 @@ function guardTree(items: readonly Taken[], depth: number): Map<number, string[]
       result.set(edge, [...result.get(edge) ?? [], ...clauses.map(clause => [`${best!.path} = ${value === ABSENT ? "absent" : value}`, ...clause])]);
     }
   }
-  for (const [edge, values] of pure) result.set(edge, [...result.get(edge) ?? [], [`${best.path} = ${values.join(" | ")}`]]);
+  for (const [edge, values] of pure) result.set(edge, [...result.get(edge) ?? [], [`${best.path} = ${values.map(value => value === ABSENT ? "absent" : value).join(" | ")}`]]);
   return result;
 }
 
