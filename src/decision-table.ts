@@ -39,14 +39,15 @@ const status: Record<RuleCoverage["status"], string> = {
   undecided: "not decided",
 };
 
-// The answer as `field = value`, without the `result=` of the answer's own record and without effects when there are none.
-function resultOf(value: unknown): string {
+// The answer as `field = value`, without the `result=` of the answer's own record and without effects when there are none; a bind or construct around the record is read through, as `resultText` does.
+function resultOf(value: unknown, bound: ReadonlyMap<string, unknown> = new Map()): string {
   const held = nodeOf(value);
-  if (held !== undefined || value === null || typeof value !== "object" || Array.isArray(value) || isTerm(value)) return resultText(value);
-  const entries = Object.entries(value as Record<string, unknown>);
-  const shown = entries.filter(([key, item]) => key !== "effects" || resultText(item) !== "[]");
-  if (shown.length === 0 || !shown.some(([key]) => key === "result")) return resultText(value);
-  return shown.map(([key, item]) => key === "result" ? resultText(item) : `${key}=${resultText(item)}`).join(", ");
+  if (held?.kind === "bind") return resultOf(held.body, new Map(bound).set(held.name, held.value));
+  if (held?.kind === "construct") return resultOf(held.value, bound);
+  if (held !== undefined || value === null || typeof value !== "object" || Array.isArray(value) || isTerm(value)) return resultText(value, bound);
+  const shown = Object.entries(value as Record<string, unknown>).filter(([key, item]) => key !== "effects" || resultText(item, bound) !== "[]");
+  if (!shown.some(([key]) => key === "result")) return resultText(value, bound);
+  return shown.map(([key, item]) => key === "result" ? resultText(item, bound) : `${key}=${resultText(item, bound)}`).join(", ");
 }
 
 // What chooses the way, in the words `check` uses; the way's exit (`otherwise`) is not a condition.

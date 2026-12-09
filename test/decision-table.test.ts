@@ -53,6 +53,16 @@ describe("decisionTable", () => {
     const rich = c.behavior("rich", { input: c.variants("kind", { go: c.object({}) }), result: c.object({ verdict: c.enum(["keep"] as const) }), effects: c.variants("kind", { note: c.object({}) }) });
     const table = v.decisionTable(c.spec("rich", { implementation: c.implement(rich, { cases: { go: c.model("go", () => ({ result: { verdict: "keep" as const }, effects: [] })) }, controls: { note: c.todo("later") } }), examples: c.examples(rich, {}) }));
     expect(table.rows[0]?.result).toBe('verdict="keep"');
+    const noted = v.decisionTable(c.spec("rich", { implementation: c.implement(rich, { cases: { go: c.model("go", () => ({ result: { verdict: "keep" as const }, effects: [{ kind: "note" as const }] })) }, controls: { note: c.todo("later") } }), examples: c.examples(rich, {}) }));
+    expect(noted.rows[0]?.result).toContain("effects=[");
+    expect(noted.rows[0]?.result).toContain("note");
+  });
+
+  it("writes the same value when the model binds the answer first", () => {
+    const flag = c.behavior("flag", { input: c.variants("kind", { go: c.object({ n: c.int() }) }), result: c.int(), effects: c.variants("kind", {}) });
+    const bound = c.implement(flag, { cases: { go: c.model("go", input => c.bind(c.object({ n: c.int() }), { n: input.n }, record => ({ result: record.n, effects: [] })) as never) } });
+    const table = v.decisionTable(c.spec("flag", { implementation: bound, examples: c.examples(flag, {}) }));
+    expect(table.rows[0]?.result).toBe("$.n");
   });
 
   it("names an input case no implementation case takes", () => {
