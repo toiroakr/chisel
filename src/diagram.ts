@@ -32,7 +32,7 @@ export interface DiagramOptions<State> {
   readonly maxOutcomes?: number;
   // Also list a command that leaves the state as it was, in the note beside its box, marked `(no change)`.
   readonly showRefusals?: boolean;
-  // The most characters of a condition written on an arrow (default: no limit, the whole condition). A longer one is cut to the first fields of its shortest case and marked with `and …` where more fields of that case are left out and `or …` where other cases are; the `%% guard` line of the arrow still holds the whole condition.
+  // The most characters of a condition written on an arrow (default: no limit, the whole condition). A longer one is cut at its first connective: the first field of its shortest case, then `and …` where more fields of that case follow, or `or …` where that case is complete and other cases follow; the `%% guard` line of the arrow still holds the whole condition.
   readonly guardLimit?: number;
   // Where the legend goes in `text` (default "inline"): in the figure, left out ("none", or false), or alone as a diagram of its own ("only"). The result's `legend` holds that standalone legend whatever this says, so it can be drawn as a separate image beside the figure.
   readonly legend?: boolean | "inline" | "none" | "only";
@@ -41,8 +41,8 @@ export interface DiagramOptions<State> {
 }
 
 const GUARD_SOURCE_LIMIT = 20000;
-// A guard longer than the limit the caller gives is cut to the first fields of its shortest condition, and the marker says what was left out: more fields of that condition, other conditions, or both.
-const GUARD_KEPT_FIELDS = 2;
+// A guard longer than the limit the caller gives is cut at its first connective, and the marker says what follows: `and …` more fields of the shortest condition, or `or …` other conditions once it is complete.
+const GUARD_KEPT_FIELDS = 1;
 const GUARD_DEPTH = 12;
 
 // The leaves of a value as dotted paths with their JSON text, in the order the value declares them.
@@ -169,7 +169,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       if (whole.length <= limit) { guards.set(edges[index]!, { shown: full, full }); continue; }
       const shortest = ranked[0]!.clause;
       const kept = decisive(shortest, others, GUARD_KEPT_FIELDS);
-      const marker = `${kept.length < shortest.length ? " and …" : ""}${ranked.length > 1 ? " or …" : ""}`;
+      const marker = kept.length < shortest.length ? " and …" : ranked.length > 1 ? " or …" : "";
       guards.set(edges[index]!, { shown: marker === "" ? full : ` [${text(kept)}${marker}]`, full });
     }
   }
@@ -419,7 +419,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
   if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: words.arrow ?? "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to" });
   if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
-  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and … or …]", text: words.cut ?? "and … at the end of a bracket means more fields of the same condition follow; or … means other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow" });
+  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and …]", text: words.cut ?? "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow" });
   if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
   // A yellow box lists a command in one of four forms, and each form present is a row of the legend drawn as the box writes it.
   const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
