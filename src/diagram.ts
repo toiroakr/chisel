@@ -35,12 +35,13 @@ export interface DiagramOptions<State> {
   // Draw the legend (default true): what a plain, dashed and red box and the note beside a box mean, and what the values in a box are.
   readonly legend?: boolean;
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
-  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string };
+  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly shared?: string };
 }
 
 const GUARD_SOURCE_LIMIT = 20000;
-// A guard longer than this is cut to its shortest condition and a count of the others.
+// A guard longer than this is cut to the first fields of its shortest condition, and the cut is marked with an ellipsis.
 const GUARD_TEXT_LIMIT = 120;
+const GUARD_KEPT_FIELDS = 2;
 const GUARD_DEPTH = 12;
 
 // The leaves of a value as dotted paths with their JSON text, in the order the value declares them.
@@ -107,9 +108,10 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
     for (const index of members) {
       const clauses = (tree.get(index) ?? []).map(clause => clause.map(literal => literal.replace(/^state\./, "")));
       if (clauses.length === 0) continue;
-      const written = clauses.map(clause => clause.join(" and ")).sort((a, b) => a.length - b.length);
-      const text = written.join(" or ");
-      guards.set(edges[index]!, text.length <= GUARD_TEXT_LIMIT || written.length === 1 ? ` [${text}]` : ` [${written[0]} or ${written.length - 1} more]`);
+      const text = clauses.map(clause => clause.join(" and ")).sort((a, b) => a.length - b.length).join(" or ");
+      if (text.length <= GUARD_TEXT_LIMIT) { guards.set(edges[index]!, ` [${text}]`); continue; }
+      const shortest = [...clauses].sort((a, b) => a.join(" and ").length - b.join(" and ").length)[0]!;
+      guards.set(edges[index]!, ` [${shortest.slice(0, GUARD_KEPT_FIELDS).join(" and ")} …]`);
     }
   }
   return guards;
@@ -294,17 +296,17 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const lines = ["stateDiagram-v2"];
   let legendStyles: { id: string; text: string; style?: string }[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
+  const words = options.legendText ?? {};
   if (options.legend !== false) {
     const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-    const words = options.legendText ?? {};
     const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: words.plain ?? "a state the machine reaches" }];
     if (keys.length > 0) entries.push({ id: "legendFields", text: words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
     if (dashed.length > 0) entries.push({ id: "legendStopped", text: words.stopped ?? "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
     if (violated.size > 0) entries.push({ id: "legendViolated", text: words.violated ?? "a red box breaks a law", style: "violated" });
     lines.push('    state "legend" as legend {');
     if (loops.length > 0) entries.push({ id: "legendLoop", text: words.loops ?? "a note beside a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed" });
+    if (guards.size > 0) entries.push({ id: "legendGuard", text: words.guards ?? "[a = b] after a command is the condition, on the whole state and command including what the view hides, under which that arrow is taken, and … marks a longer condition cut to its first fields with the other cases left out" });
     for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
-    if (guards.size > 0) lines.push('        state "[a = b] after a command is the condition, on the whole state and command including what the view hides, under which that arrow is taken; \\"or N more\\" means the condition was cut to its shortest case" as legendGuard');
     lines.push("    }");
     legendStyles = entries.filter(entry => entry.style !== undefined);
   }
@@ -315,7 +317,13 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // Mermaid releases before 11.13 close a note at any `end note` in its text, so the space in each is a non-breaking one.
   const noted = (text: string): string => text.replace(/end\s+note/gi, match => match.replace(/\s+/, "\u00a0"));
   for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], noted(`${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`)]);
-  for (const [node, commands] of stays) lines.push(`    note right of s${node}`, ...commands.map(command => `        ${command}`), "    end note");
+  // Boxes that leave the same commands where they are share one note, since the same list beside every box buries the diagram.
+  const shared = new Map<string, number[]>();
+  for (const [node, commands] of stays) shared.set(commands.join("\n"), [...shared.get(commands.join("\n")) ?? [], node]);
+  for (const [text, nodes] of shared) {
+    const heading = nodes.length > 1 ? [`${words.shared ?? "the same in"} ${nodes.map(node => label(nodeTexts[node]!)).join(", ")}:`] : [];
+    lines.push(`    note right of s${nodes[0]}`, ...[...heading, ...text.split("\n")].map(line => `        ${line}`), "    end note");
+  }
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
