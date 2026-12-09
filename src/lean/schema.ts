@@ -22,6 +22,11 @@ export const string = () => leaf("string", value => isText(value) && value.isWel
 export const rawString = () => leaf("rawString", isText, () => "Expected a string", (value: string) => value);
 export const jsDate = () => leaf("jsDate", value => value instanceof Date && !Number.isNaN(value.getTime()), () => "Expected a valid Date", (value: Date) => new Date(value.getTime()));
 
+// What a schema is, in words: a diagram and a decision table read it. It costs a bundle nothing when it is not called.
+export function describeSchema<S extends Schema<any>>(schema: S, text: string): S {
+  return { ...schema, description: text };
+}
+
 export function optional<T>(schema: Schema<T>): OptionalSchema<T> {
   return {
     kind: "optional",

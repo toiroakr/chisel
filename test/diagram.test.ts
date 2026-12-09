@@ -774,6 +774,48 @@ describe("diagramMachine guards", () => {
     expect(guard).toMatch(/advance \[everyLineOfTheOrderHasBeenPriced = true and theCustomerHasPaidTheWholeAmount = true …\]$/);
   });
 
+  it("words a guard by the field's description and the enum's label where the model gives them", () => {
+    const State = c.object({
+      step: c.enum(["start", "script", "done"] as const),
+      hasScript: c.boolean().describe("the migration ships a script"),
+      mode: c.enum(["off", "held"] as const, { labels: { off: "not restricted", held: "restricted until the deploy ends" } }).describe("how long the namespace is restricted"),
+    });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const machine = c.machine("worded", {
+      state: State, command: Command,
+      initial: [{ step: "start", hasScript: true, mode: "off" }, { step: "start", hasScript: false, mode: "off" }],
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({
+          state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.hasScript.$eq(true), "script", "done"), state.step), hasScript: state.hasScript, mode: state.mode },
+          commands: [],
+        }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("advance [the migration ships a script = true]");
+    expect(diagram.text).toContain("advance [the migration ships a script = false]");
+    expect(diagram.text).not.toContain("hasScript");
+  });
+
+  it("writes a labelled value alone as the condition", () => {
+    const State = c.object({ step: c.enum(["start", "script", "done"] as const), mode: c.enum(["off", "held"] as const, { labels: { off: "not restricted", held: "held until the deploy ends" } }) });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const machine = c.machine("labelled", {
+      state: State, command: Command,
+      initial: [{ step: "start", mode: "off" }, { step: "start", mode: "held" }],
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({ state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.mode.$eq("off"), "done", "script"), state.step), mode: state.mode }, commands: [] }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("advance [not restricted]");
+    expect(diagram.text).toContain("advance [held until the deploy ends]");
+  });
+
   it("writes no double quote in the guard legend, which Mermaid cannot read inside a state name", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
