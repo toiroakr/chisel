@@ -34,14 +34,16 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain("s0 --> s1: submit");
     // receive keeps the phase but changes the received count: Mermaid draws a loop as a line cut off from its box, so it is a note beside issued, labelled with its precondition in words.
     expect(diagram.text).not.toMatch(/(s\d+) --> \1:/);
-    expect(diagram.text).toMatch(/note right of s1\n\s+receive .*phase == ['"]issued[\s\S]*end note/);
+    expect(diagram.text).toMatch(/state "receive [^"]*phase == '?issued[^"]*" as n0/);
+    expect(diagram.text).not.toContain("note right of");
   });
 
   it("writes the commands that leave a box where it is in a note beside it, never as an arrow back to the box", () => {
     const loud = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });
     if (loud.status !== "drawn") throw new Error("expected drawn");
     expect(loud.text).not.toMatch(/(s\d+) --> \1:/);
-    expect(loud.text).toMatch(/note right of s0\n\s+allocate .*\(no change\)/);
+    expect(loud.text).toMatch(/state "[^"]*allocate [^"]*\(no change\)[^"]*" as n\d+/);
+    expect(loud.text).toMatch(/s0 --> n0/);
   });
 
   it("takes the wording of the legend from the caller", () => {
@@ -65,7 +67,7 @@ describe("diagramMachine", () => {
     for (const diagram of [records, failing, broken]) expect(diagram.text).toContain("plain words");
   });
 
-  it("writes a command whose name holds the end of a note so that it does not close the note", () => {
+  it("writes a command named end note as it is, since a note is a box and no longer ends at \"end note\"", () => {
     const State = c.object({ label: c.enum(["only"] as const), seen: c.int().min(0).max(1) });
     type Counted = c.Infer<typeof State>;
     const Command = c.variants("type", { "end note": c.object({}) });
@@ -75,8 +77,8 @@ describe("diagramMachine", () => {
     } as never) as unknown as v.MachineSpecification<Counted, unknown>["machine"];
     const diagram = v.diagramMachine(v.specifyMachine(machine as never, {}) as never, { view: (state: Counted) => state.label });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).toContain("end\u00a0note");
-    expect(diagram.text.match(/^\s+end note\s*$/gm)?.length).toBe(1);
+    expect(diagram.text).toContain("end note");
+    expect(diagram.text).not.toContain("note right of");
   });
 
   it("leaves a command that changes nothing out, and draws it with showRefusals", () => {
@@ -95,20 +97,27 @@ describe("diagramMachine", () => {
     expect(diagram.text).not.toContain("phase=");
   });
 
-  it("explains what the boxes and arrows mean in a legend, only for what the diagram draws", () => {
+  // The ids of the entries of the legend, in the order they are written: one per mark, each with the mark drawn as itself.
+  const legendIds = (text: string): string[] => [...text.matchAll(/^ {8}state ".*" as (legend\w+)$/gm)].map(match => match[1]!);
+
+  it("draws one entry in the legend for each mark the diagram uses, and none for a mark it does not", () => {
     const plain = v.diagramMachine(orderSpecification, { view: byPhase });
     if (plain.status !== "drawn") throw new Error("expected drawn");
     expect(plain.text).toContain('state "legend" as legend {');
-    expect(plain.text).toContain("a state the machine reaches");
-    expect(plain.text).toContain("a note beside a box lists the commands that leave that box as it is");
-    expect(plain.text).not.toContain("legendLoop -->");
-    expect(plain.text).not.toContain("dashed box");
+    expect(legendIds(plain.text)).toStrictEqual(["legendBox", "legendArrow", "legendNote"]);
+    expect(plain.text).toContain("legendBox --> legendArrow: command\n");
+    expect(plain.text).toContain("legendBox --> legendNote\n");
+    expect(plain.text).toContain("class legendNote note");
     const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
     if (failing.status !== "drawn") throw new Error("expected drawn");
+    expect(legendIds(failing.text)).toStrictEqual(["legendBox", "legendArrow", "legendNote", "legendStopped"]);
     expect(failing.text).toContain("a dashed box is also reached when a write fails and the run stops there");
     expect(failing.text).toContain("class legendStopped stopped");
     const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase });
     if (broken.status !== "drawn") throw new Error("expected drawn");
+    expect(legendIds(broken.text)).toContain("legendViolated");
+    expect(legendIds(broken.text)).toContain("legendCounterexample");
+    expect(broken.text).toContain("legendBox --> legendCounterexample: counterexample 1 - command");
     expect(broken.text).toContain("a red box breaks a law");
     expect(broken.text).toContain("class legendViolated violated");
     const bare = v.diagramMachine(orderSpecification, { view: byPhase, legend: false });
@@ -116,15 +125,35 @@ describe("diagramMachine", () => {
     expect(bare.text).not.toContain("legend");
   });
 
-  it("stacks the lines of the legend that need no sample box into one box, so a long legend does not widen the figure", () => {
-    const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
-    if (failing.status !== "drawn") throw new Error("expected drawn");
-    const legendLines = failing.text.split("\n").filter(line => /^ {8}state ".*" as legend\w+$/.test(line));
-    const ids = legendLines.map(line => line.slice(line.lastIndexOf(" as ") + 4));
-    expect(ids).toStrictEqual(["legendNotes", "legendStopped"]);
-    expect(legendLines[0]).toContain("a state the machine reaches<br/>");
-    expect(legendLines[0]).toContain("a note beside a box lists the commands that leave that box as it is");
-    expect(failing.text).toContain("class legendStopped stopped");
+  it("has an entry for the arrow whenever the diagram draws one, and none when it draws none", () => {
+    const withArrows = v.diagramMachine(orderSpecification, { view: byPhase });
+    if (withArrows.status !== "drawn") throw new Error("expected drawn");
+    expect(withArrows.edges).toBeGreaterThan(0);
+    expect(legendIds(withArrows.text)).toContain("legendArrow");
+    const noArrow = v.diagramMachine(v.specifyMachine(c.machine("idle", {
+      state: c.object({ label: c.enum(["only"] as const) }), command: c.variants("type", { idle: c.object({}) }), initial: [{ label: "only" }],
+      update: (state: unknown) => ({ state, commands: [] }),
+    } as never) as never, {}) as never, { showRefusals: true });
+    if (noArrow.status !== "drawn") throw new Error("expected drawn");
+    expect(legendIds(noArrow.text)).toStrictEqual(["legendBox", "legendNote"]);
+  });
+
+  it("puts a sample of the condition and of the cut of a condition in the legend, with the meaning beside each, for the guards a diagram draws", () => {
+    const guarded = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (guarded.status !== "drawn") throw new Error("expected drawn");
+    expect(legendIds(guarded.text)).toStrictEqual(["legendBox", "legendArrow", "legendGuard"]);
+    const cut = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (cut.status !== "drawn") throw new Error("expected drawn");
+    expect(legendIds(cut.text)).toContain("legendCut");
+    expect(cut.text).toContain("legendBox --> legendCut: command [a = b and c = d …]");
+  });
+
+  it("writes each note as a box with its own class and a plain arrow from the box it belongs to, so that Mermaid draws its text inside it", () => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase, showRefusals: true });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toContain("note right of");
+    expect(diagram.text).toMatch(/^ {4}s\d+ --> n0$/m);
+    expect(diagram.text).toContain("class n0 note");
   });
 
   it("says in the legend what the values of a box are, with each field's description", () => {
@@ -202,7 +231,7 @@ describe("diagramMachine", () => {
     expect(diagram.violations).toStrictEqual(["Invariant never issued failed"]);
     expect(diagram.text).toContain("classDef violated");
     expect(diagram.text).toContain("class s1 violated");
-    expect(diagram.text).toContain("s0 --> s1: counterexample 1: submit");
+    expect(diagram.text).toContain("s0 --> s1: counterexample 1 - submit");
   });
 
   it("keeps views apart that differ only in characters a label cannot hold", () => {
@@ -223,7 +252,7 @@ describe("diagramMachine", () => {
     expect(diagram.text).toContain('state "none" as s0');
     expect(diagram.text).toContain('state "done" as s1');
     expect(diagram.text).toContain("s0 --> s1: run");
-    expect(diagram.text).toMatch(/note right of s0\n\s+the same in none, done:\n\s+run, script failed/);
+    expect(diagram.text).toMatch(/state "the same in none, done:<br\/>run, script failed[^"]*" as n0/);
   });
 });
 
@@ -724,8 +753,8 @@ describe("diagramMachine loops shared by several boxes", () => {
   it("writes a list of commands that leave several boxes as they are once, naming the boxes", () => {
     const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text.match(/^\s+note right of /gm)?.length).toBe(1);
-    expect(diagram.text).toMatch(/the same in a, b, c:\n\s+stay/);
+    expect(diagram.text.match(/ as n\d+$/gm)?.length).toBe(1);
+    expect(diagram.text).toMatch(/the same in a, b, c:<br\/>stay/);
   });
 
   it("takes the words that introduce the shared list from the caller", () => {
@@ -736,11 +765,11 @@ describe("diagramMachine loops shared by several boxes", () => {
 });
 
 describe("diagramMachine shared loop notes and Mermaid's note terminator", () => {
-  it("writes the words that head a shared note so that they do not close the note", () => {
+  it("writes the words that head a shared note as they are, since a note is a box and no longer ends at \"end note\"", () => {
     const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legendText: { shared: "end note in" } });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text).toContain("end\u00a0note in a, b, c:");
-    expect(diagram.text.match(/^\s+end note\s*$/gm)?.length).toBe(1);
+    expect(diagram.text).toContain("end note in a, b, c:");
+    expect(diagram.text).not.toContain("note right of");
   });
 });
 
@@ -750,7 +779,7 @@ describe("diagramMachine guards", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toContain("advance [hasScript = true]");
     expect(diagram.text).toContain("advance [hasScript = false]");
-    expect(diagram.text).toContain("is the condition");
+    expect(diagram.text).toContain("legendBox --> legendGuard: command [field = value]");
   });
 
   it("writes the fields together when no single field decides, and says when it cuts a long condition", () => {
@@ -819,9 +848,9 @@ describe("diagramMachine guards", () => {
   it("writes no double quote in the guard legend, which Mermaid cannot read inside a state name", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    const line = diagram.text.split("\n").find(row => row.endsWith(" as legendNotes")) ?? "";
-    expect(line).toContain("[a = b] after a command");
-    const words = line.trim().slice('state "'.length, -'" as legendNotes'.length);
+    const line = diagram.text.split("\n").find(row => row.endsWith(" as legendGuard")) ?? "";
+    expect(line).toContain("the bracket says what must hold");
+    const words = line.trim().slice('state "'.length, -'" as legendGuard'.length);
     expect(words).not.toMatch(/["\\]/);
   });
 
@@ -829,7 +858,7 @@ describe("diagramMachine guards", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step, legendText: { guards: "the condition of an arrow" } });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toContain("the condition of an arrow");
-    expect(diagram.text).not.toContain("is the condition");
+    expect(diagram.text).not.toContain("the bracket says");
   });
 
   it("tells a field left out from an empty string", () => {
