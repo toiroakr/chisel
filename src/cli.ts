@@ -415,6 +415,20 @@ const explainCommand = defineCommand({
   },
 });
 
+const LEGEND_KEYS = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "stopped", "violated", "shared"] as const;
+
+// The wording a JSON file gives the legend: an object of strings under the keys `legendText` takes, and no other key, so a misspelt one is not silently ignored.
+function legendWordsOf(file: string): Record<string, string> {
+  let words: unknown;
+  try { words = JSON.parse(readFileSync(resolve(file), "utf8")); } catch (error) { throw new UsageError(`--legend-text ${file}: ${(error as Error).message}`); }
+  if (words === null || typeof words !== "object" || Array.isArray(words)) throw new UsageError(`--legend-text ${file} must hold a JSON object of strings`);
+  for (const [key, value] of Object.entries(words)) {
+    if (!(LEGEND_KEYS as readonly string[]).includes(key)) throw new UsageError(`--legend-text ${file}: unknown key "${key}"; the keys are ${LEGEND_KEYS.join(", ")}`);
+    if (typeof value !== "string") throw new UsageError(`--legend-text ${file}: "${key}" must be a string`);
+  }
+  return words as Record<string, string>;
+}
+
 const diagramCommand = defineCommand({
   name: "diagram",
   description: "Draw a Mermaid diagram, or write a table: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
@@ -427,6 +441,9 @@ const diagramCommand = defineCommand({
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
+    legend: arg(z.enum(["inline", "none", "only"]).default("inline"), { description: "Where the legend of a state diagram goes: inside the figure (inline), left out (none), or alone as a diagram of its own (only), to be drawn as a separate image" }),
+    legendOut: arg(z.string().optional(), { description: "Also write the legend of a state diagram, as a diagram of its own, to this file (with --legend none the figure then has none)" }),
+    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, fields, arrow, guards, cut, counterexample, loops, stopped, violated, shared)" }),
     maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
@@ -519,19 +536,26 @@ const diagramCommand = defineCommand({
       if (unknown !== undefined) throw new UsageError(`--view ${unknown} is not a field of the state`);
       return fields.length === 1 ? record[fields[0]!] : Object.fromEntries(fields.map(field => [field, record[field]]));
     };
+    if (args.legend === "only" && machines.length > 1) throw new UsageError("--legend only draws the legend of one machine: pass --name");
+    if (args.legendOut !== undefined && machines.length > 1) throw new UsageError("--legend-out writes the legend of one machine: pass --name");
+    const legendText = args.legendText === undefined ? undefined : legendWordsOf(args.legendText);
+    const legends: string[] = [];
     const drawn = machines.map(declaration => {
       const diagram = diagramMachine(declaration, {
-        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals,
+        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend,
+        ...legendText === undefined ? {} : { legendText },
         ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
         ...args.maxStates === undefined ? {} : { maxStates: args.maxStates },
         ...args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands },
         ...args.maxOutcomes === undefined ? {} : { maxOutcomes: args.maxOutcomes },
       });
       if (diagram.status === "refused") throw new Error(`${declaration.name}: ${diagram.reason}`);
+      legends.push(diagram.legend);
       const notes = [...diagram.violations.map(reason => `%% violated: ${reason}`), ...diagram.notes.map(note => `%% note: ${note}`)];
       return `${machines.length > 1 ? `%% ${declaration.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`;
     });
     const text = drawn.join("\n");
+    if (args.legendOut !== undefined) await writeFile(resolve(args.legendOut), legends[0]!);
     if (args.out === undefined) console.log(text.trimEnd());
     else await writeFile(resolve(args.out), text);
   },

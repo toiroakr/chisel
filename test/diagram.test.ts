@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { iterationsOf } from "../src/model.js";
 import * as c from "../src/index.js";
@@ -148,6 +149,66 @@ describe("diagramMachine", () => {
     if (cut.status !== "drawn") throw new Error("expected drawn");
     expect(legendIds(cut.text)).toContain("legendCut");
     expect(cut.text).toContain("legendBox --> legendCut: command [a = b and c = d …]");
+  });
+
+  describe("the legend as a separate source", () => {
+    const entriesOf = (text: string): string[] => [...text.matchAll(/ ~~~ (legend[A-Z][a-z]+)\[/g)].map(match => match[1]!);
+
+    it("gives the legend as a source of its own, whatever the legend option says, with the same entries the inline legend has", () => {
+      for (const legend of [true, false, "inline", "none", "only"] as const) {
+        const diagram = v.diagramMachine(orderSpecification, { view: byPhase, legend });
+        if (diagram.status !== "drawn") throw new Error("expected drawn");
+        expect(diagram.legend.startsWith("flowchart")).toBe(true);
+        expect(entriesOf(diagram.legend)).toStrictEqual(["legendBox", "legendArrow", "legendNote"]);
+      }
+    });
+
+    it("leaves the legend out of the figure with `none` and the figure out of the text with `only`", () => {
+      const none = v.diagramMachine(orderSpecification, { view: byPhase, legend: "none" });
+      const only = v.diagramMachine(orderSpecification, { view: byPhase, legend: "only" });
+      const inline = v.diagramMachine(orderSpecification, { view: byPhase, legend: "inline" });
+      if (none.status !== "drawn" || only.status !== "drawn" || inline.status !== "drawn") throw new Error("expected drawn");
+      expect(none.text).not.toContain("legend");
+      const off = v.diagramMachine(orderSpecification, { view: byPhase, legend: false });
+      if (off.status !== "drawn") throw new Error("expected drawn");
+      expect(none.text).toBe(off.text);
+      expect(only.text).toBe(only.legend);
+      expect(only.text).not.toContain("as s0");
+      expect(inline.text).toContain('state "legend" as legend {');
+      expect(inline.text).toBe((v.diagramMachine(orderSpecification, { view: byPhase }) as { text: string }).text);
+    });
+
+    it("draws each mark as a sample of the mark itself in a row of its own, the arrow with its command name on a straight line between two boxes", () => {
+      const legend = (v.diagramMachine(orderSpecification, { view: byPhase, legend: "only" }) as { legend: string }).legend;
+      expect(legend).toContain('legendArrowFrom["A"] -- "command" --> legendArrowTo["B"]');
+      expect(legend).toContain('legendNoteBox["A"] --> legendNoteSample["command (no change)"]:::note');
+      expect(legend).toMatch(/legendArrowTo\["B"\] ~~~ legendArrow\["running the command/);
+      expect(legend.startsWith("flowchart LR\n")).toBe(true);
+    });
+
+    it("puts the dashed box, the red box, the guards and the counterexample steps in the separate legend only where the figure draws them", () => {
+      const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label, legend: "only" });
+      if (failing.status !== "drawn") throw new Error("expected drawn");
+      expect(entriesOf(failing.legend)).toStrictEqual(["legendBox", "legendArrow", "legendNote", "legendStopped"]);
+      expect(failing.legend).toContain('legendStoppedSample["A"]:::stopped');
+      const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase, legend: "only" });
+      if (broken.status !== "drawn") throw new Error("expected drawn");
+      expect(entriesOf(broken.legend)).toContain("legendViolated");
+      expect(entriesOf(broken.legend)).toContain("legendCounterexample");
+      expect(broken.legend).toContain('legendViolatedSample["A"]:::violated');
+      const guarded = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step, legend: "only" });
+      if (guarded.status !== "drawn") throw new Error("expected drawn");
+      expect(entriesOf(guarded.legend)).toContain("legendGuard");
+      expect(guarded.legend).toContain('-- "command [field = value]" -->');
+    });
+
+    it("words the separate legend with the caller's legendText", () => {
+      const legend = (v.diagramMachine(orderSpecification, { view: byPhase, legend: "only", legendText: { plain: "状態", arrow: "矢印の命令を実行すると、矢印の先の箱へ移る", loops: "同じ状態に戻る命令" } }) as { legend: string }).legend;
+      expect(legend).toContain("状態");
+      expect(legend).toContain("矢印の命令を実行すると、矢印の先の箱へ移る");
+      expect(legend).toContain("同じ状態に戻る命令");
+      expect(legend).not.toContain("a box is a state");
+    });
   });
 
   it("writes each note as a box with its own class and a plain arrow from the box it belongs to, so that Mermaid draws its text inside it", () => {
@@ -875,5 +936,26 @@ describe("diagramMachine guards", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).not.toMatch(/\[[^\]]* = /);
     expect(diagram.text).not.toContain("is the condition");
+  });
+});
+
+describe("what the skill ships", () => {
+  const shipped = (name: string): string => readFileSync(new URL(`../skills/chisel-explain/${name}`, import.meta.url), "utf8");
+
+  it("ships the Mermaid configuration the diagrams are drawn with, as the file the skill hands to mmdc", () => {
+    expect(JSON.parse(shipped("mermaid.json"))).toStrictEqual(JSON.parse(JSON.stringify(v.diagramStyle)));
+    expect(v.diagramStyle.htmlLabels).toBe(false);
+    expect(v.diagramStyle.themeVariables.edgeLabelBackground).toBe("#ffffff");
+  });
+
+  it("ships the legend wording in Japanese under the keys legendText takes, and the legend uses it", () => {
+    const words = JSON.parse(shipped("legend.ja.json")) as Record<string, string>;
+    expect(Object.keys(words).sort()).toStrictEqual(["arrow", "counterexample", "cut", "guards", "loops", "plain", "shared", "stopped", "violated"]);
+    const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase, legend: "only", legendText: words, showRefusals: true });
+    if (broken.status !== "drawn") throw new Error("expected drawn");
+    // A line break stands where a space was dropped, so the lines are compared without either.
+    const bare = (text: string): string => text.replaceAll("<br/>", "").replace(/\s+/g, "");
+    for (const key of ["plain", "arrow", "counterexample", "loops", "violated"]) expect(bare(broken.legend)).toContain(bare(words[key]!));
+    expect(broken.legend).not.toContain("a box is a state");
   });
 });

@@ -32,8 +32,8 @@ export interface DiagramOptions<State> {
   readonly maxOutcomes?: number;
   // Also list a command that leaves the state as it was, in the note beside its box, marked `(no change)`.
   readonly showRefusals?: boolean;
-  // Draw the legend (default true): what a plain, dashed and red box and the note beside a box mean, and what the values in a box are.
-  readonly legend?: boolean;
+  // Where the legend goes in `text` (default "inline"): in the figure, left out ("none", or false), or alone as a diagram of its own ("only"). The result's `legend` holds that standalone legend whatever this says, so it can be drawn as a separate image beside the figure.
+  readonly legend?: boolean | "inline" | "none" | "only";
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
   readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string; readonly guards?: string; readonly shared?: string; readonly arrow?: string; readonly cut?: string; readonly counterexample?: string };
 }
@@ -121,7 +121,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
 }
 
 export type Diagram =
-  | { readonly status: "drawn"; readonly text: string; readonly nodes: number; readonly edges: number; readonly violations: readonly string[]; readonly notes: readonly string[] }
+  | { readonly status: "drawn"; readonly text: string; readonly legend: string; readonly nodes: number; readonly edges: number; readonly violations: readonly string[]; readonly notes: readonly string[] }
   | { readonly status: "refused"; readonly reason: string };
 
 const json = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
@@ -159,6 +159,27 @@ const fieldsOf = (schema: unknown): Fields => {
 };
 
 // Mermaid ends a line at `;` or a newline and a name at a double quote, so a label is written without them.
+// A line of the standalone legend is broken into lines of about this many columns (a Japanese character counts as two), since a flowchart label does not wrap by itself. It breaks after a space or a Japanese punctuation mark, and inside a run only where the run alone is longer than a line.
+const LEGEND_COLUMNS = 60;
+const columnsOf = (char: string): number => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/.test(char) ? 2 : 1;
+const widthOf = (text: string): number => [...text].reduce((sum, char) => sum + columnsOf(char), 0);
+function wrapped(text: string): string {
+  return text.split("<br/>").map(part => {
+    const lines: string[] = [];
+    let line = "";
+    const push = (piece: string): void => {
+      if (line !== "" && widthOf(line) + widthOf(piece) > LEGEND_COLUMNS) { lines.push(line.trimEnd()); line = ""; }
+      line += piece;
+    };
+    for (const piece of part.split(/(?<=[ 、。，．）」])/)) {
+      if (widthOf(piece) <= LEGEND_COLUMNS) { push(piece); continue; }
+      for (const char of piece) push(char);
+    }
+    if (line !== "") lines.push(line.trimEnd());
+    return lines.join("<br/>");
+  }).join("<br/>");
+}
+
 const label = (text: string): string => text.replace(/\s+/g, " ").replace(/"/g, "'").replace(/;/g, ",");
 
 interface Edge {
@@ -320,27 +341,46 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const noteBoxes = [...shared].map(([text, nodes]) => ({ nodes, text: [...nodes.length > 1 ? [label(`${words.shared ?? "the same in"} ${nodes.map(node => nodeTexts[node]!).join(", ")}:`)] : [], ...text.split("\n")].join("<br/>") }));
   const cutGuards = [...guards.values()].some(text => text.endsWith(" …]"));
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
-  // A sample arrow leads from the sample box to a bare text, so the meaning reads on the right of its sample.
+  const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
+  const boxWords = [words.plain ?? "a box is a state the machine reaches", ...fieldKeys.length > 0 ? [words.fields ?? `the values in a box are ${fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order`] : []];
+  const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
+  if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: words.arrow ?? "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to" });
+  if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
+  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and c = d …]", text: words.cut ?? "… inside a bracket means the condition is longer, and only its first fields are shown" });
+  if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
+  if (loops.length > 0) meanings.push({ id: "legendNote", sample: "command (no change)", text: words.loops ?? "a yellow box joined to a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed", note: true });
+  const stoppedText = words.stopped ?? "a dashed box is also reached when a write fails and the run stops there";
+  const violatedText = words.violated ?? "a red box breaks a law";
+  const legendMode = options.legend === false || options.legend === "none" ? "none" : options.legend === "only" ? "only" : "inline";
   const legend: string[] = [];
-  if (options.legend !== false) {
-    const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-    const boxWords = [words.plain ?? "a box is a state the machine reaches", ...keys.length > 0 ? [words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order`] : []];
+  if (legendMode === "inline") {
     const text = (id: string, words: string): string => `        state "${label(words)}" as ${id}`;
-    const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
-    if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: words.arrow ?? "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to" });
-    if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: words.guards ?? "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold" });
-    if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and c = d …]", text: words.cut ?? "… inside a bracket means the condition is longer, and only its first fields are shown" });
-    if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: words.counterexample ?? "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step" });
-    if (loops.length > 0) meanings.push({ id: "legendNote", sample: "command (no change)", text: words.loops ?? "a yellow box joined to a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed", note: true });
     legend.push('    state "legend" as legend {', "        direction LR", text("legendBox", boxWords.join("<br/>")));
     for (const entry of meanings) legend.push(text(entry.id, entry.note === true ? `${entry.sample}<br/>${entry.text}` : entry.text), `        legendBox --> ${entry.id}${entry.note === true || entry.sample === undefined ? "" : `: ${entry.sample}`}`);
-    if (dashed.length > 0) legend.push(text("legendStopped", words.stopped ?? "a dashed box is also reached when a write fails and the run stops there"));
-    if (violated.size > 0) legend.push(text("legendViolated", words.violated ?? "a red box breaks a law"));
+    if (dashed.length > 0) legend.push(text("legendStopped", stoppedText));
+    if (violated.size > 0) legend.push(text("legendViolated", violatedText));
     legend.push("    }");
     legendClasses.push(...meanings.map(entry => `    class ${entry.id} ${entry.note === true ? "note" : "legendMeaning"}`));
     if (dashed.length > 0) legendClasses.push("    class legendStopped stopped");
     if (violated.size > 0) legendClasses.push("    class legendViolated violated");
   }
+  // The standalone legend is a flowchart left to right, one chain per mark: a sample of the mark, then what it means. Chains of the same length put their parts in the same columns, so the samples and the meanings line up; a flowchart also draws an edge label on a straight line between two boxes, where a state diagram bends the line through the label.
+  const standalone = ((): string => {
+    // A label that opens with a backtick is read as a Markdown string, which wants a closing one, so a backtick is written as its entity.
+    const flowLabel = (text: string): string => label(text).replaceAll("`", "#96;");
+    const meaning = (id: string, words: string): string => `${id}["${flowLabel(wrapped(words))}"]:::legendMeaning`;
+    const sample = (id: string, text: string, kind = ""): string => `${id}["${flowLabel(text)}"]${kind === "" ? "" : `:::${kind}`}`;
+    const filler = (id: string): string => `${id}[" "]:::legendMeaning`;
+    const chains: string[] = [`    ${sample("legendBoxSample", "A")} ~~~ ${filler("legendBoxFill")} ~~~ ${meaning("legendBox", boxWords.join("<br/>"))}`];
+    for (const entry of meanings) {
+      if (entry.note === true) chains.push(`    ${sample(`${entry.id}Box`, "A")} --> ${sample(`${entry.id}Sample`, entry.sample ?? "", "note")} ~~~ ${meaning(entry.id, entry.text)}`);
+      else chains.push(`    ${sample(`${entry.id}From`, "A")} -- "${label(entry.sample ?? "")}" --> ${sample(`${entry.id}To`, "B")} ~~~ ${meaning(entry.id, entry.text)}`);
+    }
+    if (dashed.length > 0) chains.push(`    ${sample("legendStoppedSample", "A", "stopped")} ~~~ ${filler("legendStoppedFill")} ~~~ ${meaning("legendStopped", stoppedText)}`);
+    if (violated.size > 0) chains.push(`    ${sample("legendViolatedSample", "A", "violated")} ~~~ ${filler("legendViolatedFill")} ~~~ ${meaning("legendViolated", violatedText)}`);
+    return ["flowchart LR", ...chains, "    classDef legendMeaning fill:none,stroke:none", ...meanings.some(entry => entry.note === true) ? ["    classDef note fill:#ffc,stroke:#aa3,color:#330"] : [], ...dashed.length > 0 ? ["    classDef stopped stroke-dasharray: 4 4"] : [], ...violated.size > 0 ? ["    classDef violated fill:#fdd,stroke:#c00,color:#600"] : []].join("\n") + "\n";
+  })();
+  if (legendMode === "only") return { status: "drawn", text: standalone, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };
   const lines = ["stateDiagram-v2", ...legend];
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   noteBoxes.forEach((note, index) => lines.push(`    state "${note.text}" as n${index}`));
@@ -360,7 +400,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     for (const node of dashed) lines.push(`    class s${node} stopped`);
   }
   lines.push(...legendClasses);
-  return { status: "drawn", text: `${lines.join("\n")}\n`, nodes: nodeCount, edges: shown.length, violations, notes };
+  return { status: "drawn", text: `${lines.join("\n")}\n`, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };
 }
 
 export interface DecisionDiagramOptions {
