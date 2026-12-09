@@ -280,6 +280,22 @@ describe("diagramMachine", () => {
     expect(folded.text).toContain('state "not started" as s0');
   });
 
+  it("writes a field description into the legend as it is, dollar sequences included", () => {
+    const State = c.object({
+      step: c.enum(["Start", "Done"] as const, { labels: { Start: "not started", Done: "finished" } }),
+      count: c.int().describe("price $&"),
+    });
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("labelled", {
+      state: State, command: Command, initial: [{ step: "Start", count: 0 }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { step: "Done" as const, count: 1 } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("the values in a box are step, count (price $&), in that order");
+  });
   it("refuses above the node limit and names the way out", () => {
     const diagram = v.diagramMachine(orderSpecification, { maxNodes: 3 });
     expect(diagram.status).toBe("refused");

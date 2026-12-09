@@ -432,7 +432,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const cutGuards = [...guards.values()].some(guard => guard.shown !== guard.full);
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-  const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
+  const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", () => fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
   const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
   if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: say("arrow") });
   if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: say("guards") });
