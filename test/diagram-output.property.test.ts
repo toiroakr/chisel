@@ -101,12 +101,29 @@ describe("emitted Mermaid parses", () => {
     await expect(mermaid.parse(text)).resolves.toBeTruthy();
   };
 
-  it("parses the state diagram of a machine with guards, loops and every legend line", async () => {
+  it("parses the state diagram of a machine with guards, loops and the guard legend", async () => {
     await fc.assert(fc.asyncProperty(table, async rows => {
       const diagram = v.diagramMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
       if (diagram.status !== "drawn") throw new Error("expected drawn");
       await parses(diagram.text);
     }), { numRuns: 30 });
+  });
+
+  it("parses the legend lines for a stopped box and a violated box", async () => {
+    const State = c.object({ label: c.enum(["none", "done"] as const) });
+    const Command = c.variants("type", { run: c.object({}) });
+    const failing = c.machine("job", {
+      state: State, command: Command, initial: [{ label: "none" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ effects: [c.effect("script", { label: "done" as const }, { failure: state })] }),
+      } as never),
+    });
+    const stopped = v.diagramMachine(v.specifyMachine(failing, {}), { view: (state: { label: string }) => state.label });
+    const violated = v.diagramMachine(v.specifyMachine(failing, { invariants: [c.invariant<{ label: string }>("never done", state => state.label.$ne("done"))] }), { view: (state: { label: string }) => state.label });
+    if (stopped.status !== "drawn" || violated.status !== "drawn") throw new Error("expected drawn");
+    expect(violated.violations.length).toBeGreaterThan(0);
+    await parses(stopped.text);
+    await parses(violated.text);
   });
 
   it("parses the order machine's diagram, with and without its legend", async () => {
