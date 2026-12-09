@@ -280,6 +280,22 @@ describe("diagramMachine", () => {
     expect(folded.text).toContain('state "not started" as s0');
   });
 
+  it("writes a field description into the legend as it is, dollar sequences included", () => {
+    const State = c.object({
+      step: c.enum(["Start", "Done"] as const, { labels: { Start: "not started", Done: "finished" } }),
+      count: c.int().describe("price $&"),
+    });
+    const Command = c.variants("type", { run: c.object({}) });
+    const machine = c.machine("labelled", {
+      state: State, command: Command, initial: [{ step: "Start", count: 0 }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { step: "Done" as const, count: 1 } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}));
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("the values in a box are step, count (price $&), in that order");
+  });
   it("refuses above the node limit and names the way out", () => {
     const diagram = v.diagramMachine(orderSpecification, { maxNodes: 3 });
     expect(diagram.status).toBe("refused");
@@ -940,15 +956,18 @@ describe("what the skill ships", () => {
     expect(v.diagramStyle.themeVariables.edgeLabelBackground).toBe("#ffffff");
   });
 
-  it("ships the legend wording in Japanese under the keys legendText takes, and the legend uses it", () => {
-    const words = JSON.parse(shipped("legend.ja.json")) as Record<string, string>;
-    expect(Object.keys(words).sort()).toStrictEqual(["arrow", "counterexample", "cut", "guards", "loops", "loopsDied", "loopsFailed", "loopsUnchanged", "plain", "stopped", "violated"]);
-    const broken = v.diagramMachine(v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] }), { view: byPhase, legend: "only", legendText: words, showRefusals: true });
-    if (broken.status !== "drawn") throw new Error("expected drawn");
-    // A line break stands where a space was dropped, so the lines are compared without either.
-    const bare = (text: string): string => text.replaceAll("<br/>", "").replace(/\s+/g, "");
-    for (const key of ["plain", "arrow", "counterexample", "loops", "violated"]) expect(bare(broken.legend)).toContain(bare(words[key]!));
-    expect(broken.legend).not.toContain("a box is a state");
+  it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
+    const keys = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
+    expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
+    const options = { view: byPhase, legend: "only" as const, showRefusals: true };
+    const machine = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] });
+    const plain = v.diagramMachine(machine, options);
+    const echoed = v.diagramMachine(machine, { ...options, legendText: v.legendWords });
+    if (plain.status !== "drawn" || echoed.status !== "drawn") throw new Error("expected drawn");
+    expect(echoed.legend).toStrictEqual(plain.legend);
+    const translated = v.diagramMachine(machine, { ...options, legendText: { ...v.legendWords, plain: "XYZ-plain" } });
+    if (translated.status !== "drawn") throw new Error("expected drawn");
+    expect(translated.legend).toContain("XYZ-plain");
   });
 });
 
@@ -1051,11 +1070,6 @@ describe("what a cut condition hides is written in the marker", () => {
     expect(none.legend).not.toContain("legendCut");
   });
 
-  it("says in the Japanese legend set what and … and or … hide", () => {
-    const words = JSON.parse(readFileSync(new URL("../skills/chisel-explain/legend.ja.json", import.meta.url), "utf8")) as Record<string, string>;
-    expect(words.cut).toContain("かつ …");
-    expect(words.cut).toContain("または …");
-  });
 });
 
 describe("the legend is a key that depends on no machine", () => {
@@ -1066,10 +1080,6 @@ describe("the legend is a key that depends on no machine", () => {
     for (const name of ["script", "label", "done"]) expect(diagram.legend).not.toMatch(new RegExp(`\\b${name}\\b`));
   });
 
-  it("keeps machine names out of the Japanese legend set the skill ships", () => {
-    const words = JSON.parse(readFileSync(new URL("../skills/chisel-explain/legend.ja.json", import.meta.url), "utf8")) as Record<string, string>;
-    for (const text of Object.values(words)) expect(text).not.toMatch(/preFailed|rollbackMigration|keepPreMigrationSchema|advance/);
-  });
 });
 
 describe("diagramMachine full guards", () => {
