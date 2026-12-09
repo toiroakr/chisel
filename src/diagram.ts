@@ -306,9 +306,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     lines.push('    state "legend" as legend {');
     if (loops.length > 0) entries.push({ id: "legendLoop", text: words.loops ?? "a note beside a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed" });
     if (guards.size > 0) entries.push({ id: "legendGuard", text: words.guards ?? "[a = b] after a command is the condition, on the whole state and command including what the view hides, under which that arrow is taken, and … marks a longer condition cut to its first fields with the other cases left out" });
-    for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
-    lines.push("    }");
+    // Mermaid lays boxes that share no arrow side by side, so a box per line widens the figure and shrinks the diagram; the lines that need no sample of a style are stacked in one box with `<br/>`.
+    const plainLines = entries.filter(entry => entry.style === undefined);
     legendStyles = entries.filter(entry => entry.style !== undefined);
+    for (const entry of [{ id: "legendNotes", text: plainLines.map(entry => label(entry.text)).join("<br/>"), raw: true }, ...legendStyles]) lines.push(`        state "${"raw" in entry ? entry.text : label(entry.text)}" as ${entry.id}`);
+    lines.push("    }");
   }
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);

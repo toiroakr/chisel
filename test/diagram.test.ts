@@ -116,6 +116,17 @@ describe("diagramMachine", () => {
     expect(bare.text).not.toContain("legend");
   });
 
+  it("stacks the lines of the legend that need no sample box into one box, so a long legend does not widen the figure", () => {
+    const failing = v.diagramMachine(v.specifyMachine(jobMachine(), {}), { view: (state: { label: string }) => state.label });
+    if (failing.status !== "drawn") throw new Error("expected drawn");
+    const legendLines = failing.text.split("\n").filter(line => /^ {8}state ".*" as legend\w+$/.test(line));
+    const ids = legendLines.map(line => line.slice(line.lastIndexOf(" as ") + 4));
+    expect(ids).toStrictEqual(["legendNotes", "legendStopped"]);
+    expect(legendLines[0]).toContain("a state the machine reaches<br/>");
+    expect(legendLines[0]).toContain("a note beside a box lists the commands that leave that box as it is");
+    expect(failing.text).toContain("class legendStopped stopped");
+  });
+
   it("says in the legend what the values of a box are, with each field's description", () => {
     const diagram = v.diagramMachine(orderSpecification);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
@@ -766,9 +777,9 @@ describe("diagramMachine guards", () => {
   it("writes no double quote in the guard legend, which Mermaid cannot read inside a state name", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    const line = diagram.text.split("\n").find(row => row.endsWith(" as legendGuard")) ?? "";
-    expect(line).not.toBe("");
-    const words = line.trim().slice('state "'.length, -'" as legendGuard'.length);
+    const line = diagram.text.split("\n").find(row => row.endsWith(" as legendNotes")) ?? "";
+    expect(line).toContain("[a = b] after a command");
+    const words = line.trim().slice('state "'.length, -'" as legendNotes'.length);
     expect(words).not.toMatch(/["\\]/);
   });
 
