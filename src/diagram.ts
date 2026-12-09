@@ -416,7 +416,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // A yellow box lists a command in one of four forms, and each form present is a row of the legend drawn as the box writes it.
   const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
     { kind: "hidden", id: "legendNote", sample: "command", text: words.loops ?? "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides" },
-    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the command ran, but its write (effect) failed, so the run stopped there and the state stayed as it was before that write" },
+    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: words.loopsFailed ?? "the write (effect) of the command failed, so the state stayed as it was" },
     { kind: "died", id: "legendNoteDied", sample: "command, died after effect 1", text: words.loopsDied ?? "the process died after the effect named, so the state stayed as that effect left it" },
     { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: words.loopsUnchanged ?? "the command was accepted and changed nothing" },
   ];
