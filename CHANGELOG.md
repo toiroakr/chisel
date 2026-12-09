@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.4.31
+
+### Patch Changes
+
+- adad19d: `chisel diagram --guard-limit` now keeps on a cut condition the field that takes the fewest values (a plain either/or field such as a flag) before a field with many values, so sibling arrows read `[a flag = false and …]` instead of two fields that merely happen to rule the other arrow out.
+- 021bbbb: `chisel diagram --legend-words` prints the English wording of the legend as a JSON object under the keys `--legend-text` takes, so it can be translated into any language and passed back. The package no longer ships `skills/chisel-explain/legend.ja.json`. `{fields}` in the `fields` line stands for the list of the box's fields.
+
 ## 0.4.30
 
 ### Patch Changes
