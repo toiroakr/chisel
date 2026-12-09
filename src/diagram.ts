@@ -30,10 +30,12 @@ export interface DiagramOptions<State> {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
-  // Also draw a command that leaves the state as it was, as a loop marked `no change`.
+  // Also list a command that leaves the state as it was, in the note beside its box, marked `(no change)`.
   readonly showRefusals?: boolean;
-  // Draw the legend (default true): what a plain, dashed and red box and a loop arrow mean, and what the values in a box are.
+  // Draw the legend (default true): what a plain, dashed and red box and the note beside a box mean, and what the values in a box are.
   readonly legend?: boolean;
+  // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
+  readonly legendText?: { readonly plain?: string; readonly fields?: string; readonly stopped?: string; readonly violated?: string; readonly loops?: string };
 }
 
 const GUARD_SOURCE_LIMIT = 20000;
@@ -286,28 +288,34 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
   const guards = guardsOf(edges, sources, shown);
+  // Mermaid draws an arrow back to its own box as a line cut off from the box, so such a command is written in a note beside it.
+  const loops = shown.filter(edge => edge.from === edge.to);
+  const arrows = shown.filter(edge => edge.from !== edge.to);
   const lines = ["stateDiagram-v2"];
   let legendStyles: { id: string; text: string; style?: string }[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
   if (options.legend !== false) {
     const keys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
-    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: "a state the machine reaches" }];
-    if (keys.length > 0) entries.push({ id: "legendFields", text: `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
-    if (dashed.length > 0) entries.push({ id: "legendStopped", text: "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
-    if (violated.size > 0) entries.push({ id: "legendViolated", text: "a red box breaks a law", style: "violated" });
+    const words = options.legendText ?? {};
+    const entries: { id: string; text: string; style?: string }[] = [{ id: "legendPlain", text: words.plain ?? "a state the machine reaches" }];
+    if (keys.length > 0) entries.push({ id: "legendFields", text: words.fields ?? `the values in a box are ${keys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", ")}, in that order` });
+    if (dashed.length > 0) entries.push({ id: "legendStopped", text: words.stopped ?? "a dashed box is also reached when a write fails and the run stops there", style: "stopped" });
+    if (violated.size > 0) entries.push({ id: "legendViolated", text: words.violated ?? "a red box breaks a law", style: "violated" });
     lines.push('    state "legend" as legend {');
+    if (loops.length > 0) entries.push({ id: "legendLoop", text: words.loops ?? "a note beside a box lists the commands that leave that box as it is: the state is unchanged, or only what the view hides changed" });
     for (const entry of entries) lines.push(`        state "${label(entry.text)}" as ${entry.id}`);
-    if (shown.some(edge => edge.from === edge.to)) {
-      lines.push('        state "an arrow back to the same box is a command that leaves that box as it is: the state is unchanged, or only what the view hides changed" as legendLoop');
-      lines.push("        legendLoop --> legendLoop");
-    }
     if (guards.size > 0) lines.push('        state "[a = b] after a command is the condition, on the whole state and command including what the view hides, under which that arrow is taken; \\"or N more\\" means the condition was cut to its shortest case" as legendGuard');
     lines.push("    }");
     legendStyles = entries.filter(entry => entry.style !== undefined);
   }
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
   for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of shown) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
+  for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`);
+  const stays = new Map<number, string[]>();
+  // Mermaid releases before 11.13 close a note at any `end note` in its text, so the space in each is a non-breaking one.
+  const noted = (text: string): string => text.replace(/end\s+note/gi, match => match.replace(/\s+/, "\u00a0"));
+  for (const edge of loops) stays.set(edge.from, [...stays.get(edge.from) ?? [], noted(`${edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")}: `}${label(`${edge.text}${guards.get(edge) ?? ""}`)}`)]);
+  for (const [node, commands] of stays) lines.push(`    note right of s${node}`, ...commands.map(command => `        ${command}`), "    end note");
   if (violated.size > 0) {
     lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
     for (const node of violated) lines.push(`    class s${node} violated`);
