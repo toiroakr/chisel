@@ -555,3 +555,114 @@ describe("diagramTrace", () => {
     expect(() => v.diagramTrace(trace, { name: "m", maxSteps: 0 })).toThrow(/maxSteps/);
   });
 });
+
+function bothMachine() {
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), a: c.boolean(), b: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("both", {
+    state: State, command: Command,
+    initial: [true, false].flatMap(a => [true, false].map(b => ({ step: "start" as const, a, b }))),
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.a.$eq(true).$and(state.b.$eq(true)), "done", "held"), state.step),
+          a: state.a, b: state.b,
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+function longMachine() {
+  const names = ["theFirstRequirementOfTheLongConditionIsMet", "theSecondRequirementOfTheLongConditionIsMet", "theThirdRequirementOfTheLongConditionIsMet"] as const;
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), [names[0]]: c.boolean(), [names[1]]: c.boolean(), [names[2]]: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  const flags = [true, false];
+  return c.machine("long", {
+    state: State, command: Command,
+    initial: flags.flatMap(x => flags.flatMap(y => flags.map(z => ({ step: "start" as const, [names[0]]: x, [names[1]]: y, [names[2]]: z })))),
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state[names[0]].$eq(true).$or(state[names[1]].$eq(true)).$or(state[names[2]].$eq(true)), "done", "held"), state.step),
+          [names[0]]: state[names[0]], [names[1]]: state[names[1]], [names[2]]: state[names[2]],
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+function noteMachine() {
+  const State = c.object({ step: c.enum(["start", "done", "held"] as const), note: c.string().optional() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("note", {
+    state: State, command: Command,
+    initial: [{ step: "start" as const }, { step: "start" as const, note: "" }],
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.note.$eq("x"), "done", "held"), state.step), note: state.note },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+function scriptMachine() {
+  const State = c.object({ step: c.enum(["start", "script", "done"] as const), hasScript: c.boolean() });
+  type S = c.Infer<typeof State>;
+  const Command = c.variants("type", { advance: c.object({}) });
+  return c.machine("script", {
+    state: State, command: Command,
+    initial: [{ step: "start", hasScript: true }, { step: "start", hasScript: false }],
+    update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+      advance: () => ({
+        state: {
+          step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.hasScript.$eq(true), "script", "done"), state.step),
+          hasScript: state.hasScript,
+        },
+        commands: [],
+      }),
+    } as never),
+  });
+}
+
+describe("diagramMachine guards", () => {
+  it("tells arrows with one command and one source box apart by the state field the view hides", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("advance [hasScript = true]");
+    expect(diagram.text).toContain("advance [hasScript = false]");
+    expect(diagram.text).toContain("is the condition");
+  });
+
+  it("writes the fields together when no single field decides, and says when it cuts a long condition", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/--> s\d: advance \[a = true and b = true\]/);
+    expect(diagram.text).toMatch(/--> s\d: advance \[(a = false|b = false)/);
+  });
+
+  it("cuts a condition longer than the limit to its shortest case and a count of the others", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/advance \[theFirstRequirementOfTheLongConditionIsMet = true or \d+ more\]/);
+  });
+
+  it("tells a field left out from an empty string", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(noteMachine(), {}), { view: (state: { step: string }) => state.step });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toMatch(/advance \[note = absent\]/);
+  });
+
+  it("writes no guard where a command has one way out of a box", () => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).not.toMatch(/\[[^\]]* = /);
+    expect(diagram.text).not.toContain("is the condition");
+  });
+});
