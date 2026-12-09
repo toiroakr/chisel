@@ -724,6 +724,15 @@ describe("diagramMachine loops shared by several boxes", () => {
   });
 });
 
+describe("diagramMachine shared loop notes and Mermaid's note terminator", () => {
+  it("writes the words that head a shared note so that they do not close the note", () => {
+    const diagram = v.diagramMachine(v.specifyMachine(toggleMachine(), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legendText: { shared: "end note in" } });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text).toContain("end\u00a0note in a, b, c:");
+    expect(diagram.text.match(/^\s+end note\s*$/gm)?.length).toBe(1);
+  });
+});
+
 describe("diagramMachine guards", () => {
   it("tells arrows with one command and one source box apart by the state field the view hides", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
@@ -751,8 +760,7 @@ describe("diagramMachine guards", () => {
     const diagram = v.diagramMachine(v.specifyMachine(chainMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     const guard = diagram.text.match(/advance \[(.*)\]/g)?.find(line => line.includes(" and ")) ?? "";
-    expect(guard.split(" and ").length).toBeLessThanOrEqual(2);
-    expect(guard).toMatch(/ …\]$/);
+    expect(guard).toMatch(/advance \[everyLineOfTheOrderHasBeenPriced = true and theCustomerHasPaidTheWholeAmount = true …\]$/);
   });
 
   it("writes no double quote in the guard legend, which Mermaid cannot read inside a state name", () => {

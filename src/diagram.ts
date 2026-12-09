@@ -321,7 +321,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const shared = new Map<string, number[]>();
   for (const [node, commands] of stays) shared.set(commands.join("\n"), [...shared.get(commands.join("\n")) ?? [], node]);
   for (const [text, nodes] of shared) {
-    const heading = nodes.length > 1 ? [`${words.shared ?? "the same in"} ${nodes.map(node => label(nodeTexts[node]!)).join(", ")}:`] : [];
+    const heading = nodes.length > 1 ? [noted(label(`${words.shared ?? "the same in"} ${nodes.map(node => nodeTexts[node]!).join(", ")}:`))] : [];
     lines.push(`    note right of s${nodes[0]}`, ...[...heading, ...text.split("\n")].map(line => `        ${line}`), "    end note");
   }
   if (violated.size > 0) {
