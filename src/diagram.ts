@@ -123,9 +123,11 @@ function minimal(clauses: readonly Literal[][], own: readonly Taken[], others: r
   return result;
 }
 
-// The literals of a clause that keep the arrow apart from the others, most decisive first: the one that rules out the most sources of other arrows leads, and as many follow as the cut keeps, so what is written is a condition that tells this arrow from the others and not the first fields the clause happens to name.
-function decisive(clause: readonly Literal[], others: readonly Taken[], most: number): Literal[] {
+// The literals of a clause that keep the arrow apart from the others, most decisive first: the one whose field takes the fewest values (a field with two values is a plain either/or, where one with dozens of values only happens to rule the others out), then the one that rules out the most sources of other arrows leads, and as many follow as the cut keeps, so what is written is a condition that tells this arrow from the others and not the first fields the clause happens to name.
+function decisive(clause: readonly Literal[], others: readonly Taken[], most: number, own: readonly Taken[] = []): Literal[] {
   const left = new Set(others);
+  const valuesAt = new Map<string, number>();
+  for (const literal of clause) valuesAt.set(literal.path, new Set([...own, ...others].map(item => item.leaves.get(literal.path) ?? ABSENT)).size);
   const chosen: Literal[] = [];
   const pool = [...clause];
   while (pool.length > 0 && chosen.length < most) {
@@ -133,7 +135,9 @@ function decisive(clause: readonly Literal[], others: readonly Taken[], most: nu
     let bestOut = -1;
     pool.forEach((literal, at) => {
       const out = [...left].filter(item => !holdsAt(literal, item)).length;
-      if (out > bestOut) { bestOut = out; bestAt = at; }
+      const values = valuesAt.get(literal.path)!;
+      const bestValues = bestOut < 0 ? Infinity : valuesAt.get(pool[bestAt]!.path)!;
+      if (values < bestValues || (values === bestValues && out > bestOut)) { bestOut = out; bestAt = at; }
     });
     const [literal] = pool.splice(bestAt, 1);
     chosen.push(literal!);
@@ -168,7 +172,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       const full = ` [${whole}]`;
       if (whole.length <= limit) { guards.set(edges[index]!, { shown: full, full }); continue; }
       const shortest = ranked[0]!.clause;
-      const kept = decisive(shortest, others, GUARD_KEPT_FIELDS);
+      const kept = decisive(shortest, others, GUARD_KEPT_FIELDS, own);
       const marker = kept.length < shortest.length ? " and …" : ranked.length > 1 ? " or …" : "";
       guards.set(edges[index]!, { shown: marker === "" ? full : ` [${text(kept)}${marker}]`, full });
     }
