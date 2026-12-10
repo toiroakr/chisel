@@ -915,6 +915,8 @@ describe("diagramMachine guards", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text).toContain("advance [not restricted]");
     expect(diagram.text).toContain("advance [held until the deploy ends]");
+    expect(diagram.text).toContain("%% guard s0 --> s1: advance [not restricted [off]]");
+    expect(diagram.text).toContain("%% guard s0 --> s2: advance [held until the deploy ends [held]]");
   });
 
   describe("a nested field", () => {
@@ -941,8 +943,28 @@ describe("diagramMachine guards", () => {
       const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: "a" }, { slot: "b" }]));
       expect(text).toContain("advance [table shape at checkpoint 0 = no field]");
       expect(text).toContain("advance [table shape at checkpoint 0 = field (unique)]");
-      expect(text).toContain("%% guard s0 --> s1: advance [table shape at checkpoint 0 = no field]");
+      expect(text).toContain("%% guard s0 --> s1: advance [table shape at checkpoint 0 = no field [a]]");
+      expect(text).toContain("%% guard s0 --> s2: advance [table shape at checkpoint 0 = field (unique) [b]]");
       expect(text).not.toContain("history.slot");
+    });
+
+    it("keeps the raw value out of the arrow and gives it after the label in the guard line only", () => {
+      const Slot = c.enum(["a", "b"] as const, { labels: { a: "no field", b: "field (unique)" } }).describe("table shape at checkpoint 0");
+      const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: "a" }, { slot: "b" }]));
+      const arrows = text.split("\n").filter(line => /^\s+s\d+ -->/.test(line)).join("\n");
+      expect(arrows).not.toMatch(/\[a\]|\[b\]/);
+    });
+
+    it("writes a value without a label as it is in the guard line", () => {
+      const Slot = c.enum(["a", "b"] as const).describe("table shape at checkpoint 0");
+      const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: "a" }, { slot: "b" }]));
+      expect(text).toContain("%% guard s0 --> s1: advance [table shape at checkpoint 0 = a]");
+    });
+
+    it("gives the raw value after each label of a condition that holds for several values", () => {
+      const Slot = c.enum(["a", "b", "c"] as const, { labels: { a: "none", b: "one", c: "two" } }).describe("count");
+      const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: "a" }, { slot: "b" }, { slot: "c" }]));
+      expect(text).toMatch(/%% guard s0 --> s\d: advance \[count = (one \[b\] \| two \[c\]|two \[c\] \| one \[b\])\]/);
     });
 
     it("is named by its description where its values have no labels", () => {
