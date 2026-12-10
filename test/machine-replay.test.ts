@@ -316,6 +316,24 @@ describe("replaying a machine against the production code", () => {
     }
   });
 
+  it("answers undetermined, with the reason checkMachine gives, when initialFrom holds more starts than domainLimit", async () => {
+    const level = c.int().min(0).max(2);
+    const threeStarts = c.machine("three starts", {
+      state: level,
+      initialFrom: { schema: level },
+      command: c.literal("noop"),
+      update: previous => ({ state: previous }),
+    });
+    let current = 0;
+    const subject = { reset: (start: number) => { current = start; }, run: () => {}, read: () => current };
+    const checked = v.checkMachine(v.specifyMachine(threeStarts, {}), { domainLimit: 2 });
+    expect(checked.status).toBe("undetermined");
+    expect(await v.replayMachine(threeStarts, subject, { domainLimit: 3 })).toStrictEqual({ status: "passed", replayed: 3, states: 3 });
+    const replayed = await v.replayMachine(threeStarts, subject, { domainLimit: 2 });
+    expect(replayed).toStrictEqual({ status: "undetermined", replayed: 0, states: 0, reason: checked.reason });
+    expect(replayed.reason).toContain("more than domainLimit (2)");
+  });
+
   it("refuses a limit that is not a positive safe integer and a faults option that is not a boolean", async () => {
     const { subject } = subjectOf();
     for (const name of ["maxReplays", "maxStates", "maxCommands", "maxOutcomes", "domainLimit"] as const) {
