@@ -917,6 +917,52 @@ describe("diagramMachine guards", () => {
     expect(diagram.text).toContain("advance [held until the deploy ends]");
   });
 
+  describe("a nested field", () => {
+    const nestedMachine = (history: c.Schema<unknown>, values: readonly { slot: unknown }[]) => {
+      const State = c.object({ step: c.enum(["start", "script", "done"] as const), history });
+      type S = c.Infer<typeof State>;
+      const Command = c.variants("type", { advance: c.object({}) });
+      return c.machine("nested", {
+        state: State, command: Command,
+        initial: values.map(value => ({ step: "start", history: value })) as never,
+        update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+          advance: () => ({ state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>((state as never as { history: { slot: { $eq: (value: unknown) => never } } }).history.slot.$eq(values[0]!.slot), "done", "script"), state.step), history: (state as never as { history: unknown }).history }, commands: [] }),
+        } as never),
+      });
+    };
+    const draw = (machine: ReturnType<typeof nestedMachine>) => {
+      const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
+      if (diagram.status !== "drawn") throw new Error("expected drawn");
+      return diagram.text;
+    };
+
+    it("is worded by its enum's labels in the arrow and in the guard line", () => {
+      const Slot = c.enum(["a", "b"] as const, { labels: { a: "no field", b: "field (unique)" } }).describe("table shape at checkpoint 0");
+      const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: "a" }, { slot: "b" }]));
+      expect(text).toContain("advance [table shape at checkpoint 0 = no field]");
+      expect(text).toContain("advance [table shape at checkpoint 0 = field (unique)]");
+      expect(text).toContain("%% guard s0 --> s1: advance [table shape at checkpoint 0 = no field]");
+      expect(text).not.toContain("history.slot");
+    });
+
+    it("is named by its description where its values have no labels", () => {
+      const Slot = c.boolean().describe("the table exists at checkpoint 0");
+      const text = draw(nestedMachine(c.object({ slot: Slot }), [{ slot: true }, { slot: false }]));
+      expect(text).toContain("advance [the table exists at checkpoint 0 = true]");
+      expect(text).toContain("advance [the table exists at checkpoint 0 = false]");
+    });
+
+    it("is named through its described parent where it has no description of its own", () => {
+      const text = draw(nestedMachine(c.object({ slot: c.boolean() }).describe("the history"), [{ slot: true }, { slot: false }]));
+      expect(text).toContain("advance [the history (slot) = true]");
+    });
+
+    it("keeps its path where nothing describes it", () => {
+      const text = draw(nestedMachine(c.object({ slot: c.boolean() }), [{ slot: true }, { slot: false }]));
+      expect(text).toContain("advance [history.slot = true]");
+    });
+  });
+
   it("writes no double quote in the guard legend, which Mermaid cannot read inside a state name", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");

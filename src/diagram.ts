@@ -234,6 +234,28 @@ const fieldsOf = (schema: unknown): Fields => {
   }));
 };
 
+// A field below the top level of the state, reached by its dotted path through objects, optionals and records: the enum labels and the description it carries, or, where it has none, the nearest described parent's description followed by the rest of the path (`table shape (A)`). Undefined where the path leaves those schemas or nothing on it describes the field, so the path is written as it is.
+const nestedFieldAt = (schema: unknown, path: string): Fields[string] => {
+  const segments = path.split(".");
+  if (segments.length < 2) return undefined;
+  let current: { kind?: string; shape?: Fields; value?: unknown; schema?: unknown; description?: string; labels?: { readonly [value: string]: string | undefined }; values?: readonly string[] } | undefined = schema as typeof current;
+  let parent: { text: string; rest: number } | undefined;
+  for (const [index, segment] of segments.entries()) {
+    while (current?.kind === "optional") current = { ...(current.schema as typeof current), ...current.description === undefined ? {} : { description: current.description } };
+    const next = current?.kind === "record" ? current.value : (current?.shape as Record<string, unknown> | undefined)?.[segment];
+    if (next === undefined) return undefined;
+    current = next as typeof current;
+    let inner = current;
+    while (inner?.kind === "optional") inner = inner.schema as typeof current;
+    const text = current?.description ?? inner?.description;
+    if (index < segments.length - 1 && text !== undefined) parent = { text, rest: index + 1 };
+  }
+  while (current?.kind === "optional") current = { ...(current.schema as typeof current), ...current.description === undefined ? {} : { description: current.description } };
+  const description = current?.description ?? (parent === undefined ? undefined : `${parent.text} (${segments.slice(parent.rest).join(".")})`);
+  if (description === undefined && current?.labels === undefined) return undefined;
+  return { ...current?.labels === undefined ? {} : { labels: current.labels }, ...current?.values === undefined ? {} : { values: current.values }, ...description === undefined ? {} : { description } };
+};
+
 // Mermaid ends a line at `;` or a newline and a name at a double quote, so a label is written without them.
 // A line of the standalone legend is broken into lines of about this many columns (a Japanese character counts as two), since a flowchart label does not wrap by itself. It breaks after a space or a Japanese punctuation mark, and inside a run only where the run alone is longer than a line.
 const LEGEND_COLUMNS = 60;
@@ -301,10 +323,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const commandFields: Fields = Object.assign({}, ...Object.values((machine.command as { readonly variants?: Record<string, unknown> } | undefined)?.variants ?? {}).map(fieldsOf));
   const guardWords: GuardWords = (path, values) => {
     const key = path.replace(/^(state|command)\./, "");
-    const field = path.startsWith("state.") ? fields[key] : path.startsWith("command.") ? commandFields[key] : undefined;
+    const field = path.startsWith("state.") ? fields[key] ?? nestedFieldAt(machine.state, key) : path.startsWith("command.") ? commandFields[key] : undefined;
     const shown = values.map(value => value === ABSENT ? "absent" : field?.labels?.[value] ?? value);
     const labelled = field?.labels !== undefined && values.every(value => value !== ABSENT && field.labels![value] !== undefined);
-    if (labelled) return shown.join(" | ");
+    // Two nested fields often share their labels (a value per table or per checkpoint), so a nested field's label keeps the description that names the field.
+    if (labelled && (path.startsWith("command.") || fields[key] !== undefined || field?.description === undefined)) return shown.join(" | ");
     return `${field?.description ?? (path.startsWith("state.") ? key : path)} = ${shown.join(" | ")}`;
   };
   // A node is told apart by the view as written (field names included), never by the words drawn in it: two labels may read alike, and a value may hold the `, ` that separates them.
