@@ -31,12 +31,11 @@ Do not offer the flowchart (`--kind decision`) or the entity diagram (`--kind da
 
 Do not draw the counterexample of a mutant (a deliberately broken version of the model that the check was run against): it breaks because it was broken, so it tells the person nothing about their model. Show a timeline only for a violation of the real specification.
 
-**Put it in plain words, and say which words are yours.**
+**Put it in plain words.**
 
 1. **Never paste an identifier as the sentence.** A law's name, a state field, a column or a command name (`scriptReadsPreviousRecords`, `idx`, `tables.A.fp`) means nothing to someone who did not write it. Write a plain sentence first and put the identifier after it in small type or parentheses, so the person can find it again.
 2. **Read the definition before rewording it.** Open the law, the precondition or the `describe` text and the `labels` of an enum, and say what they say. If you cannot tell what a law means from its definition, ask rather than guess.
-3. **Say that the rewording is yours.** Chisel prints names and the rule as written; the plain sentence is something you add. Mark it ("in my words: ...") so the person can tell the tool's output from your reading of it, and so a wrong reading can be corrected.
-4. **Say how sure the check is with fixed words.** Chisel reports one of six certainties. Write each in the language of the conversation, and use one fixed word for each meaning throughout the report, so the same word never stands for two meanings and two words never stand for one.
+3. **Say how sure the check is with fixed words.** Chisel reports one of six certainties. Write each in the language of the conversation, and use one fixed word for each meaning throughout the report, so the same word never stands for two meanings and two words never stand for one.
    - `proved`: shown to hold for every input by a proof.
    - `exhausted`: every value of a finite domain was checked, and the domain is stated, so the claim holds inside it and says nothing outside it. Do not word it as "tried everything", which sounds like it covers more than the domain.
    - `sampled`: only some inputs were checked, so a failure could be missing.
