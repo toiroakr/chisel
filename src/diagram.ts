@@ -71,7 +71,8 @@ function leavesOf(value: unknown, path: string, into: Map<string, string>): void
 }
 
 // How a condition on one leaf of the state or command reads: `path = value`, or in the model's words where the schema gives them.
-type GuardWords = (path: string, values: readonly (string | typeof ABSENT)[]) => string;
+// With `raw`, a value that an enum label words is followed by the value itself in brackets, for the whole condition on the `%% guard` line.
+type GuardWords = (path: string, values: readonly (string | typeof ABSENT)[], raw?: boolean) => string;
 
 interface Taken { readonly leaves: Map<string, string>; readonly edge: number }
 
@@ -177,7 +178,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
     const items: Taken[] = members.flatMap(index => [...sources[index]!.values()].map(source => { const leaves = new Map<string, string>(); leavesOf(source, "", leaves); return { leaves, edge: index }; }));
     const tree = guardTree(items, GUARD_DEPTH);
     if (tree === undefined) continue;
-    const text = (literals: readonly Literal[]): string => literals.map(literal => say(literal.path, literal.values).replace(/^state\./, "")).join(" and ");
+    const text = (literals: readonly Literal[], raw = false): string => literals.map(literal => say(literal.path, literal.values, raw).replace(/^state\./, "")).join(" and ");
     for (const index of members) {
       const own = items.filter(item => item.edge === index);
       const others = items.filter(item => item.edge !== index);
@@ -186,11 +187,12 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       const ranked = clauses.map(clause => ({ clause, text: text(clause) })).sort((a, b) => a.text.length - b.text.length);
       const whole = ranked.map(item => item.text).join(" or ");
       const full = ` [${whole}]`;
-      if (whole.length <= limit) { guards.set(edges[index]!, { shown: full, full }); continue; }
+      const raw = ` [${ranked.map(item => text(item.clause, true)).join(" or ")}]`;
+      if (whole.length <= limit) { guards.set(edges[index]!, { shown: full, full, raw }); continue; }
       const shortest = ranked[0]!.clause;
       const kept = decisive(shortest, others, GUARD_KEPT_FIELDS, own);
       const marker = kept.length < shortest.length ? " and …" : ranked.length > 1 ? " or …" : "";
-      guards.set(edges[index]!, { shown: marker === "" ? full : ` [${text(kept)}${marker}]`, full });
+      guards.set(edges[index]!, { shown: marker === "" ? full : ` [${text(kept)}${marker}]`, full, raw });
     }
   }
   return guards;
@@ -295,6 +297,8 @@ interface Guard {
   readonly shown: string;
   // The whole condition.
   readonly full: string;
+  // The whole condition with the raw value after each label, as the `%% guard` line writes it.
+  readonly raw: string;
 }
 
 export function diagramMachine<State, Command>(specification: MachineSpecification<State, Command>, options: DiagramOptions<State> = {}): Diagram {
@@ -321,10 +325,10 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   };
   // A guard names a field by its description and a value by its enum label, where the model gives them; a field it does not describe keeps its path and value as they are.
   const commandFields: Fields = Object.assign({}, ...Object.values((machine.command as { readonly variants?: Record<string, unknown> } | undefined)?.variants ?? {}).map(fieldsOf));
-  const guardWords: GuardWords = (path, values) => {
+  const guardWords: GuardWords = (path, values, raw = false) => {
     const key = path.replace(/^(state|command)\./, "");
     const field = path.startsWith("state.") ? fields[key] ?? nestedFieldAt(machine.state, key) : path.startsWith("command.") ? commandFields[key] : undefined;
-    const shown = values.map(value => value === ABSENT ? "absent" : field?.labels?.[value] ?? value);
+    const shown = values.map(value => value === ABSENT ? "absent" : field?.labels?.[value] === undefined ? value : raw && field.labels[value] !== value ? `${field.labels[value]} [${value}]` : field.labels[value]!);
     const labelled = field?.labels !== undefined && values.every(value => value !== ABSENT && field.labels![value] !== undefined);
     // Two nested fields often share their labels (a value per table or per checkpoint), so a nested field's label keeps the description that names the field.
     if (labelled && (path.startsWith("command.") || fields[key] !== undefined || field?.description === undefined)) return shown.join(" | ");
@@ -515,7 +519,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // The whole condition of every arrow with one, whether or not the arrow shows it cut: a tool or the skill reads it from here.
   for (const edge of shown) {
     const guard = guards.get(edge);
-    if (guard !== undefined) lines.push(`    %% guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.full}`.replace(/\s+/g, " ")}`);
+    if (guard !== undefined) lines.push(`    %% guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`);
   }
   noteBoxes.forEach((note, index) => { for (const node of note.nodes) lines.push(`    s${node} --> n${index}`); });
   const usesNote = noteBoxes.length > 0 || legendClasses.some(line => line.endsWith(" note"));
