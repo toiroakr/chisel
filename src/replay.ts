@@ -1,5 +1,5 @@
 // Replays the runs of a machine against code that implements the same behaviour, to find where the two drift apart.
-import { listedStarts } from "./initial.js";
+import { startsOf } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
@@ -321,7 +321,9 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return withReach(await replayAll(options.traces));
   }
 
-  for (const start of listedStarts(machine, "replayMachine", domainLimit)) {
+  const starts = startsOf(machine, domainLimit);
+  if (starts.status === "too many") return withReach({ status: "undetermined", replayed: 0, states: 0, reason: starts.reason });
+  for (const start of starts.states) {
     if (contains(start)) continue;
     if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`; continue; }
     remember(start);
