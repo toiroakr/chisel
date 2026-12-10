@@ -964,6 +964,8 @@ describe("what the skill ships", () => {
     expect(step).toContain("describe");
     expect(step).toContain("is not copied into the sentences");
     expect(step).toContain("do not replace the whole condition");
+    expect(step).toContain("[when …]");
+    expect(step).toContain("what must hold for the arrow, not as enough to take it");
   });
 
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
