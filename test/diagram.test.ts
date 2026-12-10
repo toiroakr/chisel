@@ -1036,6 +1036,25 @@ describe("what the skill ships", () => {
     expect(step).toContain("what must hold for the arrow, not as enough to take it");
   });
 
+  it("has the agent put a short summary on the arrow and keep the summary, the cut condition and the whole condition in the hover text and a table", () => {
+    const steps = shipped("SKILL.md");
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
+    expect(step).toContain("a summary of about 20 characters");
+    expect(step).toContain("the text in the brackets of its label in the figure");
+    expect(step).toContain("table or a folded block below the figure");
+    expect(step).toContain("in this order: the sentences first, then the cut condition chisel printed, then the whole condition");
+    const edit = steps.slice(steps.indexOf("**Edit a copy of the raw output"), steps.indexOf("**Say what each condition means.**"));
+    expect(edit).toContain("replace the text in the brackets of each guarded arrow's label with the short summary");
+    expect(edit).toContain("Keep the label chisel printed for the hover text");
+  });
+
+  it("does not tell the agent to announce that its plain wording is its own", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).not.toMatch(/say which words are yours|say that the rewording is yours|in my words|your own wording|say which wording is yours|say the wording is yours|say it is yours/i);
+    expect(steps).toContain("**Read the definition before rewording it.**");
+    expect(steps).toContain("do not replace the whole condition");
+  });
+
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
     const keys = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
     expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
