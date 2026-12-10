@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.4.34
+
+### Patch Changes
+
+- 338cb72: `chisel diagram` words a nested field a condition reads (for example `h0.A`) by its enum labels or its `describe` text, or by the nearest described parent, in the arrows and in the `%% guard` lines, instead of by its path and raw values.
+- 46f4793: `replayMachine` now answers `undetermined`, with the reason `checkMachine` gives, when `initialFrom` holds more candidate starts than `domainLimit`, instead of throwing a `SpecificationError`.
+
 ## 0.4.33
 
 ### Patch Changes
