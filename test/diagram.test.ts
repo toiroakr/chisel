@@ -956,6 +956,18 @@ describe("what the skill ships", () => {
     expect(v.diagramStyle.themeVariables.edgeLabelBackground).toBe("#ffffff");
   });
 
+  it("tells the agent to say what each condition means in words, decoding codes from the specification instead of copying them", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).toContain("**Say what each condition means.**");
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
+    expect(step).toContain("count of the alternatives");
+    expect(step).toContain("describe");
+    expect(step).toContain("is not copied into the sentences");
+    expect(step).toContain("do not replace the whole condition");
+    expect(step).toContain("[when …]");
+    expect(step).toContain("what must hold for the arrow, not as enough to take it");
+  });
+
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
     const keys = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
     expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
