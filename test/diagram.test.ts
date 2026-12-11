@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { iterationsOf } from "../src/model.js";
+import { dotCommentLines } from "../src/diagram.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
@@ -22,6 +23,19 @@ function jobMachine() {
     } as never),
   });
 }
+
+describe("dotCommentLines", () => {
+  it("splits a comment longer than the width into comment lines, since dot refuses a line of tens of thousands of characters", () => {
+    const lines = dotCommentLines("guard s0 --> s1: " + "a ".repeat(3000), 2000);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(line.startsWith("    // ")).toBe(true);
+      expect(line.length).toBeLessThanOrEqual(2000 + 7);
+    }
+    expect(lines.map(line => line.slice(7)).join("")).toBe("guard s0 --> s1: " + "a ".repeat(3000));
+    expect(dotCommentLines("guard s0 --> s1: advance", 2000)).toStrictEqual(["    // guard s0 --> s1: advance"]);
+  });
+});
 
 describe("diagramMachine", () => {
   it("draws the reachable states folded by a view as a Mermaid state diagram", () => {

@@ -59,6 +59,13 @@ export const legendWords = {
   violated: "a red box breaks a law",
 } as const;
 
+// Graphviz stops reading a comment line of some tens of thousands of characters, so a long condition is written as several comment lines that join back into it.
+export function dotCommentLines(text: string, width = 2000): string[] {
+  const lines: string[] = [];
+  for (let at = 0; at === 0 || at < text.length; at += width) lines.push(`    // ${text.slice(at, at + width)}`);
+  return lines;
+}
+
 const GUARD_SOURCE_LIMIT = 20000;
 // A guard longer than the limit the caller gives is cut at its first connective, and the marker says what follows: `and …` more fields of the shortest condition, or `or …` other conditions once it is complete.
 const GUARD_KEPT_FIELDS = 1;
@@ -544,7 +551,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.join("\\n")}"]`);
     for (const edge of shown) {
       const guard = guards.get(edge);
-      if (guard !== undefined) body.push(`    // guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`);
+      if (guard !== undefined) body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`));
     }
     if (legendMode === "inline") body.push("    subgraph cluster_legend {", '        label="legend"; color="#cbd5e1"; style="";', `        ${legendNode}`, "    }");
     return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
