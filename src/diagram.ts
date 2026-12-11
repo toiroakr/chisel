@@ -13,6 +13,7 @@ import type { IterationEntry } from "./model.js";
 import { describeOperand, independentParts, isIteration, iterationEntries, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
 import { describeLiteral, describeRule, describeTerm, isTerm, positionData } from "./rule.js";
 import { DATA } from "./data.js";
+import { diagramStyle } from "./diagram-style.js";
 import { decimalLabel } from "./schema.js";
 import type { DecimalSchema } from "./schema.js";
 import { describeWay, WAY_LIMIT } from "./ways.js";
@@ -58,6 +59,26 @@ export const legendWords = {
   stopped: "a dashed box is also reached when a write fails and the run stops there",
   violated: "a red box breaks a law",
 } as const;
+
+const NODE_COLUMNS = 28;
+const LABEL_COLUMNS = 34;
+const LOOP_COLUMNS = 44;
+
+// A label broken at spaces into lines of at most `width` columns, joined by a dot line break (`\n` centres a line, `\l` aligns it left), the lines after the first led by `indent`. A mark in `keep` is never broken inside.
+export function dotWrapped(text: string, width: number, indent: string, keep: readonly string[] = [], separator = "\\n"): string {
+  const hold = "\u0000";
+  let guarded = text;
+  for (const mark of keep) guarded = guarded.split(mark).join(mark.replaceAll(" ", hold));
+  const lines: string[] = [];
+  let line = "";
+  for (const word of guarded.split(" ")) {
+    const lead = lines.length === 0 ? "" : indent;
+    if (line !== "" && widthOf(`${line} ${word}`) > width) { lines.push(line); line = `${indent}${word}`; continue; }
+    line = line === "" ? `${lead}${word}` : `${line} ${word}`;
+  }
+  lines.push(line);
+  return lines.join(separator).replaceAll(hold, " ");
+}
 
 // Graphviz stops reading a comment line of some tens of thousands of characters, so a long condition is written as several comment lines that join back into it.
 export function dotCommentLines(text: string, width = 2000): string[] {
@@ -519,8 +540,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return ["flowchart LR", ...chains, "    classDef legendMeaning fill:none,stroke:none", ...meanings.some(entry => entry.note === true) ? ["    classDef note fill:#ffc,stroke:#aa3,color:#330"] : [], ...dashed.length > 0 ? ["    classDef stopped stroke-dasharray: 4 4"] : [], ...violated.size > 0 ? ["    classDef violated fill:#fdd,stroke:#c00,color:#600"] : []].join("\n") + "\n";
   })();
   if (options.format !== "mermaid") {
+    const theme = diagramStyle.themeVariables;
+    const font = "Helvetica";
     const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, "'");
     const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
+    const marks = Object.values(loopMark).map(mark => mark.trim());
     const heldBy = new Map<number, string[]>();
     for (const edge of loops) {
       const written = dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`);
@@ -529,31 +553,56 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       const held = heldBy.get(edge.from) ?? [];
       heldBy.set(edge.from, held.includes(line) ? held : [...held, line]);
     }
-    const legendLines = [
-      say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [],
-      ...meanings.filter(entry => entry.id !== "legendNote" && !entry.id.startsWith("legendNote")).map(entry => entry.text),
-      ...loops.length > 0 ? [say("loop")] : [],
-      ...(["failed", "died", "unchanged"] as const).filter(kind => loops.some(edge => edge.kind === kind)).map(kind => `${loopMark[kind]!.trim()}: ${say(kind === "failed" ? "loopsFailed" : kind === "died" ? "loopsDied" : "loopsUnchanged")}`),
-      ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : [],
+    const defaults = [
+      `    node [shape=box, style="rounded,filled", fillcolor="${theme.primaryColor}", color="${theme.primaryBorderColor}", fontcolor="${theme.primaryTextColor}", fontname="${font}", fontsize=14, penwidth=1.3, margin="0.22,0.12"];`,
+      `    edge [color="${theme.lineColor}", fontcolor="${theme.transitionLabelColor}", fontname="${font}", fontsize=12, arrowsize=0.8, penwidth=1.1];`,
     ];
-    const legendNode = `legend [shape=plaintext, style="", label="${legendLines.map(line => `${wrapped(line).split("<br/>").map(part => `${dotText(part)}\\l`).join("")}`).join("")}"]`;
-    const head = ['digraph machine {', '    rankdir=TB; nodesep=0.5; ranksep=0.7;', '    node [shape=box, style="rounded,filled", fillcolor="#eef2ff", color="#6366f1", fontname="Helvetica"];', '    edge [color="#475569", fontname="Helvetica", fontsize=12];'];
-    const standaloneDot = ["digraph legend {", `    ${legendNode.replace("legend [", "legend [fontname=\"Helvetica\", ")}`, "}"].join("\n") + "\n";
+    const keyText = (words: readonly string[]): string => `${words.map(word => dotWrapped(dotText(word), LEGEND_COLUMNS, "  ", [], "\\l")).join("\\l")}\\l`;
+    const standaloneDot = ((): string => {
+      // Every row is three nodes, a sample, a second sample (or nothing) and what it means, and a column is one rank, so the meanings line up whatever the rows are.
+      interface Row { id: string; first: string; second?: { label: string; edge: string }; words: readonly string[] }
+      const rows: Row[] = [{ id: "legendBox", first: "", words: [boxWords.join(" · ")] }];
+      for (const entry of meanings) if (entry.note !== true) rows.push({ id: entry.id, first: "", second: { label: "B", edge: `label="${dotText(entry.sample ?? "")}"` }, words: [entry.text] });
+      if (loops.length > 0) {
+        const kinds = (["failed", "died", "unchanged"] as const).filter(kind => loops.some(edge => edge.kind === kind));
+        rows.push({ id: "legendLoop", first: "", words: [say("loop"), ...kinds.map(kind => `${loopMark[kind]!.trim()}: ${say(kind === "failed" ? "loopsFailed" : kind === "died" ? "loopsDied" : "loopsUnchanged")}`)] });
+      }
+      if (dashed.length > 0) rows.push({ id: "legendStopped", first: ', style="rounded,filled,dashed"', words: [stoppedText] });
+      if (violated.size > 0) rows.push({ id: "legendViolated", first: ', fillcolor="#fdd", color="#c00", fontcolor="#600"', words: [violatedText] });
+      const lines: string[] = [];
+      rows.forEach((row, at) => {
+        const height = Math.max(0.5, row.words.reduce((sum, word) => sum + dotWrapped(word, LEGEND_COLUMNS, "  ").split("\\n").length, 0) * 0.27);
+        const inner = [
+          `        ${row.id}A [label="A", group=a${row.first}]`,
+          row.second === undefined ? `        ${row.id}B [label="", style=invis, width=0.1]` : `        ${row.id}B [label="${row.second.label}"]`,
+          `        ${row.id}M [shape=plaintext, style="", group=m, fixedsize=true, width=7.4, height=${height.toFixed(2)}, margin=0, label="${keyText(row.words)}"]`,
+          row.second !== undefined ? `        ${row.id}A -> ${row.id}B [${row.second.edge}]` : row.id === "legendLoop" ? `        ${row.id}A -> ${row.id}A [label="command", tailport=e, headport=e]` : `        ${row.id}A -> ${row.id}B [style=invis]`,
+          ...row.second === undefined && row.id === "legendLoop" ? [`        ${row.id}A -> ${row.id}B [style=invis]`] : [],
+          `        ${row.id}B -> ${row.id}M [style=invis]`,
+        ];
+        lines.push("    {", "        rank=same;", ...inner, "    }");
+        if (at > 0) lines.push(`    ${rows[at - 1]!.id}A -> ${row.id}A [style=invis, weight=10]`, `    ${rows[at - 1]!.id}M -> ${row.id}M [style=invis, weight=10]`);
+      });
+      return ["digraph legend {", `    rankdir=TB; nodesep=0.4; ranksep=0.35; bgcolor="${theme.background}"; pad=0.3;`, ...defaults, ...lines, "}"].join("\n") + "\n";
+    })();
     if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+    const inlineLegend = [say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [], ...meanings.filter(entry => entry.note !== true).map(entry => entry.text), ...loops.length > 0 ? [say("loop")] : [], ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : []];
+    const roomy = loops.length > 0;
+    const head = ["digraph machine {", `    rankdir=TB; nodesep=${roomy ? 1.6 : 0.7}; ranksep=${roomy ? 1.2 : 0.9}; splines=true; bgcolor="${theme.background}"; pad=0.3;`, ...defaults];
     const body: string[] = [];
     nodeTexts.forEach((text, index) => {
       const style = [violated.has(index) ? 'fillcolor="#fdd", color="#c00", fontcolor="#600"' : "", stopped.has(index) && !violated.has(index) ? 'style="rounded,filled,dashed"' : ""].filter(part => part !== "").join(", ");
-      body.push(`    s${index} [label="${dotText(text)}"${style === "" ? "" : `, ${style}`}]`);
+      body.push(`    s${index} [label="${dotWrapped(dotText(text), NODE_COLUMNS, "")}"${style === "" ? "" : `, ${style}`}]`);
     });
-    body.push('    start [shape=circle, label="", width=0.2, style=filled, fillcolor="#475569"]');
+    body.push(`    start [shape=circle, label="", width=0.2, style=filled, fillcolor="${theme.lineColor}", color="${theme.lineColor}"]`);
     for (const node of startNodes) body.push(`    start -> s${node}`);
-    for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}"]`);
-    for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.join("\\n")}"]`);
+    for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${dotWrapped(`${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`, LABEL_COLUMNS, "")}"]`);
+    for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.map(line => dotWrapped(line, LOOP_COLUMNS, "  ", marks, "\\l")).join("\\l")}\\l", tailport=e, headport=e]`);
     for (const edge of shown) {
       const guard = guards.get(edge);
       if (guard !== undefined) body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`));
     }
-    if (legendMode === "inline") body.push("    subgraph cluster_legend {", '        label="legend"; color="#cbd5e1"; style="";', `        ${legendNode}`, "    }");
+    if (legendMode === "inline") body.push("    subgraph cluster_legend {", `        label="legend"; labeljust=l; style="rounded,filled"; fillcolor="${theme.compositeTitleBackground}"; color="${theme.compositeBorder}"; fontcolor="${theme.primaryTextColor}"; fontname="${font}";`, `        legend [shape=plaintext, style="", label="${keyText(inlineLegend)}"]`, "    }");
     return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
   }
   if (legendMode === "only") return { status: "drawn", text: standalone, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { iterationsOf } from "../src/model.js";
-import { dotCommentLines } from "../src/diagram.js";
+import { dotCommentLines, dotWrapped } from "../src/diagram.js";
+import { diagramStyle } from "../src/diagram-style.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
@@ -34,6 +35,55 @@ describe("dotCommentLines", () => {
     }
     expect(lines.map(line => line.slice(7)).join("")).toBe("guard s0 --> s1: " + "a ".repeat(3000));
     expect(dotCommentLines("guard s0 --> s1: advance", 2000)).toStrictEqual(["    // guard s0 --> s1: advance"]);
+  });
+});
+
+describe("dotWrapped", () => {
+  it("breaks a label at spaces into lines of at most the width, joined by a dot line break, indenting the lines after the first", () => {
+    const text = "advance [how many migrations are already applied = 1 and migration 2 ships a script = false]";
+    const wrapped = dotWrapped(text, 30, "");
+    expect(wrapped.split("\\n").every(line => line.length <= 30)).toBe(true);
+    expect(wrapped.split("\\n").join(" ")).toBe(text);
+    expect(dotWrapped("short", 30, "")).toBe("short");
+    const indented = dotWrapped("a ".repeat(40).trim(), 20, "  ");
+    expect(indented.split("\\n").slice(1).every(line => line.startsWith("  "))).toBe(true);
+  });
+
+  it("never breaks inside a mark such as (effect failed)", () => {
+    const wrapped = dotWrapped("preFailed, rollbackMigration failed (effect failed)", 30, "", ["(effect failed)"]);
+    expect(wrapped).toContain("(effect failed)");
+  });
+});
+
+describe("diagramMachine DOT theme", () => {
+  const drawn = (options: Parameters<typeof v.diagramMachine>[1]) => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase, format: "dot", ...options });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    return diagram;
+  };
+
+  it("takes its colours from the Mermaid theme the diagrams were drawn with", () => {
+    const text = drawn({}).text;
+    const theme = diagramStyle.themeVariables;
+    for (const colour of [theme.primaryColor, theme.primaryBorderColor, theme.primaryTextColor, theme.lineColor]) expect(text).toContain(colour);
+  });
+
+  it("puts a loop on the east side of its box and leaves room for its label, wrapped one command to a line with the lines after the first indented", () => {
+    const text = drawn({ showRefusals: true }).text;
+    const loop = text.split("\n").find(line => /^\s*s1 -> s1 /.test(line))!;
+    expect(loop).toContain("tailport=e");
+    expect(loop).toContain("headport=e");
+    expect(loop).toContain("\\l");
+    expect(text).toMatch(/nodesep=1\.[0-9]/);
+  });
+
+  it("draws the standalone legend as a key of samples in the same theme: a box, an arrow, a loop", () => {
+    const legend = drawn({ legend: "only" }).text;
+    expect(legend.startsWith("digraph legend {")).toBe(true);
+    expect(legend).toContain("rankdir=TB");
+    expect(legend).toContain(diagramStyle.themeVariables.primaryColor);
+    expect(legend).toMatch(/legendLoopA -> legendLoopA \[label="command"/);
+    expect(legend).toMatch(/legendArrowA -> legendArrowB \[label="command"/);
   });
 });
 
@@ -70,7 +120,7 @@ describe("diagramMachine", () => {
     expect(loops).toHaveLength(1);
     expect(loops[0]).toMatch(/receive /);
     expect(loops[0]).toMatch(/allocate [^\n]*\(no change\)/);
-    expect(loops[0]).toContain("\\n");
+    expect(loops[0]).toContain("\\l");
     expect(loops[0]).not.toMatch(/\(no change\) \(no change\)/);
     expect(diagram.text).not.toContain("fillcolor=\"#ffc\"");
     expect(diagram.text).not.toContain("%% stays");
