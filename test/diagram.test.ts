@@ -1036,6 +1036,26 @@ describe("what the skill ships", () => {
     expect(step).toContain("what must hold for the arrow, not as enough to take it");
   });
 
+  it("has the agent draw the figure and its legend as chisel prints them, with the summaries beside the figure and not on the arrows", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).toContain("**The language of the figure comes from the specification, not from you.**");
+    expect(steps).toContain("Do not translate, shorten or reword anything in the figure or its legend");
+    expect(steps).toContain("overlapping or ambiguous");
+    expect(steps).toContain("**Draw `figure.mmd` as chisel wrote it.**");
+    expect(steps).toContain("do not translate it yourself");
+    expect(steps).not.toMatch(/Translate the values|replace the text in the brackets|summary of about 20 characters|Edit a copy of the raw output/);
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
+    expect(step).toContain("They go beside the figure, not on the arrows, and the hover text does not have to carry them");
+    expect(step).toContain("do not coin a domain term it does not use");
+  });
+
+  it("does not tell the agent to announce that its plain wording is its own", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).not.toMatch(/say which words are yours|say that the rewording is yours|in my words|your own wording|say which wording is yours|say the wording is yours|say it is yours/i);
+    expect(steps).toContain("**Read the definition before rewording it.**");
+    expect(steps).toContain("do not replace the whole condition");
+  });
+
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
     const keys = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
     expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
