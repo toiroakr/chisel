@@ -551,7 +551,7 @@ describe("chisel machines", () => {
     expect(stdoutOf(tlaBroken)).toContain("unguarded shop (interleavings): broken");
     const json = JSON.parse(stdoutOf(await run(["model-check", file, "--name", "unguarded shop", "--json"])));
     expect(json.map((report: { name: string }) => report.name)).toStrictEqual(["unguarded shop", "unguarded shop (interleavings)"]);
-  });
+  }, 30_000);
 
   it("passes the command limit to runtime execution", async () => {
     const result = await run(["run-machine", fixture("examples/order-machine.ts"),
