@@ -157,7 +157,7 @@ describe("chisel machines", () => {
     const dot = await run(["diagram", file, "--view", "phase"]);
     expect(dot.exitCode).toBe(0);
     expect(stdoutOf(dot)).toMatch(/^digraph machine \{/);
-    expect(stdoutOf(dot)).toMatch(/s1 -> s1 \[label="receive/);
+    expect(stdoutOf(dot)).toMatch(/s1 -> s1 \[label=" receive/);
     expect(stdoutOf(dot)).not.toContain("stateDiagram-v2");
   });
 

@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { iterationsOf } from "../src/model.js";
-import { dotCommentLines, dotWrapped } from "../src/diagram.js";
-import { diagramStyle } from "../src/diagram-style.js";
+import { deepestBoxes, dotCommentLines, dotPadded, dotWrapped } from "../src/diagram.js";
+import { dotStyle } from "../src/diagram-dot-style.js";
+import { dotAvailable, labelProblems } from "./support/dot-layout.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
@@ -55,35 +56,185 @@ describe("dotWrapped", () => {
   });
 });
 
+function phasesMachine() {
+  const State = c.object({ phase: c.enum(["first", "middle", "last"] as const) });
+  const Command = c.variants("type", { next: c.object({}) });
+  return c.machine("phases", {
+    state: State, command: Command, initial: [{ phase: "first" }],
+    update: (state: any) => ({ state: { phase: c.choose<"first" | "middle" | "last">(state.phase.$eq("first"), "middle", c.choose<"first" | "middle" | "last">(state.phase.$eq("middle"), "last", state.phase)) }, commands: [] }),
+  } as never) as never;
+}
+
+function stagesMachine() {
+  const State = c.object({ phase: c.enum(["a", "b", "broken"] as const) });
+  const Command = c.variants("type", { next: c.object({}) });
+  return c.machine("stages", {
+    state: State, command: Command, initial: [{ phase: "a" }],
+    update: (_state, command) => c.matchValue<typeof Command, never>(Command, command, {
+      next: () => ({ effects: [c.effect("script", { phase: "b" as const }, { failure: { phase: "broken" as const } })] }),
+    } as never),
+  });
+}
+
 describe("diagramMachine DOT theme", () => {
-  const drawn = (options: Parameters<typeof v.diagramMachine>[1]) => {
-    const diagram = v.diagramMachine(orderSpecification, { view: byPhase, format: "dot", ...options });
+  const drawn = (options: v.DiagramOptions<any>, specification: v.MachineSpecification<any, any> = orderSpecification) => {
+    const diagram = v.diagramMachine(specification, { view: byPhase, format: "dot", ...options });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     return diagram;
   };
+  const phased = (options: v.DiagramOptions<any> = {}) => drawn({ view: (state: { phase: string }) => state.phase, ...options }, v.specifyMachine(phasesMachine(), {}) as never);
+  const lineOf = (text: string, id: string): string => text.split("\n").find(line => new RegExp(`^\\s*${id} \\[`).test(line))!;
+  const fillOf = (line: string): string => /fillcolor="([^"]+)"/.exec(line)![1]!;
 
-  it("takes its colours from the Mermaid theme the diagrams were drawn with", () => {
-    const text = drawn({}).text;
-    const theme = diagramStyle.themeVariables;
-    for (const colour of [theme.primaryColor, theme.primaryBorderColor, theme.primaryTextColor, theme.lineColor]) expect(text).toContain(colour);
+  it("colours a box by what the model says of it: where the machine starts, a state it passes through, and an end with no command leaving it", () => {
+    const text = phased().text;
+    const [first, middle, last] = ["s0", "s1", "s2"].map(id => lineOf(text, id));
+    expect(first).toContain('label="first"');
+    expect(fillOf(first!)).toBe(dotStyle.roles.initial.fill.join(":"));
+    expect(fillOf(middle!)).toBe(dotStyle.roles.middle.fill.join(":"));
+    expect(fillOf(last!)).toBe(dotStyle.roles.terminal.fill.join(":"));
+    expect(first).toContain(`color="${dotStyle.roles.initial.border}"`);
+    expect(last).toContain(`color="${dotStyle.roles.terminal.border}"`);
   });
 
-  it("puts a loop on the east side of its box and leaves room for its label, wrapped one command to a line with the lines after the first indented", () => {
+  it("treats a box that only loops back to itself as an end, since no command moves the machine out of it", () => {
     const text = drawn({ showRefusals: true }).text;
-    const loop = text.split("\n").find(line => /^\s*s1 -> s1 /.test(line))!;
+    expect(fillOf(lineOf(text, "s0"))).toBe(dotStyle.roles.initial.fill.join(":"));
+    expect(fillOf(lineOf(text, "s1"))).toBe(dotStyle.roles.terminal.fill.join(":"));
+  });
+
+  it("paints a box that breaks a law red whatever else it is", () => {
+    const broken = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] });
+    const text = drawn({}, broken).text;
+    const issued = lineOf(text, "s1");
+    expect(fillOf(issued)).toBe(dotStyle.roles.violated.fill.join(":"));
+    expect(issued).toContain(`color="${dotStyle.roles.violated.border}"`);
+    expect(issued).toContain(`fontcolor="${dotStyle.roles.violated.text}"`);
+  });
+
+  it("draws a box the machine is also left in when a write fails with a dashed outline and keeps the colour of its role (here a box a command still leaves), and the arrow that leads there red", () => {
+    const text = drawn({ view: (state: { phase: string }) => state.phase }, v.specifyMachine(stagesMachine(), {}) as never).text;
+    const broken = lineOf(text, "s2");
+    expect(broken).toContain('label="broken"');
+    expect(broken).toContain('style="rounded,filled,dashed"');
+    expect(fillOf(broken)).toBe(dotStyle.roles.middle.fill.join(":"));
+    const failedArrow = text.split("\n").find(line => /^\s*s0 -> s2 /.test(line))!;
+    expect(failedArrow).toContain(`color="${dotStyle.failed.line}"`);
+  });
+
+  it("starts the arrow from a dot in the colour of the initial box and writes every font as a list of monospaced fonts, the slab-footed one first, that ends in the generic monospace", () => {
+    const text = phased().text;
+    expect(lineOf(text, "start")).toContain(`fillcolor="${dotStyle.roles.initial.border}"`);
+    expect(dotStyle.font).toBe("IBM Plex Mono, JetBrains Mono, SF Mono, Menlo, monospace");
+    expect(text).toContain(`fontname="${dotStyle.font}"`);
+    expect(text).toContain(`bgcolor="#ffffff"`);
+    expect(text).not.toMatch(/fontname="(?!IBM Plex Mono, )/);
+  });
+
+  it("keeps every line of a label off the line it is drawn beside with a space on each side, since Graphviz has no padding for an edge label", () => {
+    const text = drawn({ showRefusals: true }).text;
+    const arrow = text.split("\n").find(line => /^\s*s0 -> s1 /.test(line))!;
+    expect(arrow).toContain('label=" submit "');
+    const loop = text.split("\n").find(line => /^\s*s0 -> s0 /.test(line))!;
+    const lines = /label="([^"]*)"/.exec(loop)![1]!.split("\\l").filter(line => line !== "");
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line.startsWith(" ")).toBe(true);
+  });
+
+  it("puts a loop on the east side of its box, one command to a line with the lines after the first indented", () => {
+    const text = drawn({ showRefusals: true }).text;
+    const loop = text.split("\n").find(line => /^\s*s0 -> s0 /.test(line))!;
     expect(loop).toContain("tailport=e");
     expect(loop).toContain("headport=e");
     expect(loop).toContain("\\l");
     expect(text).toMatch(/nodesep=1\.[0-9]/);
   });
 
-  it("draws the standalone legend as a key of samples in the same theme: a box, an arrow, a loop", () => {
-    const legend = drawn({ legend: "only" }).text;
+  it("puts the loop of a box in the deepest rank below it, where nothing else comes in or leaves", () => {
+    const text = drawn({ showRefusals: true }).text;
+    const loop = text.split("\n").find(line => /^\s*s1 -> s1 /.test(line))!;
+    expect(loop).toContain("tailport=s");
+    expect(loop).toContain("headport=s");
+  });
+
+  it("draws the standalone legend as a key of samples in the same colours, one row for each colour the figure uses", () => {
+    const legend = phased({ legend: "only" }).text;
     expect(legend.startsWith("digraph legend {")).toBe(true);
     expect(legend).toContain("rankdir=TB");
-    expect(legend).toContain(diagramStyle.themeVariables.primaryColor);
-    expect(legend).toMatch(/legendLoopA -> legendLoopA \[label="command"/);
+    expect(legend).toContain(`fontname="${dotStyle.font}"`);
+    expect(fillOf(lineOf(legend, "legendBoxA"))).toBe(dotStyle.roles.middle.fill.join(":"));
+    expect(fillOf(lineOf(legend, "legendInitialA"))).toBe(dotStyle.roles.initial.fill.join(":"));
+    expect(fillOf(lineOf(legend, "legendTerminalA"))).toBe(dotStyle.roles.terminal.fill.join(":"));
+    expect(legend).toContain(v.legendWords.initial.slice(0, 30));
+    expect(legend).toContain(v.legendWords.terminal.slice(0, 30));
     expect(legend).toMatch(/legendArrowA -> legendArrowB \[label="command"/);
+  });
+
+  it("draws the legend of a figure with loops with the loop sample in the loop colour, and a row for the colour a violated box has", () => {
+    const broken = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] });
+    const legend = drawn({ legend: "only", showRefusals: true }, broken).text;
+    expect(legend).toMatch(/legendLoopA -> legendLoopA \[label=" command "/);
+    expect(legend).toContain(`color="${dotStyle.loop.line}"`);
+    expect(fillOf(lineOf(legend, "legendViolatedA"))).toBe(dotStyle.roles.violated.fill.join(":"));
+  });
+
+  it("leaves out the row of a colour the figure does not use", () => {
+    const legend = drawn({ legend: "only" }, v.specifyMachine(jobMachine(), {}) as never).text;
+    expect(legend).not.toContain("legendViolatedA");
+    const plain = phased({ legend: "only" }).text;
+    expect(plain).not.toContain("legendViolatedA");
+    expect(plain).not.toContain("legendStoppedA");
+  });
+});
+
+describe("dotPadded", () => {
+  it("puts a space on each side of every line, whichever line break ends it", () => {
+    expect(dotPadded("one\\ntwo")).toBe(" one \\n two ");
+    expect(dotPadded("one\\l  two\\l")).toBe(" one \\l   two \\l");
+  });
+});
+
+describe("deepestBoxes", () => {
+  const arrows = (...pairs: [number, number][]) => pairs.map(([from, to]) => ({ from, to }));
+
+  it("is the boxes in the last rank, ranked by the longest way from a start", () => {
+    expect([...deepestBoxes(3, arrows([0, 1], [1, 2]), [0])]).toStrictEqual([2]);
+    expect([...deepestBoxes(3, arrows([0, 1], [0, 2], [1, 2]), [0])]).toStrictEqual([2]);
+  });
+
+  it("ignores an arrow back to a box on the way to it, which Graphviz draws against the flow", () => {
+    expect([...deepestBoxes(3, arrows([0, 1], [0, 2], [1, 2], [2, 1]), [0])]).toStrictEqual([2]);
+  });
+
+  it("names every box of the last rank", () => {
+    expect([...deepestBoxes(3, arrows([0, 1], [0, 2]), [0])].sort()).toStrictEqual([1, 2]);
+  });
+
+  it("is empty where every box is in one rank, since a loop then has no rank to hang below", () => {
+    expect([...deepestBoxes(2, [], [0, 1])]).toStrictEqual([]);
+  });
+});
+
+describe.skipIf(!dotAvailable)("diagramMachine DOT layout", () => {
+  const specifications: [string, v.MachineSpecification<any, any>, v.DiagramOptions<any>][] = [
+    ["a machine with loops", orderSpecification, { view: byPhase, showRefusals: true }],
+    ["a chain of phases", v.specifyMachine(phasesMachine(), {}) as never, { view: (state: { phase: string }) => state.phase }],
+    ["a machine whose write can fail", v.specifyMachine(stagesMachine(), {}) as never, { view: (state: { phase: string }) => state.phase }],
+    ["a machine without a view", orderSpecification, { showRefusals: true }],
+  ];
+
+  for (const [name, specification, options] of specifications) {
+    it(`draws no label struck by an arrow or laid over a box or another label (${name})`, () => {
+      const diagram = v.diagramMachine(specification, { ...options, format: "dot", legend: "none" });
+      if (diagram.status !== "drawn") throw new Error("expected drawn");
+      expect(labelProblems(diagram.text)).toStrictEqual([]);
+    });
+  }
+
+  it("draws the standalone legend with no text laid over a box or another text", () => {
+    const diagram = v.diagramMachine(orderSpecification, { view: byPhase, format: "dot", legend: "only", showRefusals: true });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(labelProblems(diagram.text)).toStrictEqual([]);
   });
 });
 
@@ -111,10 +262,10 @@ describe("diagramMachine", () => {
     const diagram = v.diagramMachine(orderSpecification, { view: byPhase, format: "dot", showRefusals: true });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.startsWith("digraph ")).toBe(true);
-    expect(diagram.text).toContain('s0 [label="draft"]');
-    expect(diagram.text).toContain('s1 [label="issued"]');
+    expect(diagram.text).toContain('s0 [label="draft", ');
+    expect(diagram.text).toContain('s1 [label="issued", ');
     expect(diagram.text).toContain("start -> s0");
-    expect(diagram.text).toMatch(/s0 -> s1 \[label="submit"\]/);
+    expect(diagram.text).toMatch(/s0 -> s1 \[label=" submit "\]/);
     // receive and the refused allocate both stay in issued: one loop arrow carries both, one command to a line.
     const loops = diagram.text.split("\n").filter(line => /^\s*s1 -> s1 /.test(line));
     expect(loops).toHaveLength(1);
@@ -1122,7 +1273,7 @@ describe("what the skill ships", () => {
   });
 
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
-    const keys = ["plain", "fields", "arrow", "guards", "cut", "counterexample", "loop", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
+    const keys = ["plain", "initial", "terminal", "fields", "arrow", "guards", "cut", "counterexample", "loop", "loops", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
     expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
     const options = { view: byPhase, legend: "only" as const, showRefusals: true };
     const machine = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] });
