@@ -7,6 +7,8 @@ import * as v from "../src/verification.js";
 import { runMachineOutcomes } from "../src/machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
+const mermaidMachine: typeof v.diagramMachine = (specification, options = {}) => v.diagramMachine(specification, { ...options, format: "mermaid" });
+
 const STEPS = ["a", "b", "c"] as const;
 type Step = typeof STEPS[number];
 
@@ -71,7 +73,7 @@ describe("diagramMachine arrows and guards against the runner", () => {
   it("takes, for every state the runner can start from, exactly the arrow whose guard holds, to the box the runner reaches", () => {
     fc.assert(fc.property(table, rows => {
       const machine = flagMachine(rows);
-      const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
+      const diagram = mermaidMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
       if (diagram.status !== "drawn") throw new Error("expected drawn");
       const { boxes, arrows } = readDiagram(diagram.text);
       const startBox = [...boxes].find(([, text]) => text === "start")![0];
@@ -103,7 +105,7 @@ describe("emitted Mermaid parses", () => {
 
   it("parses the state diagram of a machine with guards, loops and the guard legend", async () => {
     await fc.assert(fc.asyncProperty(table, async rows => {
-      const diagram = v.diagramMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
+      const diagram = mermaidMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
       if (diagram.status !== "drawn") throw new Error("expected drawn");
       await parses(diagram.text);
     }), { numRuns: 30 });
@@ -118,8 +120,8 @@ describe("emitted Mermaid parses", () => {
         run: () => ({ effects: [c.effect("script", { label: "done" as const }, { failure: state })] }),
       } as never),
     });
-    const stopped = v.diagramMachine(v.specifyMachine(failing, {}), { view: (state: { label: string }) => state.label });
-    const violated = v.diagramMachine(v.specifyMachine(failing, { invariants: [c.invariant<{ label: string }>("never done", state => state.label.$ne("done"))] }), { view: (state: { label: string }) => state.label });
+    const stopped = mermaidMachine(v.specifyMachine(failing, {}), { view: (state: { label: string }) => state.label });
+    const violated = mermaidMachine(v.specifyMachine(failing, { invariants: [c.invariant<{ label: string }>("never done", state => state.label.$ne("done"))] }), { view: (state: { label: string }) => state.label });
     if (stopped.status !== "drawn" || violated.status !== "drawn") throw new Error("expected drawn");
     expect(violated.violations.length).toBeGreaterThan(0);
     await parses(stopped.text);
@@ -130,7 +132,7 @@ describe("emitted Mermaid parses", () => {
     const words = { plain: '`phase` is a "quoted"; state', arrow: "矢印の先へ移る。これは、とても長い説明で、折り返しが必要になるほどの長さがあります。", guards: "when a = b; and c", cut: "…", loops: "same", stopped: "dashed", violated: "red", counterexample: "N" };
     await fc.assert(fc.asyncProperty(table, async rows => {
       for (const legendText of [undefined, words]) {
-        const diagram = v.diagramMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legend: "only", ...legendText === undefined ? {} : { legendText } });
+        const diagram = mermaidMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legend: "only", ...legendText === undefined ? {} : { legendText } });
         if (diagram.status !== "drawn") throw new Error("expected drawn");
         await parses(diagram.legend);
       }
@@ -139,7 +141,7 @@ describe("emitted Mermaid parses", () => {
 
   it("parses the order machine's diagram, with and without its legend", async () => {
     for (const legend of [true, false]) {
-      const diagram = v.diagramMachine(orderSpecification, { view: (state: { phase: string }) => state.phase, legend, showRefusals: true });
+      const diagram = mermaidMachine(orderSpecification, { view: (state: { phase: string }) => state.phase, legend, showRefusals: true });
       if (diagram.status !== "drawn") throw new Error("expected drawn");
       await parses(diagram.text);
     }

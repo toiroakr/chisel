@@ -38,6 +38,8 @@ export interface DiagramOptions<State> {
   readonly legend?: boolean | "inline" | "none" | "only";
   // The legend's wording, to replace the English default: `fields` is the line that says what the values in a box are.
   readonly legendText?: { readonly [Key in keyof typeof legendWords]?: string };
+  // The language the diagram is written in (default "dot"): Graphviz DOT, where a command that leaves a box as it is is one loop arrow on that box, or a Mermaid state diagram, where it is listed in a yellow box beside it since Mermaid draws a loop cut off from its box.
+  readonly format?: "dot" | "mermaid";
 }
 
 // The legend's English wording, by the keys `legendText` takes: what `chisel diagram --legend-words` prints for a translator to start from. `{fields}` in `fields` stands for the list of the box's fields, which only the machine knows.
@@ -48,6 +50,7 @@ export const legendWords = {
   guards: "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold",
   cut: "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow",
   counterexample: "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step",
+  loop: "an arrow that leaves a box and returns to it lists the commands that leave that box as it is, one to a line; a bare command name is one that changed only what the view hides",
   loops: "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides",
   loopsFailed: "the write (effect) of the command failed, and the machine stays in this box",
   loopsDied: "the process died, and the machine stays in this box",
@@ -508,6 +511,44 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     if (violated.size > 0) chains.push(`    ${sample("legendViolatedSample", "A", "violated")} ~~~ ${filler("legendViolatedFill")} ~~~ ${meaning("legendViolated", violatedText)}`);
     return ["flowchart LR", ...chains, "    classDef legendMeaning fill:none,stroke:none", ...meanings.some(entry => entry.note === true) ? ["    classDef note fill:#ffc,stroke:#aa3,color:#330"] : [], ...dashed.length > 0 ? ["    classDef stopped stroke-dasharray: 4 4"] : [], ...violated.size > 0 ? ["    classDef violated fill:#fdd,stroke:#c00,color:#600"] : []].join("\n") + "\n";
   })();
+  if (options.format !== "mermaid") {
+    const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, "'");
+    const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
+    const heldBy = new Map<number, string[]>();
+    for (const edge of loops) {
+      const written = dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`);
+      const mark = loopMark[edge.kind] ?? "";
+      const line = `${counterexampleOf(edge)}${written}${mark !== "" && written.endsWith(mark) ? "" : mark}`;
+      const held = heldBy.get(edge.from) ?? [];
+      heldBy.set(edge.from, held.includes(line) ? held : [...held, line]);
+    }
+    const legendLines = [
+      say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [],
+      ...meanings.filter(entry => entry.id !== "legendNote" && !entry.id.startsWith("legendNote")).map(entry => entry.text),
+      ...loops.length > 0 ? [say("loop")] : [],
+      ...(["failed", "died", "unchanged"] as const).filter(kind => loops.some(edge => edge.kind === kind)).map(kind => `${loopMark[kind]!.trim()}: ${say(kind === "failed" ? "loopsFailed" : kind === "died" ? "loopsDied" : "loopsUnchanged")}`),
+      ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : [],
+    ];
+    const legendNode = `legend [shape=plaintext, style="", label="${legendLines.map(line => `${wrapped(line).split("<br/>").map(part => `${dotText(part)}\\l`).join("")}`).join("")}"]`;
+    const head = ['digraph machine {', '    rankdir=TB; nodesep=0.5; ranksep=0.7;', '    node [shape=box, style="rounded,filled", fillcolor="#eef2ff", color="#6366f1", fontname="Helvetica"];', '    edge [color="#475569", fontname="Helvetica", fontsize=12];'];
+    const standaloneDot = ["digraph legend {", `    ${legendNode.replace("legend [", "legend [fontname=\"Helvetica\", ")}`, "}"].join("\n") + "\n";
+    if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+    const body: string[] = [];
+    nodeTexts.forEach((text, index) => {
+      const style = [violated.has(index) ? 'fillcolor="#fdd", color="#c00", fontcolor="#600"' : "", stopped.has(index) && !violated.has(index) ? 'style="rounded,filled,dashed"' : ""].filter(part => part !== "").join(", ");
+      body.push(`    s${index} [label="${dotText(text)}"${style === "" ? "" : `, ${style}`}]`);
+    });
+    body.push('    start [shape=circle, label="", width=0.2, style=filled, fillcolor="#475569"]');
+    for (const node of startNodes) body.push(`    start -> s${node}`);
+    for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}"]`);
+    for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.join("\\n")}"]`);
+    for (const edge of shown) {
+      const guard = guards.get(edge);
+      if (guard !== undefined) body.push(`    // guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`);
+    }
+    if (legendMode === "inline") body.push("    subgraph cluster_legend {", '        label="legend"; color="#cbd5e1"; style="";', `        ${legendNode}`, "    }");
+    return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+  }
   if (legendMode === "only") return { status: "drawn", text: standalone, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };
   const lines = ["stateDiagram-v2", ...legend];
   nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));

@@ -152,9 +152,18 @@ describe("chisel machines", () => {
     expect(json.exitCode).toBe(0);
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ machine: "order fulfillment", verdict: "held", sensitivity: { total: expect.any(Number) } }]);
   });
-  it("draws a machine as a Mermaid state diagram with diagram, folding by --view", async () => {
+  it("draws a machine as a Graphviz DOT state diagram by default, with a command that leaves a box as one loop arrow", async () => {
     const file = fixture("examples/order-machine.spec.ts");
-    const folded = await run(["diagram", file, "--view", "phase"]);
+    const dot = await run(["diagram", file, "--view", "phase"]);
+    expect(dot.exitCode).toBe(0);
+    expect(stdoutOf(dot)).toMatch(/^digraph machine \{/);
+    expect(stdoutOf(dot)).toMatch(/s1 -> s1 \[label="receive/);
+    expect(stdoutOf(dot)).not.toContain("stateDiagram-v2");
+  });
+
+  it("draws a machine as a Mermaid state diagram with diagram --format mermaid, folding by --view", async () => {
+    const file = fixture("examples/order-machine.spec.ts");
+    const folded = await run(["diagram", file, "--format", "mermaid", "--view", "phase"]);
     expect(folded.exitCode).toBe(0);
     expect(stdoutOf(folded)).toContain("stateDiagram-v2");
     expect(stdoutOf(folded)).toContain('state "draft" as');
@@ -167,7 +176,7 @@ describe("chisel machines", () => {
     expect(typo.exitCode).toBe(1);
     const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.mmd");
     try {
-      expect((await run(["diagram", file, "--view", "phase", "--out", out])).exitCode).toBe(0);
+      expect((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--out", out])).exitCode).toBe(0);
       expect(await readFile(out, "utf8")).toContain("stateDiagram-v2");
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
@@ -175,29 +184,29 @@ describe("chisel machines", () => {
     const file = fixture("examples/order-machine.spec.ts");
     const dir = await mkdtemp(join(tmpdir(), "chisel-legend-"));
     try {
-      const only = await run(["diagram", file, "--view", "phase", "--legend", "only"]);
+      const only = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "only"]);
       expect(only.exitCode).toBe(0);
       expect(stdoutOf(only)).toMatch(/^flowchart LR/);
       expect(stdoutOf(only)).not.toContain("stateDiagram-v2");
-      const none = await run(["diagram", file, "--view", "phase", "--legend", "none"]);
+      const none = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "none"]);
       expect(stdoutOf(none)).toContain("stateDiagram-v2");
       expect(stdoutOf(none)).not.toContain("legend");
       const words = join(dir, "words.json");
       await writeFile(words, JSON.stringify({ arrow: "矢印の先へ移る" }));
       const figure = join(dir, "figure.mmd");
       const legend = join(dir, "legend.mmd");
-      expect((await run(["diagram", file, "--view", "phase", "--legend", "none", "--legend-out", legend, "--legend-text", words, "--out", figure])).exitCode).toBe(0);
+      expect((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "none", "--legend-out", legend, "--legend-text", words, "--out", figure])).exitCode).toBe(0);
       expect(await readFile(figure, "utf8")).not.toContain("legend");
       expect(await readFile(legend, "utf8")).toContain("矢印の先へ移る");
       await writeFile(words, JSON.stringify({ arow: "typo" }));
-      const typo = await run(["diagram", file, "--view", "phase", "--legend-text", words]);
+      const typo = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend-text", words]);
       expect(typo.exitCode).toBe(1);
       expect(String(typo.error?.message)).toMatch(/unknown key "arow"/);
       await writeFile(words, JSON.stringify({ shared: "heading" }));
-      expect(String((await run(["diagram", file, "--view", "phase", "--legend-text", words])).error?.message)).toMatch(/unknown key "shared"/);
+      expect(String((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend-text", words])).error?.message)).toMatch(/unknown key "shared"/);
       await writeFile(words, JSON.stringify({ arrow: 3 }));
-      expect(String((await run(["diagram", file, "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
-      const missing = await run(["diagram", file, "--legend-text", join(dir, "missing.json")]);
+      expect(String((await run(["diagram", file, "--format", "mermaid", "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
+      const missing = await run(["diagram", file, "--format", "mermaid", "--legend-text", join(dir, "missing.json")]);
       expect(missing.exitCode).toBe(1);
       expect(String(missing.error?.message)).toMatch(/--legend-text .*missing\.json/);
     } finally { await rm(dir, { recursive: true, force: true }); }

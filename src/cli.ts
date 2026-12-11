@@ -441,10 +441,11 @@ const diagramCommand = defineCommand({
     behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
+    format: arg(z.enum(["dot", "mermaid"]).default("dot"), { description: "The language of a state diagram: Graphviz DOT (dot, draw it with `dot -Tsvg`), where a command that leaves a box as it is is one loop arrow on that box, or Mermaid (mermaid), where it is listed in a yellow box beside the box" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
     legend: arg(z.enum(["inline", "none", "only"]).default("inline"), { description: "Where the legend of a state diagram goes: inside the figure (inline), left out (none), or alone as a diagram of its own (only), to be drawn as a separate image" }),
     legendOut: arg(z.string().optional(), { description: "Also write the legend of a state diagram, as a diagram of its own, to this file (with --legend none the figure then has none)" }),
-    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, fields, arrow, guards, cut, counterexample, loops, loopsFailed, loopsDied, loopsUnchanged, stopped, violated)" }),
+    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, fields, arrow, guards, cut, counterexample, loop, loops, loopsFailed, loopsDied, loopsUnchanged, stopped, violated)" }),
     guardLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most characters of a condition on an arrow of a state diagram (default: no limit, the whole condition). A longer one is cut to the first fields of its shortest case and marked with 'and …' where more fields of that case are left out and 'or …' where other cases are; the %% guard line of the arrow keeps the whole condition" }),
     maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
@@ -546,7 +547,7 @@ const diagramCommand = defineCommand({
     const legends: string[] = [];
     const drawn = machines.map(declaration => {
       const diagram = diagramMachine(declaration, {
-        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend,
+        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend, format: args.format,
         ...legendText === undefined ? {} : { legendText },
         ...args.guardLimit === undefined ? {} : { guardLimit: args.guardLimit },
         ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
