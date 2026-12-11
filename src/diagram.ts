@@ -60,6 +60,11 @@ export const legendWords = {
   violated: "a red box breaks a law",
 } as const;
 
+const FAILED_COLOR = "#dc2626";
+const FAILED_TEXT = "#991b1b";
+const DIED_COLOR = "#64748b";
+const LOOP_COLOR = "#d97706";
+const LOOP_TEXT = "#92400e";
 const NODE_COLUMNS = 28;
 const LABEL_COLUMNS = 34;
 const LOOP_COLUMNS = 44;
@@ -554,8 +559,8 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       heldBy.set(edge.from, held.includes(line) ? held : [...held, line]);
     }
     const defaults = [
-      `    node [shape=box, style="rounded,filled", fillcolor="${theme.primaryColor}", color="${theme.primaryBorderColor}", fontcolor="${theme.primaryTextColor}", fontname="${font}", fontsize=14, penwidth=1.3, margin="0.22,0.12"];`,
-      `    edge [color="${theme.lineColor}", fontcolor="${theme.transitionLabelColor}", fontname="${font}", fontsize=12, arrowsize=0.8, penwidth=1.1];`,
+      `    node [shape=box, style="rounded,filled", fillcolor="${theme.primaryColor}:#dfe5ff", gradientangle=270, color="${theme.primaryBorderColor}", fontcolor="${theme.primaryTextColor}", fontname="${font}", fontsize=15, penwidth=1.8, margin="0.28,0.16"];`,
+      `    edge [color="${theme.lineColor}", fontcolor="${theme.transitionLabelColor}", fontname="${font}", fontsize=12, arrowsize=0.9, penwidth=1.5];`,
     ];
     const keyText = (words: readonly string[]): string => `${words.map(word => dotWrapped(dotText(word), LEGEND_COLUMNS, "  ", [], "\\l")).join("\\l")}\\l`;
     const standaloneDot = ((): string => {
@@ -576,7 +581,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
           `        ${row.id}A [label="A", group=a${row.first}]`,
           row.second === undefined ? `        ${row.id}B [label="", style=invis, width=0.1]` : `        ${row.id}B [label="${row.second.label}"]`,
           `        ${row.id}M [shape=plaintext, style="", group=m, fixedsize=true, width=7.4, height=${height.toFixed(2)}, margin=0, label="${keyText(row.words)}"]`,
-          row.second !== undefined ? `        ${row.id}A -> ${row.id}B [${row.second.edge}]` : row.id === "legendLoop" ? `        ${row.id}A -> ${row.id}A [label="command", tailport=e, headport=e]` : `        ${row.id}A -> ${row.id}B [style=invis]`,
+          row.second !== undefined ? `        ${row.id}A -> ${row.id}B [${row.second.edge}]` : row.id === "legendLoop" ? `        ${row.id}A -> ${row.id}A [label="command", tailport=e, headport=e, color="${LOOP_COLOR}", fontcolor="${LOOP_TEXT}"]` : `        ${row.id}A -> ${row.id}B [style=invis]`,
           ...row.second === undefined && row.id === "legendLoop" ? [`        ${row.id}A -> ${row.id}B [style=invis]`] : [],
           `        ${row.id}B -> ${row.id}M [style=invis]`,
         ];
@@ -596,8 +601,9 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     });
     body.push(`    start [shape=circle, label="", width=0.2, style=filled, fillcolor="${theme.lineColor}", color="${theme.lineColor}"]`);
     for (const node of startNodes) body.push(`    start -> s${node}`);
+    const toned: Partial<Record<Edge["kind"], string>> = { failed: `, color="${FAILED_COLOR}", fontcolor="${FAILED_TEXT}"`, died: `, color="${DIED_COLOR}", fontcolor="${DIED_COLOR}", style=dashed` };
     for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${dotWrapped(`${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`, LABEL_COLUMNS, "")}"]`);
-    for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.map(line => dotWrapped(line, LOOP_COLUMNS, "  ", marks, "\\l")).join("\\l")}\\l", tailport=e, headport=e]`);
+    for (const [node, lines] of heldBy) body.push(`    s${node} -> s${node} [label="${lines.map(line => dotWrapped(line, LOOP_COLUMNS, "  ", marks, "\\l")).join("\\l")}\\l", tailport=e, headport=e, color="${LOOP_COLOR}", fontcolor="${LOOP_TEXT}"]`);
     for (const edge of shown) {
       const guard = guards.get(edge);
       if (guard !== undefined) body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`));
