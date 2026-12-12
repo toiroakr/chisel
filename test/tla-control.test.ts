@@ -244,12 +244,12 @@ describe("the projected interleaving graph", () => {
       .toMatchObject({ status: "mismatch", mismatches: [{ what: "interleaving" }] });
   });
 
-  it("does not treat command text inside an appended domain as the module terminator", async () => {
+  it.each(["a====b", "a\u2028====\u2028b", "a\u2029====\u2029b"])("distinguishes the module terminator from command text %j", async command => {
     const spec = v.specifyMachine(c.machine("marker", {
-      state: c.object({ flag: c.boolean() }), command: c.enum(["a====b"]), initial: [{ flag: true }],
+      state: c.object({ flag: c.boolean() }), command: c.enum([command]), initial: [{ flag: true }],
       update: s => ({ state: s }),
     }));
-    expect(await v.checkInterleavingsTla(spec, { copies: ["a====b"] })).toMatchObject({
+    expect(await v.checkInterleavingsTla(spec, { copies: [command] })).toMatchObject({
       status: "held", validation: { status: "validated", interleaving: { complete: true } },
     });
   });

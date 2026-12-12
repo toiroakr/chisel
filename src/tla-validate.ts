@@ -396,7 +396,8 @@ async function compareGraph<State, Command>(spec: MachineSpecification<State, Co
   const laws = [...spec.invariants.map((_, i) => `Inv${i}`), ...spec.transitions.map((_, i) => `Trans${i}`)];
   const { outgoing, edges: expected } = graph;
   // Appended domains can themselves contain strings such as "a====b".
-  const end = source.search(/^====$/m);
+  // Only LF separates generated lines. U+2028 and U+2029 are valid data.
+  const end = source.search(/\n====(?:\n|$)/);
   if (end < 0) throw new SpecificationError("the interleaving module has no terminator");
   const probe = [
     source.slice(0, end).replace("EXTENDS Naturals", "EXTENDS TLC, Naturals"),
