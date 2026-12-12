@@ -289,6 +289,8 @@ function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
       ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript refuses the transition and the translation accepts it`
     : item.what === "outcomes"
       ? `at state ${shown(item.state)} and command ${shown(item.command)} the translated outcomes differ from the successful, failed or crashed runs`
+    : item.what === "scheduler"
+      ? "Next does not offer exactly Begin and Run for every copy"
     : item.what === "initial configuration"
       ? "Init does not produce exactly the initial configurations of the machine"
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;

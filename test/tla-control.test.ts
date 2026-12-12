@@ -4,7 +4,7 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { interleavingsToTla } from "../src/tla.js";
 import { written } from "../src/interleave.js";
-import { render } from "../src/tla-validate.js";
+import { render, validateTranslation } from "../src/tla-validate.js";
 
 // The original action remains intact. The extra bit lets TLC run it exactly
 // once, even if it stutters. Membership rules out extra successors and the
@@ -82,6 +82,26 @@ describe("a copy writes after another copy has changed the shared state", () => 
     }));
     return interleavingsToTla(spec, { copies: ["go"] }).source;
   }
+
+  it("checks that Next offers both actions for every copy, even when their commands coincide", async () => {
+    const spec = v.specifyMachine(c.machine("two copies", {
+      state, command, initial: [seen], update: () => ({ effects: [c.effect<State>("save", current)] }),
+    }));
+    const copies = ["go", "go"] as const;
+    expect(await v.checkInterleavingsTla(spec, { copies })).toMatchObject({ status: "held" });
+    for (const action of [
+      "Begin(p)",
+      "Begin(1) \\/ Run(p)",
+      "Begin(p) \\/ Run(3)",
+      '(p = 1 \\/ status[1] = "finished") /\\ (Begin(p) \\/ Run(p))',
+    ]) {
+      const result = await v.checkInterleavingsTla(spec, { copies, validate: (declared, module) =>
+        validateTranslation(declared, { ...module, source: module.source.replace("Begin(p) \\/ Run(p)", action) }) });
+      expect(result.status).toBe(action.includes("status") ? "undetermined" : "mismatch");
+      expect(result.reason).toContain("Next");
+      expect(result.states).toBe(0);
+    }
+  });
 
   // Start Run(1) directly at its pending write. The snapshot is older
   // than the shared state. In particular the other writer removed note.

@@ -18,7 +18,8 @@ import { checks, refusedBy } from "./world.js";
 export const VALIDATION_PAIR_LIMIT = 20000;
 
 export interface TranslationValidation {
-  // `validated`: every reachable (state, command) pair was compared. `sampled`: more pairs than the limit, so a spread of them was.
+  // `validated` covers all pairs on the sequential walk. `sampled` covers a subset.
+  // Neither counts configurations created by merging concurrent writes.
   readonly status: "validated" | "sampled";
   readonly pairs: number;
   readonly of: number;
@@ -29,7 +30,7 @@ export interface TranslationValidation {
 }
 
 export interface TranslationMismatch {
-  readonly what: "step" | "accepts what TypeScript refuses" | "invariant" | "goal" | "terminal" | "transition" | "precondition" | "state domain" | "command domain" | "initial configuration" | "outcomes";
+  readonly what: "step" | "accepts what TypeScript refuses" | "invariant" | "goal" | "terminal" | "transition" | "precondition" | "state domain" | "command domain" | "initial configuration" | "outcomes" | "scheduler";
   readonly invariant?: string;
   readonly goal?: string;
   readonly transition?: string;
@@ -158,7 +159,7 @@ function* endings<State, Command>(before: State, plan: EvaluatedCommand<State, C
   yield { after: current, stopped: false, died: false };
 }
 
-type ModuleText = Pick<TlaModule, "source" | "goals">;
+type ModuleText = Pick<TlaModule, "source" | "goals" | "commands">;
 
 function lawChecks<State, Command>(
   specification: MachineSpecification<State, Command>, module: ModuleText, reached: readonly State[], starts: readonly State[],
@@ -382,9 +383,37 @@ export async function validateTranslation<State, Command>(
     if (typeof result === "string") laws.unread.push({ operator, reason: result });
     else for (const id of result) found.push(id);
   }
-  // Run the emitted Init in isolation. Membership checks every field, and
-  // counting the distinct configurations also detects omitted starts.
-  if (found.length === 0 && !lineOf(translated, "Copies")) {
+  // Membership rules out extra configurations. Counting distinct states
+  // also detects a missing choice, even when every remaining state is valid.
+  const checkSet = async (lines: string[], action: string, expectedSize: number,
+    what: "scheduler" | "initial configuration"): Promise<ValidationOutcome | undefined> => {
+    const result = await run(lines.join("\n"), `CONSTANT Null = Null INIT Init NEXT ${action} INVARIANT Allowed CHECK_DEADLOCK FALSE`);
+    if (result instanceof Error || (result.status !== "success" && result.status !== "invariant-violation")) {
+      const reason = result instanceof Error ? result.message : result.failure?.message ?? result.status;
+      return { kind: "unvalidated", reason: `the translation could not be validated: ${what === "scheduler" ? "Next" : "Init"}: ${reason}` };
+    }
+    if (result.status !== "success" || result.distinctStates !== expectedSize) {
+      return { kind: "mismatch", validation, mismatches: [{ what }] };
+    }
+  };
+  // Run the actual scheduler with both actions enabled for every copy.
+  // A distinct label for each (copy, action) prevents identical writes
+  // from hiding a missing choice. Begin and Run themselves are abstracted.
+  const copies = lineOf(translated, "Copies");
+  if (found.length === 0 && copies) {
+    const next = translated.match(/^Next == .*(?:\n +.*)*/m)?.[0];
+    if (!next) return { kind: "unvalidated", reason: "the interleaving module has no Next action" };
+    const probe = [
+      "---- MODULE Schedule ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE pick", copies,
+      "Begin(p) == pick' = <<p, 0>>", "Run(p) == pick' = <<p, 1>>", next,
+      "Init == pick = <<>>", "Choose == /\\ pick = <<>> /\\ Next",
+      `Allowed == Len(Copies) = ${module.commands} /\\ (pick = <<>> \\/ pick \\in ((1..${module.commands}) \\X (0..1)))`, "====",
+    ];
+    const failure = await checkSet(probe, "Choose", 1 + 2 * module.commands, "scheduler");
+    if (failure) return failure;
+  }
+  // Run the emitted Init in isolation.
+  if (found.length === 0 && !copies) {
     const initial = new Set(walked.starts.map(state => render(state, 0, machine.state as AnySchema)));
     const variables = translated.split("\n").find(line => line.startsWith("VARIABLES "));
     if (!variables) return { kind: "unvalidated", reason: "the translation could not be validated: no machine variables" };
@@ -392,18 +421,12 @@ export async function validateTranslation<State, Command>(
       "---- MODULE Initial ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null",
       variables, lineOf(translated, "Init"),
       `Stay == UNCHANGED <<${variables.slice("VARIABLES ".length)}>>`,
-      `InitialOK == state \\in {${[...initial].join(", ")}} /\\ pending = <<>> /\\ previous = state /\\ depth = 0`
+      `Allowed == state \\in {${[...initial].join(", ")}} /\\ pending = <<>> /\\ previous = state /\\ depth = 0`
         + (lineOf(translated, "Outcomes(s, c)") ? " /\\ stopped = FALSE" : "")
         + (Object.keys(specification.requires).length ? " /\\ last = <<>>" : ""), "====",
     ];
-    const result = await run(probe.join("\n"), "CONSTANT Null = Null INIT Init NEXT Stay INVARIANT InitialOK CHECK_DEADLOCK FALSE");
-    if (result instanceof Error || (result.status !== "success" && result.status !== "invariant-violation")) {
-      const reason = result instanceof Error ? result.message : result.failure?.message ?? result.status;
-      return { kind: "unvalidated", reason: `the translation could not be validated: Init: ${reason}` };
-    }
-    if (result.status !== "success" || result.distinctStates !== initial.size) {
-      return { kind: "mismatch", validation, mismatches: [{ what: "initial configuration" }] };
-    }
+    const failure = await checkSet(probe, "Stay", initial.size, "initial configuration");
+    if (failure) return failure;
   }
   if (found.length === 0) {
     const coveredGoals = validation.status === "validated" && lineOf(translated, "Outcomes(s, c)") && expected.every(item => item.plan !== undefined)
