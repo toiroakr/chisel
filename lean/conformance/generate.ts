@@ -1,6 +1,7 @@
 // Test vectors for the Lean model: rules built with the term API a user writes them with, evaluated with the real `holds` of
 // src/rule.ts, and written with their answer as JSON for `lake exe conformance`. Run from the repository root:
 //   npx tsx lean/conformance/generate.ts lean/conformance/vectors.json
+import { interleavingVectors } from "./interleavings.js";
 import { writeFileSync } from "node:fs";
 import { check } from "tla-ts";
 import * as c from "../../src/index.js"; // registers what the rules read decimals with
@@ -1082,7 +1083,13 @@ writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({
   console.log(`${rounds} round vectors (${ties} on a tie, ${refused} with a zero divisor)`);
 }
 
-const VECTOR_VERSION = 5;
+const schedules = interleavingVectors();
+for (const { guarded, start, choices, expected } of schedules) {
+  vectors.push({ kind: "schedule", guarded, start: valAst(start), choices, expected: valAst(expected) });
+}
+console.log(`${schedules.length} interleaving vectors`);
+
+const VECTOR_VERSION = 6;
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, vectors }));
 console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0, ${exprAbsent} left out for holding an absent value), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
 console.log(`${pairs.length} pairs written`);
