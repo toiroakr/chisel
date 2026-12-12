@@ -354,6 +354,15 @@ export function violation<State, Command>(specification: MachineSpecification<St
   return violationOf(specification, steps)?.reason;
 }
 
+// A failed effect or a crash can stop a permitted command before its first write.
+export function preconditionFailure(condition: unknown, state: unknown, command: unknown, after: unknown, stopped: boolean) {
+  const held = checks(condition, { state, command });
+  const changed = !deepEqual(state, after);
+  if (!held && changed) return "forbidden";
+  if (held && !changed && !stopped) return "required";
+  return undefined;
+}
+
 // What `violation` says, with the invariant or transition broken, so a report can name what it protects.
 export function violationOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): { readonly reason: string; readonly law?: Invariant | Transition } | undefined {
   for (const step of steps) {
@@ -371,11 +380,9 @@ export function violationOf<State, Command>(specification: MachineSpecification<
     }
     const precondition = tag === undefined ? undefined : specification.requires[tag];
     if (precondition !== undefined) {
-      const held = checks(precondition, { state: step.before, command: step.command });
-      const changed = !deepEqual(step.before, step.after);
-      if (!held && changed) return { reason: after(`${tag} changed the state although its precondition was false`) };
-      // A command that stopped at a failed effect may have written nothing yet.
-      if (held && !changed && !stopped) return { reason: `${tag} left the state unchanged although its precondition held` };
+      const failure = preconditionFailure(precondition, step.before, step.command, step.after, stopped);
+      if (failure === "forbidden") return { reason: after(`${tag} changed the state although its precondition was false`) };
+      if (failure === "required") return { reason: `${tag} left the state unchanged although its precondition held` };
     }
   }
   return undefined;

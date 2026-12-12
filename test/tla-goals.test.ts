@@ -48,6 +48,36 @@ describe("reaches under the TLA+ engine", () => {
     const report = await v.checkMachineTla(v.specifyMachine(machine, { reaches: [at(1)] }));
     expect(report.reached![0]!.status).not.toBe("unreached");
   });
+  it("rules out only the goals that no hidden intermediate write could meet", async () => {
+    const deploy = c.machine("deploy", {
+      state: c.int().min(0).max(3), command: c.enum(["go"] as const), initial: [0],
+      update: () => ({ effects: [c.effect<number>("first", 1), c.effect<number>("second", 2, { failure: 0 })] }),
+    });
+    const reaches = [at(1), at(2), at(3)];
+    const spec = v.specifyMachine(deploy, { reaches });
+    const report = await v.checkMachineTla(spec);
+    expect(report.reached).toMatchObject([{ status: "undetermined" }, { status: "reached" }, { status: "unreached" }]);
+    const sampled = await v.checkMachineTla(spec, { validationLimit: 1 });
+    expect(sampled.reached?.[2]?.status).toBe("undetermined");
+    // With crashes, dying after the first write makes 1 directly observable.
+    const crashing = await v.checkMachineTla(v.specifyMachine(deploy, { reaches, crashes: true }));
+    expect(crashing.reached).toMatchObject([{ status: "reached" }, { status: "reached" }, { status: "unreached" }]);
+    expect(states(crashing.reached![0]!.trace)).toStrictEqual([0, 1]);
+  });
+  it.each([true, false])("keeps a replayable witness even if a later state omits the field (initial flag %s)", async flag => {
+    const state = c.object({ first: c.boolean(), flag: c.boolean().optional() });
+    type State = c.Infer<typeof state>;
+    const machine = c.machine("flag", {
+      state, command: c.enum(["go"] as const), initial: [{ first: !flag, flag }],
+      update: s => ({ state: c.choose<State>(s.first.$eq(true), { first: false, flag: true }, { first: false }) }),
+    });
+    const goal = v.reach<State>("set", s => s.flag.$eq(true));
+    const report = await v.checkMachineTla(v.specifyMachine(machine, { reaches: [goal] }));
+    expect(report.validation?.unread).toMatchObject([{ operator: "Goal0" }]);
+    expect(report.reached?.[0]?.status).toBe("reached");
+    expect(report.reached?.[0]?.trace).toHaveLength(flag ? 1 : 2);
+  });
+
   it("answers as before for a machine with neither declaration", async () => {
     const report = await v.checkMachineTla(v.specifyMachine(climber, {}));
     expect(report.status).toBe("held");
@@ -109,7 +139,8 @@ describe("model-check --engine tla with goals", () => {
     const file = resolve("test/fixtures/tla-goals.spec.ts");
     const json = await runCommand(cli, ["model-check", file, "--engine", "tla", "--json"], { captureLogs: true });
     expect(json.exitCode).toBe(1);
-    expect(JSON.parse(json.logs.entries.map((entry: { message: string }) => entry.message).join("\n"))).toMatchObject([{ name: "climber", status: "broken",
+    const stdout = json.logs.entries.filter(entry => entry.stream === "stdout").map(entry => entry.message).join("\n");
+    expect(JSON.parse(stdout)).toMatchObject([{ name: "climber", status: "broken",
       reason: "Stuck in a state that is not terminal: no command changes it", reached: [{ name: "three", status: "reached" }, { name: "negative", status: "unreached" }] }]);
     const text = await runCommand(cli, ["model-check", file, "--engine", "tla"], { captureLogs: true });
     expect(text.logs.entries.map((entry: { message: string }) => entry.message).join("\n")).toMatch(/reach three: reached \[/);

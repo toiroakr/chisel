@@ -532,23 +532,22 @@ describe("chisel machines", () => {
     });
   });
 
-  it("checks the interleavings a specification declares", async () => {
+  it.each([
+    ["guarded shop", "native", "held"],
+    ["unguarded shop", "native", "broken"],
+    ["three shop", "native", "held"],
+    ["guarded shop", "tla", "held"],
+    ["unguarded shop", "tla", "broken"],
+  ] as const)("checks %s interleavings with %s", async (name, engine, status) => {
     const file = fixture("test/fixtures/interleave-shop.spec.ts");
-    const guarded = await run(["model-check", file, "--name", "guarded shop"]);
-    expect(guarded.exitCode).toBe(0);
-    expect(stdoutOf(guarded)).toContain("guarded shop (interleavings): held");
-    const unguarded = await run(["model-check", file, "--name", "unguarded shop"]);
-    expect(unguarded.exitCode).toBe(1);
-    expect(stdoutOf(unguarded)).toContain("unguarded shop (interleavings): broken");
-    const three = await run(["model-check", file, "--name", "three shop"]);
-    expect(three.exitCode).toBe(0);
-    expect(stdoutOf(three)).toContain("three shop (interleavings): held");
-    const tla = await run(["model-check", file, "--name", "guarded shop", "--engine", "tla"]);
-    expect(tla.exitCode).toBe(0);
-    expect(stdoutOf(tla)).toContain("guarded shop (interleavings): held");
-    const tlaBroken = await run(["model-check", file, "--name", "unguarded shop", "--engine", "tla"]);
-    expect(tlaBroken.exitCode).toBe(1);
-    expect(stdoutOf(tlaBroken)).toContain("unguarded shop (interleavings): broken");
+    const args = engine === "native" ? [] : ["--engine", engine];
+    const result = await run(["model-check", file, "--name", name, ...args]);
+    expect(result.exitCode).toBe(status === "held" ? 0 : 1);
+    expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
+  });
+
+  it("lists the machine and interleaving reports separately in JSON", async () => {
+    const file = fixture("test/fixtures/interleave-shop.spec.ts");
     const json = JSON.parse(stdoutOf(await run(["model-check", file, "--name", "unguarded shop", "--json"])));
     expect(json.map((report: { name: string }) => report.name)).toStrictEqual(["unguarded shop", "unguarded shop (interleavings)"]);
   });
@@ -820,8 +819,8 @@ describe("chisel (root command)", () => {
 describe("cli entry point (subprocess)", () => {
   it("runs check end-to-end through the shebang entry point and honours --strict", () => {
     const result = spawnSync(
-      "npx",
-      ["tsx", "src/cli.ts", "check", "examples/order-cancellation.spec.ts", "--strict"],
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "check", "examples/order-cancellation.spec.ts", "--strict"],
       { cwd: repoRoot, encoding: "utf8" },
     );
 
@@ -832,13 +831,13 @@ describe("cli entry point (subprocess)", () => {
   }, 30_000);
 
   it("says a run of --to-the-end cut by --timeout is undetermined, and exits 1", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "check", "test/fixtures/many-ways.ts", "--to-the-end", "--timeout", "1"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "check", "test/fixtures/many-ways.ts", "--to-the-end", "--timeout", "1"], { cwd: repoRoot, encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("--to-the-end was cut by --timeout: the measurement is undetermined, never satisfied");
   }, 30_000);
 
   it("exits 2 for an unknown property name, as for any other wrong command line", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "model-check", "test/fixtures/select-properties.spec.ts", "--only", "nothing"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "model-check", "test/fixtures/select-properties.spec.ts", "--only", "nothing"], { cwd: repoRoot, encoding: "utf8" });
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Unknown property nothing");
   }, 30_000);

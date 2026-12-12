@@ -91,7 +91,7 @@ def IShape.lines (sh : IShape) : List Pattern :=
   ++ [ [.lit ("CommandOK(c) == ".toList ++ sh.commandOK ++ "\n".toList)],
     textLine sh.queueLine,
     setPattern "StateOK == state \\in " sh.nStates "",
-    setPattern ("PlanOK == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): plan[p][i].state \\in ") sh.nStates "",
+    setPattern ("PlanOK == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): LET e == plan[p][i] IN LET states == ") sh.nStates " IN e.state \\in states /\\ (e.hasFailure => e.failure \\in states)",
     textLine ("WritesKnown == \\A p \\in 1.." ++ n ++ ": \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in Keys") ]
   ++ indexed sh.nInvs (fun i => [.lit ("Inv".toList ++ nat i ++ " == ".toList), .hole, lits "\n"])
   ++ sh.trs.zipIdx.map (fun (k, i) => trPatternWith "Trans" i k)

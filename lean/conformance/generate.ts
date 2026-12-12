@@ -13,6 +13,7 @@ import { interpret, nodeOf } from "../../src/model.js";
 import { Rational, roundedAt, type Rounding } from "../../src/exact.js";
 import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
 import { domainOf, integralBounds } from "../../src/domain.js";
+import { checks } from "../../src/world.js";
 import { isEffectRecord, MachineFailure, MachineLimitError, runMachineOutcomes } from "../../src/machine.js";
 import { orderSpecification } from "../../examples/order-machine.spec.js";
 
@@ -624,6 +625,9 @@ const counter = c.machine("counter", {
   }),
 });
 moduleSpecifications.push(["counter", v.specifyMachine(counter, {
+  reaches: [v.reach<CounterState>("a set bit", state => state.tags.$any(tag => tag.$eq(1))),
+    v.reach<CounterState>("the top", state => state.n.$eq(3))],
+  terminal: state => state.tags.$all(tag => tag.$lte(state.n)),
   invariants: [c.invariant<CounterState>("tags are bits", state => state.tags.$all(tag => tag.$lte(1)))],
   transitions: [c.transition<CounterState>("n moves by at most one", (before, after) => after.n.$lte(before.n.$plus(1)))],
 })]);
@@ -735,6 +739,7 @@ for (const [label, specification] of moduleSpecifications) {
   const machine = specification.machine;
   const dispatch = (machine.command as { discriminant?: string }).discriminant;
   try {
+    const states = domainOf(machine.state as never, 10000).values;
     const ast = {
       name: tla.name, maxCommands: 1000, effectful: tla.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
       disc: dispatch === undefined ? null : dispatch,
@@ -747,12 +752,18 @@ for (const [label, specification] of moduleSpecifications) {
         const both = bound(bound(scoped(machine, [], "state", "state"), "before", collection.element as Schema), "after", collection.element as Schema);
         return { t: "paired", path: [...item.each.path], key: item.each.by, rule: ruleM(item.holds, both) };
       }),
+      goals: specification.reaches.map((goal: { holds: Rule }) => ruleM(goal.holds, scoped(machine, [], "state", "state"))),
+      terminal: specification.terminal === undefined ? null : ruleM(specification.terminal, scoped(machine, [], "state", "state")),
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
-      states: domainOf(machine.state as never, 10000).values.map(value => valAst(lowerDecimals(machine.state, value), machine.state)),
+      states: states.map(value => valAst(lowerDecimals(machine.state, value), machine.state)),
       commands: domainOf(machine.command as never, 10000).values.map(value => valAst(lowerDecimals(machine.command, value), machine.command)),
       initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value), machine.state)),
     };
-    pairs.push({ kind: "module", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source });
+    // Use the original values, before lowering, and the positive goals as the user wrote them.
+    const predicates = [...specification.reaches.map((goal: { holds: Rule }) => goal.holds),
+      ...(specification.terminal === undefined || ast.effectful ? [] : [specification.terminal])];
+    const answers = predicates.map(rule => states.map(state => checks(rule, state)));
+    pairs.push({ kind: "module", label, names: { state: "s", command: "c" }, next: null, ast, text: tla.source, answers });
   } catch (error) { modulesOutside++; console.log(`module ${label} outside: ${String(error).slice(0, 100)}`); }
 }
 console.log(`${moduleSpecifications.length - modulesOutside} of ${moduleSpecifications.length} machine modules written, ${modulesOutside} outside the fragment`);
@@ -949,7 +960,7 @@ for (const [label, specification] of inductionSpecifications) {
 }
 console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductionSpecifications.length} induction modules written, ${inductionsOutside} outside the fragment`);
 // The pair format: lean/Validate.lean reads only this version (`pairVersion`); change both together.
-const PAIR_VERSION = 4;
+const PAIR_VERSION = 5;
 writeFileSync(process.argv[3] ?? "lean/conformance/pairs.json", JSON.stringify({ version: PAIR_VERSION, pairs }));
 // The version of the vector format: lean/Conformance.lean reads only this one (`vectorVersion`); change both together.
 // `runMachineOutcomes` of src/machine.ts, run on machines whose one command declares n effects (some with a failure state) and emits commands

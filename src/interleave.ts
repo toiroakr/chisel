@@ -71,7 +71,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 // What an effect writes onto the state as it is now: the fields it changed from what its run last saw
 // (a field it left out is removed).
-function written<State>(seen: State, now: State, after: State, writes?: readonly string[]): { readonly state: State; readonly wrote: boolean } {
+export function written<State>(seen: State, now: State, after: State, writes?: readonly string[]): { readonly state: State; readonly wrote: boolean } {
   if (isRecord(seen) && isRecord(now) && isRecord(after)) {
     const fields = writes ?? [...new Set([...Object.keys(seen), ...Object.keys(after)])].filter(key => !deepEqual(seen[key], after[key]));
     const next: Record<string, unknown> = { ...now };

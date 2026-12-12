@@ -93,12 +93,19 @@ theorem trPattern_ok (i : Nat) (k : TrKind) : Pattern.ok (trPattern i k) = true 
 theorem textLine_ok (s : String) : Pattern.ok (textLine s) = true := by
   simp [textLine, Pattern.ok, lits]
 
+theorem goalLines_ok (sh : Shape) : ∀ p ∈ sh.goalLines, Pattern.ok p = true := by
+  simp [Shape.goalLines, indexed, Pattern.ok, lits]
+
+theorem terminalLines_ok (sh : Shape) : ∀ p ∈ sh.terminalLines, Pattern.ok p = true := by
+  unfold Shape.terminalLines
+  split <;> simp [textLine, Pattern.ok, lits]
+
 theorem lines_ok (sh : Shape) : ∀ p ∈ sh.lines, Pattern.ok p = true := by
   simp [Shape.lines, List.forall_mem_append, List.mem_ite_nil_right, indexed, textLine_ok, setPattern_ok, reqPattern_ok, trPattern_ok,
     Pattern.ok, lits]
   intro a ha
-  rcases ha with ⟨_, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | ⟨_, _, rfl⟩ | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨x, y, _, rfl⟩ | ⟨x, y, _, rfl⟩ | rfl
-  all_goals simp [textLine_ok, setPattern_ok, reqPattern_ok, trPattern_ok, Pattern.ok, lits]
+  rcases ha with ⟨_, _, rfl⟩ | rfl | rfl | rfl | rfl | rfl | ⟨_, _, _, rfl⟩ | rfl | ⟨_, _, rfl⟩ | rfl | rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨x, y, _, rfl⟩ | ⟨x, y, _, rfl⟩ | hg | ht | rfl
+  all_goals first | exact goalLines_ok sh _ hg | exact terminalLines_ok sh _ ht | simp [textLine_ok, setPattern_ok, reqPattern_ok, trPattern_ok, Pattern.ok, lits]
 
 theorem readModule_render (sh : Shape) (fills : Fills) (fuel : Nat) (hf : Fit sh.lines fills)
     (hts : ∀ f ∈ fills, ∀ t ∈ f, t.wf = true ∧ t.size ≤ fuel) :

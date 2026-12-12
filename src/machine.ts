@@ -270,22 +270,17 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
         if (!Array.isArray(output.effects)) throw new SpecificationError("Effects must be an array");
         next = current;
         performed = [];
-        const declaredEffects = (output.effects as unknown[]).map(item => {
-          const declared = item as { name?: unknown; state?: unknown; failure?: unknown } | null;
-          if (declared === null || typeof declared !== "object" || typeof declared.name !== "string") throw new SpecificationError("An effect must name itself");
-          return { name: declared.name, after: parse(definition.state, declared.state, `Effect ${declared.name} state`),
-            ...(Object.hasOwn(declared, "failure") ? { failure: parse(definition.state, declared.failure, `Effect ${declared.name} failure state`) } : {}) };
-        });
+        const declaredEffects = output.effects.map(item => parseEffect(definition.state, item));
         for (const [index, declared] of declaredEffects.entries()) {
           if ((yield { kind: "dies", completed: index, command: input }) === true) { died = { after: index }; stopped = true; break; }
-          const answer = (yield { kind: "effect", name: declared.name, index, command: input, before: next, after: declared.after }) as EffectAnswer;
+          const answer = (yield { kind: "effect", name: declared.name, index, command: input, before: next, after: declared.state }) as EffectAnswer;
           if (answer.failed) {
             performed.push({ name: declared.name, outcome: "failed" });
             if (Object.hasOwn(declared, "failure")) next = declared.failure as State;
             stopped = true;
             break;
           }
-          next = declared.after;
+          next = declared.state;
           performed.push({ name: declared.name, outcome: "succeeded" });
           if (answer.commands !== undefined) observed.push(...answer.commands);
         }
@@ -306,9 +301,30 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
   return { state: current, steps };
 }
 
+interface EvaluatedEffect<State> {
+  readonly name: string;
+  readonly state: State;
+  readonly failure?: State;
+  readonly ifUnchanged: boolean;
+  readonly writes?: readonly string[];
+}
+
+// Every runner accepts or rejects the entire plan before performing its first write.
+function parseEffect<State>(schema: Schema<State>, item: unknown): EvaluatedEffect<State> {
+  const declared = item as { name?: unknown; state?: unknown; failure?: unknown; ifUnchanged?: unknown; writes?: unknown } | null;
+  if (declared === null || typeof declared !== "object" || typeof declared.name !== "string") throw new SpecificationError("An effect must name itself");
+  if (declared.ifUnchanged !== undefined && typeof declared.ifUnchanged !== "boolean") throw new SpecificationError(`Effect ${declared.name}: ifUnchanged must be a boolean`);
+  if (declared.writes !== undefined && (!Array.isArray(declared.writes) || declared.writes.some(item => typeof item !== "string"))) {
+    throw new SpecificationError(`Effect ${declared.name}: writes must be a list of field names`);
+  }
+  return { name: declared.name, state: parse(schema, declared.state, `Effect ${declared.name} state`),
+    ...(Object.hasOwn(declared, "failure") ? { failure: parse(schema, declared.failure, `Effect ${declared.name} failure state`) } : {}),
+    ifUnchanged: declared.ifUnchanged === true,
+    ...(declared.writes === undefined ? {} : { writes: declared.writes as string[] }) };
+}
+
 export interface EvaluatedCommand<State, Command> {
-  // Present when the command declared effects, in order.
-  readonly effects?: readonly { readonly name: string; readonly state: State; readonly ifUnchanged: boolean; readonly writes?: readonly string[] }[];
+  readonly effects?: readonly EvaluatedEffect<State>[];
   // The state after a command that declared a state instead of effects.
   readonly state?: State;
   readonly commands: readonly Command[];
@@ -325,16 +341,7 @@ export function evaluateCommand<State, Command>(definition: Machine<State, Comma
   const commands = emitted.map((value: unknown) => parse(definition.command, value, "Emitted command"));
   if (!Object.hasOwn(output, "effects")) return { state: parse(definition.state, output.state, "Next state"), commands };
   if (!Array.isArray(output.effects)) throw new SpecificationError("Effects must be an array");
-  const effects = (output.effects as unknown[]).map(item => {
-    const declared = item as { name?: unknown; state?: unknown; ifUnchanged?: unknown; writes?: unknown } | null;
-    if (declared === null || typeof declared !== "object" || typeof declared.name !== "string") throw new SpecificationError("An effect must name itself");
-    if (declared.ifUnchanged !== undefined && typeof declared.ifUnchanged !== "boolean") throw new SpecificationError(`Effect ${declared.name}: ifUnchanged must be a boolean`);
-    if (declared.writes !== undefined && (!Array.isArray(declared.writes) || declared.writes.some(item => typeof item !== "string"))) {
-      throw new SpecificationError(`Effect ${declared.name}: writes must be a list of field names`);
-    }
-    return { name: declared.name, state: parse(definition.state, declared.state, `Effect ${declared.name} state`), ifUnchanged: declared.ifUnchanged === true,
-      ...(declared.writes === undefined ? {} : { writes: declared.writes as string[] }) };
-  });
+  const effects = output.effects.map(item => parseEffect(definition.state, item));
   return { effects, commands };
 }
 

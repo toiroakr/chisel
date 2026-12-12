@@ -7,7 +7,7 @@ import ChiselTla.OutcomesTree
 `toTla` in `src/tla.ts` writes one TLA+ module for a machine: a header, the sets of states and commands, `Step`, the `Outcomes` of a command with
 effects, `Init`, `Next`, and an invariant, a transition and a precondition for each one the machine declares. Most of its lines are the same text
 for every machine (`Next`, `TypeOK`, `Budget`, `Plans`); the rest hold a tree of `Syntax.lean` in a hole: the elements of a set, the body of `Step`,
-the rule of an invariant, a transition or a precondition.
+the rule of an invariant, a transition, a precondition, a negated goal or the terminal predicate.
 
 A line is a `Pattern`, text with holes, and a module is the patterns its `Shape` gives (`Shape.lines`) filled with trees (`fills`). The shape is
 what the machine decides about the text outside the holes: its name, whether it has effects and crashes, whether a precondition reads the last
@@ -83,6 +83,8 @@ structure Shape where
   nInits : Nat
   nInvs : Nat
   trs : List TrKind
+  nGoals : Nat
+  terminal : Bool
 
 def Shape.hasLast (sh : Shape) : Bool := !sh.tags.isEmpty
 
@@ -146,6 +148,17 @@ def trPatternWith (pre : String) (i : Nat) : TrKind → Pattern
 
 def trPattern (i : Nat) (k : TrKind) : Pattern := trPatternWith "Transition" i k
 
+/-- The hole includes the negation, so the reader evaluates exactly what TLC checks. -/
+def Shape.goalLines (sh : Shape) : List Pattern :=
+  indexed sh.nGoals fun i => [.lit ("Goal".toList ++ nat i ++ " == ".toList), .hole, lits "\n"]
+
+def Shape.terminalLines (sh : Shape) : List Pattern :=
+  if sh.terminal then
+    [ [lits "Terminal == ", .hole, lits "\n"],
+      textLine "Stuck == pending # <<>> \\/ Terminal \\/ \\E c \\in CommandDomain: Step(state, c).state # state \\/ Step(state, c).commands # <<>>",
+      textLine "Quiet == pending # <<>> \\/ \\A c \\in CommandDomain: Step(state, c).commands = <<>>" ]
+  else []
+
 /-- The lines of the module, each as a pattern; the last, `====`, has no newline after it. -/
 def Shape.lines (sh : Shape) : List Pattern :=
   [ textLine ("---- MODULE " ++ sh.name ++ " ----"),
@@ -166,6 +179,7 @@ def Shape.lines (sh : Shape) : List Pattern :=
   ++ indexed sh.nInvs (fun i => [.lit ("Inv".toList ++ nat i ++ " == ".toList), .hole, lits "\n"])
   ++ sh.trs.zipIdx.map (fun (k, i) => trPattern i k)
   ++ (sh.tags.zipIdx.map fun (t, i) => sh.reqPattern i t)
+  ++ sh.goalLines ++ sh.terminalLines
   ++ [ [lits "===="] ]
 
 /-- The trees of the lines, one list for each line, in the order of `Shape.lines`. -/
