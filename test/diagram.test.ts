@@ -1231,7 +1231,7 @@ describe("what the skill ships", () => {
   it("tells the agent to say what each condition means in words, decoding codes from the specification instead of copying them", () => {
     const steps = shipped("SKILL.md");
     expect(steps).toContain("**Say what each condition means.**");
-    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("count of the alternatives");
     expect(step).toContain("describe");
     expect(step).toContain("is not copied into the sentences");
@@ -1245,11 +1245,16 @@ describe("what the skill ships", () => {
     expect(steps).toContain("**The language of the figure comes from the specification, not from you.**");
     expect(steps).toContain("Do not translate, shorten or reword anything in the figure or its legend");
     expect(steps).toContain("overlapping or ambiguous");
-    expect(steps).toContain("**Draw `figure.mmd` as chisel wrote it.**");
+    expect(steps).toContain("**Draw `figure.dot` as chisel wrote it.**");
     expect(steps).toContain("do not translate it yourself");
     expect(steps).not.toMatch(/Translate the values|replace the text in the brackets|summary of about 20 characters|Edit a copy of the raw output/);
-    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
-    expect(step).toContain("They go beside the figure, not on the arrows, and the hover text does not have to carry them");
+    expect(steps).not.toContain("--format mermaid");
+    expect(steps).toContain("dot -Tsvg figure.dot -o figure.svg");
+    expect(steps).toContain("an amber arrow from the box back to itself");
+    expect(steps).toContain("mmdc -i figure.mmd");
+    expect(steps).not.toContain("legend.mmd");
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
+    expect(step).toContain("They go beside the figure, not on the arrows");
     expect(step).toContain("do not coin a domain term it does not use");
   });
 
