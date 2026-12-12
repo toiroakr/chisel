@@ -1254,6 +1254,10 @@ describe("what the skill ships", () => {
     expect(steps).toContain("mmdc -i figure.mmd");
     expect(steps).toContain("save the lines between the fences of each block as its own `.mmd` file");
     expect(steps).not.toContain("legend.mmd");
+    expect(steps).toContain("**A hover on the SVG (optional, yours to add).**");
+    expect(steps).toContain("replace that `<title>`");
+    expect(steps).toContain("pointer-events: stroke");
+    expect(steps).toContain("join them before you show the condition");
     const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("They go beside the figure, not on the arrows");
     expect(step).toContain("do not coin a domain term it does not use");
