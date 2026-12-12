@@ -64,16 +64,16 @@ Issue #136 asked for "a serializable, versioned IR and explicit semantics for a 
 
 | File | Content | Version | Written by | Read by |
 | --- | --- | --- | --- | --- |
-| `conformance/vectors.json` | a rule or expression tree (`{"t": "cmp", "op": "==", "l": {"t": "pos", "root": "state", "path": ["flag"]}, ...}`) with a state, a command, the answer `holds`/`interpret` gave and the answer tla-ts gave; vectors of kind `outcomes` and `run` for `runMachineOutcomes`, and of kind `round` for `roundedAt` | `5` (`VECTOR_VERSION` in `generate.ts`, `vectorVersion` in `Conformance.lean`) | `generate.ts` | `lake exe conformance` |
+| `conformance/vectors.json` | a rule or expression tree (`{"t": "cmp", "op": "==", "l": {"t": "pos", "root": "state", "path": ["flag"]}, ...}`) with a state, a command, the answer `holds`/`interpret` gave and the answer tla-ts gave; vectors of kind `outcomes` and `run` for `runMachineOutcomes`, `round` for `roundedAt`, and `schedule` for `exploreInterleavings` | `6` (`VECTOR_VERSION` in `generate.ts`, `vectorVersion` in `Conformance.lean`) | `generate.ts` | `lake exe conformance` |
 | `conformance/pairs.json` | the same trees with the TLA+ text the real `Compiler` wrote for them, for rules, expressions, whole modules, interleavings modules, induction modules and paired lines | `5` (`PAIR_VERSION`, `pairVersion` in `Validate.lean`) | `generate.ts` | `lake exe validate` |
 
-A reader refuses a file with another version or none (`lake exe conformance` prints `... is version N of the vector format; this program reads version 5`, `lake exe validate` prints `... is version N of the pair format; this program reads version 5`; both exit 2). The number is raised when the shape of a tree or of a vector changes (version 3 added the `outcomes` vectors, version 4 the `run` vectors, version 5 the `round` vectors), and the two constants of each format are changed in one commit. The tags of a tree (`t`: `lit`, `pos`, `length`, `linear`; `cmp`, `not`, `and`, `or`, `all`, `any`; `term`, `choose`, `bind`, `map`, `arith`, `rec`) are read by `rule`, `expr` and `term` in `Json.lean`, so a tag the reader does not know is a vector that cannot be read, never one it skips. That the committed files are current: regenerating them with `npx tsx lean/conformance/generate.ts` and comparing with `cmp` gives identical files.
+A reader refuses a file with another version or none (`lake exe conformance` prints `... is version N of the vector format; this program reads version 6`, `lake exe validate` prints `... is version N of the pair format; this program reads version 5`; both exit 2). The number is raised when the shape of a tree or of a vector changes (version 3 added the `outcomes` vectors, version 4 the `run` vectors, version 5 the `round` vectors, version 6 the `schedule` vectors), and the two constants of each format are changed in one commit. The tags of a tree (`t`: `lit`, `pos`, `length`, `linear`; `cmp`, `not`, `and`, `or`, `all`, `any`; `term`, `choose`, `bind`, `map`, `arith`, `rec`) are read by `rule`, `expr` and `term` in `Json.lean`, so a tag the reader does not know is a vector that cannot be read, never one it skips. CI generates the files before running both readers.
 
 **The explicit semantics, and the theorems that tie the trees together.**
 
 | Link | Theorem | What it says |
 | --- | --- | --- |
-| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand; checked against the real functions by the vectors (63,761 vectors, 0 differ) |
+| TypeScript tree to its meaning | `Rule.ts`, `Expr.ts` in `Core.lean` | the semantics of `holds` and `interpret`, written by hand and checked against the real functions (64,635 vectors across the full suite, 0 differ) |
 | TypeScript to TLA+, one expression | `Expr.sound` (`Sound.lean`), `Rule.sound` | wherever the translated TLA+ is defined, TypeScript computes the value it writes |
 | and the other way | `Expr.agreeIn`, `Rule.agreeIn` (`Agree.lean`) | for a tree the translator accepts (`tyIn`, `okIn`) over a state and a command that keep the schemas' promise (`Env.Typed`) and within TLC's integers (`fits`), the TLA+ is defined and has that value |
 | a whole machine | `reach_iff`, `held_iff` (`Machine.lean`), `held_sound`, `broken_sound` (`Sound.lean`), `cheld_sound` (`Run.lean`) | the states TLC reaches are the writings of the states TypeScript reaches; held and broken verdicts of TLC are true of the TypeScript machine |
@@ -122,7 +122,7 @@ configuration with `CfgRel`, including the previous write, version and related c
 **Schedules and progress.** [Schedule.lean](ChiselTla/Schedule.lean) reads a history in execution order as a list of copy indices and branches.
 The results assume `Machine.Regular`, valid initial states, agreement on command answers for each reachable idle queue head with budget left
 (`IReadyComplete`) and `TOk` on all reachable target configurations. The older `IComplete` premise implies `IReadyComplete`.
-The latter still requires evidence on the chosen machine.
+The finite check below gives one way to establish `IReadyComplete`.
 
 - `irun_budget_exhaustive` replays a source run from any command limit at the checked limit if the target's `Budget` holds throughout.
   `ischedule_iff` proves both sides admit the same finite schedules, and `imaximal_iff` identifies the same schedules with no possible next action.
@@ -134,6 +134,26 @@ The latter still requires evidence on the chosen machine.
   idle ticks at a common maximal schedule. There is no bound on waiting time. A maximal schedule can be a deadlock.
   With multiple initial states, extension means possible from **some** compatible start. Use one start to reason about that start specifically.
   These statements concern the two Lean models. They do not certify an OS scheduler or the fairness of a TLC search.
+
+**Completion from a chosen start.** [Completion.lean](ChiselTla/Completion.lean) adds sufficient conditions to rule out a copy
+getting stuck. `Machine.checkBegins` evaluates each listed state and command pair on the target, including unreachable pairs.
+It requires a defined answer and a defined version comparison for a direct update. With `allowRefusal = false` it also
+rejects any plan with an `ifUnchanged` guard. A failed check alone says nothing about reachability.
+Given in-domain starts and inputs, `iready_of_check` derives `IReadyComplete` for any budget, including commands emitted along the way.
+
+`CompletionChecks` combines these conditions with `Machine.Regular` and `TOk` throughout target reachability at the checked budget.
+
+- `ifair_from_start` restricts both models to the same listed start, inheriting the global checks. A different start cannot supply an enabled action.
+- `imaximal_settled` and `ifair_completion` show that every maximal schedule and the eventual maximal prefix of every weakly fair
+  timeline leave all copies finished or explicitly refused. With `allowRefusal = false` all copies finish.
+- `ifair_exists_from_start` gives at least one common fair timeline for each listed start. `ifair_completion_from_start` covers all of them.
+  Neither result bounds the number of idle ticks.
+
+**Deterministic replay.** [InterleaveReplay.lean](ChiselTla/InterleaveReplay.lean) computes the final configuration from a start,
+input list and sequence of copy indices and actions. `IRun.replays` and `IRun.deterministic` show that legal source runs with those
+inputs agree, even across different sufficient budgets. Under `CompletionChecks`, `tireplay_from_start` relates each target run
+to that computed configuration. Replay alone does not check budgets or schemas. [Conformance vectors](TRUSTED.md#the-vector-format)
+compare replay with the native TypeScript explorer on a two-copy fixture. The proofs quantify over the Lean models.
 
 **Reachability hypotheses.** The original safety results use `Machine.Regular` (the states list some of the fields of the schema,
 `Machine.keys`, each once and in its order, at least one field each, and where two states hold a field a `deepEqual` pair is one TLA+ can compare)

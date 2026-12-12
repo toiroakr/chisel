@@ -1,4 +1,5 @@
 import ChiselTla.Json
+import ChiselTla.InterleaveReplay
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
 import ChiselTla.Round
@@ -139,7 +140,84 @@ def checkRoundVector (j : Json) : Except String Verdict := do
   let scaled := n * 10 ^ scale.toNat
   pure { model := roundOfFraction mode scaled d == expected && roundTla mode scaled d == expected, chisel := true, tla := none }
 
+namespace Interleaving
+
+private def state (n : Int) (b : Bool) : Rec := [("n", .int n), ("flag", .bool b)]
+private def cmd (name : String) : Rec := [("type", .tag name)]
+private def isCmd (name : String) : Rule := .cmp .eq (.pos ⟨.command, ["type"]⟩) (.lit (.tag name))
+private def emit (xs : List String) : Expr := .term (.lit (.arr (xs.map fun x => .obj (cmd x))))
+
+/-- The two-copy fixture in conformance/interleavings.ts, evaluated using the same
+command and effect semantics as the schedule proofs. -/
+private def fixture (guarded : Bool) : Machine where
+  states := [state 0 false, state 0 true, state 1 false, state 1 true]
+  initial := [state 0 false, state 1 true]
+  keys := ["n", "flag"]
+  commands := [cmd "plan", cmd "empty", cmd "reset"]
+  update := [("n", .term (.lit (.int 0))), ("flag", .term (.lit (.bool false)))]
+  shapes := [("plan", some [
+    { after := [("n", .term (.lit (.int 1))), ("flag", .term (.pos ⟨.state, ["flag"]⟩))],
+      failure := none, ifUnchanged := guarded },
+    { after := [("n", .term (.lit (.int 1))), ("flag", .term (.lit (.bool true)))],
+      failure := none, writes := some ["flag"] }]), ("empty", some [])]
+  emit := .choose (isCmd "plan") (emit ["empty", "reset"])
+    (.choose (isCmd "empty") (emit ["reset"]) (emit []))
+  invariants := []
+
+example : (fixture false).checkBegins false = true := by decide
+example : (fixture true).checkBegins true = true := by decide
+example : (fixture true).checkBegins false = false := by decide
+
+example : ({ fixture false with update := [("n", .term (.pos ⟨.state, ["missing"]⟩))] } :
+    Machine).checkBegins true = false := by decide
+
+-- The first write bumps the version only from one of the two starts.
+private def afterRace (s : Rec) (a : IAction) :=
+  (replaySchedule (fixture true) [cmd "plan", cmd "plan"] s
+    [(0, .start), (1, .start), (0, .write), (1, a)]).isSome
+
+example : afterRace (state 0 false) .refuse = true := by decide
+example : afterRace (state 0 false) .write = false := by decide
+example : afterRace (state 1 true) .refuse = false := by decide
+example : afterRace (state 1 true) .write = true := by decide
+
+private def effect (e : IEff) : Val :=
+  .obj [("state", .obj e.state), ("guard", .bool e.ifUnchanged),
+    ("writes", match e.writes with | none => .null | some ws => .arr (ws.map Val.tag))]
+
+private def copy : SCopy → Val
+  | .finished => .obj [("status", .tag "finished")]
+  | .refused => .obj [("status", .tag "refused")]
+  | .idle q n => .obj [("status", .tag "idle"), ("queue", .arr (q.map Val.obj)), ("started", .int n)]
+  | .running es pc seen rv em q n =>
+    .obj [("status", .tag "running"), ("queue", .arr (q.map Val.obj)), ("started", .int n),
+      ("index", .int pc), ("seen", .obj seen), ("readVersion", .int rv),
+      ("emits", .arr (em.map Val.obj)), ("plan", .arr (es.map effect))]
+
+private def project (cfg : SCfg) : Val :=
+  .obj [("state", .obj cfg.state), ("previous", .obj cfg.previous),
+    ("version", .int cfg.version), ("copies", .arr (cfg.copies.map copy))]
+
+def check (j : Json) : Except String Verdict := do
+  let guarded ← Json.bool (← Json.field j "guarded")
+  let start ← Json.fields (← Json.val (← Json.field j "start"))
+  let choices ← (← Json.arr (← Json.field j "choices")).toList.mapM fun step => do
+    let action : IAction ← match ← Json.str (← Json.field step "action") with
+      | "now" => pure .now
+      | "start" => pure .start
+      | "empty" => pure .empty
+      | "refuse" => pure .refuse
+      | "write" => pure .write
+      | other => throw s!"unknown interleaving action {other}"
+    pure ((← (← Json.field step "copy").getNat?), action)
+  let expected ← Json.val (← Json.field j "expected")
+  let actual := replaySchedule (fixture guarded) [cmd "plan", cmd "plan"] start choices
+  pure { model := actual.any fun cfg => valEq (project cfg) expected, chisel := true, tla := none }
+
+end Interleaving
+
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjValAs? String "kind").toOption == some "schedule" then return ← Interleaving.check j
   if (j.getObjValAs? String "kind").toOption == some "round" then return ← checkRoundVector j
   if (j.getObjValAs? String "kind").toOption == some "run" then return ← checkRunVector j
   if (j.getObjValAs? String "kind").toOption == some "outcomes" then return ← checkOutcomesVector j
@@ -159,7 +237,7 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 5
+def vectorVersion : Nat := 6
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2
