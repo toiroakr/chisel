@@ -1,5 +1,21 @@
 # @toiroakr/chisel
 
+## 0.5.0
+
+### Minor Changes
+
+- 2f8145b: Breaking: the state diagram (`chisel diagram`, kind `state`; `diagramMachine`) is now Graphviz DOT only, drawn with `dot -Tsvg`. The Mermaid output is removed together with `--format` and the `format` option (`--format` is now an unknown option that the CLI warns about and ignores), and so are the yellow note boxes and the `%% stays` lines; a command that leaves a box where it is is one loop arrow on that box, one command to a line. The comment lines the command writes after the figure (`note:`, `violated:`, a machine's heading, `guard …`) start with `//` instead of `%%`, since `%` starts no comment in DOT. The legend's `loops` wording key is replaced by `loop`, and `initial` and `terminal` keys are added.
+  
+  A box is coloured by what the model says of it: blue where the machine starts, grey for a state it passes through, green for an end no command leaves, red for a box that breaks a law, and a dashed outline for a box also reached when a write fails. The legend has a row for each colour the figure uses, and the fonts are monospaced, a list from IBM Plex Mono through JetBrains Mono, SF Mono and Menlo to the generic monospace. The decision, data and trace diagrams stay Mermaid.
+
+### Patch Changes
+
+- f7afd44: Compare the initial configurations, effect outcomes, transitions, preconditions, goals and terminal predicates in the generated TLA+ with TypeScript before checking a machine. Limited validation now samples across commands as well as states. For enumerable interleavings, check that the scheduler offers both actions for each copy when all actions are enabled.
+  
+  Report an effectful goal as `unreached` after exhaustive exploration when full validation also rules out a witness hidden between effects. Keep uncertain goals `undetermined`.
+  
+  Check each effect's failure state before any write, including in interleavings. Preserve the command and its arguments when exporting a TLA+ precondition counterexample as ITF.
+
 ## 0.4.35
 
 ### Patch Changes
