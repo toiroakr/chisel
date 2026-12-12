@@ -1236,7 +1236,9 @@ describe("what the skill ships", () => {
     expect(step).toContain("describe");
     expect(step).toContain("is not copied into the sentences");
     expect(step).toContain("do not replace the whole condition");
-    expect(step).toContain("[when …]");
+    expect(step).toContain("an arrow with a precondition and no branch condition has no `// guard` comment, and its label is the whole condition");
+    expect(step).toContain("an arrow that also has a branch condition has a `// guard` comment holding both the `[when …]` and the branch condition");
+    expect(step).not.toContain("has no such line");
     expect(step).toContain("what must hold for the arrow, not as enough to take it");
   });
 
@@ -1257,7 +1259,22 @@ describe("what the skill ships", () => {
     expect(steps).toContain("**A hover on the SVG (optional, yours to add).**");
     expect(steps).toContain("replace that `<title>`");
     expect(steps).toContain("pointer-events: stroke");
-    expect(steps).toContain("so a bubble never shows a bare `s0->s1`");
+    expect(steps).toContain("Several arrows can share one `s0->s1` title");
+    expect(steps).toContain("look an arrow up by the `<text>` label of its `g.edge`");
+    expect(steps).toContain("not by the order of the `g.edge` elements");
+    expect(steps).not.toContain("look each one up by the title Graphviz wrote");
+    expect(steps).toContain("a box's title is its node id (`s0`), an arrow's is `s0->s1`, and a loop arrow's carries its ports (`s1:s->s1:s`, since chisel sets `tailport` and `headport`");
+    expect(steps).toContain("read titles through the DOM `textContent`, not the file text, where `->` is written `&#45;&gt;`");
+    expect(steps).toContain("Draw a PNG to look at");
+    expect(steps).toContain("`dot -Tpng -Gdpi=130 figure.dot -o figure.png`");
+    expect(steps).toContain("only the hover says it was written by an AI");
+    expect(steps).toContain("Join them with nothing between, after removing the leading `// ` of each");
+    expect(steps).toContain("Then look at the image as in \"Look at the images before showing them\".");
+    expect(steps).not.toMatch(/step [0-9]/);
+    expect(steps).not.toContain("`loopsFailed`, `loopsDied`, `loopsUnchanged`, `stopped`, `violated`). Translate");
+    const legendKeys = steps.slice(steps.indexOf("The legend wording is English"), steps.indexOf("A drawing the person has to decode alone"));
+    expect(legendKeys).toContain("(`plain`, `initial`, `terminal`, `fields`, `arrow`, `guards`, `cut`, `counterexample`, `loop`, `loopsFailed`, `loopsDied`, `loopsUnchanged`, `stopped`, `violated`)");
+    expect(legendKeys).not.toContain("`loops`,");
     expect(steps).toContain("join them before you show the condition");
     const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("They go beside the figure, not on the arrows");
