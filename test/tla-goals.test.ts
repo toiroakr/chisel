@@ -139,7 +139,8 @@ describe("model-check --engine tla with goals", () => {
     const file = resolve("test/fixtures/tla-goals.spec.ts");
     const json = await runCommand(cli, ["model-check", file, "--engine", "tla", "--json"], { captureLogs: true });
     expect(json.exitCode).toBe(1);
-    expect(JSON.parse(json.logs.entries.map((entry: { message: string }) => entry.message).join("\n"))).toMatchObject([{ name: "climber", status: "broken",
+    const stdout = json.logs.entries.filter(entry => entry.stream === "stdout").map(entry => entry.message).join("\n");
+    expect(JSON.parse(stdout)).toMatchObject([{ name: "climber", status: "broken",
       reason: "Stuck in a state that is not terminal: no command changes it", reached: [{ name: "three", status: "reached" }, { name: "negative", status: "unreached" }] }]);
     const text = await runCommand(cli, ["model-check", file, "--engine", "tla"], { captureLogs: true });
     expect(text.logs.entries.map((entry: { message: string }) => entry.message).join("\n")).toMatch(/reach three: reached \[/);
