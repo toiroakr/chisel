@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.5.1
+
+### Patch Changes
+
+- 3f303b0: Compare reachable interleaving configurations and transitions with the TypeScript model for the specified copies. Return `undetermined` if a successful TLC run lacks a complete graph comparison. Validate multiline laws and report an inconclusive result when a native value contains negative zero.
+- 9e363e1: A double quote in the DOT output of `chisel diagram` is kept as `\"` in an arrow's label, a box's label and the legend, instead of being turned into a single quote, so a label reads the same as the `// guard` line of its arrow (`$.state.phase == "issued"`, not `'issued'`).
+- 9deb05f: The `chisel-explain` skill no longer tells the agent to label its plain-language sentences as its own ("in my words", "say which wording is yours"), and no longer has it translate or reword the figure: the figure and its legend are drawn as chisel prints them, in the language of the specification's own `describe` and `labels` texts (AI-translated arrow labels were found overlapping or ambiguous). A state diagram is drawn with `dot -Tsvg` (the skill explains the amber loop arrow that lists the commands leaving a box as it is), and `mmdc` is kept for the decision, data and sequence diagrams. The per-arrow summaries stay beside the figure, cover all alternatives with their count and use only the specification's terms.
+
 ## 0.5.0
 
 ### Minor Changes
