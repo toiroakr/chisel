@@ -1257,6 +1257,7 @@ describe("what the skill ships", () => {
     expect(steps).toContain("**A hover on the SVG (optional, yours to add).**");
     expect(steps).toContain("replace that `<title>`");
     expect(steps).toContain("pointer-events: stroke");
+    expect(steps).toContain("so a bubble never shows a bare `s0->s1`");
     expect(steps).toContain("join them before you show the condition");
     const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("They go beside the figure, not on the arrows");
