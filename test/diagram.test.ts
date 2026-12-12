@@ -194,6 +194,16 @@ describe("dotPadded", () => {
     expect(dotPadded("one\\ntwo")).toBe(" one \\n two ");
     expect(dotPadded("one\\l  two\\l")).toBe(" one \\l   two \\l");
   });
+
+  it("keeps a doubled backslash, which writes one in the label, apart from the line break it may precede", () => {
+    expect(dotPadded("C:\\\\new")).toBe(" C:\\\\new ");
+    expect(dotPadded("C:\\\\logs")).toBe(" C:\\\\logs ");
+    expect(dotPadded("C:\\\\temp")).toBe(" C:\\\\temp ");
+  });
+
+  it("still breaks at a line break written after a doubled backslash", () => {
+    expect(dotPadded("a\\\\\\nb")).toBe(" a\\\\ \\n b ");
+  });
 });
 
 describe("deepestBoxes", () => {

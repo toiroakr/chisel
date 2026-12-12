@@ -109,7 +109,17 @@ export function deepestBoxes(count: number, arrows: readonly { readonly from: nu
 
 // Every line of a label with a space on each side, for the label does not touch the line it sits beside: Graphviz has no padding for an edge label.
 export function dotPadded(label: string): string {
-  return label.split(/(\\[nl])/).map(part => part === "\\n" || part === "\\l" ? part : part === "" ? part : ` ${part} `).join("");
+  // A backslash takes the character after it with it, so the second of a doubled backslash is never read as the start of a break; a split on `\\n` cannot tell the two apart.
+  let padded = "";
+  let line = "";
+  const flush = (): void => { if (line !== "") padded += ` ${line} `; line = ""; };
+  for (let at = 0; at < label.length; at += label[at] === "\\" ? 2 : 1) {
+    const next = label[at + 1];
+    if (label[at] === "\\" && (next === "n" || next === "l")) { flush(); padded += `\\${next}`; continue; }
+    line += label[at] === "\\" ? label[at]! + (next ?? "") : label[at]!;
+  }
+  flush();
+  return padded;
 }
 
 // Graphviz stops reading a comment line of some tens of thousands of characters, so a long condition is written as several comment lines that join back into it.
