@@ -1252,7 +1252,7 @@ describe("what the skill ships", () => {
     expect(steps).toContain("dot -Tsvg figure.dot -o figure.svg");
     expect(steps).toContain("an amber arrow from the box back to itself");
     expect(steps).toContain("mmdc -i figure.mmd");
-    expect(steps).toContain("only the lines between the fences as `figure.mmd`");
+    expect(steps).toContain("save the lines between the fences of each block as its own `.mmd` file");
     expect(steps).not.toContain("legend.mmd");
     const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("They go beside the figure, not on the arrows");
