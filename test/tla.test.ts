@@ -255,7 +255,7 @@ describe("TLA+ translation of executable machines", () => {
       expect(() => v.toTla(v.specifyMachine(stepped))).toThrow("negative zero except as an operand of a comparison");
     });
 
-    it("computes -0 where TLA+ has one zero, and no verdict can tell the two apart", async () => {
+    it("refuses to certify a state change from zero to arithmetic negative zero", async () => {
       const Small = c.int().min(-2).max(2);
       const declare = (name: string, step: (value: never) => unknown) => c.machine(name, { state: Small, command: c.enum(["go"] as const), initial: [0],
         update: value => ({ state: step(value as never) }) as never });
@@ -266,8 +266,10 @@ describe("TLA+ translation of executable machines", () => {
       expect(Object.is(0 * -1, -0)).toBe(true);
       expect(v.checkMachine(kept)).toMatchObject({ status: "held", states: 1 });
       expect(v.checkMachine(flipped)).toMatchObject({ status: "held", states: 2 });
-      // the rules read 0 and -0 as one value (`$eq`, `$gte`), the validation renders both as 0, so the verdict and the validation agree
-      for (const specification of [kept, flipped]) expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", states: 2, validation: { status: "validated", pairs: 1, of: 1 } });
+      // Scalar comparisons agree, but the state counts already differ. A
+      // transition guard could observe the change that TLA+ would erase.
+      expect(await v.checkMachineTla(kept)).toMatchObject({ status: "held", states: 2, validation: { status: "validated", pairs: 1, of: 1 } });
+      expect(await v.checkMachineTla(flipped)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("negative zero") });
     });
 
     it("takes the field of a command as an operand of a difference", async () => {

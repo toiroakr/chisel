@@ -1,5 +1,6 @@
 // A TLC counterexample is text. To write it as ITF the commands are replayed through the native evaluator, which gives typed states,
 // and each step is compared with what TLC printed; a step the replay does not reproduce is a translator fault and nothing is written.
+import { SpecificationError } from "./behavior.js";
 import { listedStarts } from "./initial.js";
 import { check, formatValue } from "tla-ts";
 import { domainOf } from "./domain.js";
@@ -55,6 +56,15 @@ const refused = (reason: string) => ({ status: "refused" as const, reason });
 
 export async function replayTla<State, Command>(specification: MachineSpecification<State, Command>, trace: readonly TlaTraceStep[],
   options: { readonly domainLimit?: number } = {}) {
+  try { return await replay(specification, trace, options); }
+  catch (error) {
+    if (error instanceof SpecificationError) return refused(error.message);
+    throw error;
+  }
+}
+
+async function replay<State, Command>(specification: MachineSpecification<State, Command>, trace: readonly TlaTraceStep[],
+  options: { readonly domainLimit?: number }) {
   const machine = specification.machine;
   const stateText = (state: State) => render(state, 0, machine.state as AnySchema);
   const queueText = (queue: readonly Command[]) => `<<${queue.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}>>`;

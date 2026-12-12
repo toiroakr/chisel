@@ -289,6 +289,8 @@ function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
       ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript refuses the transition and the translation accepts it`
     : item.what === "outcomes"
       ? `at state ${shown(item.state)} and command ${shown(item.command)} the translated outcomes differ from the successful, failed or crashed runs`
+    : item.what === "interleaving"
+      ? "the reachable initial configurations or interleaving steps differ"
     : item.what === "scheduler"
       ? "Next does not offer exactly Begin and Run for every copy"
     : item.what === "initial configuration"
@@ -363,8 +365,6 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     if (error instanceof SpecificationError) return { status: "undetermined", states: 0, reason: error.message };
     throw error;
   }
-  // The translation is compared with TypeScript where the commands are enumerable, as checkMachineTla does; the module then lists both domains.
-  let validation: TranslationValidation | undefined;
   // Appended, not part of the module: the Lean reading of whole interleaving modules expects the lines the checker runs and no others.
   let domains: string[];
   try { domains = domainLines(specification, options); }
@@ -372,18 +372,23 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     if (error instanceof SpecificationError) return { status: "undetermined", states: 0, reason: error.message, module };
     throw error;
   }
-  if (domains.length > 0) {
-    const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
-    const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), { ...module, source: [module.source, ...domains].join("\n") });
-    if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
-    if (validated.kind === "mismatch") return { status: "mismatch", states: 0, validation: validated.validation, mismatches: validated.mismatches, module, reason: mismatchReason(validated.mismatches) };
-    validation = validated.validation;
-  }
-  const seen = validation === undefined ? {} : { validation };
+  // Even when the whole command domain is too large, the given copies
+  // and their emitted commands can have a small, finite graph.
+  const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
+  const concurrent = { copies: options.copies, maxCommands: options.maxCommands ?? 1000, graphOnly: domains.length === 0 };
+  const builtModule = { ...module, concurrent, source: [module.source, ...domains].join("\n") };
+  const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), builtModule);
+  if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
+  if (validated.kind === "mismatch") return { status: "mismatch", states: 0, validation: validated.validation, mismatches: validated.mismatches, module, reason: mismatchReason(validated.mismatches) };
+  const seen = { validation: validated.validation };
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, module, ...seen,
     reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
+  if (result.status === "success" && validated.validation.interleaving?.complete === false) {
+    return { status: "undetermined", states: result.distinctStates, module, ...seen,
+      reason: "The native interleaving graph could not be compared completely within the validation bounds" };
+  }
   if (result.status === "success") return { status: "held", states: result.distinctStates, module, ...seen };
   const violated = result.violation?.name ?? "";
   const known = new Map<string, readonly ["broken" | "undetermined", string]>([
@@ -406,7 +411,8 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
 function validatedFrom<State, Command>(specification: MachineSpecification<State, Command>, starts: readonly State[] | undefined): MachineSpecification<State, Command> {
   if (starts === undefined) return specification;
   const initial = starts.map(value => { const parsed = specification.machine.state.parse(value); return parsed.success ? parsed.value : value; });
-  return { ...specification, machine: { ...specification.machine, initial } };
+  const { initialFrom: _from, ...machine } = specification.machine;
+  return { ...specification, machine: { ...machine, initial } };
 }
 
 // The two domain lines `validateTranslation` compares with TypeScript's enumeration; none where the commands cannot be enumerated.

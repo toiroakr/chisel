@@ -1,3 +1,4 @@
+import { guarded, unguarded } from "./fixtures/interleave-shop.spec.js";
 import { check } from "tla-ts";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
@@ -174,5 +175,114 @@ describe("a copy writes after another copy has changed the shared state", () => 
     expect(await oneStep(source, second, restored, 1)).toStrictEqual(exact);
     const wrong = source.replace("ELSE plan[p][pc[p]].state", "ELSE snap[p]");
     expect((await oneStep(wrong, second, restored, 1)).status).toBe("invariant-violation");
+  });
+});
+
+describe("the projected interleaving graph", () => {
+  const copies = [{ type: "buy", customer: "a" }, { type: "buy", customer: "b" }] as const;
+  function altered(spec: typeof guarded, change: (source: string) => string) {
+    return v.checkInterleavingsTla(spec, { copies, validate: (declared, module) =>
+      validateTranslation(declared, { ...module, source: change(module.source) }) });
+  }
+
+  it("checks invariants on the joint write that sells the last unit twice", async () => {
+    expect(await v.checkInterleavingsTla(unguarded, { copies })).toMatchObject({
+      status: "broken", validation: { status: "validated", pairs: 8, of: 8,
+        interleaving: { configurations: 12, edges: 13, complete: true } },
+    });
+    expect(await altered(unguarded, text => text.replace(/^Inv0 == .*/m, "Inv0 == TRUE"))).toMatchObject({
+      status: "mismatch", mismatches: [{ what: "invariant", state: { a: true, b: true } }],
+    });
+  });
+
+  it("detects changed inputs, disabled schedules and incorrect stale writes", async () => {
+    for (const change of [
+      (text: string) => text.replace(/^Copies == .*/m, line => line.replace('"b"', '"a"')),
+      (text: string) => text.replace('status[p] = "idle"', 'status[p] = "idle" /\\ (p = 1 \\/ status[1] = "finished")'),
+      (text: string) => text.replace("version # readVersion[p]", "version = readVersion[p]"),
+    ]) {
+      expect(await altered(guarded, change)).toMatchObject({ status: "mismatch", states: 0, mismatches: [{ what: "interleaving" }] });
+    }
+  });
+
+  it("detects a missing edge even when another ordering reaches the same target", async () => {
+    const spec = v.specifyMachine(c.machine("stuttering copies", {
+      state: c.object({ flag: c.boolean() }), command: c.enum(["go"] as const), initial: [{ flag: true }],
+      update: s => ({ state: s }),
+    }));
+    const options = { copies: ["go", "go"] as const };
+    expect(await v.checkInterleavingsTla(spec, options)).toMatchObject({
+      validation: { interleaving: { configurations: 4, edges: 5, complete: true } },
+    });
+    const result = await v.checkInterleavingsTla(spec, { ...options, validate: (declared, module) =>
+      validateTranslation(declared, { ...module, source: module.source.replace('status[p] = "idle"',
+        'status[p] = "idle" /\\ (p = 1 \\/ status[1] = "idle")') }) });
+    expect(result).toMatchObject({ status: "mismatch", mismatches: [{ what: "interleaving", expected: "5", translated: "4" }] });
+  });
+
+  it("checks the transition predicate with the actual previous write", async () => {
+    const spec = v.specifyMachine(guarded.machine, {
+      transitions: [v.transition<c.Infer<typeof guarded.machine.state>>("stock never grows", (before, after) => after.stock.$lte(before.stock))],
+    });
+    expect(await v.checkInterleavingsTla(spec, { copies })).toMatchObject({ status: "held" });
+    expect(await altered(spec, text => text.replace(/^Trans0 == .*/m, "Trans0 == previous = state"))).toMatchObject({
+      status: "mismatch", mismatches: [{ what: "interleaving" }],
+    });
+  });
+
+  it("compares the specified copies and their laws even when commands exceed the domain limit", async () => {
+    const state = c.object({ flag: c.boolean() });
+    const spec = v.specifyMachine(c.machine("many commands", {
+      state, command: c.enum(["a", "b", "c"]), initial: [{ flag: true }], update: s => ({ state: s }),
+    }), { invariants: [c.invariant<c.Infer<typeof state>>("flag set", s => s.flag.$eq(true))] });
+    const options = { copies: ["a"] as const, domainLimit: 2 };
+    expect(await v.checkInterleavingsTla(spec, options)).toMatchObject({
+      status: "held", validation: { status: "sampled", pairs: 0, interleaving: { complete: true } },
+    });
+    expect(await v.checkInterleavingsTla(spec, { ...options, validate: (declared, module) =>
+      validateTranslation(declared, { ...module, source: module.source.replace(/^Inv0 == .*/m, "Inv0 == FALSE") }) }))
+      .toMatchObject({ status: "mismatch", mismatches: [{ what: "interleaving" }] });
+  });
+
+  it("does not treat command text inside an appended domain as the module terminator", async () => {
+    const spec = v.specifyMachine(c.machine("marker", {
+      state: c.object({ flag: c.boolean() }), command: c.enum(["a====b"]), initial: [{ flag: true }],
+      update: s => ({ state: s }),
+    }));
+    expect(await v.checkInterleavingsTla(spec, { copies: ["a====b"] })).toMatchObject({
+      status: "held", validation: { status: "validated", interleaving: { complete: true } },
+    });
+  });
+
+  it("uses explicit starts instead of enumerating initialFrom a second time", async () => {
+    const state = c.object({ flag: c.boolean() });
+    const spec = v.specifyMachine(c.machine("explicit starts", {
+      state, command: c.enum(["go"]), initialFrom: { schema: state }, update: s => ({ state: s }),
+    }));
+    expect(await v.checkInterleavingsTla(spec, { copies: ["go"], starts: [{ flag: true }] })).toMatchObject({
+      status: "held", validation: { interleaving: { configurations: 2, edges: 2, complete: true } },
+    });
+  });
+
+  it("does not claim held if a capped walk misses an emitted command", async () => {
+    const state = c.object({ n: c.int().min(0).max(0) });
+    const spec = v.specifyMachine(c.machine("queued zero", {
+      state, command: c.enum(["start", "go"]), initial: [{ n: 0 }],
+      update: (s, k) => ({
+        state: { n: c.choose(k.$eq("go"), c.arithmetic("multiply", s.n, -1), s.n) },
+        commands: c.choose<readonly "go"[]>(k.$eq("start"), ["go"], []),
+      }),
+    }), { transitions: [v.transition<c.Infer<typeof state>>("no changes", (_before, after) => after.n.$eq(1))] });
+    const copies = ["start"] as const;
+    expect(v.checkInterleavings(spec, { copies }).status).toBe("broken");
+    expect(await v.checkInterleavingsTla(spec, { copies, validationLimit: 1 })).toMatchObject({
+      status: "undetermined", validation: { status: "sampled", interleaving: { complete: false } },
+    });
+  });
+
+  it("reports a capped graph as sampled", async () => {
+    expect(await v.checkInterleavingsTla(guarded, { copies, validationLimit: 1 })).toMatchObject({
+      status: "undetermined", validation: { status: "sampled", interleaving: { complete: false } },
+    });
   });
 });

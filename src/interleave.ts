@@ -53,7 +53,9 @@ interface Copy<State, Command> {
   readonly started: number;
 }
 
-interface Joint<State, Command> {
+export interface Joint<State, Command> {
+  // Only the translation check observes the previous write, as Trans does.
+  readonly previous?: State;
   readonly state: State;
   readonly version: number;
   readonly copies: readonly Copy<State, Command>[];
@@ -93,6 +95,14 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
   readonly maxCopies?: number;
   readonly maxCommands?: number;
 }): InterleavingReport<State, Command> {
+  return exploreInterleavings(specification, options);
+}
+
+// Validation needs the edges even when a law fails or the target was seen before.
+export function exploreInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: Parameters<typeof checkInterleavings<State, Command>>[1],
+  observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>) => void,
+): InterleavingReport<State, Command> {
   refuseAssumed(specification, "checkInterleavings");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
@@ -205,7 +215,9 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
     catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; continue; }
     if (broken !== undefined) return { status: "broken", states: 0, terminals: [],
       counterexample: { start: state, steps: [], reason: `Initial state violates ${broken}` } };
-    enqueue({ state, version: 0, copies: commands.map(command => ({ queue: [command], status: "running" as const, started: 0 })) }, state, undefined, undefined);
+    const initialJoint = { state, version: 0, ...(observe ? { previous: state } : {}), copies: commands.map(command => ({ queue: [command], status: "running" as const, started: 0 })) };
+    observe?.(undefined, initialJoint);
+    enqueue(initialJoint, state, undefined, undefined);
   }
 
   for (let index = 0; index < nodes.length; index++) {
@@ -236,7 +248,13 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
         if (reason !== undefined) return { status: "broken", states: nodes.length, terminals: [...terminals.values()],
           counterexample: trace(index, result.step, reason) };
       }
-      enqueue(result.joint, node.start, index, result.step);
+      let target = result.joint;
+      if (observe) {
+        const writes = result.step.action === "run" || result.step.action === "write";
+        target = { ...target, previous: writes ? node.joint.state : node.joint.previous! };
+        observe(node.joint, target);
+      }
+      enqueue(target, node.start, index, result.step);
     }
   }
   const all = [...terminals.values()];

@@ -1,3 +1,4 @@
+import { exploreInterleavings, type Joint } from "./interleave.js";
 // Compare TLC's reading of Step and the emitted laws with the runtime on the
 // same inputs. Render the expected values independently of the compiler.
 import { SpecificationError } from "./behavior.js";
@@ -18,8 +19,8 @@ import { checks, refusedBy } from "./world.js";
 export const VALIDATION_PAIR_LIMIT = 20000;
 
 export interface TranslationValidation {
-  // `validated` covers all pairs on the sequential walk. `sampled` covers a subset.
-  // Neither counts configurations created by merging concurrent writes.
+  // A complete concurrent walk also checks all projected edges.
+  readonly interleaving?: { readonly configurations: number; readonly edges: number; readonly complete: boolean };
   readonly status: "validated" | "sampled";
   readonly pairs: number;
   readonly of: number;
@@ -30,7 +31,7 @@ export interface TranslationValidation {
 }
 
 export interface TranslationMismatch {
-  readonly what: "step" | "accepts what TypeScript refuses" | "invariant" | "goal" | "terminal" | "transition" | "precondition" | "state domain" | "command domain" | "initial configuration" | "outcomes" | "scheduler";
+  readonly what: "step" | "accepts what TypeScript refuses" | "invariant" | "goal" | "terminal" | "transition" | "precondition" | "state domain" | "command domain" | "initial configuration" | "outcomes" | "scheduler" | "interleaving";
   readonly invariant?: string;
   readonly goal?: string;
   readonly transition?: string;
@@ -52,6 +53,7 @@ export type ValidationOutcome =
 // A decimal is the integer count of units of the scale of the schema that holds it, counted here with the decimal's own arithmetic
 // (the translator reads the digits of its text instead), so that a fault in either shows as a pair that disagrees.
 export function render(value: unknown, depth = 0, schema?: AnySchema): string {
+  if (Object.is(value, -0)) throw new SpecificationError("TLA+ integers cannot distinguish negative zero from zero");
   if (value === null) return "Null";
   if (schema?.kind === "optional") return render(value, depth, (schema as unknown as { schema: AnySchema }).schema);
   if (schema?.kind === "decimal" && isDecimal(value)) {
@@ -95,6 +97,15 @@ function renderCommands<State, Command>(machine: Machine<State, Command>, comman
   return Array.isArray(commands) ? `<<${commands.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}>>` : render(commands);
 }
 
+function renderEffects<State, Command>(machine: Machine<State, Command>, effects: NonNullable<EvaluatedCommand<State, Command>["effects"]>) {
+  const stateText = (value: unknown) => render(value, 0, machine.state as AnySchema);
+  const items = effects.map(item => {
+    const hasFailure = Object.hasOwn(item, "failure");
+    return `[name |-> ${render(item.name)}, state |-> ${stateText(item.state)}, hasFailure |-> ${render(hasFailure)}, failure |-> ${hasFailure ? stateText(item.failure) : "0"}, ifUnchanged |-> ${render(item.ifUnchanged)}, hasWrites |-> ${render(item.writes !== undefined)}, writes |-> ${render(item.writes ?? [])}]`;
+  });
+  return `<<${items.join(", ")}>>`;
+}
+
 function expectedStep<State, Command>(machine: Machine<State, Command>, state: State, command: Command): Expected<State, Command> {
   let plan: EvaluatedCommand<State, Command>;
   try { plan = evaluateCommand(machine, state, command); }
@@ -102,11 +113,7 @@ function expectedStep<State, Command>(machine: Machine<State, Command>, state: S
   const stateText = (value: unknown) => render(value, 0, machine.state as AnySchema);
   const commands = renderCommands(machine, plan.commands);
   if (plan.effects === undefined) return { text: `[state |-> ${stateText(plan.state)}, commands |-> ${commands}]`, plan };
-  const effects = plan.effects.map(item => {
-    const hasFailure = Object.hasOwn(item, "failure");
-    return `[name |-> ${render(item.name)}, state |-> ${stateText(item.state)}, hasFailure |-> ${render(hasFailure)}, failure |-> ${hasFailure ? stateText(item.failure) : "0"}, ifUnchanged |-> ${render(item.ifUnchanged)}, hasWrites |-> ${render(item.writes !== undefined)}, writes |-> ${render(item.writes ?? [])}]`;
-  });
-  return { text: `[effects |-> <<${effects.join(", ")}>>, commands |-> ${commands}]`, plan };
+  return { text: `[effects |-> ${renderEffects(machine, plan.effects)}, commands |-> ${commands}]`, plan };
 }
 
 // The states the machine can reach, by TypeScript's own reading of it: every state an effect or a failure leaves counts.
@@ -139,7 +146,16 @@ function reachable<State, Command>(machine: Machine<State, Command>, commands: r
   return { states: queue, starts, complete };
 }
 
-const lineOf = (source: string, name: string): string => source.split("\n").find(line => line.startsWith(`${name} ==`)) ?? "";
+// Include continuations up to the next top-level definition. Reading just
+// the first line can silently drop a disjunct from a translated law.
+function definitionOf(source: string, name: string): string {
+  const lines = source.split("\n");
+  const start = lines.findIndex(line => line.startsWith(`${name} ==`));
+  if (start < 0) return "";
+  let end = start + 1;
+  while (end < lines.length && !/^(?:[A-Za-z]\w*(?:\([^)]*\))? ==|====|VARIABLES? |CONSTANTS? )/.test(lines[end]!)) end++;
+  return lines.slice(start, end).join("\n").trimEnd();
+}
 
 // One command boundary, before any emitted commands run. A failure without a
 // recovery state leaves the last successful write in place. Crashes also stop
@@ -159,10 +175,10 @@ function* endings<State, Command>(before: State, plan: EvaluatedCommand<State, C
   yield { after: current, stopped: false, died: false };
 }
 
-type ModuleText = Pick<TlaModule, "source" | "goals" | "commands">;
+type ModuleText<Command> = Pick<TlaModule, "source" | "goals" | "commands"> & { readonly concurrent?: ConcurrentInput<Command> };
 
 function lawChecks<State, Command>(
-  specification: MachineSpecification<State, Command>, module: ModuleText, reached: readonly State[], starts: readonly State[],
+  specification: MachineSpecification<State, Command>, module: ModuleText<Command>, reached: readonly State[], starts: readonly State[],
   pairs: readonly { state: State; command: Command }[], expected: readonly Expected<State, Command>[],
 ) {
   const { machine } = specification;
@@ -180,7 +196,7 @@ function lawChecks<State, Command>(
   // supplied by TypeScript. Keep its guards, including unchanged states and
   // commands of another tag. No part of the rule is recompiled here.
   function law(name: string, variables: string[], description: TranslationMismatch) {
-    const line = lineOf(module.source, name);
+    const line = definitionOf(module.source, name);
     if (!line) throw new SpecificationError(`the module has no definition of ${name}${description.invariant ? `, the invariant ${description.invariant}` : ""}`);
     const rows: string[] = [];
     const args = variables.map((_, i) => `q[${i + 2}]`).join(", ");
@@ -234,8 +250,8 @@ function lawChecks<State, Command>(
 
   // The interleaving module checks individual patches against a shared state.
   // A sequential command's final state cannot stand in for those patches.
-  if (lineOf(module.source, "Copies")) return result;
-  const outcomes = module.source.match(/^Outcomes\(s, c\) == .*(?:\n +.*)*/m)?.[0];
+  if (definitionOf(module.source, "Copies")) return result;
+  const outcomes = definitionOf(module.source, "Outcomes(s, c)");
   if (!outcomes && expected.some(entry => entry.plan?.effects !== undefined)) {
     throw new SpecificationError("the module has no definition of Outcomes");
   }
@@ -311,22 +327,140 @@ function lawChecks<State, Command>(
   return result;
 }
 
+// Inactive copies have stale scratch fields in TLA+. Only a running plan can
+// read them. This is the same projection as SCopy.rel in Interleave.lean.
+function concurrentWalk<State, Command>(spec: MachineSpecification<State, Command>, input: ConcurrentInput<Command>, limit: number) {
+  const { machine } = spec;
+  const states = new Map<string, State>();
+  const nodes = new Map<string, number>();
+  const outgoing = [new Set<number>()];
+  let edges = 0;
+  let characters = 0;
+  const tableLimit = Symbol("interleaving table limit");
+  const stateText = (s: State) => render(s, 0, machine.state as AnySchema);
+  const node = (joint: Joint<State, Command>) => {
+    const state = stateText(joint.state);
+    states.set(state, joint.state);
+    const copies = joint.copies.map(copy => {
+      const a = copy.active;
+      const status = copy.status === "running" && !a ? "idle" : copy.status;
+      const progress = a ? `<<${a.index}, ${a.readVersion}, ${stateText(a.seen)}, ${renderEffects(machine, a.effects)}, ${renderCommands(machine, a.commands)}>>` : "<<>>";
+      return `<<"${status}", ${copy.started}, ${renderCommands(machine, copy.queue)}, ${progress}>>`;
+    });
+    const previous = joint.previous!;
+    const laws = [
+      ...spec.invariants.map(item => render(checks(item.holds, joint.state))),
+      ...spec.transitions.map(item => render(refusedBy(item, spec.name, previous, joint.state) === undefined)),
+    ];
+    const text = `<<${state}, ${stateText(previous)}, ${joint.version}, <<${copies.join(", ")}>>, <<${laws.join(", ")}>>>>`;
+    if (!nodes.has(text)) {
+      // Stop before building a very large extra TLA+ table, even if the
+      // native queue has room for more configurations.
+      if (nodes.size >= limit || characters + text.length > 2_000_000) throw tableLimit;
+      nodes.set(text, nodes.size + 1);
+      outgoing.push(new Set());
+      characters += text.length;
+    }
+    return nodes.get(text)!;
+  };
+  // Reach beyond a violated invariant so the comparison covers all choices.
+  // A failed command or a bound prevents a claim of graph completeness.
+  let complete = false;
+  try {
+    const result = exploreInterleavings({ ...spec, invariants: [], transitions: [] },
+      { ...input, maxStates: limit, maxCopies: input.copies.length }, (before, after) => {
+        const from = before ? node(before) : 0;
+        const targets = outgoing[from]!;
+        const to = node(after);
+        if (!targets.has(to)) {
+          targets.add(to);
+          edges++;
+        }
+      });
+    complete = result.status === "held";
+  } catch (error) {
+    if (error !== tableLimit) throw error;
+  }
+  return { states, nodes, outgoing, edges, complete };
+}
+
+type ConcurrentInput<Command> = { readonly copies: readonly Command[]; readonly maxCommands: number; readonly graphOnly: boolean };
+
+// Each transition carries the index of the native configuration it left.
+// Match the actual successor against just that node's outgoing edges. TLC
+// compares values (including records) and prints only integer edge IDs. A
+// converging path is still visible because the predecessor is a variable.
+async function compareGraph<State, Command>(spec: MachineSpecification<State, Command>, source: string,
+  graph: ReturnType<typeof concurrentWalk<State, Command>>, validation: TranslationValidation): Promise<ValidationOutcome> {
+  if (!graph.complete) return { kind: "agrees", validation };
+  const laws = [...spec.invariants.map((_, i) => `Inv${i}`), ...spec.transitions.map((_, i) => `Trans${i}`)];
+  const { outgoing, edges: expected } = graph;
+  // Appended domains can themselves contain strings such as "a====b".
+  const end = source.search(/^====$/m);
+  if (end < 0) throw new SpecificationError("the interleaving module has no terminator");
+  const probe = [
+    source.slice(0, end).replace("EXTENDS Naturals", "EXTENDS TLC, Naturals"),
+    "VARIABLE origin",
+    `Nodes == <<${[...graph.nodes.keys()].join(", ")}>>`,
+    `Targets == <<${outgoing.map(ids => `{${[...ids].join(", ")}}`).join(", ")}>>`,
+    "EffectOf(e) == [name |-> e.name, state |-> e.state, hasFailure |-> e.hasFailure, failure |-> IF e.hasFailure THEN e.failure ELSE 0, ifUnchanged |-> e.ifUnchanged, hasWrites |-> e.hasWrites, writes |-> e.writes]",
+    "Active(p) == IF status[p] = \"running\" THEN <<pc[p], readVersion[p], Seen(p), [i \\in 1..Len(plan[p]) |-> EffectOf(plan[p][i])], emits[p]>> ELSE <<>>",
+    "Local(p) == <<status[p], started[p], queue[p], Active(p)>>",
+    `Projected == <<state, previous, version, [p \\in 1..Len(Copies) |-> Local(p)], <<${laws.join(", ")}>>>>`,
+    "Matches == {i \\in Targets[origin + 1]: Nodes[i] = Projected}",
+    "Here == CHOOSE i \\in Matches: TRUE",
+    "GraphInit == /\\ Init /\\ origin = 0",
+    "GraphNext == /\\ Next /\\ origin' = Here",
+    "Observe == Matches # {} /\\ PrintT(<<origin, Here>>)",
+    "====",
+  ].join("\n");
+  const seen = new Set<string>();
+  try {
+    const result = await check({ source: probe,
+      config: "CONSTANT Null = Null INIT GraphInit NEXT GraphNext INVARIANT Observe CHECK_DEADLOCK FALSE",
+      onPrint: line => { seen.add(line); },
+    });
+    if (result.status !== "success" && result.status !== "invariant-violation") throw new SpecificationError(result.failure?.message ?? result.status);
+    if (result.status !== "success" || seen.size !== expected) {
+      return { kind: "mismatch", validation, mismatches: [{ what: "interleaving",
+        expected: String(expected), translated: result.status === "success" ? String(seen.size) : "unexpected configuration" }] };
+    }
+    return { kind: "agrees", validation: { ...validation, interleaving: { ...validation.interleaving!, complete: true } } };
+  } catch (error) {
+    return { kind: "unvalidated", reason: `cannot compare interleaving graphs: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 export async function validateTranslation<State, Command>(
   specification: MachineSpecification<State, Command>,
-  module: ModuleText,
+  module: ModuleText<Command>,
   options: { readonly limit?: number; readonly domainLimit?: number } = {},
+): Promise<ValidationOutcome> {
+  try { return await compareTranslation(specification, module, options); }
+  catch (error) {
+    if (error instanceof SpecificationError || error instanceof EvaluationLimit) return { kind: "unvalidated", reason: `the translation could not be validated: ${error.message}` };
+    throw error;
+  }
+}
+
+async function compareTranslation<State, Command>(
+  specification: MachineSpecification<State, Command>, module: ModuleText<Command>,
+  options: { readonly limit?: number; readonly domainLimit?: number },
 ): Promise<ValidationOutcome> {
   const machine = specification.machine;
   const limit = options.limit ?? VALIDATION_PAIR_LIMIT;
   const domainLimit = options.domainLimit ?? 10000;
+  const copies = definitionOf(module.source, "Copies");
+  if (Boolean(copies) !== Boolean(module.concurrent)) throw new SpecificationError("missing interleaving inputs or Copies");
+  const graph = module.concurrent ? concurrentWalk(specification, module.concurrent, limit) : undefined;
+  const interleaving = graph && { configurations: graph.nodes.size, edges: graph.edges, complete: false };
+  if (graph && interleaving && module.concurrent?.graphOnly) {
+    return compareGraph(specification, module.source, graph, { status: "sampled", pairs: 0, of: 0, interleaving });
+  }
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
   const states = domainOf(machine.state as never, domainLimit).values as State[];
-  let walked: ReturnType<typeof reachable<State, Command>>;
-  try { walked = reachable(machine, commands, limit, domainLimit); }
-  catch (error) {
-    if (error instanceof SpecificationError) return { kind: "unvalidated", reason: `the translation could not be validated: ${error.message}` };
-    throw error;
-  }
+  const walked = graph ? { states: [...graph.states.values()], starts: [], complete: graph.complete }
+    : reachable(machine, commands, limit, domainLimit);
   const { states: reached, complete } = walked;
   const total = reached.length * commands.length;
   // Spread the budget over states and cycle through commands independently.
@@ -338,19 +472,15 @@ export async function validateTranslation<State, Command>(
     const position = count < commands.length ? Math.floor(index * commands.length / count) : index % commands.length;
     return { state, command: commands[position]! };
   });
-  const validation: TranslationValidation = { status: complete && total <= limit ? "validated" : "sampled", pairs: chosen.length, of: total };
+  const validation: TranslationValidation = { status: complete && total <= limit ? "validated" : "sampled", pairs: chosen.length, of: total,
+    ...(interleaving && { interleaving }) };
 
   const expected = chosen.map(pair => expectedStep(machine, pair.state, pair.command));
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}, ${expected[index]!.text}, ${expected[index]!.plan === undefined ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
-  let laws: ReturnType<typeof lawChecks<State, Command>>;
-  try { laws = lawChecks(specification, module, reached, walked.starts, chosen, expected); }
-  catch (error) {
-    if (error instanceof SpecificationError || error instanceof EvaluationLimit) return { kind: "unvalidated", reason: `the translation could not be validated: ${error.message}` };
-    throw error;
-  }
-  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", lineOf(translated, "Rank"), lineOf(translated, "Step(s, c)")];
-  const domain = (name: string) => lineOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
+  const laws = lawChecks(specification, module, reached, walked.starts, chosen, expected);
+  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", definitionOf(translated, "Rank"), definitionOf(translated, "Step(s, c)")];
+  const domain = (name: string) => definitionOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
     `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`,
     `CommandDomain == {${commands.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}}`,
@@ -399,9 +529,8 @@ export async function validateTranslation<State, Command>(
   // Run the actual scheduler with both actions enabled for every copy.
   // A distinct label for each (copy, action) prevents identical writes
   // from hiding a missing choice. Begin and Run themselves are abstracted.
-  const copies = lineOf(translated, "Copies");
   if (found.length === 0 && copies) {
-    const next = translated.match(/^Next == .*(?:\n +.*)*/m)?.[0];
+    const next = definitionOf(translated, "Next");
     if (!next) return { kind: "unvalidated", reason: "the interleaving module has no Next action" };
     const probe = [
       "---- MODULE Schedule ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE pick", copies,
@@ -411,6 +540,7 @@ export async function validateTranslation<State, Command>(
     ];
     const failure = await checkSet(probe, "Choose", 1 + 2 * module.commands, "scheduler");
     if (failure) return failure;
+    if (graph) return compareGraph(specification, translated, graph, validation);
   }
   // Run the emitted Init in isolation.
   if (found.length === 0 && !copies) {
@@ -419,17 +549,17 @@ export async function validateTranslation<State, Command>(
     if (!variables) return { kind: "unvalidated", reason: "the translation could not be validated: no machine variables" };
     const probe = [
       "---- MODULE Initial ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null",
-      variables, lineOf(translated, "Init"),
+      variables, definitionOf(translated, "Init"),
       `Stay == UNCHANGED <<${variables.slice("VARIABLES ".length)}>>`,
       `Allowed == state \\in {${[...initial].join(", ")}} /\\ pending = <<>> /\\ previous = state /\\ depth = 0`
-        + (lineOf(translated, "Outcomes(s, c)") ? " /\\ stopped = FALSE" : "")
+        + (definitionOf(translated, "Outcomes(s, c)") ? " /\\ stopped = FALSE" : "")
         + (Object.keys(specification.requires).length ? " /\\ last = <<>>" : ""), "====",
     ];
     const failure = await checkSet(probe, "Stay", initial.size, "initial configuration");
     if (failure) return failure;
   }
   if (found.length === 0) {
-    const coveredGoals = validation.status === "validated" && lineOf(translated, "Outcomes(s, c)") && expected.every(item => item.plan !== undefined)
+    const coveredGoals = validation.status === "validated" && definitionOf(translated, "Outcomes(s, c)") && expected.every(item => item.plan !== undefined)
       ? laws.coveredGoals.filter(name => !laws.unread.some(item => item.operator === name)) : [];
     return { kind: "agrees", validation: { ...validation, ...(laws.unread.length ? { unread: laws.unread } : {}),
       ...(coveredGoals.length ? { coveredGoals } : {}) } };

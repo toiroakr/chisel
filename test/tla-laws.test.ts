@@ -229,3 +229,28 @@ describe("the whole effect plan", () => {
     expect(await validateTranslation(valid, { ...module, source })).toMatchObject({ kind: "mismatch" });
   });
 });
+
+it("reads the continuation of a translated goal", async () => {
+  const module = v.toTla(spec);
+  const source = module.source.replace(/^Goal0 == .*/m, line => line + "\n    \\/ TRUE");
+  expect(await validateTranslation(spec, { ...module, source })).toMatchObject({
+    kind: "mismatch", mismatches: expect.arrayContaining([expect.objectContaining({ what: "goal" })]),
+  });
+});
+
+it("refuses an arithmetic negative zero before a changed record can look unchanged", async () => {
+  const state = c.object({ n: count });
+  type State = c.Infer<typeof state>;
+  const model = (command: ReturnType<typeof c.enum>) => v.specifyMachine(c.machine("negative zero", {
+    state, command, initial: [{ n: 0 }],
+    update: s => ({ effects: [c.effect<State>("write", { n: c.arithmetic("multiply", s.n, -1) })] }),
+  }), { transitions: [v.transition<State>("no changes", (_before, after) => after.n.$eq(1))] });
+  const zero = model(c.enum(["go"]));
+  const options = { copies: ["go"] as const };
+  expect(v.checkInterleavings(zero, options).status).toBe("broken");
+  const large = model(c.enum(["0", ...Array.from({ length: 100 }, (_, i) => String(i + 1))]));
+  for (const result of [await v.checkMachineTla(zero), await v.checkInterleavingsTla(zero, options),
+    await v.checkInterleavingsTla(large, { copies: ["0"], domainLimit: 100 })]) {
+    expect(result).toMatchObject({ status: "undetermined", reason: expect.stringContaining("negative zero") });
+  }
+});
