@@ -820,8 +820,8 @@ describe("chisel (root command)", () => {
 describe("cli entry point (subprocess)", () => {
   it("runs check end-to-end through the shebang entry point and honours --strict", () => {
     const result = spawnSync(
-      "npx",
-      ["tsx", "src/cli.ts", "check", "examples/order-cancellation.spec.ts", "--strict"],
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "check", "examples/order-cancellation.spec.ts", "--strict"],
       { cwd: repoRoot, encoding: "utf8" },
     );
 
@@ -832,13 +832,13 @@ describe("cli entry point (subprocess)", () => {
   }, 30_000);
 
   it("says a run of --to-the-end cut by --timeout is undetermined, and exits 1", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "check", "test/fixtures/many-ways.ts", "--to-the-end", "--timeout", "1"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "check", "test/fixtures/many-ways.ts", "--to-the-end", "--timeout", "1"], { cwd: repoRoot, encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("--to-the-end was cut by --timeout: the measurement is undetermined, never satisfied");
   }, 30_000);
 
   it("exits 2 for an unknown property name, as for any other wrong command line", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "model-check", "test/fixtures/select-properties.spec.ts", "--only", "nothing"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "model-check", "test/fixtures/select-properties.spec.ts", "--only", "nothing"], { cwd: repoRoot, encoding: "utf8" });
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Unknown property nothing");
   }, 30_000);

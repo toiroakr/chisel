@@ -48,6 +48,22 @@ describe("reaches under the TLA+ engine", () => {
     const report = await v.checkMachineTla(v.specifyMachine(machine, { reaches: [at(1)] }));
     expect(report.reached![0]!.status).not.toBe("unreached");
   });
+  it("rules out only the goals that no hidden intermediate write could meet", async () => {
+    const deploy = c.machine("deploy", {
+      state: c.int().min(0).max(3), command: c.enum(["go"] as const), initial: [0],
+      update: () => ({ effects: [c.effect<number>("first", 1), c.effect<number>("second", 2, { failure: 0 })] }),
+    });
+    const reaches = [at(1), at(2), at(3)];
+    const spec = v.specifyMachine(deploy, { reaches });
+    const report = await v.checkMachineTla(spec);
+    expect(report.reached).toMatchObject([{ status: "undetermined" }, { status: "reached" }, { status: "unreached" }]);
+    const sampled = await v.checkMachineTla(spec, { validationLimit: 1 });
+    expect(sampled.reached?.[2]?.status).toBe("undetermined");
+    // With crashes, dying after the first write makes 1 directly observable.
+    const crashing = await v.checkMachineTla(v.specifyMachine(deploy, { reaches, crashes: true }));
+    expect(crashing.reached).toMatchObject([{ status: "reached" }, { status: "reached" }, { status: "unreached" }]);
+    expect(states(crashing.reached![0]!.trace)).toStrictEqual([0, 1]);
+  });
   it("answers as before for a machine with neither declaration", async () => {
     const report = await v.checkMachineTla(v.specifyMachine(climber, {}));
     expect(report.status).toBe("held");

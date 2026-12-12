@@ -9,7 +9,13 @@ import type { ItfTraceLike } from "./itf.js";
 import { render } from "./tla-validate.js";
 import type { AnySchema } from "./schema.js";
 
-export interface TlaTraceStep { readonly action?: string; readonly state: string; readonly pending: string }
+export interface TlaTraceStep {
+  readonly action?: string;
+  readonly state: string;
+  readonly pending: string;
+  // Modules with preconditions record the full command in last, except at Init.
+  readonly last?: string;
+}
 
 export type TlaItfTrace = { readonly status: "replayed"; readonly trace: ItfTraceLike } | { readonly status: "refused"; readonly reason: string };
 
@@ -55,13 +61,23 @@ export async function itfTraceOfTla<State, Command>(specification: MachineSpecif
   const commands = domainOf(machine.command as never, options.domainLimit ?? 10000);
   if (!commands.exhaustive) return refused("the commands cannot be enumerated, so a step cannot be replayed");
   type Candidate = { readonly state: State; readonly queue: readonly Command[]; readonly command?: Command };
-  // The first candidate TLC's step prints as; several commands may reach one state, and any of them gives the same ITF states.
+  // Two commands can leave the same state and queue but disagree on a precondition.
   const matching = async (candidates: readonly Candidate[], step: TlaTraceStep, where: string): Promise<Candidate | string> => {
     const texts = await printed(candidates.flatMap(candidate => [stateText(candidate.state), queueText(candidate.queue)]));
     if (typeof texts === "string") return texts;
-    const found = candidates.findIndex((_, index) => texts[2 * index] === step.state && texts[2 * index + 1] === step.pending);
-    return found >= 0 ? candidates[found]! : `${where} TLC printed state ${step.state} with pending ${step.pending}, which the native evaluator does not reproduce (it gives ${candidates.length === 0 ? "no candidate" : candidates.map((_, index) => `${texts[2 * index]} with pending ${texts[2 * index + 1]}`).join(" or ")})`;
+    const matches = candidates.filter((_, index) => texts[2 * index] === step.state && texts[2 * index + 1] === step.pending);
+    if (matches.length === 0) return `${where} TLC printed state ${step.state} with pending ${step.pending}, which the native evaluator does not reproduce (it gives ${candidates.length === 0 ? "no candidate" : candidates.map((_, index) => `${texts[2 * index]} with pending ${texts[2 * index + 1]}`).join(" or ")})`;
+    if (step.last !== undefined) {
+      const printedCommands = await printed(matches.map(candidate => render(candidate.command, 0, machine.command as AnySchema)));
+      if (typeof printedCommands === "string") return printedCommands;
+      return matches[printedCommands.indexOf(step.last)] ?? `${where} TLC printed last command ${step.last}, which the native evaluator does not reproduce`;
+    }
+    if (matches.length > 1 && matches[0]!.command !== undefined && Object.keys(specification.requires).length > 0) {
+      return `${where} the command is ambiguous without the last command that TLC records for preconditions`;
+    }
+    return matches[0]!;
   };
+  if (trace[0]!.last !== undefined) return refused("At the start, no command has run");
   const start = await matching((listedStarts(machine as never, "the ITF trace", options.domainLimit) as readonly State[]).map(state => ({ state, queue: [] })), trace[0]!, "At the start,");
   if (typeof start === "string") return refused(start);
   const states: State[] = [start.state];

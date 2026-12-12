@@ -8,6 +8,7 @@ import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
+import type { TlaTraceStep } from "./tla-itf.js";
 import { checkMachine, notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
@@ -144,7 +145,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),
     ...preconditions.map(item => `${item.name} == ${item.formula}`),
     ...reaches.flatMap(item => "formula" in item ? [`${item.name} == ~(${item.formula})`] : []),
-    ...(stuck === undefined ? [] : [`Stuck == pending # <<>> \\/ (${stuck}) \\/ \\E c \\in CommandDomain: Step(state, c).state # state \\/ Step(state, c).commands # <<>>`,
+    ...(stuck === undefined ? [] : [`Terminal == ${stuck}`, `Stuck == pending # <<>> \\/ Terminal \\/ \\E c \\in CommandDomain: Step(state, c).state # state \\/ Step(state, c).commands # <<>>`,
       "Quiet == pending # <<>> \\/ \\A c \\in CommandDomain: Step(state, c).commands = <<>>"]),
     "====",
   ].join("\n");
@@ -169,12 +170,12 @@ function explained(message: string): string {
 }
 
 export interface TlaReport {
-  // `mismatch`: the translated Step disagrees with what TypeScript evaluates, so nothing the translation says of the machine is relied on.
+  // `mismatch`: a domain, step or law disagrees with TypeScript.
   readonly status: "held" | "broken" | "undetermined" | "mismatch";
   readonly states: number;
   readonly generatedStates: number;
   readonly reason?: string;
-  readonly trace?: readonly { readonly action?: string; readonly state: string; readonly pending: string }[];
+  readonly trace?: readonly TlaTraceStep[];
   // One entry per declared goal. `unreached` only when TLC explored every state; the trace of a `reached` goal is the shortest one TLC found.
   readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly reason?: string; readonly trace?: TlaReport["trace"] })[];
   readonly validation?: TranslationValidation;
@@ -191,7 +192,8 @@ type TlaOptions<State, Command> = {
 };
 
 const traceOf = (violation: NonNullable<Awaited<ReturnType<typeof checkTla>>["violation"]> | undefined): Pick<TlaReport, "trace"> =>
-  violation === undefined ? {} : { trace: violation.trace.map(step => ({
+  violation === undefined ? {} : { trace: violation.trace.map((step, index) => ({
+    ...(index === 0 || step.state.last === undefined ? {} : { last: formatValue(step.state.last) }),
     ...(step.action === undefined ? {} : { action: step.action }),
     state: formatValue(step.state.state!), pending: formatValue(step.state.pending!),
   })) };
@@ -216,13 +218,16 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const reached = await Promise.all(machine.reaches.map(async (goal, index) => {
     const notes = notesOfLaw(goal);
     if (!trusted) return { name: goal.name, ...notes, status: "undetermined" as const, reason: report.reason ?? "The TLA+ translation was not checked" };
+    const unread = report.validation?.unread?.find(item => item.operator === `Goal${index}`);
+    if (unread) return { name: goal.name, ...notes, status: "undetermined" as const, reason: explained(unread.reason) };
     const planned = goals!.reaches[index]!;
     if (planned.config === undefined) return { name: goal.name, ...notes, status: "undetermined" as const, reason: planned.refused ?? "The goal was not translated" };
     const result = await run(planned.config);
     if (typeof result === "string") return { name: goal.name, ...notes, status: "undetermined" as const, reason: result };
     if (result.status === "invariant-violation" && result.violation?.name === `Goal${index}`) return { name: goal.name, ...notes, status: "reached" as const, ...traceOf(result.violation) };
-    // Every effect of a command is a state the native checker looks at; TLA+ takes a command in one step, so a goal only one of them meets would be missed.
-    if (result.status === "success" && !effectful) return { name: goal.name, ...notes, status: "unreached" as const };
+    // An exhaustive negative answer also needs to account for intermediate writes.
+    const covered = report.validation?.status === "validated" && report.validation.coveredGoals?.includes(`Goal${index}`);
+    if (result.status === "success" && (!effectful || covered)) return { name: goal.name, ...notes, status: "unreached" as const };
     return { name: goal.name, ...notes, status: "undetermined" as const, reason: result.status === "success"
       ? "The goal may hold between the effects of a command, which TLA+ does not step through; check the machine with checkMachine"
       : result.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
@@ -231,7 +236,9 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   let result: TlaReport = reached.length === 0 ? report : { ...report, reached };
   if (machine.terminal !== undefined && report.status === "held") {
     const stuck = goals?.stuck;
-    if (goals?.refusedStuck !== undefined) result = { ...result, status: "undetermined", reason: goals.refusedStuck };
+    const unread = report.validation?.unread?.find(item => item.operator === "Terminal");
+    if (unread) result = { ...result, status: "undetermined", reason: explained(unread.reason) };
+    else if (goals?.refusedStuck !== undefined) result = { ...result, status: "undetermined", reason: goals.refusedStuck };
     else if (effectful || stuck === undefined) result = { ...result, status: "undetermined", reason: "terminal is not read for a machine with effects: a failed effect or a death is a run the TLA+ step does not settle; check the machine with checkMachine" };
     else {
       const found = await run(stuck.config);
@@ -259,8 +266,18 @@ function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
     ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript gives ${item.expected}${item.translated === undefined ? "" : ` and the translation ${item.translated}`}`
     : item.what === "invariant"
       ? `at state ${shown(item.state)} TypeScript reads the invariant ${item.invariant} as ${item.expected} and the translation as ${item.translated}`
+    : item.what === "goal" || item.what === "terminal"
+      ? `at state ${shown(item.state)} TypeScript reads ${item.what === "goal" ? `goal ${item.goal}` : "terminal"} as ${item.expected} and the translation as ${item.translated}`
+    : item.what === "transition" || item.what === "precondition"
+      ? item.command === undefined
+        ? `at initial state ${shown(item.state)} the translation rejects the ${item.what} ${item.transition ?? item.precondition} before any command has run`
+        : `at state ${shown(item.state)} and command ${shown(item.command)} ending in ${shown(item.after)}${item.stopped ? " (stopped)" : ""} TypeScript reads the ${item.what} ${item.transition ?? item.precondition} as ${item.expected} and the translation as ${item.translated}`
     : item.what === "accepts what TypeScript refuses"
       ? `at state ${shown(item.state)} and command ${shown(item.command)} TypeScript refuses the transition and the translation accepts it`
+    : item.what === "outcomes"
+      ? `at state ${shown(item.state)} and command ${shown(item.command)} the translated outcomes differ from the successful, failed or crashed runs`
+    : item.what === "initial configuration"
+      ? "Init does not produce exactly the initial configurations of the machine"
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;
 }
 
@@ -291,6 +308,8 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
     generatedStates: result.generatedStates, validation,
     reason: /^Inv\d+$/.test(violated)
       ? machine.invariants[Number(violated.slice(3))]?.name ?? violated
+      : /^Transition\d+$/.test(violated)
+        ? machine.transitions[Number(violated.slice("Transition".length))]?.name ?? violated
       : /^Req\d+$/.test(violated)
         ? `${Object.keys(machine.requires)[Number(violated.slice(3))]}: its precondition disagrees with whether it changes the state`
         : result.violation?.name ?? "An invariant was violated",
@@ -462,7 +481,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `CommandOK(c) == ${commandOK}`,
     `QueueOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])`,
     `StateOK == ${stateOK}`,
-    `PlanOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): plan[p][i].state \\in ${stateSet}`,
+    `PlanOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): LET e == plan[p][i] IN LET states == ${stateSet} IN e.state \\in states /\\ (e.hasFailure => e.failure \\in states)`,
     `WritesKnown == \\A p \\in 1..${copies}: \\A i \\in 1..Len(plan[p]): \\A j \\in 1..Len(plan[p][i].writes): plan[p][i].writes[j] \\in Keys`,
     ...properties.map(item => `${item.name} == ${item.formula}`),
     ...transitions.map(item => `${item.name} == previous = state \\/ (${item.formula})`),

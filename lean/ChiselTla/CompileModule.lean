@@ -6,7 +6,7 @@ import ChiselTla.Module
 
 `compModule` writes, as a `Shape` and the trees of its holes, what `toTla` in `src/tla.ts` writes for a machine. The pieces are compiled in the order
 `toTla` compiles them, with one counter for the names a quantifier, a `LET`, a comprehension and a record with a field that is no identifier take:
-`Step`, the invariants, the transitions, the preconditions, then the states, the commands and the initial states (written into the text before
+`Step`, the invariants, the transitions, the goals, the terminal predicate, the preconditions, then the states, the commands and the initial states (written into the text before
 `Step`, but compiled after it).
 
 The roots a rule reads are the two names of `Names`: `Step` reads the state `s` and the command `c`, an invariant reads the state `state` and no command, a
@@ -69,6 +69,8 @@ structure MachineN where
   disc : Option String
   step : ExprN
   invariantRules : List RuleN
+  goals : List RuleN
+  terminal : Option RuleN
   transitions : List TransN
   /-- each case with the rule its precondition holds -/
   requires : List (String × RuleN)
@@ -108,7 +110,7 @@ def compTrans (nm : Names) : List TransN → Nat → Option (List (TrKind × Lis
     let (y, k2) ← compTrans nm ts k1
     some (x :: y, k2)
 
-def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (invs : List TX) (trs : List (List TX)) (reqs : List TX) : Fills :=
+def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (invs : List TX) (trs : List (List TX)) (reqs goals : List TX) (terminal : Option TX) : Fills :=
   [[], [], []] ++ (sh.rank.toList.map fun _ => []) ++ [[], [], states, commands, [step]]
   ++ (if sh.effectful then (outcomesLines sh.crashes).map (fun _ => []) else [])
   ++ [initial, [], [], [], []]
@@ -116,6 +118,8 @@ def Shape.fillsOf (sh : Shape) (states commands initial : List TX) (step : TX) (
   ++ invs.map (fun t => [t])
   ++ trs
   ++ reqs.map (fun t => if sh.effectful then [t, t] else [t])
+  ++ goals.map (fun t => [TX.not t])
+  ++ (terminal.toList.flatMap fun t => [[t], [], []])
   ++ [[]]
 
 /-- The text of the one `Compiler` writes, as a shape and the trees in its holes. A precondition written by `toTla` for a command schema that is not a sum
@@ -124,7 +128,9 @@ def compModule (m : MachineN) : Option (Shape × Fills) := do
   let (body, k1) ← compExpr ⟨"s", "c"⟩ [] true m.step 0
   let (invs, k2) ← compRuleList ⟨"state", "command"⟩ m.invariantRules k1
   let (trs, k3) ← compTrans ⟨"previous", "state"⟩ m.transitions k2
-  let (reqs, k4) ← compRuleList ⟨"previous", "last"⟩ (m.requires.map (·.2)) k3
+  let (goals, kg) ← compRuleList ⟨"state", "command"⟩ m.goals k3
+  let (terminal, kt) ← compRuleList ⟨"state", "command"⟩ (if m.effectful then [] else m.terminal.toList) kg
+  let (reqs, k4) ← compRuleList ⟨"previous", "last"⟩ (m.requires.map (·.2)) kt
   let (sts, k5) ← compVals m.states k4
   let (cmds, k6) ← compVals m.commands k5
   let (ins, _) ← compVals m.initial k6
@@ -142,12 +148,14 @@ def compModule (m : MachineN) : Option (Shape × Fills) := do
       crashes := m.crashes
       disc := access
       tags := m.requires.map (·.1)
-      rank := rankOf ([body] ++ invs ++ (trs.flatMap (·.2)) ++ reqs ++ sts ++ cmds ++ ins)
+      rank := rankOf ([body] ++ invs ++ (trs.flatMap (·.2)) ++ goals ++ terminal ++ reqs ++ sts ++ cmds ++ ins)
+      nGoals := goals.length
+      terminal := !terminal.isEmpty
       nStates := sts.length
       nCommands := cmds.length
       nInits := ins.length
       nInvs := invs.length
       trs := trs.map (·.1) }
-  some (sh, sh.fillsOf sts cmds ins body invs (trs.map (·.2)) reqs)
+  some (sh, sh.fillsOf sts cmds ins body invs (trs.map (·.2)) reqs goals terminal.head?)
 
 end ChiselTla

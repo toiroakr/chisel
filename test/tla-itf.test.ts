@@ -104,6 +104,25 @@ describe("itfTraceOfTla", () => {
     expect(replayed).toMatchObject({ status: "replayed", trace: { start: { count: 0, audits: 0 }, reason: "r" } });
   });
 
+  it("keeps the command and picks that broke a precondition when every command gives the same state", async () => {
+    const State = c.object({ done: c.boolean() });
+    const Command = c.variants("type", { idle: c.object({}), issue: c.object({ n: c.int().min(0).max(1) }) });
+    const spec = v.specifyMachine(c.machine("issue", {
+      state: State, command: Command, initial: [{ done: false }], update: state => ({ state }),
+    }), { requires: { issue: (_state, command) => command.n.$eq(1) } });
+    const report = await v.checkMachineTla(spec);
+    expect(report).toMatchObject({ status: "broken", reason: expect.stringContaining("issue") });
+    const steps = report.trace!;
+    const result = await v.itfTraceOfTla(spec, steps);
+    expect(result).toMatchObject({ status: "replayed", trace: { steps: [{ after: {
+      done: false, "mbt::actionTaken": "issue", "mbt::nondetPicks": { n: 1 },
+    } }] } });
+    expect(await v.itfTraceOfTla(spec, [steps[0]!, { ...steps[1]!, last: "impossible" }]))
+      .toMatchObject({ status: "refused", reason: expect.stringContaining("impossible") });
+    expect(await v.itfTraceOfTla(spec, [steps[0]!, { state: steps[1]!.state, pending: steps[1]!.pending }]))
+      .toMatchObject({ status: "refused", reason: expect.stringContaining("ambiguous") });
+  });
+
   it("reports a trace the native evaluator does not reproduce, and gives no trace", async () => {
     const steps = [...await trace()];
     steps[2] = { ...steps[2]!, state: "[count |-> 2, audits |-> 1]" };

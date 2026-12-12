@@ -108,9 +108,13 @@ def machineN (j : Json) : Dec MachineN := do
     let some k := pair[0]? | throw "a precondition has no case"
     let some r := pair[1]? | throw "a precondition has no rule"
     pure (← str k, ← ruleN r)
+  let terminal ← match (← field j "terminal") with
+    | .null => pure none
+    | r => pure (some (← ruleN r))
   pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), effectful := ← bool (← field j "effectful"),
          crashes := ← bool (← field j "crashes"), disc := disc, step := ← exprN (← field j "step"),
          invariantRules := ← rules (← field j "invariants"), transitions := ← trans (← field j "transitions"), requires := requires,
+         goals := ← rules (← field j "goals"), terminal := terminal,
          states := ← vals (← field j "states"), commands := ← vals (← field j "commands"), initial := ← vals (← field j "initial") }
 
 
@@ -169,7 +173,7 @@ def inductionN (j : Json) : Dec InductionN := do
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 4
+def pairVersion : Nat := 5
 
 inductive Outcome where
   | agree
@@ -196,6 +200,29 @@ def outcomesBlock (text : String) : List (List Char) :=
 def outcomesRead (effectful crashes : Bool) (text : String) : Bool :=
   if effectful then parseODef 4 (outcomesBlock text) == some (outcomesTree crashes) else (outcomesBlock text).isEmpty
 
+/-- Compare each parsed goal invariant (including its negation) and terminal predicate
+with the positive answers of TypeScript on the full state domain of this fixture. -/
+def checkPredicates (j : Json) (sh : Shape) (read : Fills) (states : List Val) : Except String Unit := do
+  let answers ← Json.arr (← Json.field j "answers")
+  let count := sh.nGoals + (if sh.terminal then 1 else 0)
+  if answers.size != count then throw "wrong number of predicate tables"
+  if count == 0 then return
+  if states.isEmpty then throw "no states for checking the predicates"
+  -- The last lines are the goals, optional Terminal/Stuck/Quiet, then ====.
+  let first := read.length - (sh.nGoals + sh.terminalLines.length + 1)
+  let rank := sh.rank.toList.map fun table => (VName.root "Rank", TVal.seq (table.map TVal.str))
+  for (row, i) in answers.toList.zipIdx do
+    let some [tree] := read[first + i]? | throw s!"missing predicate {i}"
+    let expected ← Json.arr row
+    let name := if i < sh.nGoals then s!"Goal{i}" else "Terminal"
+    if expected.size != states.length then throw s!"{name} has an incomplete state table"
+    for (state, k) in states.zipIdx do
+      let yes ← Json.bool expected[k]!
+      let want := if i < sh.nGoals then !yes else yes
+      let actual := tbool (tree.eval ((.root "state", state.enc) :: rank))
+      if actual != some want then
+        throw s!"{name} at state {k} evaluated to {repr actual}, expected {want}"
+
 /-- The text of the module the translator wrote, against the text written from the shape and the trees it is compiled to. -/
 def checkModule (j : Json) (text : String) : Except String Outcome := do
   let machine ← Json.machineN (← Json.field j "ast")
@@ -206,8 +233,12 @@ def checkModule (j : Json) (text : String) : Except String Outcome := do
     if written != text then pure (.differ written)
     else if !(fits sh fills) || !(fills.all fun f => f.all TX.wf) then pure (.ambiguous written)
     else if !(outcomesRead machine.effectful machine.crashes text) then pure (.outcomes written)
-    else if readModule (8 * written.length + 8) sh written.toList == some fills then pure .agree
-    else pure (.unread written)
+    else match readModule (8 * written.length + 8) sh text.toList with
+      | some read =>
+        if read != fills then return .unread written
+        checkPredicates j sh read machine.states
+        pure .agree
+      | none => pure (.unread written)
 
 
 /-- The text of the interleavings module the translator wrote, against the text written from the shape and the trees it is compiled to. -/
@@ -313,6 +344,7 @@ def main (args : List String) : IO UInt32 := do
   let forms := ["dec", "rank", "order", "hasKey", "includes"]
   let mut formCounts : List Nat := forms.map fun _ => 0
   let mut rankModules := 0
+  let mut goalModules := 0
   -- modules whose `Outcomes` lines were read as `outcomesTree`, without and with `crashes`
   let mut outcomesPlain := 0
   let mut outcomesCrashing := 0
@@ -326,7 +358,10 @@ def main (args : List String) : IO UInt32 := do
       if p.getObjValD "kind" == Lean.Json.str "module" && (moduleText.splitOn "\nRank == ").length > 1 then rankModules := rankModules + 1
       if (p.getObjValD "kind" == Lean.Json.str "module" || p.getObjValD "kind" == Lean.Json.str "induction") && (outcomesBlock moduleText).length > 0 then
         if (ast.splitOn "\"crashes\":true").length > 1 then outcomesCrashing := outcomesCrashing + 1 else outcomesPlain := outcomesPlain + 1
-      if p.getObjValD "kind" == Lean.Json.str "module" then modules := modules + 1
+      if p.getObjValD "kind" == Lean.Json.str "module" then
+        modules := modules + 1
+        if (moduleText.splitOn "\nGoal0 == ~(").length > 1 && (moduleText.splitOn "\nTerminal == ").length > 1 then
+          goalModules := goalModules + 1
       if p.getObjValD "kind" == Lean.Json.str "interleave" then interleavings := interleavings + 1
       if p.getObjValD "kind" == Lean.Json.str "induction" then inductions := inductions + 1
       if p.getObjValD "kind" == Lean.Json.str "pairedRecord" then pairedRecords := pairedRecords + 1
@@ -363,6 +398,9 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"forms written alike and read back: {", ".intercalate ((forms.zip formCounts).map fun (f, n) => s!"{f} {n}")}; {rankModules} modules with a Rank table"
   IO.println s!"Outcomes lines read as the tree outcomesTree: {outcomesPlain} modules without crashes, {outcomesCrashing} with crashes"
   if differ > 0 || unread > 0 || undecodable > 0 then return 1
+  if goalModules == 0 then
+    IO.eprintln "no checked module exercises both a negated goal and the terminal predicate"
+    return 1
   if outcomesPlain == 0 || outcomesCrashing == 0 then
     IO.eprintln "no checked module with effects had its Outcomes lines read as the tree, without crashes and with them"
     return 1

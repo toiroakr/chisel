@@ -77,14 +77,14 @@ describe("chisel repl", () => {
   });
 
   it("reads a scripted session from stdin through the executable", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "repl", "test/fixtures/repl-order.spec.ts"], { cwd: root, encoding: "utf8", input: 'init\nstep {"type":"submit"}\nback\nquit\nstate\n' });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "repl", "test/fixtures/repl-order.spec.ts"], { cwd: root, encoding: "utf8", input: 'init\nstep {"type":"submit"}\nback\nquit\nstate\n' });
     expect(result.status).toBe(0);
     expect(result.stdout.match(/"phase": "draft"/g)).toHaveLength(3);
     expect(result.stdout).toContain('"phase": "issued"');
   }, 30_000);
 
   it("exits 1 when a command of the session failed", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "repl", "test/fixtures/repl-order.spec.ts"], { cwd: root, encoding: "utf8", input: "state\n" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "repl", "test/fixtures/repl-order.spec.ts"], { cwd: root, encoding: "utf8", input: "state\n" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("No state yet");
   }, 30_000);

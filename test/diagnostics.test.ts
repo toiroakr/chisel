@@ -84,7 +84,7 @@ describe("chisel doc", () => {
   });
 
   it("exits 2 for an unknown code from the executable", () => {
-    const result = spawnSync("npx", ["tsx", "src/cli.ts", "doc", "CHISEL999"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "doc", "CHISEL999"], { cwd: repoRoot, encoding: "utf8" });
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("Unknown diagnostic code CHISEL999. Known codes: CHISEL001, CHISEL002");
   }, 30_000);
