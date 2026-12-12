@@ -8,7 +8,9 @@ import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
-import type { TlaTraceStep } from "./tla-itf.js";
+import { checks } from "./world.js";
+import { EvaluationLimit } from "./exact.js";
+import { replayTla, type TlaTraceStep } from "./tla-itf.js";
 import { checkMachine, notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
@@ -219,12 +221,23 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
     const notes = notesOfLaw(goal);
     if (!trusted) return { name: goal.name, ...notes, status: "undetermined" as const, reason: report.reason ?? "The TLA+ translation was not checked" };
     const unread = report.validation?.unread?.find(item => item.operator === `Goal${index}`);
-    if (unread) return { name: goal.name, ...notes, status: "undetermined" as const, reason: explained(unread.reason) };
     const planned = goals!.reaches[index]!;
     if (planned.config === undefined) return { name: goal.name, ...notes, status: "undetermined" as const, reason: planned.refused ?? "The goal was not translated" };
     const result = await run(planned.config);
     if (typeof result === "string") return { name: goal.name, ...notes, status: "undetermined" as const, reason: result };
-    if (result.status === "invariant-violation" && result.violation?.name === `Goal${index}`) return { name: goal.name, ...notes, status: "reached" as const, ...traceOf(result.violation) };
+    if (result.status === "invariant-violation" && result.violation?.name === `Goal${index}`) {
+      const witness = { name: goal.name, ...notes, status: "reached" as const, ...traceOf(result.violation) };
+      if (!unread) return witness;
+      // An unreadable state elsewhere cannot invalidate a witness we can
+      // replay and check in TypeScript. It still rules out a negative verdict.
+      const replay = await replayTla(machine, witness.trace!, options);
+      try {
+        if (replay.status === "replayed" && checks(goal.holds, replay.states.at(-1))) return witness;
+      } catch (error) {
+        if (!(error instanceof SpecificationError || error instanceof EvaluationLimit)) throw error;
+      }
+    }
+    if (unread) return { name: goal.name, ...notes, status: "undetermined" as const, reason: explained(unread.reason) };
     // An exhaustive negative answer also needs to account for intermediate writes.
     const covered = report.validation?.status === "validated" && report.validation.coveredGoals?.includes(`Goal${index}`);
     if (result.status === "success" && (!effectful || covered)) return { name: goal.name, ...notes, status: "unreached" as const };

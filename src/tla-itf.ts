@@ -51,12 +51,13 @@ async function printed(values: readonly string[]): Promise<string[] | string> {
   } catch (error) { return `tla-ts could not print the replayed values: ${error instanceof Error ? error.message : String(error)}`; }
 }
 
-export async function itfTraceOfTla<State, Command>(specification: MachineSpecification<State, Command>, trace: readonly TlaTraceStep[],
-  options: { readonly domainLimit?: number; readonly reason?: string } = {}): Promise<TlaItfTrace> {
+const refused = (reason: string) => ({ status: "refused" as const, reason });
+
+export async function replayTla<State, Command>(specification: MachineSpecification<State, Command>, trace: readonly TlaTraceStep[],
+  options: { readonly domainLimit?: number } = {}) {
   const machine = specification.machine;
   const stateText = (state: State) => render(state, 0, machine.state as AnySchema);
   const queueText = (queue: readonly Command[]) => `<<${queue.map(command => render(command, 0, machine.command as AnySchema)).join(", ")}>>`;
-  const refused = (reason: string): TlaItfTrace => ({ status: "refused", reason });
   if (trace.length === 0) return refused("the TLC report holds no trace");
   const commands = domainOf(machine.command as never, options.domainLimit ?? 10000);
   if (!commands.exhaustive) return refused("the commands cannot be enumerated, so a step cannot be replayed");
@@ -98,6 +99,15 @@ export async function itfTraceOfTla<State, Command>(specification: MachineSpecif
     taken.push(next.command);
     current = next;
   }
+  return { status: "replayed" as const, states, taken };
+}
+
+export async function itfTraceOfTla<State, Command>(specification: MachineSpecification<State, Command>, trace: readonly TlaTraceStep[],
+  options: { readonly domainLimit?: number; readonly reason?: string } = {}): Promise<TlaItfTrace> {
+  const replay = await replayTla(specification, trace, options);
+  if (replay.status === "refused") return replay;
+  const { states, taken } = replay;
+  const { machine } = specification;
   const tag = (machine.command as { discriminant?: string }).discriminant;
   // Quint's `mbt::actionTaken` names the command of a step, which is what `replayMachine` reads a trace by; a state that is no object has no field to carry it.
   const isObject = (state: unknown): state is object => typeof state === "object" && state !== null && !Array.isArray(state) && Object.getPrototypeOf(state) === Object.prototype;

@@ -64,6 +64,20 @@ describe("reaches under the TLA+ engine", () => {
     expect(crashing.reached).toMatchObject([{ status: "reached" }, { status: "reached" }, { status: "unreached" }]);
     expect(states(crashing.reached![0]!.trace)).toStrictEqual([0, 1]);
   });
+  it.each([true, false])("keeps a replayable witness even if a later state omits the field (initial flag %s)", async flag => {
+    const state = c.object({ first: c.boolean(), flag: c.boolean().optional() });
+    type State = c.Infer<typeof state>;
+    const machine = c.machine("flag", {
+      state, command: c.enum(["go"] as const), initial: [{ first: !flag, flag }],
+      update: s => ({ state: c.choose<State>(s.first.$eq(true), { first: false, flag: true }, { first: false }) }),
+    });
+    const goal = v.reach<State>("set", s => s.flag.$eq(true));
+    const report = await v.checkMachineTla(v.specifyMachine(machine, { reaches: [goal] }));
+    expect(report.validation?.unread).toMatchObject([{ operator: "Goal0" }]);
+    expect(report.reached?.[0]?.status).toBe("reached");
+    expect(report.reached?.[0]?.trace).toHaveLength(flag ? 1 : 2);
+  });
+
   it("answers as before for a machine with neither declaration", async () => {
     const report = await v.checkMachineTla(v.specifyMachine(climber, {}));
     expect(report.status).toBe("held");

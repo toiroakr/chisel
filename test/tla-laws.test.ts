@@ -101,6 +101,21 @@ describe("the laws in the translated module", () => {
     });
   });
 
+  it("does not certify a precondition that skips queued commands after depth one", async () => {
+    const command = c.variants("action", { start: c.object({}), issue: c.object({}), finish: c.object({}) });
+    const queued = v.specifyMachine(c.machine("queued", {
+      state: count, initial: [0], command,
+      update: (s, k) => ({
+        state: c.choose<number>(k.action.$eq("start"), 1, c.choose<number>(k.action.$eq("finish"), 0, s)),
+        commands: c.choose<readonly c.Infer<typeof command>[]>(k.action.$eq("start"), [{ action: "issue" }, { action: "finish" }], []),
+      }),
+    }), { requires: { issue: s => s.$eq(1) } });
+    expect(await v.checkMachineTla(queued)).toMatchObject({ status: "broken", reason: expect.stringContaining("issue") });
+    const module = v.toTla(queued);
+    const source = module.source.replace("IF depth = 0 THEN TRUE", "IF depth # 1 THEN TRUE");
+    expect(await validateTranslation(queued, { ...module, source })).toMatchObject({ kind: "unvalidated" });
+  });
+
   it("spreads a limited sample over both commands even when the old stride was exactly two", async () => {
     const limited = v.specifyMachine(c.machine("two commands", {
       state: count, command: c.enum(["idle", "go"] as const), initial: [0],

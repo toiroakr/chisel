@@ -184,7 +184,13 @@ function lawChecks<State, Command>(
     const rows: string[] = [];
     const args = variables.map((_, i) => `q[${i + 2}]`).join(", ");
     const call = `${description.what === "goal" ? "~" : ""}${name}At(${args})`;
-    const definition = line.replace(`${name} ==`, `${name}At(${variables.join(", ")}) ==`);
+    // Only the depth-zero guard may distinguish Init from a command. Bind
+    // that test, leaving any other dependency on depth unbound so a rule
+    // that skips later queued commands cannot pass on a depth-one sample.
+    const formula = description.what === "precondition"
+      ? line.replace(`${name} == IF depth = 0 THEN`, `${name} == IF atInit THEN`)
+      : line;
+    const definition = formula.replace(`${name} ==`, `${name}At(${variables.join(", ")}) ==`);
     return {
       compare(args: string[], context: { state: State; command?: Command; after?: State; stopped?: boolean }, holds: boolean) {
         const id = pairs.length + cases.length;
@@ -258,7 +264,7 @@ function lawChecks<State, Command>(
     item, test: law(`Transition${index}`, ["previous", "state"], { what: "transition", transition: item.name }),
   }));
   const requirements = Object.entries(specification.requires).map(([tag, condition], index) => ({
-    tag, condition, test: law(`Req${index}`, ["previous", "state", "last", "stopped", "depth"], { what: "precondition", precondition: tag }),
+    tag, condition, test: law(`Req${index}`, ["previous", "state", "last", "stopped", "atInit"], { what: "precondition", precondition: tag }),
   }));
   const outcomeRows: string[] = [];
   if (transitions.length === 0 && requirements.length === 0 && !outcomes) return result;
@@ -268,7 +274,7 @@ function lawChecks<State, Command>(
   for (const state of starts) {
     const initial = stateText(state);
     for (const { test } of transitions) test.compare([initial, initial], { state }, true);
-    for (const { test } of requirements) test.compare([initial, initial, "<<>>", "FALSE", "0"], { state }, true);
+    for (const { test } of requirements) test.compare([initial, initial, "<<>>", "FALSE", "TRUE"], { state }, true);
   }
 
   for (const [index, { state, command }] of pairs.entries()) {
@@ -287,7 +293,7 @@ function lawChecks<State, Command>(
       }
       for (const { tag, condition, test } of requirements) {
         const holds = tag !== selected || preconditionFailure(condition, state, command, after, stopped) === undefined;
-        test.compare([before, next, last, render(stopped), "1"], context, holds);
+        test.compare([before, next, last, render(stopped), "FALSE"], context, holds);
       }
     }
     if (outcomes) {
