@@ -13,6 +13,7 @@ import type { IterationEntry } from "./model.js";
 import { describeOperand, independentParts, isIteration, iterationEntries, iterationsOf, modelPaths, nodeOf, partLabel, partTemplate } from "./model.js";
 import { describeLiteral, describeRule, describeTerm, isTerm, positionData } from "./rule.js";
 import { DATA } from "./data.js";
+import { dotStyle } from "./diagram-dot-style.js";
 import { decimalLabel } from "./schema.js";
 import type { DecimalSchema } from "./schema.js";
 import { describeWay, WAY_LIMIT } from "./ways.js";
@@ -30,9 +31,9 @@ export interface DiagramOptions<State> {
   readonly domainLimit?: number;
   readonly maxCommands?: number;
   readonly maxOutcomes?: number;
-  // Also list a command that leaves the state as it was, in the note beside its box, marked `(no change)`.
+  // Also list a command that leaves the state as it was, on the loop arrow of its box, marked `(no change)`.
   readonly showRefusals?: boolean;
-  // The most characters of a condition written on an arrow (default: no limit, the whole condition). A longer one is cut at its first connective: the first field of its shortest case, then `and …` where more fields of that case follow, or `or …` where that case is complete and other cases follow; the `%% guard` line of the arrow still holds the whole condition.
+  // The most characters of a condition written on an arrow (default: no limit, the whole condition). A longer one is cut at its first connective: the first field of its shortest case, then `and …` where more fields of that case follow, or `or …` where that case is complete and other cases follow; the `// guard` line of the arrow still holds the whole condition.
   readonly guardLimit?: number;
   // Where the legend goes in `text` (default "inline"): in the figure, left out ("none", or false), or alone as a diagram of its own ("only"). The result's `legend` holds that standalone legend whatever this says, so it can be drawn as a separate image beside the figure.
   readonly legend?: boolean | "inline" | "none" | "only";
@@ -43,18 +44,90 @@ export interface DiagramOptions<State> {
 // The legend's English wording, by the keys `legendText` takes: what `chisel diagram --legend-words` prints for a translator to start from. `{fields}` in `fields` stands for the list of the box's fields, which only the machine knows.
 export const legendWords = {
   plain: "a box is a state the machine reaches",
+  initial: "a blue box is where the machine starts: the arrow from the dot enters it",
+  terminal: "a green box is an end: no command moves the machine out of it",
   fields: "the values in a box are {fields}, in that order",
   arrow: "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to",
   guards: "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold",
-  cut: "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the %% guard line of the arrow",
+  cut: "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the // guard line of the arrow",
   counterexample: "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step",
-  loops: "a yellow box joined to a box lists what leaves that box as it is; a bare command name is one that changed only what the view hides",
+  loop: "an arrow that leaves a box and returns to it lists the commands that leave that box as it is, one to a line; a bare command name is one that changed only what the view hides",
   loopsFailed: "the write (effect) of the command failed, and the machine stays in this box",
   loopsDied: "the process died, and the machine stays in this box",
   loopsUnchanged: "the command was accepted and changed nothing",
   stopped: "a dashed box is also reached when a write fails and the run stops there",
   violated: "a red box breaks a law",
 } as const;
+
+const NODE_COLUMNS = 24;
+const LABEL_COLUMNS = 30;
+const LOOP_COLUMNS = 40;
+
+// A label broken at spaces into lines of at most `width` columns, joined by a dot line break (`\n` centres a line, `\l` aligns it left), the lines after the first led by `indent`. A mark in `keep` is never broken inside.
+export function dotWrapped(text: string, width: number, indent: string, keep: readonly string[] = [], separator = "\\n"): string {
+  const hold = "\u0000";
+  let guarded = text;
+  for (const mark of keep) guarded = guarded.split(mark).join(mark.replaceAll(" ", hold));
+  const lines: string[] = [];
+  let line = "";
+  for (const word of guarded.split(" ")) {
+    const lead = lines.length === 0 ? "" : indent;
+    if (line !== "" && widthOf(`${line} ${word}`) > width) { lines.push(line); line = `${indent}${word}`; continue; }
+    line = line === "" ? `${lead}${word}` : `${line} ${word}`;
+  }
+  lines.push(line);
+  return lines.join(separator).replaceAll(hold, " ");
+}
+
+// The boxes in the last rank of the drawing. Graphviz ranks a box by the longest way to it from a start and draws an arrow back along its own way against the flow, so that arrow is left out of the count. A loop in that rank hangs below its box, where no arrow comes in or goes out.
+export function deepestBoxes(count: number, arrows: readonly { readonly from: number; readonly to: number }[], starts: readonly number[]): Set<number> {
+  const leaving: number[][] = Array.from({ length: count }, () => []);
+  for (const { from, to } of arrows) leaving[from]!.push(to);
+  const unseen = 0, onWay = 1, done = 2;
+  const state = new Array<number>(count).fill(unseen);
+  const forward: number[][] = Array.from({ length: count }, () => []);
+  const finished: number[] = [];
+  for (const start of starts) {
+    if (state[start] !== unseen) continue;
+    state[start] = onWay;
+    const stack: [number, number][] = [[start, 0]];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      const next = leaving[top[0]]![top[1]];
+      if (next === undefined) { state[top[0]] = done; finished.push(top[0]); stack.pop(); continue; }
+      top[1]++;
+      if (state[next] === onWay) continue;
+      forward[top[0]]!.push(next);
+      if (state[next] === unseen) { state[next] = onWay; stack.push([next, 0]); }
+    }
+  }
+  const rank = new Array<number>(count).fill(0);
+  for (const node of finished.reverse()) for (const next of forward[node]!) rank[next] = Math.max(rank[next]!, rank[node]! + 1);
+  const last = Math.max(0, ...finished.map(node => rank[node]!));
+  return new Set(last === 0 ? [] : finished.filter(node => rank[node] === last));
+}
+
+// Every line of a label with a space on each side, for the label does not touch the line it sits beside: Graphviz has no padding for an edge label.
+export function dotPadded(label: string): string {
+  // A backslash takes the character after it with it, so the second of a doubled backslash is never read as the start of a break; a split on `\\n` cannot tell the two apart.
+  let padded = "";
+  let line = "";
+  const flush = (): void => { if (line !== "") padded += ` ${line} `; line = ""; };
+  for (let at = 0; at < label.length; at += label[at] === "\\" ? 2 : 1) {
+    const next = label[at + 1];
+    if (label[at] === "\\" && (next === "n" || next === "l")) { flush(); padded += `\\${next}`; continue; }
+    line += label[at] === "\\" ? label[at]! + (next ?? "") : label[at]!;
+  }
+  flush();
+  return padded;
+}
+
+// Graphviz stops reading a comment line of some tens of thousands of characters, so a long condition is written as several comment lines that join back into it.
+export function dotCommentLines(text: string, width = 2000): string[] {
+  const lines: string[] = [];
+  for (let at = 0; at === 0 || at < text.length; at += width) lines.push(`    // ${text.slice(at, at + width)}`);
+  return lines;
+}
 
 const GUARD_SOURCE_LIMIT = 20000;
 // A guard longer than the limit the caller gives is cut at its first connective, and the marker says what follows: `and …` more fields of the shortest condition, or `or …` other conditions once it is complete.
@@ -71,7 +144,7 @@ function leavesOf(value: unknown, path: string, into: Map<string, string>): void
 }
 
 // How a condition on one leaf of the state or command reads: `path = value`, or in the model's words where the schema gives them.
-// With `raw`, a value that an enum label words is followed by the value itself in brackets, for the whole condition on the `%% guard` line.
+// With `raw`, a value that an enum label words is followed by the value itself in brackets, for the whole condition on the `// guard` line.
 type GuardWords = (path: string, values: readonly (string | typeof ABSENT)[], raw?: boolean) => string;
 
 interface Taken { readonly leaves: Map<string, string>; readonly edge: number }
@@ -297,7 +370,7 @@ interface Guard {
   readonly shown: string;
   // The whole condition.
   readonly full: string;
-  // The whole condition with the raw value after each label, as the `%% guard` line writes it.
+  // The whole condition with the raw value after each label, as the `// guard` line writes it.
   readonly raw: string;
 }
 
@@ -438,104 +511,97 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
   const guards = guardsOf(edges, sources, shown, guardWords, guardLimit);
-  // Mermaid draws an arrow back to its own box as a line cut off from the box, so such a command is written in a note beside it.
   const loops = shown.filter(edge => edge.from === edge.to);
   const arrows = shown.filter(edge => edge.from !== edge.to);
-  // Not a colon: Mermaid reads the second colon of an arrow line as the start of a new description and refuses the diagram.
   const counterexampleOf = (edge: { steps: number[] }): string => edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")} - `;
-  const legendClasses: string[] = [];
   const dashed = [...stopped].filter(node => !violated.has(node));
   const words: Partial<Record<keyof typeof legendWords, string>> = options.legendText ?? {};
   const say = (key: keyof typeof legendWords): string => words[key] ?? legendWords[key];
-  // Mermaid draws a note's text outside its yellow box and an arrow back to its own box cut off from the box, so a note is a yellow box of its own joined by a plain arrow, and a command that stays in its box is listed in one.
-  const stays = new Map<number, string[]>();
-  // A box lists the form of what stays in it (`command, effect failed`), not each command's own name, which would bury the figure; the names are in the `%% stays` lines.
-  const formOf = (edge: Edge): string => edge.steps.length > 0 ? `${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}` : edge.kind === "failed" ? "command, effect failed" : edge.kind === "died" ? "command, died" : edge.kind === "unchanged" ? "command (no change)" : "command";
-  for (const edge of loops) {
-    const held = stays.get(edge.from) ?? [];
-    const form = formOf(edge);
-    stays.set(edge.from, held.includes(form) ? held : [...held, form]);
-  }
-  // Boxes that leave the same forms where they are share one yellow box, with no heading: the arrows into it say which boxes they are.
-  const shared = new Map<string, number[]>();
-  for (const [node, commands] of stays) shared.set(commands.join("\n"), [...shared.get(commands.join("\n")) ?? [], node]);
-  const noteBoxes = [...shared].map(([text, nodes]) => ({ nodes, text: text.split("\n").join("<br/>") }));
   const cutGuards = [...guards.values()].some(guard => guard.shown !== guard.full);
-  // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a yellow note box, a dashed or a red box), with what it means beside it.
+  // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a loop, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
   const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", () => fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
-  const meanings: { id: string; sample?: string; text: string; note?: boolean }[] = [];
+  const meanings: { id: string; sample: string; text: string }[] = [];
   if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: say("arrow") });
   if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: say("guards") });
   if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and …]", text: say("cut") });
   if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: say("counterexample") });
-  // A yellow box lists a command in one of four forms, and each form present is a row of the legend drawn as the box writes it.
-  const loopForms: { kind: Edge["kind"]; id: string; sample: string; text: string }[] = [
-    { kind: "hidden", id: "legendNote", sample: "command", text: say("loops") },
-    { kind: "failed", id: "legendNoteFailed", sample: "command, effect failed", text: say("loopsFailed") },
-    { kind: "died", id: "legendNoteDied", sample: "command, died", text: say("loopsDied") },
-    { kind: "unchanged", id: "legendNoteUnchanged", sample: "command (no change)", text: say("loopsUnchanged") },
-  ];
-  for (const form of loopForms) if (loops.some(edge => edge.kind === form.kind)) meanings.push({ id: form.id, sample: form.sample, text: form.text, note: true });
   const stoppedText = say("stopped");
   const violatedText = say("violated");
   const legendMode = options.legend === false || options.legend === "none" ? "none" : options.legend === "only" ? "only" : "inline";
-  const legend: string[] = [];
-  if (legendMode === "inline") {
-    const text = (id: string, words: string): string => `        state "${label(words)}" as ${id}`;
-    legend.push('    state "legend" as legend {', "        direction LR", text("legendBox", boxWords.join("<br/>")));
-    for (const entry of meanings) legend.push(text(entry.id, entry.note === true ? `${entry.sample}<br/>${entry.text}` : entry.text), `        legendBox --> ${entry.id}${entry.note === true || entry.sample === undefined ? "" : `: ${entry.sample}`}`);
-    if (dashed.length > 0) legend.push(text("legendStopped", stoppedText));
-    if (violated.size > 0) legend.push(text("legendViolated", violatedText));
-    legend.push("    }");
-    legendClasses.push(...meanings.map(entry => `    class ${entry.id} ${entry.note === true ? "note" : "legendMeaning"}`));
-    if (dashed.length > 0) legendClasses.push("    class legendStopped stopped");
-    if (violated.size > 0) legendClasses.push("    class legendViolated violated");
+  const font = dotStyle.font;
+  const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, "'");
+  const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
+  const marks = Object.values(loopMark).map(mark => mark.trim());
+  const heldBy = new Map<number, string[]>();
+  for (const edge of loops) {
+    const written = dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`);
+    const mark = loopMark[edge.kind] ?? "";
+    const line = `${counterexampleOf(edge)}${written}${mark !== "" && written.endsWith(mark) ? "" : mark}`;
+    const held = heldBy.get(edge.from) ?? [];
+    heldBy.set(edge.from, held.includes(line) ? held : [...held, line]);
   }
-  // The standalone legend is a flowchart left to right, one chain per mark: a sample of the mark, then what it means. Chains of the same length put their parts in the same columns, so the samples and the meanings line up; a flowchart also draws an edge label on a straight line between two boxes, where a state diagram bends the line through the label.
-  const standalone = ((): string => {
-    // A label that opens with a backtick is read as a Markdown string, which wants a closing one, so a backtick is written as its entity.
-    const flowLabel = (text: string): string => label(text).replaceAll("`", "#96;");
-    const meaning = (id: string, words: string): string => `${id}["${flowLabel(wrapped(words))}"]:::legendMeaning`;
-    const sample = (id: string, text: string, kind = ""): string => `${id}["${flowLabel(text)}"]${kind === "" ? "" : `:::${kind}`}`;
-    const filler = (id: string): string => `${id}[" "]:::legendMeaning`;
-    const chains: string[] = [`    ${sample("legendBoxSample", "A")} ~~~ ${filler("legendBoxFill")} ~~~ ${meaning("legendBox", boxWords.join("<br/>"))}`];
-    for (const entry of meanings) {
-      if (entry.note === true) chains.push(`    ${sample(`${entry.id}Box`, "A")} --> ${sample(`${entry.id}Sample`, entry.sample ?? "", "note")} ~~~ ${meaning(entry.id, entry.text)}`);
-      else chains.push(`    ${sample(`${entry.id}From`, "A")} -- "${label(entry.sample ?? "")}" --> ${sample(`${entry.id}To`, "B")} ~~~ ${meaning(entry.id, entry.text)}`);
-    }
-    if (dashed.length > 0) chains.push(`    ${sample("legendStoppedSample", "A", "stopped")} ~~~ ${filler("legendStoppedFill")} ~~~ ${meaning("legendStopped", stoppedText)}`);
-    if (violated.size > 0) chains.push(`    ${sample("legendViolatedSample", "A", "violated")} ~~~ ${filler("legendViolatedFill")} ~~~ ${meaning("legendViolated", violatedText)}`);
-    return ["flowchart LR", ...chains, "    classDef legendMeaning fill:none,stroke:none", ...meanings.some(entry => entry.note === true) ? ["    classDef note fill:#ffc,stroke:#aa3,color:#330"] : [], ...dashed.length > 0 ? ["    classDef stopped stroke-dasharray: 4 4"] : [], ...violated.size > 0 ? ["    classDef violated fill:#fdd,stroke:#c00,color:#600"] : []].join("\n") + "\n";
+  type Role = keyof typeof dotStyle.roles;
+  const roleAttributes = (role: Role): string => `fillcolor="${dotStyle.roles[role].fill.join(":")}", gradientangle=270, color="${dotStyle.roles[role].border}", fontcolor="${dotStyle.roles[role].text}"`;
+  const leaving = new Set(arrows.map(edge => edge.from));
+  const roleOf = (node: number): Role => violated.has(node) ? "violated" : startNodes.includes(node) ? "initial" : leaving.has(node) ? "middle" : "terminal";
+  const present = new Set(nodeTexts.map((_, node) => roleOf(node)));
+  const deepest = deepestBoxes(nodeCount, arrows, startNodes);
+  const defaults = [
+    `    node [shape=box, style="rounded,filled", ${roleAttributes("middle")}, fontname="${font}", fontsize=15, penwidth=1.8, margin="0.28,0.16"];`,
+    `    edge [color="${dotStyle.line}", fontcolor="${dotStyle.label}", fontname="${font}", fontsize=12, arrowhead=vee, arrowsize=0.85, penwidth=1.5];`,
+  ];
+  const keyText = (words: readonly string[]): string => `${words.map(word => dotWrapped(dotText(word), LEGEND_COLUMNS, "  ", [], "\\l")).join("\\l")}\\l`;
+  const loopWords = [say("loop"), ...(["failed", "died", "unchanged"] as const).filter(kind => loops.some(edge => edge.kind === kind)).map(kind => `${loopMark[kind]!.trim()}: ${say(kind === "failed" ? "loopsFailed" : kind === "died" ? "loopsDied" : "loopsUnchanged")}`)];
+  const standaloneDot = ((): string => {
+    // Every row is three nodes, a sample, a second sample (or nothing) and what it means, and a column is one rank, so the meanings line up whatever the rows are.
+    interface Row { id: string; first: string; second?: { label: string; edge: string }; words: readonly string[] }
+    const rows: Row[] = [{ id: "legendBox", first: `, ${roleAttributes("middle")}`, words: [boxWords.join(" · ")] }];
+    if (present.has("initial")) rows.push({ id: "legendInitial", first: `, ${roleAttributes("initial")}`, words: [say("initial")] });
+    if (present.has("terminal")) rows.push({ id: "legendTerminal", first: `, ${roleAttributes("terminal")}`, words: [say("terminal")] });
+    for (const entry of meanings) rows.push({ id: entry.id, first: `, ${roleAttributes("middle")}`, second: { label: "B", edge: `label="${dotText(entry.sample)}"` }, words: [entry.text] });
+    if (loops.length > 0) rows.push({ id: "legendLoop", first: `, ${roleAttributes("middle")}`, words: loopWords });
+    if (dashed.length > 0) rows.push({ id: "legendStopped", first: `, ${roleAttributes("middle")}, style="rounded,filled,dashed"`, words: [stoppedText] });
+    if (violated.size > 0) rows.push({ id: "legendViolated", first: `, ${roleAttributes("violated")}`, words: [violatedText] });
+    const lines: string[] = [];
+    rows.forEach((row, at) => {
+      const height = Math.max(0.5, row.words.reduce((sum, word) => sum + dotWrapped(word, LEGEND_COLUMNS, "  ").split("\\n").length, 0) * 0.27);
+      const inner = [
+        `        ${row.id}A [label="A", group=a${row.first}]`,
+        row.second === undefined ? `        ${row.id}B [label="", style=invis, width=0.1]` : `        ${row.id}B [label="${row.second.label}"]`,
+        `        ${row.id}M [shape=plaintext, style="", group=m, fontsize=13, fixedsize=true, width=7.4, height=${height.toFixed(2)}, margin=0, label="${keyText(row.words)}"]`,
+        row.second !== undefined ? `        ${row.id}A -> ${row.id}B [${row.second.edge}]` : row.id === "legendLoop" ? `        ${row.id}A -> ${row.id}A [label=" command ", tailport=e, headport=e, color="${dotStyle.loop.line}", fontcolor="${dotStyle.loop.text}"]` : `        ${row.id}A -> ${row.id}B [style=invis]`,
+        ...row.second === undefined && row.id === "legendLoop" ? [`        ${row.id}A -> ${row.id}B [style=invis]`] : [],
+        `        ${row.id}B -> ${row.id}M [style=invis]`,
+      ];
+      lines.push("    {", "        rank=same;", ...inner, "    }");
+      if (at > 0) lines.push(`    ${rows[at - 1]!.id}A -> ${row.id}A [style=invis, weight=10]`, `    ${rows[at - 1]!.id}M -> ${row.id}M [style=invis, weight=10]`);
+    });
+    return ["digraph legend {", `    rankdir=TB; nodesep=0.4; ranksep=0.35; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults, ...lines, "}"].join("\n") + "\n";
   })();
-  if (legendMode === "only") return { status: "drawn", text: standalone, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };
-  const lines = ["stateDiagram-v2", ...legend];
-  nodeTexts.forEach((text, index) => lines.push(`    state "${label(text) === "" ? " " : label(text)}" as s${index}`));
-  noteBoxes.forEach((note, index) => lines.push(`    state "${note.text}" as n${index}`));
-  for (const node of startNodes) lines.push(`    [*] --> s${node}`);
-  for (const edge of arrows) lines.push(`    s${edge.from} --> s${edge.to}: ${counterexampleOf(edge)}${label(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`);
-  // What stays in each box, by name: the yellow box shows only the form, so a reader who wants the commands finds them here.
-  for (const edge of loops) lines.push(`    %% stays s${edge.from}: ${label(`${edge.text}${guards.get(edge)?.full ?? ""}`)}`);
-  // The whole condition of every arrow with one, whether or not the arrow shows it cut: a tool or the skill reads it from here.
+  if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+  const inlineLegend = [say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [], ...present.has("initial") ? [say("initial")] : [], ...present.has("terminal") ? [say("terminal")] : [], ...meanings.map(entry => entry.text), ...loops.length > 0 ? loopWords : [], ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : []];
+  const roomy = loops.length > 0;
+  const head = ["digraph machine {", `    rankdir=TB; nodesep=${roomy ? 1.6 : 0.7}; ranksep=${roomy ? 1.2 : 0.9}; splines=true; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults];
+  const body: string[] = [];
+  nodeTexts.forEach((text, index) => {
+    const dash = stopped.has(index) && !violated.has(index) ? ', style="rounded,filled,dashed"' : "";
+    body.push(`    s${index} [label="${dotWrapped(dotText(text), NODE_COLUMNS, "")}", ${roleAttributes(roleOf(index))}${dash}]`);
+  });
+  body.push(`    start [shape=circle, label="", width=0.2, style=filled, fillcolor="${dotStyle.roles.initial.border}", color="${dotStyle.roles.initial.border}"]`);
+  for (const node of startNodes) body.push(`    start -> s${node}`);
+  const toned: Partial<Record<Edge["kind"], string>> = { failed: `, color="${dotStyle.failed.line}", fontcolor="${dotStyle.failed.text}"`, died: `, color="${dotStyle.died.line}", fontcolor="${dotStyle.died.text}", style=dashed` };
+  for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${dotPadded(dotWrapped(`${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`, LABEL_COLUMNS, ""))}"${toned[edge.kind] ?? ""}]`);
+  for (const [node, lines] of heldBy) {
+    const side = deepest.has(node) ? "s" : "e";
+    body.push(`    s${node} -> s${node} [label="${dotPadded(`${lines.map(line => dotWrapped(line, LOOP_COLUMNS, "  ", marks, "\\l")).join("\\l")}\\l`)}", tailport=${side}, headport=${side}, color="${dotStyle.loop.line}", fontcolor="${dotStyle.loop.text}"]`);
+  }
   for (const edge of shown) {
     const guard = guards.get(edge);
-    if (guard !== undefined) lines.push(`    %% guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`);
+    if (guard !== undefined) body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`));
   }
-  noteBoxes.forEach((note, index) => { for (const node of note.nodes) lines.push(`    s${node} --> n${index}`); });
-  const usesNote = noteBoxes.length > 0 || legendClasses.some(line => line.endsWith(" note"));
-  if (usesNote) lines.push("    classDef note fill:#ffc,stroke:#aa3,color:#330");
-  if (legendClasses.some(line => line.endsWith(" legendMeaning"))) lines.push("    classDef legendMeaning fill:none,stroke:none");
-  noteBoxes.forEach((_, index) => lines.push(`    class n${index} note`));
-  if (violated.size > 0) {
-    lines.push("    classDef violated fill:#fdd,stroke:#c00,color:#600");
-    for (const node of violated) lines.push(`    class s${node} violated`);
-  }
-  if (dashed.length > 0) {
-    lines.push("    classDef stopped stroke-dasharray: 4 4");
-    for (const node of dashed) lines.push(`    class s${node} stopped`);
-  }
-  lines.push(...legendClasses);
-  return { status: "drawn", text: `${lines.join("\n")}\n`, legend: standalone, nodes: nodeCount, edges: shown.length, violations, notes };
+  if (legendMode === "inline") body.push("    subgraph cluster_legend {", `        label="legend"; labeljust=l; style="rounded,filled"; fillcolor="${dotStyle.legend.fill}"; color="${dotStyle.legend.border}"; fontcolor="${dotStyle.text}"; fontname="${font}";`, `        legend [shape=plaintext, style="", label="${keyText(inlineLegend)}"]`, "    }");
+  return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
 }
 
 export interface DecisionDiagramOptions {
