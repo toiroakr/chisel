@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { iterationsOf } from "../src/model.js";
@@ -203,6 +204,40 @@ describe("dotPadded", () => {
 
   it("still breaks at a line break written after a doubled backslash", () => {
     expect(dotPadded("a\\\\\\nb")).toBe(" a\\\\ \\n b ");
+  });
+});
+
+describe("a double quote in a DOT label", () => {
+  // What a reader sees: the escapes of a DOT string undone and the line breaks taken out.
+  const shown = (label: string): string => label.replace(/ *\\[nl] */g, " ").replace(/\\(.)/g, "$1").replace(/\s+/g, " ");
+
+  it("is written as it is in the condition, so an arrow's label and its // guard line say the same", () => {
+    const diagram = v.diagramMachine(orderSpecification, { legend: "none" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    const guards = [...diagram.text.matchAll(/^ {4}\/\/ guard (s\d+) --> (s\d+): (.*)$/gm)];
+    expect(guards.length).toBeGreaterThan(0);
+    for (const [, from, to, condition] of guards) {
+      const labels = [...diagram.text.matchAll(new RegExp(`^ {4}${from} -> ${to} \\[label="((?:[^"\\\\]|\\\\.)*)"`, "gm"))].map(match => shown(match[1]!));
+      expect(labels.some(label => label.includes(condition!.replace(/\s+/g, " ").trim()))).toBe(true);
+    }
+    expect(diagram.text).toContain('\\"issued\\"');
+    expect(diagram.text).not.toMatch(/phase == 'issued'/);
+  });
+
+  it.skipIf(!dotAvailable)("goes through dot -Tsvg, beside a backslash in a command name", () => {
+    const State = c.object({ step: c.enum(["start", "done"] as const) });
+    const Command = c.variants("type", { 'C:\\new "x"': c.object({}) });
+    const machine = c.machine("quoted", {
+      state: State, command: Command, initial: [{ step: "start" }],
+      update: (_state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        'C:\\new "x"': () => ({ state: { step: "done" as const } }),
+      } as never),
+    });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { legend: "none" });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    const run = spawnSync("dot", ["-Tsvg"], { input: diagram.text, encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('C:\\new &quot;x&quot;');
   });
 });
 
@@ -1191,11 +1226,11 @@ describe("diagramMachine guards", () => {
     });
   });
 
-  it("writes a double quote in the wording of the guard legend as a single quote, which a DOT string can hold", () => {
+  it("writes a double quote in the wording of the guard legend as the escape a DOT string holds, not as a single quote", () => {
     const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step, legendText: { guards: 'the "bracket" says what must hold' } });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.legend)).toContain("the 'bracket' says what must hold");
-    expect(diagram.legend).not.toContain('"bracket"');
+    expect(readable(diagram.legend)).toContain('the \\"bracket\\" says what must hold');
+    expect(diagram.legend).not.toContain("'bracket'");
   });
 
   it("takes the wording of the guard legend from the caller", () => {

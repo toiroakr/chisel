@@ -530,7 +530,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const violatedText = say("violated");
   const legendMode = options.legend === false || options.legend === "none" ? "none" : options.legend === "only" ? "only" : "inline";
   const font = dotStyle.font;
-  const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, "'");
+  const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
   const marks = Object.values(loopMark).map(mark => mark.trim());
   const heldBy = new Map<number, string[]>();
