@@ -209,7 +209,7 @@ describe("dotPadded", () => {
 
 describe("a double quote in a DOT label", () => {
   // What a reader sees: the escapes of a DOT string undone and the line breaks taken out.
-  const shown = (label: string): string => label.replace(/ *\\[nl] */g, " ").replace(/\\(.)/g, "$1").replace(/\s+/g, " ");
+  const shown = (label: string): string => label.replace(/\\(.)/g, (_, next: string) => (next === "n" || next === "l" ? " " : next)).replace(/\s+/g, " ");
 
   it("is written as it is in the condition, so an arrow's label and its // guard line say the same", () => {
     const diagram = v.diagramMachine(orderSpecification, { legend: "none" });
@@ -224,6 +224,16 @@ describe("a double quote in a DOT label", () => {
     expect(diagram.text).not.toMatch(/phase == 'issued'/);
   });
 
+  it("gives a row of the standalone legend the height of the lines its escaped text wraps into", () => {
+    const quoted = Array.from({ length: 30 }, (_, at) => `"field${at}"`).join(" ");
+    const diagram = v.diagramMachine(v.specifyMachine(scriptMachine(), {}), { view: (state: { step: string }) => state.step, legend: "only", legendText: { guards: quoted } });
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    const row = diagram.text.match(/legendGuardM \[[^\n]*height=([\d.]+)[^\n]*label="((?:[^"\\]|\\.)*)"/);
+    expect(row).not.toBeNull();
+    const lines = row![2]!.split("\\l").filter(line => line !== "").length;
+    expect(Number(row![1])).toBeGreaterThanOrEqual(lines * 0.27 - 0.01);
+  });
+
   it.skipIf(!dotAvailable)("goes through dot -Tsvg, beside a backslash in a command name", () => {
     const State = c.object({ step: c.enum(["start", "done"] as const) });
     const Command = c.variants("type", { 'C:\\new "x"': c.object({}) });
@@ -233,7 +243,7 @@ describe("a double quote in a DOT label", () => {
         'C:\\new "x"': () => ({ state: { step: "done" as const } }),
       } as never),
     });
-    const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { legend: "none" });
+    const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { legend: "inline", legendText: { guards: 'say "hi" \\ there' } });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     const run = spawnSync("dot", ["-Tsvg"], { input: diagram.text, encoding: "utf8" });
     expect(run.status).toBe(0);
