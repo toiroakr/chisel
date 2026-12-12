@@ -1,5 +1,6 @@
 import ChiselTla.Json
 import ChiselTla.InterleaveReplay
+import ChiselTla.InterleaveClosure
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
 import ChiselTla.Round
@@ -180,6 +181,58 @@ example : afterRace (state 0 false) .refuse = true := by decide
 example : afterRace (state 0 false) .write = false := by decide
 example : afterRace (state 1 true) .refuse = false := by decide
 example : afterRace (state 1 true) .write = true := by decide
+
+-- A plan emits empty and reset, and empty emits one more reset.
+private def reserve (c : TRec) : Nat :=
+  match lookup c "type" with
+  | some (.str "plan") => 3
+  | some (.str "empty") => 1
+  | _ => 0
+
+set_option maxHeartbeats 800000 in
+private theorem closed (g : Bool) : Closure.Closed (fixture g).translate reserve := by
+  cases g <;> decide
+
+private theorem regular (g : Bool) : (fixture g).Regular := by
+  refine ⟨by simp [fixture], ?_, ?_⟩
+  · simp [fixture, state]
+  · intro s hs t ht k a b ha hb
+    simp [fixture] at hs ht
+    rcases hs with rfl | rfl | rfl | rfl <;>
+      rcases ht with rfl | rfl | rfl | rfl <;>
+      by_cases h : "n" = k <;> simp [state, lookup, h] at ha hb <;>
+      try (obtain ⟨_, ha⟩ := ha; obtain ⟨_, hb⟩ := hb)
+    all_goals subst_vars; constructor
+    all_goals first | rfl | simp [Val.deepEq]
+
+-- The conformance generator visits two copies. The same premises hold for
+-- any finite number of copies, with the same four-command budget per copy.
+private theorem checks (g : Bool) (n : Nat) :
+    CompletionChecks (fixture g) (List.replicate n (cmd "plan")) 4 g := by
+  apply CompletionChecks.ofClosed (regular g) _ _ _ (closed g)
+  · simp [fixture]
+  · intro c hc
+    obtain ⟨_, rfl⟩ := List.mem_replicate.mp hc
+    exact ⟨by simp [fixture], by decide⟩
+  · cases g <;> decide
+
+example : ¬Closure.Closed (fixture false).translate (fun _ => 0) := by decide
+
+-- All individual results belong to these states. A concurrent reset can
+-- nevertheless put n back to zero before a write of just the flag.
+private def missingMerge : Machine :=
+  { fixture false with states := [state 0 false, state 1 false, state 1 true] }
+
+example : missingMerge.checkBegins false = true := by decide
+example : ¬Closure.Closed missingMerge.translate reserve := by decide
+example : (replaySchedule missingMerge [cmd "plan", cmd "plan"] (state 0 false)
+    [(0, .start), (0, .write), (1, .start), (1, .write), (1, .write),
+     (1, .empty), (1, .now), (0, .write)]).map SCfg.state = some (state 0 true) := by rfl
+
+example (g : Bool) (n : Nat) {s} (hs : s ∈ (fixture g).initial) {ticks}
+    (fair : FairSchedule (SourceSchedule ((fixture g).fromStart s) (List.replicate n (cmd "plan"))) ticks) :
+    Completed ((fixture g).fromStart s) (List.replicate n (cmd "plan")) g ticks :=
+  ifair_completion_from_start (checks g n) hs (.inl fair)
 
 private def effect (e : IEff) : Val :=
   .obj [("state", .obj e.state), ("guard", .bool e.ifUnchanged),

@@ -12,7 +12,7 @@ The details of every theorem are in [README.md](README.md).
 | The TypeScript runtime (`holds`, `interpret`, `Schema.parse`, `runMachineOutcomes`, `follow`, `exploreInterleavings`) | what the machine actually does | Lean cannot read TypeScript; `ChiselTla/Core.lean` is a hand-written copy of it | `lake exe conformance`: 64,635 vectors (52,728 rules, 2,109 expressions, 186 `outcomes`, 800 `run`, 7,938 `round`, 874 `schedule`), 0 differ from chisel |
 | The model of TLA+ (`TForm.eval`, `TExpr.eval`) and tla-ts | the meaning TLC gives the text | there is no formal semantics of TLA+ text in Lean; tla-ts is the checker used, not itself verified | `lake exe conformance`: 33,096 formulas also evaluated by tla-ts, 0 differ (274 where the model is undefined and tla-ts answers what chisel does) |
 | The rendering (`src/tla.ts`, `Compiler`) | the text tla-ts reads | the translator is TypeScript, so a bug in the printer is not a theorem's business | `src/tla-validate.ts` for each machine (`validation.status`), and `lake exe validate`: 4,286 pairs, 3,795 written alike and read back, 491 outside the fragment, 0 differ |
-| Hypotheses `Machine.Complete`, `CComplete`, `IComplete`, `IReadyComplete`, `Regular`, `PairedRegular`, `PairedRecRegular`, `CAccepts` | what a theorem takes about the machine at hand | a property of one machine, not of the translator | `Complete`, `CComplete`: the translation validation (`validated`, not `sampled`); `IComplete` and `IReadyComplete` remain hypotheses even when the finite graph comparison succeeds. In Lean, `iready_of_check` derives `IReadyComplete` from domain membership of starts and inputs and a successful `Machine.checkBegins`. Completion also assumes `Regular` and `TOk` at every reachable target configuration. `PairedRegular`, `PairedRecRegular`: not established by any run, read each machine |
+| Hypotheses `Machine.Complete`, `CComplete`, `IComplete`, `IReadyComplete`, `Regular`, `PairedRegular`, `PairedRecRegular`, `CAccepts` | what a theorem takes about the machine at hand | a property of one machine, not of the translator | `Complete`, `CComplete`: the translation validation (`validated`, not `sampled`); `IComplete` and `IReadyComplete` remain hypotheses even when the finite graph comparison succeeds. In Lean, `iready_of_check` derives `IReadyComplete` from domain membership of starts and inputs and a successful `Machine.checkBegins`. Completion requires `Regular` and `TOk` at every reachable target configuration. `Closure.target_ok` proves the latter from finite closure, valid starts and budgeted inputs. `PairedRegular`, `PairedRecRegular`: not established by any run, read each machine |
 | Schemas (`Schema.parse`, NFC, invariants) | what a state or command may be | the theorems take a value that keeps what the schemas promise (`Env.Typed`) | the translation validation runs the real `parse` on every state and command it lists; nothing checks that a hand-written `FieldKind` is the schema it names |
 
 Limits, each found by running the translator, tla-ts or TLC (the command, and what answered it):
@@ -44,7 +44,7 @@ The library build also checks the same allowlist with `Lean.collectAxioms` for `
 `CounterPredicate.parsed_sound`, `ireach_forward`, `ireach_backward`, `iheld_sound`, `irun_forward`, `irun_backward`, `irun_budget_exhaustive`,
 `ischedule_iff`, `imaximal_iff`, `irun_length`, `ischedule_length`, `ischedule_finite`, `ifair_iff`, `ifair_maximal`,
 `iready_of_check`, `ifair_from_start`, `imaximal_settled`, `ifair_completion`, `ifair_completion_from_start`, `ifair_exists_from_start`,
-`IRun.replays`, `IRun.deterministic` and `tireplay_from_start`. These checks cover the dependencies of the named theorems.
+`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok` and `CompletionChecks.ofClosed`. These checks cover the dependencies of the named theorems.
 Running `#print axioms` on `Expr.agreeIn`, `Rule.agreeIn`, `Rule.sound`,
 `held_iff` and `prove_sound` shows the same three axioms (observed with `lake env lean` on a file importing `ChiselTla`).
 Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
@@ -140,5 +140,9 @@ start with the same command. [Conformance.lean](Conformance.lean) defines the fi
 state, previous state, version and copies, including live queues and active plans. It ignores inactive scratch fields.
 This tests a finite example of the TypeScript to Lean correspondence. It does not prove the implementation correct, check all
 possible initial states or establish the target reachability premise of the completion theorems.
+Separately, `Interleaving.checks` in the Lean conformance executable proves `CompletionChecks` for both fixture variants
+and an arbitrary finite number of identical plan commands. It computes the finite closure check with `decide`.
+Domain membership uses structural record equality, including field order. The equality test has its own proof in
+[InterleaveClosure.lean](ChiselTla/InterleaveClosure.lean).
 
 Change `VECTOR_VERSION` in `conformance/generate.ts` and `vectorVersion` in `Conformance.lean` together when the format changes.

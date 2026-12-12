@@ -11,6 +11,7 @@ import ChiselTla.OutcomesText
 import ChiselTla.Interleave
 import ChiselTla.Schedule
 import ChiselTla.InterleaveReplay
+import ChiselTla.InterleaveClosure
 import ChiselTla.Paired
 import ChiselTla.PairedStep
 import ChiselTla.PairedMachine
@@ -56,7 +57,8 @@ run_cmd do
       ``ChiselTla.iready_of_check, ``ChiselTla.ifair_from_start, ``ChiselTla.imaximal_settled,
       ``ChiselTla.ifair_completion, ``ChiselTla.ifair_completion_from_start,
       ``ChiselTla.ifair_exists_from_start,
-      ``ChiselTla.IRun.replays, ``ChiselTla.IRun.deterministic, ``ChiselTla.tireplay_from_start] do
+      ``ChiselTla.IRun.replays, ``ChiselTla.IRun.deterministic, ``ChiselTla.tireplay_from_start,
+      ``ChiselTla.Closure.target_ok, ``ChiselTla.CompletionChecks.ofClosed] do
     for ax in ← Lean.collectAxioms decl do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{decl} depends on unexpected axiom {ax}"

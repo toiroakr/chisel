@@ -149,6 +149,23 @@ Given in-domain starts and inputs, `iready_of_check` derives `IReadyComplete` fo
 - `ifair_exists_from_start` gives at least one common fair timeline for each listed start. `ifair_completion_from_start` covers all of them.
   Neither result bounds the number of idle ticks.
 
+**Checking the target safety premise.** [InterleaveClosure.lean](ChiselTla/InterleaveClosure.lean) proves
+`Closure.target_ok` by induction on target histories. `CompletionChecks.ofClosed` lets you replace the premise about all
+reachable configurations with finite checks on the model and an upper bound for each input command.
+
+- Choose a function `reserve` giving the number of additional command slots needed for each command's emissions, including their descendants.
+  Each input needs `1 + reserve` slots within its copy's budget. The sum of those costs for a command's immediate emissions must fit its reserve.
+  The proof counts pending emissions even while the plan is running.
+- `Closure.Closed` checks every defined answer on the listed state and command domains, including state and command membership,
+  declared write keys and the reserve inequality. For each effect it checks every defined patch for every pair of listed observed and current
+  states. Checking the effect's own state alone would miss concurrent merges that leave the domain.
+- This condition is sufficient. It can reject unreachable combinations or machines that terminate using state-dependent bounds.
+  It does not check that commands are defined. Completion still needs `checkBegins`, `Regular` and valid starts and inputs.
+
+[Conformance.lean](Conformance.lean) proves all these premises for the guarded and unguarded fixtures for **any finite number**
+of copies of `plan`. Each copy needs four slots because `plan` emits `empty` and `reset`, and `empty` emits another `reset`.
+The proof also checks two negative cases, an insufficient reserve and a state domain missing the result of a concurrent merge.
+
 **Deterministic replay.** [InterleaveReplay.lean](ChiselTla/InterleaveReplay.lean) computes the final configuration from a start,
 input list and sequence of copy indices and actions. `IRun.replays` and `IRun.deterministic` show that legal source runs with those
 inputs agree, even across different sufficient budgets. Under `CompletionChecks`, `tireplay_from_start` relates each target run
