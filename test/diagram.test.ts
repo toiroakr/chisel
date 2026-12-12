@@ -1231,13 +1231,61 @@ describe("what the skill ships", () => {
   it("tells the agent to say what each condition means in words, decoding codes from the specification instead of copying them", () => {
     const steps = shipped("SKILL.md");
     expect(steps).toContain("**Say what each condition means.**");
-    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with the shipped style.**"));
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
     expect(step).toContain("count of the alternatives");
     expect(step).toContain("describe");
     expect(step).toContain("is not copied into the sentences");
     expect(step).toContain("do not replace the whole condition");
-    expect(step).toContain("[when …]");
+    expect(step).toContain("an arrow with a precondition and no branch condition has no `// guard` comment, and its label is the whole condition");
+    expect(step).toContain("an arrow that also has a branch condition has a `// guard` comment holding both the `[when …]` and the branch condition");
+    expect(step).not.toContain("has no such line");
     expect(step).toContain("what must hold for the arrow, not as enough to take it");
+  });
+
+  it("has the agent draw the figure and its legend as chisel prints them, with the summaries beside the figure and not on the arrows", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).toContain("**The language of the figure comes from the specification, not from you.**");
+    expect(steps).toContain("Do not translate, shorten or reword anything in the figure or its legend");
+    expect(steps).toContain("overlapping or ambiguous");
+    expect(steps).toContain("**Draw `figure.dot` as chisel wrote it.**");
+    expect(steps).toContain("do not translate it yourself");
+    expect(steps).not.toMatch(/Translate the values|replace the text in the brackets|summary of about 20 characters|Edit a copy of the raw output/);
+    expect(steps).not.toContain("--format mermaid");
+    expect(steps).toContain("dot -Tsvg figure.dot -o figure.svg");
+    expect(steps).toContain("an amber arrow from the box back to itself");
+    expect(steps).toContain("mmdc -i figure.mmd");
+    expect(steps).toContain("save the lines between the fences of each block as its own `.mmd` file");
+    expect(steps).not.toContain("legend.mmd");
+    expect(steps).toContain("**A hover on the SVG (optional, yours to add).**");
+    expect(steps).toContain("replace that `<title>`");
+    expect(steps).toContain("pointer-events: stroke");
+    expect(steps).toContain("Several arrows can share one `s0->s1` title");
+    expect(steps).toContain("look an arrow up by the `<text>` label of its `g.edge`");
+    expect(steps).toContain("not by the order of the `g.edge` elements");
+    expect(steps).not.toContain("look each one up by the title Graphviz wrote");
+    expect(steps).toContain("a box's title is its node id (`s0`), an arrow's is `s0->s1`, and a loop arrow's carries its ports (`s1:s->s1:s`, since chisel sets `tailport` and `headport`");
+    expect(steps).toContain("read titles through the DOM `textContent`, not the file text, where `->` is written `&#45;&gt;`");
+    expect(steps).toContain("Draw a PNG to look at");
+    expect(steps).toContain("`dot -Tpng -Gdpi=130 figure.dot -o figure.png`");
+    expect(steps).toContain("only the hover says it was written by an AI");
+    expect(steps).toContain("Join them with nothing between, after removing the leading `// ` of each");
+    expect(steps).toContain("Then look at the image as in \"Look at the images before showing them\".");
+    expect(steps).not.toMatch(/step [0-9]/);
+    expect(steps).not.toContain("`loopsFailed`, `loopsDied`, `loopsUnchanged`, `stopped`, `violated`). Translate");
+    const legendKeys = steps.slice(steps.indexOf("The legend wording is English"), steps.indexOf("A drawing the person has to decode alone"));
+    expect(legendKeys).toContain("(`plain`, `initial`, `terminal`, `fields`, `arrow`, `guards`, `cut`, `counterexample`, `loop`, `loopsFailed`, `loopsDied`, `loopsUnchanged`, `stopped`, `violated`)");
+    expect(legendKeys).not.toContain("`loops`,");
+    expect(steps).toContain("join them before you show the condition");
+    const step = steps.slice(steps.indexOf("**Say what each condition means.**"), steps.indexOf("**Draw both with Graphviz.**"));
+    expect(step).toContain("They go beside the figure, not on the arrows");
+    expect(step).toContain("do not coin a domain term it does not use");
+  });
+
+  it("does not tell the agent to announce that its plain wording is its own", () => {
+    const steps = shipped("SKILL.md");
+    expect(steps).not.toMatch(/say which words are yours|say that the rewording is yours|in my words|your own wording|say which wording is yours|say the wording is yours|say it is yours/i);
+    expect(steps).toContain("**Read the definition before rewording it.**");
+    expect(steps).toContain("do not replace the whole condition");
   });
 
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
