@@ -530,7 +530,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const violatedText = say("violated");
   const legendMode = options.legend === false || options.legend === "none" ? "none" : options.legend === "only" ? "only" : "inline";
   const font = dotStyle.font;
-  const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, "'");
+  const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
   const marks = Object.values(loopMark).map(mark => mark.trim());
   const heldBy = new Map<number, string[]>();
@@ -565,7 +565,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     if (violated.size > 0) rows.push({ id: "legendViolated", first: `, ${roleAttributes("violated")}`, words: [violatedText] });
     const lines: string[] = [];
     rows.forEach((row, at) => {
-      const height = Math.max(0.5, row.words.reduce((sum, word) => sum + dotWrapped(word, LEGEND_COLUMNS, "  ").split("\\n").length, 0) * 0.27);
+      const height = Math.max(0.5, row.words.reduce((sum, word) => sum + dotWrapped(dotText(word), LEGEND_COLUMNS, "  ").split("\\n").length, 0) * 0.27);
       const inner = [
         `        ${row.id}A [label="A", group=a${row.first}]`,
         row.second === undefined ? `        ${row.id}B [label="", style=invis, width=0.1]` : `        ${row.id}B [label="${row.second.label}"]`,
