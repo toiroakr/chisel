@@ -431,7 +431,7 @@ function legendWordsOf(file: string): Record<string, string> {
 
 const diagramCommand = defineCommand({
   name: "diagram",
-  description: "Draw a Mermaid diagram, or write a table: the reachable states of each machine (--kind state, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
+  description: "Draw a diagram, or write a table: the reachable states of each machine as a Graphviz DOT graph (--kind state, drawn with `dot -Tsvg`, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
   args: z.object({
     file: arg(z.string().optional(), { positional: true, description: "The spec file exporting a behavior or specification (not needed with --legend-words)" }),
     legendWords: arg(z.boolean().default(false), { description: "Print the English wording of the legend as a JSON object, keyed as --legend-text takes it, and stop: translate the values and pass the file back with --legend-text. {fields} in \"fields\" stands for the list of the box's fields" }),
@@ -441,12 +441,11 @@ const diagramCommand = defineCommand({
     behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
-    format: arg(z.enum(["dot", "mermaid"]).default("dot"), { description: "The language of a state diagram: Graphviz DOT (dot, draw it with `dot -Tsvg`), where a command that leaves a box as it is is one loop arrow on that box, or Mermaid (mermaid), where it is listed in a yellow box beside the box" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
     legend: arg(z.enum(["inline", "none", "only"]).default("inline"), { description: "Where the legend of a state diagram goes: inside the figure (inline), left out (none), or alone as a diagram of its own (only), to be drawn as a separate image" }),
     legendOut: arg(z.string().optional(), { description: "Also write the legend of a state diagram, as a diagram of its own, to this file (with --legend none the figure then has none)" }),
-    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, initial, terminal, fields, arrow, guards, cut, counterexample, loop, loops, loopsFailed, loopsDied, loopsUnchanged, stopped, violated)" }),
-    guardLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most characters of a condition on an arrow of a state diagram (default: no limit, the whole condition). A longer one is cut to the first fields of its shortest case and marked with 'and …' where more fields of that case are left out and 'or …' where other cases are; the %% guard line of the arrow keeps the whole condition" }),
+    legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, initial, terminal, fields, arrow, guards, cut, counterexample, loop, loopsFailed, loopsDied, loopsUnchanged, stopped, violated)" }),
+    guardLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most characters of a condition on an arrow of a state diagram (default: no limit, the whole condition). A longer one is cut to the first fields of its shortest case and marked with 'and …' where more fields of that case are left out and 'or …' where other cases are; the // guard line of the arrow keeps the whole condition" }),
     maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
@@ -547,7 +546,7 @@ const diagramCommand = defineCommand({
     const legends: string[] = [];
     const drawn = machines.map(declaration => {
       const diagram = diagramMachine(declaration, {
-        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend, format: args.format,
+        ...view === undefined ? {} : { view }, showRefusals: args.showRefusals, legend: args.legend,
         ...legendText === undefined ? {} : { legendText },
         ...args.guardLimit === undefined ? {} : { guardLimit: args.guardLimit },
         ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
@@ -557,8 +556,8 @@ const diagramCommand = defineCommand({
       });
       if (diagram.status === "refused") throw new Error(`${declaration.name}: ${diagram.reason}`);
       legends.push(diagram.legend);
-      const notes = [...diagram.violations.map(reason => `%% violated: ${reason}`), ...diagram.notes.map(note => `%% note: ${note}`)];
-      return `${machines.length > 1 ? `%% ${declaration.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`;
+      const notes = [...diagram.violations.map(reason => `// violated: ${reason}`), ...diagram.notes.map(note => `// note: ${note}`)];
+      return `${machines.length > 1 ? `// ${declaration.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`;
     });
     const text = drawn.join("\n");
     if (args.legendOut !== undefined) await writeFile(resolve(args.legendOut), legends[0]!);

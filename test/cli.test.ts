@@ -8,6 +8,7 @@ import { runCommand } from "@politty/zod";
 import type { RunResult } from "@politty/zod";
 import { describe, expect, it } from "vitest";
 import { cli } from "../src/cli.js";
+import { dotAvailable } from "./support/dot-layout.js";
 import { validate } from "./support/json-schema.js";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -161,12 +162,11 @@ describe("chisel machines", () => {
     expect(stdoutOf(dot)).not.toContain("stateDiagram-v2");
   });
 
-  it("draws a machine as a Mermaid state diagram with diagram --format mermaid, folding by --view", async () => {
+  it("folds the states by --view, refuses past --max-nodes and a view that is no field, and writes the figure to --out", async () => {
     const file = fixture("examples/order-machine.spec.ts");
-    const folded = await run(["diagram", file, "--format", "mermaid", "--view", "phase"]);
+    const folded = await run(["diagram", file, "--view", "phase"]);
     expect(folded.exitCode).toBe(0);
-    expect(stdoutOf(folded)).toContain("stateDiagram-v2");
-    expect(stdoutOf(folded)).toContain('state "draft" as');
+    expect(stdoutOf(folded)).toContain('label="draft"');
     expect(stdoutOf(folded)).not.toContain("ordered=");
     const refused = await run(["diagram", file, "--max-nodes", "2"]);
     expect(refused.exitCode).toBe(1);
@@ -174,43 +174,78 @@ describe("chisel machines", () => {
     const typo = await run(["diagram", file, "--view", "phaze"]);
     expect(String(typo.error?.message)).toMatch(/is not a field of the state/);
     expect(typo.exitCode).toBe(1);
-    const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.mmd");
+    const out = join(await mkdtemp(join(tmpdir(), "chisel-diagram-")), "order.dot");
     try {
-      expect((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--out", out])).exitCode).toBe(0);
-      expect(await readFile(out, "utf8")).toContain("stateDiagram-v2");
+      expect((await run(["diagram", file, "--view", "phase", "--out", out])).exitCode).toBe(0);
+      expect(await readFile(out, "utf8")).toMatch(/^digraph machine \{/);
     } finally { await rm(dirname(out), { recursive: true, force: true }); }
   });
+
   it("draws the legend of a state diagram apart from the figure with --legend and --legend-out, worded by --legend-text", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const dir = await mkdtemp(join(tmpdir(), "chisel-legend-"));
     try {
-      const only = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "only"]);
+      const only = await run(["diagram", file, "--view", "phase", "--legend", "only"]);
       expect(only.exitCode).toBe(0);
-      expect(stdoutOf(only)).toMatch(/^flowchart LR/);
-      expect(stdoutOf(only)).not.toContain("stateDiagram-v2");
-      const none = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "none"]);
-      expect(stdoutOf(none)).toContain("stateDiagram-v2");
+      expect(stdoutOf(only)).toMatch(/^digraph legend \{/);
+      expect(stdoutOf(only)).not.toContain("digraph machine");
+      const none = await run(["diagram", file, "--view", "phase", "--legend", "none"]);
+      expect(stdoutOf(none)).toMatch(/^digraph machine \{/);
       expect(stdoutOf(none)).not.toContain("legend");
       const words = join(dir, "words.json");
       await writeFile(words, JSON.stringify({ arrow: "矢印の先へ移る" }));
-      const figure = join(dir, "figure.mmd");
-      const legend = join(dir, "legend.mmd");
-      expect((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend", "none", "--legend-out", legend, "--legend-text", words, "--out", figure])).exitCode).toBe(0);
+      const figure = join(dir, "figure.dot");
+      const legend = join(dir, "legend.dot");
+      expect((await run(["diagram", file, "--view", "phase", "--legend", "none", "--legend-out", legend, "--legend-text", words, "--out", figure])).exitCode).toBe(0);
       expect(await readFile(figure, "utf8")).not.toContain("legend");
       expect(await readFile(legend, "utf8")).toContain("矢印の先へ移る");
       await writeFile(words, JSON.stringify({ arow: "typo" }));
-      const typo = await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend-text", words]);
+      const typo = await run(["diagram", file, "--view", "phase", "--legend-text", words]);
       expect(typo.exitCode).toBe(1);
       expect(String(typo.error?.message)).toMatch(/unknown key "arow"/);
       await writeFile(words, JSON.stringify({ shared: "heading" }));
-      expect(String((await run(["diagram", file, "--format", "mermaid", "--view", "phase", "--legend-text", words])).error?.message)).toMatch(/unknown key "shared"/);
+      expect(String((await run(["diagram", file, "--view", "phase", "--legend-text", words])).error?.message)).toMatch(/unknown key "shared"/);
       await writeFile(words, JSON.stringify({ arrow: 3 }));
-      expect(String((await run(["diagram", file, "--format", "mermaid", "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
-      const missing = await run(["diagram", file, "--format", "mermaid", "--legend-text", join(dir, "missing.json")]);
+      expect(String((await run(["diagram", file, "--legend-text", words])).error?.message)).toMatch(/"arrow" must be a string/);
+      const missing = await run(["diagram", file, "--legend-text", join(dir, "missing.json")]);
       expect(missing.exitCode).toBe(1);
       expect(String(missing.error?.message)).toMatch(/--legend-text .*missing\.json/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+
+  describe("the lines a state diagram carries besides the figure", () => {
+    const cases = [
+      ["a note", "examples/open-machine.spec.ts", "note:"],
+      ["a violation", "test/fixtures/docs-machine.ts", "violated:"],
+      ["a heading for each of several machines", "test/fixtures/interleave-shop.spec.ts", ""],
+    ] as const;
+
+    for (const [what, path, word] of cases) {
+      it(`writes ${what} as a // comment, since % does not start a comment in DOT`, async () => {
+        const result = await run(["diagram", fixture(path), "--legend", "none"]);
+        expect(result.exitCode).toBe(0);
+        expect(stdoutOf(result)).not.toMatch(/^%%/m);
+        expect(stdoutOf(result)).toMatch(new RegExp(`^// ${word}`, "m"));
+      }, 30_000);
+
+      it.skipIf(!dotAvailable)(`draws ${what} so that dot reads the whole output`, async () => {
+        const result = await run(["diagram", fixture(path), "--legend", "none"]);
+        const read = spawnSync("dot", ["-Tsvg"], { input: stdoutOf(result), encoding: "utf8" });
+        expect(read.stderr).not.toMatch(/syntax error/);
+        expect(read.status).toBe(0);
+      }, 30_000);
+    }
+  });
+
+  it("has no --format: politty warns that the option is unknown and the figure is Graphviz DOT whatever is asked", async () => {
+    for (const format of ["dot", "mermaid"]) {
+      const result = await run(["diagram", fixture("examples/order-machine.spec.ts"), "--format", format, "--view", "phase"]);
+      const warnings = result.logs.entries.filter(entry => entry.stream === "stderr").map(entry => entry.message);
+      expect(warnings).toContain("Warning: Unknown option: format");
+      expect(stdoutOf(result)).toMatch(/^digraph machine \{/);
+    }
+  });
+
   it("draws the choices of a model as a flowchart with diagram --kind decision", async () => {
     const file = fixture("examples/verified.spec.ts");
     const drawn = await run(["diagram", file, "--kind", "decision"]);

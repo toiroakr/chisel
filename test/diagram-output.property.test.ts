@@ -7,8 +7,6 @@ import * as v from "../src/verification.js";
 import { runMachineOutcomes } from "../src/machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
-const mermaidMachine: typeof v.diagramMachine = (specification, options = {}) => v.diagramMachine(specification, { ...options, format: "mermaid" });
-
 const STEPS = ["a", "b", "c"] as const;
 type Step = typeof STEPS[number];
 
@@ -44,14 +42,17 @@ function flagMachine(table: readonly [Step, Step, Step, Step]) {
 
 interface Arrow { readonly from: string; readonly to: string; readonly label: string }
 
+// A label Graphviz is told to break is written with \n between its lines, and each line of an edge label is padded with a space, so the text is read back by joining the lines with one space.
+const unbroken = (label: string): string => label.replace(/\s*\\[nl]\s*/g, " ").trim();
+
 function readDiagram(text: string): { boxes: Map<string, string>; arrows: Arrow[] } {
   const boxes = new Map<string, string>();
   const arrows: Arrow[] = [];
   for (const line of text.split("\n")) {
-    const box = line.match(/^\s*state "(.*)" as (s\d+)$/);
-    if (box !== null) boxes.set(box[2]!, box[1]!);
-    const arrow = line.match(/^\s*(s\d+) --> (s\d+): (.*)$/);
-    if (arrow !== null) arrows.push({ from: arrow[1]!, to: arrow[2]!, label: arrow[3]! });
+    const box = line.match(/^\s*(s\d+) \[label="((?:[^"\\]|\\.)*)", fillcolor=/);
+    if (box !== null) boxes.set(box[1]!, unbroken(box[2]!));
+    const arrow = line.match(/^\s*(s\d+) -> (s\d+) \[label="((?:[^"\\]|\\.)*)"/);
+    if (arrow !== null && arrow[1] !== arrow[2]) arrows.push({ from: arrow[1]!, to: arrow[2]!, label: unbroken(arrow[3]!) });
   }
   return { boxes, arrows };
 }
@@ -73,7 +74,7 @@ describe("diagramMachine arrows and guards against the runner", () => {
   it("takes, for every state the runner can start from, exactly the arrow whose guard holds, to the box the runner reaches", () => {
     fc.assert(fc.property(table, rows => {
       const machine = flagMachine(rows);
-      const diagram = mermaidMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
+      const diagram = v.diagramMachine(v.specifyMachine(machine, {}), { view: (state: { step: string }) => state.step });
       if (diagram.status !== "drawn") throw new Error("expected drawn");
       const { boxes, arrows } = readDiagram(diagram.text);
       const startBox = [...boxes].find(([, text]) => text === "start")![0];
@@ -102,50 +103,6 @@ describe("emitted Mermaid parses", () => {
   const parses = async (text: string): Promise<void> => {
     await expect(mermaid.parse(text)).resolves.toBeTruthy();
   };
-
-  it("parses the state diagram of a machine with guards, loops and the guard legend", async () => {
-    await fc.assert(fc.asyncProperty(table, async rows => {
-      const diagram = mermaidMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true });
-      if (diagram.status !== "drawn") throw new Error("expected drawn");
-      await parses(diagram.text);
-    }), { numRuns: 30 });
-  });
-
-  it("parses the legend lines for a stopped box and a violated box", async () => {
-    const State = c.object({ label: c.enum(["none", "done"] as const) });
-    const Command = c.variants("type", { run: c.object({}) });
-    const failing = c.machine("job", {
-      state: State, command: Command, initial: [{ label: "none" }],
-      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
-        run: () => ({ effects: [c.effect("script", { label: "done" as const }, { failure: state })] }),
-      } as never),
-    });
-    const stopped = mermaidMachine(v.specifyMachine(failing, {}), { view: (state: { label: string }) => state.label });
-    const violated = mermaidMachine(v.specifyMachine(failing, { invariants: [c.invariant<{ label: string }>("never done", state => state.label.$ne("done"))] }), { view: (state: { label: string }) => state.label });
-    if (stopped.status !== "drawn" || violated.status !== "drawn") throw new Error("expected drawn");
-    expect(violated.violations.length).toBeGreaterThan(0);
-    await parses(stopped.text);
-    await parses(violated.text);
-  });
-
-  it("parses the standalone legend of every machine, whatever words the caller gives it", async () => {
-    const words = { plain: '`phase` is a "quoted"; state', arrow: "矢印の先へ移る。これは、とても長い説明で、折り返しが必要になるほどの長さがあります。", guards: "when a = b; and c", cut: "…", loops: "same", stopped: "dashed", violated: "red", counterexample: "N" };
-    await fc.assert(fc.asyncProperty(table, async rows => {
-      for (const legendText of [undefined, words]) {
-        const diagram = mermaidMachine(v.specifyMachine(flagMachine(rows), {}), { view: (state: { step: string }) => state.step, showRefusals: true, legend: "only", ...legendText === undefined ? {} : { legendText } });
-        if (diagram.status !== "drawn") throw new Error("expected drawn");
-        await parses(diagram.legend);
-      }
-    }), { numRuns: 20 });
-  });
-
-  it("parses the order machine's diagram, with and without its legend", async () => {
-    for (const legend of [true, false]) {
-      const diagram = mermaidMachine(orderSpecification, { view: (state: { phase: string }) => state.phase, legend, showRefusals: true });
-      if (diagram.status !== "drawn") throw new Error("expected drawn");
-      await parses(diagram.text);
-    }
-  });
 
   it("parses the decision flowchart, the data diagram and the trace sequence", async () => {
     const { implementation } = await import("../examples/verified.spec.js");
