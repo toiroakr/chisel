@@ -173,7 +173,7 @@ describe("proveInterleavingCompletion with the shared proveEquivalent Lean check
     const result = await proveInterleavingCompletion(job(true), { maxCommands: 2, allowRefusal: true });
     expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
     if (result.status !== "proved") return;
-    expect(result.commands).toEqual([{ type: "start" }, { type: "reset" }]);
+    expect(result.commands).toStrictEqual([{ type: "start" }, { type: "reset" }]);
     expect(result.source).toContain("Certificate.Guarantee model 2 true");
     expect(result.source.match(/example : model.ians/g)).toHaveLength(4);
     expect(result.axioms).not.toContain("sorryAx");
