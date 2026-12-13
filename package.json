@@ -43,6 +43,17 @@
   },
   "files": [
     "dist",
+    "lean/ChiselTla/Core.lean",
+    "lean/ChiselTla/Equal.lean",
+    "lean/ChiselTla/Agree.lean",
+    "lean/ChiselTla/Machine.lean",
+    "lean/ChiselTla/Sound.lean",
+    "lean/ChiselTla/Run.lean",
+    "lean/ChiselTla/Interleave.lean",
+    "lean/ChiselTla/Schedule.lean",
+    "lean/ChiselTla/Completion.lean",
+    "lean/ChiselTla/InterleaveClosure.lean",
+    "lean/ChiselTla/Certificate.lean",
     "skills",
     "schema"
   ],

@@ -707,7 +707,12 @@ async function checkSource(source: string, assumptions: readonly string[], optio
   const result = await run(options.lean ?? process.env.CHISEL_LEAN ?? "lean", source, options.timeoutMs ?? 60000);
   if (result.missing) return { status: "undetermined", reason: "no lean executable was found (set options.lean or CHISEL_LEAN)", source };
   if (result.code === null) return { status: "undetermined", reason: `lean did not finish: ${result.output.trim().slice(0, 300)}`, source };
-  if (result.code !== 0) return { status: "undetermined", reason: `lean did not prove it: ${result.output.trim().slice(0, 600)}`, source };
+  if (result.code !== 0) {
+    // A standalone proof can emit many library warnings before the first failing obligation.
+    const error = result.output.search(/^.*?: error(?:\(|:)/m);
+    const message = result.output.slice(Math.max(0, error)).trim().slice(0, 600);
+    return { status: "undetermined", reason: `lean did not prove it: ${message}`, source };
+  }
   const axioms = /depends on axioms: \[([^\]]*)\]/.exec(result.output)?.[1]?.split(",").map(name => name.trim()).filter(Boolean)
     ?? (/does not depend on any axioms/.test(result.output) ? [] : undefined);
   if (axioms === undefined || axioms.includes("sorryAx")) return { status: "undetermined", reason: `lean accepted it with ${axioms === undefined ? "an unreadable axiom list" : "sorry"}`, source };
@@ -858,6 +863,6 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
 }
 
 // What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
-export const leanInternals = { newScope, assemble, expression, proposition, constructed, promises, withLocal, withSelf, checkSource, tyText, fieldsOf, project, Refusal, TACTIC };
+export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, promises, withLocal, withSelf, checkSource, tyText, fieldsOf, project, Refusal, TACTIC };
 export type LeanScope = Scope;
 export type LeanHypothesis = Hypothesis;

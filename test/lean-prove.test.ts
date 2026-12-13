@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { proveInterleavingCompletion } from "../src/verification.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import { rootTerm, selfTerm } from "../src/rule.js";
@@ -152,5 +153,73 @@ describe("proveProperty: laws and inductions over every input, proved in Lean", 
     const capped = model("capped", input => c.map(c.int(), c.int(), input.xs, (x: any) => c.choose(x.$gt(100), 100, x)));
     expect(await proveProperty({ kind: "map", map: capped, every: self.$lte(100) }, schema, { lean })).toMatchObject({ status: "proved" });
     expect((await proveProperty({ kind: "map", map: capped, every: self.$gte(1) }, schema, { lean })).status).toBe("refuted");
+  });
+});
+
+describe("proveInterleavingCompletion with the shared proveEquivalent Lean checker", () => {
+  const state = c.object({ set: c.boolean() });
+  const command = c.variants("type", { start: c.object({}), reset: c.object({}) });
+  type Answer = { effects: readonly c.Effect<{ set: boolean }>[]; commands: readonly c.Infer<typeof command>[] }
+    | { state: { set: boolean } };
+  const job = (guard: boolean) => c.machine("work", {
+    state, command, initial: [{ set: false }, { set: true }],
+    update: (_, cmd) => c.choose<Answer>(cmd.type.$eq("start"), {
+      effects: [c.effect<{ set: boolean }>("write", { set: true }, { ifUnchanged: guard, writes: ["set"] })],
+      commands: [{ type: "reset" }],
+    }, { state: { set: false } }),
+  });
+
+  withLean("checks the generated table and arbitrary-copy theorem in the Lean kernel", async () => {
+    const result = await proveInterleavingCompletion(job(true), { maxCommands: 2, allowRefusal: true });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    if (result.status !== "proved") return;
+    expect(result.commands).toStrictEqual([{ type: "start" }, { type: "reset" }]);
+    expect(result.source).toContain("Certificate.Guarantee model 2 true");
+    expect(result.source.match(/example : model.ians/g)).toHaveLength(4);
+    expect(result.axioms).not.toContain("sorryAx");
+  });
+
+  withLean("checks strict completion with an empty plan and escaped model data", async () => {
+    const value = 'a"\nend Generated\n--';
+    const reset = c.machine("reset", {
+      state: c.object({ name: c.literal(value) }), command: c.object({}), initial: [{ name: value }],
+      update: () => ({ effects: [] }),
+    });
+    const result = await proveInterleavingCompletion(reset, { maxCommands: 1 });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    expect(result.source).toContain("Certificate.Guarantee model 1 false");
+  });
+
+  it("returns the source for inspection when Lean is unavailable", async () => {
+    const result = await proveInterleavingCompletion(job(false), { lean: "/nonexistent/lean" });
+    expect(result).toMatchObject({ status: "undetermined", reason: expect.stringContaining("no lean executable") });
+    expect(result.source).toContain("theorem completion");
+  });
+
+  it("never upgrades a partial domain, a guarded refusal or an exceeded budget to completion", async () => {
+    for (const [options, why] of [
+      [{ domainLimit: 1 }, "exhaustive"], [{}, "allowRefusal"], [{ allowRefusal: true, maxCommands: 1 }, "maxCommands"],
+    ] as const) {
+      expect(await proveInterleavingCompletion(job(true), options)).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining(why),
+      });
+    }
+  });
+
+  it("refuses cyclic emissions, state-dependent plan shapes and unknown write keys", async () => {
+    const base = { state, command: c.object({}), initial: [{ set: false }] };
+    const cycle = c.machine("cycle", { ...base, update: s => ({ state: s, commands: [{}] }) });
+    const variable = c.machine("variable", { ...base,
+      update: s => ({ effects: c.choose<readonly c.Effect<{ set: boolean }>[]>(s.set.$eq(true),
+        [c.effect<{ set: boolean }>("write", { set: false })], []) }),
+    });
+    const unknown = c.machine("unknown", { ...base,
+      update: () => ({ effects: [c.effect<{ set: boolean }>("write", { set: true }, { writes: ["unknown"] })] }),
+    });
+    for (const [machine, why] of [[cycle, "cycle"], [variable, "shape"], [unknown, "unknown field"]] as const) {
+      expect(await proveInterleavingCompletion(machine)).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining(why),
+      });
+    }
   });
 });

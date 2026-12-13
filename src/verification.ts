@@ -5,6 +5,8 @@ export { abstracts, assumes, checkRefinement } from "./machine-refine.js";
 export type { Abstraction, Assumption, AssumptionReport, RefinementOptions, RefinementReport, RefinementCounterexample, RefinementFailure } from "./machine-refine.js";
 export { simulateMachine } from "./simulate.js";
 export type { SimulationReport } from "./simulate.js";
+export { proveInterleavingCompletion } from "./lean-interleave.js";
+export type { InterleavingCompletionOptions, InterleavingCompletionProof } from "./lean-interleave.js";
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { StateSpaceReport, StateSpaceField } from "./machine-space.js";
