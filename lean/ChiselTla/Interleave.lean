@@ -78,8 +78,8 @@ theorem ieffsOf_enc : ∀ (ds : List EffDecl) (rs : List (Rec × Option Rec)),
       exact ih rs
 
 /-- What a command answers in a state, as `Step(s, c)` of the module is read by `Begin`. -/
-def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
-  match m.effectsFor c with
+def Machine.iansFor (m : Machine) (s c key : Rec) : Option IAns :=
+  match m.effectsFor key with
   | none =>
     match evalUpd { state := s, command := c } m.update m.carry, m.emit.ts { state := s, command := c } with
     | some s', some (.arr xs) => (emittedOf xs).map (fun em => .now s' em)
@@ -89,8 +89,8 @@ def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
     | some rs, some (.arr xs) => (emittedOf xs).map (fun em => .plan (ieffsOf ds rs) em)
     | _, _ => none
 
-def TMachine.tians (tm : TMachine) (t c : TRec) : Option TIAns :=
-  match tm.effectsFor c with
+def TMachine.tiansFor (tm : TMachine) (t c key : TRec) : Option TIAns :=
+  match tm.effectsFor key with
   | none =>
     match tevalUpd { state := t, command := c } tm.update tm.carry, tm.emit.eval { state := t, command := c } with
     | some t', some (.seq xs) => (temittedOf xs).map (fun em => .now t' em)
@@ -99,6 +99,49 @@ def TMachine.tians (tm : TMachine) (t c : TRec) : Option TIAns :=
     match tevalEffs { state := t, command := c } ds, tm.emit.eval { state := t, command := c } with
     | some rs, some (.seq xs) => (temittedOf xs).map (fun em => .plan (tieffsOf ds rs) em)
     | _, _ => none
+
+/-- Only the plan lookup uses the selected tag. The update, effects and
+emissions still evaluate against the original command. -/
+def Machine.planKey (m : Machine) (s c : Rec) : Option Rec :=
+  match m.interleaveSelector with
+  | none => some c
+  | some x =>
+    match x.ts { state := s, command := c } with
+    | some (.tag k) => some [(m.discriminant, .tag k)]
+    | _ => none
+
+def TMachine.planKey (tm : TMachine) (t c : TRec) : Option TRec :=
+  match tm.interleaveSelector with
+  | none => some c
+  | some x =>
+    match x.eval { state := t, command := c } with
+    | some (.str k) => some [(tm.discriminant, .str k)]
+    | _ => none
+
+def Machine.ians (m : Machine) (s c : Rec) : Option IAns :=
+  (m.planKey s c).bind (m.iansFor s c)
+
+def TMachine.tians (tm : TMachine) (t c : TRec) : Option TIAns :=
+  (tm.planKey t c).bind (tm.tiansFor t c)
+
+private theorem planKey_sound {m : Machine} {s c : Rec} {tk : TRec}
+    (h : m.translate.planKey (encFields s) (encFields c) = some tk) :
+    ∃ key, m.planKey s c = some key ∧ encFields key = tk := by
+  have tr : m.translate.interleaveSelector = m.interleaveSelector.map Expr.translate := rfl
+  cases hx : m.interleaveSelector with
+  | none =>
+    simp [TMachine.planKey, tr, hx] at h
+    exact ⟨c, by simp [Machine.planKey, hx], h⟩
+  | some x =>
+    simp only [TMachine.planKey, tr, hx, Option.map] at h
+    split at h
+    next k he =>
+      obtain ⟨v, hv, eq⟩ := x.sound { state := s, command := c } he
+      have hvk := Val.enc_inj v (.tag k) eq
+      subst v
+      cases h
+      exact ⟨[(m.discriminant, .tag k)], by simp [Machine.planKey, hx, hv], rfl⟩
+    next => contradiction
 
 /-- The commands an answer emits are as many on both sides. -/
 theorem emit_sound {m : Machine} {s c : Rec} {xs : List TVal}
@@ -119,12 +162,15 @@ theorem emit_sound {m : Machine} {s c : Rec} {xs : List TVal}
 theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
     (h : m.translate.tians (encFields s) (encFields c) = some ta) :
     ∃ a, m.ians s c = some a ∧ a.enc = ta := by
-  have hef' := translate_effectsFor m c
+  obtain ⟨tk, selected, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨key, source, rfl⟩ := planKey_sound selected
+  simp only [Machine.ians, source, Option.bind_some]
+  have hef' := translate_effectsFor m key
   have hemit : m.translate.emit = m.emit.translate := rfl
   have hupd : m.translate.update = m.update.map (fun p => (p.1, p.2.translate)) := rfl
   have hcar : m.translate.carry = m.carry := rfl
-  simp only [TMachine.tians, hef', hemit, hupd, hcar] at h
-  cases hef : m.effectsFor c with
+  simp only [TMachine.tiansFor, hef', hemit, hupd, hcar] at h
+  cases hef : m.effectsFor key with
   | none =>
     simp only [hef, Option.map] at h
     cases hu : tevalUpd { state := encFields s, command := encFields c } (m.update.map (fun p => (p.1, p.2.translate))) m.carry with
@@ -141,7 +187,7 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
           subst hxs
           obtain ⟨tem, htem, hte⟩ := Option.map_eq_some_iff.mp h
           obtain ⟨em, hem, hem'⟩ := emittedOf_sound ys htem
-          refine ⟨.now r em, by simp [Machine.ians, hef, hr1, hys, hem], ?_⟩
+          refine ⟨.now r em, by simp [Machine.iansFor, hef, hr1, hys, hem], ?_⟩
           rw [← hte]
           simp [IAns.enc, hr2, hem']
         | bool _ => simp [hu, he] at h
@@ -166,7 +212,7 @@ theorem tians_sound {m : Machine} {s c : Rec} {ta : TIAns}
           subst hxs
           obtain ⟨tem, htem, hte⟩ := Option.map_eq_some_iff.mp h
           obtain ⟨em, hem, hem'⟩ := emittedOf_sound ys htem
-          refine ⟨.plan (ieffsOf ds rs) em, by simp [Machine.ians, hef, hrs1, hys, hem], ?_⟩
+          refine ⟨.plan (ieffsOf ds rs) em, by simp [Machine.iansFor, hef, hrs1, hys, hem], ?_⟩
           rw [← hte, ← hrs2]
           simp [IAns.enc, ieffsOf_enc, hem']
         | bool _ => simp [hf, he] at h

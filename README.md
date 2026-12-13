@@ -731,9 +731,17 @@ application invariants are outside this theorem. Keep checking the laws separate
 This API targets small finite models. It enumerates both domains (`domainLimit` defaults to 32), evaluates every state and
 command pair and calculates a per-copy budget for emitted commands (`maxCommands` defaults to 1000). States must be nonempty
 plain records with fixed fields holding booleans, strings, null or safe integers. Use the enumerated commands returned in
-`proof.commands`. Negative zero has no separate Lean integer encoding. The plan length, guards and write selections must
-be fixed per command. In particular, the shop above chooses the length by stock and is outside this fragment.
-Unsupported inputs, cyclic emissions, insufficient budget, missing Lean or a failed proof return `undetermined`.
+`proof.commands`. Negative zero has no separate Lean integer encoding. A command can choose a direct update, an empty plan or a list of effects
+with different guards and write selections based on the state at command start. For the shop above,
+`await proveInterleavingCompletion(shop, { maxCommands: 1, allowRefusal: true })` checks completion even when stock
+determines the plan length. It leaves the single-sale invariant to the separate check.
+
+A command can emit itself if the remaining work decreases. For example, decrementing a counter from three and emitting
+the same command until it reads zero takes four slots. A cycle outside the set closed under direct updates,
+effect results and concurrent patches from all starts does not consume budget. The proof checks that every direct update and concurrent patch
+preserves or reduces the work reserved for each waiting command. A reset that restores the counter can prevent a proof,
+even when that particular interleaving is unreachable. Unsupported inputs, missing bounds, insufficient budget, missing
+Lean or a failed proof return `undetermined`.
 The [proof boundary](lean/TRUSTED.md) explains what is checked and what relies on TypeScript.
 
 When the code you ship is an existing implementation, not a machine, the machine you check and the code can drift apart. `replayMachine(machine, subject)` (a specification works too) runs the model's transitions against the code. After the shortest command sequence to every state the machine reaches it replays each command, one command at a time from a `reset`, so the transitions that only come back to a state already seen are run as well, and after every command it reads the code's state back and compares it with the machine's using `deepEqual`. The subject is three functions, with the external parts of the code faked by the caller:

@@ -19,7 +19,9 @@ export interface InterleavingCompletionOptions extends Pick<LeanOptions, "lean" 
 
 export type InterleavingCompletionProof<Command> =
   | { readonly status: "proved"; readonly source: string; readonly axioms: readonly string[];
-      readonly allowRefusal: boolean; readonly maxCommands: number; readonly states: number;
+      readonly allowRefusal: boolean; readonly maxCommands: number;
+      /** State count in the exhaustive table, including rows outside the closed set used for budgets. */
+      readonly states: number;
       /** The proof uses zero-based command IDs c0, c1, … in this order. */
       readonly commands: readonly Command[] }
   | { readonly status: "undetermined"; readonly reason: string; readonly source?: string };
@@ -70,40 +72,101 @@ function index<T>(values: T[], value: T, label: string): number {
 interface Effect { state: number; guard: boolean; writes?: readonly string[] | undefined }
 interface Row { s: number; c: number; next?: number; effects?: Effect[]; emits: number[] }
 
-// A command pays one slot for each child and all of that child's descendants.
-// Maximise over the states in which it can run. Lean checks the proposed bound.
-function reserves(table: Row[][], limit: number): number[] {
-  const active = new Set<number>();
-  const costs: number[] = [];
-  function visit(c: number): number {
-    if (costs[c] !== undefined) return costs[c];
-    if (active.has(c)) throw new Error(`Emission cycle at command ${c} has no state-independent reserve`);
-    active.add(c);
-    const n = Math.max(...table[c]!.map(row => row.emits.reduce((sum, d) => sum + 1 + visit(d), 0)));
-    if (n >= limit) throw new Error(`Command ${c} needs ${n + 1} slots, exceeding maxCommands (${limit})`);
-    active.delete(c);
-    costs[c] = n;
-    return n;
+// Find an inductive set containing every start. Lean checks its closure,
+// including merges of an old snapshot with another copy's current state.
+function closeStates<State>(states: State[], starts: number[], table: Row[][]) {
+  const domain = new Set(starts);
+  const successors = states.map(() => new Set<number>());
+  const patches = new Map<string, Effect>();
+  let previous = 0;
+  while (domain.size > previous) {
+    previous = domain.size;
+    for (const s of domain) for (const rows of table) {
+      const { next, effects } = rows[s]!;
+      if (next !== undefined) {
+        domain.add(next);
+        successors[s]!.add(next);
+      }
+      for (const e of effects ?? []) {
+        domain.add(e.state);
+        patches.set(JSON.stringify([e.state, e.writes]), e);
+      }
+    }
+    for (const e of patches.values()) for (const seen of domain) for (const now of domain) {
+      const patch = written(states[seen]!, states[now]!, states[e.state]!, e.writes);
+      const next = index(states, patch.state, "Concurrent patch");
+      domain.add(next);
+      successors[now]!.add(next);
+    }
   }
-  return table.map((_, c) => visit(c));
+  return { domain, successors };
+}
+
+// Work remaining after a command starts, indexed by command and shared state.
+// A direct command pays for children in the new state. Plans must afford them
+// at Begin. Any other copy's update must never increase the work of a waiter.
+function reserves(table: Row[][], { domain, successors }: ReturnType<typeof closeStates>,
+  starts: number[], limit: number): number[][] {
+  const costs = table.map(rows => rows.map(() => 0));
+  // A dependency path longer than the table repeats a node. A repeated
+  // zero-cost segment cannot improve the bound, and a positive cycle has
+  // no finite solution. Lean independently checks every inequality.
+  for (let round = 0; round <= table.length * domain.size; round++) {
+    let changed = false;
+    for (const rows of table) for (const s of domain) {
+      const { c, next, emits } = rows[s]!;
+      const cost = costs[c]!;
+      let needed = emits.reduce((sum, d) => sum + 1 + costs[d]![next ?? s]!, 0);
+      for (const t of successors[s]!) needed = Math.max(needed, cost[t]!);
+      if (!Number.isSafeInteger(needed)) throw new Error("Emission reserve exceeds the safe integer range");
+      if (needed <= cost[s]!) continue;
+      cost[s] = needed;
+      changed = true;
+    }
+    if (!changed) {
+      for (const [c, cost] of costs.entries()) for (const s of starts) {
+        if (cost[s]! >= limit) throw new Error(`Command ${c} needs ${cost[s]! + 1} slots, exceeding maxCommands (${limit})`);
+      }
+      return costs;
+    }
+  }
+  throw new Error("Emission cycle has no finite reserve under concurrent updates");
+}
+
+function reserveTerm(costs: number[]): string {
+  if (costs.every(n => n === costs[0])) return String(costs[0]);
+  return costs.reduceRight((rest, n, s) => `if s = encFields ${state(s)} then ${n} else ${rest}`, "0");
 }
 
 function emitProof(keys: string[], states: string[][], starts: number[], table: Row[][],
-  costs: number[], limit: number, allow: boolean): string {
+  domain: Set<number>, costs: number[][], limit: number, allow: boolean): string {
   const fields = (values: string[]) => list(keys.map((key, i) => `(${text(key)}, ${values[i]})`));
   const cases = table.flat();
-  const choose = (rows: Row[], value: (r: Row) => string) => rows.reduceRight((rest, r) =>
-    `.choose (atRow ${state(r.s)} "c${r.c}") (${value(r)}) (${rest})`, ".term (.lit .null)");
+  const choose = (rows: Row[], value: (r: Row) => string) => {
+    const values = rows.map(value);
+    if (values.length && values.every(v => v === values[0])) return values[0]!;
+    return rows.reduceRight((rest, r, i) =>
+      `.choose (atRow ${state(r.s)} "c${r.c}") (${values[i]}) (${rest})`, ".term (.lit .null)");
+  };
   const update = (rows: Row[], target: (r: Row) => number) => fields(keys.map((_, k) =>
     choose(rows, r => `.term (.lit (${states[target(r)]![k]}))`)));
   const emissions = (r: Row) => list(r.emits.map(i => `.obj ${command(i)}`));
   const writes = (e: Effect) => e.writes ? `some ${list(e.writes.map(text))}` : "none";
-  const shapes = table.map((rows, i) => {
-    const es = rows[0]!.effects;
-    if (!es) return `("c${i}", none)`;
-    const plan = es.map((e, j) => `{ after := ${update(rows, r => r.effects![j]!.state)}, failure := none, writes := ${writes(e)}, ifUnchanged := ${e.guard} }`);
-    return `("c${i}", some ${list(plan)})`;
+  // A copy chooses its entire plan once, when it reads the state. Distinct
+  // tags preserve the difference between a direct update and an empty plan.
+  const tag = (r: Row) => `"c${r.c}s${r.s}"`;
+  const shapes = cases.flatMap(r => {
+    if (!r.effects) return [];
+    const plan = r.effects.map(e => {
+      const after = fields(states[e.state]!.map(v => `.term (.lit (${v}))`));
+      return `{ after := ${after}, failure := none, writes := ${writes(e)}, ifUnchanged := ${e.guard} }`;
+    });
+    return `(${tag(r)}, some ${list(plan)})`;
   });
+  // A missing shape falls back to a direct answer. Direct-only models need no selector.
+  const selector = shapes.length
+    ? `some (${choose(cases, r => `.term (.lit (.tag ${tag(r)}))`)})`
+    : "none";
   // Kernel reduction checks each compiled row against its original answer,
   // independently of the proof that the resulting machine completes.
   const matches = cases.map(r => {
@@ -126,23 +189,25 @@ def atRow (s : Rec) (tag : String) : Rule :=
 
 def model : Machine where
   keys := ${list(keys.map(text))}
-  states := ${list(states.map((_, i) => state(i)))}
+  states := ${list([...domain].map(state))}
   initial := ${list(starts.map(state))}
   commands := ${list(table.map((_, i) => command(i)))}
   update := ${update(cases.filter(r => !r.effects), r => r.next!)}
   shapes := ${list(shapes)}
+  interleaveSelector := ${selector}
   emit := ${choose(cases, r => `.term (.lit (.arr ${emissions(r)}))`)}
   invariants := []
 
 ${matches.join("\n")}
 
-def reserve (c : TRec) : Nat :=
+def reserve (s c : TRec) : Nat :=
+  letI := Closure.recordEq
   match lookup c "type" with
-${costs.map((n, i) => `  | some (.str "c${i}") => ${n}`).join("\n")}
+${costs.map((n, i) => `  | some (.str "c${i}") => ${reserveTerm(n)}`).join("\n")}
   | _ => 0
 
 theorem completion : Certificate.Guarantee model ${limit} ${allow} :=
-  Certificate.sound (reserve := reserve) (by decide)
+  Certificate.rankedSound (work := reserve) (by decide)
 
 #print axioms completion
 end Generated
@@ -174,21 +239,13 @@ export async function proveInterleavingCompletion<State, Command>(machine: Machi
       const effects = answer.effects.map(e => {
         if (e.ifUnchanged && !allow) throw new Error("Guarded effects may refuse a copy. Set allowRefusal to include explicit refusals");
         if (e.writes?.some(k => !keys.includes(k))) throw new Error(`Effect ${e.name} writes an unknown field`);
-        const target = index(states, e.state, "Effect state");
-        for (const seen of states) for (const now of states) {
-          index(states, written(seen, now, e.state, e.writes).state, `Concurrent patch of effect ${e.name}`);
-        }
-        return { state: target, writes: e.writes, guard: e.ifUnchanged };
+        return { state: index(states, e.state, "Effect state"), writes: e.writes, guard: e.ifUnchanged };
       });
       return { c, s, emits, effects };
     }));
-    for (const rows of table) {
-      const shapeOf = (r: Row) => r.effects?.map(({ guard, writes }) => [guard, writes]);
-      if (rows.some(r => !deepEqual(shapeOf(r), shapeOf(rows[0]!)))) {
-        throw new Error(`Command ${rows[0]!.c} changes its effect plan shape by state`);
-      }
-    }
-    const source = emitProof(keys, records, starts, table, reserves(table, maxCommands), maxCommands, allow);
+    const closed = closeStates(states, starts, table);
+    const costs = reserves(table, closed, starts, maxCommands);
+    const source = emitProof(keys, records, starts, table, closed.domain, costs, maxCommands, allow);
     const checked = await checkSource(source, [], options);
     if (checked.status === "undetermined") return checked;
     if (checked.axioms.some(name => !STANDARD_AXIOMS.includes(name))) {

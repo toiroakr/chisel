@@ -137,8 +137,12 @@ tags in the order of the returned command list. Effect names and failure states 
 semantics of the interleaving explorer. A signed zero outside the enumerated values receives no guarantee.
 
 The generated source includes the Lean dependencies. For every state and command it checks by reduction that the encoded
-machine computes the table entry, including each guard, write selection and emitted command. The kernel checks the proposed
-reserves and domain conditions with `decide`. The returned verdict requires an accepted proof and an allowed axiom list.
+machine computes the table entry, including direct versus empty answers, guards, write selections and emitted commands.
+The interleaving models evaluate `interleaveSelector` once at command start. Its tag selects the plan while expressions
+still read the original command. The table and `proof.states` include the whole enumerated domain. For completion,
+`model.states` lists a subset containing every start and closed under direct updates, effect results and concurrent patches.
+This may include states that no schedule visits. The kernel checks the proposed state-dependent reserves and domain conditions with
+`decide`, including the effect of every direct update and defined patch on every waiting command. The returned verdict requires an accepted proof and an allowed axiom list.
 Only the two Lean schedule models are related by this proof. The TypeScript evaluator, the text of a separately generated
 TLA+ module and an external scheduler remain outside it. A conservative refusal can include an unreachable pair or cycle.
 

@@ -133,6 +133,9 @@ structure Machine where
   what it declares for every command not named here. `none` for a command is a transition that answers the next state, as with
   no effects at all. -/
   shapes : List (String × Option (List EffDecl)) := []
+  /-- Interleaving certificates can select a plan by the state at Begin as
+  well as the command. Sequential execution uses the command alone. -/
+  interleaveSelector : Option Expr := none
   /-- Whether the process may die before an effect and after it (`crashes` of the specification). -/
   crashes : Bool := false
   invariants : List Rule
@@ -153,6 +156,7 @@ structure TMachine where
   emit : TExpr
   effects : Option (List TEffDecl)
   shapes : List (String × Option (List TEffDecl))
+  interleaveSelector : Option TExpr := none
   crashes : Bool
   invariants : List TForm
   transitions : List TForm
@@ -170,6 +174,7 @@ def Machine.translate (m : Machine) : TMachine where
   emit := m.emit.translate
   effects := m.effects.map (fun ds => ds.map EffDecl.translate)
   shapes := m.shapes.map (fun p => (p.1, p.2.map (fun ds => ds.map EffDecl.translate)))
+  interleaveSelector := m.interleaveSelector.map Expr.translate
   crashes := m.crashes
   invariants := m.invariants.map Rule.translate
   transitions := m.transitions.map Rule.translate

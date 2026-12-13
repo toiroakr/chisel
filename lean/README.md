@@ -150,21 +150,21 @@ Given in-domain starts and inputs, `iready_of_check` derives `IReadyComplete` fo
   Neither result bounds the number of idle ticks.
 
 **Checking the target safety premise.** [InterleaveClosure.lean](ChiselTla/InterleaveClosure.lean) proves
-`Closure.target_ok` by induction on target histories. `CompletionChecks.ofClosed` lets you replace the premise about all
-reachable configurations with finite checks on the model and an upper bound for each input command.
+`Closure.ranked_target_ok` by induction on target histories. `CompletionChecks.ofRanked` replaces the premise about all
+reachable configurations with finite checks on the model and a bound for each input at each listed start.
 
-- Choose a function `reserve` giving the number of additional command slots needed for each command's emissions, including their descendants.
-  Each input needs `1 + reserve` slots within its copy's budget. The sum of those costs for a command's immediate emissions must fit its reserve.
-  The proof counts pending emissions even while the plan is running.
-- `Closure.Closed` checks every defined answer on the listed state and command domains, including state and command membership,
-  declared write keys and the reserve inequality. For each effect it checks every defined patch for every pair of listed observed and current
-  states. Checking the effect's own state alone would miss concurrent merges that leave the domain.
-- This condition is sufficient. It can reject unreachable combinations or machines that terminate using state-dependent bounds.
-  It does not check that commands are defined. Completion still needs `checkBegins`, `Regular` and valid starts and inputs.
+- `work s c` reserves slots for the commands emitted by `c` and their descendants. The cost of `c` is one plus its reserve.
+  A direct update pays for children at the new state. A plan pays at command start, including emissions delayed until its last write.
+- `Closure.Ranked` checks every defined answer for state and command membership, declared write keys and the reserve inequality.
+  It checks every defined patch for every pair of listed observed and current states. Each patch and direct update must leave
+  every command's reserve unchanged or smaller. This keeps the budget valid for other copies and their queues.
+- The checks can reject unreachable combinations. Completion also requires `checkBegins`, `Regular` and valid starts and inputs.
+  `Closure.Closed` and `CompletionChecks.ofClosed` specialize these checks to state-independent reserves.
 
 [Conformance.lean](Conformance.lean) proves all these premises for the guarded and unguarded fixtures for **any finite number**
 of copies of `plan`. Each copy needs four slots because `plan` emits `empty` and `reset`, and `empty` emits another `reset`.
-The proof also checks two negative cases, an insufficient reserve and a state domain missing the result of a concurrent merge.
+The examples reject an insufficient reserve, a patch that increases another command's reserve, a malformed plan selector
+and a state domain missing the result of a concurrent merge. A replay checks that a started plan survives a change of selector.
 
 **Deterministic replay.** [InterleaveReplay.lean](ChiselTla/InterleaveReplay.lean) computes the final configuration from a start,
 input list and sequence of copy indices and actions. `IRun.replays` and `IRun.deterministic` show that legal source runs with those
@@ -178,8 +178,8 @@ input commands, command count at each begin, emitted commands, plans, declared w
 plus start and input membership. A legal prefix may still have unfinished copies.
 
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
-in each state. `Certificate.Valid` also checks nonempty domains, starts, budgets, defined answers and closure.
-`Certificate.sound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)
+in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
+`Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)
 instantiates this theorem and checks each compiled answer by reduction. See [TRUSTED.md](TRUSTED.md) for the scope.
 
 **Reachability hypotheses.** The original safety results use `Machine.Regular` (the states list some of the fields of the schema,

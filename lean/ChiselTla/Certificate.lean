@@ -30,6 +30,17 @@ theorem regular {m : Machine} (h : RegularTable m) : m.Regular := by
   obtain ⟨eq, cmp⟩ := h.2.2 s hs t ht k (lookup_some_mem _ _ _ ha) a (by simp [ha]) b (by simp [hb])
   exact ⟨fun same => by simpa using eq same, cmp⟩
 
+def RankedValid (m : Machine) (work : TRec → TRec → Nat) (limit : Nat) (allow : Bool) : Prop :=
+  m.initial ≠ [] ∧ m.commands ≠ [] ∧ RegularTable m ∧
+  (∀ s ∈ m.initial, s ∈ m.states) ∧
+  (∀ c ∈ m.commands, ∀ s ∈ m.initial, work (encFields s) (encFields c) + 1 ≤ limit) ∧
+  m.checkBegins allow = true ∧ Closure.Ranked m.translate work
+
+instance (m : Machine) (work : TRec → TRec → Nat) (limit : Nat) (allow : Bool) :
+    Decidable (RankedValid m work limit allow) := by
+  unfold RankedValid
+  infer_instance
+
 def Valid (m : Machine) (reserve : TRec → Nat) (limit : Nat) (allow : Bool) : Prop :=
   m.initial ≠ [] ∧ m.commands ≠ [] ∧ RegularTable m ∧
   (∀ s ∈ m.initial, s ∈ m.states) ∧
@@ -53,17 +64,23 @@ def Guarantee (m : Machine) (limit : Nat) (allow : Bool) : Prop :=
       ∀ ticks, FairSchedule src ticks ∨ FairSchedule tgt ticks →
         Completed (m.fromStart s) cmds allow ticks
 
-theorem sound {m reserve limit allow} (h : Valid m reserve limit allow) :
+theorem rankedSound {m work limit allow} (h : RankedValid m work limit allow) :
     Guarantee m limit allow := by
   obtain ⟨starts, commands, reg, init, bound, begins, closed⟩ := h
   refine ⟨starts, commands, ?_⟩
   intro cmds inputs
   have checks : CompletionChecks m cmds limit allow :=
-    .ofClosed (regular reg) init (fun c hc => ⟨inputs c hc, bound c (inputs c hc)⟩) begins closed
+    .ofRanked (regular reg) init (fun c hc => ⟨inputs c hc, bound c (inputs c hc)⟩) begins closed
   refine ⟨checks, ?_⟩
   intro s hs
   obtain ⟨ticks, src, tgt, _⟩ := ifair_exists_from_start checks hs
   exact ⟨⟨ticks, src, tgt⟩, ifair_from_start checks hs, fun _ => ifair_completion_from_start checks hs⟩
+
+theorem sound {m reserve limit allow} (h : Valid m reserve limit allow) :
+    Guarantee m limit allow := by
+  obtain ⟨starts, commands, reg, init, bound, begins, closed⟩ := h
+  exact rankedSound (work := fun _ => reserve)
+    ⟨starts, commands, reg, init, fun c hc _ _ => bound c hc, begins, closed⟩
 
 end Certificate
 end ChiselTla

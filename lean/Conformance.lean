@@ -172,6 +172,22 @@ example : (fixture true).checkBegins false = false := by decide
 example : ({ fixture false with update := [("n", .term (.pos ⟨.state, ["missing"]⟩))] } :
     Machine).checkBegins true = false := by decide
 
+-- A selector must evaluate to a tag. An in-flight plan keeps the answer
+-- selected at Begin even if another copy changes the selection.
+example : ({ fixture false with interleaveSelector := some (.term (.lit (.int 0))) } :
+    Machine).checkBegins true = false := by decide
+
+private def variablePlan : Machine :=
+  { fixture false with
+    interleaveSelector := some (.choose (isCmd "plan")
+      (.choose (.cmp .eq (.pos ⟨.state, ["n"]⟩) (.lit (.int 1)))
+        (.term (.lit (.tag "plan"))) (.term (.lit (.tag "empty"))))
+      (.term (.lit (.tag "reset"))))
+    emit := emit [] }
+
+example : (checkedReplay variablePlan 1 [cmd "plan", cmd "reset", cmd "plan"] (state 1 true)
+    [(0, .start), (1, .now), (2, .empty), (0, .write), (0, .write)]).isSome = true := by decide
+
 -- The first write bumps the version only from one of the two starts.
 private def afterRace (s : Rec) (a : IAction) :=
   (replaySchedule (fixture true) [cmd "plan", cmd "plan"] s
@@ -217,6 +233,15 @@ private theorem checks (g : Bool) (n : Nat) :
   · cases g <;> decide
 
 example : ¬Closure.Closed (fixture false).translate (fun _ => 0) := by decide
+
+-- With no emissions, the only violation is a write that increases the
+-- reserve of another copy's waiting reset command.
+private def growing (s c : TRec) : Nat :=
+  match lookup s "n", lookup c "type" with
+  | some (.int 1), some (.str "reset") => 1
+  | _, _ => 0
+
+example : ¬Closure.Ranked variablePlan.translate growing := by decide
 
 -- All individual results belong to these states. A concurrent reset can
 -- nevertheless put n back to zero before a write of just the flag.
