@@ -19,7 +19,9 @@ export interface InterleavingCompletionOptions extends Pick<LeanOptions, "lean" 
 
 export type InterleavingCompletionProof<Command> =
   | { readonly status: "proved"; readonly source: string; readonly axioms: readonly string[];
-      readonly allowRefusal: boolean; readonly maxCommands: number; readonly states: number;
+      readonly allowRefusal: boolean; readonly maxCommands: number;
+      /** State count in the exhaustive table, including rows outside the closed set used for budgets. */
+      readonly states: number;
       /** The proof uses zero-based command IDs c0, c1, … in this order. */
       readonly commands: readonly Command[] }
   | { readonly status: "undetermined"; readonly reason: string; readonly source?: string };
@@ -70,17 +72,49 @@ function index<T>(values: T[], value: T, label: string): number {
 interface Effect { state: number; guard: boolean; writes?: readonly string[] | undefined }
 interface Row { s: number; c: number; next?: number; effects?: Effect[]; emits: number[] }
 
+// Find an inductive set containing every start. Lean checks its closure,
+// including merges of an old snapshot with another copy's current state.
+function closeStates<State>(states: State[], starts: number[], table: Row[][]) {
+  const domain = new Set(starts);
+  const successors = states.map(() => new Set<number>());
+  const patches = new Map<string, Effect>();
+  let previous = 0;
+  while (domain.size > previous) {
+    previous = domain.size;
+    for (const s of domain) for (const rows of table) {
+      const { next, effects } = rows[s]!;
+      if (next !== undefined) {
+        domain.add(next);
+        successors[s]!.add(next);
+      }
+      for (const e of effects ?? []) {
+        domain.add(e.state);
+        patches.set(JSON.stringify([e.state, e.writes]), e);
+      }
+    }
+    for (const e of patches.values()) for (const seen of domain) for (const now of domain) {
+      const patch = written(states[seen]!, states[now]!, states[e.state]!, e.writes);
+      const next = index(states, patch.state, "Concurrent patch");
+      domain.add(next);
+      successors[now]!.add(next);
+    }
+  }
+  return { domain, successors };
+}
+
 // Work remaining after a command starts, indexed by command and shared state.
 // A direct command pays for children in the new state. Plans must afford them
 // at Begin. Any other copy's update must never increase the work of a waiter.
-function reserves(table: Row[][], successors: Set<number>[], starts: number[], limit: number): number[][] {
+function reserves(table: Row[][], { domain, successors }: ReturnType<typeof closeStates>,
+  starts: number[], limit: number): number[][] {
   const costs = table.map(rows => rows.map(() => 0));
   // A dependency path longer than the table repeats a node. A repeated
   // zero-cost segment cannot improve the bound, and a positive cycle has
   // no finite solution. Lean independently checks every inequality.
-  for (let round = 0; round <= table.length * successors.length; round++) {
+  for (let round = 0; round <= table.length * domain.size; round++) {
     let changed = false;
-    for (const rows of table) for (const { s, c, next, emits } of rows) {
+    for (const rows of table) for (const s of domain) {
+      const { c, next, emits } = rows[s]!;
       const cost = costs[c]!;
       let needed = emits.reduce((sum, d) => sum + 1 + costs[d]![next ?? s]!, 0);
       for (const t of successors[s]!) needed = Math.max(needed, cost[t]!);
@@ -105,7 +139,7 @@ function reserveTerm(costs: number[]): string {
 }
 
 function emitProof(keys: string[], states: string[][], starts: number[], table: Row[][],
-  costs: number[][], limit: number, allow: boolean): string {
+  domain: Set<number>, costs: number[][], limit: number, allow: boolean): string {
   const fields = (values: string[]) => list(keys.map((key, i) => `(${text(key)}, ${values[i]})`));
   const cases = table.flat();
   const choose = (rows: Row[], value: (r: Row) => string) => {
@@ -155,7 +189,7 @@ def atRow (s : Rec) (tag : String) : Rule :=
 
 def model : Machine where
   keys := ${list(keys.map(text))}
-  states := ${list(states.map((_, i) => state(i)))}
+  states := ${list([...domain].map(state))}
   initial := ${list(starts.map(state))}
   commands := ${list(table.map((_, i) => command(i)))}
   update := ${update(cases.filter(r => !r.effects), r => r.next!)}
@@ -198,33 +232,20 @@ export async function proveInterleavingCompletion<State, Command>(machine: Machi
     const records = states.map(s => record(s, keys));
     const starts = listedStarts(machine, "proveInterleavingCompletion", limit).map(s => index(states, s, "Initial state"));
     if (!starts.length) throw new Error("No initial states");
-    const successors = states.map(() => new Set<number>());
-    const patches = new Set<string>();
     const table = commands.map((command, c) => states.map((s0, s): Row => {
       const answer = evaluateCommand(machine, s0, command);
       const emits = answer.commands.map(d => index(commands, d, "Emitted command"));
-      if (!answer.effects) {
-        const next = index(states, answer.state as State, "Next state");
-        successors[s]!.add(next);
-        return { c, s, emits, next };
-      }
+      if (!answer.effects) return { c, s, emits, next: index(states, answer.state as State, "Next state") };
       const effects = answer.effects.map(e => {
         if (e.ifUnchanged && !allow) throw new Error("Guarded effects may refuse a copy. Set allowRefusal to include explicit refusals");
         if (e.writes?.some(k => !keys.includes(k))) throw new Error(`Effect ${e.name} writes an unknown field`);
-        const target = index(states, e.state, "Effect state");
-        const key = JSON.stringify([target, e.writes]);
-        if (!patches.has(key)) {
-          patches.add(key);
-          for (const seen of states) for (const [i, now] of states.entries()) {
-            const patch = written(seen, now, e.state, e.writes);
-            successors[i]!.add(index(states, patch.state, `Concurrent patch of effect ${e.name}`));
-          }
-        }
-        return { state: target, writes: e.writes, guard: e.ifUnchanged };
+        return { state: index(states, e.state, "Effect state"), writes: e.writes, guard: e.ifUnchanged };
       });
       return { c, s, emits, effects };
     }));
-    const source = emitProof(keys, records, starts, table, reserves(table, successors, starts, maxCommands), maxCommands, allow);
+    const closed = closeStates(states, starts, table);
+    const costs = reserves(table, closed, starts, maxCommands);
+    const source = emitProof(keys, records, starts, table, closed.domain, costs, maxCommands, allow);
     const checked = await checkSource(source, [], options);
     if (checked.status === "undetermined") return checked;
     if (checked.axioms.some(name => !STANDARD_AXIOMS.includes(name))) {

@@ -737,7 +737,8 @@ with different guards and write selections based on the state at command start. 
 determines the plan length. It leaves the single-sale invariant to the separate check.
 
 A command can emit itself if the remaining work decreases. For example, decrementing a counter from three and emitting
-the same command until it reads zero takes four slots. The proof checks that every direct update and concurrent patch
+the same command until it reads zero takes four slots. A cycle outside the set closed under direct updates,
+effect results and concurrent patches from all starts does not consume budget. The proof checks that every direct update and concurrent patch
 preserves or reduces the work reserved for each waiting command. A reset that restores the counter can prevent a proof,
 even when that particular interleaving is unreachable. Unsupported inputs, missing bounds, insufficient budget, missing
 Lean or a failed proof return `undetermined`.

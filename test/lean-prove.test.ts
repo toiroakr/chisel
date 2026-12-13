@@ -238,6 +238,35 @@ describe("proveInterleavingCompletion with the shared proveEquivalent Lean check
     expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
   });
 
+  withLean("excludes a disjoint emission cycle only when all starts avoid it", async () => {
+    const isolated = (initial: { set: boolean }[]) => c.machine("isolated", {
+      state, command: c.object({}), initial,
+      update: s => ({ state: s, commands: c.choose<readonly {}[]>(s.set.$eq(true), [], [{}]) }),
+    });
+    const result = await proveInterleavingCompletion(isolated([{ set: true }]), { maxCommands: 1 });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    expect(result.source?.match(/example : model.ians/g)).toHaveLength(2);
+    expect(await proveInterleavingCompletion(isolated([{ set: true }, { set: false }]))).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("cycle"),
+    });
+  });
+
+  it("retains a cycle entered only by combining writes from two copies", async () => {
+    type Flags = { a: boolean; b: boolean };
+    type Step = { state: Flags; commands: readonly c.Infer<typeof command>[] } | { effects: readonly c.Effect<Flags>[] };
+    const merge = c.machine("merge", {
+      state: c.object({ a: c.boolean(), b: c.boolean() }), command, initial: [{ a: false, b: false }],
+      update: (s, cmd) => c.choose<Step>(s.a.$eq(true).$and(s.b.$eq(true)),
+        { state: s, commands: [{ type: "start" }] },
+        c.choose<Step>(cmd.type.$eq("start"),
+          { effects: [c.effect<Flags>("a", { a: true, b: false }, { writes: ["a"] })] },
+          { effects: [c.effect<Flags>("b", { a: false, b: true }, { writes: ["b"] })] })),
+    });
+    expect(await proveInterleavingCompletion(merge)).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("cycle"),
+    });
+  });
+
   it("accounts for another copy restoring work by direct update or patch", async () => {
     type Step = Answer | { state: { set: boolean }; commands: readonly c.Infer<typeof command>[] };
     for (const direct of [true, false]) {
