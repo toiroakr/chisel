@@ -206,17 +206,62 @@ describe("proveInterleavingCompletion with the shared proveEquivalent Lean check
     }
   });
 
-  it("refuses cyclic emissions, state-dependent plan shapes and unknown write keys", async () => {
+  withLean("selects direct, empty and guarded multi-write answers by state", async () => {
+    type Step = { state: { n: number } } | { effects: readonly c.Effect<{ n: number }>[] };
+    const variable = c.machine("variable", {
+      state: c.object({ n: c.int().min(0).max(2) }), command: c.object({}), initial: [{ n: 0 }],
+      update: s => c.choose<Step>(s.n.$eq(0), { state: { n: 1 } },
+        c.choose<Step>(s.n.$eq(1), { effects: [
+          c.effect<{ n: number }>("guard", { n: 0 }, { ifUnchanged: true }),
+          c.effect<{ n: number }>("write", { n: 2 }, { writes: ["n"] }),
+        ] }, { effects: [] })),
+    });
+    expect(await proveInterleavingCompletion(variable)).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("allowRefusal"),
+    });
+    const result = await proveInterleavingCompletion(variable, { allowRefusal: true, maxCommands: 1 });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    expect(result.source).toContain("some (.plan [] [])");
+    expect(result.source).toContain("some (.now s1 [])");
+  });
+
+  withLean("charges recursive emissions in the post-state, including the final command", async () => {
+    const drain = c.machine("drain", {
+      state: c.object({ left: c.int().min(0).max(3) }), command: c.object({}), initial: [{ left: 3 }],
+      update: s => c.choose<{ state: { left: number }; commands: readonly {}[] }>(s.left.$gt(0),
+        { state: { left: s.left.$minus(1) }, commands: [{}] }, { state: s, commands: [] }),
+    });
+    expect(await proveInterleavingCompletion(drain, { maxCommands: 3 })).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("needs 4 slots"),
+    });
+    const result = await proveInterleavingCompletion(drain, { maxCommands: 4 });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+  });
+
+  it("accounts for another copy restoring work by direct update or patch", async () => {
+    type Step = Answer | { state: { set: boolean }; commands: readonly c.Infer<typeof command>[] };
+    for (const direct of [true, false]) {
+      const restore = c.machine("restore", {
+        state, command, initial: [{ set: true }],
+        update: (s, cmd) => c.choose<Step>(cmd.type.$eq("reset"),
+          direct ? { state: { set: true } } : {
+            effects: [c.effect<{ set: boolean }>("write", { set: true }, { writes: ["set"] })], commands: [],
+          },
+          c.choose<Step>(s.set.$eq(true), { state: { set: false }, commands: [{ type: "start" }] }, { state: s })),
+      });
+      expect(await proveInterleavingCompletion(restore)).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining("cycle"),
+      });
+    }
+  });
+
+  it("refuses cyclic emissions and unknown write keys", async () => {
     const base = { state, command: c.object({}), initial: [{ set: false }] };
     const cycle = c.machine("cycle", { ...base, update: s => ({ state: s, commands: [{}] }) });
-    const variable = c.machine("variable", { ...base,
-      update: s => ({ effects: c.choose<readonly c.Effect<{ set: boolean }>[]>(s.set.$eq(true),
-        [c.effect<{ set: boolean }>("write", { set: false })], []) }),
-    });
     const unknown = c.machine("unknown", { ...base,
       update: () => ({ effects: [c.effect<{ set: boolean }>("write", { set: true }, { writes: ["unknown"] })] }),
     });
-    for (const [machine, why] of [[cycle, "cycle"], [variable, "shape"], [unknown, "unknown field"]] as const) {
+    for (const [machine, why] of [[cycle, "cycle"], [unknown, "unknown field"]] as const) {
       expect(await proveInterleavingCompletion(machine)).toMatchObject({
         status: "undetermined", reason: expect.stringContaining(why),
       });

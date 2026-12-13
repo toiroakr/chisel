@@ -125,8 +125,9 @@ private theorem ieffs_size (ds : List EffDecl) (rs : List (Rec × Option Rec)) :
 
 private theorem plan_size {s c es em} (h : m.ians s c = some (.plan es em)) :
     es.length ≤ m.maxEffects := by
-  have bound := effects_size m c
-  unfold Machine.ians at h
+  obtain ⟨key, _, h⟩ := Option.bind_eq_some_iff.mp h
+  have bound := effects_size m key
+  unfold Machine.iansFor at h
   split at h
   · split at h <;> simp [Option.map_eq_some_iff] at h
   · rename_i ds hd

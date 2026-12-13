@@ -60,7 +60,7 @@ run_cmd do
       ``ChiselTla.ifair_exists_from_start,
       ``ChiselTla.IRun.replays, ``ChiselTla.IRun.deterministic, ``ChiselTla.tireplay_from_start,
       ``ChiselTla.Closure.target_ok, ``ChiselTla.CompletionChecks.ofClosed,
-      ``ChiselTla.Certificate.sound, ``ChiselTla.checkedReplay_iff] do
+      ``ChiselTla.Certificate.sound, ``ChiselTla.Certificate.rankedSound, ``ChiselTla.checkedReplay_iff] do
     for ax in ← Lean.collectAxioms decl do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{decl} depends on unexpected axiom {ax}"
