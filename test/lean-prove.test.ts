@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { runMachineOutcomes } from "../src/machine.js";
-import { proveInterleavingCompletion, proveInterleavingSafety } from "../src/verification.js";
+import { checkInterleavings, specifyMachine, proveInterleavingCompletion, proveInterleavingSafety } from "../src/verification.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import { rootTerm, selfTerm } from "../src/rule.js";
@@ -364,12 +364,47 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     }
     const cycle = c.machine("cycle", {
       state: c.object({ bad: c.boolean(), done: c.boolean() }),
-      command: c.object({ a: c.literal("x"), b: c.literal("y") }), initial: [ready],
-      // The emitted literal and the parsed command have opposite key orders.
-      update: s => ({ state: s, commands: [{ b: "y", a: "x" }] as const }),
+      command: c.object({ a: c.literal("é"), b: c.literal("y") }), initial: [ready],
+      // Parsing normalizes the decomposed accent and reverses the field order.
+      update: s => ({ state: s, commands: [{ b: "y", a: "e\u0301" as "é" }] as const }),
     });
     const proof = await proveInterleavingSafety(cycle, [safe], { lean });
     expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+  });
+
+  withLean("chooses individual effects and follows external edges discovered later", async () => {
+    const machine = c.machine("choice", {
+      state: c.object({ bad: c.boolean(), done: c.boolean() }), command: c.object({}), initial: [ready],
+      update: s => ({ effects: [c.choose<c.Effect<Flags>>(s.done.$eq(true),
+        c.effect<Flags>("hold", s, { ifUnchanged: true }), c.effect<Flags>("wait", ready, { writes: [] }))] }),
+    });
+    const proof = await proveInterleavingSafety(machine, [safe], { lean, external: [{ before: ready, after: done }] });
+    expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+    if (proof.status === "proved") expect(proof.region).toEqual([ready, done]);
+    expect(await proveInterleavingSafety(machine, [safe], {
+      external: [{ before: done, after: bad }, { before: ready, after: done }],
+    })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("never bad") });
+  });
+
+  it("refuses a missing negative-zero command that would change the inferred write set", async () => {
+    type State = { n: number; locked: boolean };
+    type Answer = { state: State } | { effects: readonly c.Effect<State>[] };
+    const machine = c.machine("zero", {
+      state: c.object({ n: c.int().min(0).max(1), locked: c.boolean() }),
+      command: c.object({ promote: c.boolean(), n: c.int().min(0).max(0) }),
+      initial: [{ n: 0, locked: false }],
+      update: (s, cmd) => c.choose<Answer>(cmd.promote.$eq(true), { state: { n: 1, locked: true } },
+        { effects: c.choose<readonly c.Effect<State>[]>(s.locked.$eq(false),
+          [c.effect<State>("write", { n: cmd.n, locked: false })], []) }),
+    });
+    const law = c.invariant<State>("locked", s => s.locked.$eq(false).$or(s.n.$eq(1)));
+    const spec = specifyMachine(machine, { invariants: [law] });
+    const run = (n: number) => checkInterleavings(spec, { copies: [{ promote: false, n }, { promote: true, n: 0 }] });
+    expect(run(0).status).toBe("held");
+    expect(run(-0).status).toBe("broken");
+    expect(await proveInterleavingSafety(machine, [law])).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("accepts -0"),
+    });
   });
 
   it("checks unsafe prefixes even when the last write would repair them", async () => {

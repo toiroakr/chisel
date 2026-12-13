@@ -163,6 +163,9 @@ successful-effect `IRun` model implies that condition by version tracking. For t
 This forward simulation does not assert that every translated run has a source counterpart.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
+Lean integers have one zero. The safety generator probes command records and schema-generated starts for fields where
+the parser preserves negative zero. It refuses those inputs and rejects negative zero when indexing state results.
+Emitted literal commands go through the command parser before the generator selects their enumerated records.
 A finite comparison cannot prove the JavaScript interpreter for arbitrary programs. The fault relation models atomic
 commits, interruption preserving committed state, and retries from those states. Guarded writes require invalidation on
 intervening changes, including changes by the environment. The certificate does not establish how a process, storage

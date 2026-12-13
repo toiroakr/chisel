@@ -9,6 +9,7 @@ import type { Machine, EvaluatedCommand } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
+import type { Schema } from "./schema.js";
 import { checks } from "./world.js";
 import type { Invariant } from "./world.js";
 
@@ -110,7 +111,7 @@ const literal = (v: unknown, keys = Object.keys(object(v))) => {
 };
 const writes = (keys?: readonly string[]) => keys ? `some ${list(keys.map(text))}` : "none";
 
-function compile(update: unknown, keys: string[], domain: unknown[]) {
+function compile<C>(update: unknown, keys: string[], schema: Schema<C>, domain: C[]) {
   const shapes: string[] = [];
   const effect = (item: unknown) => {
     const e = object(item);
@@ -122,13 +123,21 @@ function compile(update: unknown, keys: string[], domain: unknown[]) {
     if (e.ifUnchanged !== undefined && typeof e.ifUnchanged !== "boolean") throw new Error("Expected a static guard");
     return `{ after := ${after}, failure := ${failure}, writes := ${writes(e.writes as string[] | undefined)}, ifUnchanged := ${e.ifUnchanged ?? false} }`;
   };
+  // A choice in an individual slot can change its write keys or guard.
+  // Split at the first such slot until every leaf has a static shape.
+  const shape = (plan: unknown[]): string => {
+    const i = plan.findIndex(item => nodeOf(item)?.kind === "choose");
+    if (i >= 0) return choose(plan[i], item => shape(plan.with(i, item)));
+    if (shapes.length >= 1024) throw new Error("More than 1024 effect plan alternatives");
+    const tag = `"p${shapes.length}"`;
+    shapes.push(`(${tag}, some ${list(plan.map(effect))})`);
+    return `.term (.lit (.tag ${tag}))`;
+  };
   const selector = choose(update, answer => {
     if (!Object.hasOwn(object(answer), "effects")) return '.term (.lit (.tag "direct"))';
     return choose(object(answer).effects, plan => {
       if (!Array.isArray(plan)) throw new Error("Expected a finite list of effects");
-      const tag = `"p${shapes.length}"`;
-      shapes.push(`(${tag}, some ${list(plan.map(effect))})`);
-      return `.term (.lit (.tag ${tag}))`;
+      return shape(plan);
     });
   });
   const direct = fields(keys, k => choose(update, answer => {
@@ -141,7 +150,9 @@ function compile(update: unknown, keys: string[], domain: unknown[]) {
     // Lean records are ordered lists. Use the same field order as the parsed command.
     const items = commands.map(c => {
       for (const v of Object.values(object(c))) scalar(v);
-      return `.obj ${command(index(domain, c, "Literal emitted command"))}`;
+      const parsed = schema.parse(c);
+      if (!parsed.success) throw new Error("Invalid literal emitted command");
+      return `.obj ${command(index(domain, parsed.value, "Literal emitted command"))}`;
     });
     return `.term (.lit (.arr ${list(items)}))`;
   }));
@@ -151,26 +162,59 @@ function compile(update: unknown, keys: string[], domain: unknown[]) {
   emit := ${emit}`;
 }
 
-// Saturate a set of shared states. A plan may have read at any earlier
-// member. Its next snapshot is the declared result even after a partial write.
-function regionOf<S, C>(states: S[], starts: number[], table: EvaluatedCommand<S, C>[][], external: (readonly [number, number])[]) {
+// Integer domains list +0 once. An input parser that also preserves -0
+// would hide a distinct write from the Lean integer model.
+function rejectSignedZero<T>(schema: Schema<T>, values: readonly T[], label: string) {
+  for (const value of values) for (const [key, item] of Object.entries(object(value))) {
+    if (item !== 0) continue;
+    const parsed = schema.parse({ ...value, [key]: -0 });
+    if (parsed.success && Object.is(object(parsed.value)[key], -0)) {
+      throw new Error(`${label} field ${key} accepts -0, which can change inferred writes`);
+    }
+  }
+}
+
+type StateIndex<S> = (value: S, label: string) => number;
+
+function stateIndex<S>(states: S[], keys: string[]): StateIndex<S> {
+  const key = (value: S) => JSON.stringify(record(value, keys));
+  const ids = new Map(states.map((value, i) => [key(value), i]));
+  return (value, label) => {
+    const i = ids.get(key(value));
+    if (i === undefined) throw new Error(`${label} is outside the enumerated domain`);
+    return i;
+  };
+}
+
+// Visit each new state once as a plan origin and once as a current state.
+// An unguarded write can commit against both earlier and later discoveries.
+function regionOf<S, C>(states: S[], id: StateIndex<S>, starts: number[], table: EvaluatedCommand<S, C>[][],
+  external: (readonly [number, number])[]) {
   const region = new Set(starts);
-  let previous = 0;
-  while (previous < region.size) {
-    previous = region.size;
-    for (const [from, to] of external) if (region.has(from)) region.add(to);
-    for (const origin of region) for (const row of table[origin]!) {
-      if (!row.effects) region.add(index(states, row.state as S, "Direct update"));
-      let seen: S = states[origin]!;
-      for (const e of row.effects ?? []) {
-        // runMachine and driveMachine commit whole states, even for effects with explicit writes.
-        region.add(index(states, e.state, "Effect result"));
-        if (e.failure !== undefined) region.add(index(states, e.failure, "Effect failure"));
-        for (const now of e.ifUnchanged ? [origin] : region) {
+  const edges = states.map(() => [] as number[]);
+  for (const [from, to] of external) edges[from]!.push(to);
+  const visited: number[] = [];
+  const pending: ((now: number) => void)[] = [];
+  for (const origin of region) {
+    for (const to of edges[origin]!) region.add(to);
+    for (const commit of pending) commit(origin);
+    visited.push(origin);
+    for (const row of table[origin]!) {
+      if (!row.effects) region.add(id(row.state as S, "Direct update"));
+      for (const [i, e] of (row.effects ?? []).entries()) {
+        // Both sequential runners commit whole states, even with explicit writes.
+        region.add(id(e.state, "Effect result"));
+        if (e.failure !== undefined) region.add(id(e.failure, "Effect failure"));
+        const seen = i === 0 ? states[origin]! : row.effects![i - 1]!.state;
+        const commit = (now: number) => {
           const result = written(seen, states[now]!, e.state, e.writes);
-          region.add(index(states, result.state, `Concurrent write of ${e.name}`));
+          region.add(id(result.state, `Concurrent write of ${e.name}`));
+        };
+        if (e.ifUnchanged) commit(origin);
+        else {
+          for (const now of visited) commit(now);
+          pending.push(commit);
         }
-        seen = e.state;
       }
     }
   }
@@ -178,12 +222,11 @@ function regionOf<S, C>(states: S[], starts: number[], table: EvaluatedCommand<S
 }
 
 function proofSource<S, C>(machine: Machine<S, C>, laws: readonly Invariant[], states: S[], commands: C[],
-  starts: number[], external: (readonly [number, number])[], table: EvaluatedCommand<S, C>[][], region: Set<number>): string {
-  const keys = Object.keys((machine.state as { shape?: object }).shape ?? {});
-  if (!keys.length || keys.includes("__proto__")) throw new Error("Expected a nonempty record state without __proto__");
+  starts: number[], external: (readonly [number, number])[], table: EvaluatedCommand<S, C>[][], region: Set<number>,
+  keys: string[], id: StateIndex<S>): string {
   const definitions = states.map((s, i) => `def ${state(i)} : Rec := ${literal(s, keys)}`);
   definitions.push(...commands.map((c, i) => `def ${command(i)} : Rec := ${literal(c)}`));
-  const compiled = compile(machine.update, keys, commands);
+  const compiled = compile(machine.update, keys, machine.command, commands);
   definitions.push(...laws.map((law, i) => `def law${i} : Rule := ${rule(law.holds as Rule, true)}`));
   const matches: string[] = [];
   for (const [s, rows] of table.entries()) {
@@ -191,10 +234,10 @@ function proofSource<S, C>(machine: Machine<S, C>, laws: readonly Invariant[], s
       const args = `${state(s)} ${command(c)}`;
       const emits = list(row.commands.map(v => command(index(commands, v, "Emitted command"))));
       const answer = row.effects
-        ? `.plan ${list(row.effects.map(e => `⟨${state(index(states, e.state, "Effect state"))}, ${writes(e.writes)}, ${e.ifUnchanged}⟩`))} ${emits}`
-        : `.now ${state(index(states, row.state as S, "Next state"))} ${emits}`;
-      const outcomes = (row.effects ?? []).flatMap(e => [state(index(states, e.state, "Effect state")),
-        ...(e.failure === undefined ? [] : [state(index(states, e.failure, "Failure state"))])]);
+        ? `.plan ${list(row.effects.map(e => `⟨${state(id(e.state, "Effect state"))}, ${writes(e.writes)}, ${e.ifUnchanged}⟩`))} ${emits}`
+        : `.now ${state(id(row.state as S, "Next state"))} ${emits}`;
+      const outcomes = (row.effects ?? []).flatMap(e => [state(id(e.state, "Effect state")),
+        ...(e.failure === undefined ? [] : [state(id(e.failure, "Failure state"))])]);
       matches.push(`example : model.ians ${args} = some (${answer}) := by rfl`,
         `example : model.translate.tians (encFields ${state(s)}) (encFields ${command(c)}) = some (IAns.enc (${answer})) := by rfl`,
         `example : Safety.outcomes model ${args} = ${list(outcomes)} := by rfl`);
@@ -246,13 +289,19 @@ export async function proveInterleavingSafety<S, C>(machine: Machine<S, C>, laws
     const limit = positiveLimit(options.domainLimit, 32, "domainLimit");
     const states = exhaustive<S>(machine.state, limit, "state");
     const commands = exhaustive<C>(machine.command, limit, "command");
-    const starts = listedStarts(machine, "proveInterleavingSafety", limit).map(s => index(states, s, "Initial state"));
+    const keys = Object.keys((machine.state as { shape?: object }).shape ?? {});
+    if (!keys.length || keys.includes("__proto__")) throw new Error("Expected a nonempty record state without __proto__");
+    const id = stateIndex(states, keys);
+    rejectSignedZero(machine.command, commands, "Command");
+    const initial = listedStarts(machine, "proveInterleavingSafety", limit);
+    if (machine.initialFrom) rejectSignedZero(machine.initialFrom.schema, initial, "Initial");
+    const starts = initial.map(s => id(s, "Initial state"));
     if (!starts.length) throw new Error("No initial states");
     const external = (options.external ?? []).map(({ before, after }) =>
-      [index(states, before, "External source"), index(states, after, "External target")] as const);
+      [id(before, "External source"), id(after, "External target")] as const);
     const table = states.map(s => commands.map(c => evaluateCommand(machine, s, c)));
-    const region = regionOf(states, starts, table, external);
-    const source = proofSource(machine, laws, states, commands, starts, external, table, region);
+    const region = regionOf(states, id, starts, table, external);
+    const source = proofSource(machine, laws, states, commands, starts, external, table, region, keys, id);
     const checked = await checkSource(source, [], options);
     if (checked.status === "undetermined") return checked;
     if (checked.axioms.some(name => !STANDARD_AXIOMS.includes(name))) {

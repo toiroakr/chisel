@@ -707,9 +707,9 @@ Without `ifUnchanged` both copies read a stock of 1 and both write, the report i
 Use the `shop` and `once` above to prove the sale flags for A and B are never both true, even while commands are in flight.
 
 ```ts
-import { proveInterleavingSafety } from "@toiroakr/chisel/verification";
+import * as verification from "@toiroakr/chisel/verification";
 
-const safety = await proveInterleavingSafety(shop, [once]);
+const safety = await verification.proveInterleavingSafety(shop, [once]);
 if (safety.status === "proved") console.log(safety.region);
 else console.log(safety.reason);
 ```
@@ -724,7 +724,7 @@ declared failure states and partial writes. Include any other shared-state chang
 the following restock after a sale to A allows another sale to B and prevents the proof.
 
 ```ts
-await proveInterleavingSafety(shop, [once], {
+await verification.proveInterleavingSafety(shop, [once], {
   external: [{
     before: { stock: 0, a: true, b: false },
     after: { stock: 1, a: true, b: false },
@@ -737,10 +737,14 @@ A crash preserves the last committed state. Effects outside the model, torn writ
 to these assumptions require separate checks. The region can include unreachable states, so `undetermined` is
 inconclusive. Use `checkInterleavings` to look for a concrete counterexample.
 
-This API requires Lean 4.36.0 and small exhaustive domains (`domainLimit` defaults to 32 per domain). Use flat record
-states and commands with boolean, string, null or safe integer fields. The compiler accepts scalar comparisons, logical
+This API requires Lean 4.36.0 and small exhaustive domains (`domainLimit` defaults to 32 per domain). Use nonempty
+flat state records with all fields present in every state, and flat record commands. Fields may hold
+booleans, strings, null or safe integers. A command field that preserves `-0` cannot be encoded safely because
+`-0` and `0` can cause different writes. The check also rejects negative zero in states or schema-generated starts.
+The compiler accepts scalar comparisons, logical
 combinations, integer linear terms, choices, addition, subtraction, multiplication, effect lists with static write keys
-and guards, and lists of literal emitted commands. Unsupported syntax, disagreement with TypeScript, or an incomplete
+and guards, and lists of literal emitted commands. Choices can select whole plans or individual effects,
+with up to 1,024 expanded plans. Unsupported syntax, disagreement with TypeScript, or an incomplete
 proof returns `undetermined`. The [proof boundary](lean/TRUSTED.md) describes the remaining assumptions.
 
 ### Proving completion for any finite number of copies
