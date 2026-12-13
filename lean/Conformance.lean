@@ -1,5 +1,5 @@
 import ChiselTla.Json
-import ChiselTla.InterleaveReplay
+import ChiselTla.CheckedReplay
 import ChiselTla.InterleaveClosure
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
@@ -234,6 +234,15 @@ example (g : Bool) (n : Nat) {s} (hs : s ∈ (fixture g).initial) {ticks}
     Completed ((fixture g).fromStart s) (List.replicate n (cmd "plan")) g ticks :=
   ifair_completion_from_start (checks g n) hs (.inl fair)
 
+-- A replay that computes a result may still be illegal.
+example : (checkedReplay (fixture false) 4 [cmd "reset"] (state 1 false) [(0,.now)]).isSome = false := by decide
+example : (checkedReplay (fixture false) 0 [cmd "reset"] (state 1 true) [(0,.now)]).isSome = false := by decide
+example : (checkedReplay (fixture false) 1 [cmd "reset"] (state 1 true) [(0,.now)]).isSome = true := by decide
+example : (checkedReplay (fixture false) 4 [cmd "unknown"] (state 1 true) []).isSome = false := by decide
+example : (checkedReplay missingMerge 4 [cmd "plan", cmd "plan"] (state 0 false)
+    [(0, .start), (0, .write), (1, .start), (1, .write), (1, .write),
+     (1, .empty), (1, .now), (0, .write)]).isSome = false := by decide
+
 private def effect (e : IEff) : Val :=
   .obj [("state", .obj e.state), ("guard", .bool e.ifUnchanged),
     ("writes", match e.writes with | none => .null | some ws => .arr (ws.map Val.tag))]
@@ -264,7 +273,7 @@ def check (j : Json) : Except String Verdict := do
       | other => throw s!"unknown interleaving action {other}"
     pure ((← (← Json.field step "copy").getNat?), action)
   let expected ← Json.val (← Json.field j "expected")
-  let actual := replaySchedule (fixture guarded) [cmd "plan", cmd "plan"] start choices
+  let actual := checkedReplay (fixture guarded) 4 [cmd "plan", cmd "plan"] start choices
   pure { model := actual.any fun cfg => valEq (project cfg) expected, chisel := true, tla := none }
 
 end Interleaving

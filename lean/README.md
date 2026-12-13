@@ -172,6 +172,16 @@ inputs agree, even across different sufficient budgets. Under `CompletionChecks`
 to that computed configuration. Replay alone does not check budgets or schemas. [Conformance vectors](TRUSTED.md#the-vector-format)
 compare replay with the native TypeScript explorer on a two-copy fixture. The proofs quantify over the Lean models.
 
+**Checked replay.** [CheckedReplay.lean](ChiselTla/CheckedReplay.lean) adds `checkedReplay`. It checks the chosen start,
+input commands, command count at each begin, emitted commands, plans, declared writes and patched results.
+`checkedReplay_iff` identifies success with an `IRun` from that start with the same schedule and final configuration,
+plus start and input membership. A legal prefix may still have unfinished copies.
+
+**Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
+in each state. `Certificate.Valid` also checks nonempty domains, starts, budgets, defined answers and closure.
+`Certificate.sound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)
+instantiates this theorem and checks each compiled answer by reduction. See [TRUSTED.md](TRUSTED.md) for the scope.
+
 **Reachability hypotheses.** The original safety results use `Machine.Regular` (the states list some of the fields of the schema,
 `Machine.keys`, each once and in its order, at least one field each, and where two states hold a field a `deepEqual` pair is one TLA+ can compare)
 and `Machine.IComplete` (wherever TypeScript answers a command at a reachable configuration, the module answers its encoding).

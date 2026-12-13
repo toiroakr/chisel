@@ -44,7 +44,7 @@ The library build also checks the same allowlist with `Lean.collectAxioms` for `
 `CounterPredicate.parsed_sound`, `ireach_forward`, `ireach_backward`, `iheld_sound`, `irun_forward`, `irun_backward`, `irun_budget_exhaustive`,
 `ischedule_iff`, `imaximal_iff`, `irun_length`, `ischedule_length`, `ischedule_finite`, `ifair_iff`, `ifair_maximal`,
 `iready_of_check`, `ifair_from_start`, `imaximal_settled`, `ifair_completion`, `ifair_completion_from_start`, `ifair_exists_from_start`,
-`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok` and `CompletionChecks.ofClosed`. These checks cover the dependencies of the named theorems.
+`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `Certificate.sound` and `checkedReplay_iff`. These checks cover the dependencies of the named theorems.
 Running `#print axioms` on `Expr.agreeIn`, `Rule.agreeIn`, `Rule.sound`,
 `held_iff` and `prove_sound` shows the same three axioms (observed with `lake env lean` on a file importing `ChiselTla`).
 Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
@@ -129,6 +129,19 @@ These are outside what any theorem or the conformance run covers; the README sta
 - Serialisation: the vectors are JSON written by `conformance/generate.ts` and read by `ChiselTla/Json.lean`; a mistake in either shows as a vector that
   cannot be read or one on which the model differs, not as a theorem.
 
+## Generated interleaving proofs
+
+`proveInterleavingCompletion` trusts TypeScript to enumerate the schemas and starts, parse the values, evaluate each command
+and serialize the resulting finite table. The theorem covers those listed values only. Commands become distinct zero-based
+tags in the order of the returned command list. Effect names and failure states are omitted under the successful-effect
+semantics of the interleaving explorer. A signed zero outside the enumerated values receives no guarantee.
+
+The generated source includes the Lean dependencies. For every state and command it checks by reduction that the encoded
+machine computes the table entry, including each guard, write selection and emitted command. The kernel checks the proposed
+reserves and domain conditions with `decide`. The returned verdict requires an accepted proof and an allowed axiom list.
+Only the two Lean schedule models are related by this proof. The TypeScript evaluator, the text of a separately generated
+TLA+ module and an external scheduler remain outside it. A conservative refusal can include an unreachable pair or cycle.
+
 ## The vector format
 
 `conformance/vectors.json` is `{ "version": 6, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
@@ -136,7 +149,7 @@ Version 3 adds the vectors of kind `outcomes` (`{ kind, crashes, state, effects,
 Version 6 adds `schedule` vectors with `{ kind, guarded, start, choices, expected }`. Each choice gives a zero-based copy index
 and one of the five actions. The [generator](conformance/interleavings.ts) records the two initial configurations and a path
 to every edge of the TypeScript exploration, including edges into visited configurations, with guards on and off. Both copies
-start with the same command. [Conformance.lean](Conformance.lean) defines the fixture independently and compares the replayed
+start with the same command. [Conformance.lean](Conformance.lean) defines the fixture independently, validates each prefix with `checkedReplay` and compares the replayed
 state, previous state, version and copies, including live queues and active plans. It ignores inactive scratch fields.
 This tests a finite example of the TypeScript to Lean correspondence. It does not prove the implementation correct, check all
 possible initial states or establish the target reachability premise of the completion theorems.

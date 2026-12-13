@@ -702,6 +702,40 @@ checkInterleavings(specification, { copies: [{ type: "buy", customer: "a" }, { t
 
 Without `ifUnchanged` both copies read a stock of 1 and both write, the report is `broken`, and the counterexample lists the order of the steps (`read`, `read`, `write`, `write`, each with its `copy`). The report's `terminals` list how each copy ended and the state left, so a claim such as "one copy always ends refused when they overlap" can be read off it. A command that declares a state instead of effects reads and writes in one step. `maxCopies` (default 2) and `maxStates` keep the search bounded and leave the result `undetermined` when exceeded, and failures and process deaths are not combined with interleavings. `checkInterleavingsTla` (and `chisel model-check --engine tla`) checks the same invariants and transition properties with each copy as a process of the TLA+ model; it needs a state that is an object, keeps the commands each copy still has to run in a queue so that the commands a command emits run as the native checker runs them (a copy that runs past `maxCommands` leaves the result `undetermined`, and an emitted value that is not a command of the machine is `broken`), and does not list the terminals. Where the commands can be enumerated it compares the translation with the TypeScript it came from as `checkMachineTla` does (`Step`, the two domains and each translated invariant on the states of a walk that runs one command at a time, so a state only a concurrent patch produces is not among them, with a `validation` in the report and a `mismatch` where they differ). It needs the state schema to be enumerable within `domainLimit` (otherwise the result is `undetermined`), and where the commands can be enumerated within it too it also compares the translation of the machine's step with the TypeScript evaluation, as `checkMachineTla` does (`validationLimit` bounds the pairs compared, `validate` replaces the comparison): a translation that disagrees is `mismatch` and nothing else is run, one that could not be compared is `undetermined`, and the report carries `validation` once the comparison has run and `mismatches` when it found any (the pairs are drawn from the states reachable from `starts` when given, else from the machine's initial states); with commands that cannot be enumerated the translation is checked without the comparison. Declaring `interleavings: { copies: [...], starts?, maxCopies? }` in `specifyMachine` makes `chisel model-check` check them too, as `<name> (interleavings)`; the copies and starts are checked against the schemas where they are declared.
 
+### Proving completion for any finite number of copies
+
+`proveInterleavingCompletion` takes a machine and generates a standalone Lean proof. For each listed start and every finite
+list of commands from the returned domain, it proves a weakly fair schedule exists and every weakly fair schedule finishes
+all copies. Weak fairness requires a continuously enabled copy to eventually run. It places no deadline on a write.
+
+```ts
+import * as c from "@toiroakr/chisel/full";
+import { proveInterleavingCompletion } from "@toiroakr/chisel/verification";
+
+const mark = c.machine("mark", {
+  state: c.object({ marked: c.boolean() }),
+  command: c.object({}),
+  initial: [{ marked: false }],
+  update: () => ({ effects: [c.effect<{ marked: boolean }>("mark", { marked: true })] }),
+});
+const proof = await proveInterleavingCompletion(mark, { maxCommands: 1 });
+if (proof.status === "proved") console.log(proof.axioms);
+else console.log(proof.reason);
+```
+
+Use Lean 4.36.0 on PATH, `CHISEL_LEAN` or the `lean` option. Save `proof.source` when present to recheck with
+`lean Proof.lean` without a project. With `allowRefusal: true`, a copy may also terminate by explicitly refusing a stale guarded write.
+The default rejects guarded plans. As with `checkInterleavings`, effects succeed unless refused. Crashes, external effects and
+application invariants are outside this theorem. Keep checking the laws separately.
+
+This API targets small finite models. It enumerates both domains (`domainLimit` defaults to 32), evaluates every state and
+command pair and calculates a per-copy budget for emitted commands (`maxCommands` defaults to 1000). States must be nonempty
+plain records with fixed fields holding booleans, strings, null or safe integers. Use the enumerated commands returned in
+`proof.commands`. Negative zero has no separate Lean integer encoding. The plan length, guards and write selections must
+be fixed per command. In particular, the shop above chooses the length by stock and is outside this fragment.
+Unsupported inputs, cyclic emissions, insufficient budget, missing Lean or a failed proof return `undetermined`.
+The [proof boundary](lean/TRUSTED.md) explains what is checked and what relies on TypeScript.
+
 When the code you ship is an existing implementation, not a machine, the machine you check and the code can drift apart. `replayMachine(machine, subject)` (a specification works too) runs the model's transitions against the code. After the shortest command sequence to every state the machine reaches it replays each command, one command at a time from a `reset`, so the transitions that only come back to a state already seen are run as well, and after every command it reads the code's state back and compares it with the machine's using `deepEqual`. The subject is three functions, with the external parts of the code faked by the caller:
 
 ```ts

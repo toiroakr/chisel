@@ -58,7 +58,7 @@ mutual
       | cons y ys => simp [items, same_iff x y, items_iff xs ys]
 end
 
-private def recordEq : DecidableEq TRec := fun x y => decidable_of_iff _ (fields_iff x y)
+def recordEq : DecidableEq TRec := fun x y => decidable_of_iff _ (fields_iff x y)
 
 variable (tm : TMachine) (reserve : TRec → Nat) (maxc : Nat)
 
