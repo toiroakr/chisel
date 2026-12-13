@@ -177,6 +177,14 @@ input commands, command count at each begin, emitted commands, plans, declared w
 `checkedReplay_iff` identifies success with an `IRun` from that start with the same schedule and final configuration,
 plus start and input membership. A legal prefix may still have unfinished copies.
 
+**Safety without termination.** [Safety.lean](ChiselTla/Safety.lean) proves `Safety.sound`. The finite obligations
+check a proposed inductive set, including all starts, both invariant evaluators, each direct or partial write, whole effect
+and failure results, and the supplied environment relation. `Safety.covers` embeds every source prefix into `Safety.Reach`.
+For a running copy it remembers the original state and version, the plan, and the previous effect's declared result.
+An unchanged version implies the current state still equals the original read. An unguarded effect may write over any
+state in the set. The certificate also constructs a matching translated history for each concrete `IRun`.
+[Conformance.lean](Conformance.lean) checks the guard, a missing reachable state and an unsafe environment step.
+
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
 `Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)

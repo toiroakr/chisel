@@ -1,6 +1,7 @@
 import ChiselTla.Json
 import ChiselTla.CheckedReplay
 import ChiselTla.InterleaveClosure
+import ChiselTla.Safety
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
 import ChiselTla.Round
@@ -164,6 +165,31 @@ private def fixture (guarded : Bool) : Machine where
   emit := .choose (isCmd "plan") (emit ["empty", "reset"])
     (.choose (isCmd "empty") (emit ["reset"]) (emit []))
   invariants := []
+
+-- A fresh read of zero may set the flag. A reset can change the number
+-- between read and commit. Only a guarded write preserves flag ⇒ n = 0.
+private def protectedWrite (guarded : Bool) : Machine :=
+  { fixture false with
+    initial := [state 0 false]
+    commands := [cmd "plan", cmd "reset"]
+    update := [("n", .term (.lit (.int 1))), ("flag", .term (.lit (.bool false)))]
+    interleaveSelector := some (.choose (isCmd "plan")
+      (.choose (.cmp .eq (.pos ⟨.state, ["n"]⟩) (.lit (.int 0)))
+        (.term (.lit (.tag "plan"))) (.term (.lit (.tag "empty"))))
+      (.term (.lit (.tag "reset"))))
+    shapes := [("plan", some [
+      { after := [("n", .term (.lit (.int 0))), ("flag", .term (.lit (.bool true)))],
+        failure := none, ifUnchanged := guarded, writes := some ["flag"] }]), ("empty", some [])]
+    emit := emit []
+    invariants := [.or (.cmp .eq (.pos ⟨.state, ["flag"]⟩) (.lit (.bool false)))
+      (.cmp .eq (.pos ⟨.state, ["n"]⟩) (.lit (.int 0)))] }
+
+private def safeStates := [state 0 false, state 0 true, state 1 false]
+example : Safety.Guarantee (protectedWrite true) [] :=
+  Safety.sound (region := safeStates) (by decide) (by decide)
+example : ¬Safety.Valid (protectedWrite false) [] safeStates := by decide
+example : ¬Safety.Valid (protectedWrite true) [(state 0 true, state 1 true)] safeStates := by decide
+example : ¬Safety.Valid (protectedWrite true) [] [state 0 false, state 1 false] := by decide
 
 example : (fixture false).checkBegins false = true := by decide
 example : (fixture true).checkBegins true = true := by decide

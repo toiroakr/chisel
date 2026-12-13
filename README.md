@@ -702,6 +702,51 @@ checkInterleavings(specification, { copies: [{ type: "buy", customer: "a" }, { t
 
 Without `ifUnchanged` both copies read a stock of 1 and both write, the report is `broken`, and the counterexample lists the order of the steps (`read`, `read`, `write`, `write`, each with its `copy`). The report's `terminals` list how each copy ended and the state left, so a claim such as "one copy always ends refused when they overlap" can be read off it. A command that declares a state instead of effects reads and writes in one step. `maxCopies` (default 2) and `maxStates` keep the search bounded and leave the result `undetermined` when exceeded, and failures and process deaths are not combined with interleavings. `checkInterleavingsTla` (and `chisel model-check --engine tla`) checks the same invariants and transition properties with each copy as a process of the TLA+ model; it needs a state that is an object, keeps the commands each copy still has to run in a queue so that the commands a command emits run as the native checker runs them (a copy that runs past `maxCommands` leaves the result `undetermined`, and an emitted value that is not a command of the machine is `broken`), and does not list the terminals. Where the commands can be enumerated it compares the translation with the TypeScript it came from as `checkMachineTla` does (`Step`, the two domains and each translated invariant on the states of a walk that runs one command at a time, so a state only a concurrent patch produces is not among them, with a `validation` in the report and a `mismatch` where they differ). It needs the state schema to be enumerable within `domainLimit` (otherwise the result is `undetermined`), and where the commands can be enumerated within it too it also compares the translation of the machine's step with the TypeScript evaluation, as `checkMachineTla` does (`validationLimit` bounds the pairs compared, `validate` replaces the comparison): a translation that disagrees is `mismatch` and nothing else is run, one that could not be compared is `undetermined`, and the report carries `validation` once the comparison has run and `mismatches` when it found any (the pairs are drawn from the states reachable from `starts` when given, else from the machine's initial states); with commands that cannot be enumerated the translation is checked without the comparison. Declaring `interleavings: { copies: [...], starts?, maxCopies? }` in `specifyMachine` makes `chisel model-check` check them too, as `<name> (interleavings)`; the copies and starts are checked against the schemas where they are declared.
 
+### Proving safety for any finite number of copies
+
+Use the `shop` and `once` above to prove the sale flags for A and B are never both true, even while commands are in flight.
+
+```ts
+import * as verification from "@toiroakr/chisel/verification";
+
+const safety = await verification.proveInterleavingSafety(shop, [once]);
+if (safety.status === "proved") console.log(safety.region);
+else console.log(safety.reason);
+```
+
+Lean checks that every listed start and every permitted write stays inside `region`, and that every state there
+satisfies all the supplied invariants. The theorem covers every finite prefix for any number of copies, without
+fairness or a termination assumption. In this example the region contains the initial state and the two possible
+single-buyer states. The flags cannot count repeated sales to the same buyer. Removing `ifUnchanged` lets a stale write combine both sales and returns `undetermined`.
+
+The check includes interruptions between atomic writes, retries from committed states, whole effect results,
+declared failure states and partial writes. Include any other shared-state changes as explicit pairs. For example,
+the following restock after a sale to A allows another sale to B and prevents the proof.
+
+```ts
+await verification.proveInterleavingSafety(shop, [once], {
+  external: [{
+    before: { stock: 0, a: true, b: false },
+    after: { stock: 1, a: true, b: false },
+  }],
+});
+```
+
+The default environment makes no extra writes. A guarded commit assumes an intervening change invalidates the read.
+A crash preserves the last committed state. Effects outside the model, torn writes and an implementation's adherence
+to these assumptions require separate checks. The region can include unreachable states, so `undetermined` is
+inconclusive. Use `checkInterleavings` to look for a concrete counterexample.
+
+This API requires Lean 4.36.0 and small exhaustive domains (`domainLimit` defaults to 32 per domain). Use nonempty
+flat state records with all fields present in every state, and flat record commands. Fields may hold
+booleans, strings, null or safe integers. A command field that preserves `-0` cannot be encoded safely because
+`-0` and `0` can cause different writes. The check also rejects negative zero in states or schema-generated starts.
+The compiler accepts scalar comparisons, logical
+combinations, integer linear terms, choices, addition, subtraction, multiplication, effect lists with static write keys
+and guards, and lists of literal emitted commands. Choices can select whole plans or individual effects,
+with up to 1,024 expanded plans. Unsupported syntax, disagreement with TypeScript, or an incomplete
+proof returns `undetermined`. The [proof boundary](lean/TRUSTED.md) describes the remaining assumptions.
+
 ### Proving completion for any finite number of copies
 
 `proveInterleavingCompletion` takes a machine and generates a standalone Lean proof. For each listed start and every finite

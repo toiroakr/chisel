@@ -33,9 +33,10 @@ const state = (i: number) => `s${i}`;
 
 // Make the returned proof independently checkable with just Lean. Read only
 // the transitive imports of Certificate, in dependency order, from the package.
-function library(): string {
+function library(safety = false): string {
   const modules = ["Core", "Equal", "Agree", "Machine", "Sound", "Run", "Interleave",
     "Schedule", "Completion", "InterleaveClosure", "Certificate"];
+  if (safety) modules.push("Safety");
   return modules.map(name =>
     readFileSync(new URL(`../lean/ChiselTla/${name}.lean`, import.meta.url), "utf8")
       .replace(/^import ChiselTla\.\w+$/gm, "")).join("\n");
@@ -256,3 +257,5 @@ export async function proveInterleavingCompletion<State, Command>(machine: Machi
     return { status: "undetermined", reason: e instanceof Error ? e.message : String(e) };
   }
 }
+
+export const interleavingInternals = { library, list, state, scalar, record, index, exhaustive };

@@ -146,6 +146,32 @@ This may include states that no schedule visits. The kernel checks the proposed 
 Only the two Lean schedule models are related by this proof. The TypeScript evaluator, the text of a separately generated
 TLA+ module and an external scheduler remain outside it. A conservative refusal can include an unreachable pair or cycle.
 
+### Generated interleaving safety proofs
+
+`proveInterleavingSafety` compiles the symbolic update and state predicates into Lean expressions. It separately runs
+`evaluateCommand` and `checks` in TypeScript. For every enumerated pair, Lean reduces the source and translated answers
+against those observations, including emitted commands, guard flags and write keys. It also compares whole effect and
+failure results in the source model and both invariant evaluations at every enumerated state, including states outside the
+proposed region. The kernel verifies closure independently of the algorithm that found the region.
+
+`Safety.Guarantee` proves the laws throughout `Safety.Reach`. This relation permits interruption after any step, new
+commands from any reachable state, whole-state replacement by each success or declared failure result, concurrent
+field patches and the specified external edges. It forgets scheduling constraints. A guarded patch requires equality
+with the original read, which permits extra histories when a state changes and later changes back. The concrete
+successful-effect `IRun` model implies that condition by version tracking. For these runs the theorem gives a matching
+`TIRun` with the same actions and related states for every prefix, any finite input list and every command budget.
+This forward simulation does not assert that every translated run has a source counterpart.
+
+The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
+Lean integers have one zero. The safety generator probes command records and schema-generated starts for fields where
+the parser preserves negative zero. It refuses those inputs and rejects negative zero when indexing state results.
+Emitted literal commands go through the command parser before the generator selects their enumerated records.
+A finite comparison cannot prove the JavaScript interpreter for arbitrary programs. The fault relation models atomic
+commits, interruption preserving committed state, and retries from those states. Guarded writes require invalidation on
+intervening changes, including changes by the environment. The certificate does not establish how a process, storage
+engine, callback or remote service behaves, guarantee exactly-once effects, prove progress, or check separately printed
+TLA+ text. Model any additional visible mutations explicitly.
+
 ## The vector format
 
 `conformance/vectors.json` is `{ "version": 6, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).

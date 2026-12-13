@@ -54,6 +54,7 @@
     "lean/ChiselTla/Completion.lean",
     "lean/ChiselTla/InterleaveClosure.lean",
     "lean/ChiselTla/Certificate.lean",
+    "lean/ChiselTla/Safety.lean",
     "skills",
     "schema"
   ],
