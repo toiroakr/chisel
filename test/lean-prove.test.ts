@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { proveInterleavingCompletion } from "../src/verification.js";
+import { runMachineOutcomes } from "../src/machine.js";
+import { proveInterleavingCompletion, proveInterleavingSafety } from "../src/verification.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import { rootTerm, selfTerm } from "../src/rule.js";
@@ -295,5 +296,105 @@ describe("proveInterleavingCompletion with the shared proveEquivalent Lean check
         status: "undetermined", reason: expect.stringContaining(why),
       });
     }
+  });
+});
+
+describe("proveInterleavingSafety with the shared proveEquivalent Lean checker", () => {
+  type Stock = { stock: number; a: boolean; b: boolean };
+  const initial = { stock: 1, a: false, b: false };
+  const once = c.invariant<Stock>("sold once", s => s.a.$eq(false).$or(s.b.$eq(false)));
+  const shop = (guard: boolean) => c.machine("shop", {
+    state: c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean() }),
+    command: c.object({ buyer: c.enum(["a", "b"] as const) }),
+    initial: [initial],
+    update: (s, cmd) => ({
+      effects: c.choose<readonly c.Effect<Stock>[]>(s.stock.$gte(1), [
+        c.effect<Stock>("take", {
+          stock: s.stock.$minus(1),
+          a: c.choose<boolean>(cmd.buyer.$eq("a"), true, s.a),
+          b: c.choose<boolean>(cmd.buyer.$eq("b"), true, s.b),
+        }, { ifUnchanged: guard }),
+      ], []),
+    }),
+  });
+
+  withLean("proves single sale for any copy count and checks both interpreters on all rows", async () => {
+    const result = await proveInterleavingSafety(shop(true), [once], { lean });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    if (result.status !== "proved") return;
+    expect(result.region).toHaveLength(3);
+    expect(result.axioms).not.toContain("sorryAx");
+    expect(result.source).toContain("Safety.Guarantee model environment");
+    expect(result.source.match(/example : model.ians/g)).toHaveLength(16);
+    expect(result.source.match(/example : model.translate.tians/g)).toHaveLength(16);
+    expect(result.source.match(/example : law0.translate.eval/g)).toHaveLength(8);
+  });
+
+  it("does not certify stale writes or a restock that enables a second sale", async () => {
+    const external = [{ before: { stock: 0, a: true, b: false }, after: { stock: 1, a: true, b: false } }];
+    for (const result of [await proveInterleavingSafety(shop(false), [once]),
+      await proveInterleavingSafety(shop(true), [once], { external })]) {
+      expect(result).toMatchObject({ status: "undetermined", reason: expect.stringContaining("sold once") });
+    }
+  });
+
+  type Flags = { bad: boolean; done: boolean };
+  const safe = c.invariant<Flags>("never bad", s => s.bad.$eq(false));
+  const ready = { bad: false, done: false };
+  const done = { bad: false, done: true };
+  const bad = { bad: true, done: false };
+  const job = (first: Flags, failure: Flags) => c.machine("job", {
+    state: c.object({ bad: c.boolean(), done: c.boolean() }), command: c.object({}), initial: [ready],
+    update: () => ({ effects: [
+      c.effect<Flags>("prepare", first, { writes: ["done"] }),
+      c.effect<Flags>("commit", done, { failure }),
+    ] }),
+  });
+
+  withLean("checks intermediate writes, failure states and environment steps without a termination premise", async () => {
+    const machine = job(done, ready);
+    const result = await proveInterleavingSafety(machine, [safe], { lean, external: [{ before: done, after: ready }] });
+    expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");
+    expect(result.source).toContain("example : Safety.outcomes model");
+    if (result.status !== "proved") return;
+    for (const before of result.region) {
+      const outcomes = runMachineOutcomes(machine, before, {}, { crashes: true });
+      expect(outcomes).toHaveLength(6);
+      for (const outcome of outcomes) expect(result.region).toContainEqual(outcome.result?.state);
+    }
+    const cycle = c.machine("cycle", {
+      state: c.object({ bad: c.boolean(), done: c.boolean() }),
+      command: c.object({ a: c.literal("x"), b: c.literal("y") }), initial: [ready],
+      // The emitted literal and the parsed command have opposite key orders.
+      update: s => ({ state: s, commands: [{ b: "y", a: "x" }] as const }),
+    });
+    const proof = await proveInterleavingSafety(cycle, [safe], { lean });
+    expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+  });
+
+  it("checks unsafe prefixes even when the last write would repair them", async () => {
+    for (const machine of [job(bad, ready), job(done, bad)]) {
+      expect(await proveInterleavingSafety(machine, [safe])).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining("never bad"),
+      });
+    }
+  });
+
+  it("refuses incomplete domains, unsupported rules, missing laws and invalid external states", async () => {
+    const machine = job(done, ready);
+    expect(await proveInterleavingSafety(machine, [])).toMatchObject({ status: "undetermined" });
+    for (const [opts, reason] of [[{ domainLimit: 1 }, "exhaustive"],
+      [{ external: [{ before: ready, after: { ...done, bad: 0 } as never }] }, "External target"],
+      [{ lean: "/nonexistent/lean" }, "no lean executable"]] as const) {
+      expect(await proveInterleavingSafety(machine, [safe], opts)).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining(reason),
+      });
+    }
+    const text = c.machine("text", {
+      state: c.object({ word: c.literal("yes") }), command: c.object({}), initial: [{ word: "yes" }],
+      update: s => ({ state: s }),
+    });
+    const length = c.invariant<{ word: string }>("long", s => s.word.$length().$gt(0));
+    expect(await proveInterleavingSafety(text, [length])).toMatchObject({ status: "undetermined" });
   });
 });

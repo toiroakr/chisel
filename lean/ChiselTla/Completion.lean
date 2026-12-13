@@ -111,14 +111,21 @@ private theorem pending (hinit : ∀ s ∈ m.initial, s ∈ m.states)
     · exact pending_after (q.append em)
     · exact ⟨by omega, em, q, guards⟩
 
+/-- A command about to start is a listed input or a validated emission. -/
+theorem IRun.idle_input (hinit : ∀ s ∈ m.initial, s ∈ m.states)
+    (inputs : ∀ c ∈ cmds, c ∈ m.commands) (total : m.checkBegins allowRefusal = true)
+    {hist s v cs prev} {p : Nat} {c rest n} (run : IRun m maxc cmds hist s v cs prev)
+    (get : cs[p]? = some (.idle (c :: rest) n)) : c ∈ m.commands := by
+  obtain ⟨_, q⟩ := pending hinit inputs total run _ (List.mem_of_getElem? get)
+  exact q c (List.mem_cons_self ..)
+
 /-- A successful finite check discharges the ready-command premise of
 the schedule proofs for every copy list drawn from the command domain. -/
 theorem iready_of_check (hinit : ∀ s ∈ m.initial, s ∈ m.states)
     (inputs : ∀ c ∈ cmds, c ∈ m.commands) (total : m.checkBegins allowRefusal = true) :
     m.IReadyComplete maxc cmds := by
   rintro s v cs prev ⟨_, run⟩ p c rest n a get _ ha
-  obtain ⟨_, q⟩ := pending hinit inputs total run _ (List.mem_of_getElem? get)
-  exact (begin_agrees total (IReach.good hinit ⟨_, run⟩).1 (q c (List.mem_cons_self ..)) ha).1
+  exact (begin_agrees total (IReach.good hinit ⟨_, run⟩).1 (run.idle_input hinit inputs total get) ha).1
 
 /-- The global checks used below. The finite table is evaluated just once
 for all starts. The target safety checks still concern reachable states. -/
