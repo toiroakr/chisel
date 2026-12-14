@@ -10,7 +10,8 @@ export type { InterleavingSafetyOptions, InterleavingSafetyProof } from "./lean-
 export { proveInterleavingCompletion } from "./lean-interleave.js";
 export type { InterleavingCompletionOptions, InterleavingCompletionProof } from "./lean-interleave.js";
 export { checkInterleavings } from "./interleave.js";
-export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
+export type { ExternalWrite } from "./external.js";
+export type { ExternalStep, InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { StateSpaceReport, StateSpaceField } from "./machine-space.js";
 export type { NamedCondition, Conditions, MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
 export { invariant, transition } from "./world.js";

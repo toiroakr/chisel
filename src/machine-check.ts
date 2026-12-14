@@ -1,3 +1,4 @@
+import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
 import { commandConstants } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
@@ -53,7 +54,7 @@ export interface MachineSpecification<State, Command> {
   readonly conditions: readonly NamedCondition[];
   readonly columns: readonly string[];
   readonly crashes: boolean;
-  readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number; readonly faults?: boolean };
+  readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number; readonly faults?: boolean; readonly external?: readonly ExternalWrite<State>[] };
   // Names that may be exchanged for one another (`checkMachine` keeps one state of each orbit).
   readonly symmetry?: readonly Symmetry[];
   // State fields that hold a coarse machine's state in place of a detailed one's (`assumes`): `checkMachine` also checks the refinement and says what its result depends on.
@@ -167,7 +168,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   readonly crashes?: boolean;
   // Also check copies of the machine running at once on one shared state (`checkInterleavings`),
   // one copy per command listed.
-  readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number; readonly faults?: boolean };
+  readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number; readonly faults?: boolean; readonly external?: readonly ExternalWrite<NoInfer<State>>[] };
   // Interchangeable names, as `{ names: ["A", "B", "C"], keys: ["tables"], values: ["current"], commands: ["table"] }`: the keys of the object at the
   // state path `tables`, the string at the state path `current` and the string at the command path `table` are each one of the names, and exchanging
   // them (every permutation of `names`) gives a state, a command and an update that behave the same. `checkMachine` explores one state of each orbit
@@ -229,6 +230,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   if (properties.interleavings !== undefined) {
     if (properties.interleavings.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
     if (properties.interleavings.starts?.length === 0) throw new SpecificationError(`Machine ${machine.name} has no state to start from`);
+    externalWrites(machine.state, properties.interleavings.external);
     properties.interleavings.starts?.forEach((start, index) => {
       const parsed = machine.state.parse(start);
       if (!parsed.success) throw new SpecificationError(`Start ${index}: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);

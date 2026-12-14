@@ -193,9 +193,12 @@ of canonical records. `EffectTrace.Compatible` checks that translated record com
 defined answer for each region state and edge source. The target of each edge is the supplied record
 encoded with `encFields`. Both runners share the edge index, atomic replacement and version increment.
 The certificate assumes the list covers the environment writes of interest. It cannot infer external
-writes or prove that a storage system invalidates stale readers. The bounded native and printed TLA+
-checks take no environment input.
-The emitted fault actions in TLA+ are checked by finite scheduler and graph comparison. The Lean reader
+writes or prove that a storage system invalidates stale readers. Both finite explorers accept the same external
+pairs. They set the version to one and invalidate every snapshot by setting its read version to
+zero after an external write. `EffectTrace.ClockGuarantee` proves that this change preserves replay
+of both Lean models, including the rejection of invalid choices. It covers version comparisons,
+not machine integer overflow, implementation limits or termination. The native and printed actions
+for faults and external writes are checked by finite scheduler and labeled graph comparison. The Lean reader
 of printed interleaving modules covers the default actions only.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.

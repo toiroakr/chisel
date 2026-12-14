@@ -415,4 +415,189 @@ theorem mixed_schedules (h : MixedGuarantee m env region) {s : Rec} {qs : List (
     simp only [admits, (h.2 s hs qs known events).1, Option.isSome_map]
   exact ⟨eq, fun _ => by rw [eq]⟩
 
+/-! ## Finite clocks for repeatable external writes
+
+A successful external event makes every retained snapshot stale. The
+explorers restart the clock at one and set all read versions to zero.
+Subtracting a common offset (saturating at zero) relates these clocks
+to the unbounded version above. Only equality to the current clock
+is observable. -/
+
+def shiftCopy {α} (d : Nat) (cp : Copy α) : Copy α :=
+  { cp with version := cp.version - d }
+
+def shift {α} (d : Nat) (x : Config α) : Config α :=
+  { x with version := x.version - d, copies := x.copies.map (shiftCopy d) }
+
+def restart {α} (x : Config α) : Config α :=
+  { x with version := 1, copies := x.copies.map fun cp => { cp with version := 0 } }
+
+def compact {α} (drive : Config α → Event → Option (Config α)) (x : Config α) (a : Event) :=
+  match a with
+  | .localStep _ => drive x a
+  | .external _ => (drive x a).map restart
+
+private theorem shift_advance {α} (d : Nat) (x : Config α) (ok : d ≤ x.version)
+    (p : Nat) (q rest : List α) (s : α) (v pc : Nat) (a : Move α) :
+    advance (shift d x) p q rest s (v - d) pc a =
+      shift d (advance x p q rest s v pc a) := by
+  have add (n : Nat) : x.version - d + n = x.version + n - d := by omega
+  cases h : a.more <;> simp [advance, shift, shiftCopy, h, List.map_set, add]
+
+private theorem shift_step {α} (r : Runner α) (d : Nat) (x : Config α)
+    (ok : d = 0 ∨ d < x.version) (a : Choice) :
+    step r (shift d x) a = (step r x a).map (shift d) := by
+  cases get : x.copies[a.1]? with
+  | none => simp [step, shift, get]
+  | some cp =>
+    cases hq : cp.queue with
+    | nil => simp [step, shift, get, shiftCopy, hq]
+    | cons c rest =>
+      let s := if cp.pc == 0 then x.state else cp.origin
+      let v := if cp.pc == 0 then x.version else cp.version
+      have same : (v - d != x.version - d) = (v != x.version) := by
+        apply Bool.eq_iff_iff.mpr
+        simp only [bne_iff_ne]
+        omega
+      have sub : (if cp.pc == 0 then x.version - d else cp.version - d) = v - d := by
+        unfold v
+        split <;> rfl
+      simp only [step, shift, List.getElem?_map, get, Option.map_some, bindSome, shiftCopy, hq, sub, same]
+      cases ht : r s c x.state (v != x.version) with
+      | none => simp
+      | some table =>
+        simp only [bindSome]
+        cases hp : table[cp.pc]? with
+        | none => simp
+        | some slot =>
+          cases hm : slot[a.2]? with
+          | none => simp [hm]
+          | some move =>
+            simp only [bindSome, hm]
+            exact congrArg some (shift_advance d x (by omega) a.1 (c :: rest) rest s v cp.pc move)
+
+private theorem shift_event {α} (r : Runner α) (same : α → α → Option Bool)
+    (edges : Edges α) (x : Config α) (d : Nat) (ok : d = 0 ∨ d < x.version)
+    (past : ∀ cp ∈ x.copies, cp.version ≤ x.version) (a : Event) :
+    compact (eventStep r same edges) (shift d x) a =
+      (eventStep r same edges x a).map (shift (match a with
+        | .localStep _ => d
+        | .external _ => x.version)) := by
+  cases a with
+  | localStep c => exact shift_step r d x ok c
+  | external i =>
+    have eq (t : α) : restart (interfere (shift d x) t) = shift x.version (interfere x t) := by
+      simp [restart, shift, interfere, List.map_map]
+      intro cp mem
+      simp [shiftCopy, Nat.sub_eq_zero_of_le (past cp mem)]
+    cases get : edges[i]? with
+    | none => simp [compact, eventStep, get]
+    | some e =>
+      have st : (shift d x).state = x.state := rfl
+      cases he : same x.state e.1 with
+      | none => simp [compact, eventStep, get, st, he]
+      | some b => cases b <;> simp [compact, eventStep, get, st, he, eq]
+
+/-- One offset witnesses agreement of both compact executions with the
+absolute clock, including invalid choices, all moves, and queue contents. -/
+def ClockGuarantee (m : Machine) (env : Safety.Environment) (region : List Rec) : Prop :=
+  ∀ s ∈ region, ∀ qs : List (List Rec), (∀ q ∈ qs, ∀ c ∈ q, c ∈ m.commands) →
+    ∀ events : List Event,
+      let x := initial s qs
+      let result := events.foldlM (mixedSource m env) x
+      ∃ d, events.foldlM (compact (mixedSource m env)) x = result.map (shift d) ∧
+        events.foldlM (compact (mixedTarget m.translate (encEdges env))) x.enc =
+          result.map (fun y => shift d y.enc) ∧
+        ∀ y, result = some y → d = 0 ∨ d < y.version
+
+private theorem next_clock {α} (r : Runner α) (same : α → α → Option Bool)
+    (edges : Edges α) (x y : Config α) (d : Nat) (ok : d = 0 ∨ d < x.version)
+    (a : Event) (h : eventStep r same edges x a = some y) :
+    let z := match a with
+      | .localStep _ => d
+      | .external _ => x.version
+    z = 0 ∨ z < y.version := by
+  cases a with
+  | external i =>
+    simp only [eventStep] at h
+    cases he : edges[i]? with
+    | none => simp [he] at h
+    | some e =>
+      cases hv : same x.state e.1 with
+      | none => simp [he, hv] at h
+      | some b =>
+        cases b <;> simp [he, hv] at h
+        subst y
+        exact Or.inr (Nat.lt_succ_self _)
+  | localStep c =>
+    change step r x c = some y at h
+    cases get : x.copies[c.1]? with
+    | none => simp [step, get] at h
+    | some cp =>
+      cases hq : cp.queue with
+      | nil => simp [step, get, hq] at h
+      | cons cmd rest =>
+        simp only [step, get, bindSome, hq] at h
+        simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+        obtain ⟨_, _, _, _, _, _, rfl⟩ := h
+        exact ok.imp_right fun lt => Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _)
+
+private theorem replay_clock (valid : Safety.Valid m env region) (rows : Rows m region)
+    (compat : Compatible env region) (events : List Event) (x : Config Rec) (good : Good m region x)
+    (d : Nat) (ok : d = 0 ∨ d < x.version) :
+    let src := mixedSource m env
+    let tgt := mixedTarget m.translate (encEdges env)
+    ∃ b, events.foldlM (compact src) (shift d x) = (events.foldlM src x).map (shift b) ∧
+      events.foldlM (compact tgt) (shift d x.enc) =
+        (events.foldlM src x).map (fun y => shift b y.enc) ∧
+      ∀ y, events.foldlM src x = some y → b = 0 ∨ b < y.version := by
+  intro src tgt
+  induction events generalizing x d with
+  | nil => exact ⟨d, rfl, rfl, fun y hy => Option.some.inj hy ▸ ok⟩
+  | cons a rest ih =>
+    obtain ⟨agree, ready⟩ := event_ok valid rows compat x good a
+    have past : ∀ cp ∈ x.copies, cp.version ≤ x.version := fun cp hp => (good.2 cp hp).2.2.1
+    have past' : ∀ cp ∈ x.enc.copies, cp.version ≤ x.enc.version := by
+      intro cp hp
+      obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hp
+      exact past z hz
+    have left := shift_event (source m) matchesSource env x d ok past a
+    have right := shift_event (target m.translate) matchesTarget (encEdges env) x.enc d ok past' a
+    change compact src _ a = (src x a).map _ at left
+    change compact tgt _ a = (tgt x.enc a).map _ at right
+    change tgt x.enc a = (src x a).map Config.enc at agree
+    simp only [List.foldlM_cons, left, right, agree]
+    cases h : src x a with
+    | none => exact ⟨0, rfl, rfl, by simp⟩
+    | some y =>
+      have next := next_clock (source m) matchesSource env x y d ok a h
+      cases a <;> exact ih y (ready y h) _ next
+
+theorem clock_sound (valid : Safety.Valid m env region) (rows : Rows m region)
+    (compat : Compatible env region) : ClockGuarantee m env region := by
+  intro s hs qs known events
+  have zero {α} (z : Config α) : shift 0 z = z := by
+    simp [shift, show shiftCopy (α := α) 0 = id from rfl]
+  simpa only [zero] using
+    replay_clock valid rows compat events _ (initial_good hs known) 0 (Or.inl rfl)
+
+theorem compact_schedules (h : ClockGuarantee m env region) {s : Rec} {qs : List (List Rec)}
+    (hs : s ∈ region) (known : ∀ q ∈ qs, ∀ c ∈ q, c ∈ m.commands) :
+    let original := admits (mixedSource m env) (initial s qs)
+    let src := admits (compact (mixedSource m env)) (initial s qs)
+    let tgt := admits (compact (mixedTarget m.translate (encEdges env))) (initial s qs).enc
+    original = src ∧ original = tgt ∧
+      (∀ ticks, FairMixed src ticks ↔ FairMixed tgt ticks) := by
+  have left : admits (mixedSource m env) (initial s qs) =
+      admits (compact (mixedSource m env)) (initial s qs) := by
+    funext events
+    obtain ⟨_, eq, _⟩ := h s hs qs known events
+    simp only [admits, eq, Option.isSome_map]
+  have right : admits (mixedSource m env) (initial s qs) =
+      admits (compact (mixedTarget m.translate (encEdges env))) (initial s qs).enc := by
+    funext events
+    obtain ⟨_, _, eq, _⟩ := h s hs qs known events
+    simp only [admits, eq, Option.isSome_map]
+  exact ⟨left, right, fun _ => by rw [← left, ← right]⟩
+
 end ChiselTla.EffectTrace
