@@ -89,6 +89,29 @@ describe("named conditions", () => {
   it("refuses a condition with no name", () => {
     expect(() => v.specifyMachine(shopMachine(), { conditions: { " ": state => state.paid.$eq(false) } })).toThrow("has a condition with no name");
   });
+
+  it("refuses a name a line break, a tab or a doubled space would change on its way to the diagram, since two names could then read alike", () => {
+    for (const name of ["two\nlines", "tab\tseparated", "doubled  space", " leading", "trailing "]) {
+      expect(() => v.specifyMachine(shopMachine(), { conditions: { [name]: state => state.paid.$eq(false) } })).toThrow("with a line break, a tab, a doubled space, or a space at either end");
+    }
+  });
+
+  it("refuses a condition that is not a comparison, since a definition could not say what it stands for", () => {
+    expect(() => v.specifyMachine(shopMachine(), { conditions: { "is paid": (state: never) => (state as { paid: unknown }).paid } as never })).toThrow("condition is paid must be a comparison");
+  });
+
+  it("words a name that starts with state. as it was written, in the arrow and in the table", () => {
+    const diagram = drawn(v.diagramMachine(v.specifyMachine(shopMachine(), { conditions: { "state.stock is missing": (state: Term) => state.stocked.$eq(false) } }), { view: byStep }));
+    expect(readable(diagram.text)).toMatch(/advance \[state\.stock is missing\]/);
+    expect(diagram.definitions[0]!.name).toBe("state.stock is missing");
+  });
+});
+
+describe("a line break in a comment", () => {
+  it("makes each physical line of a comment a comment of its own", async () => {
+    const { dotCommentLines } = await import("../src/diagram.js");
+    expect(dotCommentLines("a\nb\r\nc")).toStrictEqual(["    // a", "    // b", "    // c"]);
+  });
 });
 
 describe("conditions as a structure", () => {
@@ -181,6 +204,25 @@ describe("exclusive and exhaustive arrows", () => {
     const diagram = drawn(v.diagramMachine(v.specifyMachine(machine, {}), { view: byStep, guardLimit: 25 }));
     expect(diagram.checks[0]!.uncovered.count).toBeGreaterThan(0);
     expect(diagram.notes.some(note => /no condition drawn on an arrow holds for/.test(note) && note.includes("for example"))).toBe(true);
+  });
+
+  it("counts a state where the command changes nothing as overlapping, where an arrow's condition holds for it too", () => {
+    const State = c.object({ step: c.enum(["start", "a", "b"] as const), f: c.enum(["x", "y"] as const), g: c.boolean() });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const machine = c.machine("stay", {
+      state: State, command: Command,
+      initial: (["x", "y"] as const).flatMap(f => [true, false].map(g => ({ step: "start" as const, f, g }))),
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({
+          state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.g.$eq(false), "start", c.choose<S["step"]>(state.f.$eq("x"), "a", "b")), state.step), f: state.f, g: state.g },
+          commands: [],
+        }),
+      } as never),
+    });
+    const diagram = drawn(v.diagramMachine(v.specifyMachine(machine, {}), { view: byStep }));
+    expect(diagram.checks[0]!.overlap.count).toBe(2);
+    expect(diagram.notes.some(note => note.includes("changes nothing") && note.includes("g=false"))).toBe(true);
   });
 
   it("checks nothing for a box whose command has one arrow", () => {

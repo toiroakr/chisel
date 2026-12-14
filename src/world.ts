@@ -506,8 +506,11 @@ const RULE_KINDS = new Set(["compare", "relation", "all", "any", "and", "or", "n
 
 // A rule is read as a guard reads it; anything else is evaluated as a model
 // expression and must answer a boolean.
+// A rule (a comparison or a combination of them), as against a model expression, which `checks` interprets.
+export const isRuleOnly = (condition: unknown): boolean => typeof condition === "object" && condition !== null && nodeOf(condition) === undefined && RULE_KINDS.has((condition as { kind?: string }).kind ?? "");
+
 export function checks(condition: unknown, scope: unknown): boolean {
-  if (typeof condition === "object" && condition !== null && nodeOf(condition) === undefined && RULE_KINDS.has((condition as { kind?: string }).kind ?? "")) {
+  if (isRuleOnly(condition)) {
     return holds(condition as Rule, scope);
   }
   const value = interpret(condition, scope);

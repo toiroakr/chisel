@@ -12,7 +12,7 @@ import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
-import { checks, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
+import { checks, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
@@ -194,8 +194,12 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   const conditions: NamedCondition[] = [];
   for (const [name, condition] of Object.entries(properties.conditions ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
     if (name.trim() === "") throw new SpecificationError(`Machine ${machine.name} has a condition with no name`);
+    // A name is drawn on an arrow with its white space collapsed, so two names that differ only there would read alike, and a line break would end a `//` comment line of the diagram.
+    if (name !== name.replace(/\s+/g, " ").trim()) throw new SpecificationError(`Machine ${machine.name} names condition ${JSON.stringify(name)} with a line break, a tab, a doubled space, or a space at either end`);
     registerAt();
-    conditions.push({ name, holds: condition(rootTerm("state"), rootTerm("command")) });
+    const holds = condition(rootTerm("state"), rootTerm("command"));
+    if (!isRuleOnly(holds)) throw new SpecificationError(`Machine ${machine.name} condition ${name} must be a comparison, such as state.paid.$eq(true), or a combination of them`);
+    conditions.push({ name, holds });
   }
   const requires: Record<string, unknown> = {};
   for (const [tag, precondition] of Object.entries(properties.requires ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
