@@ -449,7 +449,8 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     });
     const proof = await proveInterleavingSafety(machine, [safe], { lean, external: [{ before: ready, after: done }] });
     expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
-    if (proof.status === "proved") expect(proof.region).toEqual([ready, done]);
+    expect(proof.source).toContain("theorem mixedTraces : EffectTrace.MixedGuarantee model environment region");
+    if (proof.status === "proved") expect(proof.region).toStrictEqual([ready, done]);
     expect(await proveInterleavingSafety(machine, [safe], {
       external: [{ before: done, after: bad }, { before: ready, after: done }],
     })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("never bad") });

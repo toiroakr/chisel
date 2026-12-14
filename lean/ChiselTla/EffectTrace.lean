@@ -9,7 +9,7 @@ local instance : DecidableEq Rec := recEq
 local instance : DecidableEq TRec := Closure.recordEq
 
 inductive Action where
-  | direct | read | write | refused | failed | crashed | writeCrash
+  | direct | read | write | refused | failed | crashed | writeCrash | external
   deriving DecidableEq
 
 structure Move (α : Type) where
@@ -265,14 +265,17 @@ def Guarantee (m : Machine) (region : List Rec) : Prop :=
       replay (target m.translate) start.enc choices = result.map Config.enc ∧
       ∀ y, result = some y → Good m region y ∧ Safety.Holds m y.state
 
+private theorem initial_good {s : Rec} {qs : List (List Rec)} (hs : s ∈ region)
+    (known : ∀ q ∈ qs, ∀ c ∈ q, c ∈ m.commands) : Good m region (initial s qs) := by
+  refine ⟨hs, ?_⟩
+  intro cp hp
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+  exact ⟨known q hq, hs, Nat.le_refl _, fun _ => rfl⟩
+
 theorem sound {env} (valid : Safety.Valid m env region) (rows : Rows m region) : Guarantee m region := by
   refine ⟨fun s hs => (valid.2.2.2.1 s hs).2, ?_⟩
   intro s hs qs known choices
-  have start : Good m region (initial s qs) := by
-    refine ⟨hs, ?_⟩
-    intro cp hp
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    exact ⟨known q hq, hs, Nat.le_refl _, fun _ => rfl⟩
+  have start := initial_good hs known
   obtain ⟨agree, good⟩ := replay_ok rows _ start choices
   exact ⟨agree, fun y hy => ⟨good y hy, (valid.2.2.2.2.2.2 _ (good y hy).1).2.1⟩⟩
 
@@ -292,5 +295,124 @@ theorem schedules (h : Guarantee m region) {s : Rec} {qs : List (List Rec)} (hs 
     funext choices
     simp only [allowed, (h.2 s hs qs known choices).1, Option.isSome_map]
   exact ⟨eq, fun _ => by rw [eq], fun _ => by rw [eq]⟩
+
+/-! Interference by a supplied environment. Each event selects a copy's
+decision or the index of a permitted atomic write. External writes have
+no queue and always advance the version, even if the value is unchanged. -/
+
+inductive Event where
+  | localStep (choice : Choice)
+  | external (index : Nat)
+
+abbrev Edges (α : Type) := List (α × α)
+
+def encEdges (env : Safety.Environment) : Edges TRec :=
+  env.map fun (s, t) => (encFields s, encFields t)
+
+def matchesSource (s t : Rec) : Option Bool := some (decide (s = t))
+
+def matchesTarget (s t : TRec) : Option Bool :=
+  TVal.same (TVal.ofRec s) (TVal.ofRec t)
+
+def Compatible (env : Safety.Environment) (region : List Rec) : Prop :=
+  ∀ s ∈ region, ∀ e ∈ env,
+    matchesTarget (encFields s) (encFields e.1) = matchesSource s e.1
+
+instance (env region) : Decidable (Compatible env region) := by
+  unfold Compatible
+  infer_instance
+
+def interfere {α} (x : Config α) (t : α) : Config α :=
+  ⟨t, x.version + 1, x.copies, ⟨.external, t, true, false, []⟩ :: x.history⟩
+
+def eventStep {α} (r : Runner α) (same : α → α → Option Bool) (env : Edges α)
+    (x : Config α) : Event → Option (Config α)
+  | .localStep a => step r x a
+  | .external i => do
+    let e ← env[i]?
+    if ← same x.state e.1 then some (interfere x e.2) else none
+
+def mixedSource (m : Machine) (env : Safety.Environment) :=
+  eventStep (source m) matchesSource env
+
+def mixedTarget (tm : TMachine) (env : Edges TRec) :=
+  eventStep (target tm) matchesTarget env
+
+variable {env : Safety.Environment}
+
+private theorem event_ok (valid : Safety.Valid m env region) (rows : Rows m region)
+    (compat : Compatible env region) (x : Config Rec) (hx : Good m region x) (a : Event) :
+    mixedTarget m.translate (encEdges env) x.enc a =
+      (mixedSource m env x a).map Config.enc ∧
+    ∀ y, mixedSource m env x a = some y → Good m region y := by
+  cases a with
+  | localStep a => exact step_ok rows x hx a
+  | external i =>
+    cases get : env[i]? with
+    | none => simp [mixedTarget, mixedSource, eventStep, encEdges, get]
+    | some e =>
+      have member := List.mem_of_getElem? get
+      have eq := compat _ hx.1 _ member
+      simp only [mixedTarget, mixedSource, eventStep, encEdges, Config.enc, List.getElem?_map,
+        get, Option.map_some, bindSome, eq, matchesSource]
+      by_cases h : x.state = e.1
+      · have inside := valid.2.2.2.2.2.1 e member (h ▸ hx.1)
+        simp [h, interfere, Config.enc, Move.enc]
+        refine ⟨inside, ?_⟩
+        intro cp hp
+        obtain ⟨known, origin, le, _⟩ := hx.2 cp hp
+        exact ⟨known, origin, Nat.le_succ_of_le le,
+          fun he => (Nat.ne_of_lt (Nat.lt_succ_of_le le) he).elim⟩
+      · simp [h]
+
+/-- Includes rejection of out-of-range edge indices and writes whose
+precondition is false. There is no obligation to schedule an external write. -/
+def MixedGuarantee (m : Machine) (env : Safety.Environment) (region : List Rec) : Prop :=
+  (∀ s ∈ m.initial, s ∈ region) ∧
+  ∀ s ∈ region, ∀ qs : List (List Rec), (∀ q ∈ qs, ∀ c ∈ q, c ∈ m.commands) →
+    ∀ events : List Event,
+      let start := initial s qs
+      let result := events.foldlM (mixedSource m env) start
+      events.foldlM (mixedTarget m.translate (encEdges env)) start.enc = result.map Config.enc ∧
+      ∀ y, result = some y → Good m region y ∧ Safety.Holds m y.state
+
+theorem mixed_sound (valid : Safety.Valid m env region) (rows : Rows m region)
+    (compat : Compatible env region) : MixedGuarantee m env region := by
+  refine ⟨fun s hs => (valid.2.2.2.1 s hs).2, ?_⟩
+  intro s hs qs known events
+  have good := initial_good hs known
+  generalize initial s qs = x at good ⊢
+  induction events generalizing x with
+  | nil =>
+    exact ⟨rfl, fun y hy => Option.some.inj hy ▸ ⟨good, (valid.2.2.2.2.2.2 _ good.1).2.1⟩⟩
+  | cons a rest ih =>
+    obtain ⟨agree, ready⟩ := event_ok valid rows compat x good a
+    simp only [List.foldlM_cons, agree]
+    cases h : mixedSource m env x a with
+    | none => simp
+    | some y => exact ih y (ready y h)
+
+def admits {α} (drive : Config α → Event → Option (Config α)) (x : Config α)
+    (events : List Event) : Prop :=
+  (events.foldlM drive x).isSome = true
+
+/-- An idle tick has no event. Only local steps can discharge the fairness
+obligation of a continuously enabled copy. External inputs are optional. -/
+def FairMixed (legal : List Event → Prop) (ticks : Nat → Option Event) : Prop :=
+  let eventsAt := fun n => (List.range n).filterMap ticks
+  (∀ n, legal (eventsAt n)) ∧
+  ∀ p n, (∀ k ≥ n, ∃ a, legal (eventsAt k ++ [.localStep (p, a)])) →
+    ∃ k ≥ n, ∃ a, ticks k = some (.localStep (p, a))
+
+theorem mixed_schedules (h : MixedGuarantee m env region) {s : Rec} {qs : List (List Rec)}
+    (hs : s ∈ region) (known : ∀ q ∈ qs, ∀ c ∈ q, c ∈ m.commands) :
+    let src := admits (mixedSource m env) (initial s qs)
+    let tgt := admits (mixedTarget m.translate (encEdges env)) (initial s qs).enc
+    src = tgt ∧ (∀ ticks, FairMixed src ticks ↔ FairMixed tgt ticks) := by
+  have eq : admits (mixedSource m env) (initial s qs) =
+      admits (mixedTarget m.translate (encEdges env)) (initial s qs).enc := by
+    funext events
+    simp only [admits, (h.2 s hs qs known events).1, Option.isSome_map]
+  exact ⟨eq, fun _ => by rw [eq]⟩
 
 end ChiselTla.EffectTrace

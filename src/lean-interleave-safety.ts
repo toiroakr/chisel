@@ -15,7 +15,7 @@ import type { Invariant } from "./world.js";
 
 export interface InterleavingSafetyOptions<State> extends Pick<LeanOptions, "lean" | "timeoutMs"> {
   readonly domainLimit?: number;
-  /** Atomic changes the environment can make between any two steps. */
+  /** Atomic environment writes allowed between any two steps. Even an equal-value write invalidates earlier reads. */
   readonly external?: readonly { readonly before: State; readonly after: State }[];
 }
 
@@ -316,14 +316,16 @@ def region : List Rec := ${list([...region].map(state))}
 ${matches.join("\n")}
 
 theorem verified : Safety.Guarantee model environment ∧ FaultTrace.Guarantee model region ∧
-    EffectTrace.Guarantee model region := by
+    EffectTrace.Guarantee model region ∧ EffectTrace.MixedGuarantee model environment region := by
   have valid : Safety.Valid model environment region := by decide
+  have rows : EffectTrace.Rows model region := by decide
   exact ⟨Safety.sound (by decide) valid (by decide), FaultTrace.sound valid (by decide),
-    EffectTrace.sound valid (by decide)⟩
+    EffectTrace.sound valid rows, EffectTrace.mixed_sound valid rows (by decide)⟩
 
 theorem safety : Safety.Guarantee model environment := verified.1
 theorem faultTraces : FaultTrace.Guarantee model region := verified.2.1
-theorem effectTraces : EffectTrace.Guarantee model region := verified.2.2
+theorem effectTraces : EffectTrace.Guarantee model region := verified.2.2.1
+theorem mixedTraces : EffectTrace.MixedGuarantee model environment region := verified.2.2.2
 
 #print axioms verified
 end Generated

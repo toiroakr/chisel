@@ -63,6 +63,7 @@ run_cmd do
       ``ChiselTla.ifair_exists_from_start,
       ``ChiselTla.IRun.replays, ``ChiselTla.IRun.deterministic, ``ChiselTla.tireplay_from_start,
       ``ChiselTla.Closure.target_ok, ``ChiselTla.CompletionChecks.ofClosed,
+      ``ChiselTla.EffectTrace.mixed_sound, ``ChiselTla.EffectTrace.mixed_schedules,
       ``ChiselTla.EffectTrace.sound, ``ChiselTla.EffectTrace.schedules,
       ``ChiselTla.FaultTrace.sound, ``ChiselTla.Safety.sound, ``ChiselTla.Safety.replay_from_start, ``ChiselTla.Safety.fair_iff,
       ``ChiselTla.Safety.maximal_iff, ``ChiselTla.Certificate.sound, ``ChiselTla.Certificate.rankedSound, ``ChiselTla.checkedReplay_iff] do

@@ -424,18 +424,26 @@ describe("chisel machines", () => {
     }
   });
 
-  it("simulates a machine with a seed, never answers held, and prints how to reproduce it", async () => {
+  it("reproduces the same machine counterexample with the same seed", async () => {
     const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const broken = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
     expect(broken.exitCode).toBe(1);
     expect(JSON.parse(stdoutOf(broken))).toMatchObject([{ name: "big counter", status: "broken", seed: 1, reproduce: "Use seed=1 to reproduce",
       counterexample: { start: 0, reason: "Invariant below 3 failed" } }]);
     expect(JSON.parse(stdoutOf(broken))[0].counterexample.commands).toStrictEqual(["inc", "inc", "inc"]);
+    const same = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
+    expect(stdoutOf(same)).toBe(stdoutOf(broken));
+  });
+
+  it("reports the shortened simulation trace in JSON and text", async () => {
+    const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const long = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "50", "--json"]);
     expect(JSON.parse(stdoutOf(long))[0]).toMatchObject({ shrunk: { to: 3 }, counterexample: { commands: ["inc", "inc", "inc"] } });
     expect(stdoutOf(await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "50"]))).toMatch(/shrunk from \d+ to 3 commands/);
-    const same = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);
-    expect(stdoutOf(same)).toBe(stdoutOf(broken));
+  });
+
+  it("reports a simulation without violations as undetermined and prints the seed", async () => {
+    const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const text = stdoutOf(await run(["model-check", file, "--simulate", "--runs", "2", "--steps", "1"]));
     expect(text).toContain("big counter: undetermined (2 runs, 2 steps)");
     expect(text).toContain("sampled 2 runs, no violation");

@@ -187,7 +187,14 @@ grows quadratically in the region size. The checker treats a declared recovery a
 write. A failure without recovery preserves the current state. Only the last write admits a simultaneous
 crash, since a crash before the next effect covers other boundaries. The history records moves in reverse.
 `EffectTrace.schedules` derives weak fairness equivalence from the same legal prefixes, with no fairness
-requirement on the choice of fault. External edges retain the `Safety.Reach` invariant guarantee only.
+requirement on the choice of fault.
+`EffectTrace.MixedGuarantee` includes the supplied environment edges in replay. The source uses equality
+of canonical records. `EffectTrace.Compatible` checks that translated record comparison gives the same
+defined answer for each region state and edge source. The target of each edge is the supplied record
+encoded with `encFields`. Both runners share the edge index, atomic replacement and version increment.
+The certificate assumes the list covers the environment writes of interest. It cannot infer external
+writes or prove that a storage system invalidates stale readers. The bounded native and printed TLA+
+checks take no environment input.
 The emitted fault actions in TLA+ are checked by finite scheduler and graph comparison. The Lean reader
 of printed interleaving modules covers the default actions only.
 
