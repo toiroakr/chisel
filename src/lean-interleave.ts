@@ -36,14 +36,14 @@ const state = (i: number) => `s${i}`;
 function library(safety = false): string {
   const modules = ["Core", "Equal", "Agree", "Machine", "Sound", "Run", "Interleave",
     "Schedule", "Completion", "InterleaveClosure", "Certificate"];
-  if (safety) modules.push("Safety");
+  if (safety) modules.push("InterleaveReplay", "Safety");
   return modules.map(name =>
     readFileSync(new URL(`../lean/ChiselTla/${name}.lean`, import.meta.url), "utf8")
       .replace(/^import ChiselTla\.\w+$/gm, "")).join("\n");
 }
 
-function exhaustive<T>(schema: unknown, limit: number, name: string): T[] {
-  const domain = domainOf(schema as AnySchema, limit);
+function exhaustive<T>(schema: unknown, limit: number, name: "state" | "command"): T[] {
+  const domain = domainOf(schema as AnySchema, limit, [], { signedZero: name === "command" });
   if (!domain.exhaustive || !domain.values.length) throw new Error(`Need a nonempty exhaustive ${name} domain within domainLimit (${limit})`);
   return domain.values as T[];
 }
@@ -231,7 +231,8 @@ export async function proveInterleavingCompletion<State, Command>(machine: Machi
     const states = exhaustive<State>(machine.state, limit, "state");
     const commands = exhaustive<Command>(machine.command, limit, "command");
     const records = states.map(s => record(s, keys));
-    const starts = listedStarts(machine, "proveInterleavingCompletion", limit).map(s => index(states, s, "Initial state"));
+    const initial = listedStarts(machine, "proveInterleavingCompletion", limit, { signedZero: true });
+    const starts = initial.map(s => index(states, s, "Initial state"));
     if (!starts.length) throw new Error("No initial states");
     const table = commands.map((command, c) => states.map((s0, s): Row => {
       const answer = evaluateCommand(machine, s0, command);

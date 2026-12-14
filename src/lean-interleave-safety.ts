@@ -162,18 +162,6 @@ function compile<C>(update: unknown, keys: string[], schema: Schema<C>, domain: 
   emit := ${emit}`;
 }
 
-// Integer domains list +0 once. An input parser that also preserves -0
-// would hide a distinct write from the Lean integer model.
-function rejectSignedZero<T>(schema: Schema<T>, values: readonly T[], label: string) {
-  for (const value of values) for (const [key, item] of Object.entries(object(value))) {
-    if (item !== 0) continue;
-    const parsed = schema.parse({ ...value, [key]: -0 });
-    if (parsed.success && Object.is(object(parsed.value)[key], -0)) {
-      throw new Error(`${label} field ${key} accepts -0, which can change inferred writes`);
-    }
-  }
-}
-
 type StateIndex<S> = (value: S, label: string) => number;
 
 function stateIndex<S>(states: S[], keys: string[]): StateIndex<S> {
@@ -271,7 +259,7 @@ def region : List Rec := ${list([...region].map(state))}
 ${matches.join("\n")}
 
 theorem safety : Safety.Guarantee model environment :=
-  Safety.sound (region := region) (by decide) (by decide)
+  Safety.sound (region := region) (by decide) (by decide) (by decide)
 
 #print axioms safety
 end Generated
@@ -292,9 +280,10 @@ export async function proveInterleavingSafety<S, C>(machine: Machine<S, C>, laws
     const keys = Object.keys((machine.state as { shape?: object }).shape ?? {});
     if (!keys.length || keys.includes("__proto__")) throw new Error("Expected a nonempty record state without __proto__");
     const id = stateIndex(states, keys);
-    rejectSignedZero(machine.command, commands, "Command");
-    const initial = listedStarts(machine, "proveInterleavingSafety", limit);
-    if (machine.initialFrom) rejectSignedZero(machine.initialFrom.schema, initial, "Initial");
+    for (const command of commands) for (const [key, value] of Object.entries(object(command))) {
+      if (Object.is(value, -0)) throw new Error(`Command field ${key} accepts -0, which can change inferred writes`);
+    }
+    const initial = listedStarts(machine, "proveInterleavingSafety", limit, { signedZero: true });
     const starts = initial.map(s => id(s, "Initial state"));
     if (!starts.length) throw new Error("No initial states");
     const external = (options.external ?? []).map(({ before, after }) =>

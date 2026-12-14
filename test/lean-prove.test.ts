@@ -170,6 +170,44 @@ describe("proveInterleavingCompletion with the shared proveEquivalent Lean check
     }, { state: { set: false } }),
   });
 
+  withLean("assigns distinct command IDs to both signs of zero in nested inputs", async () => {
+    const zero = c.int().min(0).max(0);
+    const nested = c.machine("nested", {
+      state, command: c.object({ n: zero, xs: c.array(zero).min(1).max(1) }),
+      initial: [{ set: false }], update: s => ({ state: s }),
+    });
+    const proof = await proveInterleavingCompletion(nested, { lean });
+    expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+    if (proof.status === "proved") {
+      expect(proof.commands).toStrictEqual([
+        { n: 0, xs: [0] }, { n: 0, xs: [-0] }, { n: -0, xs: [0] }, { n: -0, xs: [-0] },
+      ]);
+    }
+  });
+
+  it("refuses a negative-zero state from a scalar command or a derived start", async () => {
+    const zero = c.int().min(0).max(0);
+    const point = c.object({ n: zero });
+    const copy = c.machine("copy", {
+      state: point, command: zero, initial: [{ n: 0 }], update: (_, n) => ({ state: { n } }),
+    });
+    expect(await proveInterleavingCompletion(copy, { lean: "/nonexistent/lean" })).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("Next state is outside"),
+    });
+    const pair = c.object({ n: zero, other: zero });
+    const derived = c.machine("derived", {
+      state: pair, command: c.object({}), initialFrom: { schema: pair, derive: { other: s => s.n } },
+      update: s => ({ state: s }),
+    });
+    expect(await proveInterleavingCompletion(derived, { lean: "/nonexistent/lean" })).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("Initial state is outside"),
+    });
+    const law = c.invariant<{ n: number; other: number }>("zero", s => s.n.$eq(0));
+    expect(await proveInterleavingSafety(derived, [law], { lean: "/nonexistent/lean" })).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("-0"),
+    });
+  });
+
   withLean("checks the generated table and arbitrary-copy theorem in the Lean kernel", async () => {
     const result = await proveInterleavingCompletion(job(true), { maxCommands: 2, allowRefusal: true });
     expect(result.status, result.status === "undetermined" ? result.reason : "").toBe("proved");

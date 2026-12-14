@@ -3,6 +3,7 @@ import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { check as checkTla } from "tla-ts";
 import { interleavingsToTla } from "../src/tla.js";
+import { signed } from "./fixtures/interleave-signed-zero.spec.js";
 import { validateTranslation } from "../src/tla-validate.js";
 
 const Stock = c.object({ stock: c.int().min(0).max(1), a: c.boolean(), b: c.boolean() });
@@ -37,6 +38,33 @@ describe("effects that write only what they change", () => {
 });
 
 describe("two copies of a command interleaving on one shared state", () => {
+  it("keeps both signs of zero when a stale write depends on the sign at the read", async () => {
+    const spec = signed;
+    const copies = spec.interleavings!.copies;
+    const positive = { n: 0, locked: false }, negative = { n: -0, locked: false };
+    expect(v.checkInterleavings(spec, { copies, starts: [positive] }).status).toBe("held");
+    for (const opts of [{}, { starts: [positive, negative] }, { starts: [negative, positive] }]) {
+      const result = v.checkInterleavings(spec, { copies, ...opts });
+      expect(result).toMatchObject({ status: "broken", counterexample: { start: negative } });
+    }
+    expect(await v.checkInterleavingsTla(spec, { copies })).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("negative zero"),
+    });
+    expect(() => interleavingsToTla(spec, { copies })).toThrow(/negative zero/);
+  });
+
+  it("keeps distinct terminal states even when their JSON is identical", () => {
+    const state = c.object({ n: c.int().min(0).max(0) });
+    const machine = c.machine("signs", {
+      state, command: c.object({}), initialFrom: { schema: state }, update: s => ({ state: s }),
+    });
+    const spec = v.specifyMachine(machine, { invariants: [] });
+    const report = v.checkInterleavings(spec, { copies: [{}] });
+    expect(report.status).toBe("held");
+    expect(report.terminals.map(t => t.state.n)).toStrictEqual([0, -0]);
+    expect(v.checkInterleavings(spec, { copies: [{}], maxStates: 2 }).status).toBe("undetermined");
+  });
+
   it("finds the lost update of a write that is not guarded, with the order of the steps", () => {
     const report = v.checkInterleavings(v.specifyMachine(shop(), { invariants: [once] }), { copies: both });
     expect(report).toMatchObject({ status: "broken", counterexample: { reason: "Invariant the last unit is sold once failed" } });
