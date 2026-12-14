@@ -4,8 +4,8 @@ import { interleavingInternals } from "./lean-interleave.js";
 import { STANDARD_AXIOMS } from "./lean-machine.js";
 import { leanInternals } from "./lean-prove.js";
 import type { LeanOptions } from "./lean-prove.js";
-import { evaluateCommand, positiveLimit } from "./machine.js";
-import type { Machine, EvaluatedCommand } from "./machine.js";
+import { evaluateCommand, MachineLimitError, positiveLimit, runMachine } from "./machine.js";
+import type { Machine, EvaluatedCommand, MachineStep } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { isTerm, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
@@ -209,6 +209,42 @@ function regionOf<S, C>(states: S[], id: StateIndex<S>, starts: number[], table:
   return region;
 }
 
+// Exercise the actual runner at every fault point. Stopping at the next
+// command boundary also works for cycles. A successful emission is the
+// only case where follow reaches that boundary with work outstanding.
+function observedOutcomes<S, C>(machine: Machine<S, C>, before: S, input: C, row: EvaluatedCommand<S, C>,
+  emits: string, id: StateIndex<S>): string {
+  const n = row.effects?.length ?? 0;
+  const expected = n ? 2 * n + 2 : 1;
+  // Visit one choice at a time so the generator never retains a quadratic
+  // collection of choice tapes and performed-effect prefixes.
+  return list(Array.from({ length: expected }, (_, i) => {
+    const pending = i === 0 && row.commands.length > 0;
+    let steps: readonly MachineStep<S, C>[];
+    try {
+      steps = runMachine(machine, before, input, {
+        maxCommands: 1,
+        dies: ({ completed }) => i === 2 * completed + 1,
+        fails: ({ index }) => i === 2 * index + 2,
+      }).steps;
+      if (pending) throw new Error("Expected pending work after a successful command");
+    } catch (error) {
+      if (!pending || !(error instanceof MachineLimitError)) throw error;
+      steps = error.steps;
+    }
+    if (steps.length !== 1) throw new Error("Could not observe a complete command at a fault boundary");
+    const step = steps[0]!;
+    const died = step.died !== undefined;
+    const failed = step.performed?.at(-1)?.outcome === "failed";
+    if (died !== (i % 2 === 1) || failed !== (i > 0 && i % 2 === 0) ||
+        (step.performed?.length ?? 0) !== (i === 0 ? n : Math.floor(i / 2)) ||
+        (died && step.died!.after !== Math.floor(i / 2))) {
+      throw new Error("Fault point disagrees with the command plan");
+    }
+    return `⟨${state(id(step.after, "Runtime outcome"))}, ${i === 0 ? emits : "[]"}, ${failed || died}, ${died}⟩`;
+  }));
+}
+
 function proofSource<S, C>(machine: Machine<S, C>, laws: readonly Invariant[], states: S[], commands: C[],
   starts: number[], external: (readonly [number, number])[], table: EvaluatedCommand<S, C>[][], region: Set<number>,
   keys: string[], id: StateIndex<S>): string {
@@ -228,7 +264,8 @@ function proofSource<S, C>(machine: Machine<S, C>, laws: readonly Invariant[], s
         ...(e.failure === undefined ? [] : [state(id(e.failure, "Failure state"))])]);
       matches.push(`example : model.ians ${args} = some (${answer}) := by rfl`,
         `example : model.translate.tians (encFields ${state(s)}) (encFields ${command(c)}) = some (IAns.enc (${answer})) := by rfl`,
-        `example : Safety.outcomes model ${args} = ${list(outcomes)} := by rfl`);
+        `example : Safety.outcomes model ${args} = ${list(outcomes)} := by rfl`,
+        `example : FaultTrace.source model ${args} = ${observedOutcomes(machine, states[s]!, commands[c]!, row, emits, id)} := by rfl`);
     }
     for (const [i, law] of laws.entries()) {
       const result = checks(law.holds, states[s]);
@@ -258,16 +295,21 @@ def region : List Rec := ${list([...region].map(state))}
 
 ${matches.join("\n")}
 
-theorem safety : Safety.Guarantee model environment :=
-  Safety.sound (region := region) (by decide) (by decide) (by decide)
+theorem verified : Safety.Guarantee model environment ∧ FaultTrace.Guarantee model region := by
+  have valid : Safety.Valid model environment region := by decide
+  exact ⟨Safety.sound (by decide) valid (by decide), FaultTrace.sound valid (by decide)⟩
 
-#print axioms safety
+theorem safety : Safety.Guarantee model environment := verified.1
+theorem faultTraces : FaultTrace.Guarantee model region := verified.2
+
+#print axioms verified
 end Generated
 `;
 }
 
 /** Prove invariants of all finite interleaving prefixes. Includes declared
  * failure states, interruption between writes and the supplied environment.
+ * Also compares whole-command fault traces when queues switch at command boundaries.
  * Does not prove termination or validate an external implementation. */
 export async function proveInterleavingSafety<S, C>(machine: Machine<S, C>, laws: readonly Invariant[],
   options: InterleavingSafetyOptions<NoInfer<S>> = {}): Promise<InterleavingSafetyProof<S, C>> {

@@ -14,6 +14,7 @@ import ChiselTla.InterleaveReplay
 import ChiselTla.CheckedReplay
 import ChiselTla.InterleaveClosure
 import ChiselTla.Safety
+import ChiselTla.FaultTrace
 import ChiselTla.Paired
 import ChiselTla.PairedStep
 import ChiselTla.PairedMachine
@@ -61,7 +62,7 @@ run_cmd do
       ``ChiselTla.ifair_exists_from_start,
       ``ChiselTla.IRun.replays, ``ChiselTla.IRun.deterministic, ``ChiselTla.tireplay_from_start,
       ``ChiselTla.Closure.target_ok, ``ChiselTla.CompletionChecks.ofClosed,
-      ``ChiselTla.Safety.sound, ``ChiselTla.Safety.replay_from_start, ``ChiselTla.Safety.fair_iff,
+      ``ChiselTla.FaultTrace.sound, ``ChiselTla.Safety.sound, ``ChiselTla.Safety.replay_from_start, ``ChiselTla.Safety.fair_iff,
       ``ChiselTla.Safety.maximal_iff, ``ChiselTla.Certificate.sound, ``ChiselTla.Certificate.rankedSound, ``ChiselTla.checkedReplay_iff] do
     for ax in ← Lean.collectAxioms decl do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

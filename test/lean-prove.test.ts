@@ -362,7 +362,9 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     if (result.status !== "proved") return;
     expect(result.region).toHaveLength(3);
     expect(result.axioms).not.toContain("sorryAx");
-    expect(result.source).toContain("Safety.Guarantee model environment");
+    expect(result.source).toContain("theorem safety : Safety.Guarantee model environment");
+    expect(result.source).toContain("theorem faultTraces : FaultTrace.Guarantee model region");
+    expect(result.source.match(/example : FaultTrace.source model/g)).toHaveLength(16);
     expect(result.source.match(/example : model.ians/g)).toHaveLength(16);
     expect(result.source.match(/example : model.translate.tians/g)).toHaveLength(16);
     expect(result.source.match(/example : law0.translate.eval/g)).toHaveLength(8);
@@ -408,6 +410,32 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     });
     const proof = await proveInterleavingSafety(cycle, [safe], { lean });
     expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+  });
+
+  withLean("distinguishes failure, death after commit, and success with pending siblings", async () => {
+    const command = c.object({ op: c.enum(["start", "job", "sibling", "child"] as const) });
+    type Cmd = c.Infer<typeof command>;
+    type Answer = { state: Flags; commands: readonly Cmd[] } |
+      { effects: readonly c.Effect<Flags>[]; commands: readonly Cmd[] };
+    const machine = c.machine("queue", {
+      state: c.object({ bad: c.boolean(), done: c.boolean() }), command, initial: [ready],
+      update: (s, c0) => c.choose<Answer>(c0.op.$eq("start"), {
+        state: s, commands: [{ op: "job" }, { op: "sibling" }],
+      }, c.choose<Answer>(c0.op.$eq("job"), {
+        effects: [c.effect<Flags>("prepare", done), c.effect<Flags>("commit", done, { failure: ready })],
+        commands: [{ op: "child" }],
+      }, { state: s, commands: [] })),
+    });
+    const runs = runMachineOutcomes(machine, ready, { op: "start" }, { crashes: true });
+    const steps = runs.map(run => run.result!.steps.map(step => step.command.op));
+    expect(steps[0]).toStrictEqual(["start", "job", "sibling", "child"]);
+    expect(steps[4]).toStrictEqual(["start", "job", "sibling"]);
+    expect(runs[4]!.result!.state).toStrictEqual(ready);
+    expect(steps[5]).toStrictEqual(["start", "job"]);
+    expect(runs[5]!.result!.state).toStrictEqual(done);
+    const proof = await proveInterleavingSafety(machine, [safe], { lean });
+    expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+    expect(proof.source).toContain("FaultTrace.source model s0 c1 = [⟨s1, [c3], false, false⟩");
   });
 
   withLean("chooses individual effects and follows external edges discovered later", async () => {

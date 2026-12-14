@@ -190,6 +190,15 @@ directions and equality of the schedule predicates, for the full set of starts a
 [Conformance.lean](Conformance.lean) checks the guard, missing states, an unsafe environment step, an unknown
 emitted command and a cycle with two possible starts.
 
+**Fault traces at command boundaries.** [FaultTrace.lean](ChiselTla/FaultTrace.lean) compares the
+choice tapes of `tsOutcomes` with `byIndex` evaluated on translated expressions. `FaultTrace.Rows` checks
+every region state and listed command, including ordered outcomes, queue closure and suppressed emissions.
+`FaultTrace.sound` lifts these checks to any finite list of queues. Each decision gives the zero-based queue
+and outcome indices. For a plan of length `n > 0`, outcome 0 succeeds, `2i + 1` crashes after `i` effects
+(`0 ≤ i ≤ n`), and `2i + 2` fails effect `i` (`0 ≤ i < n`). A direct command or empty plan only admits
+outcome 0. [Conformance.lean](Conformance.lean) exercises queue ordering, a sibling surviving failure,
+a second queue surviving a crash, invalid choices and a cyclic machine.
+
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
 `Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)

@@ -44,7 +44,7 @@ The library build also checks the same allowlist with `Lean.collectAxioms` for `
 `CounterPredicate.parsed_sound`, `ireach_forward`, `ireach_backward`, `iheld_sound`, `irun_forward`, `irun_backward`, `irun_budget_exhaustive`,
 `ischedule_iff`, `imaximal_iff`, `irun_length`, `ischedule_length`, `ischedule_finite`, `ifair_iff`, `ifair_maximal`,
 `iready_of_check`, `ifair_from_start`, `imaximal_settled`, `ifair_completion`, `ifair_completion_from_start`, `ifair_exists_from_start`,
-`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `Safety.sound`, `Safety.replay_from_start`,
+`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `FaultTrace.sound`, `Safety.sound`, `Safety.replay_from_start`,
 `Safety.fair_iff`, `Safety.maximal_iff`, `Certificate.sound`, `Certificate.rankedSound` and `checkedReplay_iff`. These checks cover the dependencies of the named theorems.
 Running `#print axioms` on `Expr.agreeIn`, `Rule.agreeIn`, `Rule.sound`,
 `held_iff` and `prove_sound` shows the same three axioms (observed with `lake env lean` on a file importing `ChiselTla`).
@@ -166,7 +166,19 @@ Conversely, every `TIRun` satisfies the translated invariants and has a matching
 as its budget. The two Lean schedule predicates coincide even for each fixed start. This includes maximality and
 weak fairness as defined over legal finite prefixes. Replay reconstructs a related source configuration from the
 start and ordered choices. The proof allows unbounded emissions and makes no claim of eventual completion.
-The larger interruption and environment relation has no corresponding schedule equivalence theorem.
+`FaultTrace.Guarantee` compares finite traces of commands with failures and crashes. The generator runs
+`runMachine` once per fault choice with a one-command budget on every enumerated pair.
+This takes quadratic time in the plan length, but keeps only one performed-effect prefix at a time. When a successful command
+emits more work, the budget error must carry exactly one completed step. The generator checks the fault position
+and compares states and stop flags with `tsOutcomes` by reduction. Emission values come from `evaluateCommand`.
+Lean checks that translated `byIndex` results agree after aligning the indices. It compares the source and target
+queue updates at each command boundary. Equality includes rejection of invalid choices. Each segment can restart
+in any region state with any queues of listed commands.
+
+Both sides share the choice of queue and the replay loop. Each scheduled command uses whole-state results as
+in `runMachine`, with no interleaved writes from another copy during the command. This theorem does not model
+runtime limits, recovery policy or emissions supplied by an external callback. Interruptions mixed with concurrent
+field patches and arbitrary environment steps retain only the `Safety.Reach` invariant guarantee.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
 Lean integers have one zero. Both generators enumerate signed integer zeros before constructing command products

@@ -56,6 +56,9 @@
     "lean/ChiselTla/Certificate.lean",
     "lean/ChiselTla/InterleaveReplay.lean",
     "lean/ChiselTla/Safety.lean",
+    "lean/ChiselTla/OutcomesText.lean",
+    "lean/ChiselTla/RuntimeOutcomes.lean",
+    "lean/ChiselTla/FaultTrace.lean",
     "skills",
     "schema"
   ],
