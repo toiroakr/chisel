@@ -40,6 +40,18 @@ private def choices {α} (now : α) (stale guard last : Bool) (failure : Option 
   let success : Move α := ⟨.write, next, wrote, !last, if last then em else []⟩
   return [success, crash, failed] ++ (if last then [⟨.writeCrash, next, wrote, false, []⟩] else [])
 
+-- Walk the two lists in lockstep. The first effect sees the original
+-- read, subsequent effects see the preceding planned state. A missing
+-- or extra recovery entry invalidates the whole table.
+private def slotsFor {α ε} (after : ε → α)
+    (slot : α → ε → Bool → Option α → Option (List (Move α))) :
+    α → List ε → List (α × Option α) → Option (Table α)
+  | _, [], [] => some []
+  | seen, e :: es, r :: rs => do
+    let here ← slot seen e es.isEmpty r.2
+    return here :: (← slotsFor after slot (after e) es rs)
+  | _, _, _ => none
+
 def source (m : Machine) : Runner Rec := fun origin c now stale => do
   match ← m.ians origin c with
   | .now t em =>
@@ -48,13 +60,9 @@ def source (m : Machine) : Runner Rec := fun origin c now stale => do
     let key ← m.planKey origin c
     let ds ← m.effectsFor key
     let rs ← evalEffs { state := origin, command := c } ds
-    guard (rs.length == es.length)
-    let slots ← (List.range es.length).mapM fun i => do
-      let e ← es[i]?
-      let seen ← (origin :: es.map IEff.state)[i]?
-      let r ← rs[i]?
-      choices now stale e.ifUnchanged (i + 1 == es.length) r.2 em fun _ =>
-        some (patched m.keys now seen e.state e.writes, wrote m.keys seen e.state e.writes)
+    let slots ← slotsFor IEff.state (fun seen e last failure =>
+      choices now stale e.ifUnchanged last failure em fun _ =>
+        some (patched m.keys now seen e.state e.writes, wrote m.keys seen e.state e.writes)) origin es rs
     return beginMoves origin stale (!es.isEmpty) em :: slots
 
 def target (tm : TMachine) : Runner TRec := fun origin c now stale => do
@@ -67,15 +75,11 @@ def target (tm : TMachine) : Runner TRec := fun origin c now stale => do
     let key ← tm.planKey origin c
     let ds ← tm.effectsFor key
     let rs ← tevalEffs { state := origin, command := c } ds
-    guard (rs.length == es.length)
-    let slots ← (List.range es.length).mapM fun i => do
-      let e ← es[i]?
-      let seen ← if i == 0 then some origin else es[i - 1]?.map TIEff.state
-      let r ← rs[i]?
-      choices now stale e.ifUnchanged (i + 1 == es.length) r.2 em fun _ => do
+    let slots ← slotsFor TIEff.state (fun seen e last failure =>
+      choices now stale e.ifUnchanged last failure em fun _ => do
         let t ← tpatched seen e.state e.writes now tm.keys
         let w ← twrote seen e.state e.writes tm.keys
-        return (t, w)
+        return (t, w)) origin es rs
     return beginMoves origin stale (!es.isEmpty) em :: slots
 
 def ValidMove (m : Machine) (region : List Rec) (now : Rec) (a : Move Rec) : Prop :=
