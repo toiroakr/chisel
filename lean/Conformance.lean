@@ -16,7 +16,7 @@ are the ones `src/rule.ts` has: it reads vectors made by `conformance/generate.t
 the real `holds` gave, and evaluates the rule with `Rule.ts`. Vectors of kind `outcomes` are another sort: the outcomes the real `runMachineOutcomes` listed
 for one command, compared in order with `tsOutcomes` of `ChiselTla/RuntimeOutcomes.lean`.
 
-    lake exe conformance vectors.json
+    lake exe conformance vectors.json [--standalone]
 -/
 open Lean (Json)
 open ChiselTla
@@ -427,9 +427,88 @@ def check (j : Json) : Except String Verdict := do
   let actual := checkedReplay (fixture guarded) 4 [cmd "plan", cmd "plan"] start choices
   pure { model := actual.any fun cfg => valEq (project cfg) expected, chisel := true, tla := none }
 
+namespace Mixed
+open EffectTrace
+
+-- A guarded write with recovery, an unguarded write without recovery,
+-- and a reset command emitted only when both effects succeed.
+private def machine : Machine :=
+  { fixture true with
+    initial := [state 0 false]
+    commands := [cmd "plan", cmd "reset"]
+    shapes := [("plan", some [
+      { after := [("n", .term (.lit (.int 1))), ("flag", .term (.pos ⟨.state, ["flag"]⟩))],
+        failure := some (fixture true).update, ifUnchanged := true },
+      { after := [("n", .term (.lit (.int 1))), ("flag", .term (.lit (.bool true)))],
+        failure := none, writes := some ["flag"] }])]
+    emit := .choose (isCmd "plan") (emit ["reset"]) (emit [])
+    invariants := [.cmp .le (.pos ⟨.state, ["n"]⟩) (.lit (.int 1))] }
+
+private def env := changes ++ [(state 0 false, state 1 false)]
+
+set_option maxHeartbeats 2000000 in
+example : ClockGuarantee machine env machine.states :=
+  clock_sound (by decide) (by decide) (by decide)
+
+private def action : Action → String
+  | .direct => "run"
+  | .read => "read"
+  | .write => "write"
+  | .refused => "refused"
+  | .failed => "failed"
+  | .crashed => "crashed"
+  | .writeCrash => "writeCrash"
+  | .external => "external"
+
+-- Each of two copies can choose one of up to four moves. The remaining
+-- numbers index the environment. Preserve terminal causes after queue loss.
+private structure Run where
+  cfg : Config Rec
+  statuses : List String
+  previous : Rec
+
+private def move (x : Run) (i : Nat) : Option Run := do
+  let p := i / 4
+  let e := if i < 8 then Event.localStep (p, i % 4) else Event.external (i - 8)
+  let y ← compact (mixedSource machine env) x.cfg e
+  if i >= 8 then return ⟨y, x.statuses, x.cfg.state⟩
+  let a ← y.history.head?
+  let cp ← y.copies[p]?
+  let status := match a.action with
+    | .crashed | .writeCrash => "crashed"
+    | .refused => "refused"
+    | _ => if cp.queue.isEmpty then "finished" else "running"
+  let previous := match a.action with
+    | .direct | .write | .writeCrash => x.cfg.state
+    | _ => if a.wrote then x.cfg.state else x.previous
+  return ⟨y, x.statuses.set p status, previous⟩
+
+private def snapshot (x : Run) : Val :=
+  let copies := (x.cfg.copies.zip x.statuses).map fun (cp, status) =>
+    Val.obj [("queue", .arr (cp.queue.map Val.obj)), ("pc", .int cp.pc),
+      ("version", .int cp.version), ("status", .tag status)]
+  .obj [("state", .obj x.cfg.state), ("previous", .obj x.previous),
+    ("version", .int x.cfg.version), ("copies", .arr copies)]
+
+def check (j : Json) : Except String Verdict := do
+  let path ← (← Json.arr (← Json.field j "path")).toList.mapM (·.getNat?)
+  let expected ← Json.val (← Json.field j "expected")
+  let start := initial (state 0 false) [[cmd "plan"], [cmd "plan"]]
+  let some x := path.foldlM move ⟨start, ["running", "running"], start.state⟩
+    | throw "invalid mixed schedule"
+  let edges := (List.range (8 + env.length)).filterMap fun i => do
+    let y ← move x i
+    let a ← y.cfg.history.head?
+    return Val.obj [("event", .int i), ("action", .tag (action a.action)), ("next", snapshot y)]
+  let actual := Val.obj [("current", snapshot x), ("edges", .arr edges)]
+  pure { model := valEq actual expected, chisel := true, tla := none }
+
+end Mixed
+
 end Interleaving
 
 def checkVector (j : Json) : Except String Verdict := do
+  if (j.getObjValAs? String "kind").toOption == some "mixed" then return ← Interleaving.Mixed.check j
   if (j.getObjValAs? String "kind").toOption == some "schedule" then return ← Interleaving.check j
   if (j.getObjValAs? String "kind").toOption == some "round" then return ← checkRoundVector j
   if (j.getObjValAs? String "kind").toOption == some "run" then return ← checkRunVector j
@@ -450,10 +529,13 @@ def checkVector (j : Json) : Except String Verdict := do
   pure { model := r.ts env, chisel := expected, tla := tla }
 
 /-- The version of the vector format `conformance/generate.ts` writes (`VECTOR_VERSION` there); change both together. -/
-def vectorVersion : Nat := 6
+def vectorVersion : Nat := 7
 
 def main (args : List String) : IO UInt32 := do
-  let [path] := args | do IO.eprintln "usage: conformance vectors.json"; pure 2
+  let some (path, standalone) := (match args with
+    | [path] => some (path, false)
+    | [path, "--standalone"] => some (path, true)
+    | _ => none) | do IO.eprintln "usage: conformance vectors.json [--standalone]"; pure 2
   let text ← IO.FS.readFile path
   let json ← match Json.parse text with
     | .ok j => pure j
@@ -469,6 +551,18 @@ def main (args : List String) : IO UInt32 := do
   let vectors ← match json.getObjVal? "vectors" >>= Json.getArr? with
     | .ok a => pure a
     | .error e => do IO.eprintln s!"{path} holds no array of vectors: {e}"; pure #[]
+  -- Generated suites carry both counts. Small hand-written reproductions may omit them.
+  if let .ok counts := json.getObjVal? "scheduleCounts" then
+    for kind in ["schedule", "mixed"] do
+      let .ok expected := counts.getObjValAs? Nat kind
+        | do IO.eprintln s!"invalid scheduleCounts entry for {kind}"; return 2
+      let actual := vectors.foldl (fun n v => if v.getObjValD "kind" == .str kind then n + 1 else n) 0
+      if expected == 0 || actual != expected then
+        IO.eprintln s!"found {actual} {kind} vectors, expected {expected} and at least one"
+        return 1
+  else if !standalone then
+    IO.eprintln "missing scheduleCounts (use --standalone for an isolated reproduction)"
+    return 2
   let mut bad := 0
   let mut badTla := 0
   let mut compared := 0
