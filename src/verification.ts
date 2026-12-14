@@ -12,7 +12,7 @@ export type { InterleavingCompletionOptions, InterleavingCompletionProof } from 
 export { checkInterleavings } from "./interleave.js";
 export type { InterleavingReport, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { StateSpaceReport, StateSpaceField } from "./machine-space.js";
-export type { MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
+export type { NamedCondition, Conditions, MachineSpecification, MachineReport, GroupSummary, MachineTrace, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";

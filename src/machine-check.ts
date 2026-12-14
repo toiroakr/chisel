@@ -12,7 +12,7 @@ import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
-import { checks, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
+import { checks, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
@@ -49,6 +49,8 @@ export interface MachineSpecification<State, Command> {
   // The tags of the commands that must run again and again if they are enabled again and again (strong fairness).
   readonly strongFair: readonly string[];
   readonly requires: Readonly<Record<string, unknown>>;
+  // Conditions the author gave a name (`conditions`): a state diagram words an arrow by them, and says what each stands for in a table of definitions.
+  readonly conditions: readonly NamedCondition[];
   readonly columns: readonly string[];
   readonly crashes: boolean;
   readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number };
@@ -57,6 +59,17 @@ export interface MachineSpecification<State, Command> {
   // State fields that hold a coarse machine's state in place of a detailed one's (`assumes`): `checkMachine` also checks the refinement and says what its result depends on.
   readonly assumes?: readonly Assumption[];
 }
+
+// A condition over a state and a command that the specification gives a name: the name is written once, here, and every diagram that words an arrow by it reads it back.
+export interface NamedCondition {
+  readonly name: string;
+  readonly holds: unknown;
+}
+
+// The conditions of a specification by name, each over the state and the command (`{ "stock is missing": state => state.stocked.$eq(false) }`). A record keyed by the name rather than a free `named(name, condition)` function: the condition is typed against the machine it is written in, as `requires` is, and a name cannot be given twice.
+export type Conditions<State, Command> = {
+  readonly [name: string]: (state: TermOf<State>, command: TermOf<Command>) => unknown;
+};
 
 // A state the machine must be able to reach: a named predicate over the state, held by some reachable state.
 export interface Reach extends LawNotes {
@@ -147,6 +160,8 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // The commands (by tag) a run may not put off forever while they could change the state again and again, even if they are disabled in between.
   readonly strongFair?: readonly NoInfer<CommandTags<Command>>[];
   readonly requires?: Requires<State, Command>;
+  // Named conditions over a state and a command (`{ "stock is missing": state => state.stocked.$eq(false) }`). A state diagram words an arrow by them where they tell the arrows of one command apart, and lists what each stands for.
+  readonly conditions?: Conditions<NoInfer<State>, NoInfer<Command>>;
   readonly columns?: readonly (keyof State & string)[];
   // Also explore the process dying before the first effect of a command and after each effect.
   readonly crashes?: boolean;
@@ -175,6 +190,18 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     for (const tag of listed ?? []) {
       if (isVariantsSchema(commandSchema) && !tags.includes(tag)) throw new SpecificationError(`Machine ${machine.name} declares no command ${tag}`);
     }
+  }
+  const conditions: NamedCondition[] = [];
+  for (const [name, condition] of Object.entries(properties.conditions ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
+    if (name.trim() === "") throw new SpecificationError(`Machine ${machine.name} has a condition with no name`);
+    // `not <name>` is how an arrow writes a condition that does not hold, so a name that starts so would read like the negation of another.
+    if (/^not\s/i.test(name)) throw new SpecificationError(`Machine ${machine.name} names condition ${JSON.stringify(name)} starting with "not ", which an arrow writes for a condition that does not hold`);
+    // A name is drawn on an arrow with its white space collapsed, so two names that differ only there would read alike, and a line break would end a `//` comment line of the diagram.
+    if (name !== name.replace(/\s+/g, " ").trim()) throw new SpecificationError(`Machine ${machine.name} names condition ${JSON.stringify(name)} with a line break, a tab, a doubled space, or a space at either end`);
+    registerAt();
+    const holds = condition(rootTerm("state"), rootTerm("command"));
+    if (!isRuleOnly(holds)) throw new SpecificationError(`Machine ${machine.name} condition ${name} must be a comparison, such as state.paid.$eq(true), or a combination of them`);
+    conditions.push({ name, holds });
   }
   const requires: Record<string, unknown> = {};
   for (const [tag, precondition] of Object.entries(properties.requires ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
@@ -222,7 +249,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
     invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
-    ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
+    ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, conditions, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
     ...(properties.assumes === undefined || properties.assumes.length === 0 ? {} : { assumes: properties.assumes }),
     ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry.map(item => ({ names: [...item.names], ...item.keys === undefined ? {} : { keys: [...item.keys] }, ...item.values === undefined ? {} : { values: [...item.values] }, ...item.commands === undefined ? {} : { commands: [...item.commands] } })) }) };

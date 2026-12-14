@@ -4,7 +4,8 @@ import { deepEqual } from "./equal.js";
 import { MachineLimitError, runMachineOutcomes, positiveLimit } from "./machine.js";
 import type { MachineStep } from "./machine.js";
 import { violationOf } from "./machine-check.js";
-import type { MachineSpecification } from "./machine-check.js";
+import type { MachineSpecification, NamedCondition } from "./machine-check.js";
+import { checks as conditionHolds } from "./world.js";
 import { textOf } from "./explain.js";
 import { tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
@@ -48,8 +49,10 @@ export const legendWords = {
   terminal: "a green box is an end: no command moves the machine out of it",
   fields: "the values in a box are {fields}, in that order",
   arrow: "running the command named on an arrow moves the machine from the box the arrow leaves to the box it points to",
-  guards: "the same command can lead to different boxes, and the bracket says what must hold for this arrow; conditions joined by and must all hold",
-  cut: "and … at the end of a bracket means more fields of the same condition follow; or … means the condition shown is complete and other conditions of the arrow follow; the whole condition is in the // guard line of the arrow",
+  guards: "the same command can lead to different boxes, and the bracket (or the lines under the command) says what must hold for this arrow",
+  groups: "all of lists conditions that must all hold and any of lists conditions of which at least one must hold; a group inside a group is indented below it",
+  definitions: "a name on an arrow is a condition of the specification, and the table of definitions says what it stands for",
+  cut: "… as the last member of a group means more members of that group follow; the whole condition is in the // guard line of the arrow",
   counterexample: "counterexample N marks the arrows of the shortest way from the start to a red box, N being the order of the step",
   loop: "an arrow that leaves a box and returns to it lists the commands that leave that box as it is, one to a line; a bare command name is one that changed only what the view hides",
   loopsFailed: "the write (effect) of the command failed, and the machine stays in this box",
@@ -125,7 +128,10 @@ export function dotPadded(label: string): string {
 // Graphviz stops reading a comment line of some tens of thousands of characters, so a long condition is written as several comment lines that join back into it.
 export function dotCommentLines(text: string, width = 2000): string[] {
   const lines: string[] = [];
-  for (let at = 0; at === 0 || at < text.length; at += width) lines.push(`    // ${text.slice(at, at + width)}`);
+  // A line break inside the text would end the comment and let the rest be read as DOT, so each physical line is a comment of its own.
+  for (const physical of text.split(/\r\n|[\r\n\u2028\u2029]/)) {
+    for (let at = 0; at === 0 || at < physical.length; at += width) lines.push(`    // ${physical.slice(at, at + width)}`);
+  }
   return lines;
 }
 
@@ -147,7 +153,7 @@ function leavesOf(value: unknown, path: string, into: Map<string, string>): void
 // With `raw`, a value that an enum label words is followed by the value itself in brackets, for the whole condition on the `// guard` line.
 type GuardWords = (path: string, values: readonly (string | typeof ABSENT)[], raw?: boolean) => string;
 
-interface Taken { readonly leaves: Map<string, string>; readonly edge: number }
+interface Taken { readonly leaves: Map<string, string>; readonly edge: number; readonly source: unknown; readonly key: string }
 
 // One condition of a guard: the field at `path` holds one of `values`.
 interface Literal { readonly path: string; readonly values: readonly (string | typeof ABSENT)[] }
@@ -236,8 +242,45 @@ function decisive(clause: readonly Literal[], others: readonly Taken[], most: nu
   return chosen.sort((a, b) => clause.indexOf(a) - clause.indexOf(b));
 }
 
-// Arrows that leave one box with one command and arrive at different boxes: a guard says which fields of the whole state and command, including what the view hides, decide between them, the way a statechart writes `event [guard]`.
-function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>[], shown: readonly Edge[], say: GuardWords, limit: number): Map<Edge, Guard> {
+// A condition as a structure: a group is a heading, `all of` or `any of`, and one member to a line, a group inside a group indented below it. A condition of one member is no group: it stays on the command's line, `command [member]`.
+type Shape = string | { readonly kind: "all" | "any"; readonly members: readonly Shape[] };
+
+const MORE = "…";
+
+// The lines of a condition, the first the heading of its group; a condition of one member is that one line. `more` says members of the top group were left out.
+function writtenOf(clauses: readonly (readonly string[])[], more: boolean): string[] {
+  const members: Shape[] = clauses.map((literals): Shape => literals.length === 1 ? literals[0]! : { kind: "all", members: literals });
+  const top: Shape = members.length === 1 && !more ? members[0]! : { kind: "any", members: more ? [...members, MORE] : members };
+  const lines = (shape: Shape): string[] => typeof shape === "string" ? [shape] : [`${shape.kind} of`, ...shape.members.flatMap(member => lines(member).map(line => `  ${line}`))];
+  return lines(top);
+}
+
+// How a guard is written after the command: ` [member]` for a condition of one member, otherwise the member lines are written under it.
+const inlineOf = (lines: readonly string[]): string => lines.length === 1 ? ` [${lines[0]}]` : "";
+const underOf = (lines: readonly string[]): readonly string[] => lines.length === 1 ? [] : lines;
+
+// What the arrows of one box and one command amount to: how many states and commands they were drawn from, how many each takes, and whether the conditions as drawn hold for exactly one arrow of each of them.
+export interface ArrowCheck {
+  readonly from: string;
+  readonly command: string;
+  readonly states: number;
+  readonly arrows: readonly { readonly to: string; readonly states: number }[];
+  // States and commands for which the conditions drawn on two or more arrows hold, with one of them.
+  readonly overlap: { readonly count: number; readonly example?: string };
+  // States and commands for which no drawn condition holds, with one of them.
+  readonly uncovered: { readonly count: number; readonly example?: string };
+  readonly status: "checked" | "not checked";
+  readonly reason?: string;
+}
+
+interface Arrows {
+  readonly guards: Map<Edge, Guard>;
+  readonly checks: ArrowCheck[];
+  readonly notes: string[];
+}
+
+// Arrows that leave one box with one command and arrive at different boxes: a guard says which fields of the whole state and command, including what the view hides, decide between them, the way a statechart writes `event [guard]`. A name the specification gave a condition (`named`) is one more field, true or false, and the arrows are told apart by names alone where they can be.
+function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>[], shown: readonly Edge[], say: GuardWords, limit: number, conditions: readonly NamedCondition[], boxes: readonly string[], sourceLimit: number): Arrows {
   const visible = new Set(shown);
   const groups = new Map<string, number[]>();
   edges.forEach((edge, index) => {
@@ -246,33 +289,119 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
     groups.set(key, [...groups.get(key) ?? [], index]);
   });
   const guards = new Map<Edge, Guard>();
+  const checks: ArrowCheck[] = [];
+  const notes: string[] = [];
+  const stated = (item: Taken): string => {
+    const source = item.source as { state: unknown; command: unknown };
+    const command = source.command !== null && typeof source.command === "object" && Object.keys(source.command).length > 1 ? `, command ${compact(source.command)}` : "";
+    // A note is one comment line in the CLI's output, so a line break in a string value is written out.
+    return `${compact(source.state)}${command}`.replace(/\r\n|[\r\n\u2028\u2029]/g, "\\n");
+  };
   for (const members of groups.values()) {
-    if (members.length < 2 || members.some(index => sources[index]!.size >= GUARD_SOURCE_LIMIT)) continue;
-    const items: Taken[] = members.flatMap(index => [...sources[index]!.values()].map(source => { const leaves = new Map<string, string>(); leavesOf(source, "", leaves); return { leaves, edge: index }; }));
-    const tree = guardTree(items, GUARD_DEPTH);
-    if (tree === undefined) continue;
-    const text = (literals: readonly Literal[], raw = false): string => literals.map(literal => say(literal.path, literal.values, raw).replace(/^state\./, "")).join(" and ");
+    if (members.length < 2) continue;
+    const head = { from: boxes[edges[members[0]!]!.from]!, command: edges[members[0]!]!.text };
+    const unchecked = (reason: string, states: number): void => {
+      checks.push({ ...head, states, arrows: [], overlap: { count: 0 }, uncovered: { count: 0 }, status: "not checked", reason });
+      notes.push(`${head.command} from ${head.from}: the arrows were not checked for overlap or gaps, ${reason}`);
+    };
+    const stayingOf = edges.flatMap((other, index) => other.noChange && other.from === edges[members[0]!]!.from && other.text === `${edges[members[0]!]!.text} (no change)` ? [index] : []);
+    if ([...members, ...stayingOf].some(index => sources[index]!.size >= sourceLimit)) { unchecked(`more than ${sourceLimit} states and commands lead along one of them`, 0); continue; }
+    const taken = (index: number, key: string, source: unknown): Taken => {
+      const leaves = new Map<string, string>();
+      const { state, command } = source as { state: unknown; command: unknown };
+      for (const condition of conditions) leaves.set(`condition.${condition.name}`, conditionHolds(condition.holds, { state, command }) ? "true" : "false");
+      leavesOf(source, "", leaves);
+      return { leaves, edge: index, source, key };
+    };
+    const all: Taken[] = members.flatMap(index => [...sources[index]!.entries()].map(([key, source]) => taken(index, key, source)));
+    const states = new Set(all.map(item => item.key)).size;
+    let items = all;
+    let tree: Map<number, Literal[][]> | undefined;
+    const onlyNamed = (item: Taken): Taken => ({ ...item, leaves: new Map([...item.leaves].filter(([path]) => path.startsWith("condition."))) });
+    let namesOnly = false;
+    if (conditions.length > 0) {
+      const named = all.map(onlyNamed);
+      tree = guardTree(named, GUARD_DEPTH);
+      if (tree !== undefined) { items = named; namesOnly = true; }
+    }
+    tree ??= guardTree(items, GUARD_DEPTH);
+    if (tree === undefined) { unchecked("the same state and command lead to different boxes, or the difference is deeper than the conditions can be written", states); continue; }
+    const text = (literals: readonly Literal[], raw = false): string[] => literals.map(literal => literal.path.startsWith("condition.") ? say(literal.path, literal.values, raw) : say(literal.path, literal.values, raw).replace(/^state\./, ""));
+    const shownClauses = new Map<number, Literal[][]>();
     for (const index of members) {
       const own = items.filter(item => item.edge === index);
       const others = items.filter(item => item.edge !== index);
       const clauses = minimal(tree.get(index) ?? [], own, others);
       if (clauses.length === 0) continue;
-      const ranked = clauses.map(clause => ({ clause, text: text(clause) })).sort((a, b) => a.text.length - b.text.length);
-      const whole = ranked.map(item => item.text).join(" or ");
-      const full = ` [${whole}]`;
-      const raw = ` [${ranked.map(item => text(item.clause, true)).join(" or ")}]`;
-      if (whole.length <= limit) { guards.set(edges[index]!, { shown: full, full, raw }); continue; }
-      const shortest = ranked[0]!.clause;
-      const kept = decisive(shortest, others, GUARD_KEPT_FIELDS, own);
-      const marker = kept.length < shortest.length ? " and …" : ranked.length > 1 ? " or …" : "";
-      guards.set(edges[index]!, { shown: marker === "" ? full : ` [${text(kept)}${marker}]`, full, raw });
+      const ranked = clauses.map(clause => ({ clause, texts: text(clause) })).sort((a, b) => a.texts.join(" and ").length - b.texts.join(" and ").length);
+      const flat = (texts: readonly (readonly string[])[]): number => texts.map(item => item.join(" and ")).join(" or ").length;
+      const full = writtenOf(ranked.map(item => item.texts), false);
+      const raw = writtenOf(ranked.map(item => text(item.clause, true)), false);
+      if (flat(ranked.map(item => item.texts)) <= limit) { guards.set(edges[index]!, { shown: full, full, raw, shownClauses: ranked.map(item => item.clause), fullClauses: ranked.map(item => item.clause) }); shownClauses.set(index, ranked.map(item => item.clause)); continue; }
+      // A condition too long is cut at a group boundary: the whole clauses that fit, the first of them reduced to its most decisive field where it alone is too long, and a `…` member in each group that lost members.
+      const kept: { literals: Literal[]; texts: string[] }[] = [];
+      let used = 0;
+      let dropped = false;
+      for (const [at, item] of ranked.entries()) {
+        const length = item.texts.join(" and ").length + (at > 0 ? 4 : 0);
+        if (at === 0 && item.texts.join(" and ").length > limit) {
+          const literals = decisive(item.clause, others, GUARD_KEPT_FIELDS, own);
+          kept.push({ literals, texts: literals.length < item.clause.length ? [...text(literals), MORE] : text(literals) });
+          dropped = ranked.length > 1;
+          break;
+        }
+        if (at > 0 && used + length > limit) { dropped = true; break; }
+        kept.push({ literals: item.clause, texts: item.texts });
+        used += length;
+      }
+      const written = writtenOf(kept.map(item => item.texts), dropped);
+      const keptClauses = kept.map(item => item.literals);
+      guards.set(edges[index]!, { shown: written, full, raw, shownClauses: keptClauses, fullClauses: ranked.map(item => item.clause) });
+      shownClauses.set(index, keptClauses);
     }
+    const counts = members.map(index => ({ index, states: items.filter(item => item.edge === index).length }));
+    const overlapped: { item: Taken; arrows: number[] }[] = [];
+    const left: Taken[] = [];
+    const seenKeys = new Set<string>();
+    const seenStay = new Set<string>();
+    for (const item of items) {
+      if (seenKeys.has(item.key)) continue;
+      seenKeys.add(item.key);
+      const taking = members.filter(index => (shownClauses.get(index) ?? []).some(clause => matches(clause, item)));
+      if (taking.length > 1) overlapped.push({ item, arrows: taking });
+      if (taking.length === 0) left.push(item);
+    }
+    // The command that changes nothing is an outcome of its own (its arrow is a loop, drawn only with showRefusals, and is grouped apart); the conditions drawn on the arrows may still hold for the states where it stays, and then the arrows do not tell those states from it.
+    const staying = stayingOf;
+    const STAY = -1;
+    for (const index of staying) {
+      for (const [key, source] of sources[index]!) {
+        if (seenStay.has(key)) continue;
+        seenStay.add(key);
+        const item = namesOnly ? onlyNamed(taken(STAY, key, source)) : taken(STAY, key, source);
+        const taking = members.filter(member => (shownClauses.get(member) ?? []).some(clause => matches(clause, item)));
+        if (taking.length > 0) overlapped.push({ item, arrows: [...taking, STAY] });
+      }
+    }
+    const arrows = [...counts].sort((a, b) => b.states - a.states || a.index - b.index).map(item => ({ to: boxes[edges[item.index]!.to]!, states: item.states }));
+    const overlap = overlapped.length === 0 ? { count: 0 } : { count: overlapped.length, example: stated(overlapped[0]!.item) };
+    const uncovered = left.length === 0 ? { count: 0 } : { count: left.length, example: stated(left[0]!) };
+    checks.push({ ...head, states, arrows, overlap, uncovered, status: "checked" });
+    if (overlapped.length > 0) {
+      const [first] = overlapped;
+      const names = first!.arrows.map(index => index === STAY ? "the case where the command changes nothing" : `the arrow to ${boxes[edges[index]!.to]}`);
+      const changing = overlapped.filter(item => !item.arrows.includes(STAY)).length;
+      const stays = overlapped.length - changing;
+      const counted = [...changing > 0 ? [`${changing} of the ${states} states the arrows take`] : [], ...stays > 0 ? [`${stays} of the ${seenStay.size} states where the command changes nothing`] : []];
+      notes.push(`${head.command} from ${head.from}: the conditions drawn on the arrows overlap for ${counted.join(" and for ")}, for example ${stated(first!.item)} satisfies the conditions of ${names.join(" and of ")}`);
+    }
+    if (left.length > 0) notes.push(`${head.command} from ${head.from}: no condition drawn on an arrow holds for ${left.length} of ${states} states, for example ${stated(left[0]!)}`);
   }
-  return guards;
+  return { guards, checks, notes };
 }
 
 export type Diagram =
-  | { readonly status: "drawn"; readonly text: string; readonly legend: string; readonly nodes: number; readonly edges: number; readonly violations: readonly string[]; readonly notes: readonly string[] }
+  | { readonly status: "drawn"; readonly text: string; readonly legend: string; readonly nodes: number; readonly edges: number; readonly violations: readonly string[]; readonly notes: readonly string[]; readonly definitions: readonly { readonly name: string; readonly condition: string }[]; readonly checks: readonly ArrowCheck[] }
   | { readonly status: "refused"; readonly reason: string };
 
 const json = (value: unknown): string => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
@@ -353,6 +482,14 @@ function wrapped(text: string): string {
   }).join("<br/>");
 }
 
+// A member line of a condition, indented by the spaces it leads with, broken into lines of at most `width` columns that keep the indent.
+const LINE_BREAK = "\u0001";
+function memberLine(line: string, width: number): string {
+  const lead = line.slice(0, line.length - line.trimStart().length);
+  const text = line.trimStart().replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return dotWrapped(text, width, "  ", [], LINE_BREAK).split(LINE_BREAK).map(piece => `${lead}${piece}`).join("\\l");
+}
+
 const label = (text: string): string => text.replace(/\s+/g, " ").replace(/"/g, "'").replace(/;/g, ",");
 
 interface Edge {
@@ -366,12 +503,15 @@ interface Edge {
 }
 
 interface Guard {
-  // The condition as drawn on the arrow, cut where the caller asked.
-  readonly shown: string;
+  // The condition as drawn on the arrow, cut where the caller asked: the lines of `writtenOf`.
+  readonly shown: readonly string[];
   // The whole condition.
-  readonly full: string;
+  readonly full: readonly string[];
   // The whole condition with the raw value after each label, as the `// guard` line writes it.
-  readonly raw: string;
+  readonly raw: readonly string[];
+  // The clauses (any of them holds) of the condition as drawn, and of the whole one, for counting what each arrow takes.
+  readonly shownClauses: readonly (readonly Literal[])[];
+  readonly fullClauses: readonly (readonly Literal[])[];
 }
 
 export function diagramMachine<State, Command>(specification: MachineSpecification<State, Command>, options: DiagramOptions<State> = {}): Diagram {
@@ -399,6 +539,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   // A guard names a field by its description and a value by its enum label, where the model gives them; a field it does not describe keeps its path and value as they are.
   const commandFields: Fields = Object.assign({}, ...Object.values((machine.command as { readonly variants?: Record<string, unknown> } | undefined)?.variants ?? {}).map(fieldsOf));
   const guardWords: GuardWords = (path, values, raw = false) => {
+    if (path.startsWith("condition.")) return `${values[0] === "false" ? "not " : ""}${path.slice("condition.".length)}`;
     const key = path.replace(/^(state|command)\./, "");
     const field = path.startsWith("state.") ? fields[key] ?? nestedFieldAt(machine.state, key) : path.startsWith("command.") ? commandFields[key] : undefined;
     const shown = values.map(value => value === ABSENT ? "absent" : field?.labels?.[value] === undefined ? value : raw && field.labels[value] !== value ? `${field.labels[value]} [${value}]` : field.labels[value]!);
@@ -510,21 +651,28 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return { status: "refused", reason: `the machine reaches ${states.length} states (${nodeCount} nodes as viewed), more than the ${maxNodes} a diagram can show; give a view that folds them (for example state => state.phase), or raise maxNodes` };
   }
   const shown = edges.filter(edge => options.showRefusals || !edge.noChange);
-  const guards = guardsOf(edges, sources, shown, guardWords, guardLimit);
+  const arrowsChecked = guardsOf(edges, sources, shown, guardWords, guardLimit, specification.conditions ?? [], nodeTexts, GUARD_SOURCE_LIMIT);
+  const guards = arrowsChecked.guards;
+  notes.push(...arrowsChecked.notes);
+  const wordedBy = new Set([...guards.values()].flatMap(guard => guard.shownClauses.flat().map(literal => literal.path)));
+  const definitions = (specification.conditions ?? []).filter(condition => wordedBy.has(`condition.${condition.name}`)).map(condition => ({ name: condition.name, condition: textOf(condition.holds).split(/("(?:[^"\\]|\\.)*")/).map((part, at) => at % 2 === 1 ? part : part.replaceAll("$.state.", "").replaceAll("$.command.", "command.")).join("").replace(/\s+/g, " ") }));
   const loops = shown.filter(edge => edge.from === edge.to);
   const arrows = shown.filter(edge => edge.from !== edge.to);
   const counterexampleOf = (edge: { steps: number[] }): string => edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")} - `;
   const dashed = [...stopped].filter(node => !violated.has(node));
   const words: Partial<Record<keyof typeof legendWords, string>> = options.legendText ?? {};
   const say = (key: keyof typeof legendWords): string => words[key] ?? legendWords[key];
-  const cutGuards = [...guards.values()].some(guard => guard.shown !== guard.full);
+  const cutGuards = [...guards.values()].some(guard => guard.shown.join("\n") !== guard.full.join("\n"));
+  const groupedGuards = [...guards.values()].some(guard => guard.shown.length > 1);
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a loop, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
   const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", () => fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
   const meanings: { id: string; sample: string; text: string }[] = [];
   if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: say("arrow") });
   if (guards.size > 0) meanings.push({ id: "legendGuard", sample: "command [field = value]", text: say("guards") });
-  if (cutGuards) meanings.push({ id: "legendCut", sample: "command [a = b and …]", text: say("cut") });
+  if (groupedGuards) meanings.push({ id: "legendGroups", sample: "command all of a, b", text: say("groups") });
+  if (definitions.length > 0) meanings.push({ id: "legendDefinitions", sample: "command [name]", text: say("definitions") });
+  if (cutGuards) meanings.push({ id: "legendCut", sample: "command all of a = b …", text: say("cut") });
   if (shown.some(edge => edge.steps.length > 0)) meanings.push({ id: "legendCounterexample", sample: "counterexample 1 - command", text: say("counterexample") });
   const stoppedText = say("stopped");
   const violatedText = say("violated");
@@ -533,13 +681,15 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const dotText = (text: string): string => text.replace(/\s+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const loopMark: Partial<Record<Edge["kind"], string>> = { failed: " (effect failed)", died: " (died)", unchanged: " (no change)" };
   const marks = Object.values(loopMark).map(mark => mark.trim());
-  const heldBy = new Map<number, string[]>();
+  // A line of a loop arrow is the command (with its mark) and, for a condition of several members, the member lines under it.
+  const heldBy = new Map<number, string[][]>();
   for (const edge of loops) {
-    const written = dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`);
+    const guard = guards.get(edge);
+    const written = dotText(`${edge.text}${guard === undefined ? "" : inlineOf(guard.shown)}`);
     const mark = loopMark[edge.kind] ?? "";
-    const line = `${counterexampleOf(edge)}${written}${mark !== "" && written.endsWith(mark) ? "" : mark}`;
+    const line = [`${counterexampleOf(edge)}${written}${mark !== "" && written.endsWith(mark) ? "" : mark}`, ...guard === undefined ? [] : underOf(guard.shown)];
     const held = heldBy.get(edge.from) ?? [];
-    heldBy.set(edge.from, held.includes(line) ? held : [...held, line]);
+    heldBy.set(edge.from, held.some(other => other.join("\n") === line.join("\n")) ? held : [...held, line]);
   }
   type Role = keyof typeof dotStyle.roles;
   const roleAttributes = (role: Role): string => `fillcolor="${dotStyle.roles[role].fill.join(":")}", gradientangle=270, color="${dotStyle.roles[role].border}", fontcolor="${dotStyle.roles[role].text}"`;
@@ -579,7 +729,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     });
     return ["digraph legend {", `    rankdir=TB; nodesep=0.4; ranksep=0.35; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults, ...lines, "}"].join("\n") + "\n";
   })();
-  if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+  if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes, definitions, checks: arrowsChecked.checks };
   const inlineLegend = [say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [], ...present.has("initial") ? [say("initial")] : [], ...present.has("terminal") ? [say("terminal")] : [], ...meanings.map(entry => entry.text), ...loops.length > 0 ? loopWords : [], ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : []];
   const roomy = loops.length > 0;
   const head = ["digraph machine {", `    rankdir=TB; nodesep=${roomy ? 1.6 : 0.7}; ranksep=${roomy ? 1.2 : 0.9}; splines=true; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults];
@@ -591,17 +741,36 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   body.push(`    start [shape=circle, label="", width=0.2, style=filled, fillcolor="${dotStyle.roles.initial.border}", color="${dotStyle.roles.initial.border}"]`);
   for (const node of startNodes) body.push(`    start -> s${node}`);
   const toned: Partial<Record<Edge["kind"], string>> = { failed: `, color="${dotStyle.failed.line}", fontcolor="${dotStyle.failed.text}"`, died: `, color="${dotStyle.died.line}", fontcolor="${dotStyle.died.text}", style=dashed` };
-  for (const edge of arrows) body.push(`    s${edge.from} -> s${edge.to} [label="${dotPadded(dotWrapped(`${counterexampleOf(edge)}${dotText(`${edge.text}${guards.get(edge)?.shown ?? ""}`)}`, LABEL_COLUMNS, ""))}"${toned[edge.kind] ?? ""}]`);
+  for (const edge of arrows) {
+    const guard = guards.get(edge);
+    const under = guard === undefined ? [] : underOf(guard.shown);
+    const head = `${counterexampleOf(edge)}${dotText(`${edge.text}${guard === undefined ? "" : inlineOf(guard.shown)}`)}`;
+    const label = under.length === 0 ? dotWrapped(head, LABEL_COLUMNS, "") : `${dotWrapped(head, LABEL_COLUMNS, "", [], "\\l")}\\l${under.map(line => memberLine(line, LABEL_COLUMNS)).join("\\l")}\\l`;
+    body.push(`    s${edge.from} -> s${edge.to} [label="${dotPadded(label)}"${toned[edge.kind] ?? ""}]`);
+  }
   for (const [node, lines] of heldBy) {
     const side = deepest.has(node) ? "s" : "e";
-    body.push(`    s${node} -> s${node} [label="${dotPadded(`${lines.map(line => dotWrapped(line, LOOP_COLUMNS, "  ", marks, "\\l")).join("\\l")}\\l`)}", tailport=${side}, headport=${side}, color="${dotStyle.loop.line}", fontcolor="${dotStyle.loop.text}"]`);
+    body.push(`    s${node} -> s${node} [label="${dotPadded(`${lines.map(([first, ...rest]) => [dotWrapped(first!, LOOP_COLUMNS, "  ", marks, "\\l"), ...rest.map(line => memberLine(line, LOOP_COLUMNS))].join("\\l")).join("\\l")}\\l`)}", tailport=${side}, headport=${side}, color="${dotStyle.loop.line}", fontcolor="${dotStyle.loop.text}"]`);
   }
   for (const edge of shown) {
     const guard = guards.get(edge);
-    if (guard !== undefined) body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${guard.raw}`.replace(/\s+/g, " ")}`));
+    if (guard === undefined) continue;
+    body.push(...dotCommentLines(`guard s${edge.from} --> s${edge.to}: ${`${edge.text}${inlineOf(guard.raw)}`.replace(/\s+/g, " ")}`));
+    for (const line of underOf(guard.raw)) body.push(...dotCommentLines(`  ${line}`));
+  }
+  for (const item of definitions) body.push(...dotCommentLines(`definition ${item.name} = ${item.condition}`));
+  for (const check of arrowsChecked.checks) {
+    const split = check.arrows.map(arrow => arrow.states).join(" + ");
+    body.push(...dotCommentLines(check.status === "not checked"
+      ? `check ${check.from} / ${check.command}: not checked, ${check.reason}`
+      : `check ${check.from} / ${check.command}: ${check.states} states, ${split} take the arrows, overlap ${check.overlap.count}, uncovered ${check.uncovered.count}`));
+  }
+  if (definitions.length > 0) {
+    const table = definitions.map(item => `${dotWrapped(dotText(`${item.name} = ${item.condition}`), LEGEND_COLUMNS, "  ", [], "\\l")}`).join("\\l");
+    body.push("    subgraph cluster_definitions {", `        label="definitions"; labeljust=l; style="rounded,filled"; fillcolor="${dotStyle.legend.fill}"; color="${dotStyle.legend.border}"; fontcolor="${dotStyle.text}"; fontname="${font}";`, `        definitions [shape=plaintext, style="", label="${table}\\l"]`, "    }");
   }
   if (legendMode === "inline") body.push("    subgraph cluster_legend {", `        label="legend"; labeljust=l; style="rounded,filled"; fillcolor="${dotStyle.legend.fill}"; color="${dotStyle.legend.border}"; fontcolor="${dotStyle.text}"; fontname="${font}";`, `        legend [shape=plaintext, style="", label="${keyText(inlineLegend)}"]`, "    }");
-  return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes };
+  return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes, definitions, checks: arrowsChecked.checks };
 }
 
 export interface DecisionDiagramOptions {
