@@ -714,6 +714,14 @@ Optional `starts` and `maxCopies` apply to both engines.
 - A stale `ifUnchanged` allows refusal or a crash before the effect. It blocks both success and recovery.
   A write followed by a return to the original value still invalidates the read.
 
+Use `external: [{ before, after }]` on either checker or the CLI's `interleavings` declaration to
+include optional atomic writes from outside the copies. Each pair is enabled whenever the entire
+shared state matches `before`. It replaces the state with `after` and invalidates all earlier reads,
+including when the values are equal. External events can repeat without consuming a command budget.
+They can also occur before the first read and after every copy has stopped. The terminal list includes
+the states reached by these later writes. Native counterexamples identify each outside step by
+`action: "external"` and the zero-based `index` of the pair. No copy or command owns it.
+
 `checkInterleavingsTla` (also `chisel model-check --engine tla`) checks the same invariants and transitions
 on enumerable object states. It reports no terminals. It compares the generated scheduler and reachable
 configuration graph against the native explorer, including states reached by concurrent patches.
@@ -759,15 +767,18 @@ declared failure states and partial writes. Include any other shared-state write
 Lean allows each listed write whenever the current state equals its `before` value. It compares replay
 with these events mixed into fault schedules, including weak fairness for copies. Each external write
 invalidates earlier reads even when `after` equals `before`. No external event is required to occur.
-These inputs apply to `proveInterleavingSafety` only. For example,
-the following restock after a sale to A allows another sale to B and prevents the proof.
+For example, the following restock after a sale to A allows another sale to B and prevents the proof.
+Pass the same pairs to the native checker to see the sequence that violates the invariant.
 
 ```ts
-await verification.proveInterleavingSafety(shop, [once], {
-  external: [{
-    before: { stock: 0, a: true, b: false },
-    after: { stock: 1, a: true, b: false },
-  }],
+const external = [{
+  before: { stock: 0, a: true, b: false },
+  after: { stock: 1, a: true, b: false },
+}];
+await verification.proveInterleavingSafety(shop, [once], { external });
+verification.checkInterleavings(specification, {
+  copies: [{ type: "buy", customer: "a" }, { type: "buy", customer: "b" }],
+  external,
 });
 ```
 

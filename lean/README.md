@@ -214,6 +214,13 @@ write advances the version. Copies retain their queues and original reads. `Effe
 proves equality of legal prefixes and weakly fair timelines for each fixed start and initial queues.
 An external event cannot satisfy the fairness obligation of an enabled copy.
 
+**Finite clocks.** `EffectTrace.clock_sound` proves that resetting the clock after each external
+event preserves replay. Within a prefix the absolute versions and compact versions differ by a
+common offset, saturating at zero. The current version stays above any positive offset. This
+preserves exactly the comparisons used by `ifUnchanged`. `EffectTrace.compact_schedules` derives
+equality of legal schedules and weak fairness equivalence. The native and TLA+ explorers use
+the reset to close cycles of external writes without an event limit.
+
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
 `Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)

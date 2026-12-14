@@ -598,6 +598,21 @@ describe("chisel machines", () => {
     expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
   });
 
+  it.each(["native", "tla"])("checks declared external writes with %s", async engine => {
+    const file = fixture("test/fixtures/interleave-external.spec.ts");
+    const args = engine === "native" ? [] : ["--engine", engine];
+    const result = await run(["model-check", file, "--json", ...args]);
+    expect(result.exitCode).toBe(1);
+    const [single, concurrent] = JSON.parse(stdoutOf(result));
+    expect(single.status).toBe("held");
+    expect(concurrent.status).toBe("broken");
+    if (engine === "native") {
+      expect(concurrent.counterexample.steps).toMatchObject([
+        { action: "external", index: 1 }, { action: "read", copy: 0 }, { action: "write", copy: 0 },
+      ]);
+    } else expect(concurrent.validation.interleaving.complete).toBe(true);
+  });
+
   it("preserves the signed zero needed to replay a counterexample in JSON", async () => {
     const file = fixture("test/fixtures/interleave-signed-zero.spec.ts");
     const result = await run(["model-check", file, "--json"]);

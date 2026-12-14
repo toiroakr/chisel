@@ -4,6 +4,7 @@ import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { childrenOf, nodeOf } from "./model.js";
+import { externalWrites, type ExternalWrite } from "./external.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
@@ -340,6 +341,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
 // as the native checker runs them.
 export async function checkInterleavingsTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly faults?: boolean;
+  readonly external?: readonly ExternalWrite<NoInfer<State>>[];
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly maxCopies?: number;
@@ -376,7 +378,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   // Even when the whole command domain is too large, the given copies
   // and their emitted commands can have a small, finite graph.
   const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
-  const concurrent = { copies: options.copies, faults: options.faults ?? false, maxCommands: options.maxCommands ?? 1000, graphOnly: domains.length === 0 };
+  const concurrent = { copies: options.copies, external: options.external ?? [], faults: options.faults ?? false, maxCommands: options.maxCommands ?? 1000, graphOnly: domains.length === 0 };
   const builtModule = { ...module, concurrent, source: [module.source, ...domains].join("\n") };
   const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), builtModule);
   if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
@@ -429,6 +431,7 @@ function domainLines<State, Command>(specification: MachineSpecification<State, 
 
 export function interleavingsToTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly faults?: boolean;
+  readonly external?: readonly ExternalWrite<NoInfer<State>>[];
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly domainLimit?: number;
@@ -481,6 +484,15 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `                    /\\ previous' = state /\\ state' = Patched(p, e) /\\ version' = (IF Wrote(p, e) THEN version + 1 ELSE version)`,
     `                    /\\ ${crash} /\\ ${keep("status", "queue", "emits", "previous", "state", "version")}`,
   ] : [];
+  const external = externalWrites(machine.state, options.external);
+  const outside = external.length ? [
+    `Changes == <<${external.map(({ before, after }) => `<<${compiler.stateValue(before)}, ${compiler.stateValue(after)}>>`).join(", ")}>>`,
+    "External(i) == /\\ state = Changes[i][1]",
+    "               /\\ previous' = state /\\ state' = Changes[i][2]",
+    "               /\\ version' = 1 /\\ readVersion' = All(0)",
+    `               /\\ ${keep("previous", "state", "version", "readVersion")}`,
+  ] : [];
+  const local = `\\E p \\in 1..${copies}: Begin(p) \\/ Run(p)${options.faults ? " \\/ Crash(p) \\/ Fail(p) \\/ WriteCrash(p)" : ""}`;
   const source = [
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
@@ -516,7 +528,8 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `                      ELSE (UNCHANGED <<status, queue, emits>>))`,
     `                   /\\ ${keep("previous", "state", "version", "pc", "status", "queue", "emits")})`,
     ...faultActions,
-    `Next == \\E p \\in 1..${copies}: Begin(p) \\/ Run(p)${options.faults ? " \\/ Crash(p) \\/ Fail(p) \\/ WriteCrash(p)" : ""}`,
+    ...outside,
+    `Next == ${external.length ? `(${local}) \\/ (\\E i \\in 1..${external.length}: External(i))` : local}`,
     `Budget == \\A p \\in 1..${copies}: ~(status[p] = "idle" /\\ started[p] >= ${maxCommands})`,
     `CommandOK(c) == ${commandOK}`,
     `QueueOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])`,

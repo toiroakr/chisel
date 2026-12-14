@@ -1,6 +1,7 @@
 // Runs of one machine that share a single state. Each run reads the state when it starts a
 // command and then performs that command's effects one step at a time, and every order in which
 // the steps of the runs can interleave is explored.
+import { externalWrites, type ExternalWrite } from "./external.js";
 import { listedStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { deepEqual } from "./equal.js";
@@ -22,17 +23,25 @@ export interface InterleavingStep<State, Command, Faults extends boolean = false
   readonly after: State;
 }
 
-export interface InterleavingTrace<State, Command, Faults extends boolean = false> {
+export interface ExternalStep<State> extends ExternalWrite<State> {
+  readonly action: "external";
+  /** Zero-based index in the supplied external writes. */
+  readonly index: number;
+}
+
+type ObservedStep<S, C> = InterleavingStep<S, C, boolean> | ExternalStep<S>;
+
+export interface InterleavingTrace<State, Command, Faults extends boolean = false, External extends boolean = false> {
   readonly start: State;
-  readonly steps: readonly InterleavingStep<State, Command, Faults>[];
+  readonly steps: readonly (InterleavingStep<State, Command, Faults> | (External extends true ? ExternalStep<State> : never))[];
   readonly reason: string;
 }
 
-export interface InterleavingReport<State, Command, Faults extends boolean = false> {
+export interface InterleavingReport<State, Command, Faults extends boolean = false, External extends boolean = false> {
   readonly status: "held" | "broken" | "undetermined";
   readonly states: number;
   readonly reason?: string;
-  readonly counterexample?: InterleavingTrace<State, Command, Faults>;
+  readonly counterexample?: InterleavingTrace<State, Command, Faults, External>;
   // How each copy ended, with the shared state they left, for every interleaving that ran to the end.
   readonly terminals: readonly { readonly statuses: readonly ("finished" | "refused" | (Faults extends true ? "crashed" : never))[]; readonly state: State }[];
 }
@@ -65,7 +74,7 @@ interface Node<State, Command> {
   readonly joint: Joint<State, Command>;
   readonly start: State;
   readonly parent?: number;
-  readonly step?: InterleavingStep<State, Command, boolean>;
+  readonly step?: ObservedStep<State, Command>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -128,6 +137,7 @@ function isNew<T>(seen: Map<string, T[]>, value: T, remember = true): boolean {
 interface InterleavingOptions<State, Command> {
   /** Explore failures and process death at effect boundaries. Defaults to false. */
   readonly faults?: boolean;
+  readonly external?: readonly ExternalWrite<NoInfer<State>>[];
   // The command each copy runs, one copy per entry.
   readonly copies: readonly NoInfer<Command>[];
   // The shared states to start from; the machine's initial states by default.
@@ -138,19 +148,23 @@ interface InterleavingOptions<State, Command> {
 }
 
 export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
-  options: InterleavingOptions<State, Command> & { readonly faults?: false }): InterleavingReport<State, Command>;
+  options: InterleavingOptions<State, Command> & { readonly faults?: false; readonly external?: never }): InterleavingReport<State, Command>;
 export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
-  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean>;
+  options: InterleavingOptions<State, Command> & { readonly external?: never }): InterleavingReport<State, Command, boolean>;
 export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
-  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean> {
+  options: InterleavingOptions<State, Command> & { readonly faults?: false }): InterleavingReport<State, Command, false, boolean>;
+export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean, boolean>;
+export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean, boolean> {
   return exploreInterleavings(specification, options);
 }
 
 // Validation needs the edges even when a law fails or the target was seen before.
 export function exploreInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
   options: InterleavingOptions<State, Command>,
-  observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>, step?: InterleavingStep<State, Command, boolean>) => void,
-): InterleavingReport<State, Command, boolean> {
+  observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>, step?: ObservedStep<State, Command>) => void,
+): InterleavingReport<State, Command, boolean, boolean> {
   refuseAssumed(specification, "checkInterleavings");
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("Expected faults to be a boolean");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
@@ -175,6 +189,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
     return parsed.value;
   };
 
+  const external = externalWrites(machine.state, options.external);
   const nodes: Node<State, Command>[] = [];
   const seen = new Map<string, Joint<State, Command>[]>();
   type Terminal = { statuses: ("finished" | "refused" | "crashed")[]; state: State };
@@ -182,8 +197,8 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
   const terminals: Terminal[] = [];
   let incomplete: string | undefined;
 
-  const trace = (index: number, extra: InterleavingStep<State, Command, boolean> | undefined, reason: string): InterleavingTrace<State, Command, boolean> => {
-    const steps: InterleavingStep<State, Command, boolean>[] = extra === undefined ? [] : [extra];
+  const trace = (index: number, extra: ObservedStep<State, Command> | undefined, reason: string): InterleavingTrace<State, Command, boolean, boolean> => {
+    const steps: ObservedStep<State, Command>[] = extra === undefined ? [] : [extra];
     for (let current: number | undefined = index; current !== undefined; current = nodes[current]!.parent) {
       const step = nodes[current]!.step;
       if (step !== undefined) steps.unshift(step);
@@ -201,7 +216,8 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
     return undefined;
   };
 
-  const advance = (joint: Joint<State, Command>, index: number): { joint: Joint<State, Command>; step: InterleavingStep<State, Command, boolean>; wrote: boolean }[] => {
+  type Result = { joint: Joint<State, Command>; step: ObservedStep<State, Command>; wrote: boolean };
+  const advance = (joint: Joint<State, Command>, index: number): Result[] => {
     const copy = joint.copies[index]!;
     const replace = (next: Copy<State, Command>, state: State, version: number): Joint<State, Command> =>
       ({ state, version, copies: joint.copies.map((item, position) => position === index ? next : item) });
@@ -251,7 +267,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       });
   };
 
-  const enqueue = (joint: Joint<State, Command>, start: State, parent: number | undefined, step: InterleavingStep<State, Command, boolean> | undefined): number | undefined => {
+  const enqueue = (joint: Joint<State, Command>, start: State, parent: number | undefined, step: ObservedStep<State, Command> | undefined): number | undefined => {
     if (!isNew(seen, joint, nodes.length < maxStates)) return undefined;
     if (nodes.length === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every interleaving`;
@@ -280,14 +296,30 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       const statuses = node.joint.copies.map(copy => copy.status as "finished" | "refused" | "crashed");
       const terminal = { statuses, state: node.joint.state };
       if (isNew(terminalIndex, terminal)) terminals.push(terminal);
-      continue;
     }
+    const follow = (result: Result): InterleavingReport<State, Command, boolean, boolean> | undefined => {
+      if (result.wrote) {
+        let reason: string | undefined;
+        try { reason = violation(node.joint.state, result.joint.state); }
+        catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; return; }
+        if (reason !== undefined) return { status: "broken", states: nodes.length, terminals,
+          counterexample: trace(index, result.step, reason) };
+      }
+      let target = result.joint;
+      if (observe) {
+        const writes = result.wrote || result.step.action === "run" || result.step.action === "write" || result.step.action === "writeCrash";
+        target = { ...target, previous: writes ? node.joint.state : node.joint.previous! };
+        observe(node.joint, target, result.step);
+      }
+      enqueue(target, node.start, index, result.step);
+      return undefined;
+    };
     for (const position of running) {
       if (node.joint.copies[position]!.started >= maxCommands && node.joint.copies[position]!.active === undefined) {
         incomplete ??= `Copy ${position} exceeded ${maxCommands} commands`;
         continue;
       }
-      let results: ReturnType<typeof advance>;
+      let results: Result[];
       try { results = advance(node.joint, position); }
       catch (error) {
         if (error instanceof EvaluationLimit) { incomplete ??= error.message; continue; }
@@ -296,21 +328,20 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
           counterexample: trace(index, undefined, error.message) };
       }
       for (const result of results) {
-        if (result.wrote) {
-          let reason: string | undefined;
-          try { reason = violation(node.joint.state, result.joint.state); }
-          catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; continue; }
-          if (reason !== undefined) return { status: "broken", states: nodes.length, terminals,
-            counterexample: trace(index, result.step, reason) };
-        }
-        let target = result.joint;
-        if (observe) {
-          const writes = result.wrote || result.step.action === "run" || result.step.action === "write" || result.step.action === "writeCrash";
-          target = { ...target, previous: writes ? node.joint.state : node.joint.previous! };
-          observe(node.joint, target, result.step);
-        }
-        enqueue(target, node.start, index, result.step);
+        const broken = follow(result);
+        if (broken) return broken;
       }
+    }
+    for (const [i, edge] of external.entries()) {
+      if (!deepEqual(node.joint.state, edge.before)) continue;
+      // An outside write invalidates ALL active snapshots, even on ABA.
+      // Only version equality is observable. Renumbering here keeps cycles
+      // finite without limiting the number of environment events.
+      const copies = node.joint.copies.map(copy => copy.active === undefined ? copy :
+        { ...copy, active: { ...copy.active, readVersion: 0 } });
+      const broken = follow({ joint: { state: edge.after, version: 1, copies }, wrote: true,
+        step: { action: "external", index: i, before: node.joint.state, after: edge.after } });
+      if (broken) return broken;
     }
   }
   return incomplete === undefined

@@ -250,6 +250,21 @@ private def changes : Safety.Environment :=
 example : EffectTrace.MixedGuarantee (protectedWrite true) changes safeStates :=
   EffectTrace.mixed_sound (by decide) (by decide) (by decide)
 
+example : EffectTrace.ClockGuarantee (protectedWrite true) changes safeStates :=
+  EffectTrace.clock_sound (by decide) (by decide) (by decide)
+
+-- The second outside write must invalidate a read made at version one.
+-- A later read still succeeds, even after many equal-value writes.
+private def compactRun (xs : List EffectTrace.Event) :=
+  xs.foldlM (EffectTrace.compact (EffectTrace.mixedSource (protectedWrite true) changes))
+    (EffectTrace.initial (state 0 false) [[cmd "plan"], [cmd "plan"]])
+
+example : (compactRun [.external 2, .localStep (0,0), .external 2, .localStep (0,0),
+    .external 2, .localStep (1,0), .localStep (1,0)]).map
+    (fun x => (x.version, x.history.map (·.action))) =
+    some (2, [.write, .read, .external, .refused, .external, .read, .external]) := by rfl
+example : compactRun [.external 2, .localStep (0,0), .external 2, .localStep (0,2)] = none := by rfl
+
 private def interfered (xs : List EffectTrace.Event) :=
   xs.foldlM (EffectTrace.mixedSource (protectedWrite true) changes)
     (EffectTrace.initial (state 0 false) [[cmd "plan"]])

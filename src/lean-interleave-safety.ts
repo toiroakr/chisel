@@ -1,3 +1,4 @@
+import { externalWrites, type ExternalWrite } from "./external.js";
 import { listedStarts } from "./initial.js";
 import { effectMoves, written } from "./interleave.js";
 import { interleavingInternals } from "./lean-interleave.js";
@@ -16,7 +17,7 @@ import type { Invariant } from "./world.js";
 export interface InterleavingSafetyOptions<State> extends Pick<LeanOptions, "lean" | "timeoutMs"> {
   readonly domainLimit?: number;
   /** Atomic environment writes allowed between any two steps. Even an equal-value write invalidates earlier reads. */
-  readonly external?: readonly { readonly before: State; readonly after: State }[];
+  readonly external?: readonly ExternalWrite<State>[];
 }
 
 export type InterleavingSafetyProof<State, Command> =
@@ -316,16 +317,20 @@ def region : List Rec := ${list([...region].map(state))}
 ${matches.join("\n")}
 
 theorem verified : Safety.Guarantee model environment ∧ FaultTrace.Guarantee model region ∧
-    EffectTrace.Guarantee model region ∧ EffectTrace.MixedGuarantee model environment region := by
+    EffectTrace.Guarantee model region ∧ EffectTrace.MixedGuarantee model environment region ∧
+    EffectTrace.ClockGuarantee model environment region := by
   have valid : Safety.Valid model environment region := by decide
   have rows : EffectTrace.Rows model region := by decide
+  have compat : EffectTrace.Compatible environment region := by decide
   exact ⟨Safety.sound (by decide) valid (by decide), FaultTrace.sound valid (by decide),
-    EffectTrace.sound valid rows, EffectTrace.mixed_sound valid rows (by decide)⟩
+    EffectTrace.sound valid rows, EffectTrace.mixed_sound valid rows compat,
+    EffectTrace.clock_sound valid rows compat⟩
 
 theorem safety : Safety.Guarantee model environment := verified.1
 theorem faultTraces : FaultTrace.Guarantee model region := verified.2.1
 theorem effectTraces : EffectTrace.Guarantee model region := verified.2.2.1
-theorem mixedTraces : EffectTrace.MixedGuarantee model environment region := verified.2.2.2
+theorem mixedTraces : EffectTrace.MixedGuarantee model environment region := verified.2.2.2.1
+theorem clocks : EffectTrace.ClockGuarantee model environment region := verified.2.2.2.2
 
 #print axioms verified
 end Generated
@@ -353,7 +358,7 @@ export async function proveInterleavingSafety<S, C>(machine: Machine<S, C>, laws
     const initial = listedStarts(machine, "proveInterleavingSafety", limit, { signedZero: true });
     const starts = initial.map(s => id(s, "Initial state"));
     if (!starts.length) throw new Error("No initial states");
-    const external = (options.external ?? []).map(({ before, after }) =>
+    const external = externalWrites(machine.state, options.external).map(({ before, after }) =>
       [id(before, "External source"), id(after, "External target")] as const);
     const table = states.map(s => commands.map(c => evaluateCommand(machine, s, c)));
     const region = regionOf(states, id, starts, table, external);

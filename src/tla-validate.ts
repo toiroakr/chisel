@@ -1,3 +1,4 @@
+import type { ExternalWrite } from "./external.js";
 import { exploreInterleavings, type Joint } from "./interleave.js";
 // Compare TLC's reading of Step and the emitted laws with the runtime on the
 // same inputs. Render the expected values independently of the compiler.
@@ -175,10 +176,10 @@ function* endings<State, Command>(before: State, plan: EvaluatedCommand<State, C
   yield { after: current, stopped: false, died: false };
 }
 
-type ModuleText<Command> = Pick<TlaModule, "source" | "goals" | "commands"> & { readonly concurrent?: ConcurrentInput<Command> };
+type ModuleText<State, Command> = Pick<TlaModule, "source" | "goals" | "commands"> & { readonly concurrent?: ConcurrentInput<State, Command> };
 
 function lawChecks<State, Command>(
-  specification: MachineSpecification<State, Command>, module: ModuleText<Command>, reached: readonly State[], starts: readonly State[],
+  specification: MachineSpecification<State, Command>, module: ModuleText<State, Command>, reached: readonly State[], starts: readonly State[],
   pairs: readonly { state: State; command: Command }[], expected: readonly Expected<State, Command>[],
 ) {
   const { machine } = specification;
@@ -329,7 +330,7 @@ function lawChecks<State, Command>(
 
 // Inactive copies have stale scratch fields in TLA+. Only a running plan can
 // read them. This is the same projection as SCopy.rel in Interleave.lean.
-function concurrentWalk<State, Command>(spec: MachineSpecification<State, Command>, input: ConcurrentInput<Command>, limit: number) {
+function concurrentWalk<State, Command>(spec: MachineSpecification<State, Command>, input: ConcurrentInput<State, Command>, limit: number) {
   const { machine } = spec;
   const states = new Map<string, State>();
   const nodes = new Map<string, number>();
@@ -373,7 +374,8 @@ function concurrentWalk<State, Command>(spec: MachineSpecification<State, Comman
         const targets = outgoing[from]!;
         const labels = { run: "Begin", read: "Begin", write: "Run", refused: "Run",
           failed: "Fail", crashed: "Crash", writeCrash: "WriteCrash" };
-        const pick = step ? `<<${step.copy + 1}, "${labels[step.action]}">>` : '<<0, "Init">>';
+        const pick = step?.action === "external" ? `<<${step.index + 1}, "External">>`
+          : step ? `<<${step.copy + 1}, "${labels[step.action]}">>` : '<<0, "Init">>';
         const edge = `<<${pick}, ${node(after)}>>`;
         if (!targets.has(edge)) {
           if (characters + edge.length > 2_000_000) throw tableLimit;
@@ -389,7 +391,7 @@ function concurrentWalk<State, Command>(spec: MachineSpecification<State, Comman
   return { states, nodes, outgoing, edges, complete };
 }
 
-type ConcurrentInput<Command> = { readonly copies: readonly Command[]; readonly maxCommands: number; readonly faults?: boolean; readonly graphOnly: boolean };
+type ConcurrentInput<State, Command> = { readonly external?: readonly ExternalWrite<State>[]; readonly copies: readonly Command[]; readonly maxCommands: number; readonly faults?: boolean; readonly graphOnly: boolean };
 
 // Each transition carries the index of the native configuration it left.
 // Match the actual successor against just that node's outgoing edges. TLC
@@ -405,8 +407,8 @@ async function compareGraph<State, Command>(spec: MachineSpecification<State, Co
   const end = source.search(/\n====(?:\n|$)/);
   if (end < 0) throw new SpecificationError("the interleaving module has no terminator");
   const next = definitionOf(source, "Next");
-  const tagged = next.replace(/\b(Begin|Run|Crash|Fail|WriteCrash)\(p\)/g,
-    (call, name) => `(${call} /\\ pick' = <<p, "${name}">>)`);
+  const tagged = next.replace(/\b(Begin|Run|Crash|Fail|WriteCrash|External)\(([pi])\)/g,
+    (call, name, index) => `(${call} /\\ pick' = <<${index}, "${name}">>)`);
   const probe = [
     source.slice(0, end).replace("EXTENDS Naturals", "EXTENDS TLC, Naturals")
       .replace("\n" + next, () => `\nVARIABLES origin, pick\n${tagged}`),
@@ -442,7 +444,7 @@ async function compareGraph<State, Command>(spec: MachineSpecification<State, Co
 
 export async function validateTranslation<State, Command>(
   specification: MachineSpecification<State, Command>,
-  module: ModuleText<Command>,
+  module: ModuleText<State, Command>,
   options: { readonly limit?: number; readonly domainLimit?: number } = {},
 ): Promise<ValidationOutcome> {
   try { return await compareTranslation(specification, module, options); }
@@ -453,7 +455,7 @@ export async function validateTranslation<State, Command>(
 }
 
 async function compareTranslation<State, Command>(
-  specification: MachineSpecification<State, Command>, module: ModuleText<Command>,
+  specification: MachineSpecification<State, Command>, module: ModuleText<State, Command>,
   options: { readonly limit?: number; readonly domainLimit?: number },
 ): Promise<ValidationOutcome> {
   const machine = specification.machine;
@@ -484,13 +486,16 @@ async function compareTranslation<State, Command>(
     const next = definitionOf(module.source, "Next");
     if (!next) return { kind: "unvalidated", reason: "the interleaving module has no Next action" };
     const actions = module.concurrent?.faults ? ["Begin", "Run", "Crash", "Fail", "WriteCrash"] : ["Begin", "Run"];
+    const count = module.concurrent?.external?.length ?? 0;
+    const outside = count ? ` \\/ pick \\in ((1..${count}) \\X {${actions.length}})` : "";
     const probe = [
       "---- MODULE Schedule ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE pick", copies,
-      ...actions.map((name, i) => `${name}(p) == pick' = <<p, ${i}>>`), next,
+      ...actions.map((name, i) => `${name}(p) == pick' = <<p, ${i}>>`),
+      `External(i) == pick' = <<i, ${actions.length}>>`, next,
       "Init == pick = <<>>", "Choose == /\\ pick = <<>> /\\ Next",
-      `Allowed == Len(Copies) = ${module.commands} /\\ (pick = <<>> \\/ pick \\in ((1..${module.commands}) \\X (0..${actions.length - 1})))`, "====",
+      `Allowed == Len(Copies) = ${module.commands} /\\ (pick = <<>> \\/ pick \\in ((1..${module.commands}) \\X (0..${actions.length - 1}))${outside})`, "====",
     ];
-    return checkSet(probe, "Choose", 1 + actions.length * module.commands, "scheduler", validation);
+    return checkSet(probe, "Choose", 1 + actions.length * module.commands + count, "scheduler", validation);
   };
   if (graph && interleaving && module.concurrent?.graphOnly) {
     const validation = { status: "sampled" as const, pairs: 0, of: 0, interleaving };
