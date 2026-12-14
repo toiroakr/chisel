@@ -36,7 +36,7 @@ const state = (i: number) => `s${i}`;
 function library(safety = false): string {
   const modules = ["Core", "Equal", "Agree", "Machine", "Sound", "Run", "Interleave",
     "Schedule", "Completion", "InterleaveClosure", "Certificate"];
-  if (safety) modules.push("InterleaveReplay", "Safety");
+  if (safety) modules.push("InterleaveReplay", "Safety", "OutcomesText", "RuntimeOutcomes", "FaultTrace");
   return modules.map(name =>
     readFileSync(new URL(`../lean/ChiselTla/${name}.lean`, import.meta.url), "utf8")
       .replace(/^import ChiselTla\.\w+$/gm, "")).join("\n");

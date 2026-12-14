@@ -724,7 +724,13 @@ of copies. The source and translated Lean models admit the same sequences of cop
 maximal schedules and weakly fair timelines. Each translated prefix replays from that start, even when commands
 keep emitting new commands. This says which schedules are possible. It does not guarantee that they finish.
 
-The check includes interruptions between atomic writes, retries from committed states, whole effect results,
+For failures and crashes, the same certificate proves replay equivalence when copies take turns running
+**whole commands**. Each command follows `runMachine` semantics. A failed effect drops that command's emissions
+but keeps its pending siblings. A crash drops the entire queue of that copy, even if its last write succeeded.
+The models agree on the state, queues and outcome history after any finite sequence of these choices.
+Switching copies between effects of a faulting command is outside this replay guarantee.
+
+The invariant check includes interruptions between atomic writes, retries from committed states, whole effect results,
 declared failure states and partial writes. Include any other shared-state changes as explicit pairs. For example,
 the following restock after a sale to A allows another sale to B and prevents the proof.
 

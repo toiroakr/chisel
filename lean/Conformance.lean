@@ -2,6 +2,7 @@ import ChiselTla.Json
 import ChiselTla.CheckedReplay
 import ChiselTla.InterleaveClosure
 import ChiselTla.Safety
+import ChiselTla.FaultTrace
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
 import ChiselTla.Round
@@ -202,6 +203,27 @@ example {s} (hs : s ∈ cycle.initial) (ticks : ITimeline) :
       intro x hx
       obtain rfl := List.mem_singleton.mp hx
       exact List.mem_cons_of_mem _ (List.mem_singleton_self _)) ticks
+
+example : FaultTrace.Guarantee cycle safeStates :=
+  FaultTrace.sound (env := []) (region := safeStates) (by decide) (by decide)
+
+-- A two-effect plan emits two commands on success. A failed second
+-- effect preserves pending siblings. A crash kills only its own queue.
+private def scheduled (xs : List FaultTrace.Choice) :=
+  FaultTrace.replay (FaultTrace.native (fixture false))
+    ⟨state 0 false, [[cmd "plan", cmd "reset"], [cmd "empty"]], []⟩ xs
+
+example : (scheduled [(0, 0)]).map (·.queues) =
+    some [[cmd "reset", cmd "empty", cmd "reset"], [cmd "empty"]] := by rfl
+example : (scheduled [(0, 4)]).map (·.queues) =
+    some [[cmd "reset"], [cmd "empty"]] := by rfl
+example : (scheduled [(0, 4)]).map (·.state) = some (state 1 false) := by rfl
+example : (scheduled [(0, 5)]).map (·.state) = some (state 1 true) := by rfl
+example : (scheduled [(0, 5), (1, 0)]).map (·.queues) = some [[], [cmd "reset"]] := by rfl
+example : scheduled [(0, 5), (0, 0)] = none := by rfl
+example : scheduled [(0, 6)] = none := by rfl
+example : FaultTrace.Rows (fixture false) (fixture false).states := by decide
+example : ¬FaultTrace.Rows cycle [state 0 false] := by decide
 
 example : ¬Safety.Answers { cycle with emit := emit ["unknown"] } := by decide
 example : ¬Safety.Answers { cycle with states := [state 0 false] } := by decide
