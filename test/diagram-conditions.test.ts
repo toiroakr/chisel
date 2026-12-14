@@ -96,6 +96,45 @@ describe("named conditions", () => {
     }
   });
 
+  it("refuses a name that starts with not, which an arrow writes for a condition that does not hold", () => {
+    expect(() => v.specifyMachine(shopMachine(), { conditions: { "not ready": (state: Term) => state.paid.$eq(false) } })).toThrow("starting with \"not \"");
+  });
+
+  it("keeps a string literal of a condition as written in the table of definitions, and a line break in an example state out of a note", () => {
+    const State = c.object({ step: c.enum(["start", "a", "b"] as const), label: c.string() });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const literal = "$.state.label";
+    const machine = c.machine("literal", {
+      state: State, command: Command,
+      initial: [{ step: "start" as const, label: literal }, { step: "start" as const, label: "x\ny" }],
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({ state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.label.$eq(literal), "a", "b"), state.step), label: state.label }, commands: [] }),
+      } as never),
+    });
+    const spec = v.specifyMachine(machine, { conditions: { "the label is a path": (state: { label: { $eq(value: string): unknown } }) => state.label.$eq(literal) } as never });
+    const diagram = drawn(v.diagramMachine(spec, { view: byStep }));
+    expect(diagram.definitions).toStrictEqual([{ name: "the label is a path", condition: `label == "$.state.label"` }]);
+  });
+
+  it("writes a line break of an example state in a note out, so the note stays one comment line", () => {
+    const State = c.object({ step: c.enum(["start", "a", "b", "c"] as const), p: c.boolean(), q: c.boolean(), note: c.string() });
+    type S = c.Infer<typeof State>;
+    const Command = c.variants("type", { advance: c.object({}) });
+    const flags = [true, false];
+    const machine = c.machine("lines", {
+      state: State, command: Command,
+      initial: flags.flatMap(p => flags.map(q => ({ step: "start" as const, p, q, note: "first\nsecond" }))),
+      update: (state, command) => c.matchValue<typeof Command, { state: S; commands: readonly never[] }>(Command, command, {
+        advance: () => ({ state: { step: c.choose<S["step"]>(state.step.$eq("start"), c.choose<S["step"]>(state.p.$eq(false), "a", c.choose<S["step"]>(state.q.$eq(false), "b", "c")), state.step), p: state.p, q: state.q, note: state.note }, commands: [] }),
+      } as never),
+    });
+    const cut = drawn(v.diagramMachine(v.specifyMachine(machine, {}), { view: byStep, guardLimit: 5 }));
+    const overlap = cut.notes.find(note => note.includes("overlap"));
+    expect(overlap).toContain("note=first\\nsecond");
+    expect(cut.notes.every(note => !/[\r\n]/.test(note))).toBe(true);
+  });
+
   it("refuses a condition that is not a comparison, since a definition could not say what it stands for", () => {
     expect(() => v.specifyMachine(shopMachine(), { conditions: { "is paid": (state: never) => (state as { paid: unknown }).paid } as never })).toThrow("condition is paid must be a comparison");
   });

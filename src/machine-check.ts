@@ -194,6 +194,8 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   const conditions: NamedCondition[] = [];
   for (const [name, condition] of Object.entries(properties.conditions ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
     if (name.trim() === "") throw new SpecificationError(`Machine ${machine.name} has a condition with no name`);
+    // `not <name>` is how an arrow writes a condition that does not hold, so a name that starts so would read like the negation of another.
+    if (/^not\s/i.test(name)) throw new SpecificationError(`Machine ${machine.name} names condition ${JSON.stringify(name)} starting with "not ", which an arrow writes for a condition that does not hold`);
     // A name is drawn on an arrow with its white space collapsed, so two names that differ only there would read alike, and a line break would end a `//` comment line of the diagram.
     if (name !== name.replace(/\s+/g, " ").trim()) throw new SpecificationError(`Machine ${machine.name} names condition ${JSON.stringify(name)} with a line break, a tab, a doubled space, or a space at either end`);
     registerAt();

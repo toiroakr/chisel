@@ -294,7 +294,8 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
   const stated = (item: Taken): string => {
     const source = item.source as { state: unknown; command: unknown };
     const command = source.command !== null && typeof source.command === "object" && Object.keys(source.command).length > 1 ? `, command ${compact(source.command)}` : "";
-    return `${compact(source.state)}${command}`;
+    // A note is one comment line in the CLI's output, so a line break in a string value is written out.
+    return `${compact(source.state)}${command}`.replace(/\r\n|[\r\n\u2028\u2029]/g, "\\n");
   };
   for (const members of groups.values()) {
     if (members.length < 2) continue;
@@ -303,7 +304,8 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       checks.push({ ...head, states, arrows: [], overlap: { count: 0 }, uncovered: { count: 0 }, status: "not checked", reason });
       notes.push(`${head.command} from ${head.from}: the arrows were not checked for overlap or gaps, ${reason}`);
     };
-    if (members.some(index => sources[index]!.size >= sourceLimit)) { unchecked(`more than ${sourceLimit} states and commands lead along one of them`, 0); continue; }
+    const stayingOf = edges.flatMap((other, index) => other.noChange && other.from === edges[members[0]!]!.from && other.text === `${edges[members[0]!]!.text} (no change)` ? [index] : []);
+    if ([...members, ...stayingOf].some(index => sources[index]!.size >= sourceLimit)) { unchecked(`more than ${sourceLimit} states and commands lead along one of them`, 0); continue; }
     const taken = (index: number, key: string, source: unknown): Taken => {
       const leaves = new Map<string, string>();
       const { state, command } = source as { state: unknown; command: unknown };
@@ -370,7 +372,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       if (taking.length === 0) left.push(item);
     }
     // The command that changes nothing is an outcome of its own (its arrow is a loop, drawn only with showRefusals, and is grouped apart); the conditions drawn on the arrows may still hold for the states where it stays, and then the arrows do not tell those states from it.
-    const staying = edges.flatMap((other, index) => other.noChange && other.from === edges[members[0]!]!.from && other.text === `${head.command} (no change)` ? [index] : []);
+    const staying = stayingOf;
     const STAY = -1;
     for (const index of staying) {
       for (const [key, source] of sources[index]!) {
@@ -388,7 +390,10 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
     if (overlapped.length > 0) {
       const [first] = overlapped;
       const names = first!.arrows.map(index => index === STAY ? "the case where the command changes nothing" : `the arrow to ${boxes[edges[index]!.to]}`);
-      notes.push(`${head.command} from ${head.from}: the conditions drawn on the arrows overlap for ${overlapped.length} of ${states} states${seenStay.size > 0 ? ` (and ${seenStay.size} where the command changes nothing)` : ""}, for example ${stated(first!.item)} satisfies the conditions of ${names.join(" and of ")}`);
+      const changing = overlapped.filter(item => !item.arrows.includes(STAY)).length;
+      const stays = overlapped.length - changing;
+      const counted = [...changing > 0 ? [`${changing} of the ${states} states the arrows take`] : [], ...stays > 0 ? [`${stays} of the ${seenStay.size} states where the command changes nothing`] : []];
+      notes.push(`${head.command} from ${head.from}: the conditions drawn on the arrows overlap for ${counted.join(" and for ")}, for example ${stated(first!.item)} satisfies the conditions of ${names.join(" and of ")}`);
     }
     if (left.length > 0) notes.push(`${head.command} from ${head.from}: no condition drawn on an arrow holds for ${left.length} of ${states} states, for example ${stated(left[0]!)}`);
   }
@@ -650,7 +655,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const guards = arrowsChecked.guards;
   notes.push(...arrowsChecked.notes);
   const wordedBy = new Set([...guards.values()].flatMap(guard => guard.shownClauses.flat().map(literal => literal.path)));
-  const definitions = (specification.conditions ?? []).filter(condition => wordedBy.has(`condition.${condition.name}`)).map(condition => ({ name: condition.name, condition: textOf(condition.holds).replaceAll("$.state.", "").replaceAll("$.command.", "command.").replace(/\s+/g, " ") }));
+  const definitions = (specification.conditions ?? []).filter(condition => wordedBy.has(`condition.${condition.name}`)).map(condition => ({ name: condition.name, condition: textOf(condition.holds).split(/("(?:[^"\\]|\\.)*")/).map((part, at) => at % 2 === 1 ? part : part.replaceAll("$.state.", "").replaceAll("$.command.", "command.")).join("").replace(/\s+/g, " ") }));
   const loops = shown.filter(edge => edge.from === edge.to);
   const arrows = shown.filter(edge => edge.from !== edge.to);
   const counterexampleOf = (edge: { steps: number[] }): string => edge.steps.length === 0 ? "" : `counterexample ${edge.steps.join(", ")} - `;

@@ -556,7 +556,7 @@ const diagramCommand = defineCommand({
       });
       if (diagram.status === "refused") throw new Error(`${declaration.name}: ${diagram.reason}`);
       legends.push(diagram.legend);
-      const notes = [...diagram.violations.map(reason => `// violated: ${reason}`), ...diagram.notes.map(note => `// note: ${note}`)];
+      const notes = [...diagram.violations.map(reason => `// violated: ${reason}`), ...diagram.notes.flatMap(note => note.split(/\r\n|[\r\n\u2028\u2029]/).map(line => `// note: ${line}`))];
       return `${machines.length > 1 ? `// ${declaration.name}\n` : ""}${diagram.text}${notes.length === 0 ? "" : `${notes.join("\n")}\n`}`;
     });
     const text = drawn.join("\n");
