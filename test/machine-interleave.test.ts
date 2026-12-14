@@ -536,10 +536,10 @@ describe("failures and crashes between shared writes", () => {
 
   it("counts equal-value recovery as a write, including when success writes no fields", async () => {
     const spec = v.specifyMachine(machine, { interleavings: { copies, faults: true } });
-    expect(v.checkInterleavings(spec, { copies }).terminals).toEqual([{ statuses: ["finished", "finished"], state: changed }]);
+    expect(v.checkInterleavings(spec, { copies }).terminals).toStrictEqual([{ statuses: ["finished", "finished"], state: changed }]);
     const native = v.checkInterleavings(spec, spec.interleavings!);
     expect(native.status).toBe("held");
-    expect(native.terminals).toEqual(expect.arrayContaining([
+    expect(native.terminals).toStrictEqual(expect.arrayContaining([
       { statuses: ["refused", "finished"], state: initial },
       { statuses: ["crashed", "crashed"], state: initial },
       { statuses: ["crashed", "crashed"], state: changed },
@@ -612,7 +612,7 @@ describe("failures and crashes between shared writes", () => {
     const report = v.checkInterleavings(spec, options);
     expect(report.status).toBe("held");
     expect(report.terminals).toHaveLength(5);
-    expect(report.terminals).toEqual(expect.arrayContaining([
+    expect(report.terminals).toStrictEqual(expect.arrayContaining([
       { statuses: ["crashed"], state: ready },
       { statuses: ["crashed"], state: { flag: true, done: false } },
       { statuses: ["finished"], state: ready },
