@@ -198,8 +198,10 @@ pairs. They set the version to one and invalidate every snapshot by setting its 
 zero after an external write. `EffectTrace.ClockGuarantee` proves that this change preserves replay
 of both Lean models, including the rejection of invalid choices. It covers version comparisons,
 not machine integer overflow, implementation limits or termination. The native and printed actions
-for faults and external writes are checked by finite scheduler and labeled graph comparison. The Lean reader
-of printed interleaving modules covers the default actions only.
+for faults and external writes are checked by finite scheduler and labeled graph comparison. For the generated
+fixtures, Lean also reconstructs the full module in all four combinations of faults and external
+writes. It reads `Changes` back as a tree. The action bodies and scheduling quantifiers are checked
+as exact text. This comparison does not prove that TLC executes the actions as the Lean models do.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
 Lean integers have one zero. Both generators enumerate signed integer zeros before constructing command products

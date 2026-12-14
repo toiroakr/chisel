@@ -4,11 +4,11 @@ import ChiselTla.Module
 # The module `interleavingsToTla` writes
 
 `interleavingsToTla` in `src/tla.ts` writes one TLA+ module for a machine whose copies of a command run on one shared state: the variables of the
-copies, `Copies`, `Step`, `Init`, the actions `Begin` and `Run`, the budget, `CommandOK` (the schema of the command as a formula), `QueueOK`, `StateOK`,
+copies, `Copies`, `Step`, `Init`, the local, fault and external actions, the budget, `CommandOK` (the schema of the command as a formula), `QueueOK`, `StateOK`,
 `PlanOK`, `WritesKnown`, and an invariant and a transition for each one the machine declares. As in `Module.lean`, the lines are `Pattern`s and a hole holds a tree of `Syntax.lean`:
-the tuple of the commands the copies start with, the body of `Step`, the elements of the sets of states, the rule of an invariant and of a transition. The text outside the holes
+the tuples of initial commands and external writes, the body of `Step`, the elements of the sets of states, the rule of an invariant and of a transition. The text outside the holes
 (`Begin`, `Run`, `Next`, `Budget`, `QueueOK`, `WritesKnown` and `CommandOK`, which the shape carries as the text `Compiler.schema` writes) is checked as text against the one `Compiler` writes (`lake exe validate`), and what it
-means is the business of `Interleave.lean`.
+means is modeled in `Interleave.lean` and `EffectTrace.lean`.
 -/
 namespace ChiselTla
 
@@ -17,6 +17,9 @@ structure IShape where
   name : String
   /-- the number of copies -/
   copies : Nat
+  faults : Bool
+  /-- The number of writes when an environment tuple is present. -/
+  external : Option Nat
   maxCommands : Nat
   rank : Option (List String)
   /-- the fields of the state schema (`Keys`), in the order the schema declares them -/
@@ -36,6 +39,36 @@ def ikeep (changed : List String) : String :=
   "UNCHANGED <<" ++ ", ".intercalate (IShape.variables.filter fun v => !(changed.contains v)) ++ ">>"
 
 def iset1 (v e : String) : String := v ++ "' = [" ++ v ++ " EXCEPT ![p] = " ++ e ++ "]"
+
+def faultLines : List String :=
+  let crash := iset1 "status" "\"crashed\"" ++ " /\\ " ++ iset1 "queue" "<<>>" ++ " /\\ " ++ iset1 "emits" "<<>>"
+  let keep := ikeep ["status", "queue", "emits", "previous", "state", "version"]
+  [ "Crash(p) == /\\ status[p] = \"running\" /\\ " ++ crash ++ " /\\ " ++ ikeep ["status", "queue", "emits"],
+    "Fail(p) == /\\ status[p] = \"running\"",
+    "           /\\ LET e == plan[p][pc[p] + 1] IN",
+    "              /\\ ~(e.ifUnchanged /\\ version # readVersion[p])",
+    "              /\\ Settle(p, queue[p]) /\\ " ++ iset1 "emits" "<<>>",
+    "              /\\ (IF e.hasFailure THEN (/\\ previous' = state /\\ state' = e.failure /\\ version' = version + 1) ELSE UNCHANGED <<previous, state, version>>)",
+    "              /\\ " ++ keep,
+    "WriteCrash(p) == /\\ status[p] = \"running\" /\\ pc[p] + 1 = Len(plan[p])",
+    "                 /\\ LET e == plan[p][pc[p] + 1] IN",
+    "                    /\\ ~(e.ifUnchanged /\\ version # readVersion[p])",
+    "                    /\\ previous' = state /\\ state' = Patched(p, e) /\\ version' = (IF Wrote(p, e) THEN version + 1 ELSE version)",
+    "                    /\\ " ++ crash ++ " /\\ " ++ keep ]
+
+def IShape.scheduleLines (sh : IShape) : List String :=
+  let n := toString sh.copies
+  let copies := "\\E p \\in 1.." ++ n ++ ": Begin(p) \\/ Run(p)" ++
+    (if sh.faults then " \\/ Crash(p) \\/ Fail(p) \\/ WriteCrash(p)" else "")
+  let next := match sh.external with
+    | none => ["Next == " ++ copies]
+    | some k =>
+      [ "External(i) == /\\ state = Changes[i][1]",
+        "               /\\ previous' = state /\\ state' = Changes[i][2]",
+        "               /\\ version' = 1 /\\ readVersion' = All(0)",
+        "               /\\ " ++ ikeep ["previous", "state", "version", "readVersion"],
+        "Next == (" ++ copies ++ ") \\/ (\\E i \\in 1.." ++ toString k ++ ": External(i))" ]
+  next ++ ["Budget == \\A p \\in 1.." ++ n ++ ": ~(status[p] = \"idle\" /\\ started[p] >= " ++ toString sh.maxCommands ++ ")"]
 
 /-- The lines between `Init` and `CommandOK`, as `interleavingsToTla` writes them. -/
 def IShape.actionLines (sh : IShape) : List String :=
@@ -67,9 +100,8 @@ def IShape.actionLines (sh : IShape) : List String :=
     "                   /\\ " ++ iset1 "pc" "pc[p] + 1",
     "                   /\\ (IF pc[p] + 1 = Len(plan[p]) THEN (/\\ Settle(p, Pend(p)) /\\ " ++ iset1 "emits" "<<>>" ++ ")",
     "                      ELSE (UNCHANGED <<status, queue, emits>>))",
-    "                   /\\ " ++ ikeep ["previous", "state", "version", "pc", "status", "queue", "emits"] ++ ")",
-    "Next == \\E p \\in 1..".append (n ++ ": Begin(p) \\/ Run(p)"),
-    "Budget == \\A p \\in 1..".append (n ++ ": ~(status[p] = \"idle\" /\\ started[p] >= " ++ toString sh.maxCommands ++ ")") ]
+    "                   /\\ " ++ ikeep ["previous", "state", "version", "pc", "status", "queue", "emits"] ++ ")" ]
+  ++ (if sh.faults then faultLines else [])
 
 /-- The text after `PlanOK`'s set: `QueueOK`, then `StateOK` and `PlanOK` (set patterns), then `WritesKnown`. -/
 def IShape.queueLine (sh : IShape) : String :=
@@ -88,6 +120,8 @@ def IShape.lines (sh : IShape) : List Pattern :=
     textLine ("All(x) == [p \\in 1.." ++ n ++ " |-> x]"),
     setPattern "Init == /\\ state \\in " sh.nInits " /\\ previous = state /\\ version = 0" ]
   ++ (sh.actionLines.map textLine)
+  ++ sh.external.toList.map (fun _ => [lits "Changes == ", .hole, lits "\n"])
+  ++ (sh.scheduleLines.map textLine)
   ++ [ [.lit ("CommandOK(c) == ".toList ++ sh.commandOK ++ "\n".toList)],
     textLine sh.queueLine,
     setPattern "StateOK == state \\in " sh.nStates "",

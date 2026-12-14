@@ -5,7 +5,7 @@ import ChiselTla.ModuleInterleave
 # What `interleavingsToTla` writes
 
 `compInterleave` writes, as a shape and the trees of its holes, what `interleavingsToTla` in `src/tla.ts` writes for a machine. The pieces are compiled in the order it compiles them (one counter
-for the names a quantifier, a `LET` and a comprehension take): `Step`, the initial states, the invariants, the states, the transitions, the schema of the command (`Compiler.schema`), then the
+for the names a quantifier, a `LET` and a comprehension take): `Step`, the initial states, the invariants, the states, the transitions, the schema of the command (`Compiler.schema`), the external state pairs, then the
 commands of the copies (written into the text before `Step`).
 
 `CommandOK` is the one line whose text is no tree: `Compiler.schema` writes a schema as a formula with `\in Int`, `DOMAIN c = {…}` and the like, which `Syntax.lean` has no form for. `compSchema`
@@ -146,12 +146,15 @@ structure InterleaveN where
   initial : List Val
   /-- the commands the copies start with -/
   commands : List Val
+  faults : Bool
+  external : List (Val × Val)
   /-- the fields of the state schema, in the order it declares them -/
   keys : List String
 
-def IShape.fillsOf (sh : IShape) (cmds : TX) (step : TX) (inits sts : List TX) (invs : List TX) (trs : List (List TX)) : Fills :=
+def IShape.fillsOf (sh : IShape) (cmds changes step : TX) (inits sts : List TX) (invs : List TX) (trs : List (List TX)) : Fills :=
   [[], [], [], [], [cmds]] ++ (sh.rank.toList.map fun _ => []) ++ [[step], []]
   ++ [inits] ++ sh.actionLines.map (fun _ => [])
+  ++ sh.external.toList.map (fun _ => [changes]) ++ sh.scheduleLines.map (fun _ => [])
   ++ [[], [], sts, sts, []]
   ++ invs.map (fun t => [t])
   ++ trs
@@ -165,21 +168,24 @@ def compInterleave (m : InterleaveN) : Option (IShape × Fills) := do
   let (sts, k4) ← compVals m.states k3
   let (trs, k5) ← compTrans ⟨"previous", "state"⟩ m.transitions k4
   let (ok, used, k6) ← compSchema ⟨"state", "c"⟩ [] (.var (.root "c")) m.schema k5
-  let (cmds, _) ← compVals m.commands k6
+  let (changes, k7) ← compVal (.arr (m.external.map fun (s, t) => .arr [s, t])) k6
+  let (cmds, _) ← compVals m.commands k7
   if m.commands.isEmpty || m.maxCommands == 0 || m.states.isEmpty || m.initial.isEmpty then none else
   if !(m.name.toList.all isIdentChar) || m.name.isEmpty then none else
   let tuple : TX := .tuple (txsOf cmds)
   let sh : IShape :=
     { name := m.name
       copies := cmds.length
+      faults := m.faults
+      external := if m.external.isEmpty then none else some m.external.length
       maxCommands := m.maxCommands
-      rank := rankOf ([body, tuple] ++ invs ++ (trs.flatMap (·.2)) ++ sts ++ ins ++ used)
+      rank := rankOf ([body, tuple, changes] ++ invs ++ (trs.flatMap (·.2)) ++ sts ++ ins ++ used)
       keys := m.keys
       commandOK := ok.toList
       nStates := sts.length
       nInits := ins.length
       nInvs := invs.length
       trs := trs.map (·.1) }
-  some (sh, sh.fillsOf tuple body ins sts invs (trs.map (·.2)))
+  some (sh, sh.fillsOf tuple changes body ins sts invs (trs.map (·.2)))
 
 end ChiselTla
