@@ -8,10 +8,10 @@ The details of every theorem are in [README.md](README.md).
 
 | Component | What it is | Why it stays trusted, or is a limit | What checks it at run time |
 | --- | --- | --- | --- |
-| Lean kernel and toolchain | checks every theorem | nothing in this repository can check the checker | `lake build`; CI rejects `sorry` and any axiom beyond `propext`, `Classical.choice`, `Quot.sound` in seventeen listed theorems |
-| The TypeScript runtime (`holds`, `interpret`, `Schema.parse`, `runMachineOutcomes`, `follow`, `exploreInterleavings`) | what the machine actually does | Lean cannot read TypeScript; `ChiselTla/Core.lean` is a hand-written copy of it | `lake exe conformance`: 64,635 vectors (52,728 rules, 2,109 expressions, 186 `outcomes`, 800 `run`, 7,938 `round`, 874 `schedule`), 0 differ from chisel |
+| Lean kernel and toolchain | checks every theorem | nothing in this repository can check the checker | `lake build`; CI rejects `sorry` and any axiom beyond `propext`, `Classical.choice`, `Quot.sound` in the theorems listed below |
+| The TypeScript runtime (`holds`, `interpret`, `Schema.parse`, `runMachineOutcomes`, `follow`, `exploreInterleavings`) | what the machine actually does | Lean cannot read TypeScript; `ChiselTla/Core.lean` is a hand-written copy of it | `lake exe conformance`: 65,422 vectors (52,728 rules, 2,109 expressions, 186 `outcomes`, 800 `run`, 7,938 `round`, 874 `schedule`, 787 `mixed`), 0 differ from chisel |
 | The model of TLA+ (`TForm.eval`, `TExpr.eval`) and tla-ts | the meaning TLC gives the text | there is no formal semantics of TLA+ text in Lean; tla-ts is the checker used, not itself verified | `lake exe conformance`: 33,096 formulas also evaluated by tla-ts, 0 differ (274 where the model is undefined and tla-ts answers what chisel does) |
-| The rendering (`src/tla.ts`, `Compiler`) | the text tla-ts reads | the translator is TypeScript, so a bug in the printer is not a theorem's business | `src/tla-validate.ts` for each machine (`validation.status`), and `lake exe validate`: 4,286 pairs, 3,795 written alike and read back, 491 outside the fragment, 0 differ |
+| The rendering (`src/tla.ts`, `Compiler`) | the text tla-ts reads | the translator is TypeScript, so a bug in the printer is not a theorem's business | `src/tla-validate.ts` for each machine (`validation.status`), and `lake exe validate`: 4,320 pairs, 3,829 written alike and read back, 491 outside the fragment, 0 differ |
 | Hypotheses `Machine.Complete`, `CComplete`, `IComplete`, `IReadyComplete`, `Regular`, `PairedRegular`, `PairedRecRegular`, `CAccepts` | what a theorem takes about the machine at hand | a property of one machine, not of the translator | `Complete`, `CComplete`: the translation validation (`validated`, not `sampled`); `IComplete` and `IReadyComplete` remain hypotheses even when the finite graph comparison succeeds. In Lean, `iready_of_check` derives `IReadyComplete` from domain membership of starts and inputs and a successful `Machine.checkBegins`. Completion requires `Regular` and `TOk` at every reachable target configuration. `Closure.target_ok` proves the latter from finite closure, valid starts and budgeted inputs. `PairedRegular`, `PairedRecRegular`: not established by any run, read each machine |
 | Schemas (`Schema.parse`, NFC, invariants) | what a state or command may be | the theorems take a value that keeps what the schemas promise (`Env.Typed`) | the translation validation runs the real `parse` on every state and command it lists; nothing checks that a hand-written `FieldKind` is the schema it names |
 
@@ -44,7 +44,9 @@ The library build also checks the same allowlist with `Lean.collectAxioms` for `
 `CounterPredicate.parsed_sound`, `ireach_forward`, `ireach_backward`, `iheld_sound`, `irun_forward`, `irun_backward`, `irun_budget_exhaustive`,
 `ischedule_iff`, `imaximal_iff`, `irun_length`, `ischedule_length`, `ischedule_finite`, `ifair_iff`, `ifair_maximal`,
 `iready_of_check`, `ifair_from_start`, `imaximal_settled`, `ifair_completion`, `ifair_completion_from_start`, `ifair_exists_from_start`,
-`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `FaultTrace.sound`, `Safety.sound`, `Safety.replay_from_start`,
+`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`,
+`EffectTrace.clock_sound`, `EffectTrace.compact_schedules`, `EffectTrace.mixed_sound`, `EffectTrace.mixed_schedules`,
+`EffectTrace.sound`, `EffectTrace.schedules`, `FaultTrace.sound`, `Safety.sound`, `Safety.replay_from_start`,
 `Safety.fair_iff`, `Safety.maximal_iff`, `Certificate.sound`, `Certificate.rankedSound` and `checkedReplay_iff`. These checks cover the dependencies of the named theorems.
 Running `#print axioms` on `Expr.agreeIn`, `Rule.agreeIn`, `Rule.sound`,
 `held_iff` and `prove_sound` shows the same three axioms (observed with `lake env lean` on a file importing `ChiselTla`).
@@ -55,7 +57,7 @@ Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
 `ChiselTla/Core.lean` states the semantics of `src/rule.ts` and `src/model.ts` (what `holds` and the model expressions compute) as Lean definitions.
 Nothing proves that these are what the TypeScript computes: the TypeScript runtime interpreter is trusted, and the model is checked against it by
 `conformance/generate.ts` and `lake exe conformance`, which evaluate the same rules with the real `holds` and with the model and count every vector on
-which they differ (and print the details of the first ten) (version 6 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
+which they differ (and print the details of the first ten) (version 7 of the vector format, see below). The vectors are sampled, so a rule or a state they do not contain is not covered.
 Expressions are among them: `choose`, `bind`, `map`, `fold` (an integer or boolean accumulator) and the arithmetic of whole numbers, run with the real `interpret` (a run that throws is a vector the model must also leave without a value), and on the TLA+ side the translated expression is compared with the value chisel computed where TLC can write that value. `call`, text and temporal expressions are not in them. Arithmetic past TLC's 32 bits is in them, but its answer is compared only with the model and `interpret`, not with tla-ts; a map whose body the translator refuses is in them too, compared only with the model and `interpret`. A run whose answer holds `-0` (chisel tells it from 0, the model's integers have no sign of zero) is left out.
 
 ## Written by hand, checked by sampling: the model of TLA+
@@ -215,7 +217,10 @@ TLA+ text. Model any additional visible mutations explicitly.
 
 ## The vector format
 
-`conformance/vectors.json` is `{ "version": 6, "vectors": [...] }`. `lake exe conformance` refuses a file without a version or with another one (exit 2).
+`conformance/vectors.json` is `{ "version": 7, "scheduleCounts": { "schedule": n, "mixed": m }, "vectors": [...] }`.
+The generator takes both counts from the explorations before serialization. The reader checks that
+both are positive and match the number of vectors of each kind. A missing `scheduleCounts` is an error unless the reader is invoked
+as `lake exe conformance vectors.json --standalone` for an isolated reproduction. `lake exe conformance` refuses a file without a version or with another one (exit 2).
 Version 3 adds the vectors of kind `outcomes` (`{ kind, crashes, state, effects, emitted, expected }`); version 4 adds those of kind `run` (`{ kind, crashes, maxCommands, maxOutcomes, state, command, decls, expected }`, each `expected` entry `{ error: "failure" | "state" | "limit" }` or `{ state, steps: [{ command, after, stopped, died }] }`). version 5 adds those of kind `round` (`{ kind, mode, n, d, scale, failed, expected }`, `expected` the units of `scale` places that `roundedAt` gives for `n / d`).
 Version 6 adds `schedule` vectors with `{ kind, guarded, start, choices, expected }`. Each choice gives a zero-based copy index
 and one of the five actions. The [generator](conformance/interleavings.ts) records the two initial configurations and a path
@@ -228,5 +233,15 @@ Separately, `Interleaving.checks` in the Lean conformance executable proves `Com
 and an arbitrary finite number of identical plan commands. It computes the finite closure check with `decide`.
 Domain membership uses structural record equality, including field order. The equality test has its own proof in
 [InterleaveClosure.lean](ChiselTla/InterleaveClosure.lean).
+
+Version 7 adds `mixed` vectors. For two copies of a plan with recovery and a queued reset, the generator
+records one path to each reachable configuration and all outgoing edges. It also requires a complete
+comparison with the generated TLA+ graph, whose count includes one additional `Init` edge. Events 0–3 and
+4–7 select a move of the first and second copy respectively. Events from 8 onward index the external
+writes, including two distinct choices with identical endpoints. Lean replays each path with
+`EffectTrace.compact`, enumerates enabled events independently and compares actions, shared and previous
+states, clocks, positions, queues and terminal statuses. The observer reconstructs the previous state
+and terminal statuses from the moves. The fixture has a `ClockGuarantee` proof. The executable checks
+cover this fixture and projection only. They do not verify the TypeScript implementation in general.
 
 Change `VECTOR_VERSION` in `conformance/generate.ts` and `vectorVersion` in `Conformance.lean` together when the format changes.
