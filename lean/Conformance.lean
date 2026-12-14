@@ -3,6 +3,7 @@ import ChiselTla.CheckedReplay
 import ChiselTla.InterleaveClosure
 import ChiselTla.Safety
 import ChiselTla.FaultTrace
+import ChiselTla.EffectTrace
 import ChiselTla.RuntimeOutcomes
 import ChiselTla.RuntimeRun
 import ChiselTla.Round
@@ -222,6 +223,27 @@ example : (scheduled [(0, 5)]).map (·.state) = some (state 1 true) := by rfl
 example : (scheduled [(0, 5), (1, 0)]).map (·.queues) = some [[], [cmd "reset"]] := by rfl
 example : scheduled [(0, 5), (0, 0)] = none := by rfl
 example : scheduled [(0, 6)] = none := by rfl
+example : EffectTrace.Guarantee cycle safeStates :=
+  EffectTrace.sound (env := []) (by decide) (by decide)
+
+private def interrupted (guarded : Bool) (xs : List EffectTrace.Choice) :=
+  EffectTrace.replay (EffectTrace.source (fixture guarded))
+    (EffectTrace.initial (state 0 false) [[cmd "plan", cmd "empty"], [cmd "reset"]]) xs
+
+-- The reset runs after the first write. An implicit failure leaves its
+-- result alone and keeps the pending sibling. Death drops the sibling.
+example : (interrupted false [(0,0),(0,0),(1,0),(0,2)]).map
+    (fun x => (x.state, x.version, x.copies.map (·.queue))) =
+    some (state 0 false, 2, [[cmd "empty"], []]) := by rfl
+example : (interrupted false [(0,0),(0,0),(1,0),(0,3)]).map
+    (fun x => (x.state, x.version, x.copies.map (·.queue))) =
+    some (state 0 true, 3, [[], []]) := by rfl
+example : interrupted false [(0,0),(0,3)] = none := by rfl
+example : EffectTrace.replay (EffectTrace.source (protectedWrite true))
+    (EffectTrace.initial (state 0 false) [[cmd "plan"], [cmd "reset"]])
+    [(0,0),(1,0),(0,2)] = none := by rfl
+example : ¬EffectTrace.Rows cycle [state 0 false] := by decide
+
 example : FaultTrace.Rows (fixture false) (fixture false).states := by decide
 example : ¬FaultTrace.Rows cycle [state 0 false] := by decide
 

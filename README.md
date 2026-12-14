@@ -700,7 +700,28 @@ checkInterleavings(specification, { copies: [{ type: "buy", customer: "a" }, { t
 // held; terminals: finished/refused, refused/finished, and the sequential finished/finished
 ```
 
-Without `ifUnchanged` both copies read a stock of 1 and both write, the report is `broken`, and the counterexample lists the order of the steps (`read`, `read`, `write`, `write`, each with its `copy`). The report's `terminals` list how each copy ended and the state left, so a claim such as "one copy always ends refused when they overlap" can be read off it. A command that declares a state instead of effects reads and writes in one step. `maxCopies` (default 2) and `maxStates` keep the search bounded and leave the result `undetermined` when exceeded, and failures and process deaths are not combined with interleavings. `checkInterleavingsTla` (and `chisel model-check --engine tla`) checks the same invariants and transition properties with each copy as a process of the TLA+ model; it needs a state that is an object, keeps the commands each copy still has to run in a queue so that the commands a command emits run as the native checker runs them (a copy that runs past `maxCommands` leaves the result `undetermined`, and an emitted value that is not a command of the machine is `broken`), and does not list the terminals. Where the commands can be enumerated it compares the translation with the TypeScript it came from as `checkMachineTla` does (`Step`, the two domains and each translated invariant on the states of a walk that runs one command at a time, so a state only a concurrent patch produces is not among them, with a `validation` in the report and a `mismatch` where they differ). It needs the state schema to be enumerable within `domainLimit` (otherwise the result is `undetermined`), and where the commands can be enumerated within it too it also compares the translation of the machine's step with the TypeScript evaluation, as `checkMachineTla` does (`validationLimit` bounds the pairs compared, `validate` replaces the comparison): a translation that disagrees is `mismatch` and nothing else is run, one that could not be compared is `undetermined`, and the report carries `validation` once the comparison has run and `mismatches` when it found any (the pairs are drawn from the states reachable from `starts` when given, else from the machine's initial states); with commands that cannot be enumerated the translation is checked without the comparison. Declaring `interleavings: { copies: [...], starts?, maxCopies? }` in `specifyMachine` makes `chisel model-check` check them too, as `<name> (interleavings)`; the copies and starts are checked against the schemas where they are declared.
+Without `ifUnchanged` both copies read a stock of 1 and both write, the report is `broken`, and the counterexample lists the order of the steps (`read`, `read`, `write`, `write`, each with its `copy`). The report's `terminals` list how each copy ended and the state left, so a claim such as "one copy always ends refused when they overlap" can be read off it. A command that declares a state instead of effects reads and writes in one step. `maxCopies` (default 2) and `maxStates` keep the search bounded and leave the result `undetermined` when exceeded.
+
+Pass `{ copies, faults: true }` to `checkInterleavings` or `checkInterleavingsTla` to explore faults.
+The default explores successful execution and guard refusals only. For the CLI, declare
+`interleavings: { copies, faults: true }` in `specifyMachine`. The CLI checks it as `<name> (interleavings)`.
+Optional `starts` and `maxCopies` apply to both engines.
+
+- `failed` ends the command, skips its emissions and keeps already queued siblings. A declared `failure` replaces
+  the entire shared state and counts as a write even if equal. Without one, concurrent writes survive unchanged.
+- `crashed` stops that copy before an effect. `writeCrash` commits the final patch and stops before delivering
+  new commands. Both clear just that copy's queue and leave its terminal status `crashed`.
+- A stale `ifUnchanged` allows refusal or a crash before the effect. It blocks both success and recovery.
+  A write followed by a return to the original value still invalidates the read.
+
+`checkInterleavingsTla` (also `chisel model-check --engine tla`) checks the same invariants and transitions
+on enumerable object states. It reports no terminals. It compares the generated scheduler and reachable
+configuration graph against the native explorer, including states reached by concurrent patches.
+When the commands fit within `domainLimit` it also compares individual steps and laws. With a larger command
+domain it checks the graph for the specified copies and their emitted commands. A disagreement yields
+`mismatch`. An incomplete graph comparison or exceeding `maxCommands` prevents a `held` result.
+The separate comparison of state and command pairs may sample pairs within `validationLimit`.
+A custom `validate` replaces the built-in comparison.
 
 ### Proving safety for any finite number of copies
 
@@ -728,7 +749,10 @@ For failures and crashes, the same certificate proves replay equivalence when co
 **whole commands**. Each command follows `runMachine` semantics. A failed effect drops that command's emissions
 but keeps its pending siblings. A crash drops the entire queue of that copy, even if its last write succeeded.
 The models agree on the state, queues and outcome history after any finite sequence of these choices.
-Switching copies between effects of a faulting command is outside this replay guarantee.
+The certificate also proves replay equivalence with switches **between effects**, using the `faults: true`
+semantics above. The models agree on the original reads, write version, remaining queues and moves for each
+finite prefix. They admit the same maximal schedules and weakly fair timelines. Fairness applies to copies,
+so it guarantees neither successful effects nor delivery after a crash.
 
 The invariant check includes interruptions between atomic writes, retries from committed states, whole effect results,
 declared failure states and partial writes. Include any other shared-state changes as explicit pairs. For example,

@@ -333,7 +333,7 @@ function concurrentWalk<State, Command>(spec: MachineSpecification<State, Comman
   const { machine } = spec;
   const states = new Map<string, State>();
   const nodes = new Map<string, number>();
-  const outgoing = [new Set<number>()];
+  const outgoing = [new Set<string>()];
   let edges = 0;
   let characters = 0;
   const tableLimit = Symbol("interleaving table limit");
@@ -368,12 +368,17 @@ function concurrentWalk<State, Command>(spec: MachineSpecification<State, Comman
   let complete = false;
   try {
     const result = exploreInterleavings({ ...spec, invariants: [], transitions: [] },
-      { ...input, maxStates: limit, maxCopies: input.copies.length }, (before, after) => {
+      { ...input, maxStates: limit, maxCopies: input.copies.length }, (before, after, step) => {
         const from = before ? node(before) : 0;
         const targets = outgoing[from]!;
-        const to = node(after);
-        if (!targets.has(to)) {
-          targets.add(to);
+        const labels = { run: "Begin", read: "Begin", write: "Run", refused: "Run",
+          failed: "Fail", crashed: "Crash", writeCrash: "WriteCrash" };
+        const pick = step ? `<<${step.copy + 1}, "${labels[step.action]}">>` : '<<0, "Init">>';
+        const edge = `<<${pick}, ${node(after)}>>`;
+        if (!targets.has(edge)) {
+          if (characters + edge.length > 2_000_000) throw tableLimit;
+          characters += edge.length;
+          targets.add(edge);
           edges++;
         }
       });
@@ -384,12 +389,12 @@ function concurrentWalk<State, Command>(spec: MachineSpecification<State, Comman
   return { states, nodes, outgoing, edges, complete };
 }
 
-type ConcurrentInput<Command> = { readonly copies: readonly Command[]; readonly maxCommands: number; readonly graphOnly: boolean };
+type ConcurrentInput<Command> = { readonly copies: readonly Command[]; readonly maxCommands: number; readonly faults?: boolean; readonly graphOnly: boolean };
 
 // Each transition carries the index of the native configuration it left.
 // Match the actual successor against just that node's outgoing edges. TLC
-// compares values (including records) and prints only integer edge IDs. A
-// converging path is still visible because the predecessor is a variable.
+// compares values (including records). Tag the actual calls inside Next so
+// failure and success remain distinct even when both leave the same state.
 async function compareGraph<State, Command>(spec: MachineSpecification<State, Command>, source: string,
   graph: ReturnType<typeof concurrentWalk<State, Command>>, validation: TranslationValidation): Promise<ValidationOutcome> {
   if (!graph.complete) return { kind: "agrees", validation };
@@ -399,20 +404,23 @@ async function compareGraph<State, Command>(spec: MachineSpecification<State, Co
   // Only LF separates generated lines. U+2028 and U+2029 are valid data.
   const end = source.search(/\n====(?:\n|$)/);
   if (end < 0) throw new SpecificationError("the interleaving module has no terminator");
+  const next = definitionOf(source, "Next");
+  const tagged = next.replace(/\b(Begin|Run|Crash|Fail|WriteCrash)\(p\)/g,
+    (call, name) => `(${call} /\\ pick' = <<p, "${name}">>)`);
   const probe = [
-    source.slice(0, end).replace("EXTENDS Naturals", "EXTENDS TLC, Naturals"),
-    "VARIABLE origin",
+    source.slice(0, end).replace("EXTENDS Naturals", "EXTENDS TLC, Naturals")
+      .replace("\n" + next, () => `\nVARIABLES origin, pick\n${tagged}`),
     `Nodes == <<${[...graph.nodes.keys()].join(", ")}>>`,
     `Targets == <<${outgoing.map(ids => `{${[...ids].join(", ")}}`).join(", ")}>>`,
     "EffectOf(e) == [name |-> e.name, state |-> e.state, hasFailure |-> e.hasFailure, failure |-> IF e.hasFailure THEN e.failure ELSE 0, ifUnchanged |-> e.ifUnchanged, hasWrites |-> e.hasWrites, writes |-> e.writes]",
     "Active(p) == IF status[p] = \"running\" THEN <<pc[p], readVersion[p], Seen(p), [i \\in 1..Len(plan[p]) |-> EffectOf(plan[p][i])], emits[p]>> ELSE <<>>",
     "Local(p) == <<status[p], started[p], queue[p], Active(p)>>",
     `Projected == <<state, previous, version, [p \\in 1..Len(Copies) |-> Local(p)], <<${laws.join(", ")}>>>>`,
-    "Matches == {i \\in Targets[origin + 1]: Nodes[i] = Projected}",
-    "Here == CHOOSE i \\in Matches: TRUE",
-    "GraphInit == /\\ Init /\\ origin = 0",
+    "Matches == {edge \\in Targets[origin + 1]: edge[1] = pick /\\ Nodes[edge[2]] = Projected}",
+    "Here == (CHOOSE edge \\in Matches: TRUE)[2]",
+    'GraphInit == /\\ Init /\\ origin = 0 /\\ pick = <<0, "Init">>',
     "GraphNext == /\\ Next /\\ origin' = Here",
-    "Observe == Matches # {} /\\ PrintT(<<origin, Here>>)",
+    "Observe == Matches # {} /\\ PrintT(<<origin, pick, Here>>)",
     "====",
   ].join("\n");
   const seen = new Set<string>();
@@ -455,8 +463,39 @@ async function compareTranslation<State, Command>(
   if (Boolean(copies) !== Boolean(module.concurrent)) throw new SpecificationError("missing interleaving inputs or Copies");
   const graph = module.concurrent ? concurrentWalk(specification, module.concurrent, limit) : undefined;
   const interleaving = graph && { configurations: graph.nodes.size, edges: graph.edges, complete: false };
+  const run = async (source: string, config: string) => { try { return await check({ source, config }); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
+  // Membership rules out extra configurations. Counting distinct states
+  // also detects a missing choice, even when every remaining state is valid.
+  const checkSet = async (lines: string[], action: string, expectedSize: number,
+    what: "scheduler" | "initial configuration", validation: TranslationValidation): Promise<ValidationOutcome | undefined> => {
+    const result = await run(lines.join("\n"), `CONSTANT Null = Null INIT Init NEXT ${action} INVARIANT Allowed CHECK_DEADLOCK FALSE`);
+    if (result instanceof Error || (result.status !== "success" && result.status !== "invariant-violation")) {
+      const reason = result instanceof Error ? result.message : result.failure?.message ?? result.status;
+      return { kind: "unvalidated", reason: `the translation could not be validated: ${what === "scheduler" ? "Next" : "Init"}: ${reason}` };
+    }
+    if (result.status !== "success" || result.distinctStates !== expectedSize) {
+      return { kind: "mismatch", validation, mismatches: [{ what }] };
+    }
+  };
+  // Run the actual scheduler with every action enabled for every copy.
+  // A distinct label for each (copy, action) prevents identical writes
+  // from hiding a missing choice. The actions themselves are abstracted.
+  const checkScheduler = async (copies: string, validation: TranslationValidation): Promise<ValidationOutcome | undefined> => {
+    const next = definitionOf(module.source, "Next");
+    if (!next) return { kind: "unvalidated", reason: "the interleaving module has no Next action" };
+    const actions = module.concurrent?.faults ? ["Begin", "Run", "Crash", "Fail", "WriteCrash"] : ["Begin", "Run"];
+    const probe = [
+      "---- MODULE Schedule ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE pick", copies,
+      ...actions.map((name, i) => `${name}(p) == pick' = <<p, ${i}>>`), next,
+      "Init == pick = <<>>", "Choose == /\\ pick = <<>> /\\ Next",
+      `Allowed == Len(Copies) = ${module.commands} /\\ (pick = <<>> \\/ pick \\in ((1..${module.commands}) \\X (0..${actions.length - 1})))`, "====",
+    ];
+    return checkSet(probe, "Choose", 1 + actions.length * module.commands, "scheduler", validation);
+  };
   if (graph && interleaving && module.concurrent?.graphOnly) {
-    return compareGraph(specification, module.source, graph, { status: "sampled", pairs: 0, of: 0, interleaving });
+    const validation = { status: "sampled" as const, pairs: 0, of: 0, interleaving };
+    const failure = await checkScheduler(copies!, validation);
+    return failure ?? compareGraph(specification, module.source, graph, validation);
   }
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
   const states = domainOf(machine.state as never, domainLimit).values as State[];
@@ -493,7 +532,6 @@ async function compareTranslation<State, Command>(
     ...laws.definitions,
     `Bad == {p[1] : p \\in {q \\in Pairs: IF q[5] THEN Accepts(Step(q[2], q[3])) ELSE Proj(Step(q[2], q[3])) # q[4]}} \\cup (IF StateDomainTranslated = StateDomain THEN {} ELSE {-1}) \\cup (IF CommandDomainTranslated = CommandDomain THEN {} ELSE {-2})${laws.bad.map(name => ` \\cup ${name}`).join("")}`,
   ];
-  const run = async (source: string, config: string) => { try { return await check({ source, config }); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } };
   const differences = async (lines: string[]): Promise<number[] | string> => {
     const source = ["---- MODULE Validate ----", ...header, ...lines,
       "Init == bad = Bad", "Next == bad' = bad", "Clean == bad = {}", "===="].join("\n");
@@ -514,32 +552,8 @@ async function compareTranslation<State, Command>(
     if (typeof result === "string") laws.unread.push({ operator, reason: result });
     else for (const id of result) found.push(id);
   }
-  // Membership rules out extra configurations. Counting distinct states
-  // also detects a missing choice, even when every remaining state is valid.
-  const checkSet = async (lines: string[], action: string, expectedSize: number,
-    what: "scheduler" | "initial configuration"): Promise<ValidationOutcome | undefined> => {
-    const result = await run(lines.join("\n"), `CONSTANT Null = Null INIT Init NEXT ${action} INVARIANT Allowed CHECK_DEADLOCK FALSE`);
-    if (result instanceof Error || (result.status !== "success" && result.status !== "invariant-violation")) {
-      const reason = result instanceof Error ? result.message : result.failure?.message ?? result.status;
-      return { kind: "unvalidated", reason: `the translation could not be validated: ${what === "scheduler" ? "Next" : "Init"}: ${reason}` };
-    }
-    if (result.status !== "success" || result.distinctStates !== expectedSize) {
-      return { kind: "mismatch", validation, mismatches: [{ what }] };
-    }
-  };
-  // Run the actual scheduler with both actions enabled for every copy.
-  // A distinct label for each (copy, action) prevents identical writes
-  // from hiding a missing choice. Begin and Run themselves are abstracted.
   if (found.length === 0 && copies) {
-    const next = definitionOf(translated, "Next");
-    if (!next) return { kind: "unvalidated", reason: "the interleaving module has no Next action" };
-    const probe = [
-      "---- MODULE Schedule ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE pick", copies,
-      "Begin(p) == pick' = <<p, 0>>", "Run(p) == pick' = <<p, 1>>", next,
-      "Init == pick = <<>>", "Choose == /\\ pick = <<>> /\\ Next",
-      `Allowed == Len(Copies) = ${module.commands} /\\ (pick = <<>> \\/ pick \\in ((1..${module.commands}) \\X (0..1)))`, "====",
-    ];
-    const failure = await checkSet(probe, "Choose", 1 + 2 * module.commands, "scheduler");
+    const failure = await checkScheduler(copies, validation);
     if (failure) return failure;
     if (graph) return compareGraph(specification, translated, graph, validation);
   }
@@ -556,7 +570,7 @@ async function compareTranslation<State, Command>(
         + (definitionOf(translated, "Outcomes(s, c)") ? " /\\ stopped = FALSE" : "")
         + (Object.keys(specification.requires).length ? " /\\ last = <<>>" : ""), "====",
     ];
-    const failure = await checkSet(probe, "Stay", initial.size, "initial configuration");
+    const failure = await checkSet(probe, "Stay", initial.size, "initial configuration", validation);
     if (failure) return failure;
   }
   if (found.length === 0) {

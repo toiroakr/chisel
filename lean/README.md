@@ -199,6 +199,14 @@ and outcome indices. For a plan of length `n > 0`, outcome 0 succeeds, `2i + 1` 
 outcome 0. [Conformance.lean](Conformance.lean) exercises queue ordering, a sibling surviving failure,
 a second queue surviving a crash, invalid choices and a cyclic machine.
 
+**Faults between shared writes.** [EffectTrace.lean](ChiselTla/EffectTrace.lean) keeps a copy's original
+read and version through its plan. A decision selects a zero-based copy and an alternative. Alternative 0
+starts the command or attempts the next patch. Alternative 1 crashes before an effect, 2 fails it and 3
+commits the final patch and crashes before emission. A stale guarded effect admits only refusal (0) and death (1).
+`EffectTrace.Rows` compares fresh and stale decisions over a closed region. `EffectTrace.sound` proves
+agreement for any finite sequence of decisions, including invalid ones. `EffectTrace.schedules` transfers
+maximality and weak fairness for each fixed start and queue list, even with cyclic emissions.
+
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
 `Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)

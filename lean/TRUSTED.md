@@ -177,8 +177,19 @@ in any region state with any queues of listed commands.
 
 Both sides share the choice of queue and the replay loop. Each scheduled command uses whole-state results as
 in `runMachine`, with no interleaved writes from another copy during the command. This theorem does not model
-runtime limits, recovery policy or emissions supplied by an external callback. Interruptions mixed with concurrent
-field patches and arbitrary environment steps retain only the `Safety.Reach` invariant guarantee.
+runtime limits, recovery policy or emissions supplied by an external callback.
+
+`EffectTrace.Guarantee` additionally combines concurrent patches and faults. Both Lean runners share the
+scheduler, guard and fault policy and queue operations. They compute plans, recovery states and patches
+from their respective expressions. The generator compares native effect choices on fresh reads and on
+every stale state in the region, including an equal value at a later version. The number of comparisons
+grows quadratically in the region size. The checker treats a declared recovery as an atomic whole-state
+write. A failure without recovery preserves the current state. Only the last write admits a simultaneous
+crash, since a crash before the next effect covers other boundaries. The history records moves in reverse.
+`EffectTrace.schedules` derives weak fairness equivalence from the same legal prefixes, with no fairness
+requirement on the choice of fault. External edges retain the `Safety.Reach` invariant guarantee only.
+The emitted fault actions in TLA+ are checked by finite scheduler and graph comparison. The Lean reader
+of printed interleaving modules covers the default actions only.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
 Lean integers have one zero. Both generators enumerate signed integer zeros before constructing command products

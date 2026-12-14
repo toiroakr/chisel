@@ -11,30 +11,30 @@ import type { MachineSpecification } from "./machine-check.js";
 import { checks, refusedBy } from "./world.js";
 import { refuseAssumed } from "./machine-refine.js";
 
-export interface InterleavingStep<State, Command> {
+export interface InterleavingStep<State, Command, Faults extends boolean = false> {
   readonly copy: number;
   // `read` takes a snapshot of the shared state, `write` performs an effect, `run` is a command that
   // declared a state instead of effects, and `refused` is a guarded write that found the state changed.
-  readonly action: "read" | "run" | "write" | "refused";
+  readonly action: "read" | "run" | "write" | "refused" | (Faults extends true ? "failed" | "crashed" | "writeCrash" : never);
   readonly command: Command;
   readonly effect?: string;
   readonly before: State;
   readonly after: State;
 }
 
-export interface InterleavingTrace<State, Command> {
+export interface InterleavingTrace<State, Command, Faults extends boolean = false> {
   readonly start: State;
-  readonly steps: readonly InterleavingStep<State, Command>[];
+  readonly steps: readonly InterleavingStep<State, Command, Faults>[];
   readonly reason: string;
 }
 
-export interface InterleavingReport<State, Command> {
+export interface InterleavingReport<State, Command, Faults extends boolean = false> {
   readonly status: "held" | "broken" | "undetermined";
   readonly states: number;
   readonly reason?: string;
-  readonly counterexample?: InterleavingTrace<State, Command>;
+  readonly counterexample?: InterleavingTrace<State, Command, Faults>;
   // How each copy ended, with the shared state they left, for every interleaving that ran to the end.
-  readonly terminals: readonly { readonly statuses: readonly ("finished" | "refused")[]; readonly state: State }[];
+  readonly terminals: readonly { readonly statuses: readonly ("finished" | "refused" | (Faults extends true ? "crashed" : never))[]; readonly state: State }[];
 }
 
 interface Active<State, Command> {
@@ -49,7 +49,7 @@ interface Active<State, Command> {
 interface Copy<State, Command> {
   readonly queue: readonly Command[];
   readonly active?: Active<State, Command>;
-  readonly status: "running" | "finished" | "refused";
+  readonly status: "running" | "finished" | "refused" | "crashed";
   readonly started: number;
 }
 
@@ -65,7 +65,7 @@ interface Node<State, Command> {
   readonly joint: Joint<State, Command>;
   readonly start: State;
   readonly parent?: number;
-  readonly step?: InterleavingStep<State, Command>;
+  readonly step?: InterleavingStep<State, Command, boolean>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -84,6 +84,31 @@ export function written<State>(seen: State, now: State, after: State, writes?: r
   return { state: wrote ? after : now, wrote };
 }
 
+interface EffectMove<State> {
+  readonly action: "write" | "refused" | "crashed" | "failed" | "writeCrash";
+  readonly state: State;
+  readonly wrote: boolean;
+}
+
+// Keep the order of alternatives in sync with EffectTrace.choices. A dead
+// process cannot recover. Only a successful final write can race delivery.
+export function effectMoves<State>(seen: State, now: State, effect: NonNullable<EvaluatedCommand<State, unknown>["effects"]>[number],
+  stale: boolean, last: boolean, faults: boolean): EffectMove<State>[] {
+  const crash: EffectMove<State> = { action: "crashed", state: now, wrote: false };
+  if (effect.ifUnchanged && stale) {
+    const refused: EffectMove<State> = { action: "refused", state: now, wrote: false };
+    return faults ? [refused, crash] : [refused];
+  }
+  const patch = written(seen, now, effect.state, effect.writes);
+  const moves: EffectMove<State>[] = [{ action: "write", ...patch }];
+  if (faults) {
+    const declared = Object.hasOwn(effect, "failure");
+    moves.push(crash, { action: "failed", state: declared ? effect.failure as State : now, wrote: declared });
+    if (last) moves.push({ action: "writeCrash", ...patch });
+  }
+  return moves;
+}
+
 // JSON narrows the search but cannot decide equality. In particular, -0 and
 // +0 have the same spelling and can produce different inferred write sets.
 function isNew<T>(seen: Map<string, T[]>, value: T, remember = true): boolean {
@@ -100,7 +125,9 @@ function isNew<T>(seen: Map<string, T[]>, value: T, remember = true): boolean {
   return true;
 }
 
-export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>, options: {
+interface InterleavingOptions<State, Command> {
+  /** Explore failures and process death at effect boundaries. Defaults to false. */
+  readonly faults?: boolean;
   // The command each copy runs, one copy per entry.
   readonly copies: readonly NoInfer<Command>[];
   // The shared states to start from; the machine's initial states by default.
@@ -108,16 +135,24 @@ export function checkInterleavings<State, Command>(specification: MachineSpecifi
   readonly maxStates?: number;
   readonly maxCopies?: number;
   readonly maxCommands?: number;
-}): InterleavingReport<State, Command> {
+}
+
+export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: InterleavingOptions<State, Command> & { readonly faults?: false }): InterleavingReport<State, Command>;
+export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean>;
+export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
+  options: InterleavingOptions<State, Command>): InterleavingReport<State, Command, boolean> {
   return exploreInterleavings(specification, options);
 }
 
 // Validation needs the edges even when a law fails or the target was seen before.
 export function exploreInterleavings<State, Command>(specification: MachineSpecification<State, Command>,
-  options: Parameters<typeof checkInterleavings<State, Command>>[1],
-  observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>) => void,
-): InterleavingReport<State, Command> {
+  options: InterleavingOptions<State, Command>,
+  observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>, step?: InterleavingStep<State, Command, boolean>) => void,
+): InterleavingReport<State, Command, boolean> {
   refuseAssumed(specification, "checkInterleavings");
+  if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("Expected faults to be a boolean");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
@@ -142,13 +177,13 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
 
   const nodes: Node<State, Command>[] = [];
   const seen = new Map<string, Joint<State, Command>[]>();
-  type Terminal = { statuses: ("finished" | "refused")[]; state: State };
+  type Terminal = { statuses: ("finished" | "refused" | "crashed")[]; state: State };
   const terminalIndex = new Map<string, Terminal[]>();
   const terminals: Terminal[] = [];
   let incomplete: string | undefined;
 
-  const trace = (index: number, extra: InterleavingStep<State, Command> | undefined, reason: string): InterleavingTrace<State, Command> => {
-    const steps: InterleavingStep<State, Command>[] = extra === undefined ? [] : [extra];
+  const trace = (index: number, extra: InterleavingStep<State, Command, boolean> | undefined, reason: string): InterleavingTrace<State, Command, boolean> => {
+    const steps: InterleavingStep<State, Command, boolean>[] = extra === undefined ? [] : [extra];
     for (let current: number | undefined = index; current !== undefined; current = nodes[current]!.parent) {
       const step = nodes[current]!.step;
       if (step !== undefined) steps.unshift(step);
@@ -166,7 +201,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
     return undefined;
   };
 
-  const advance = (joint: Joint<State, Command>, index: number): { joint: Joint<State, Command>; step: InterleavingStep<State, Command>; wrote: boolean } => {
+  const advance = (joint: Joint<State, Command>, index: number): { joint: Joint<State, Command>; step: InterleavingStep<State, Command, boolean>; wrote: boolean }[] => {
     const copy = joint.copies[index]!;
     const replace = (next: Copy<State, Command>, state: State, version: number): Joint<State, Command> =>
       ({ state, version, copies: joint.copies.map((item, position) => position === index ? next : item) });
@@ -180,8 +215,8 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       if (evaluated.effects === undefined) {
         const next = written(joint.state, joint.state, evaluated.state as State);
         const queue = [...rest, ...evaluated.commands];
-        return { joint: replace({ queue, status: ended(queue), started }, parseState(next.state), joint.version + (next.wrote ? 1 : 0)),
-          step: { copy: index, action: "run", command, before: joint.state, after: next.state }, wrote: next.wrote };
+        return [{ joint: replace({ queue, status: ended(queue), started }, parseState(next.state), joint.version + (next.wrote ? 1 : 0)),
+          step: { copy: index, action: "run", command, before: joint.state, after: next.state }, wrote: next.wrote }];
       }
       for (const declared of evaluated.effects) {
         const unknown = fieldNames === undefined ? undefined : declared.writes?.find(key => !fieldNames.includes(key));
@@ -189,30 +224,34 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       }
       if (evaluated.effects.length === 0) {
         const queue = [...rest, ...evaluated.commands];
-        return { joint: replace({ queue, status: ended(queue), started }, joint.state, joint.version),
-          step: { copy: index, action: "read", command, before: joint.state, after: joint.state }, wrote: false };
+        return [{ joint: replace({ queue, status: ended(queue), started }, joint.state, joint.version),
+          step: { copy: index, action: "read", command, before: joint.state, after: joint.state }, wrote: false }];
       }
-      return { joint: replace({ queue: rest, status: "running", started,
+      return [{ joint: replace({ queue: rest, status: "running", started,
         active: { command, effects: evaluated.effects, index: 0, seen: joint.state, readVersion: joint.version, commands: evaluated.commands } }, joint.state, joint.version),
-        step: { copy: index, action: "read", command, before: joint.state, after: joint.state }, wrote: false };
+        step: { copy: index, action: "read", command, before: joint.state, after: joint.state }, wrote: false }];
     }
     const effect = active.effects[active.index]!;
-    const label = active.command;
-    if (effect.ifUnchanged && joint.version !== active.readVersion) {
-      return { joint: replace({ queue: [], status: "refused", started: copy.started }, joint.state, joint.version),
-        step: { copy: index, action: "refused", command: label, effect: effect.name, before: joint.state, after: joint.state }, wrote: false };
-    }
-    const next = written(active.seen, joint.state, effect.state, effect.writes);
     const last = active.index === active.effects.length - 1;
-    const queue = last ? [...copy.queue, ...active.commands] : copy.queue;
-    const nextCopy: Copy<State, Command> = last
-      ? { queue, status: ended(queue), started: copy.started }
-      : { queue, status: "running", started: copy.started, active: { ...active, index: active.index + 1, seen: effect.state } };
-    return { joint: replace(nextCopy, parseState(next.state), joint.version + (next.wrote ? 1 : 0)),
-      step: { copy: index, action: "write", command: label, effect: effect.name, before: joint.state, after: next.state }, wrote: next.wrote };
+    return effectMoves(active.seen, joint.state, effect, joint.version !== active.readVersion, last, options.faults ?? false)
+      .map(({ action, state, wrote }) => {
+        const started = copy.started;
+        let next: Copy<State, Command>;
+        if (action === "refused" || action === "crashed" || action === "writeCrash") {
+          next = { queue: [], status: action === "refused" ? "refused" : "crashed", started };
+        } else if (action === "failed" || last) {
+          const queue = action === "failed" ? copy.queue : [...copy.queue, ...active.commands];
+          next = { queue, status: ended(queue), started };
+        } else {
+          next = { queue: copy.queue, status: "running", started, active: { ...active, index: active.index + 1, seen: effect.state } };
+        }
+        const after = action === "write" || action === "writeCrash" ? parseState(state) : state;
+        return { joint: replace(next, after, joint.version + (wrote ? 1 : 0)),
+          step: { copy: index, action, command: active.command, effect: effect.name, before: joint.state, after }, wrote };
+      });
   };
 
-  const enqueue = (joint: Joint<State, Command>, start: State, parent: number | undefined, step: InterleavingStep<State, Command> | undefined): number | undefined => {
+  const enqueue = (joint: Joint<State, Command>, start: State, parent: number | undefined, step: InterleavingStep<State, Command, boolean> | undefined): number | undefined => {
     if (!isNew(seen, joint, nodes.length < maxStates)) return undefined;
     if (nodes.length === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every interleaving`;
@@ -238,7 +277,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
     const node = nodes[index]!;
     const running = node.joint.copies.flatMap((copy, position) => copy.status === "running" ? [position] : []);
     if (running.length === 0) {
-      const statuses = node.joint.copies.map(copy => copy.status as "finished" | "refused");
+      const statuses = node.joint.copies.map(copy => copy.status as "finished" | "refused" | "crashed");
       const terminal = { statuses, state: node.joint.state };
       if (isNew(terminalIndex, terminal)) terminals.push(terminal);
       continue;
@@ -248,28 +287,30 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
         incomplete ??= `Copy ${position} exceeded ${maxCommands} commands`;
         continue;
       }
-      let result: ReturnType<typeof advance>;
-      try { result = advance(node.joint, position); }
+      let results: ReturnType<typeof advance>;
+      try { results = advance(node.joint, position); }
       catch (error) {
         if (error instanceof EvaluationLimit) { incomplete ??= error.message; continue; }
         if (!(error instanceof Error)) throw error;
         return { status: "broken", states: nodes.length, terminals,
           counterexample: trace(index, undefined, error.message) };
       }
-      if (result.wrote) {
-        let reason: string | undefined;
-        try { reason = violation(node.joint.state, result.joint.state); }
-        catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; continue; }
-        if (reason !== undefined) return { status: "broken", states: nodes.length, terminals,
-          counterexample: trace(index, result.step, reason) };
+      for (const result of results) {
+        if (result.wrote) {
+          let reason: string | undefined;
+          try { reason = violation(node.joint.state, result.joint.state); }
+          catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; continue; }
+          if (reason !== undefined) return { status: "broken", states: nodes.length, terminals,
+            counterexample: trace(index, result.step, reason) };
+        }
+        let target = result.joint;
+        if (observe) {
+          const writes = result.wrote || result.step.action === "run" || result.step.action === "write" || result.step.action === "writeCrash";
+          target = { ...target, previous: writes ? node.joint.state : node.joint.previous! };
+          observe(node.joint, target, result.step);
+        }
+        enqueue(target, node.start, index, result.step);
       }
-      let target = result.joint;
-      if (observe) {
-        const writes = result.step.action === "run" || result.step.action === "write";
-        target = { ...target, previous: writes ? node.joint.state : node.joint.previous! };
-        observe(node.joint, target);
-      }
-      enqueue(target, node.start, index, result.step);
     }
   }
   return incomplete === undefined

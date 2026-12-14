@@ -59,6 +59,7 @@
     "lean/ChiselTla/OutcomesText.lean",
     "lean/ChiselTla/RuntimeOutcomes.lean",
     "lean/ChiselTla/FaultTrace.lean",
+    "lean/ChiselTla/EffectTrace.lean",
     "skills",
     "schema"
   ],
