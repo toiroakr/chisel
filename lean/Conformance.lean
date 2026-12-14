@@ -244,6 +244,28 @@ example : EffectTrace.replay (EffectTrace.source (protectedWrite true))
     [(0,0),(1,0),(0,2)] = none := by rfl
 example : ¬EffectTrace.Rows cycle [state 0 false] := by decide
 
+private def changes : Safety.Environment :=
+  [(state 0 false, state 1 false), (state 1 false, state 0 false), (state 0 false, state 0 false)]
+
+example : EffectTrace.MixedGuarantee (protectedWrite true) changes safeStates :=
+  EffectTrace.mixed_sound (by decide) (by decide) (by decide)
+
+private def interfered (xs : List EffectTrace.Event) :=
+  xs.foldlM (EffectTrace.mixedSource (protectedWrite true) changes)
+    (EffectTrace.initial (state 0 false) [[cmd "plan"]])
+
+-- A write followed by a restore invalidates the original read. The
+-- environment cannot take a disabled edge or change a copy's snapshot.
+example : (interfered [.localStep (0,0), .external 0, .external 1, .localStep (0,0)]).map
+    (fun x => (x.version, x.history.map (·.action))) =
+    some (2, [.refused, .external, .external, .read]) := by rfl
+example : interfered [.localStep (0,0), .external 2, .localStep (0,2)] = none := by rfl
+example : interfered [.external 1] = none := by rfl
+example : interfered [.external 3] = none := by rfl
+example : (interfered [.localStep (0,0), .external 0, .localStep (0,1)]).map
+    (fun x => (x.state, x.version, x.copies.map (·.queue))) =
+    some (state 1 false, 1, [[]]) := by rfl
+
 example : FaultTrace.Rows (fixture false) (fixture false).states := by decide
 example : ¬FaultTrace.Rows cycle [state 0 false] := by decide
 

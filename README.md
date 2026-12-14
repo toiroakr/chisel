@@ -755,7 +755,11 @@ finite prefix. They admit the same maximal schedules and weakly fair timelines. 
 so it guarantees neither successful effects nor delivery after a crash.
 
 The invariant check includes interruptions between atomic writes, retries from committed states, whole effect results,
-declared failure states and partial writes. Include any other shared-state changes as explicit pairs. For example,
+declared failure states and partial writes. Include any other shared-state writes as explicit `external` pairs.
+Lean allows each listed write whenever the current state equals its `before` value. It compares replay
+with these events mixed into fault schedules, including weak fairness for copies. Each external write
+invalidates earlier reads even when `after` equals `before`. No external event is required to occur.
+These inputs apply to `proveInterleavingSafety` only. For example,
 the following restock after a sale to A allows another sale to B and prevents the proof.
 
 ```ts

@@ -207,6 +207,13 @@ commits the final patch and crashes before emission. A stale guarded effect admi
 agreement for any finite sequence of decisions, including invalid ones. `EffectTrace.schedules` transfers
 maximality and weak fairness for each fixed start and queue list, even with cyclic emissions.
 
+**Environment writes.** `EffectTrace.mixed_sound` extends replay to a list of `Event` values.
+`localStep` carries the usual copy and decision. `external i` selects an indexed environment edge,
+requires its source to equal the current shared state and commits its target atomically. Every such
+write advances the version. Copies retain their queues and original reads. `EffectTrace.mixed_schedules`
+proves equality of legal prefixes and weakly fair timelines for each fixed start and initial queues.
+An external event cannot satisfy the fairness obligation of an enabled copy.
+
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.
 `Certificate.rankedSound` yields `Certificate.Guarantee` for all finite input lists. The [TypeScript entry point](../src/lean-interleave.ts)
