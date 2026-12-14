@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.6.0
+
+### Minor Changes
+
+- ccd38fc: Word state diagram arrows in the specification's own names and say whether they are exclusive and exhaustive. `specifyMachine(machine, { conditions: { "stock is missing": state => … } })` names a condition once; an arrow is worded by the names that tell the arrows of one box and command apart, and the figure carries a table of definitions (`Diagram.definitions`, `// definition` comment lines). A condition of several members is printed as a structure, a heading `all of` / `any of` and one line per member with nested groups indented, on the arrow and in the `// guard` comment, and `--guard-limit` cuts it at a group boundary and ends a cut group with `…` (replacing `and …` / `or …`). `Diagram.checks` and `// check` comment lines count, for every box and command with several arrows, the states, how they split, and the overlap and gaps of the conditions as drawn, with an example state in a `// note:` warning. The legend gains the `groups` and `definitions` keys (`legendText`, `--legend-words`), and the `chisel-explain` skill now prefers the specification's names over per-arrow summaries.
+- 6def9d2: Add `proveInterleavingSafety` to check invariants for any finite number of copies in Lean, including interruptions between writes, declared failure states and explicit environment changes. Compare compiled expressions with native answers across the finite domains.
+- a3fa545: Add `proveInterleavingCompletion` to the verification entry point. It generates and checks a standalone Lean proof of weakly fair completion for any finite list of commands from a small enumerated machine.
+- db22005: Extend `proveInterleavingCompletion` to plans that vary by state and recursive emissions with a finite bound that holds under concurrent updates.
+
 ## 0.5.1
 
 ### Patch Changes
