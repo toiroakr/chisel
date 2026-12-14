@@ -364,6 +364,7 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     expect(result.axioms).not.toContain("sorryAx");
     expect(result.source).toContain("theorem safety : Safety.Guarantee model environment");
     expect(result.source).toContain("theorem faultTraces : FaultTrace.Guarantee model region");
+    expect(result.source).toContain("theorem effectTraces : EffectTrace.Guarantee model region");
     expect(result.source.match(/example : FaultTrace.source model/g)).toHaveLength(16);
     expect(result.source.match(/example : model.ians/g)).toHaveLength(16);
     expect(result.source.match(/example : model.translate.tians/g)).toHaveLength(16);
@@ -435,6 +436,8 @@ describe("proveInterleavingSafety with the shared proveEquivalent Lean checker",
     expect(runs[5]!.result!.state).toStrictEqual(done);
     const proof = await proveInterleavingSafety(machine, [safe], { lean });
     expect(proof.status, proof.status === "undetermined" ? proof.reason : "").toBe("proved");
+    expect(proof.source).toContain("EffectTrace.source model s0 c1 s1 true = some [[],");
+    expect(proof.source).toContain("⟨.failed, s0, true, false, []⟩, ⟨.writeCrash, s1, false, false, []⟩");
     expect(proof.source).toContain("FaultTrace.source model s0 c1 = [⟨s1, [c3], false, false⟩");
   });
 

@@ -53,7 +53,7 @@ export interface MachineSpecification<State, Command> {
   readonly conditions: readonly NamedCondition[];
   readonly columns: readonly string[];
   readonly crashes: boolean;
-  readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number };
+  readonly interleavings?: { readonly copies: readonly Command[]; readonly starts?: readonly State[]; readonly maxCopies?: number; readonly faults?: boolean };
   // Names that may be exchanged for one another (`checkMachine` keeps one state of each orbit).
   readonly symmetry?: readonly Symmetry[];
   // State fields that hold a coarse machine's state in place of a detailed one's (`assumes`): `checkMachine` also checks the refinement and says what its result depends on.
@@ -167,7 +167,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   readonly crashes?: boolean;
   // Also check copies of the machine running at once on one shared state (`checkInterleavings`),
   // one copy per command listed.
-  readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number };
+  readonly interleavings?: { readonly copies: readonly NoInfer<Command>[]; readonly starts?: readonly NoInfer<State>[]; readonly maxCopies?: number; readonly faults?: boolean };
   // Interchangeable names, as `{ names: ["A", "B", "C"], keys: ["tables"], values: ["current"], commands: ["table"] }`: the keys of the object at the
   // state path `tables`, the string at the state path `current` and the string at the command path `table` are each one of the names, and exchanging
   // them (every permutation of `names`) gives a state, a command and an update that behave the same. `checkMachine` explores one state of each orbit

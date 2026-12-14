@@ -339,6 +339,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
 // commands it still has to run, so the commands a command emits run after the ones queued before them,
 // as the native checker runs them.
 export async function checkInterleavingsTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
+  readonly faults?: boolean;
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly maxCopies?: number;
@@ -375,7 +376,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   // Even when the whole command domain is too large, the given copies
   // and their emitted commands can have a small, finite graph.
   const limit = positiveLimit(options.validationLimit, VALIDATION_PAIR_LIMIT, "validationLimit");
-  const concurrent = { copies: options.copies, maxCommands: options.maxCommands ?? 1000, graphOnly: domains.length === 0 };
+  const concurrent = { copies: options.copies, faults: options.faults ?? false, maxCommands: options.maxCommands ?? 1000, graphOnly: domains.length === 0 };
   const builtModule = { ...module, concurrent, source: [module.source, ...domains].join("\n") };
   const validated = await (options.validate ?? ((machine, built) => validateTranslation(machine, built, { limit, ...(options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit }) })))(validatedFrom(specification, options.starts), builtModule);
   if (validated.kind === "unvalidated") return { status: "undetermined", states: 0, reason: explained(validated.reason), module };
@@ -427,6 +428,7 @@ function domainLines<State, Command>(specification: MachineSpecification<State, 
 }
 
 export function interleavingsToTla<State, Command>(specification: MachineSpecification<State, Command>, options: {
+  readonly faults?: boolean;
   readonly copies: readonly NoInfer<Command>[];
   readonly starts?: readonly NoInfer<State>[];
   readonly domainLimit?: number;
@@ -463,6 +465,22 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const variables = ["state", "previous", "version", "status", "pc", "snap", "plan", "readVersion", "queue", "emits", "started"];
   const keep = (...changed: string[]) => `UNCHANGED <<${variables.filter(item => !changed.includes(item)).join(", ")}>>`;
   const set1 = (variable: string, value: string) => `${variable}' = [${variable} EXCEPT ![p] = ${value}]`;
+  if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("Expected faults to be a boolean");
+  const crash = `${set1("status", '"crashed"')} /\\ ${set1("queue", "<<>>")} /\\ ${set1("emits", "<<>>")}`;
+  const faultActions = options.faults ? [
+    `Crash(p) == /\\ status[p] = "running" /\\ ${crash} /\\ ${keep("status", "queue", "emits")}`,
+    `Fail(p) == /\\ status[p] = "running"`,
+    `           /\\ LET e == plan[p][pc[p] + 1] IN`,
+    `              /\\ ~(e.ifUnchanged /\\ version # readVersion[p])`,
+    `              /\\ Settle(p, queue[p]) /\\ ${set1("emits", "<<>>")}`,
+    `              /\\ (IF e.hasFailure THEN (/\\ previous' = state /\\ state' = e.failure /\\ version' = version + 1) ELSE UNCHANGED <<previous, state, version>>)`,
+    `              /\\ ${keep("status", "queue", "emits", "previous", "state", "version")}`,
+    `WriteCrash(p) == /\\ status[p] = "running" /\\ pc[p] + 1 = Len(plan[p])`,
+    `                 /\\ LET e == plan[p][pc[p] + 1] IN`,
+    `                    /\\ ~(e.ifUnchanged /\\ version # readVersion[p])`,
+    `                    /\\ previous' = state /\\ state' = Patched(p, e) /\\ version' = (IF Wrote(p, e) THEN version + 1 ELSE version)`,
+    `                    /\\ ${crash} /\\ ${keep("status", "queue", "emits", "previous", "state", "version")}`,
+  ] : [];
   const source = [
     `---- MODULE ${name} ----`,
     "EXTENDS Naturals, Integers, Sequences",
@@ -497,7 +515,8 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
     `                   /\\ (IF pc[p] + 1 = Len(plan[p]) THEN (/\\ Settle(p, Pend(p)) /\\ ${set1("emits", "<<>>")})`,
     `                      ELSE (UNCHANGED <<status, queue, emits>>))`,
     `                   /\\ ${keep("previous", "state", "version", "pc", "status", "queue", "emits")})`,
-    `Next == \\E p \\in 1..${copies}: Begin(p) \\/ Run(p)`,
+    ...faultActions,
+    `Next == \\E p \\in 1..${copies}: Begin(p) \\/ Run(p)${options.faults ? " \\/ Crash(p) \\/ Fail(p) \\/ WriteCrash(p)" : ""}`,
     `Budget == \\A p \\in 1..${copies}: ~(status[p] = "idle" /\\ started[p] >= ${maxCommands})`,
     `CommandOK(c) == ${commandOK}`,
     `QueueOK == \\A p \\in 1..${copies}: \\A i \\in 1..Len(Pend(p)): CommandOK(Pend(p)[i])`,

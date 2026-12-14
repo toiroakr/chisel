@@ -73,7 +73,7 @@ theorem ischedule_iff (hreg : m.Regular) (hinit : ∀ s ∈ m.initial, s ∈ m.s
 
 /-- A maximal schedule has no legal next copy and action. This is about the
 set of runs from the given starts, including any nondeterministic initial choice. -/
-def MaximalSchedule (allowed : List (Nat × IAction) → Prop) (xs : List (Nat × IAction)) : Prop :=
+def MaximalSchedule {α : Type} (allowed : List (Nat × α) → Prop) (xs : List (Nat × α)) : Prop :=
   allowed xs ∧ ∀ next, ¬ allowed (xs ++ [next])
 
 theorem imaximal_iff (hreg : m.Regular) (hinit : ∀ s ∈ m.initial, s ∈ m.states)
@@ -248,9 +248,9 @@ claim about a particular start. A maximal prefix can end in deadlock.
 
 abbrev ITimeline := Nat → Option (Nat × IAction)
 
-def decisions (ticks : ITimeline) (n : Nat) := (List.range n).filterMap ticks
+def decisions {α : Type} (ticks : Nat → Option (Nat × α)) (n : Nat) := (List.range n).filterMap ticks
 
-def FairSchedule (allowed : List (Nat × IAction) → Prop) (ticks : ITimeline) : Prop :=
+def FairSchedule {α : Type} (allowed : List (Nat × α) → Prop) (ticks : Nat → Option (Nat × α)) : Prop :=
   (∀ n, allowed (decisions ticks n)) ∧
   ∀ p n, (∀ k ≥ n, ∃ a, allowed (decisions ticks k ++ [(p, a)])) →
     ∃ k ≥ n, ∃ a, ticks k = some (p, a)

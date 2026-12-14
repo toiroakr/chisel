@@ -517,3 +517,124 @@ describe("starts of the interleavings in TLA+", () => {
     expect((await v.checkInterleavingsTla(specification, { copies: ["go"], starts })).status).toBe("held");
   });
 });
+
+describe("failures and crashes between shared writes", () => {
+  const state = c.object({ flag: c.boolean() });
+  const initial = { flag: false };
+  const changed = { flag: true };
+  const command = c.object({ guard: c.boolean() });
+  const copies = [{ guard: true }, { guard: false }];
+  type Flag = c.Infer<typeof state>;
+  const machine = c.machine("recovery", {
+    state, command, initial: [initial],
+    update: (s, cmd) => ({
+      effects: c.choose<readonly c.Effect<Flag>[]>(cmd.guard.$eq(true),
+        [c.effect<Flag>("guard", changed, { ifUnchanged: true })],
+        [c.effect<Flag>("reset", s, { writes: [], failure: initial })]),
+    }),
+  });
+
+  it("counts equal-value recovery as a write, including when success writes no fields", async () => {
+    const spec = v.specifyMachine(machine, { interleavings: { copies, faults: true } });
+    expect(v.checkInterleavings(spec, { copies }).terminals).toEqual([{ statuses: ["finished", "finished"], state: changed }]);
+    const native = v.checkInterleavings(spec, spec.interleavings!);
+    expect(native.status).toBe("held");
+    expect(native.terminals).toEqual(expect.arrayContaining([
+      { statuses: ["refused", "finished"], state: initial },
+      { statuses: ["crashed", "crashed"], state: initial },
+      { statuses: ["crashed", "crashed"], state: changed },
+      { statuses: ["finished", "crashed"], state: changed },
+    ]));
+    const checked = await v.checkInterleavingsTla(spec, spec.interleavings!);
+    expect(checked.status, checked.reason).toBe("held");
+    expect(checked.validation?.interleaving?.complete).toBe(true);
+  });
+
+  it("detects a missing fault action even if other outcomes coincide", async () => {
+    const result = await v.checkInterleavingsTla(v.specifyMachine(machine), { copies, faults: true,
+      validate: (spec, module) => validateTranslation(spec, { ...module, source: module.source.replace("WriteCrash(p)\nBudget", "Run(p)\nBudget") }),
+    });
+    expect(result).toMatchObject({ status: "mismatch", mismatches: [{ what: "scheduler" }] });
+  });
+
+  it("distinguishes actions with identical source and target configurations", async () => {
+    const spec = v.specifyMachine(c.machine("noop", {
+      state, command, initial: [initial], update: s => ({ effects: [c.effect<Flag>("noop", s)] }),
+    }));
+    const options = { copies: copies.slice(0, 1), faults: true };
+    expect(await v.checkInterleavingsTla(spec, options)).toMatchObject({
+      status: "held", validation: { interleaving: { configurations: 4, edges: 6, complete: true } },
+    });
+    for (const name of ["Run", "Fail", "Crash", "WriteCrash"]) {
+      const result = await v.checkInterleavingsTla(spec, { ...options, validate: (declared, module) =>
+        validateTranslation(declared, { ...module,
+          source: module.source.replace(`\n${name}(p) == /\\ status[p] = "running"`, `\n${name}(p) == /\\ FALSE`),
+        }) });
+      expect(result, name).toMatchObject({ status: "mismatch", mismatches: [{ what: "interleaving", expected: "6", translated: "5" }] });
+    }
+  });
+
+  it("checks the complete fault graph even with sampled or unenumerated commands", async () => {
+    const spec = v.specifyMachine(c.machine("limited", {
+      state, command: c.enum(["a", "b", "c", "d", "e"]), initial: [initial],
+      update: s => ({ effects: [c.effect<Flag>("noop", s)] }),
+    }));
+    for (const domainLimit of [2, 5]) {
+      const options = { copies: ["a" as const], faults: true, domainLimit, validationLimit: 4 };
+      expect(await v.checkInterleavingsTla(spec, options)).toMatchObject({
+        status: "held", validation: { status: "sampled", pairs: domainLimit === 2 ? 0 : 4,
+          interleaving: { configurations: 4, edges: 6, complete: true } },
+      });
+      const result = await v.checkInterleavingsTla(spec, { ...options, validate: (declared, module) =>
+        validateTranslation(declared, { ...module, source: module.source.replace("WriteCrash(p)\nBudget", "Run(p)\nBudget") }) });
+      expect(result).toMatchObject({ status: "mismatch", mismatches: [{ what: "scheduler" }] });
+    }
+  });
+
+  it("keeps pending siblings on failure and drops the local queue on death at each write", async () => {
+    const commands = c.object({ op: c.enum(["start", "job", "sibling", "child"] as const) });
+    const flags = c.object({ flag: c.boolean(), done: c.boolean() });
+    type Flags = c.Infer<typeof flags>;
+    type Cmd = c.Infer<typeof commands>;
+    type Answer = { effects: readonly c.Effect<Flags>[]; commands: readonly Cmd[] } | { state: Flags; commands: readonly Cmd[] };
+    const ready = { flag: false, done: false };
+    const spec = v.specifyMachine(c.machine("siblings", {
+      state: flags, command: commands, initial: [ready],
+      update: (s, cmd) => c.choose<Answer>(cmd.op.$eq("start"),
+        { state: s, commands: [{ op: "job" }, { op: "sibling" }] },
+        c.choose<Answer>(cmd.op.$eq("job"), {
+          effects: [c.effect<Flags>("prepare", { flag: true, done: false }), c.effect<Flags>("commit", ready)],
+          commands: [{ op: "child" }],
+        }, c.choose<Answer>(cmd.op.$eq("sibling"),
+          { state: { flag: s.flag, done: true }, commands: [] }, { state: ready, commands: [] }))),
+    }));
+    const options = { copies: [{ op: "start" as const }], faults: true };
+    const report = v.checkInterleavings(spec, options);
+    expect(report.status).toBe("held");
+    expect(report.terminals).toHaveLength(5);
+    expect(report.terminals).toEqual(expect.arrayContaining([
+      { statuses: ["crashed"], state: ready },
+      { statuses: ["crashed"], state: { flag: true, done: false } },
+      { statuses: ["finished"], state: ready },
+      { statuses: ["finished"], state: { flag: false, done: true } },
+      { statuses: ["finished"], state: { flag: true, done: true } },
+    ]));
+    const checked = await v.checkInterleavingsTla(spec, options);
+    expect(checked.status, checked.reason).toBe("held");
+    expect(checked.validation?.interleaving?.complete).toBe(true);
+  });
+
+  it("checks failure-only states and reports the effect that violated the invariant", async () => {
+    const spec = v.specifyMachine(c.machine("unsafe", {
+      state, command, initial: [initial],
+      update: s => ({ effects: [c.effect<Flag>("commit", s, { failure: changed })] }),
+    }), { invariants: [c.invariant<Flag>("never set", s => s.flag.$eq(false))] });
+    const options = { copies: copies.slice(0, 1), faults: true };
+    expect(v.checkInterleavings(spec, options)).toMatchObject({ status: "broken", counterexample: {
+      steps: [{ action: "read" }, { action: "failed", effect: "commit", after: changed }],
+    } });
+    const checked = await v.checkInterleavingsTla(spec, options);
+    expect(checked.status, checked.reason).toBe("broken");
+    expect(checked.validation?.interleaving?.complete).toBe(true);
+  });
+});

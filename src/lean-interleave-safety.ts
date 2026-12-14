@@ -1,5 +1,5 @@
 import { listedStarts } from "./initial.js";
-import { written } from "./interleave.js";
+import { effectMoves, written } from "./interleave.js";
 import { interleavingInternals } from "./lean-interleave.js";
 import { STANDARD_AXIOMS } from "./lean-machine.js";
 import { leanInternals } from "./lean-prove.js";
@@ -266,6 +266,26 @@ function proofSource<S, C>(machine: Machine<S, C>, laws: readonly Invariant[], s
         `example : model.translate.tians (encFields ${state(s)}) (encFields ${command(c)}) = some (IAns.enc (${answer})) := by rfl`,
         `example : Safety.outcomes model ${args} = ${list(outcomes)} := by rfl`,
         `example : FaultTrace.source model ${args} = ${observedOutcomes(machine, states[s]!, commands[c]!, row, emits, id)} := by rfl`);
+      // Compare every native decision slot, including a changed version
+      // with the same value (ABA). Direct and empty starts have no slots.
+      const effects = row.effects;
+      if (region.has(s) && effects?.length) {
+        const compare = (now: number, stale: boolean) => {
+          const slots = effects.map((effect, i) => {
+            const seen = i === 0 ? states[s]! : effects[i - 1]!.state;
+            const last = i === effects.length - 1;
+            const moves = effectMoves(seen, states[now]!, effect, stale, last, true);
+            return list(moves.map(({ action, state: after, wrote }) => {
+              const success = action === "write";
+              return `⟨.${action}, ${state(id(after, "Effect outcome"))}, ${wrote}, ${success && !last}, ${success && last ? emits : "[]"}⟩`;
+            }));
+          });
+          const begin = stale ? "[]" : `[⟨.read, ${state(s)}, false, true, []⟩]`;
+          matches.push(`example : EffectTrace.source model ${args} ${state(now)} ${stale} = some ${list([begin, ...slots])} := by rfl`);
+        };
+        compare(s, false);
+        for (const now of region) compare(now, true);
+      }
     }
     for (const [i, law] of laws.entries()) {
       const result = checks(law.holds, states[s]);
@@ -295,12 +315,15 @@ def region : List Rec := ${list([...region].map(state))}
 
 ${matches.join("\n")}
 
-theorem verified : Safety.Guarantee model environment ∧ FaultTrace.Guarantee model region := by
+theorem verified : Safety.Guarantee model environment ∧ FaultTrace.Guarantee model region ∧
+    EffectTrace.Guarantee model region := by
   have valid : Safety.Valid model environment region := by decide
-  exact ⟨Safety.sound (by decide) valid (by decide), FaultTrace.sound valid (by decide)⟩
+  exact ⟨Safety.sound (by decide) valid (by decide), FaultTrace.sound valid (by decide),
+    EffectTrace.sound valid (by decide)⟩
 
 theorem safety : Safety.Guarantee model environment := verified.1
-theorem faultTraces : FaultTrace.Guarantee model region := verified.2
+theorem faultTraces : FaultTrace.Guarantee model region := verified.2.1
+theorem effectTraces : EffectTrace.Guarantee model region := verified.2.2
 
 #print axioms verified
 end Generated
@@ -309,7 +332,7 @@ end Generated
 
 /** Prove invariants of all finite interleaving prefixes. Includes declared
  * failure states, interruption between writes and the supplied environment.
- * Also compares whole-command fault traces when queues switch at command boundaries.
+ * Compares fault traces both at whole-command boundaries and between individual effects.
  * Does not prove termination or validate an external implementation. */
 export async function proveInterleavingSafety<S, C>(machine: Machine<S, C>, laws: readonly Invariant[],
   options: InterleavingSafetyOptions<NoInfer<S>> = {}): Promise<InterleavingSafetyProof<S, C>> {
