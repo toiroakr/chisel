@@ -152,9 +152,12 @@ partial def schemaN (j : Json) : Dec SchemaN := do
   | t => throw s!"unknown schema {t}"
 
 def interleaveN (j : Json) : Dec InterleaveN := do
+  let external ← (← arr (← field j "external")).toList.mapM fun e => do
+    pure (← val (← field e "before"), ← val (← field e "after"))
   pure { name := ← str (← field j "name"), maxCommands := (← (← field j "maxCommands").getNat?), step := ← exprN (← field j "step"),
          invariantRules := ← rules (← field j "invariants"), transitions := ← trans (← field j "transitions"), schema := ← schemaN (← field j "schema"),
          states := ← vals (← field j "states"), initial := ← vals (← field j "initial"), commands := ← vals (← field j "commands"),
+         faults := ← bool (← field j "faults"), external := external,
          keys := ← (← arr (← field j "keys")).toList.mapM str }
 
 def inductionN (j : Json) : Dec InductionN := do
@@ -173,7 +176,7 @@ def inductionN (j : Json) : Dec InductionN := do
 
 end ChiselTla.Json
 
-def pairVersion : Nat := 5
+def pairVersion : Nat := 6
 
 inductive Outcome where
   | agree
@@ -245,7 +248,7 @@ def checkModule (j : Json) (text : String) : Except String Outcome := do
 def checkInterleave (j : Json) (text : String) : Except String Outcome := do
   let machine ← Json.interleaveN (← Json.field j "ast")
   match compInterleave machine with
-  | none => pure .outside
+  | none => throw "expected interleaving fixture to be in the supported fragment"
   | some (sh, fills) =>
     let written := String.ofList (renderInterleave sh fills)
     if written != text then pure (.differ written)
@@ -334,6 +337,7 @@ def main (args : List String) : IO UInt32 := do
   let mut agree := 0
   let mut modules := 0
   let mut interleavings := 0
+  let mut modes : List (Bool × Bool) := []
   let mut inductions := 0
   let mut pairedRecords := 0
   let mut outside := 0
@@ -362,7 +366,11 @@ def main (args : List String) : IO UInt32 := do
         modules := modules + 1
         if (moduleText.splitOn "\nGoal0 == ~(").length > 1 && (moduleText.splitOn "\nTerminal == ").length > 1 then
           goalModules := goalModules + 1
-      if p.getObjValD "kind" == Lean.Json.str "interleave" then interleavings := interleavings + 1
+      if p.getObjValD "kind" == Lean.Json.str "interleave" then
+        interleavings := interleavings + 1
+        let spec := p.getObjValD "ast"
+        let mode := (spec.getObjValD "faults" == .bool true, spec.getObjValD "external" != .arr #[])
+        unless modes.contains mode do modes := mode :: modes
       if p.getObjValD "kind" == Lean.Json.str "induction" then inductions := inductions + 1
       if p.getObjValD "kind" == Lean.Json.str "pairedRecord" then pairedRecords := pairedRecords + 1
     | .ok .outside =>
@@ -415,6 +423,9 @@ def main (args : List String) : IO UInt32 := do
     return 1
   if interleavings < minimumInterleavings then
     IO.eprintln s!"only {interleavings} interleavings modules checked, fewer than the {minimumInterleavings} required"
+    return 1
+  if minimumInterleavings > 0 && modes.length < 4 then
+    IO.eprintln s!"only {modes.length} of 4 interleaving modes checked (faults and external writes independently enabled or disabled)"
     return 1
   if inductions < minimumInductions then
     IO.eprintln s!"only {inductions} induction modules checked, fewer than the {minimumInductions} required"
