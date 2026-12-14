@@ -182,8 +182,13 @@ check a proposed inductive set, including all starts, both invariant evaluators,
 and failure results, and the supplied environment relation. `Safety.covers` embeds every source prefix into `Safety.Reach`.
 For a running copy it remembers the original state and version, the plan, and the previous effect's declared result.
 An unchanged version implies the current state still equals the original read. An unguarded effect may write over any
-state in the set. The certificate also constructs a matching translated history for each concrete `IRun`.
-[Conformance.lean](Conformance.lean) checks the guard, a missing reachable state and an unsafe environment step.
+state in the set. `Safety.Answers` checks emissions, planned states and declared write keys. `irun_backward_checked`
+uses those checks and inductive closure to reconstruct a source run for every translated prefix. Each copy has
+started at most one command per step, so the prefix length suffices as a budget. `Safety.Guarantee` gives both
+directions and equality of the schedule predicates, for the full set of starts and for each individual start.
+`Safety.replay_from_start`, `Safety.maximal_iff` and `Safety.fair_iff` require no termination assumption.
+[Conformance.lean](Conformance.lean) checks the guard, missing states, an unsafe environment step, an unknown
+emitted command and a cycle with two possible starts.
 
 **Generated certificates.** [Certificate.lean](ChiselTla/Certificate.lean) reduces regularity to checks over the keys present
 in each state. `Certificate.RankedValid` also checks nonempty domains, starts, budgets, defined answers and closure.

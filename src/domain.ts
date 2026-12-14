@@ -18,7 +18,7 @@ export interface Domain {
 export { constantsOf } from "./rule.js";
 import { constantsOf } from "./rule.js";
 
-export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = []): Domain {
+export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean } = {}): Domain {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Domain limit must be a positive safe integer");
   return read(schema, new Set());
 
@@ -115,6 +115,9 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       const bounds = integralBounds(current, "value");
       if (bounds.upper !== undefined && bounds.lower > -Infinity && bounds.upper - bounds.lower < limit) {
         values.push(...Array.from({ length: Math.max(0, bounds.upper - bounds.lower + 1) }, (_, index) => bounds.lower + index));
+        // The interleaving explorer observes Object.is when inferring writes.
+        // Include both signs before refinements and products, even in nested inputs.
+        if (options.signedZero && bounds.lower <= 0 && bounds.upper >= 0) values.push(-0);
         exhaustive = true;
       }
     }

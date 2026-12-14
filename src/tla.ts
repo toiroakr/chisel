@@ -351,7 +351,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   readonly mismatches?: readonly TranslationMismatch[]; readonly module?: TlaModule }> {
   refuseAssumed(specification, "checkInterleavingsTla");
   if (options.starts === undefined) {
-    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"), { signedZero: true });
     if ("reason" in listed) return { status: "undetermined", states: 0, reason: listed.reason };
     specification = listed.specification;
   }
@@ -434,7 +434,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
 }): TlaModule {
   refuseAssumed(specification, "interleavingsToTla");
   if (options.starts === undefined) {
-    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"), { signedZero: true });
     if ("reason" in listed) throw new SpecificationError(listed.reason);
     specification = listed.specification;
   }

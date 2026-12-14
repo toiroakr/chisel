@@ -1,4 +1,5 @@
 import ChiselTla.Certificate
+import ChiselTla.InterleaveReplay
 
 /-! Safety for arbitrary interleavings. Forget the queue and let any copy
 read at any reachable state. A guarded write still requires the original
@@ -104,13 +105,26 @@ private theorem commit {origin c seen now} {e : IEff}
   have stable := ((step _ (closed h read)).2.2 _ hc).2 _ hw _ (closed h cur) guard
   exact ⟨.commit read cur hc hw guard, fun zero => stable.2 (by simpa using zero)⟩
 
+private theorem trackedCommit {v rv n : Nat} {plan : List IEff} {pc : Nat} {seen em q} {e : IEff}
+    (h : Valid m env region) (cur : Reach m env s)
+    (track : Tracks m env s v (.running plan pc seen rv em q n)) (he : plan[pc]? = some e)
+    (enabled : ¬ (e.ifUnchanged = true ∧ v ≠ rv)) :
+    let t := patched m.keys s seen e.state e.writes
+    Reach m env t ∧ ((if wrote m.keys seen e.state e.writes then 1 else 0 : Nat) = 0 → t = s) := by
+  obtain ⟨origin, c, read, hc, ha, snap, _, fresh⟩ := track
+  have hw : (seen, e) ∈ writes m origin c := by
+    simp only [writes, ha]
+    exact paired snap he
+  have guard : e.ifUnchanged = true → s = origin :=
+    fun g => fresh (Decidable.byContradiction fun stale => enabled ⟨g, stale⟩)
+  exact commit h read cur hc hw guard
+
 /-- Every concrete source prefix is included, including in-flight writes. -/
-theorem covers (h : Valid m env region) {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands)
-    {limit s v cs prev} (r : IReach m limit cmds s v cs prev) : Reach m env s := by
-  obtain ⟨hist, run⟩ := r
+private theorem tracks (h : Valid m env region) {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands)
+    {limit hist s v cs prev} (run : IRun m limit cmds hist s v cs prev) :
+    Reach m env s ∧ ∀ x ∈ cs, Tracks m env s v x := by
   have hi : ∀ s ∈ m.initial, s ∈ m.states := fun _ hs => (h.2.2.2.1 _ hs).1
   have total := h.2.2.2.2.1
-  suffices Reach m env s ∧ ∀ x ∈ cs, Tracks m env s v x from this.1
   induction run with
   | init hs =>
     refine ⟨.init hs, fun x hx => ?_⟩
@@ -140,38 +154,132 @@ theorem covers (h : Valid m env region) {cmds : List Rec} (inputs : ∀ c ∈ cm
     · exact ih.2 _ old
     · trivial
   | @write _ s v cs _ p plan pc seen rv em q n e _ get he enabled _ ih =>
-    obtain ⟨origin, c, read, hc, ha, snap, le, fresh⟩ := ih.2 _ (List.mem_of_getElem? get)
-    have hw : (seen, e) ∈ writes m origin c := by
-      simp only [writes, ha]
-      exact paired snap he
-    have guard : e.ifUnchanged = true → s = origin :=
-      fun g => fresh (Decidable.byContradiction fun stale => enabled ⟨g, stale⟩)
-    obtain ⟨next, same⟩ := commit h read ih.1 hc hw guard
+    have track := ih.2 _ (List.mem_of_getElem? get)
+    obtain ⟨next, same⟩ := trackedCommit h ih.1 track he enabled
     refine ⟨next, fun x hx => ?_⟩
     rcases List.mem_or_eq_of_mem_set hx with old | rfl
     · exact shift (ih.2 _ old) same
     · by_cases last : pc + 1 = plan.length <;> simp only [last, ite_true, ite_false]
       · exact after
-      · refine ⟨origin, c, read, hc, ha, ?_, by omega, fun eq => ?_⟩
+      · obtain ⟨origin, c, read, hc, ha, _, le, fresh⟩ := track
+        refine ⟨origin, c, read, hc, ha, ?_, by omega, fun eq => ?_⟩
         · simp [he]
         · exact (same (by omega)).trans (fresh (by omega))
 
-/-- The successful-effect schedule model additionally preserves the copy,
-action and state of each step in the translated history. -/
-def Guarantee (m : Machine) (env : Environment) : Prop :=
+theorem covers (h : Valid m env region) {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands)
+    {limit s v cs prev} (r : IReach m limit cmds s v cs prev) : Reach m env s := by
+  obtain ⟨_, run⟩ := r
+  exact (tracks h inputs run).1
+
+/-- A target Begin must be admissible on the source side, including
+emissions and planned states that are not themselves committed. -/
+def AnswerOk (m : Machine) : IAns → Prop
+  | .now t em => t ∈ m.states ∧ ∀ x ∈ em, x ∈ m.commands
+  | .plan es em => (∀ x ∈ em, x ∈ m.commands) ∧ (∀ e ∈ es, e.state ∈ m.states) ∧
+      ∀ e ∈ es, ∀ ws ∈ e.writes.toList, ∀ k ∈ ws, k ∈ m.keys
+
+instance (m a) : Decidable (AnswerOk m a) := by
+  cases a <;> unfold AnswerOk <;> infer_instance
+
+def Answers (m : Machine) : Prop :=
+  ∀ s ∈ m.states, ∀ c ∈ m.commands, ∀ a ∈ (m.ians s c).toList, AnswerOk m a
+
+instance (m) : Decidable (Answers m) := by unfold Answers; infer_instance
+
+private theorem backwardChecks (h : Valid m env region) (answers : Answers m)
+    {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands) (limit : Nat) :
+    BackwardChecks m limit cmds := by
+  have hi : ∀ s ∈ m.initial, s ∈ m.states := fun _ hs => (h.2.2.2.1 _ hs).1
+  have begin {hist s v cs prev} {p : Nat} {c rest n a} (run : IRun m limit cmds hist s v cs prev)
+      (get : cs[p]? = some (.idle (c :: rest) n)) (ha : m.ians s c = some a) : AnswerOk m a :=
+    answers _ (IReach.good hi ⟨_, run⟩).1 _ (run.idle_input hi inputs h.2.2.2.2.1 get) _ (by simp [ha])
+  constructor
+  · intro _ _ _ _ _ _ _ _ _ _ _ run get ha
+    exact begin run get ha
+  · intro _ _ _ _ _ _ _ _ _ _ _ run get ha
+    obtain ⟨emits, states, fields⟩ := begin run get ha
+    exact ⟨emits, states, fun e he ws hw => fields e he ws (by simp [hw])⟩
+  · intro hist s v cs prev p pc plan seen rv em q n e run get he enabled
+    obtain ⟨cur, copies⟩ := tracks h inputs run
+    have next := (trackedCommit h cur (copies _ (List.mem_of_getElem? get)) he enabled).1
+    exact (h.2.2.2.2.2.2 _ (closed h next)).1
+
+/-- Successful-effect prefixes match in both directions. The reverse
+budget is local to the prefix, even for a cycle with no finite reserve. -/
+def Correspondence (m : Machine) (env : Environment) : Prop :=
   (∀ s, Reach m env s → Holds m s) ∧
   ∀ cmds : List Rec, (∀ c ∈ cmds, c ∈ m.commands) →
-    ∀ limit hist s v cs prev, IRun m limit cmds hist s v cs prev →
+    (∀ limit hist s v cs prev, IRun m limit cmds hist s v cs prev →
       Holds m s ∧ ∃ tc th, TIRun m.translate (cmds.map encFields) th tc ∧
-        TraceRel hist th ∧ CfgRel s v cs prev tc
+        TraceRel hist th ∧ CfgRel s v cs prev tc) ∧
+    (∀ th tc, TIRun m.translate (cmds.map encFields) th tc →
+      (∀ f ∈ m.translate.invariants, f.eval { state := tc.state, command := [] } = some true) ∧
+      ∃ s v cs prev hist, IRun m th.length cmds hist s v cs prev ∧ TraceRel hist th ∧ CfgRel s v cs prev tc) ∧
+    SourceSchedule m cmds = TargetSchedule m.translate (cmds.map encFields)
 
-theorem sound (regular : Certificate.RegularTable m) (h : Valid m env region) : Guarantee m env := by
+private theorem correspondence (regular : Certificate.RegularTable m) (h : Valid m env region) (answers : Answers m) :
+    Correspondence m env := by
   have ok : ∀ s, Reach m env s → Holds m s :=
     fun _ hs => (h.2.2.2.2.2.2 _ (closed h hs)).2.1
   refine ⟨ok, ?_⟩
-  intro cmds inputs limit hist s v cs prev run
+  intro cmds inputs
   have hi : ∀ s ∈ m.initial, s ∈ m.states := fun _ hs => (h.2.2.2.1 _ hs).1
-  exact ⟨ok _ (covers h inputs ⟨_, run⟩),
-    irun_forward (Certificate.regular regular) hi (iready_of_check hi inputs h.2.2.2.2.1) run⟩
+  have forward {limit hist s v cs prev} (run : IRun m limit cmds hist s v cs prev) :=
+    irun_forward (Certificate.regular regular) hi (iready_of_check hi inputs h.2.2.2.2.1) run
+  have backward {th tc} (run : TIRun m.translate (cmds.map encFields) th tc) :=
+    irun_backward_checked (Certificate.regular regular) hi run
+      (.inr ⟨backwardChecks h answers inputs th.length, Nat.le_refl _⟩)
+  refine ⟨fun _ _ _ _ _ _ run => ⟨ok _ (covers h inputs ⟨_, run⟩), forward run⟩, ?_, ?_⟩
+  · intro th tc run
+    obtain ⟨s, v, cs, prev, hist, src, trace, rel⟩ := backward run
+    refine ⟨?_, s, v, cs, prev, hist, src, trace, rel⟩
+    rw [rel.1]
+    exact (ok _ (covers h inputs ⟨_, src⟩)).2
+  · funext choices
+    apply propext
+    constructor
+    · rintro ⟨_, _, _, _, _, _, run, rfl⟩
+      obtain ⟨_, _, tgt, trace, _⟩ := forward run
+      exact ⟨_, _, tgt, trace.schedule_eq.symm⟩
+    · rintro ⟨_, _, run, rfl⟩
+      obtain ⟨_, _, _, _, _, src, trace, _⟩ := backward run
+      exact ⟨_, _, _, _, _, _, src, trace.schedule_eq⟩
+
+/-- Fixing the start prevents a schedule from matching only by switching to
+a different initial state. -/
+structure Guarantee (m : Machine) (env : Environment) : Prop where
+  allStarts : Correspondence m env
+  fromStart : ∀ start ∈ m.initial, Correspondence (m.fromStart start) env
+
+theorem sound (regular : Certificate.RegularTable m) (h : Valid m env region) (answers : Answers m) :
+    Guarantee m env := by
+  refine ⟨correspondence regular h answers, ?_⟩
+  intro start hs
+  refine correspondence (m := m.fromStart start) (region := region) regular ?_ answers
+  refine ⟨List.cons_ne_nil _ _, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
+  intro x hx
+  obtain rfl : x = start := List.mem_singleton.mp hx
+  exact h.2.2.2.1 _ hs
+
+theorem replay_from_start (h : Guarantee m env) {start cmds th tc}
+    (hs : start ∈ m.initial) (inputs : ∀ c ∈ cmds, c ∈ m.commands)
+    (target : TIRun (m.fromStart start).translate (cmds.map encFields) th tc) :
+    ∃ result, replaySchedule (m.fromStart start) cmds start (schedule th) = some result ∧
+      CfgRel result.state result.version result.copies result.previous tc := by
+  obtain ⟨_, s, v, cs, prev, _, run, trace, rel⟩ := ((h.fromStart start hs).2 cmds inputs).2.1 th tc target
+  obtain ⟨x, hx, replay⟩ := run.replays
+  have eq : x = start := List.mem_singleton.mp hx
+  rw [eq, trace.schedule_eq] at replay
+  exact ⟨⟨s, v, cs, prev⟩, replay, rel⟩
+
+theorem fair_iff (h : Correspondence m env) {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands)
+    (ticks : ITimeline) : FairSchedule (SourceSchedule m cmds) ticks ↔
+      FairSchedule (TargetSchedule m.translate (cmds.map encFields)) ticks := by
+  rw [(h.2 cmds inputs).2.2]
+
+theorem maximal_iff (h : Correspondence m env) {cmds : List Rec} (inputs : ∀ c ∈ cmds, c ∈ m.commands)
+    (xs : List (Nat × IAction)) : MaximalSchedule (SourceSchedule m cmds) xs ↔
+      MaximalSchedule (TargetSchedule m.translate (cmds.map encFields)) xs := by
+  rw [(h.2 cmds inputs).2.2]
 
 end ChiselTla.Safety

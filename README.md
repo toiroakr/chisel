@@ -719,6 +719,11 @@ satisfies all the supplied invariants. The theorem covers every finite prefix fo
 fairness or a termination assumption. In this example the region contains the initial state and the two possible
 single-buyer states. The flags cannot count repeated sales to the same buyer. Removing `ifUnchanged` lets a stale write combine both sales and returns `undetermined`.
 
+For successful effects, Lean also checks both directions of the translation. Fix a listed start and any finite list
+of copies. The source and translated Lean models admit the same sequences of copy choices and actions, including
+maximal schedules and weakly fair timelines. Each translated prefix replays from that start, even when commands
+keep emitting new commands. This says which schedules are possible. It does not guarantee that they finish.
+
 The check includes interruptions between atomic writes, retries from committed states, whole effect results,
 declared failure states and partial writes. Include any other shared-state changes as explicit pairs. For example,
 the following restock after a sale to A allows another sale to B and prevents the proof.
@@ -746,6 +751,10 @@ combinations, integer linear terms, choices, addition, subtraction, multiplicati
 and guards, and lists of literal emitted commands. Choices can select whole plans or individual effects,
 with up to 1,024 expanded plans. Unsupported syntax, disagreement with TypeScript, or an incomplete
 proof returns `undetermined`. The [proof boundary](lean/TRUSTED.md) describes the remaining assumptions.
+
+The native explorer distinguishes `0` and `-0` in starts, in-flight copies and terminal states. A write from
+`-0` to `0` counts as a change. The TLA+ translation refuses a start containing `-0` because its integers cannot
+represent this distinction.
 
 ### Proving completion for any finite number of copies
 
@@ -776,7 +785,9 @@ application invariants are outside this theorem. Keep checking the laws separate
 This API targets small finite models. It enumerates both domains (`domainLimit` defaults to 32), evaluates every state and
 command pair and calculates a per-copy budget for emitted commands (`maxCommands` defaults to 1000). States must be nonempty
 plain records with fixed fields holding booleans, strings, null or safe integers. Use the enumerated commands returned in
-`proof.commands`. Negative zero has no separate Lean integer encoding. A command can choose a direct update, an empty plan or a list of effects
+`proof.commands`. Commands receive distinct IDs for `0` and `-0` when their parser preserves both, including
+inside records and arrays. A start, state update or effect result containing `-0` returns `undetermined` because
+Lean integers have one zero. A command can choose a direct update, an empty plan or a list of effects
 with different guards and write selections based on the state at command start. For the shop above,
 `await proveInterleavingCompletion(shop, { maxCommands: 1, allowRefusal: true })` checks completion even when stock
 determines the plan length. It leaves the single-sale invariant to the separate check.

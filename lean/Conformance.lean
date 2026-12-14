@@ -186,7 +186,26 @@ private def protectedWrite (guarded : Bool) : Machine :=
 
 private def safeStates := [state 0 false, state 0 true, state 1 false]
 example : Safety.Guarantee (protectedWrite true) [] :=
-  Safety.sound (region := safeStates) (by decide) (by decide)
+  Safety.sound (region := safeStates) (by decide) (by decide) (by decide)
+-- Repeated emissions admit no fixed command budget. Compare the schedules
+-- at each individual start, including for an infinite, weakly fair timeline.
+private def cycle : Machine :=
+  { protectedWrite true with initial := [state 0 false, state 1 false], emit := emit ["reset"] }
+private theorem cycleSafe : Safety.Guarantee cycle [] :=
+  Safety.sound (region := safeStates) (by decide) (by decide) (by decide)
+
+example {s} (hs : s ∈ cycle.initial) (ticks : ITimeline) :
+    FairSchedule (SourceSchedule (cycle.fromStart s) [cmd "reset"]) ticks ↔
+      FairSchedule (TargetSchedule (cycle.fromStart s).translate [encFields (cmd "reset")]) ticks :=
+  Safety.fair_iff (cycleSafe.fromStart s hs) (cmds := [cmd "reset"])
+    (by
+      intro x hx
+      obtain rfl := List.mem_singleton.mp hx
+      exact List.mem_cons_of_mem _ (List.mem_singleton_self _)) ticks
+
+example : ¬Safety.Answers { cycle with emit := emit ["unknown"] } := by decide
+example : ¬Safety.Answers { cycle with states := [state 0 false] } := by decide
+
 example : ¬Safety.Valid (protectedWrite false) [] safeStates := by decide
 example : ¬Safety.Valid (protectedWrite true) [(state 0 true, state 1 true)] safeStates := by decide
 example : ¬Safety.Valid (protectedWrite true) [] [state 0 false, state 1 false] := by decide

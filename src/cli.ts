@@ -945,7 +945,12 @@ const replCommand = defineCommand({
   },
 });
 
-function jsonReplacer(_key: string, value: unknown): unknown { return typeof value === "bigint" ? String(value) : value; }
+function jsonReplacer(_key: string, value: unknown): unknown {
+  // JSON.stringify would turn a counterexample with a different write set into +0.
+  // All supported Node versions have rawJSON, ahead of the ES2024 typings.
+  if (Object.is(value, -0)) return (JSON as JSON & { rawJSON(text: string): unknown }).rawJSON("-0");
+  return typeof value === "bigint" ? String(value) : value;
+}
 
 export const cli = defineCommand({
   name: "chisel",

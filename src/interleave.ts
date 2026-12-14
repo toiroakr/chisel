@@ -84,7 +84,21 @@ export function written<State>(seen: State, now: State, after: State, writes?: r
   return { state: wrote ? after : now, wrote };
 }
 
-const keyOf = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
+// JSON narrows the search but cannot decide equality. In particular, -0 and
+// +0 have the same spelling and can produce different inferred write sets.
+function isNew<T>(seen: Map<string, T[]>, value: T, remember = true): boolean {
+  const key = JSON.stringify(value, (_key, item) => {
+    if (typeof item === "bigint") return `${item}n`;
+    return Object.is(item, -0) ? "-0" : item;
+  }) ?? "undefined";
+  const bucket = seen.get(key);
+  if (bucket?.some(previous => deepEqual(previous, value))) return false;
+  if (remember) {
+    if (bucket) bucket.push(value);
+    else seen.set(key, [value]);
+  }
+  return true;
+}
 
 export function checkInterleavings<State, Command>(specification: MachineSpecification<State, Command>, options: {
   // The command each copy runs, one copy per entry.
@@ -127,8 +141,10 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
   };
 
   const nodes: Node<State, Command>[] = [];
-  const seen = new Set<string>();
-  const terminals = new Map<string, { statuses: ("finished" | "refused")[]; state: State }>();
+  const seen = new Map<string, Joint<State, Command>[]>();
+  type Terminal = { statuses: ("finished" | "refused")[]; state: State };
+  const terminalIndex = new Map<string, Terminal[]>();
+  const terminals: Terminal[] = [];
   let incomplete: string | undefined;
 
   const trace = (index: number, extra: InterleavingStep<State, Command> | undefined, reason: string): InterleavingTrace<State, Command> => {
@@ -197,18 +213,16 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
   };
 
   const enqueue = (joint: Joint<State, Command>, start: State, parent: number | undefined, step: InterleavingStep<State, Command> | undefined): number | undefined => {
-    const key = keyOf(joint);
-    if (seen.has(key)) return undefined;
+    if (!isNew(seen, joint, nodes.length < maxStates)) return undefined;
     if (nodes.length === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every interleaving`;
       return undefined;
     }
-    seen.add(key);
     nodes.push({ joint, start, ...(parent === undefined ? {} : { parent }), ...(step === undefined ? {} : { step }) });
     return nodes.length - 1;
   };
 
-  for (const initial of options.starts ?? listedStarts(machine, "checkInterleavings")) {
+  for (const initial of options.starts ?? listedStarts(machine, "checkInterleavings", 10000, { signedZero: true })) {
     const state = parseState(initial);
     let broken: string | undefined;
     try { broken = specification.invariants.find(invariant => !checks(invariant.holds, state))?.name; }
@@ -225,7 +239,8 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
     const running = node.joint.copies.flatMap((copy, position) => copy.status === "running" ? [position] : []);
     if (running.length === 0) {
       const statuses = node.joint.copies.map(copy => copy.status as "finished" | "refused");
-      terminals.set(keyOf([statuses, node.joint.state]), { statuses, state: node.joint.state });
+      const terminal = { statuses, state: node.joint.state };
+      if (isNew(terminalIndex, terminal)) terminals.push(terminal);
       continue;
     }
     for (const position of running) {
@@ -238,14 +253,14 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       catch (error) {
         if (error instanceof EvaluationLimit) { incomplete ??= error.message; continue; }
         if (!(error instanceof Error)) throw error;
-        return { status: "broken", states: nodes.length, terminals: [...terminals.values()],
+        return { status: "broken", states: nodes.length, terminals,
           counterexample: trace(index, undefined, error.message) };
       }
       if (result.wrote) {
         let reason: string | undefined;
         try { reason = violation(node.joint.state, result.joint.state); }
         catch (error) { if (!(error instanceof EvaluationLimit)) throw error; incomplete ??= error.message; continue; }
-        if (reason !== undefined) return { status: "broken", states: nodes.length, terminals: [...terminals.values()],
+        if (reason !== undefined) return { status: "broken", states: nodes.length, terminals,
           counterexample: trace(index, result.step, reason) };
       }
       let target = result.joint;
@@ -257,8 +272,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
       enqueue(target, node.start, index, result.step);
     }
   }
-  const all = [...terminals.values()];
   return incomplete === undefined
-    ? { status: "held", states: nodes.length, terminals: all }
-    : { status: "undetermined", states: nodes.length, reason: incomplete, terminals: all };
+    ? { status: "held", states: nodes.length, terminals }
+    : { status: "undetermined", states: nodes.length, reason: incomplete, terminals };
 }

@@ -590,6 +590,19 @@ describe("chisel machines", () => {
     expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
   });
 
+  it("preserves the signed zero needed to replay a counterexample in JSON", async () => {
+    const file = fixture("test/fixtures/interleave-signed-zero.spec.ts");
+    const result = await run(["model-check", file, "--json"]);
+    const [, report] = JSON.parse(stdoutOf(result));
+    expect(report.status).toBe("broken");
+    expect(report.counterexample.start.n).toBe(-0);
+    expect(report.counterexample.steps[0].before.n).toBe(-0);
+    const { signed } = await import("./fixtures/interleave-signed-zero.spec.js");
+    const { checkInterleavings } = await import("../src/verification.js");
+    const replay = checkInterleavings(signed, { ...signed.interleavings!, starts: [report.counterexample.start] });
+    expect(replay).toMatchObject({ status: "broken", counterexample: report.counterexample });
+  });
+
   it("lists the machine and interleaving reports separately in JSON", async () => {
     const file = fixture("test/fixtures/interleave-shop.spec.ts");
     const json = JSON.parse(stdoutOf(await run(["model-check", file, "--name", "unguarded shop", "--json"])));

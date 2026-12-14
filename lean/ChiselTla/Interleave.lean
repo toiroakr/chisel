@@ -1109,20 +1109,65 @@ theorem exists_cmd {cmds : List Rec} {p : Nat} {c' : TRec} (h : (cmds.map encFie
   | none => simp [hc] at h
   | some c => simp only [hc, Option.map, Option.some.injEq] at h; exact ⟨c, rfl, h⟩
 
-/-- Every target run satisfying the global checks has a corresponding source run, including
-every scheduled choice. This direction does not assume command completeness. -/
-theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Regular) (hinit : ∀ s ∈ m.initial, s ∈ m.states)
-    (hok : ∀ tc, TIReach m.translate (cmds.map encFields) tc → TOk m.translate maxc tc) :
-    ∀ tc {th}, TIRun m.translate (cmds.map encFields) th tc →
-      ∃ s v cs prev hist, IRun m maxc cmds hist s v cs prev ∧ TraceRel hist th ∧ CfgRel s v cs prev tc := by
-  intro tc th h
+/-- Local source checks suffice in place of global target checks when
+reconstructing a finite prefix. No bound on future emissions is needed. -/
+structure BackwardChecks (m : Machine) (limit : Nat) (cmds : List Rec) : Prop where
+  now : ∀ {hist s v cs prev} {p : Nat} {c rest n t em}, IRun m limit cmds hist s v cs prev →
+    cs[p]? = some (.idle (c :: rest) n) → m.ians s c = some (.now t em) →
+    t ∈ m.states ∧ ∀ x ∈ em, x ∈ m.commands
+  plan : ∀ {hist s v cs prev} {p : Nat} {c rest n es em}, IRun m limit cmds hist s v cs prev →
+    cs[p]? = some (.idle (c :: rest) n) → m.ians s c = some (.plan es em) →
+    (∀ x ∈ em, x ∈ m.commands) ∧ (∀ e ∈ es, e.state ∈ m.states) ∧ (∀ e ∈ es, WritesKnown m.keys e)
+  write : ∀ {hist s v cs prev} {p pc : Nat} {plan seen rv em q n e}, IRun m limit cmds hist s v cs prev →
+    cs[p]? = some (.running plan pc seen rv em q n) → plan[pc]? = some e →
+    ¬ (e.ifUnchanged = true ∧ v ≠ rv) → patched m.keys s seen e.state e.writes ∈ m.states
+
+private theorem TIRun.started_le {tm cmds hist cfg} (run : TIRun tm cmds hist cfg) :
+    ∀ tc ∈ cfg.copies, tc.started ≤ hist.length := by
+  induction run with
+  | init _ =>
+    intro tc h
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp h
+    exact Nat.le_refl _
+  | now _ get _ _ _ _ ih | empty _ get _ _ _ ih | start _ get _ _ _ _ ih
+  | refuse _ get _ _ _ _ ih | write _ get _ _ _ _ _ _ ih =>
+    intro tc h
+    rcases List.mem_or_eq_of_mem_set h with old | rfl
+    · exact Nat.le_succ_of_le (ih _ old)
+    · have le := ih _ (List.mem_of_getElem? get)
+      simp only [List.length_cons, TCopy.advance, TCopy.settle]
+      first | exact Nat.succ_le_succ le | exact Nat.le_succ_of_le le
+            | split <;> exact Nat.le_succ_of_le le
+
+def BackwardBound (m : Machine) (limit : Nat) (cmds : List Rec) (len : Nat) : Prop :=
+  (∀ tc, TIReach m.translate (cmds.map encFields) tc → TOk m.translate limit tc) ∨
+  (BackwardChecks m limit cmds ∧ len ≤ limit)
+
+private theorem BackwardBound.tail {m limit cmds len} (h : BackwardBound m limit cmds (len + 1)) :
+    BackwardBound m limit cmds len :=
+  Or.imp_right (fun ⟨checks, le⟩ => ⟨checks, Nat.le_of_succ_le le⟩) h
+
+private theorem BackwardBound.slot {m limit cmds} {hist : List (IFrame TCfg)} {cfg : TCfg} {tc : TCopy} {n}
+    (h : BackwardBound m limit cmds (hist.length + 1))
+    (run : TIRun m.translate (cmds.map encFields) hist cfg)
+    (mem : tc ∈ cfg.copies) (idle : tc.status = "idle") (eq : tc.started = n) : n < limit := by
+  subst n
+  rcases h with ok | ⟨_, le⟩
+  · exact Nat.lt_of_not_le fun ge => (ok _ ⟨_, run⟩).budget tc mem ⟨idle, ge⟩
+  · exact Nat.lt_of_le_of_lt (run.started_le _ mem) le
+
+theorem irun_backward_checked {m : Machine} {maxc : Nat} {cmds : List Rec}
+    (hreg : m.Regular) (hinit : ∀ s ∈ m.initial, s ∈ m.states)
+    {tc th} (h : TIRun m.translate (cmds.map encFields) th tc)
+    (hok : BackwardBound m maxc cmds th.length) :
+    ∃ s v cs prev hist, IRun m maxc cmds hist s v cs prev ∧ TraceRel hist th ∧ CfgRel s v cs prev tc := by
   induction h with
   | init ht =>
     obtain ⟨s, hs, hse⟩ := List.mem_map.mp ht
     subst hse
     exact ⟨s, 0, _, s, _, IRun.init hs, .nil, rfl, rfl, rfl, CopiesRel.init cmds _⟩
   | @now _ cfg p tcp c rest t' em b hr hcp hst hq hta hsame ih =>
-    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih
+    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih hok.tail
     obtain ⟨scp, hscp, hrel⟩ := hcr.get' hcp
     obtain ⟨q0, n, hscp', hq0, hn0⟩ := SCopy.rel_idle hrel hst
     subst hscp'
@@ -1133,8 +1178,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       | cons c0 r0 => simp only [List.map, List.cons.injEq] at h2; exact ⟨c0, r0, rfl, h2.1.symm, h2.2.symm⟩
     subst hcc
     subst hrr
-    have hbud := (hok _ ⟨_, hr⟩).budget tcp (List.mem_of_getElem? hcp)
-    have hn : n < maxc := Nat.lt_of_not_le (fun hge => hbud ⟨hst, by rw [hn0]; exact hge⟩)
+    have hn := hok.slot hr (List.mem_of_getElem? hcp) hst hn0
     have hta' := hta
     rw [hs] at hta'
     obtain ⟨a, ha, hae⟩ := tians_sound hta'
@@ -1146,8 +1190,15 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       subst hem
       subst hs'e
       have hgood := IReach.good hinit ⟨_, hrs⟩
-      have hokn := hok _ ⟨_, TIRun.now hr hcp hst hq hta hsame⟩
-      have hs'm : s' ∈ m.states := mem_states_of_enc hokn.state
+      obtain ⟨hs'm, hem0⟩ : s' ∈ m.states ∧ ∀ e ∈ em0, e ∈ m.commands := by
+        rcases hok with hok | ⟨checks, _⟩
+        · have hokn := hok _ ⟨_, TIRun.now hr hcp hst hq hta hsame⟩
+          refine ⟨mem_states_of_enc hokn.state, ?_⟩
+          intro e he
+          have hmem := mem_set_self (tcp.settle (List.map encFields rest0 ++ List.map encFields em0) (tcp.started + 1)) hcp
+          have := (hokn.queue _ hmem).1 (encFields e) (List.mem_append.mpr (Or.inr (List.mem_map_of_mem he)))
+          exact mem_commands_of_enc this
+        · exact checks.now hrs hscp ha
       have hpat : patched m.keys s s s' none = s' :=
         patched_now m.keys hreg.1 s s' (hreg.sub hgood.1) (hreg.sub hs'm) (fun k a b ha hb => ((hreg.agree hgood.1 hs'm) k a b ha hb).1)
       have hwr : wrote m.keys s s' none = !(Val.deepEq (.obj s') (.obj s)) := by
@@ -1158,11 +1209,6 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
         rw [hs] at hsame
         rw [this] at hsame
         exact (Option.some.inj hsame).symm
-      have hem0 : ∀ e ∈ em0, e ∈ m.commands := by
-        intro e he
-        have hmem := mem_set_self (tcp.settle (List.map encFields rest0 ++ List.map encFields em0) (tcp.started + 1)) hcp
-        have := (hokn.queue _ hmem).1 (encFields e) (List.mem_append.mpr (Or.inr (List.mem_map_of_mem he)))
-        exact mem_commands_of_enc this
       refine ⟨_, _, _, s, _, IRun.now hrs hscp hn ha hem0 hs'm (by rw [hpat]; exact hs'm), .cons ⟨hs, hpr, hve, hcr⟩ trace, ?_⟩
       refine ⟨?_, ?_, ?_, hcr.set (SCopy.rel_settle' tcp _ _ rest0 em0 rfl (by rw [hn0]))⟩
       · show encFields s' = encFields (patched m.keys s s s' none)
@@ -1172,7 +1218,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
         rw [hve, hwr, hb]
         cases Val.deepEq (.obj s') (.obj s) <;> simp
   | @empty _ cfg p tcp c rest em hr hcp hst hq hta ih =>
-    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih
+    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih hok.tail
     obtain ⟨scp, hscp, hrel⟩ := hcr.get' hcp
     obtain ⟨q0, n, hscp', hq0, hn0⟩ := SCopy.rel_idle hrel hst
     subst hscp'
@@ -1183,8 +1229,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       | cons c0 r0 => simp only [List.map, List.cons.injEq] at h2; exact ⟨c0, r0, rfl, h2.1.symm, h2.2.symm⟩
     subst hcc
     subst hrr
-    have hbud := (hok _ ⟨_, hr⟩).budget tcp (List.mem_of_getElem? hcp)
-    have hn : n < maxc := Nat.lt_of_not_le (fun hge => hbud ⟨hst, by rw [hn0]; exact hge⟩)
+    have hn := hok.slot hr (List.mem_of_getElem? hcp) hst hn0
     have hta' := hta
     rw [hs] at hta'
     obtain ⟨a, ha, hae⟩ := tians_sound hta'
@@ -1199,16 +1244,18 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
         | nil => rfl
         | cons _ _ => simp at hes
       subst hes'
-      have hokn := hok _ ⟨_, TIRun.empty hr hcp hst hq hta⟩
       have hem0 : ∀ e ∈ em0, e ∈ m.commands := by
-        intro e he
-        have hmem := mem_set_self (tcp.settle (List.map encFields rest0 ++ List.map encFields em0) (tcp.started + 1)) hcp
-        have := (hokn.queue _ hmem).1 (encFields e) (List.mem_append.mpr (Or.inr (List.mem_map_of_mem he)))
-        exact mem_commands_of_enc this
+        rcases hok with hok | ⟨checks, _⟩
+        · have hokn := hok _ ⟨_, TIRun.empty hr hcp hst hq hta⟩
+          intro e he
+          have hmem := mem_set_self (tcp.settle (List.map encFields rest0 ++ List.map encFields em0) (tcp.started + 1)) hcp
+          have := (hokn.queue _ hmem).1 (encFields e) (List.mem_append.mpr (Or.inr (List.mem_map_of_mem he)))
+          exact mem_commands_of_enc this
+        · exact (checks.plan hrs hscp ha).1
       exact ⟨s, v, _, prev, _, IRun.empty hrs hscp hn ha hem0, .cons ⟨hs, hpr, hve, hcr⟩ trace, hs, hpr, hve,
         hcr.set (SCopy.rel_settle' tcp _ _ rest0 em0 rfl (by rw [hn0]))⟩
   | @start _ cfg p tcp c rest es em hr hcp hst hq hta hne ih =>
-    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih
+    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih hok.tail
     obtain ⟨scp, hscp, hrel⟩ := hcr.get' hcp
     obtain ⟨q0, n, hscp', hq0, hn0⟩ := SCopy.rel_idle hrel hst
     subst hscp'
@@ -1219,8 +1266,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       | cons c0 r0 => simp only [List.map, List.cons.injEq] at h2; exact ⟨c0, r0, rfl, h2.1.symm, h2.2.symm⟩
     subst hcc
     subst hrr
-    have hbud := (hok _ ⟨_, hr⟩).budget tcp (List.mem_of_getElem? hcp)
-    have hn : n < maxc := Nat.lt_of_not_le (fun hge => hbud ⟨hst, by rw [hn0]; exact hge⟩)
+    have hn := hok.slot hr (List.mem_of_getElem? hcp) hst hn0
     have hta' := hta
     rw [hs] at hta'
     obtain ⟨a, ha, hae⟩ := tians_sound hta'
@@ -1233,18 +1279,18 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       cases ps with
       | nil => exact absurd (by simpa using hes : es = []) hne
       | cons e es' =>
-        have hokn := hok _ ⟨_, TIRun.start hr hcp hst hq hta hne⟩
-        have hmem := mem_set_self (⟨"running", 0, cfg.state, es, cfg.version, List.map encFields rest0, List.map encFields em0,
-          tcp.started + 1⟩ : TCopy) hcp
-        have hem0 : ∀ e ∈ em0, e ∈ m.commands := by
-          intro e he
-          exact mem_commands_of_enc ((hokn.queue _ hmem).2 (encFields e) (List.mem_map_of_mem he))
-        have hall : ∀ x ∈ e :: es', x.state ∈ m.states := by
-          intro x hx
-          exact mem_states_of_enc ((hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).1)
-        have hwk : ∀ x ∈ e :: es', WritesKnown m.keys x := by
-          intro x hx ws hws k hk
-          exact (hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).2 ws hws k hk
+        obtain ⟨hem0, hall, hwk⟩ : (∀ x ∈ em0, x ∈ m.commands) ∧
+            (∀ x ∈ e :: es', x.state ∈ m.states) ∧ (∀ x ∈ e :: es', WritesKnown m.keys x) := by
+          rcases hok with hok | ⟨checks, _⟩
+          · have hokn := hok _ ⟨_, TIRun.start hr hcp hst hq hta hne⟩
+            have hmem := mem_set_self (⟨"running", 0, cfg.state, es, cfg.version, List.map encFields rest0, List.map encFields em0,
+              tcp.started + 1⟩ : TCopy) hcp
+            refine ⟨fun x hx => mem_commands_of_enc ((hokn.queue _ hmem).2 _ (List.mem_map_of_mem hx)), ?_, ?_⟩
+            · intro x hx
+              exact mem_states_of_enc ((hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).1)
+            · intro x hx ws hws k hk
+              exact (hokn.plan _ hmem (IEff.enc x) (by rw [← hes]; exact List.mem_map_of_mem hx)).2 ws hws k hk
+          · exact checks.plan hrs hscp ha
         refine ⟨s, v, _, prev, _, IRun.start hrs hscp hn ha hem0 hall hwk, .cons ⟨hs, hpr, hve, hcr⟩ trace, hs, hpr, hve, hcr.set ?_⟩
         refine ⟨rfl, ?_, rfl, ?_, ?_, rfl, rfl, ?_⟩
         · rw [← hes]
@@ -1252,7 +1298,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
         · simp [TCopy.seen, hs]
         · rw [hn0]
   | @refuse _ cfg p tcp e hr hcp hst hpl hif hne ih =>
-    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih
+    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih hok.tail
     obtain ⟨scp, hscp, hrel⟩ := hcr.get' hcp
     obtain ⟨plan, pc, seen, rv, em, q, n, hscp', h1, h2, h3, h4, h5, h6, h7⟩ := SCopy.rel_running hrel hst
     subst hscp'
@@ -1265,7 +1311,7 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
     subst hee
     exact ⟨s, v, _, prev, _, IRun.refuse hrs hscp he0 hif (by rw [← hve, ← h3]; exact hne), .cons ⟨hs, hpr, hve, hcr⟩ trace, hs, hpr, hve, hcr.set rfl⟩
   | @write _ cfg p tcp e seen t' w hr hcp hst hpl hnr hseen hp hw ih =>
-    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih
+    obtain ⟨s, v, cs, prev, _, hrs, trace, hs, hpr, hve, hcr⟩ := ih hok.tail
     obtain ⟨scp, hscp, hrel⟩ := hcr.get' hcp
     obtain ⟨plan, pc, sseen, rv, em, q, n, hscp', h1, h2, h3, h4, h5, h6, h7⟩ := SCopy.rel_running hrel hst
     subst hscp'
@@ -1292,12 +1338,14 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
       simp only [IEff.enc] at hp'; change tpatched _ _ _ _ m.keys = _ at hp'; rw [hp1] at hp'; exact (Option.some.inj hp').symm
     have hwe : w = wrote m.keys sseen e0.state e0.writes := by
       simp only [IEff.enc] at hw'; change twrote _ _ _ m.keys = _ at hw'; rw [hp2] at hw'; exact (Option.some.inj hw').symm
-    have hokn := hok _ ⟨_, TIRun.write hr hcp hst hpl hnr hseen hp hw⟩
+    have enabled : ¬ (e0.ifUnchanged = true ∧ v ≠ rv) := by simpa [IEff.enc, hve, h3] using hnr
     have hpm : patched m.keys s sseen e0.state e0.writes ∈ m.states := by
-      apply mem_states_of_enc
-      rw [← ht']
-      exact hokn.state
-    refine ⟨_, _, _, s, _, IRun.write hrs hscp he0 (by simpa [IEff.enc, hve, h3] using hnr) hpm, .cons ⟨hs, hpr, hve, hcr⟩ trace, ?_⟩
+      rcases hok with hok | ⟨checks, _⟩
+      · apply mem_states_of_enc
+        rw [← ht']
+        exact (hok _ ⟨_, TIRun.write hr hcp hst hpl hnr hseen hp hw⟩).state
+      · exact checks.write hrs hscp he0 enabled
+    refine ⟨_, _, _, s, _, IRun.write hrs hscp he0 enabled hpm, .cons ⟨hs, hpr, hve, hcr⟩ trace, ?_⟩
     refine ⟨ht', hs, ?_, ?_⟩
     · show cfg.version + _ = v + _
       rw [hve, hwe]
@@ -1322,6 +1370,15 @@ theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Reg
         · simp [TCopy.advance, hl', hl, h5]
         · simp [TCopy.advance, hl', hl, h6]
         · simp [TCopy.advance, hl', hl, h7]
+
+/-- Every target run satisfying the global checks has a corresponding source run, including
+every scheduled choice. This direction does not assume command completeness. -/
+theorem irun_backward {m : Machine} {maxc : Nat} {cmds : List Rec} (hreg : m.Regular) (hinit : ∀ s ∈ m.initial, s ∈ m.states)
+    (hok : ∀ tc, TIReach m.translate (cmds.map encFields) tc → TOk m.translate maxc tc) :
+    ∀ tc {th}, TIRun m.translate (cmds.map encFields) th tc →
+      ∃ s v cs prev hist, IRun m maxc cmds hist s v cs prev ∧ TraceRel hist th ∧ CfgRel s v cs prev tc := by
+  intro tc th h
+  exact irun_backward_checked hreg hinit h (.inl hok)
 
 /-- Every configuration TLC reaches, once `StateOK`, `PlanOK`, `QueueOK` and `Budget` hold of all of them, is the writing of one
 TypeScript reaches. -/

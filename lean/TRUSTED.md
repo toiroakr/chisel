@@ -44,7 +44,8 @@ The library build also checks the same allowlist with `Lean.collectAxioms` for `
 `CounterPredicate.parsed_sound`, `ireach_forward`, `ireach_backward`, `iheld_sound`, `irun_forward`, `irun_backward`, `irun_budget_exhaustive`,
 `ischedule_iff`, `imaximal_iff`, `irun_length`, `ischedule_length`, `ischedule_finite`, `ifair_iff`, `ifair_maximal`,
 `iready_of_check`, `ifair_from_start`, `imaximal_settled`, `ifair_completion`, `ifair_completion_from_start`, `ifair_exists_from_start`,
-`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `Certificate.sound` and `checkedReplay_iff`. These checks cover the dependencies of the named theorems.
+`IRun.replays`, `IRun.deterministic`, `tireplay_from_start`, `Closure.target_ok`, `CompletionChecks.ofClosed`, `Safety.sound`, `Safety.replay_from_start`,
+`Safety.fair_iff`, `Safety.maximal_iff`, `Certificate.sound`, `Certificate.rankedSound` and `checkedReplay_iff`. These checks cover the dependencies of the named theorems.
 Running `#print axioms` on `Expr.agreeIn`, `Rule.agreeIn`, `Rule.sound`,
 `held_iff` and `prove_sound` shows the same three axioms (observed with `lake env lean` on a file importing `ChiselTla`).
 Trusted here: the Lean 4 kernel and the toolchain pinned in `lean-toolchain`.
@@ -134,7 +135,8 @@ These are outside what any theorem or the conformance run covers; the README sta
 `proveInterleavingCompletion` trusts TypeScript to enumerate the schemas and starts, parse the values, evaluate each command
 and serialize the resulting finite table. The theorem covers those listed values only. Commands become distinct zero-based
 tags in the order of the returned command list. Effect names and failure states are omitted under the successful-effect
-semantics of the interleaving explorer. A signed zero outside the enumerated values receives no guarantee.
+semantics of the interleaving explorer. Integer command inputs include both signs of zero wherever the parser preserves
+them. Tags distinguish these inputs. A negative zero in a start or successful state result prevents certification.
 
 The generated source includes the Lean dependencies. For every state and command it checks by reduction that the encoded
 machine computes the table entry, including direct versus empty answers, guards, write selections and emitted commands.
@@ -160,11 +162,15 @@ field patches and the specified external edges. It forgets scheduling constraint
 with the original read, which permits extra histories when a state changes and later changes back. The concrete
 successful-effect `IRun` model implies that condition by version tracking. For these runs the theorem gives a matching
 `TIRun` with the same actions and related states for every prefix, any finite input list and every command budget.
-This forward simulation does not assert that every translated run has a source counterpart.
+Conversely, every `TIRun` satisfies the translated invariants and has a matching `IRun` with the prefix length
+as its budget. The two Lean schedule predicates coincide even for each fixed start. This includes maximality and
+weak fairness as defined over legal finite prefixes. Replay reconstructs a related source configuration from the
+start and ordered choices. The proof allows unbounded emissions and makes no claim of eventual completion.
+The larger interruption and environment relation has no corresponding schedule equivalence theorem.
 
 The trusted boundary includes the TypeScript schema enumeration, native evaluations, syntax extraction and serialization.
-Lean integers have one zero. The safety generator probes command records and schema-generated starts for fields where
-the parser preserves negative zero. It refuses those inputs and rejects negative zero when indexing state results.
+Lean integers have one zero. Both generators enumerate signed integer zeros before constructing command products
+and deriving and filtering starts. The safety generator refuses negative zero in command records and state results.
 Emitted literal commands go through the command parser before the generator selects their enumerated records.
 A finite comparison cannot prove the JavaScript interpreter for arbitrary programs. The fault relation models atomic
 commits, interruption preserving committed state, and retries from those states. Guarded writes require invalidation on
