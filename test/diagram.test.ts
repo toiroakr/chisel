@@ -415,7 +415,7 @@ describe("diagramMachine", () => {
     const cut = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step, guardLimit: 40 });
     if (cut.status !== "drawn") throw new Error("expected drawn");
     expect(legendIds(cut.legend)).toContain("legendCut");
-    expect(cut.legend).toContain('label="command [a = b and …]"');
+    expect(cut.legend).toContain('label="command all of a = b …"');
   });
 
   describe("the legend as a separate source", () => {
@@ -1107,23 +1107,22 @@ describe("diagramMachine guards", () => {
   it("writes the fields together when no single field decides, and says when it cuts a long condition", () => {
     const diagram = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance \[a = true and b = true\]/);
-    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance \[(a = false|b = false)/);
+    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance all of a = true b = true /);
+    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance any of (a = false b = false|b = false a = false) /);
   });
 
-  it("cuts a condition longer than the limit to its shortest case and marks the other cases with or …", () => {
+  it("cuts a condition longer than the limit to its shortest case and marks the other cases with a … member of the any of group", () => {
     const diagram = v.diagramMachine(v.specifyMachine(longMachine(), {}), { view: (state: { step: string }) => state.step, guardLimit: 40 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance \[theThirdRequirementOfTheLongConditionIsMet = true or …\]/);
-    expect(readable(diagram.text)).toMatch(/\/\/ guard s\d --> s\d: advance \[theThirdRequirementOfTheLongConditionIsMet = true or theFirst/);
+    expect(readable(diagram.text)).toMatch(/ -> s\d \[label=" advance any of theThirdRequirementOfTheLongConditionIsMet = true … "/);
+    expect(diagram.text).toMatch(/ {4}\/\/ guard s\d --> s\d: advance\n {4}\/\/ {3}any of\n {4}\/\/ {5}theThirdRequirementOfTheLongConditionIsMet = true\n {4}\/\/ {5}theFirst/);
     expect(readable(diagram.text)).not.toMatch(/ more\]/);
   });
 
-  it("keeps the first field of one long condition and marks the rest of it with and …", () => {
+  it("keeps the first field of one long condition and marks the rest of it with a … member of the all of group", () => {
     const diagram = v.diagramMachine(v.specifyMachine(chainMachine(), {}), { view: (state: { step: string }) => state.step, guardLimit: 40 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    const guard = readable(diagram.text).match(/advance \[[^\]]*\]/g)?.find(line => line.includes(" and ")) ?? "";
-    expect(guard).toMatch(/advance \[everyLineOfTheOrderHasBeenPriced = true and …\]$/);
+    expect(readable(diagram.text)).toMatch(/advance all of everyLineOfTheOrderHasBeenPriced = true … "/);
   });
 
   it("words a guard by the field's description and the enum's label where the model gives them", () => {
@@ -1334,7 +1333,7 @@ describe("what the skill ships", () => {
   });
 
   it("prints the English legend wording under exactly the keys legendText takes, and the legend is the same when it is passed back", () => {
-    const keys = ["plain", "initial", "terminal", "fields", "arrow", "guards", "cut", "counterexample", "loop", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
+    const keys = ["plain", "initial", "terminal", "fields", "arrow", "guards", "groups", "definitions", "cut", "counterexample", "loop", "loopsFailed", "loopsDied", "loopsUnchanged", "stopped", "violated"];
     expect(Object.keys(v.legendWords).sort()).toStrictEqual([...keys].sort());
     const options = { view: byPhase, legend: "only" as const, showRefusals: true };
     const machine = v.specifyMachine(orderMachine, { invariants: [c.invariant<Order>("never issued", state => state.phase.$ne("issued"))] });
@@ -1419,29 +1418,28 @@ describe("what a cut condition hides is written in the marker", () => {
   it("keeps on an arrow the field with the fewest values when several fields rule out the other arrows alike", () => {
     const diagram = v.diagramMachine(v.specifyMachine(twoArrowsMachine(), {}), { view: byStep, guardLimit: 5 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance \[shipsAScript = false and …\] "/m);
-    expect(readable(diagram.text)).toMatch(/\/\/ guard s\d+ --> s\d+: advance \[stage = d and shipsAScript = false\]/);
+    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance all of shipsAScript = false … "/m);
+    expect(diagram.text).toMatch(/ {4}\/\/ guard s\d+ --> s\d+: advance\n {4}\/\/ {3}all of\n {4}\/\/ {5}stage = d\n {4}\/\/ {5}shipsAScript = false\n/);
   });
 
-  it("writes and … where more fields of the shown case follow, and or … only where the shown case is complete and other cases follow", () => {
+  it("puts the … in the all of group of a case cut inside, and in the any of group of cases left out", () => {
     const diagram = v.diagramMachine(v.specifyMachine(eitherMachine() as never, {}) as never, { view: byStep, guardLimit: 30 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/ -> s\d+ \[label=" advance \[[^\]]* and …\]/);
-    expect(readable(diagram.text)).not.toMatch(/ and … or …/);
-    expect(readable(diagram.text)).toMatch(/\/\/ guard s\d+ --> s\d+: advance \[[^\]]* and [^\]]* or [^\]]*\]/);
+    expect(readable(diagram.text)).toMatch(/ -> s\d+ \[label=" advance any of /);
+    expect(diagram.text).toMatch(/ {4}\/\/ guard s\d+ --> s\d+: advance\n {4}\/\/ {3}any of\n {4}\/\/ {5}all of\n/);
   });
 
-  it("writes or … only where the case shown is one field and complete, and and … where the case has more", () => {
+  it("marks a cut with a … member of the group that lost members: any of where other cases were left out, all of where fields of the case were", () => {
     const diagram = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step, guardLimit: 5 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance \[a = true and …\] "/m);
-    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance \[b = false or …\] "/m);
+    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance all of a = true … "/m);
+    expect(readable(diagram.text)).toMatch(/^ {4}s\d+ -> s\d+ \[label=" advance any of b = false … "/m);
   });
 
   it("draws the legend row only for a figure that has a cut, with both forms in the sample", () => {
     const whole = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step, guardLimit: 5 });
     if (whole.status !== "drawn") throw new Error("expected drawn");
-    expect(whole.legend).toContain("command [a = b and …]");
+    expect(whole.legend).toContain("command all of a = b …");
     const none = v.diagramMachine(v.specifyMachine(bothMachine(), {}), { view: (state: { step: string }) => state.step });
     if (none.status !== "drawn") throw new Error("expected drawn");
     expect(none.legend).not.toContain("legendCut");
@@ -1469,25 +1467,25 @@ describe("diagramMachine full guards", () => {
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(readable(diagram.text)).not.toContain("…");
     expect(readable(diagram.text)).not.toContain("note");
-    expect(arrowTo(readable(diagram.text), /advance \[stocked = true and paid = true and unrestricted = true\]/)).not.toBe("");
+    expect(arrowTo(readable(diagram.text), /advance all of stocked = true paid = true unrestricted = true /)).not.toBe("");
   });
 
   it("writes one // guard line, with the whole condition, for every guarded arrow", () => {
     const diagram = v.diagramMachine(v.specifyMachine(tiersMachine(), {}), { view: byStep });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    const guarded = diagram.text.split("\n").filter(line => /^ {4}s\d+ -> s\d+ \[label=" .*\[/.test(line));
+    const arrows = diagram.text.split("\n").filter(line => /^ {4}s\d+ -> s\d+ \[label=" advance/.test(line));
     const comments = diagram.text.split("\n").filter(line => line.startsWith("    // guard "));
-    expect(guarded.length).toBeGreaterThan(0);
-    expect(comments).toHaveLength(guarded.length);
-    expect(comments.some(line => line.endsWith("advance [stocked = true and paid = true and unrestricted = true]"))).toBe(true);
+    expect(arrows.length).toBeGreaterThan(0);
+    expect(comments).toHaveLength(arrows.length);
+    expect(diagram.text).toContain("    //   all of\n    //     stocked = true\n    //     paid = true\n    //     unrestricted = true\n");
   });
 
   it("cuts a condition only where guardLimit is given, marks the cut, and still keeps the whole condition in the // guard line", () => {
     const diagram = v.diagramMachine(v.specifyMachine(tiersMachine(), {}), { view: byStep, guardLimit: 20 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(readable(diagram.text)).toMatch(/ -> s\d+ \[label=" advance \[[^\]]* and …\]/);
+    expect(readable(diagram.text)).toMatch(/ -> s\d+ \[label=" advance all of stocked = true … "/);
     expect(readable(diagram.text)).toContain("// guard");
-    expect(readable(diagram.text)).toMatch(/\/\/ guard s\d+ --> s\d+: advance \[stocked = true and paid = true and unrestricted = true\]/);
+    expect(diagram.text).toContain("    //   all of\n    //     stocked = true\n    //     paid = true\n    //     unrestricted = true\n");
     expect(legendIds(diagram.legend)).toContain("legendCut");
     const whole = v.diagramMachine(v.specifyMachine(tiersMachine(), {}), { view: byStep });
     if (whole.status !== "drawn") throw new Error("expected drawn");
@@ -1497,7 +1495,7 @@ describe("diagramMachine full guards", () => {
   it("keeps the field that tells the arrow from the others, and not a field the condition names first", () => {
     const diagram = v.diagramMachine(v.specifyMachine(tiersMachine(), {}), { view: byStep, guardLimit: 20 });
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    const done = arrowTo(readable(diagram.text), / -> s\d+ \[label=" advance \[stocked = true and …\]/);
+    const done = arrowTo(readable(diagram.text), / -> s\d+ \[label=" advance all of stocked = true … /);
     expect(done).not.toBe("");
     expect(done).not.toContain("note");
   });

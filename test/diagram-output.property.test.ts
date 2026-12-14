@@ -40,7 +40,7 @@ function flagMachine(table: readonly [Step, Step, Step, Step]) {
   });
 }
 
-interface Arrow { readonly from: string; readonly to: string; readonly label: string }
+interface Arrow { readonly from: string; readonly to: string; readonly label: string; readonly raw: string }
 
 // A label Graphviz is told to break is written with \n between its lines, and each line of an edge label is padded with a space, so the text is read back by joining the lines with one space.
 const unbroken = (label: string): string => label.replace(/\s*\\[nl]\s*/g, " ").trim();
@@ -52,20 +52,39 @@ function readDiagram(text: string): { boxes: Map<string, string>; arrows: Arrow[
     const box = line.match(/^\s*(s\d+) \[label="((?:[^"\\]|\\.)*)", fillcolor=/);
     if (box !== null) boxes.set(box[1]!, unbroken(box[2]!));
     const arrow = line.match(/^\s*(s\d+) -> (s\d+) \[label="((?:[^"\\]|\\.)*)"/);
-    if (arrow !== null && arrow[1] !== arrow[2]) arrows.push({ from: arrow[1]!, to: arrow[2]!, label: unbroken(arrow[3]!) });
+    if (arrow !== null && arrow[1] !== arrow[2]) arrows.push({ from: arrow[1]!, to: arrow[2]!, label: unbroken(arrow[3]!), raw: arrow[3]! });
   }
   return { boxes, arrows };
 }
 
-// `[f1 = true and f2 = false or f1 = false]` read against the values a state and command hold; undefined where the guard is cut (`…`), which says no more than its first fields.
-function guardHolds(label: string, values: Readonly<Record<string, string>>): boolean | undefined {
-  const guard = label.match(/ \[(.*)\]$/)?.[1];
-  if (guard === undefined) return true;
-  if (guard.endsWith("…")) return undefined;
-  return guard.split(" or ").some(clause => clause.split(" and ").every(literal => {
-    const [name, shown] = literal.split(" = ") as [string, string];
+// The condition on a label read against the values a state and command hold: `[f1 = true]` on the command's line, or the lines of a group (`all of`, `any of`, each member on a line, a group inside a group indented) after it. Undefined where the guard is cut (`…`), which says no more than its first members.
+type Group = { readonly kind: "all" | "any"; readonly members: readonly (string | Group)[] };
+interface Line { readonly indent: number; readonly text: string }
+function parseAt(lines: readonly Line[], at: { index: number }): string | Group {
+  const { indent, text } = lines[at.index++]!;
+  const heading = text.match(/^(all|any) of$/);
+  if (heading === null) return text;
+  const members: (string | Group)[] = [];
+  while (at.index < lines.length && lines[at.index]!.indent > indent) members.push(parseAt(lines, at));
+  return { kind: heading[1] as "all" | "any", members };
+}
+function groupHolds(group: string | Group, values: Readonly<Record<string, string>>): boolean | undefined {
+  if (typeof group === "string") {
+    if (group === "…") return undefined;
+    const [name, shown] = group.split(" = ") as [string, string];
     return shown.split(" | ").includes(values[name]!);
-  }));
+  }
+  const results = group.members.map(member => groupHolds(member, values));
+  if (group.kind === "all") return results.includes(false) ? false : results.includes(undefined) ? undefined : true;
+  return results.includes(true) ? true : results.includes(undefined) ? undefined : false;
+}
+function guardHolds(raw: string, values: Readonly<Record<string, string>>): boolean | undefined {
+  const inline = unbroken(raw).match(/ \[(.*)\]$/)?.[1];
+  if (inline !== undefined) return groupHolds(inline, values);
+  const [, ...rest] = raw.split(/\\[nl]/).filter(line => line.trim() !== "");
+  if (rest.length === 0) return true;
+  const lines = rest.map(line => ({ indent: line.length - line.trimStart().length, text: line.trim() }));
+  return groupHolds(parseAt(lines, { index: 0 }), values);
 }
 
 const table = fc.tuple(fc.constantFrom(...STEPS), fc.constantFrom(...STEPS), fc.constantFrom(...STEPS), fc.constantFrom(...STEPS));
@@ -87,7 +106,7 @@ describe("diagramMachine arrows and guards against the runner", () => {
           expect(outcomes).toHaveLength(1);
           const target = (outcomes[0]!.result!.state as { step: string }).step;
           const values = { f1: String(f1), f2: String(f2) };
-          const holding = out.filter(arrow => guardHolds(arrow.label, values) !== false);
+          const holding = out.filter(arrow => guardHolds(arrow.raw, values) !== false);
           expect(holding, `flags ${JSON.stringify(values)} in ${diagram.text}`).toHaveLength(1);
           expect(boxes.get(holding[0]!.to)).toBe(target);
           reached.add(holding[0]!.to);
