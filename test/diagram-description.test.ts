@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { diagramMachine } from "../src/diagram.js";
+import { machineDocs } from "../src/machine-docs.js";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+import { notesOf } from "../src/world.js";
+
+function jobSpecification(described: { machine?: string; state?: string; run?: string; stop?: string } = {}) {
+  const base = c.object({ label: c.enum(["none", "done"] as const) });
+  const State = described.state === undefined ? base : base.describe(described.state);
+  const run = c.object({});
+  const stop = c.object({});
+  const Command = c.variants("type", {
+    run: described.run === undefined ? run : run.describe(described.run),
+    stop: described.stop === undefined ? stop : stop.describe(described.stop),
+  });
+  const machine = c.machine("job", {
+    ...described.machine === undefined ? {} : { description: described.machine },
+    state: State, command: Command, initial: [{ label: "none" }],
+    update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+      run: () => ({ state: { label: "done" as const }, commands: [] }),
+      stop: () => ({ state, commands: [] }),
+    } as never),
+  });
+  return v.specifyMachine(machine, {});
+}
+
+const drawn = (specification: ReturnType<typeof jobSpecification>, options: v.DiagramOptions<any> = {}) => {
+  const diagram = diagramMachine(specification as never, options);
+  if (diagram.status !== "drawn") throw new Error(diagram.reason);
+  return diagram;
+};
+
+describe("a machine's description", () => {
+  it("is kept on the machine", () => {
+    expect(jobSpecification({ machine: "Runs one job." }).machine.description).toBe("Runs one job.");
+  });
+
+  it("leaves the machine without a description key when none is given", () => {
+    expect(Object.hasOwn(jobSpecification().machine, "description")).toBe(false);
+  });
+
+  it("is the title of the state diagram, under the machine's name", () => {
+    const text = drawn(jobSpecification({ machine: "Runs one job." })).text;
+    expect(text).toContain(`label="job\\lRuns one job.\\l"; labelloc=t; labeljust=l;`);
+  });
+
+  it("stays in the figure when the legend is left out", () => {
+    expect(drawn(jobSpecification({ machine: "Runs one job." }), { legend: "none" }).text).toContain("Runs one job.");
+  });
+
+  it("adds no title to a machine without a description", () => {
+    expect(drawn(jobSpecification()).text).not.toContain("labelloc=t");
+  });
+
+  it("is written under the heading of chisel docs", () => {
+    expect(machineDocs(jobSpecification({ machine: "Runs one job." }) as never)).toContain("# job\n\nRuns one job.\n");
+  });
+});
+
+describe("the state object's description", () => {
+  it("is the first line of the legend's box row, ahead of the wording of the box values", () => {
+    const text = drawn(jobSpecification({ state: "Where one job stands." })).text;
+    expect(text.indexOf("Where one job stands.")).toBeGreaterThan(text.indexOf("cluster_legend"));
+    expect(text.indexOf("Where one job stands.")).toBeLessThan(text.indexOf("a box is a state"));
+  });
+
+  it("is in the standalone legend too", () => {
+    expect(drawn(jobSpecification({ state: "Where one job stands." }), { legend: "only" }).text).toContain("Where one job stands.");
+  });
+});
+
+describe("the commands' descriptions", () => {
+  it("are listed in a block of the figure, one line for each described command", () => {
+    const text = drawn(jobSpecification({ run: "Starts the job." })).text;
+    expect(text).toContain("cluster_commands");
+    expect(text).toContain("run: Starts the job.");
+    expect(text).not.toContain("stop: ");
+  });
+
+  it("stay in the figure when the legend is left out", () => {
+    expect(drawn(jobSpecification({ run: "Starts the job." }), { legend: "none" }).text).toContain("run: Starts the job.");
+  });
+
+  it("add no block when no command is described", () => {
+    expect(drawn(jobSpecification()).text).not.toContain("cluster_commands");
+  });
+});
+
+describe("a law's description", () => {
+  const onState = (state: { label: unknown }) => (state as never as { label: { $eq: (value: string) => unknown } }).label.$eq("done");
+
+  it("is kept by an invariant, a transition and a reach goal", () => {
+    expect(v.invariant("held", onState as never, { description: "The job never goes back." }).description).toBe("The job never goes back.");
+    expect(v.transition("moves", (() => true) as never, { description: "A step moves forward." }).description).toBe("A step moves forward.");
+    expect(v.reach("done", onState as never, { description: "Some run finishes." }).description).toBe("Some run finishes.");
+  });
+
+  it("is carried by notesOf, so a counterexample and a reach goal report it beside authority and limits", () => {
+    const law = v.invariant("held", onState as never, { description: "The job never goes back.", authority: "ADR-1" });
+    expect(notesOf(law)).toStrictEqual({ description: "The job never goes back.", authority: "ADR-1" });
+  });
+
+  it("is refused when it is empty", () => {
+    expect(() => v.invariant("held", onState as never, { description: " " })).toThrow("held: description must be a non-empty string");
+  });
+
+  it("is named among the notes a law carries when another note is refused", () => {
+    expect(() => v.invariant("held", onState as never, { reason: "x" } as never)).toThrow("a law carries description, authority and limits");
+  });
+
+  it("is written first under the law in chisel docs", () => {
+    const law = v.invariant("held", onState as never, { description: "The job never goes back.", limits: "Not about retries." });
+    const docs = machineDocs(v.specifyMachine(jobSpecification().machine, { invariants: [law] }) as never);
+    expect(docs).toMatch(/- `held`: .*\n {2}- Description: The job never goes back\.\n {2}- Limits: Not about retries\.\n/);
+  });
+});
+
+describe("a behavior's description in the flowchart of its model", () => {
+  const withDescription = async (description?: string) => {
+    const { implementation } = await import("../examples/verified.spec.js");
+    return description === undefined ? implementation : { ...implementation, behavior: { ...implementation.behavior, description } };
+  };
+
+  it("is the title of the flowchart, kept in front matter so the figure starts as it did", async () => {
+    const diagram = v.diagramDecision(await withDescription('Decides what a "big" order costs;  by line.') as never);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text.startsWith(`---\ntitle: "Decides what a 'big' order costs, by line."\n---\nflowchart TD\n`)).toBe(true);
+  });
+
+  it("adds no front matter to a behavior without a description", async () => {
+    const diagram = v.diagramDecision(await withDescription() as never);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text.startsWith("flowchart TD\n")).toBe(true);
+  });
+});

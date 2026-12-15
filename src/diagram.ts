@@ -666,6 +666,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const groupedGuards = [...guards.values()].some(guard => guard.shown.length > 1);
   // The legend is a key: each mark of the figure that appears is drawn as itself (a box, an arrow with a command name and a condition, a loop, a dashed or a red box), with what it means beside it.
   const fieldKeys = [...new Set(nodeViews.flatMap(shown => shown !== null && typeof shown === "object" && !Array.isArray(shown) ? Object.keys(shown) : []))];
+  const stateWords = machine.state.description === undefined ? [] : [machine.state.description];
   const boxWords = [say("plain"), ...fieldKeys.length > 0 ? [say("fields").replaceAll("{fields}", () => fieldKeys.map(key => fields[key]?.description === undefined ? key : `${key} (${fields[key]!.description})`).join(", "))] : []];
   const meanings: { id: string; sample: string; text: string }[] = [];
   if (arrows.length > 0) meanings.push({ id: "legendArrow", sample: "command", text: say("arrow") });
@@ -706,7 +707,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const standaloneDot = ((): string => {
     // Every row is three nodes, a sample, a second sample (or nothing) and what it means, and a column is one rank, so the meanings line up whatever the rows are.
     interface Row { id: string; first: string; second?: { label: string; edge: string }; words: readonly string[] }
-    const rows: Row[] = [{ id: "legendBox", first: `, ${roleAttributes("middle")}`, words: [boxWords.join(" · ")] }];
+    const rows: Row[] = [{ id: "legendBox", first: `, ${roleAttributes("middle")}`, words: [...stateWords, boxWords.join(" · ")] }];
     if (present.has("initial")) rows.push({ id: "legendInitial", first: `, ${roleAttributes("initial")}`, words: [say("initial")] });
     if (present.has("terminal")) rows.push({ id: "legendTerminal", first: `, ${roleAttributes("terminal")}`, words: [say("terminal")] });
     for (const entry of meanings) rows.push({ id: entry.id, first: `, ${roleAttributes("middle")}`, second: { label: "B", edge: `label="${dotText(entry.sample)}"` }, words: [entry.text] });
@@ -730,9 +731,11 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     return ["digraph legend {", `    rankdir=TB; nodesep=0.4; ranksep=0.35; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults, ...lines, "}"].join("\n") + "\n";
   })();
   if (legendMode === "only") return { status: "drawn", text: standaloneDot, legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes, definitions, checks: arrowsChecked.checks };
-  const inlineLegend = [say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [], ...present.has("initial") ? [say("initial")] : [], ...present.has("terminal") ? [say("terminal")] : [], ...meanings.map(entry => entry.text), ...loops.length > 0 ? loopWords : [], ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : []];
+  const inlineLegend = [...stateWords, say("plain"), ...fieldKeys.length > 0 ? [boxWords[1]!] : [], ...present.has("initial") ? [say("initial")] : [], ...present.has("terminal") ? [say("terminal")] : [], ...meanings.map(entry => entry.text), ...loops.length > 0 ? loopWords : [], ...dashed.length > 0 ? [stoppedText] : [], ...violated.size > 0 ? [violatedText] : []];
   const roomy = loops.length > 0;
-  const head = ["digraph machine {", `    rankdir=TB; nodesep=${roomy ? 1.6 : 0.7}; ranksep=${roomy ? 1.2 : 0.9}; splines=true; bgcolor="${dotStyle.background}"; pad=0.3;`, ...defaults];
+  const head = ["digraph machine {", `    rankdir=TB; nodesep=${roomy ? 1.6 : 0.7}; ranksep=${roomy ? 1.2 : 0.9}; splines=true; bgcolor="${dotStyle.background}"; pad=0.3;`,
+    ...machine.description === undefined ? [] : [`    label="${keyText([machine.name, machine.description])}"; labelloc=t; labeljust=l; fontname="${font}"; fontcolor="${dotStyle.text}"; fontsize=16;`],
+    ...defaults];
   const body: string[] = [];
   nodeTexts.forEach((text, index) => {
     const dash = stopped.has(index) && !violated.has(index) ? ', style="rounded,filled,dashed"' : "";
@@ -764,6 +767,12 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
     body.push(...dotCommentLines(check.status === "not checked"
       ? `check ${check.from} / ${check.command}: not checked, ${check.reason}`
       : `check ${check.from} / ${check.command}: ${check.states} states, ${split} take the arrows, overlap ${check.overlap.count}, uncovered ${check.uncovered.count}`));
+  }
+  const commandWords = Object.entries((machine.command as { readonly variants?: Readonly<Record<string, { readonly description?: string }>> }).variants ?? {})
+    .filter(([tag, schema]) => schema.description !== undefined && shown.some(edge => edge.text.split(/[\s[]/)[0] === tag))
+    .map(([tag, schema]) => `${tag}: ${schema.description}`);
+  if (commandWords.length > 0) {
+    body.push("    subgraph cluster_commands {", `        label="commands"; labeljust=l; style="rounded,filled"; fillcolor="${dotStyle.legend.fill}"; color="${dotStyle.legend.border}"; fontcolor="${dotStyle.text}"; fontname="${font}";`, `        commands [shape=plaintext, style="", label="${keyText(commandWords)}"]`, "    }");
   }
   if (definitions.length > 0) {
     const table = definitions.map(item => `${dotWrapped(dotText(`${item.name} = ${item.condition}`), LEGEND_COLUMNS, "  ", [], "\\l")}`).join("\\l");
@@ -891,7 +900,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
     ...open.length === 0 ? [] : ["  classDef open stroke-dasharray: 4 3,stroke:#c0392b", `  class ${open.join(",")} open`],
     ...impossible.length === 0 ? [] : ["  classDef impossible stroke:#999,color:#999", `  class ${impossible.join(",")} impossible`],
   ];
-  return { status: "drawn", text: `flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
+  return { status: "drawn", text: `${implementation.behavior.description === undefined ? "" : `---\ntitle: "${label(implementation.behavior.description)}"\n---\n`}flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
 }
 
 export interface DataDiagramOptions {

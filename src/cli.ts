@@ -984,6 +984,7 @@ async function loadMachines(file: string, name?: string): Promise<readonly Machi
 }
 
 const printNotes = (notes: LawNotes, indent = "  ") => {
+  if (notes.description !== undefined) console.log(`${indent}description: ${notes.description}`);
   if (notes.authority !== undefined) console.log(`${indent}authority: ${notes.authority}`);
   if (notes.limits !== undefined) console.log(`${indent}limits: ${notes.limits}`);
 };

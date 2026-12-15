@@ -57,6 +57,7 @@ export type MachineCommand<State, Command> = Template<{
 export interface Machine<State, Command> {
   readonly kind: "machine";
   readonly name: string;
+  readonly description?: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
   // The listed starts; empty for a machine that gives `initialFrom` instead.
@@ -67,6 +68,8 @@ export interface Machine<State, Command> {
 }
 
 export function machine<State, Command>(name: string, definition: {
+  // What the machine is, drawn as the title of its state diagram and written under its heading by `chisel docs`.
+  readonly description?: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
   readonly initial?: readonly State[];
@@ -95,7 +98,7 @@ export function machine<State, Command>(name: string, definition: {
     return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state"))];
   }));
   if (derive !== undefined && Object.keys(derive).length === 0) throw new SpecificationError(`Machine ${name} initialFrom.derive names no field`);
-  return { kind: "machine", name, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update };
+  return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update };
 }
 
 export function isMachine(value: unknown): value is Machine<unknown, unknown> {
