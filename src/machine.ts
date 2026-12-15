@@ -84,6 +84,7 @@ export function machine<State, Command>(name: string, definition: {
   if (Object.hasOwn(definition, "invariants") || Object.hasOwn(definition, "transitions")) {
     throw new SpecificationError(`Machine ${name} verification properties belong in a separate specifyMachine declaration`);
   }
+  if (definition.description !== undefined && definition.description.trim().length === 0) throw new SpecificationError(`${name}: description must be a non-empty string`);
   if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));

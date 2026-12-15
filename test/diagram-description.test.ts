@@ -38,6 +38,10 @@ describe("a machine's description", () => {
     expect(jobSpecification({ machine: "Runs one job." }).machine.description).toBe("Runs one job.");
   });
 
+  it("refuses an empty description, as a law does", () => {
+    expect(() => jobSpecification({ machine: "  " })).toThrow("description must be a non-empty string");
+  });
+
   it("leaves the machine without a description key when none is given", () => {
     expect(Object.hasOwn(jobSpecification().machine, "description")).toBe(false);
   });
@@ -130,6 +134,21 @@ describe("the commands' descriptions", () => {
     expect(text).toContain("run: Starts the job.");
     expect(text).toContain("Other.");
     expect(text).not.toContain("command.type =");
+  });
+
+  it("does not weigh the arrows of a command against a staying command that only reads alike", () => {
+    const State = c.object({ label: c.enum(["none", "done"] as const) });
+    const Command = c.variants("type", { run: c.object({}), [NAMED_LIKE_RUN]: c.object({}) });
+    const machine = c.machine("job", {
+      state: State, command: Command, initial: [{ label: "none" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { label: "done" as const }, commands: [] }),
+        [NAMED_LIKE_RUN]: () => ({ state, commands: [] }),
+      } as never),
+    });
+    const specification = v.specifyMachine(machine, { requires: { run: (state: any) => state.label.$eq("none") } } as never);
+    const diagram = drawn(specification as never, { showRefusals: true });
+    expect(diagram.checks.flatMap(check => check.status === "not checked" ? [] : [check.overlap.count])).toStrictEqual([]);
   });
 
   it("add no block when no command is described", () => {

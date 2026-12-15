@@ -6,6 +6,7 @@ const machine = c.machine("counter", { state: c.int().min(0).max(20), command: c
 
 export const counter = specifyMachine(machine, {
   invariants: [invariant<number>("below three", state => state.$lt(3), {
+    description: "The counter stays below three.",
     authority: "ADR-12: the cap is a contract with the warehouse",
     limits: "says nothing about stock held elsewhere",
   })],

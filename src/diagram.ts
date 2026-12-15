@@ -304,7 +304,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
       checks.push({ ...head, states, arrows: [], overlap: { count: 0 }, uncovered: { count: 0 }, status: "not checked", reason });
       notes.push(`${head.command} from ${head.from}: the arrows were not checked for overlap or gaps, ${reason}`);
     };
-    const stayingOf = edges.flatMap((other, index) => other.noChange && other.from === edges[members[0]!]!.from && other.text === `${edges[members[0]!]!.text} (no change)` ? [index] : []);
+    const stayingOf = edges.flatMap((other, index) => other.noChange && other.from === edges[members[0]!]!.from && other.command === edges[members[0]!]!.command && other.text === `${edges[members[0]!]!.text} (no change)` ? [index] : []);
     if ([...members, ...stayingOf].some(index => sources[index]!.size >= sourceLimit)) { unchecked(`more than ${sourceLimit} states and commands lead along one of them`, 0); continue; }
     const taken = (index: number, key: string, source: unknown): Taken => {
       const leaves = new Map<string, string>();
