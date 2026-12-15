@@ -638,7 +638,7 @@ const cap = invariant<Order>("cannot receive more than ordered", order => order.
 });
 ```
 
-Nothing checks them, and they change no verdict. When the law is broken, `checkMachine`, `simulateMachine` (`--simulate`) and `explore` put `description`, `authority` and `limits` on the `counterexample` beside its `reason` (and on a `reach` goal's entry in `reached`, whatever its status); `model-check` prints them as `description: …`, `authority: …` and `limits: …` lines under the counterexample or the goal, and `--json` carries both fields. A law declared without them reports exactly as before: the fields are absent, not empty. They are carried for the `chisel` engine only: `--engine tla` reports do not read them.
+Nothing checks them, and they change no verdict. When the law is broken, `checkMachine`, `simulateMachine` (`--simulate`) and `explore` put `description`, `authority` and `limits` on the `counterexample` beside its `reason` (and on a `reach` goal's entry in `reached`, whatever its status); `model-check` prints them as `description: …`, `authority: …` and `limits: …` lines under the counterexample or the goal, and `--json` carries both fields. A law declared without them reports exactly as before: the fields are absent, not empty. The `--engine tla` report carries them on a `reach` goal's entry in `reached`; it reads them nowhere else.
 
 ### Counterexamples as ITF traces
 

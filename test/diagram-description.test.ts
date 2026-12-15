@@ -129,6 +129,7 @@ describe("the commands' descriptions", () => {
     const text = drawn(specification as never).text;
     expect(text).toContain("run: Starts the job.");
     expect(text).toContain("Other.");
+    expect(text).not.toContain("command.type =");
   });
 
   it("add no block when no command is described", () => {

@@ -285,7 +285,7 @@ function guardsOf(edges: readonly Edge[], sources: readonly Map<string, unknown>
   const groups = new Map<string, number[]>();
   edges.forEach((edge, index) => {
     if (!visible.has(edge)) return;
-    const key = `${edge.from}|${edge.text}`;
+    const key = JSON.stringify([edge.from, edge.command, edge.text]);
     groups.set(key, [...groups.get(key) ?? [], index]);
   });
   const guards = new Map<Edge, Guard>();
