@@ -495,6 +495,8 @@ const label = (text: string): string => text.replace(/\s+/g, " ").replace(/"/g, 
 interface Edge {
   readonly from: number;
   readonly to: number;
+  // The tag of the command, which `text` words with its outcome and so cannot give back.
+  readonly command: string;
   readonly text: string;
   readonly noChange: boolean;
   // What the command did where it leaves its box as it is: `unchanged` (accepted, changed nothing), `failed` (a write failed), `died` (the process died), `hidden` (changed only what the view hides).
@@ -623,7 +625,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
         const text = noChange ? `${how} (no change)` : how;
         const id = `${fromNode}|${toNode}|${text}`;
         let edge = edgeIndex.get(id);
-        if (edge === undefined) { edge = edges.length; edges.push({ from: fromNode, to: toNode, text, noChange, kind, steps: [] }); sources.push(new Map()); edgeIndex.set(id, edge); }
+        if (edge === undefined) { edge = edges.length; edges.push({ from: fromNode, to: toNode, command: tag, text, noChange, kind, steps: [] }); sources.push(new Map()); edgeIndex.set(id, edge); }
         if (sources[edge]!.size < GUARD_SOURCE_LIMIT) sources[edge]!.set(json({ state, command }), { state, command });
         if (cut !== undefined) stopped.add(toNode);
         let target = known(after);
@@ -769,7 +771,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       : `check ${check.from} / ${check.command}: ${check.states} states, ${split} take the arrows, overlap ${check.overlap.count}, uncovered ${check.uncovered.count}`));
   }
   const commandWords = Object.entries((machine.command as { readonly variants?: Readonly<Record<string, { readonly description?: string }>> }).variants ?? {})
-    .filter(([tag, schema]) => schema.description !== undefined && shown.some(edge => edge.text.split(/[\s[]/)[0] === tag))
+    .filter(([tag, schema]) => schema.description !== undefined && shown.some(edge => edge.command === tag))
     .map(([tag, schema]) => `${tag}: ${schema.description}`);
   if (commandWords.length > 0) {
     body.push("    subgraph cluster_commands {", `        label="commands"; labeljust=l; style="rounded,filled"; fillcolor="${dotStyle.legend.fill}"; color="${dotStyle.legend.border}"; fontcolor="${dotStyle.text}"; fontname="${font}";`, `        commands [shape=plaintext, style="", label="${keyText(commandWords)}"]`, "    }");
@@ -900,7 +902,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
     ...open.length === 0 ? [] : ["  classDef open stroke-dasharray: 4 3,stroke:#c0392b", `  class ${open.join(",")} open`],
     ...impossible.length === 0 ? [] : ["  classDef impossible stroke:#999,color:#999", `  class ${impossible.join(",")} impossible`],
   ];
-  return { status: "drawn", text: `${implementation.behavior.description === undefined ? "" : `---\ntitle: "${label(implementation.behavior.description)}"\n---\n`}flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
+  return { status: "drawn", text: `${implementation.behavior.description === undefined ? "" : `---\ntitle: ${JSON.stringify(implementation.behavior.description.replace(/\s+/g, " "))}\n---\n`}flowchart TD\n${[...lines, ...styles].join("\n")}\n`, nodes, ways, open: open.length, coverage, notes };
 }
 
 export interface DataDiagramOptions {

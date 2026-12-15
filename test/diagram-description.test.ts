@@ -82,6 +82,27 @@ describe("the commands' descriptions", () => {
     expect(drawn(jobSpecification({ run: "Starts the job." }), { legend: "none" }).text).toContain("run: Starts the job.");
   });
 
+  it("are matched by the command's tag, so a tag with a space or a bracket keeps its line", () => {
+    const State = c.object({ label: c.enum(["none", "done"] as const) });
+    const Command = c.variants("type", { "start job": c.object({}).describe("Starts the job."), "stop[all]": c.object({}).describe("Stops everything.") });
+    const machine = c.machine("job", {
+      state: State, command: Command, initial: [{ label: "none" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        "start job": () => ({ state: { label: "done" as const }, commands: [] }),
+        "stop[all]": () => ({ state: { label: "none" as const }, commands: [] }),
+      } as never),
+    });
+    const text = drawn(v.specifyMachine(machine, {}) as never).text;
+    expect(text).toContain("start job: Starts the job.");
+    expect(text).toContain("stop[all]: Stops everything.");
+  });
+
+  it("keep their line for a command that has a precondition, which the arrow words as `command [when ...]`", () => {
+    const spec = jobSpecification({ run: "Starts the job." });
+    const guarded = v.specifyMachine(spec.machine, { requires: { run: (state: any) => state.label.$eq("none") } } as never);
+    expect(drawn(guarded as never).text).toContain("run: Starts the job.");
+  });
+
   it("add no block when no command is described", () => {
     expect(drawn(jobSpecification()).text).not.toContain("cluster_commands");
   });
@@ -125,7 +146,13 @@ describe("a behavior's description in the flowchart of its model", () => {
   it("is the title of the flowchart, kept in front matter so the figure starts as it did", async () => {
     const diagram = v.diagramDecision(await withDescription('Decides what a "big" order costs;  by line.') as never);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
-    expect(diagram.text.startsWith(`---\ntitle: "Decides what a 'big' order costs, by line."\n---\nflowchart TD\n`)).toBe(true);
+    expect(diagram.text.startsWith(`---\ntitle: "Decides what a \\"big\\" order costs; by line."\n---\nflowchart TD\n`)).toBe(true);
+  });
+
+  it("writes the title as a YAML string, so a backslash in the description stays valid YAML", async () => {
+    const diagram = v.diagramDecision(await withDescription("Matches \\d+ lines.") as never);
+    if (diagram.status !== "drawn") throw new Error("expected drawn");
+    expect(diagram.text.startsWith(`---\ntitle: "Matches \\\\d+ lines."\n---\n`)).toBe(true);
   });
 
   it("adds no front matter to a behavior without a description", async () => {
