@@ -623,7 +623,7 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
           ? `${name}, died ${cut.died.after === 0 ? "before its first effect" : `after effect ${cut.died.after}`}`
           : `${name}, ${failedEffect} failed`;
         const text = noChange ? `${how} (no change)` : how;
-        const id = `${fromNode}|${toNode}|${text}`;
+        const id = JSON.stringify([fromNode, toNode, tag, text]);
         let edge = edgeIndex.get(id);
         if (edge === undefined) { edge = edges.length; edges.push({ from: fromNode, to: toNode, command: tag, text, noChange, kind, steps: [] }); sources.push(new Map()); edgeIndex.set(id, edge); }
         if (sources[edge]!.size < GUARD_SOURCE_LIMIT) sources[edge]!.set(json({ state, command }), { state, command });

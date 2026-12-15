@@ -109,6 +109,26 @@ describe("the commands' descriptions", () => {
     expect(text).not.toContain("Stops the job.");
   });
 
+  const NAMED_LIKE_RUN = 'run [when $.state.label == "none"]';
+  it("keep both lines when two commands are drawn under the same arrow name between the same states", () => {
+    const State = c.object({ label: c.enum(["none", "done"] as const) });
+    const Command = c.variants("type", {
+      run: c.object({}).describe("Starts the job."),
+      [NAMED_LIKE_RUN]: c.object({}).describe("Other."),
+    });
+    const machine = c.machine("job", {
+      state: State, command: Command, initial: [{ label: "none" }],
+      update: (state, command) => c.matchValue<typeof Command, never>(Command, command, {
+        run: () => ({ state: { label: "done" as const }, commands: [] }),
+        [NAMED_LIKE_RUN]: () => ({ state: { label: "done" as const }, commands: [] }),
+      } as never),
+    });
+    const specification = v.specifyMachine(machine, { requires: { run: (state: any) => state.label.$eq("none") } } as never);
+    const text = drawn(specification as never).text;
+    expect(text).toContain("run: Starts the job.");
+    expect(text).toContain("Other.");
+  });
+
   it("add no block when no command is described", () => {
     expect(drawn(jobSpecification()).text).not.toContain("cluster_commands");
   });
