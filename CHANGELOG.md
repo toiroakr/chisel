@@ -1,5 +1,19 @@
 # @toiroakr/chisel
 
+## 0.7.0
+
+### Minor Changes
+
+- fa7cfc4: Explore repeatable external writes in native and TLA+ interleaving checks and CLI declarations. Native counterexamples identify each external write by index. Lean safety certificates now prove that resetting the version after an external write preserves replay.
+- 79962a6: Pass `faults: true` to native or TLA+ interleaving checks to explore effect failures and crashes between shared writes. Lean safety certificates now compare fault schedules across individual effects, including guard refusals and lost emissions.
+
+### Patch Changes
+
+- c50a88f: Draw the explanations a specification already carries. `machine` takes a `description`, drawn as the title of the state diagram and written under the heading of `chisel docs`. The description of the state object goes first in the legend, and each described command that has an arrow is listed with its text beside the figure. A law (`invariant`, `transition`, `reach`) takes a `description` among its notes, written by `chisel docs` and `chisel explain` and carried by a counterexample beside `authority` and `limits`. The flowchart of a model takes the behavior's description as its title.
+- 97a8ac6: Extend Lean interleaving safety certificates to compare external writes mixed with failures, crashes and guarded writes. Check replay from fixed queues and weak fairness for copies.
+- b868fe4: Extend Lean interleaving safety certificates to check failure and crash traces when copies switch at command boundaries. Replay preserves the state, pending queues and outcome history.
+- 210a552: Keep distinct interleavings and terminal states when their JSON representations coincide. Include negative zero when enumerating interleaving starts and proof inputs. Preserve the sign in CLI counterexamples for replay. Safety certificates now prove that every translated successful-effect prefix replays from the same start, even for cyclic emissions.
+
 ## 0.6.0
 
 ### Minor Changes
