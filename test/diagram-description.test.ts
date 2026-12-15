@@ -103,6 +103,12 @@ describe("the commands' descriptions", () => {
     expect(drawn(guarded as never).text).toContain("run: Starts the job.");
   });
 
+  it("leave out a described command that changes nothing, since the figure draws no arrow for it", () => {
+    const text = drawn(jobSpecification({ run: "Starts the job.", stop: "Stops the job." })).text;
+    expect(text).toContain("run: Starts the job.");
+    expect(text).not.toContain("Stops the job.");
+  });
+
   it("add no block when no command is described", () => {
     expect(drawn(jobSpecification()).text).not.toContain("cluster_commands");
   });
