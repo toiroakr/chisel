@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { diagramMachine } from "../src/diagram.js";
+import { explainMachine, renderExplanation } from "../src/explain.js";
 import { machineDocs } from "../src/machine-docs.js";
+import { orderMachine } from "../examples/order-machine.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { notesOf } from "../src/world.js";
@@ -185,5 +187,25 @@ describe("a behavior's description in the flowchart of its model", () => {
     const diagram = v.diagramDecision(await withDescription() as never);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.startsWith("flowchart TD\n")).toBe(true);
+  });
+});
+
+describe("a law's description in an explanation", () => {
+  const explained = () => {
+    const specification = v.specifyMachine(orderMachine, {
+      invariants: [v.invariant("received within ordered", (state: any) => state.received.$lte(state.ordered), { description: "Nothing is received beyond what was ordered." })],
+    } as never);
+    return explainMachine(specification as never, v.checkMachine(specification as never));
+  };
+
+  it("is carried on the claim of the law", () => {
+    const claim = explained().claims.find(item => item.name === "received within ordered")!;
+    expect(claim.description).toBe("Nothing is received beyond what was ordered.");
+  });
+
+  it("is written first under the claim", () => {
+    const lines = renderExplanation(explained()).split("\n");
+    const at = lines.findIndex(line => line.startsWith("- received within ordered:"));
+    expect(lines[at + 1]).toBe("  - description: Nothing is received beyond what was ordered.");
   });
 });

@@ -1028,7 +1028,7 @@ A broken original gets `mutants: []`, since a change to a broken machine proves 
 
 `held` says the laws held over the states searched. It does not say which mistakes those laws would catch, or under what bounds. `chisel explain <file>` (`explainMachine(specification, report)` in `@toiroakr/chisel/verification`) runs the check and states the result from what it observed:
 
-- each invariant, transition and precondition in words, with its evidence: `exhausted` (every state the search reached), `sampled` (only some starts), `assumed` (rests on a declared symmetry or an unproved refinement), `refuted` (a counterexample names it) or `unestablished` (a limit cut the search), together with the law's `authority` and `limits` notes;
+- each invariant, transition and precondition in words, with its evidence: `exhausted` (every state the search reached), `sampled` (only some starts), `assumed` (rests on a declared symmetry or an unproved refinement), `refuted` (a counterexample names it) or `unestablished` (a limit cut the search), together with the law's `description`, `authority` and `limits` notes;
 - goals (`reach`) no run reached, since a machine that cannot get there shows nothing about it;
 - with `--mutate`, how many changes to the update no law noticed, each named;
 - with `--mutate`, which declared law rejected each change first (`claim.noticed`: a change that breaks several laws is listed under the first one the check named, a law none rejected says `none of the changes was rejected by this law`), the changes only something else refused (`noticedElsewhere`, such as the state schema's own constraints or a liveness check), and each gap worded as a sentence (`gapSentences`): `if the guard $.x > 0 used >= instead of >, nothing would notice`;
