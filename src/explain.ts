@@ -12,6 +12,7 @@ export interface Claim {
   readonly name: string;
   readonly text: string;
   readonly evidence: Evidence;
+  readonly description?: string;
   readonly authority?: string;
   readonly limits?: string;
   // Concrete cases of the law, only when `explainMachine` is asked for examples.
@@ -119,8 +120,8 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
     }
   };
   const evidenceOfInvariant = (law: { name: string }): Evidence => refusedInitially(law.name) ? "refuted" : evidence(law);
-  const notes = (law: { authority?: string; limits?: string }) => ({
-    ...(law.authority === undefined ? {} : { authority: law.authority }), ...(law.limits === undefined ? {} : { limits: law.limits }),
+  const notes = (law: { description?: string; authority?: string; limits?: string }) => ({
+    ...(law.description === undefined ? {} : { description: law.description }), ...(law.authority === undefined ? {} : { authority: law.authority }), ...(law.limits === undefined ? {} : { limits: law.limits }),
   });
   const found = options.examples === undefined || options.examples === false ? undefined : examplesOf(specification, options.examples === true ? {} : options.examples);
   const exampled = (claim: Claim): Claim => {
@@ -186,6 +187,7 @@ export function renderExplanation(explanation: Explanation): string {
   const lines = [`# ${explanation.machine}: ${explanation.verdict}`, "", "## What is claimed", ""];
   for (const claim of explanation.claims) {
     lines.push(`- ${claim.name}: ${claim.text} [${claim.evidence}]`);
+    if (claim.description !== undefined) lines.push(`  - description: ${claim.description}`);
     if (claim.authority !== undefined) lines.push(`  - authority: ${claim.authority}`);
     if (claim.limits !== undefined) lines.push(`  - does not claim: ${claim.limits}`);
     for (const example of claim.examples ?? []) lines.push(`  - ${example.kind}: ${renderExample(example)}`);

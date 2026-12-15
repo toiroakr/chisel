@@ -376,7 +376,7 @@ export interface MutantReport<State, Command> {
   readonly runs?: number;
 }
 
-// The authority and limits of a declared law, as its report carries them.
+// The description, authority and limits of a declared law, as its report carries them.
 export const notesOfLaw = notesOf;
 
 export function violation<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): string | undefined {

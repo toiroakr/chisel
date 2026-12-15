@@ -61,9 +61,10 @@ describe("what a law claims and what it does not", () => {
   it("prints them under the name in the text report of model-check", async () => {
     const result = await runCommand(cli, ["model-check", resolve(import.meta.dirname, "fixtures/law-notes.spec.ts")], { captureLogs: true });
     const text = result.logs.entries.map(entry => entry.message).join("\n");
+    expect(text).toContain("  description: The counter stays below three.");
     expect(text).toContain("  authority: ADR-12: the cap is a contract with the warehouse");
     expect(text).toContain("  limits: says nothing about stock held elsewhere");
     const json = JSON.parse((await runCommand(cli, ["model-check", resolve(import.meta.dirname, "fixtures/law-notes.spec.ts"), "--json"], { captureLogs: true })).logs.entries.map(entry => entry.message).join("\n"));
-    expect(json[0].counterexample).toMatchObject(notes);
+    expect(json[0].counterexample).toMatchObject({ ...notes, description: "The counter stays below three." });
   });
 });

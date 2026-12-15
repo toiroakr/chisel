@@ -40,6 +40,8 @@ type Check = (Rule & Condition) | Rule | unknown;
 // Why a law exists and what it does not claim. Nothing checks them; a report
 // prints them beside the law it names, and leaves them out when not given.
 export interface LawNotes {
+  // What the law says in words, for a reader of the docs and of a counterexample who does not read the expression.
+  readonly description?: string;
   // The decision or contract that established the law.
   readonly authority?: string;
   // What the law does not claim.
@@ -47,15 +49,15 @@ export interface LawNotes {
 }
 
 export const notesOf = (law: LawNotes | undefined): LawNotes =>
-  ({ ...(law?.authority === undefined ? {} : { authority: law.authority }), ...(law?.limits === undefined ? {} : { limits: law.limits }) });
+  ({ ...(law?.description === undefined ? {} : { description: law.description }), ...(law?.authority === undefined ? {} : { authority: law.authority }), ...(law?.limits === undefined ? {} : { limits: law.limits }) });
 
 export function lawNotes(name: string, notes: LawNotes | undefined): LawNotes {
   if (notes === undefined) return {};
-  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) throw new SpecificationError(`${name}: notes must be an object with authority and limits`);
-  const unknown = Object.keys(notes).find(key => key !== "authority" && key !== "limits");
-  if (unknown !== undefined) throw new SpecificationError(`${name}: unknown note ${unknown}; a law carries authority and limits`);
-  const kept: { authority?: string; limits?: string } = {};
-  for (const key of ["authority", "limits"] as const) {
+  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) throw new SpecificationError(`${name}: notes must be an object with description, authority and limits`);
+  const unknown = Object.keys(notes).find(key => key !== "description" && key !== "authority" && key !== "limits");
+  if (unknown !== undefined) throw new SpecificationError(`${name}: unknown note ${unknown}; a law carries description, authority and limits`);
+  const kept: { description?: string; authority?: string; limits?: string } = {};
+  for (const key of ["description", "authority", "limits"] as const) {
     const text = notes?.[key];
     if (text === undefined) continue;
     if (typeof text !== "string" || text.trim().length === 0) throw new SpecificationError(`${name}: ${key} must be a non-empty string`);

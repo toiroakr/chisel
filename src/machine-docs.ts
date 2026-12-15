@@ -86,6 +86,7 @@ function table(fields: readonly Field[]): string[] {
 }
 
 const notesOf = (law: LawNotes): string[] => [
+  ...(law.description === undefined ? [] : [`  - Description: ${law.description}`]),
   ...(law.authority === undefined ? [] : [`  - Authority: ${law.authority}`]),
   ...(law.limits === undefined ? [] : [`  - Limits: ${law.limits}`]),
 ];
@@ -93,6 +94,7 @@ const notesOf = (law: LawNotes): string[] => [
 export function machineDocs(specification: MachineSpecification<unknown, unknown>): string {
   const { machine } = specification;
   const lines: string[] = [`# ${specification.name}`, ""];
+  if (machine.description !== undefined) lines.push(machine.description, "");
   if (machine.name !== specification.name) lines.push(`Machine: ${code(machine.name)}`, "");
 
   lines.push("## State", "");
