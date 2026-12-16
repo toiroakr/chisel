@@ -120,7 +120,8 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   readonly shrinkLimit?: number;
   // The chance that an effect fails (and, for a machine that declares `crashes`, that the process dies at a point), from 0 to 1. Default 0.2.
   readonly faultRate?: number;
-  // `reached`: each goal also lists, in `traces`, the trace of every run that entered it (the first state of the run that did), not only the first run's.
+  // `reached`: each goal also lists, in `traces`, the trace of every run that entered it, not only the first run's.
+  // Every one is kept in memory (about runs x steps states), and a run that breaks a property ends the sampling, so only the runs up to it are listed.
   readonly collect?: "reached";
 } = {}): SimulationReport<State, Command> {
   const runs = positiveLimit(options.runs, 100, "runs");
@@ -233,6 +234,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     if (specification.machine.initialFrom !== undefined) {
       const startDraw = drawStart(specification.machine, random);
       for (let run = 0; run < runs; run++) {
+        currentRun = run;
         const refused = startChecked(startDraw(), 0);
         if (refused !== undefined && refused !== "skip") return refused;
       }

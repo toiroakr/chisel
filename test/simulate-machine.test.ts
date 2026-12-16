@@ -169,6 +169,14 @@ describe("simulateMachine", () => {
       expect(never).toMatchObject({ status: "undetermined", traces: [] });
     });
 
+    it("counts each drawn start as a run that entered a goal when the command schema has nothing to draw", () => {
+      const start = c.object({ n: c.int().min(0).max(0) });
+      const idle = c.machine("idle", { state: start, command: c.int().min(1).max(0), initialFrom: { schema: start }, update: state => ({ state }) });
+      const report = v.simulateMachine(v.specifyMachine(idle, { reaches: [v.reach<{ n: number }>("at zero", state => state.n.$eq(0))] }), { runs: 5, collect: "reached" });
+      expect(report.reached![0]).toMatchObject({ status: "reached", observedIn: 5 });
+      expect(report.reached![0]!.traces).toHaveLength(5);
+    });
+
     it("has no traces unless asked for them", () => {
       const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3)] }), options);
       expect(report.reached![0]).not.toHaveProperty("traces");
