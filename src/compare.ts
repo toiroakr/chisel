@@ -33,13 +33,26 @@ export interface ComparisonReport<B extends AnyBehavior, Answer> {
 const LISTING_CEILING = 10_000_000;
 const roomFor = (limit: number) => Math.min(LISTING_CEILING, limit * 64 + 1024);
 
+// The input written as the schema holds it, which JSON.stringify cannot do for a bigint.
+const written = (input: unknown) => JSON.stringify(input, (_, value) => typeof value === "bigint" ? `${value}n` : value);
+
+// Told apart by its class, never by its message: a callback may throw a SpecificationError of its own.
+class Refusal extends SpecificationError {}
+
 const settled = <T>(value: T, what: string, input: unknown): T => {
-  if (typeof (value as { then?: unknown } | null)?.then === "function") throw new SpecificationError(`${what} answered a promise for ${JSON.stringify(input)}: compareWith compares values, so await it in the callback and return the value`);
+  const then = (value as { then?: unknown } | null)?.then;
+  if (typeof then === "function") {
+    // Refused, so nobody will await it: a rejection left alone would end the process as unhandled.
+    Promise.resolve(value).catch(() => undefined);
+    throw new Refusal(`${what} answered a promise for ${written(input)}: compareWith compares values, so await it in the callback and return the value`);
+  }
   return value;
 };
 
 // Every input is tried, so a schema that cannot be listed whole is refused: a field skipped without a word would leave the comparison looking complete.
-export function compareWith<B extends AnyBehavior, Answer = BehaviorResult<B>>(
+export function compareWith<B extends AnyBehavior>(implementation: Implementation<B>, options: CompareOptions<B, BehaviorResult<B>> & { readonly project?: undefined }): ComparisonReport<B, BehaviorResult<B>>;
+export function compareWith<B extends AnyBehavior, Answer>(implementation: Implementation<B>, options: CompareOptions<B, Answer> & { readonly project: (result: BehaviorResult<B>) => Answer }): ComparisonReport<B, Answer>;
+export function compareWith<B extends AnyBehavior, Answer>(
   implementation: Implementation<B>,
   options: CompareOptions<B, Answer>,
 ): ComparisonReport<B, Answer> {
@@ -61,8 +74,8 @@ export function compareWith<B extends AnyBehavior, Answer = BehaviorResult<B>>(
       const expected = settled(options.reference(input), "reference", input);
       if (!deepEqual(expected, actual)) mismatches.push({ input, expected, actual });
     } catch (error) {
-      if (error instanceof SpecificationError && error.message.includes("answered a promise")) throw error;
-      throw new SpecificationError(`${name} failed on ${JSON.stringify(input)}: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof Refusal) throw error;
+      throw new SpecificationError(`${name} failed on ${written(input)}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return { compared, mismatches };
