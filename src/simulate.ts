@@ -154,9 +154,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       try {
         if (!checks(goal.goal.holds, state)) continue;
         if (currentRun >= 0) { goal.observedIn++; goal.lastRun = currentRun; }
+        const collecting = options.collect === "reached" && currentRun >= 0;
+        if (goal.found !== undefined && !collecting) continue;
         const trace = { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` };
         goal.found ??= trace;
-        if (options.collect === "reached" && currentRun >= 0) goal.traces.push(trace);
+        if (collecting) goal.traces.push(trace);
       } catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
     }
   };
