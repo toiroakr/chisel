@@ -39,6 +39,14 @@
       "types": "./dist/verification.d.ts",
       "import": "./dist/verification.js"
     },
+    "./matchers": {
+      "types": "./dist/matchers.d.ts",
+      "import": "./dist/matchers.js"
+    },
+    "./vitest": {
+      "types": "./dist/vitest.d.ts",
+      "import": "./dist/vitest.js"
+    },
     "./report.schema.json": "./schema/report.schema.json"
   },
   "files": [
@@ -114,5 +122,13 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/toiroakr/chisel.git"
+  },
+  "peerDependencies": {
+    "vitest": ">=3"
+  },
+  "peerDependenciesMeta": {
+    "vitest": {
+      "optional": true
+    }
   }
 }

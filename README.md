@@ -1153,6 +1153,19 @@ for (const row of cancelOrderExamples.rows) {
 
 `evaluate` returns `{ name, status: "passed", actual }`, `{ name, status: "failed", message, actual? }`, or `{ name, status: "skipped", reason }`. A failed row includes the answer when the subject returned one. A missing row name throws `SpecificationError` instead of silently skipping the test. `test` uses the same evaluation and keeps its existing `{ failures, skipped }` return shape. Neither function runs `with` or `fakes` against production code; the subject and the caller provide that environment.
 
+## Asserting in a test that a model is verified
+
+`import "@toiroakr/chisel/vitest"` (once, in a setup file or a test file) adds three Vitest matchers that print the reason and the counterexample, one field per line, instead of leaving a report to be read as JSON:
+
+```ts
+expect(implementation).toBeVerified();      // or a report from verify(); names the decision, the clause and the input
+const report = checkMachine(spec, { mutants });
+expect(report).toBeHeld();                  // on failure, the counterexample command by command
+expect(report).toKillAllMutants();          // on failure, each surviving mutant and the commands that show the difference
+```
+
+An accepted gap is not counted as surviving, and a report with no mutants fails `toKillAllMutants` rather than passing for nothing. The plain functions the matchers are made of (`whyNotVerified`, `whyMachineBroken`, `whyMutantsSurvived`, `survivingMutants`) are in `@toiroakr/chisel/matchers`, for another test runner. Vitest is an optional peer dependency, needed only for the `vitest` entry.
+
 ## Proving two models equal with Lean
 
 `proveEquivalent(left, right, schema, options)` from `@toiroakr/chisel/verification` asks whether two model expressions answer alike for every input the schema takes. Lean 4 is an optional external tool: chisel never depends on it, and it is found through `options.lean` or the `CHISEL_LEAN` environment variable, else `lean` on the path.
