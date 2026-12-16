@@ -204,3 +204,15 @@ describe("what a spread refuses and what an effect literal takes", () => {
     expect(literal.name).toBe("literal");
   });
 });
+
+describe("a copied rule written for a boolean field", () => {
+  const Flags = c.object({ n: c.int().min(0).max(3), flag: c.boolean() });
+  it("is read as the condition it copies, as the rule itself is", () => {
+    const machine = c.machine("copied", {
+      state: Flags, command: c.enum(["go"] as const), initial: [{ n: 0, flag: false }],
+      update: state => ({ state: { n: state.n, flag: { ...state.n.$gte(2) } as c.Rule } }),
+    });
+    expect(c.runMachine(machine, { n: 3, flag: false }, "go").state).toStrictEqual({ n: 3, flag: true });
+    expect(c.runMachine(machine, { n: 1, flag: true }, "go").state).toStrictEqual({ n: 1, flag: false });
+  });
+});

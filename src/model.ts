@@ -329,10 +329,21 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
   return nodes;
 }
 // A condition left where a value is expected is the boolean it holds as: `{ big: state.a.$gte(2) }` is `{ big: choose(state.a.$gte(2), true, false) }`.
-// Only a rule the builders made counts (they carry `$and`), so a plain value that happens to have a `kind` key is left alone, and the
+// A rule counts by carrying `$and` or by the `kind` and fields it names (a copy such as `{ ...rule }` loses the non-enumerable `$and`, as `conditioned` and
+// `isRuleOnly` also allow for); a state that merely has a `kind` field is left alone, and the
 // condition of a `choose` stays a condition. A node or an object is rebuilt only where something under it changed, and a part that is
 // shared is rebuilt once, so the template keeps its shape and its size. `rebuiltObject` hears of each plain object rebuilt, for a caller
 // that tells some of them apart by identity (the records `effect` makes).
+// What each kind of rule holds, so that a value counts as a copied rule only when it holds exactly that (and the `name` a rule may carry): a state
+// with `kind: "all"` and a field of its own is data, not a rule.
+const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  compare: ["operator", "left", "right"], relation: ["relation", "subject", "other"], all: ["of", "element", "each"], any: ["of", "element", "each"],
+  and: ["rules"], or: ["rules"], not: ["rule"],
+};
+const isRuleCopy = (value: object): boolean => {
+  const fields = RULE_FIELDS[(value as { kind?: string }).kind ?? ""];
+  return fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
+};
 export function conditionsAsBooleans(template: unknown, rebuiltObject?: (original: object, copy: object) => void): unknown {
   const done = new Map<unknown, unknown>();
   function read(value: unknown): unknown {
@@ -343,8 +354,10 @@ export function conditionsAsBooleans(template: unknown, rebuiltObject?: (origina
     return result;
   }
   function rebuilt(value: object): unknown {
-    if (typeof (value as { $and?: unknown }).$and === "function") return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
     const node = nodeOf(value);
+    if (typeof (value as { $and?: unknown }).$and === "function" || (node === undefined && isRuleCopy(value))) {
+      return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
+    }
     if (node?.kind === "bind") return changed(value, [node.value, node.body], ([next, body]) => expression({ ...node, value: next, body }));
     if (node?.kind === "map") return changed(value, [node.values, node.body], ([values, body]) => expression({ ...node, values, body }));
     if (node?.kind === "fold") return changed(value, [node.values, node.initial, node.body], ([values, initial, body]) => expression({ ...node, values, initial, body }));
