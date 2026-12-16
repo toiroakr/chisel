@@ -1153,6 +1153,18 @@ for (const row of cancelOrderExamples.rows) {
 
 `evaluate` returns `{ name, status: "passed", actual }`, `{ name, status: "failed", message, actual? }`, or `{ name, status: "skipped", reason }`. A failed row includes the answer when the subject returned one. A missing row name throws `SpecificationError` instead of silently skipping the test. `test` uses the same evaluation and keeps its existing `{ failures, skipped }` return shape. Neither function runs `with` or `fakes` against production code; the subject and the caller provide that environment.
 
+## Comparing a model with the function it replaces
+
+`c.compareWith(implementation, { reference })` runs the model and an existing function on every input the behavior's schema holds (booleans, enums, bounded integers, the cases of a sum) and returns `{ compared, mismatches }`, each mismatch being the input and what each side answered. `project` reads the model's result as the reference answers (the whole result when left out), `where` narrows the inputs to those the real code can receive, and `deps` passes the dependencies a model declares. A schema that cannot be listed whole (a free string, an unbounded number, more inputs than `limit`) throws instead of skipping the field, since a skipped field would make the comparison look complete.
+
+```ts
+const report = c.compareWith(classifyOwnershipImplementation, {
+  reference: input => realClassify(toRealArguments(input)),
+  project: result => result.outcome,
+});
+expect(report.mismatches).toStrictEqual([]);
+```
+
 ## Proving two models equal with Lean
 
 `proveEquivalent(left, right, schema, options)` from `@toiroakr/chisel/verification` asks whether two model expressions answer alike for every input the schema takes. Lean 4 is an optional external tool: chisel never depends on it, and it is found through `options.lean` or the `CHISEL_LEAN` environment variable, else `lean` on the path.

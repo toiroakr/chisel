@@ -56,6 +56,8 @@ export type {
 export type { Comparable, Condition, InvariantRule, Operand, Operator, Rule, Term, TermOf } from "./rule.js";
 export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js";
 export { fields, at } from "./fields.js";
+export { compareWith } from "./compare.js";
+export type { CompareOptions, ComparisonReport, Mismatch } from "./compare.js";
 export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
 
