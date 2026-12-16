@@ -3,24 +3,17 @@ import { nodeOf } from "./model.js";
 import { isTerm } from "./rule.js";
 
 // `paths` are the fields of the named record that hold this very object (`undefined`: the named value itself); a leaf held in two fields has two.
-export interface Place { readonly name: string; readonly context: unknown; readonly paths: readonly (readonly string[] | undefined)[] }
+export interface Place { readonly name: string; readonly context: unknown; readonly declaration?: object; readonly paths: readonly (readonly string[] | undefined)[] }
 
 // Keyed by `Symbol.for` on the global object, not a module constant: the CLI loads a spec file in another module graph, whose copy of this
 // file must read the names the machine's own copy wrote.
 const REGISTRY = Symbol.for("@toiroakr/chisel/mutation-sites");
 const places = (): WeakMap<object, Place> => ((globalThis as Record<symbol, unknown>)[REGISTRY] ??= new WeakMap()) as WeakMap<object, Place>;
 
-const DECLARATIONS = Symbol.for("@toiroakr/chisel/site-declarations");
-const declarations = (): Map<string, object> => ((globalThis as Record<symbol, unknown>)[DECLARATIONS] ??= new Map()) as Map<string, object>;
-
-// A declaration owns its name once it places a site or makes a mutant, so one name never carries two context types, in whichever order they are used.
-// Keyed on the global object like the registries above: a site made in one module graph is read by a mutant made in another.
+// Keyed on the global object like the registry above: a site made in one module graph is read by a mutant made in another. A declaration is told apart from another
+// only within one machine (`checkMachine`), so independent machines may each declare a site under one name.
 const TOKENS = Symbol.for("@toiroakr/chisel/site-tokens");
 const tokens = (): WeakMap<object, object> => ((globalThis as Record<symbol, unknown>)[TOKENS] ??= new WeakMap()) as WeakMap<object, object>;
-function claim(name: string, declaration: object): void {
-  const owner = declarations().get(name) ?? (declarations().set(name, declaration), declaration);
-  if (owner !== declaration) throw new SpecificationError(`Mutation site ${name} is declared twice, so its context could have two types; declare it once and use that value`);
-}
 
 const RULE_KINDS = new Set(["compare", "and", "or", "not", "all", "any", "relation"]);
 export const isRuleLike = (value: unknown): boolean =>
@@ -38,6 +31,10 @@ export const siteKey = (value: unknown): object | undefined => nodeOf(value) ?? 
 // terms it was built from (`before` and `after` of the step) are not in reach of the code that writes the mutant. The registry is global, so an
 // object is named once: name what the machine's builder makes, not a constant shared between machines.
 export function mutationSite<T>(name: string, template: T, context?: unknown): T {
+  return declaredSite(name, template, context, undefined);
+}
+
+function declaredSite<T>(name: string, template: T, context: unknown, declaration: object | undefined): T {
   const key = siteKey(template);
   if (key === undefined) throw new SpecificationError(`A mutation site wraps an expression, a record or a rule, not ${String(template)}`);
   const register = (value: unknown, path: readonly string[] | undefined) => {
@@ -46,7 +43,8 @@ export function mutationSite<T>(name: string, template: T, context?: unknown): T
     const known = places().get(at);
     if (known !== undefined && known.name !== name) throw new SpecificationError(`Mutation site ${name} wraps what mutation site ${known.name} already wraps`);
     if (known !== undefined && known.context !== context) throw new SpecificationError(`Mutation site ${name} wraps what it already wraps with another context; name a value the machine's builder makes, not one shared between machines`);
-    places().set(at, { name, context, paths: [...known?.paths ?? [], path] });
+    if (known !== undefined && known.declaration !== declaration) throw new SpecificationError(`Mutation site ${name} wraps what another declaration of ${name} already wraps`);
+    places().set(at, { name, context, ...declaration === undefined ? {} : { declaration }, paths: [...known?.paths ?? [], path] });
   };
   register(template, undefined);
   // A combinator that chooses between records (`ite`, `select`) takes them apart and chooses leaf by leaf, so the record itself is not in the machine any more: each
@@ -77,14 +75,16 @@ export interface Site<Context> {
 // the mutant (`mutant(scriptSite, ({ before, after }) => …)`), so the mutant's argument is typed by the declaration instead of an interface written beside each mutant.
 export function site<Context = undefined>(name: string): Site<Context> {
   const declaration = {};
-  const place = (template: unknown, context?: unknown) => {
-    claim(name, declaration);
-    return mutationSite(name, template, context);
-  };
+  const place = (template: unknown, context?: unknown) => declaredSite(name, template, context, declaration);
   const made = Object.assign(place, { siteName: name }) as unknown as Site<Context>;
   tokens().set(made, declaration);
   return made;
 }
+
+// The declaration a replacement was made for, so `checkMachine` can refuse one made for another declaration of the same name (keyed by the replacement, which is an object or a function).
+const madeFor = (): WeakMap<object, object> => ((globalThis as Record<symbol, unknown>)[Symbol.for("@toiroakr/chisel/mutant-tokens")] ??= new WeakMap()) as WeakMap<object, object>;
+export const declarationOfReplacement = (replacement: unknown): object | undefined =>
+  typeof replacement === "object" && replacement !== null || typeof replacement === "function" ? madeFor().get(replacement as object) : undefined;
 
 // One entry of a mutant (`checkMachine(specification, { mutants: { "script after commit": mutant(scriptSite, …) } })`): `replacement` for the places of the site, a function
 // of their context or the value itself. Spread several to replace several sites in one mutant. The context is typed by the site alone (`NoInfer`), so a callback annotated
@@ -94,6 +94,6 @@ export function mutant<Replacement extends object>(from: Site<never>, replacemen
 export function mutant(from: Site<never>, replacement: unknown): Readonly<Record<string, unknown>> {
   const declaration = tokens().get(from);
   if (declaration === undefined) throw new SpecificationError(`mutant takes a site made with site(), not ${String(from)}`);
-  claim(from.siteName, declaration);
+  if (typeof replacement === "object" && replacement !== null || typeof replacement === "function") madeFor().set(replacement as object, declaration);
   return { [from.siteName]: replacement };
 }

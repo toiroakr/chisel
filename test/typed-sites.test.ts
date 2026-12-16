@@ -53,20 +53,32 @@ describe("a mutation site declared once, with the type of its context", () => {
     expect(report.mutants).toMatchObject([{ description: "both", status: "killed" }]);
   });
 
-  it("refuses a second declaration under a name another declaration already placed, so one name never carries two context types", () => {
-    const first = c.site<{ a: number }>("shared name");
-    const second = c.site<{ b: string }>("shared name");
-    first({ n: 1 }, { a: 1 });
-    expect(() => second({ n: 2 }, { b: "x" })).toThrow("Mutation site shared name is declared twice");
-    expect(() => first({ n: 3 }, { a: 2 })).not.toThrow();
+  it("lets independent machines each declare a site under the same name, as a factory that builds a machine per call does", () => {
+    const build = () => { const own = c.site<{ to: number }>("next"); return { own, specification: v.specifyMachine(c.machine("built", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: () => ({ state: own({ n: 1 as const }, { to: 1 }) }) as never }), { invariants: [below3] }) }; };
+    const first = build();
+    const second = build();
+    for (const { own, specification } of [first, second]) {
+      const report = v.checkMachine(specification, { mutants: { jump: c.mutant(own, () => ({ n: 3 })) } });
+      expect(report.mutants).toMatchObject([{ description: "jump", status: "killed" }]);
+    }
   });
 
-  it("refuses a mutant made from a declaration that another declaration under the same name already claimed, whichever came first", () => {
-    const a = c.site<{ to: number }>("claimed");
-    const b = c.site<{ label: string }>("claimed");
-    a({ n: 1 }, { to: 1 });
-    expect(() => c.mutant(b, context => ({ n: context.label.length }))).toThrow("Mutation site claimed is declared twice");
-    expect(() => c.mutant(a, context => ({ n: context.to }))).not.toThrow();
+  it("refuses two declarations under one name in one machine, since one name would then carry two context types", () => {
+    const a = c.site<{ to: number }>("clash");
+    const b = c.site<{ label: string }>("clash");
+    const specification = v.specifyMachine(c.machine("clashing", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: state => ({ state: c.choose(state.n.$eq(0), a({ n: 1 as const }, { to: 1 }), b({ n: 2 as const }, { label: "x" })) }) as never }), { invariants: [below3] });
+    expect(() => v.checkMachine(specification, { mutants: { x: c.mutant(a, () => ({ n: 3 })) } })).toThrow("Mutation site clash is declared twice in the machine");
+  });
+
+  it("refuses a mutant made from another declaration than the one the machine places under that name", () => {
+    const placed = c.site<{ to: number }>("owned");
+    const other = c.site<{ label: string }>("owned");
+    const machine = v.specifyMachine(c.machine("owning", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: () => ({ state: placed({ n: 1 as const }, { to: 1 }) }) as never }), { invariants: [below3] });
+    expect(() => v.checkMachine(machine, { mutants: { x: c.mutant(other, context => ({ n: context.label.length })) } })).toThrow("Mutant x replaces owned with a replacement made for another declaration of owned");
+    expect(() => v.checkMachine(machine, { mutants: { x: c.mutant(placed, context => ({ n: context.to })) } })).not.toThrow();
   });
 
   it("takes the context type from the site alone, so a callback cannot narrow a context that may be undefined", () => {
