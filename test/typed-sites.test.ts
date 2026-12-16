@@ -24,6 +24,9 @@ describe("a mutation site declared once, with the type of its context", () => {
     c.mutant(target, context => context.to.length);
     // @ts-expect-error the context has no field `from`
     c.mutant(target, context => context.from);
+    // @ts-expect-error a function annotated with another context type is refused, not taken as a plain value
+    c.mutant(target, (context: string) => context.length);
+    c.mutant(target, { n: 3 });
   });
 
   it("is refused where the context does not match, before the machine is built", () => {
@@ -33,6 +36,8 @@ describe("a mutation site declared once, with the type of its context", () => {
     expect(() => none({ n: 1 })).not.toThrow();
     // @ts-expect-error this site declares no context
     none({ n: 2 }, { to: 1 });
+    const optional = c.site<{ a: number } | undefined>("maybe");
+    expect(() => optional({ n: 1 })).not.toThrow();
   });
 
   it("is the name a mutant replaces, so two sites cannot be mixed up", () => {
@@ -46,5 +51,13 @@ describe("a mutation site declared once, with the type of its context", () => {
       update: state => ({ state: c.choose(state.n.$eq(0), target({ n: 1 as const }, { to: 1 }), other({ n: 0 as const })) }) as never }), { invariants: [below3] });
     const report = v.checkMachine(twice, { mutants: { both: { ...c.mutant(target, () => ({ n: 3 })), ...c.mutant(other, () => ({ n: 0 })) } } });
     expect(report.mutants).toMatchObject([{ description: "both", status: "killed" }]);
+  });
+
+  it("refuses a second declaration under a name another declaration already placed, so one name never carries two context types", () => {
+    const first = c.site<{ a: number }>("shared name");
+    const second = c.site<{ b: string }>("shared name");
+    first({ n: 1 }, { a: 1 });
+    expect(() => second({ n: 2 }, { b: "x" })).toThrow("Mutation site shared name is declared twice");
+    expect(() => first({ n: 3 }, { a: 2 })).not.toThrow();
   });
 });
