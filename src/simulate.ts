@@ -235,11 +235,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       const startDraw = drawStart(specification.machine, random);
       for (let run = 0; run < runs; run++) {
         currentRun = run;
-        const refused = startChecked(startDraw(), 0);
+        const refused = startChecked(startDraw(), run + 1);
         if (refused !== undefined && refused !== "skip") return refused;
       }
     }
-    return report(0);
+    return report(specification.machine.initialFrom === undefined ? 0 : runs);
   }
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
   const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(specification.machine, random);
