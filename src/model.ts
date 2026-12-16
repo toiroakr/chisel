@@ -10,6 +10,8 @@ import { array, isVariantsSchema } from "./schema.js";
 import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema.js";
 import type { Step } from "./ways.js";
 import { NO_FACTS, outcomesOf } from "./outcomes.js";
+import { join, negate } from "./truth.js";
+import { compare, conditionOf } from "./rule.js";
 import type { Facts } from "./outcomes.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
@@ -152,10 +154,27 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
-  return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition, yes, no });
+export function choose<Yes, No = Yes>(condition: Rule | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
+export function choose(condition: boolean | Rule | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
+  const settled = nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
+  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
+}
+// A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
+// left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here.
+const allOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(false, values, rules => conditionOf({ kind: "and", rules }));
+const anyOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(true, values, rules => conditionOf({ kind: "or", rules }));
+export function choiceAsCondition(value: unknown): boolean | Rule {
+  if (typeof value === "boolean") return value;
+  const node = nodeOf(value);
+  if (node?.kind === "choose") {
+    const [premise, yes, no] = [node.condition as Rule, choiceAsCondition(node.yes), choiceAsCondition(node.no)];
+    return anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
+  }
+  if (node === undefined && isTerm(value)) return compare("==", value, true);
+  if (node === undefined && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
+  throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node === undefined ? "neither" : `a ${node.kind} expression`}`);
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });
