@@ -62,7 +62,7 @@ export type WrittenUpdate<State, Command> = MachineCommand<State, Command> | Tem
   readonly state: WithConditions<State>;
   readonly commands?: readonly WithConditions<Command>[];
 } | {
-  readonly effects: readonly Effect<State>[];
+  readonly effects: readonly Effect<WithConditions<State>>[];
   readonly commands?: readonly WithConditions<Command>[];
 }>;
 
@@ -85,7 +85,12 @@ function fieldsOf(name: string, state: Schema<unknown>): readonly string[] {
   if (shape.kind !== "object" || shape.shape === undefined) {
     throw new SpecificationError(`Machine ${name} spreads its state, which is a sum or not an object: the fields of a sum depend on the case, so write each field out`);
   }
-  return Object.keys(shape.shape);
+  const keys = Object.keys(shape.shape);
+  const operator = keys.find(key => key.startsWith("$"));
+  if (operator !== undefined) {
+    throw new SpecificationError(`Machine ${name} spreads its state, which has a field named ${operator}: a key starting with $ reads the term operator of that name, so spreading cannot copy the field; write each field out`);
+  }
+  return keys;
 }
 
 export function machine<State, Command>(name: string, definition: {

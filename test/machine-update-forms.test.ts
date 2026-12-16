@@ -185,3 +185,22 @@ describe("a condition inside an effect", () => {
     expect(await verdict(short)).toBe("held");
   });
 });
+
+describe("what a spread refuses and what an effect literal takes", () => {
+  it("refuses to spread a state with a field named like a term operator", () => {
+    const Odd = c.object({ $length: c.int(), n: c.int() });
+    expect(() => c.machine("odd", {
+      state: Odd, command: c.enum(["go"] as const), initial: [{ $length: 1, n: 1 }],
+      update: state => ({ state: { ...state, n: 1 } }),
+    })).toThrow(/\$length/);
+  });
+
+  it("types a condition in the state of a literal effect without a cast", () => {
+    const Flags = c.object({ n: c.int().min(0).max(3), flag: c.boolean() });
+    const literal = c.machine("literal", {
+      state: Flags, command: c.enum(["go"] as const), initial: [{ n: 0, flag: false }],
+      update: state => ({ effects: [{ kind: "effect" as const, name: "store", state: { n: state.n, flag: state.n.$gte(2) } }] }),
+    });
+    expect(literal.name).toBe("literal");
+  });
+});
