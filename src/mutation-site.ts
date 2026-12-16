@@ -14,7 +14,9 @@ const DECLARATIONS = Symbol.for("@toiroakr/chisel/site-declarations");
 const declarations = (): Map<string, object> => ((globalThis as Record<symbol, unknown>)[DECLARATIONS] ??= new Map()) as Map<string, object>;
 
 // A declaration owns its name once it places a site or makes a mutant, so one name never carries two context types, in whichever order they are used.
-const declared = new WeakMap<object, object>();
+// Keyed on the global object like the registries above: a site made in one module graph is read by a mutant made in another.
+const TOKENS = Symbol.for("@toiroakr/chisel/site-tokens");
+const tokens = (): WeakMap<object, object> => ((globalThis as Record<symbol, unknown>)[TOKENS] ??= new WeakMap()) as WeakMap<object, object>;
 function claim(name: string, declaration: object): void {
   const owner = declarations().get(name) ?? (declarations().set(name, declaration), declaration);
   if (owner !== declaration) throw new SpecificationError(`Mutation site ${name} is declared twice, so its context could have two types; declare it once and use that value`);
@@ -80,7 +82,7 @@ export function site<Context = undefined>(name: string): Site<Context> {
     return mutationSite(name, template, context);
   };
   const made = Object.assign(place, { siteName: name }) as unknown as Site<Context>;
-  declared.set(made, declaration);
+  tokens().set(made, declaration);
   return made;
 }
 
@@ -90,6 +92,8 @@ export function site<Context = undefined>(name: string): Site<Context> {
 export function mutant<Context>(from: Site<Context>, replacement: (context: NoInfer<Context>) => unknown): Readonly<Record<string, unknown>>;
 export function mutant<Replacement extends object>(from: Site<never>, replacement: Replacement extends (...args: never[]) => unknown ? never : Replacement): Readonly<Record<string, unknown>>;
 export function mutant(from: Site<never>, replacement: unknown): Readonly<Record<string, unknown>> {
-  claim(from.siteName, declared.get(from)!);
+  const declaration = tokens().get(from);
+  if (declaration === undefined) throw new SpecificationError(`mutant takes a site made with site(), not ${String(from)}`);
+  claim(from.siteName, declaration);
   return { [from.siteName]: replacement };
 }

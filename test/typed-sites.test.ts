@@ -75,4 +75,16 @@ describe("a mutation site declared once, with the type of its context", () => {
     c.mutant(optional, (context: { a: number }) => ({ n: context.a }));
     c.mutant(optional, context => ({ n: context?.a ?? 0 }));
   });
+
+  it("accepts a site declared in one module graph when its mutant is made in another, as the CLI loads a spec file in a graph of its own", async () => {
+    const { vi } = await import("vitest");
+    vi.resetModules();
+    const first = await import("../src/mutation-site.js");
+    vi.resetModules();
+    const second = await import("../src/mutation-site.js");
+    expect(second.site).not.toBe(first.site);
+    const shared = first.site<{ to: number }>("across graphs");
+    shared({ n: 1 }, { to: 1 });
+    expect(() => second.mutant(shared, context => ({ n: context.to }))).not.toThrow();
+  });
 });
