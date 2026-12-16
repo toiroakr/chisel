@@ -60,4 +60,19 @@ describe("a mutation site declared once, with the type of its context", () => {
     expect(() => second({ n: 2 }, { b: "x" })).toThrow("Mutation site shared name is declared twice");
     expect(() => first({ n: 3 }, { a: 2 })).not.toThrow();
   });
+
+  it("refuses a mutant made from a declaration that another declaration under the same name already claimed, whichever came first", () => {
+    const a = c.site<{ to: number }>("claimed");
+    const b = c.site<{ label: string }>("claimed");
+    a({ n: 1 }, { to: 1 });
+    expect(() => c.mutant(b, context => ({ n: context.label.length }))).toThrow("Mutation site claimed is declared twice");
+    expect(() => c.mutant(a, context => ({ n: context.to }))).not.toThrow();
+  });
+
+  it("takes the context type from the site alone, so a callback cannot narrow a context that may be undefined", () => {
+    const optional = c.site<{ a: number } | undefined>("optional context");
+    // @ts-expect-error the site permits undefined, so a callback that needs the field is refused
+    c.mutant(optional, (context: { a: number }) => ({ n: context.a }));
+    c.mutant(optional, context => ({ n: context?.a ?? 0 }));
+  });
 });

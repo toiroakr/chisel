@@ -13,6 +13,13 @@ const places = (): WeakMap<object, Place> => ((globalThis as Record<symbol, unkn
 const DECLARATIONS = Symbol.for("@toiroakr/chisel/site-declarations");
 const declarations = (): Map<string, object> => ((globalThis as Record<symbol, unknown>)[DECLARATIONS] ??= new Map()) as Map<string, object>;
 
+// A declaration owns its name once it places a site or makes a mutant, so one name never carries two context types, in whichever order they are used.
+const declared = new WeakMap<object, object>();
+function claim(name: string, declaration: object): void {
+  const owner = declarations().get(name) ?? (declarations().set(name, declaration), declaration);
+  if (owner !== declaration) throw new SpecificationError(`Mutation site ${name} is declared twice, so its context could have two types; declare it once and use that value`);
+}
+
 const RULE_KINDS = new Set(["compare", "and", "or", "not", "all", "any", "relation"]);
 export const isRuleLike = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !isTerm(value) && nodeOf(value) === undefined && RULE_KINDS.has((value as { kind?: string }).kind ?? "");
@@ -69,17 +76,20 @@ export interface Site<Context> {
 export function site<Context = undefined>(name: string): Site<Context> {
   const declaration = {};
   const place = (template: unknown, context?: unknown) => {
-    const owner = declarations().get(name) ?? (declarations().set(name, declaration), declaration);
-    if (owner !== declaration) throw new SpecificationError(`Mutation site ${name} is declared twice, so its context could have two types; declare it once and use that value`);
+    claim(name, declaration);
     return mutationSite(name, template, context);
   };
-  return Object.assign(place, { siteName: name }) as unknown as Site<Context>;
+  const made = Object.assign(place, { siteName: name }) as unknown as Site<Context>;
+  declared.set(made, declaration);
+  return made;
 }
 
-// One entry of a mutant (`checkMachine(specification, { mutants: { "script after commit": mutant(scriptSite, …) } })`): `replacement` for the places of `declared`, a function
-// of their context or the value itself. Spread several to replace several sites in one mutant.
-export function mutant<Context>(declared: Site<Context>, replacement: (context: Context) => unknown): Readonly<Record<string, unknown>>;
-export function mutant<Replacement extends object>(declared: Site<never>, replacement: Replacement extends (...args: never[]) => unknown ? never : Replacement): Readonly<Record<string, unknown>>;
-export function mutant(declared: Site<never>, replacement: unknown): Readonly<Record<string, unknown>> {
-  return { [declared.siteName]: replacement };
+// One entry of a mutant (`checkMachine(specification, { mutants: { "script after commit": mutant(scriptSite, …) } })`): `replacement` for the places of the site, a function
+// of their context or the value itself. Spread several to replace several sites in one mutant. The context is typed by the site alone (`NoInfer`), so a callback annotated
+// with a narrower type than the site hands out is refused.
+export function mutant<Context>(from: Site<Context>, replacement: (context: NoInfer<Context>) => unknown): Readonly<Record<string, unknown>>;
+export function mutant<Replacement extends object>(from: Site<never>, replacement: Replacement extends (...args: never[]) => unknown ? never : Replacement): Readonly<Record<string, unknown>>;
+export function mutant(from: Site<never>, replacement: unknown): Readonly<Record<string, unknown>> {
+  claim(from.siteName, declared.get(from)!);
+  return { [from.siteName]: replacement };
 }
