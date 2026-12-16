@@ -11,7 +11,7 @@ import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema
 import type { Step } from "./ways.js";
 import { NO_FACTS, outcomesOf } from "./outcomes.js";
 import { join, negate } from "./truth.js";
-import { compare, conditionOf } from "./rule.js";
+import { conditionOf } from "./rule.js";
 import type { Facts } from "./outcomes.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
@@ -162,7 +162,12 @@ export function choose(condition: boolean | Rule | Expression<Rule | boolean>, y
   return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
-// left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here.
+// left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here,
+// a place of the input too (`x.$eq(true)` says what is meant, where a place left out would hold as `true` does). The premise stands in both halves, so a chain
+// of n of them holds 2^n comparisons; `CHOICE_LIMIT` refuses one that grows past what a model written by hand reaches, rather than let a run take for ever.
+const CHOICE_LIMIT = 256;
+const sizes = new WeakMap<object, number>();
+const sizeOf = (rule: boolean | Rule): number => typeof rule === "boolean" ? 0 : sizes.get(rule) ?? 1;
 const allOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(false, values, rules => conditionOf({ kind: "and", rules }));
 const anyOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(true, values, rules => conditionOf({ kind: "or", rules }));
 export function choiceAsCondition(value: unknown): boolean | Rule {
@@ -170,11 +175,14 @@ export function choiceAsCondition(value: unknown): boolean | Rule {
   const node = nodeOf(value);
   if (node?.kind === "choose") {
     const [premise, yes, no] = [node.condition as Rule, choiceAsCondition(node.yes), choiceAsCondition(node.no)];
-    return anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
+    const size = 2 * sizeOf(premise) + sizeOf(yes) + sizeOf(no) + 1;
+    if (size > CHOICE_LIMIT) throw new Error(`A choose used as a condition is nested so deep that it holds ${size} comparisons (at most ${CHOICE_LIMIT}): its premise stands in both of its branches. Write the condition out with c.and and c.or`);
+    const rule = anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
+    if (typeof rule !== "boolean") sizes.set(rule, size);
+    return rule;
   }
-  if (node === undefined && isTerm(value)) return compare("==", value, true);
-  if (node === undefined && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
-  throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node === undefined ? "neither" : `a ${node.kind} expression`}`);
+  if (node === undefined && !isTerm(value) && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
+  throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node !== undefined ? `a ${node.kind} expression` : isTerm(value) ? "a place of the input (write `.$eq(true)`)" : "neither"}`);
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });

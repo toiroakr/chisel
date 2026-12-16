@@ -61,7 +61,7 @@ const chosenTree = (label: string, condition: Truth | Choice, yes: TruthTree, no
 };
 
 export function ite(condition: Truth, yes: Truth, no: Truth): boolean | (Rule & Condition);
-export function ite<Key extends string>(condition: Truth, yes: Readonly<Record<Key, Truth>>, no: Readonly<Record<Key, Truth>>): Record<Key, Truth>;
+export function ite<Key extends string>(condition: Truth | Choice, yes: Readonly<Record<Key, Truth>>, no: Readonly<Record<Key, Truth>>): Record<Key, Truth>;
 export function ite(condition: Truth | Choice, yes: Truth | Choice, no: Truth | Choice): boolean | (Rule & Condition);
 export function ite(condition: Truth | Choice, yes: TruthTree, no: TruthTree): TruthTree {
   return chosenTree("ite", condition, yes, no);
@@ -81,10 +81,10 @@ type Widened<Value> = Value extends Truth
       : never;
 
 // Like `cond`, but over booleans, rules and records of them, which `cond` would read as a model expression.
-export function select<Value>(branches: readonly (readonly [Truth, NoInfer<Widened<Value>>])[], otherwise: Value & Widened<Value>): Widened<Value> {
+export function select<Value>(branches: readonly (readonly [Truth | Choice, NoInfer<Widened<Value>>])[], otherwise: Value & Widened<Value>): Widened<Value> {
   return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
-export function cond<Result>(branches: readonly (readonly [Truth, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
+export function cond<Result>(branches: readonly (readonly [Truth | Choice, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
   return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
 }
