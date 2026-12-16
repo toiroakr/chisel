@@ -3,7 +3,7 @@ import { verify } from "./proof.js";
 import type { AnyImplementation } from "./behavior.js";
 import type { ProofReport } from "./proof.js";
 import type { MachineReport } from "./machine-check.js";
-import { survivingMutants, whyMachineBroken, whyMutantsSurvived, whyNotVerified } from "./matchers.js";
+import { whyMachineBroken, whyMutantsSurvived, whyNotVerified } from "./matchers.js";
 
 // `import "@toiroakr/chisel/vitest"` once (a setup file, or a test file) registers the matchers; the plain functions are in `@toiroakr/chisel/matchers`.
 const isImplementation = (value: unknown): value is AnyImplementation => (value as { kind?: unknown } | null)?.kind === "implementation";
@@ -31,4 +31,3 @@ declare module "vitest" {
     toKillAllMutants(): R;
   }
 }
-export { survivingMutants };
