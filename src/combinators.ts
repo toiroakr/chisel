@@ -25,8 +25,16 @@ export function not(value: Truth): boolean | (Rule & Condition);
 export function not(value: Truth): boolean | (Rule & Condition) {
   return settled(negate(value, rule => conditionOf({ kind: "not", rule })));
 }
-export const implies = (premise: Truth, conclusion: Truth): boolean | (Rule & Condition) => or(not(premise), conclusion);
-export const iff = (left: Truth, right: Truth): boolean | (Rule & Condition) => and(implies(left, right), implies(right, left));
+export function implies(premise: Rule, conclusion: Rule): Rule & Condition;
+export function implies(premise: Truth, conclusion: Truth): boolean | (Rule & Condition);
+export function implies(premise: Truth, conclusion: Truth): boolean | (Rule & Condition) {
+  return or(not(premise), conclusion);
+}
+export function iff(left: Rule, right: Rule): Rule & Condition;
+export function iff(left: Truth, right: Truth): boolean | (Rule & Condition);
+export function iff(left: Truth, right: Truth): boolean | (Rule & Condition) {
+  return and(implies(left, right), implies(right, left));
+}
 // A rule always names its kind with a string; a record holds booleans and rules under its keys, so none of them is a string.
 const isRecord = (value: Truth | Readonly<Record<string, Truth>>): value is Readonly<Record<string, Truth>> =>
   typeof value === "object" && typeof (value as { kind?: unknown }).kind !== "string";

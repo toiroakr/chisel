@@ -153,8 +153,16 @@ export function not(value: boolean | Rule): boolean | Rule;
 export function not(value: boolean | Rule): boolean | Rule {
   return negate(value, notOf);
 }
-export const implies = (premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule => or(not(premise), conclusion);
-export const iff = (left: boolean | Rule, right: boolean | Rule): boolean | Rule => and(implies(left, right), implies(right, left));
+export function implies(premise: Rule, conclusion: Rule): Rule;
+export function implies(premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule;
+export function implies(premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule {
+  return or(not(premise), conclusion);
+}
+export function iff(left: Rule, right: Rule): Rule;
+export function iff(left: boolean | Rule, right: boolean | Rule): boolean | Rule;
+export function iff(left: boolean | Rule, right: boolean | Rule): boolean | Rule {
+  return and(implies(left, right), implies(right, left));
+}
 export const ite = (condition: boolean | Rule, yes: boolean | Rule, no: boolean | Rule): boolean | Rule => or(and(condition, yes), and(not(condition), no));
 
 export function length(of: Ref<unknown>): Ref<number> {
