@@ -28,8 +28,10 @@ export interface ComparisonReport<B extends AnyBehavior, Answer> {
   readonly mismatches: readonly Mismatch<B, Answer>[];
 }
 
-// The schema is listed with room to spare, then counted against `limit`: its own limit counts the candidate values it tries (out-of-range probes included), not the inputs it keeps.
-const LISTING_ROOM = 1_000_000;
+// The schema is listed with room to spare, then counted against `limit`: its own limit counts the candidate values it tries (out-of-range probes included), not the inputs it keeps,
+// so it is given 64 candidates for each input `limit` allows. That keeps a small `limit` from listing a large schema before refusing it.
+const LISTING_CEILING = 10_000_000;
+const roomFor = (limit: number) => Math.min(LISTING_CEILING, limit * 64 + 1024);
 
 const settled = <T>(value: T, what: string, input: unknown): T => {
   if (typeof (value as { then?: unknown } | null)?.then === "function") throw new SpecificationError(`${what} answered a promise for ${JSON.stringify(input)}: compareWith compares values, so await it in the callback and return the value`);
@@ -43,7 +45,7 @@ export function compareWith<B extends AnyBehavior, Answer = BehaviorResult<B>>(
 ): ComparisonReport<B, Answer> {
   const name = implementation.behavior.name;
   const limit = options.limit ?? 100_000;
-  const domain = domainOf(implementation.behavior.input, LISTING_ROOM, [], { signedZero: true });
+  const domain = domainOf(implementation.behavior.input, roomFor(limit), [], { signedZero: true });
   if (!domain.exhaustive || domain.values.length > limit) {
     throw new SpecificationError(`${name} has an input compareWith cannot enumerate whole (a string, a number without bounds, a record, or more than ${limit} inputs): narrow the schema, or raise limit`);
   }

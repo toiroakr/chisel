@@ -83,4 +83,12 @@ describe("compareWith", () => {
     expect(first.k).toBe("b");
     expect(report.compared).toBe(10);
   });
+
+  it("refuses a large schema against a small limit without listing the large schema first", () => {
+    const Wide = c.behavior("wide", { input: c.variants("k", { r: c.object({ n: c.int().min(0).max(900_000) }) }), result: Outcome, effects: c.variants("type", { none: c.object({}) }) });
+    const wide = c.implement(Wide, { cases: { r: c.model("r", () => ({ result: { outcome: "own" as const }, effects: [] })) }, controls: {} });
+    const started = Date.now();
+    expect(() => c.compareWith(wide, { reference: () => ({ outcome: "own" as const }), limit: 1 })).toThrow("cannot enumerate");
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });
