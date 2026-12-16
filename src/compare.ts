@@ -5,46 +5,63 @@ import { deepEqual } from "./equal.js";
 import { SpecificationError } from "./errors.js";
 
 export interface CompareOptions<B extends AnyBehavior, Answer = BehaviorResult<B>> {
-  // The existing function, given the model's input as the schema takes it.
+  // The existing function, given the model's input as the schema takes it. It answers a value: a promise is refused.
   readonly reference: (input: BehaviorInput<B>) => Answer;
   // Reads the model's result as the reference answers; the whole result when left out.
   readonly project?: (result: BehaviorResult<B>) => Answer;
-  // The inputs worth comparing, for a domain narrower than the schema's.
+  // The inputs worth comparing, for a domain narrower than the schema's. It is applied after the schema is listed, so `limit` counts the inputs before it.
   readonly where?: (input: BehaviorInput<B>) => boolean;
-  // The dependencies the model is run with, when it declares any.
+  // The dependencies the model is run with, one fixed value for each: they are not listed as the input is.
   readonly deps?: BehaviorDeps<B>;
   // How many inputs the schema may hold before it is too many to run; 100000 when left out.
   readonly limit?: number;
 }
 
-export interface Mismatch<Answer> {
-  readonly input: unknown;
+export interface Mismatch<B extends AnyBehavior, Answer> {
+  readonly input: BehaviorInput<B>;
   readonly expected: Answer;
   readonly actual: Answer;
 }
 
-export interface ComparisonReport<Answer> {
+export interface ComparisonReport<B extends AnyBehavior, Answer> {
   readonly compared: number;
-  readonly mismatches: readonly Mismatch<Answer>[];
+  readonly mismatches: readonly Mismatch<B, Answer>[];
 }
+
+// The schema is listed with room to spare, then counted against `limit`: its own limit counts the candidate values it tries (out-of-range probes included), not the inputs it keeps.
+const LISTING_ROOM = 1_000_000;
+
+const settled = <T>(value: T, what: string, input: unknown): T => {
+  if (typeof (value as { then?: unknown } | null)?.then === "function") throw new SpecificationError(`${what} answered a promise for ${JSON.stringify(input)}: compareWith compares values, so await it in the callback and return the value`);
+  return value;
+};
 
 // Every input is tried, so a schema that cannot be listed whole is refused: a field skipped without a word would leave the comparison looking complete.
 export function compareWith<B extends AnyBehavior, Answer = BehaviorResult<B>>(
   implementation: Implementation<B>,
   options: CompareOptions<B, Answer>,
-): ComparisonReport<Answer> {
-  const domain = domainOf(implementation.behavior.input, options.limit ?? 100_000);
-  if (!domain.exhaustive) throw new SpecificationError(`${implementation.behavior.name} has an input compareWith cannot enumerate whole (a string, a number without bounds, or more inputs than the limit): narrow the schema, or raise limit`);
-  const mismatches: Mismatch<Answer>[] = [];
+): ComparisonReport<B, Answer> {
+  const name = implementation.behavior.name;
+  const limit = options.limit ?? 100_000;
+  const domain = domainOf(implementation.behavior.input, LISTING_ROOM, [], { signedZero: true });
+  if (!domain.exhaustive || domain.values.length > limit) {
+    throw new SpecificationError(`${name} has an input compareWith cannot enumerate whole (a string, a number without bounds, a record, or more than ${limit} inputs): narrow the schema, or raise limit`);
+  }
+  const mismatches: Mismatch<B, Answer>[] = [];
   let compared = 0;
   for (const value of domain.values) {
     const input = value as BehaviorInput<B>;
     if (options.where !== undefined && !options.where(input)) continue;
     compared += 1;
-    const result = performSync(implementation, input, options.deps).result;
-    const actual = options.project !== undefined ? options.project(result) : (result as unknown as Answer);
-    const expected = options.reference(input);
-    if (!deepEqual(expected, actual)) mismatches.push({ input, expected, actual });
+    try {
+      const result = performSync(implementation, input, options.deps).result;
+      const actual = options.project !== undefined ? settled(options.project(result), "project", input) : (result as unknown as Answer);
+      const expected = settled(options.reference(input), "reference", input);
+      if (!deepEqual(expected, actual)) mismatches.push({ input, expected, actual });
+    } catch (error) {
+      if (error instanceof SpecificationError && error.message.includes("answered a promise")) throw error;
+      throw new SpecificationError(`${name} failed on ${JSON.stringify(input)}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   return { compared, mismatches };
 }
