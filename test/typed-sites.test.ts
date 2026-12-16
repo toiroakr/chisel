@@ -99,4 +99,14 @@ describe("a mutation site declared once, with the type of its context", () => {
     shared({ n: 1 }, { to: 1 });
     expect(() => second.mutant(shared, context => ({ n: context.to }))).not.toThrow();
   });
+
+  it("lets one replacement be shared by several sites in one mutant", () => {
+    const left = c.site("left");
+    const right = c.site("right");
+    const specification = v.specifyMachine(c.machine("two sites", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: state => ({ state: c.choose(state.n.$eq(0), left({ n: 1 as const }), right({ n: 2 as const })) }) as never }), { invariants: [below3] });
+    const shared = () => ({ n: 3 });
+    const report = v.checkMachine(specification, { mutants: { both: { ...c.mutant(left, shared), ...c.mutant(right, shared) } } });
+    expect(report.mutants).toMatchObject([{ description: "both", status: "killed" }]);
+  });
 });

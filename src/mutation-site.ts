@@ -81,9 +81,10 @@ export function site<Context = undefined>(name: string): Site<Context> {
   return made;
 }
 
-// The declaration a replacement was made for, so `checkMachine` can refuse one made for another declaration of the same name (keyed by the replacement, which is an object or a function).
-const madeFor = (): WeakMap<object, object> => ((globalThis as Record<symbol, unknown>)[Symbol.for("@toiroakr/chisel/mutant-tokens")] ??= new WeakMap()) as WeakMap<object, object>;
-export const declarationOfReplacement = (replacement: unknown): object | undefined =>
+// The declarations a replacement was made for (a set: one replacement may be shared by several sites), so `checkMachine` can refuse one made only for another declaration of
+// the same name. Keyed by the replacement, which is an object or a function.
+const madeFor = (): WeakMap<object, Set<object>> => ((globalThis as Record<symbol, unknown>)[Symbol.for("@toiroakr/chisel/mutant-tokens")] ??= new WeakMap()) as WeakMap<object, Set<object>>;
+export const declarationsOfReplacement = (replacement: unknown): ReadonlySet<object> | undefined =>
   typeof replacement === "object" && replacement !== null || typeof replacement === "function" ? madeFor().get(replacement as object) : undefined;
 
 // One entry of a mutant (`checkMachine(specification, { mutants: { "script after commit": mutant(scriptSite, …) } })`): `replacement` for the places of the site, a function
@@ -94,6 +95,9 @@ export function mutant<Replacement extends object>(from: Site<never>, replacemen
 export function mutant(from: Site<never>, replacement: unknown): Readonly<Record<string, unknown>> {
   const declaration = tokens().get(from);
   if (declaration === undefined) throw new SpecificationError(`mutant takes a site made with site(), not ${String(from)}`);
-  if (typeof replacement === "object" && replacement !== null || typeof replacement === "function") madeFor().set(replacement as object, declaration);
+  if (typeof replacement === "object" && replacement !== null || typeof replacement === "function") {
+    const known = madeFor().get(replacement as object) ?? new Set<object>();
+    madeFor().set(replacement as object, known.add(declaration));
+  }
   return { [from.siteName]: replacement };
 }

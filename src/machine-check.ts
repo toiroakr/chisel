@@ -17,7 +17,7 @@ import { checks, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./wo
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
-import { declarationOfReplacement } from "./mutation-site.js";
+import { declarationsOfReplacement } from "./mutation-site.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
 import { simulateMachine } from "./simulate.js";
@@ -1091,10 +1091,10 @@ function checkedSites<State, Command>(specification: MachineSpecification<State,
     if (places.length === 0) throw new SpecificationError(`Mutant ${name} replaces no mutation site`);
     for (const place of places) {
       if (!sites.has(place)) throw new SpecificationError(`Mutant ${name} replaces ${place}, which the machine does not declare as a mutation site (it declares: ${[...sites.keys()].join(", ") || "none"})`);
-      const made = declarationOfReplacement(replacements[place]);
+      const made = declarationsOfReplacement(replacements[place]);
       const placed = new Set(sites.get(place)!.map(at => at.declaration).filter(declaration => declaration !== undefined));
       if (placed.size > 1) throw new SpecificationError(`Mutation site ${place} is declared twice in the machine, so its context could have two types; declare it once and use that value`);
-      if (made !== undefined && placed.size === 1 && !placed.has(made)) throw new SpecificationError(`Mutant ${name} replaces ${place} with a replacement made for another declaration of ${place}`);
+      if (made !== undefined && placed.size === 1 && ![...placed].some(declaration => made.has(declaration))) throw new SpecificationError(`Mutant ${name} replaces ${place} with a replacement made for another declaration of ${place}`);
     }
   }
   return sites;
