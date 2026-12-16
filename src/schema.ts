@@ -77,6 +77,9 @@ export type AnySchema = Schema<unknown>;
 export type Chained<S extends AnySchema> = S & Chain<Infer<S>> & (S extends { placeholderFor?: infer P } ? { placeholderFor: NonNullable<P> } : unknown);
 export type Infer<S> = S extends Schema<infer T> ? T : never;
 
+// The terms a `refine` callback is handed for a schema, so a helper that builds a rule from them can name its parameter: `(facts: Terms<typeof Facts>) => …`.
+export type Terms<S> = TermOf<Infer<S>>;
+
 export interface StringSchema extends Chain<string>, LengthBounds {
   readonly kind: "string";
 }

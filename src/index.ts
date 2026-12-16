@@ -33,6 +33,7 @@ export type {
   AnyVariantsSchema,
   ArraySchema,
   Infer,
+  Terms,
   InferShape,
   DateSchema,
   DateTimeSchema,
