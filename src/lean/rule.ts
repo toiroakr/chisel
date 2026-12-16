@@ -143,16 +143,30 @@ const isConstant = (value: unknown): value is boolean => typeof value === "boole
 // The premise stands in both halves, so a chain of n holds 2^n comparisons: refused past 256, as is a branch that is no condition (a place included).
 export type Choice = Expression<Rule | boolean>;
 const sizes = new WeakMap<object, number>();
-const sizeOf = (rule: unknown) => typeof rule === "object" ? sizes.get(rule as object) ?? 1 : 0;
+const nodeIn = (value: unknown) => typeof value === "object" && value !== null ? (value as Record<symbol, { kind: string; condition: Rule; yes: unknown; no: unknown } | undefined>)[Symbol.for("chisel.expression")] : undefined;
+// Counted from the shape, once for each node: a rule made by not, and or or, or written by hand, holds as many comparisons as its parts do.
+function sizeOf(value: unknown): number {
+  if (typeof value === "boolean") return 0;
+  if (typeof value !== "object" || value === null || TERM in value) return 1;
+  const known = sizes.get(value);
+  if (known !== undefined) return known;
+  const node = nodeIn(value);
+  const { kind } = value as { kind?: unknown };
+  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+    : node !== undefined ? 1
+    : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
+    : kind === "not" ? sizeOf((value as { rule: unknown }).rule)
+    : 1;
+  sizes.set(value, size);
+  return size;
+}
 export function ruleOf(value: unknown, inner?: boolean): boolean | Rule {
-  const node = typeof value === "object" && value !== null ? (value as Record<symbol, { kind: string; condition: Rule; yes: unknown; no: unknown } | undefined>)[Symbol.for("chisel.expression")] : undefined;
+  const node = nodeIn(value);
   if (node?.kind === "choose") {
-    const [premise, yes, no] = [node.condition, ruleOf(node.yes, true), ruleOf(node.no, true)];
-    const size = 2 * sizeOf(premise) + sizeOf(yes) + sizeOf(no) + 1;
+    const size = sizeOf(value);
     if (size > 256) throw new Error(`A choose as a condition is nested too deep (${size} comparisons, at most 256): write it with and and or`);
-    const rule = or(and(premise, yes), and(not(premise), no));
-    if (typeof rule === "object") sizes.set(rule, size);
-    return rule;
+    const [premise, yes, no] = [node.condition, ruleOf(node.yes, true), ruleOf(node.no, true)];
+    return or(and(premise, yes), and(not(premise), no));
   }
   if (inner && !isConstant(value) && (value === null || typeof value !== "object" || TERM in value || typeof (value as { kind?: unknown }).kind !== "string")) throw new Error("A choose as a condition must choose between conditions or booleans (write .$eq(true) for a place)");
   return value as boolean | Rule;

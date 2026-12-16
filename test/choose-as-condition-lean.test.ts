@@ -38,4 +38,17 @@ describe("a choose written as a condition, in the function-based runtime", () =>
     const chain = (i: Fields) => Array.from({ length: 20 }).reduce<never>(previous => c.choose(previous, c.eq(i.x, true), c.eq(i.y, true)) as never, c.eq(i.x, true) as never);
     expect(() => answers(chain)).toThrow("nested too deep");
   });
+  it("counts the comparisons through not, and and or, and does not expand shared branches 2^n times", () => {
+    const wrapped = (i: Fields) => Array.from({ length: 20 }).reduce<never>(previous => c.choose(c.not(previous), c.eq(i.x, true), c.eq(i.y, true)) as never, c.eq(i.x, true) as never);
+    expect(() => answers(wrapped)).toThrow("nested too deep");
+    const shared = (i: Fields) => Array.from({ length: 30 }).reduce<never>(previous => c.choose(c.eq(i.x, true), previous, previous) as never, c.choose(c.eq(i.x, true), false, false) as never);
+    const started = Date.now();
+    expect(() => answers(shared)).toThrow("nested too deep");
+    expect(Date.now() - started).toBeLessThan(1000);
+    const wide = (i: Fields) => {
+      const premise = c.and(...Array.from({ length: 100 }, () => c.eq(i.x, true)));
+      return Array.from({ length: 6 }).reduce<never>(previous => c.choose(premise, previous, c.eq(i.y, true)) as never, c.eq(i.x, true) as never);
+    };
+    expect(() => answers(wide)).toThrow("nested too deep");
+  });
 });

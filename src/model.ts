@@ -166,20 +166,35 @@ export function choose(condition: boolean | Rule | Expression<Rule | boolean>, y
 // a place of the input too (`x.$eq(true)` says what is meant, where a place left out would hold as `true` does). The premise stands in both halves, so a chain
 // of n of them holds 2^n comparisons; `CHOICE_LIMIT` refuses one that grows past what a model written by hand reaches, rather than let a run take for ever.
 const CHOICE_LIMIT = 256;
+// The size is counted from the shape of the rule or the choose, never carried along with it: a rule made by not, and or or, or one written by hand,
+// holds as many comparisons as its parts do. Each node is counted once (by identity), so a chain whose branches are one node is told apart from a deep one
+// before anything is expanded.
 const sizes = new WeakMap<object, number>();
-const sizeOf = (rule: boolean | Rule): number => typeof rule === "boolean" ? 0 : sizes.get(rule) ?? 1;
+function sizeOf(value: unknown): number {
+  if (typeof value === "boolean") return 0;
+  if (typeof value !== "object" || value === null || isTerm(value)) return 1;
+  const known = sizes.get(value);
+  if (known !== undefined) return known;
+  const node = nodeOf(value);
+  const kind = (value as { kind?: unknown }).kind;
+  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+    : node !== undefined ? 1
+    : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
+    : kind === "not" ? sizeOf((value as { rule: unknown }).rule)
+    : 1;
+  sizes.set(value, size);
+  return size;
+}
 const allOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(false, values, rules => conditionOf({ kind: "and", rules }));
 const anyOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(true, values, rules => conditionOf({ kind: "or", rules }));
 export function choiceAsCondition(value: unknown): boolean | Rule {
   if (typeof value === "boolean") return value;
   const node = nodeOf(value);
   if (node?.kind === "choose") {
-    const [premise, yes, no] = [node.condition as Rule, choiceAsCondition(node.yes), choiceAsCondition(node.no)];
-    const size = 2 * sizeOf(premise) + sizeOf(yes) + sizeOf(no) + 1;
+    const size = sizeOf(value);
     if (size > CHOICE_LIMIT) throw new Error(`A choose used as a condition is nested so deep that it holds ${size} comparisons (at most ${CHOICE_LIMIT}): its premise stands in both of its branches. Write the condition out with c.and and c.or`);
-    const rule = anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
-    if (typeof rule !== "boolean") sizes.set(rule, size);
-    return rule;
+    const [premise, yes, no] = [node.condition as Rule, choiceAsCondition(node.yes), choiceAsCondition(node.no)];
+    return anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
   }
   if (node === undefined && !isTerm(value) && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
   throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node !== undefined ? `a ${node.kind} expression` : isTerm(value) ? "a place of the input (write `.$eq(true)`)" : "neither"}`);

@@ -44,6 +44,23 @@ describe("what a choose may stand for as a condition", () => {
     const chain = (i: Fields) => Array.from({ length: 20 }).reduce<Parameters<typeof c.choose>[0]>(previous => c.choose(previous, i.x.$eq(true), i.y.$eq(true)) as never, i.x.$eq(true));
     expect(() => answers(chain)).toThrow("is nested so deep");
   });
+  it("counts the comparisons through not, and and or, so wrapping a chain in them does not hide its size", () => {
+    const chain = (i: Fields) => Array.from({ length: 20 }).reduce<Parameters<typeof c.choose>[0]>(previous => c.choose(c.not(previous as never), i.x.$eq(true), i.y.$eq(true)) as never, i.x.$eq(true));
+    expect(() => answers(chain)).toThrow("is nested so deep");
+  });
+  it("refuses a chain whose branches are the same node without expanding it 2^n times", () => {
+    const shared = (i: Fields) => Array.from({ length: 30 }).reduce<Parameters<typeof c.choose>[0]>(previous => c.choose(i.x.$eq(true), previous as never, previous as never) as never, c.choose(i.x.$eq(true), false, false));
+    const started = Date.now();
+    expect(() => answers(shared)).toThrow("is nested so deep");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+  it("counts a premise that is itself a long and as the comparisons it holds", () => {
+    const wide = (i: Fields) => {
+      const premise = c.and(...Array.from({ length: 100 }, () => i.x.$eq(true)));
+      return Array.from({ length: 6 }).reduce<Parameters<typeof c.choose>[0]>(previous => c.choose(premise as never, previous as never, i.y.$eq(true)) as never, i.x.$eq(true));
+    };
+    expect(() => answers(wide)).toThrow("is nested so deep");
+  });
   it("keeps a chain of a few as it is", () => {
     const chain = (i: Fields) => Array.from({ length: 3 }).reduce<Parameters<typeof c.choose>[0]>(previous => c.choose(previous, i.x.$eq(true), i.y.$eq(true)) as never, i.x.$eq(true));
     expect(answers(chain)).toHaveLength(4);

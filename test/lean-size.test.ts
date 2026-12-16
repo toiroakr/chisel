@@ -14,8 +14,8 @@ async function sizes(name: string) {
 describe("a decision run from the function-based runtime", () => {
   it("stays within today's size", async () => {
     const found = await sizes("a");
-    expect(found.plain).toBeLessThan(16_000);
-    expect(found.minified).toBeLessThan(8_800);
+    expect(found.plain).toBeLessThan(16_300);
+    expect(found.minified).toBeLessThan(9_000);
     expect(found.gzip).toBeLessThan(3_700);
   });
 
@@ -27,7 +27,7 @@ describe("a decision run from the function-based runtime", () => {
   it("holds them where a decision writes them, for a few kilobytes more", async () => {
     const found = await sizes("p");
     for (const text of ["is not a declared effect", "Protocol ", "function given"]) expect(found.text, text).toContain(text);
-    expect(found.plain).toBeLessThan(19_300);
+    expect(found.plain).toBeLessThan(19_700);
     expect(found.minified).toBeLessThan(10_800);
     expect(found.gzip).toBeLessThan(4_350);
   });
