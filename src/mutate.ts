@@ -111,6 +111,9 @@ function replacedAll(template: unknown, replacements: ReadonlyMap<object, unknow
       const after = childrenOf(next);
       const conditionChanged = node.kind === "choose" && (rebuilt as Choose).condition !== node.condition;
       result = !conditionChanged && childrenOf(value).every((child, index) => child === after[index]) ? value : next;
+      // `choose` settles a condition written as a boolean when it is built, so a replacement that is one settles it here too.
+      const settled = (rebuilt as Choose).condition as unknown;
+      if (node.kind === "choose" && typeof settled === "boolean") result = settled ? (rebuilt as Choose).yes : (rebuilt as Choose).no;
     } else if (isRuleLike(value)) {
       result = rebuiltRule(value as Rule, go);
     } else if (Array.isArray(value)) {

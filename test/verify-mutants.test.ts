@@ -50,4 +50,40 @@ describe("verify with mutants", () => {
     })) } });
     expect(c.verify(priced)).toStrictEqual(c.verify(plain));
   });
+
+  it("judges a mutant by the cases it changes, not by another case the model itself breaks", () => {
+    const Two = c.behavior("two", {
+      input: c.variants("kind", { a: c.object({ price: c.int().min(0).max(3) }), b: c.object({ price: c.int().min(0).max(3) }) }),
+      result: c.int().min(0).max(3), effects: c.variants("kind", {}),
+    });
+    const impl = c.implement(Two, { cases: {
+      a: c.model("a", input => ({ result: c.arithmetic("subtract", input.price, c.mutationSite("off", c.choose(input.price.$eq(99), 1, 0))), effects: [] })),
+      b: c.model("b", input => ({ result: c.arithmetic("subtract", input.price, 5), effects: [] })),
+    } });
+    expect(c.verify(impl).status).toBe("refuted");
+    expect(c.verify(impl, { mutants: { harmless: { off: 0 } } }).mutants).toMatchObject([{ status: "survived" }]);
+  });
+
+  it("hands a replacement function the context of each place once, whatever the number of cases", () => {
+    const Two = c.behavior("two", {
+      input: c.variants("kind", { a: c.object({ price: c.int().min(0).max(3) }), b: c.object({ price: c.int().min(0).max(3) }) }),
+      result: c.int().min(0).max(3), effects: c.variants("kind", {}),
+    });
+    const site = (input: { price: never }) => c.mutationSite("off", c.choose((input as any).price.$eq(99), 1, 0));
+    const impl = c.implement(Two, { cases: {
+      a: c.model("a", input => ({ result: c.arithmetic("subtract", input.price, site(input as never) as never), effects: [] })),
+      b: c.model("b", input => ({ result: c.arithmetic("subtract", input.price, site(input as never) as never), effects: [] })),
+    } });
+    let calls = 0;
+    c.verify(impl, { mutants: { counted: { off: () => ++calls * 0 } } });
+    expect(calls).toBe(2);
+  });
+
+  it("reads a condition replaced by a boolean as the choice settled that way", () => {
+    const Zero = c.behavior("zero", { input: c.variants("kind", { q: c.object({ vip: c.boolean() }) }), result: c.int().min(0).max(0), effects: c.variants("kind", {}) });
+    const impl = c.implement(Zero, { cases: { q: c.model("zero", q => ({ result: c.choose(c.mutationSite("cond", q.vip.$eq(true)), 0, 0), effects: [] })) } });
+    const withYes = c.implement(Zero, { cases: { q: c.model("zero", q => ({ result: c.choose(c.mutationSite("cond", q.vip.$eq(true).$and(q.vip.$eq(false))), 1, 0), effects: [] })) } });
+    expect(c.verify(impl, { mutants: { always: { cond: true } } }).mutants).toMatchObject([{ status: "survived" }]);
+    expect(c.verify(withYes, { mutants: { always: { cond: true } } }).mutants).toMatchObject([{ status: "killed" }]);
+  });
 });

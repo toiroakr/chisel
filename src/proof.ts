@@ -122,12 +122,12 @@ function partedProof(
 
 export function verify(implementation: AnyImplementation, options: VerifyOptions = {}): ProofReport {
   const { mutants, ...budgets } = options;
+  if (mutants !== undefined && implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
   const report = proved(implementation, budgets);
   return mutants === undefined ? report : { ...report, mutants: mutantsOf(implementation, mutants, budgets) };
 }
 
 function mutantsOf(implementation: AnyImplementation, declared: NonNullable<VerifyOptions["mutants"]>, budgets: VerifyOptions): readonly MutantProof[] {
-  if (implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
   const written = (decision: AnyImplementation["cases"][string]) => decision.kind === "rules" ? decision.runs ?? decision.expression : undefined;
   const sites = sitesOf(...Object.values(implementation.cases).map(written));
   for (const [name, replacements] of Object.entries(declared)) {
@@ -137,16 +137,23 @@ function mutantsOf(implementation: AnyImplementation, declared: NonNullable<Veri
       if (!sites.has(place)) throw new SpecificationError(`Mutant ${name} replaces ${place}, which the model does not declare as a mutation site (it declares: ${[...sites.keys()].join(", ") || "none"})`);
     }
   }
+  const original = proved(implementation, budgets);
   return Object.entries(declared).map(([name, replacements]): MutantProof => {
-    const cases = Object.fromEntries(Object.entries(implementation.cases).map(([tag, decision]) => {
-      const template = written(decision);
-      return [tag, template === undefined ? decision : { ...decision, runs: mutatedMachine({ update: template }, sites, replacements).update }];
-    }));
+    // One replacement over every case's model at once, so a replacement written as a function is handed each place's context once.
+    const templates = Object.values(implementation.cases).map(written);
+    const mutated = mutatedMachine({ update: templates }, sites, replacements).update as readonly unknown[];
+    const changed = new Set(templates.flatMap((template, index) => template !== undefined && mutated[index] !== template ? [index] : []));
+    const cases = Object.fromEntries(Object.entries(implementation.cases).map(([tag, decision], index) =>
+      [tag, changed.has(index) ? { ...decision, runs: mutated[index] } : decision]));
     const report = proved({ ...implementation, cases } as AnyImplementation, budgets);
-    const refuted = report.decisions.find(item => item.status === "refuted");
+    // Only the cases the mutant changed say anything of it: another case that is refuted or undetermined in the model itself would otherwise decide for it.
+    const at = [...changed];
+    if (at.some(index => original.decisions[index]?.status === "refuted")) return { name, status: "undetermined", reason: "The model itself is refuted where the mutant changes it, so the change cannot be told from it" };
+    const mine = at.map(index => report.decisions[index]!);
+    const refuted = mine.find(item => item.status === "refuted");
     if (refuted !== undefined) return { name, status: "killed", reason: refuted.reason, ...refuted.counterexample === undefined ? {} : { counterexample: refuted.counterexample } };
-    if (report.status === "verified") return { name, status: "survived", reason: "Every input keeps what the model is held to" };
-    return { name, status: "undetermined", reason: report.decisions.find(item => item.status === "undetermined")?.reason ?? "Not every input was tried" };
+    if (mine.length > 0 && mine.every(item => item.status === "verified")) return { name, status: "survived", reason: "Every input keeps what the model is held to" };
+    return { name, status: "undetermined", reason: mine.find(item => item.status === "undetermined")?.reason ?? "Not every input was tried" };
   });
 }
 
