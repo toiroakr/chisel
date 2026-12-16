@@ -9,7 +9,7 @@ import type { ProtocolRule } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
 import { feasibilityOf } from "./feasibility.js";
 import { feasibilityScope } from "./guard-borders.js";
-import { childrenOf, choicesOf, independentParts, localRoots, dependencyName, interpret, modelDependencyIssue, modelPaths, nodeOf, partTemplate, replaceChildren } from "./model.js";
+import { childrenOf, choicesOf, guardsOf, independentParts, localRoots, dependencyName, interpret, modelDependencyIssue, modelPaths, nodeOf, partTemplate, replaceChildren } from "./model.js";
 import type { Rule } from "./rule.js";
 import { selfTerm, conjuncts, describeRule, holds, isDecimal, isTerm, positionData, positionOf, positionTerm, pathsRead, termPaths, rootsRead, withDeps, measured } from "./rule.js";
 import type { Chain, Schema, AnySchema, AnyVariantsSchema, DecimalSchema, ArraySchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, EnumSchema, LiteralSchema } from "./schema.js";
@@ -142,9 +142,11 @@ function mutantsOf(implementation: AnyImplementation, declared: NonNullable<Veri
     // One replacement over every case's model at once, so a replacement written as a function is handed each place's context once.
     const templates = Object.values(implementation.cases).map(written);
     const mutated = mutatedMachine({ update: templates }, sites, replacements).update as readonly unknown[];
-    const changed = new Set(templates.flatMap((template, index) => template !== undefined && mutated[index] !== template ? [index] : []));
+    // A case is the mutant's when it holds a place the mutant names, even where the replacement is what the place already holds.
+    const named = new Set(Object.keys(replacements));
+    const changed = new Set(templates.flatMap((template, index) => template !== undefined && [...sitesOf(template).keys()].some(site => named.has(site)) ? [index] : []));
     const cases = Object.fromEntries(Object.entries(implementation.cases).map(([tag, decision], index) =>
-      [tag, changed.has(index) ? { ...decision, runs: mutated[index] } : decision]));
+      [tag, changed.has(index) ? { ...decision, runs: mutated[index], guards: guardsOf(mutated[index]) } : decision]));
     const report = proved({ ...implementation, cases } as AnyImplementation, budgets);
     // Only the cases the mutant changed say anything of it: another case that is refuted or undetermined in the model itself would otherwise decide for it.
     const at = [...changed];

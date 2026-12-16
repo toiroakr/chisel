@@ -86,4 +86,25 @@ describe("verify with mutants", () => {
     expect(c.verify(impl, { mutants: { always: { cond: true } } }).mutants).toMatchObject([{ status: "survived" }]);
     expect(c.verify(withYes, { mutants: { always: { cond: true } } }).mutants).toMatchObject([{ status: "killed" }]);
   });
+
+  it("refuses a boolean that replaces a rule inside and, or and not", () => {
+    const Zero = c.behavior("zero", { input: c.variants("kind", { q: c.object({ vip: c.boolean(), other: c.boolean() }) }), result: c.int().min(0).max(1), effects: c.variants("kind", {}) });
+    const impl = c.implement(Zero, { cases: { q: c.model("zero", q => ({ result: c.choose(c.mutationSite("cond", q.vip.$eq(true)).$and(q.other.$eq(true)), 1, 0), effects: [] })) } });
+    expect(() => c.verify(impl, { mutants: { always: { cond: true } } })).toThrow("A boolean replaces a rule inside and");
+  });
+
+  it("reads a replacement that puts back what the place holds as a mutant the model survives", () => {
+    const kept = c.implement(Price, { cases: { quote: c.model("price", quote => {
+      const place = c.choose(quote.vip.$eq(true), 1, 0);
+      return { result: c.arithmetic("subtract", quote.price, c.mutationSite("discount", place, place)), effects: [] };
+    }) } });
+    expect(c.verify(kept, { mutants: { "same place": { discount: (context: unknown) => context } } }).mutants).toMatchObject([{ status: "survived" }]);
+  });
+
+  it("finds a counterexample at a constant only the mutant writes", () => {
+    const Wide = c.behavior("wide", { input: c.variants("kind", { q: c.object({ n: c.int().min(0) }) }), result: c.int().min(0).max(1), effects: c.variants("kind", {}) });
+    const impl = c.implement(Wide, { cases: { q: c.model("wide", q => ({ result: c.mutationSite("pick", c.choose(q.n.$gt(1), 0, 0), q), effects: [] })) } });
+    const report = c.verify(impl, { mutants: { "bigger answer": { pick: (q: any) => c.choose(q.n.$gt(7777777), 2, 0) } } });
+    expect(report.mutants).toMatchObject([{ status: "killed", counterexample: { n: 7777778 } }]);
+  });
 });

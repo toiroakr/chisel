@@ -51,16 +51,23 @@ function variantsOf(rule: Rule): readonly { readonly changed: string; readonly r
 }
 
 // `rule` with `go` applied to the rules it is made of; the rule itself when none changes, so identity says whether anything did.
-function rebuiltRule(rule: Rule, go: (value: unknown) => unknown): Rule {
+function rebuiltRule(rule: Rule, goTo: (value: unknown) => unknown): Rule {
+  // A boolean settles a `choose` condition as a whole, but nothing reads one as a part of a rule: it would stand there as a rule of no kind, and hold of nothing.
+  const go = goTo;
+  const goRule = (value: unknown): unknown => {
+    const changed = goTo(value);
+    if (typeof changed === "boolean") throw new SpecificationError(`A boolean replaces a rule inside ${rule.kind}; write the rule it stands for, or replace the whole condition of the choice`);
+    return changed;
+  };
   switch (rule.kind) {
     case "and": case "or": {
-      const rules = rule.rules.map(part => go(part) as Rule);
+      const rules = rule.rules.map(part => goRule(part) as Rule);
       return rules.every((part, index) => part === rule.rules[index]) ? rule : conditionOf({ ...rule, rules });
     }
-    case "not": { const inner = go(rule.rule) as Rule; return inner === rule.rule ? rule : conditionOf({ ...rule, rule: inner }); }
+    case "not": { const inner = goRule(rule.rule) as Rule; return inner === rule.rule ? rule : conditionOf({ ...rule, rule: inner }); }
     case "all": case "any": {
       const of = go(rule.of) as typeof rule.of;
-      const each = go(rule.each) as Rule;
+      const each = goRule(rule.each) as Rule;
       return of === rule.of && each === rule.each ? rule : conditionOf({ ...rule, of, each });
     }
     case "compare": {
