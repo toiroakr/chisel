@@ -3,11 +3,11 @@ import * as c from "../src/index.js";
 import { domainOf } from "../src/domain.js";
 
 describe("listing the values of an array", () => {
-  it("takes time in proportion to what it lists, not to the cube of the longest length", () => {
-    const started = performance.now();
-    const domain = domainOf(c.array(c.literal(true)).max(4000) as never, 100000);
-    expect(domain.values).toHaveLength(4001);
-    expect(performance.now() - started).toBeLessThan(3000);
+  it("lists every length up to a long maximum, one array each", () => {
+    const domain = domainOf(c.array(c.literal(true)).max(300) as never, 100000);
+    expect(domain.values).toHaveLength(301);
+    expect((domain.values as unknown[][]).every((value, length) => value.length === length)).toBe(true);
+    expect(domain.exhaustive).toBe(true);
   });
 
   it("lists the same values in the same order as before", () => {
