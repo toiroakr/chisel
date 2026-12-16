@@ -1,4 +1,6 @@
 import { EvaluationLimit } from "./exact.js";
+import { SpecificationError } from "./errors.js";
+import { mutatedMachine, sitesOf } from "./mutate.js";
 import { provesNumeric, provesTemporal } from "./interval.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { brokenEnsures } from "./behavior.js";
@@ -22,9 +24,24 @@ export interface ConstructionProof {
   readonly reason: string;
   readonly counterexample?: unknown;
 }
+// A mutant is killed when some input makes the changed model break what the model is held to (the answer's schema, its clauses, its protocol), survives when no
+// input does, and is undetermined where the inputs could not all be tried.
+export interface MutantProof {
+  readonly name: string;
+  readonly status: "killed" | "survived" | "undetermined";
+  readonly reason: string;
+  readonly counterexample?: unknown;
+}
 export interface ProofReport {
   readonly status: "verified" | "refuted" | "undetermined";
   readonly decisions: readonly ConstructionProof[];
+  readonly mutants?: readonly MutantProof[];
+}
+export interface VerifyOptions {
+  readonly candidates?: number;
+  readonly ways?: number;
+  // Changes written by hand: each says what replaces the places the model named with `mutationSite`.
+  readonly mutants?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 // What a proof over the ways of a template holds them to: the answer to a schema, where given, with
 // the effects to theirs, and the clauses named.
@@ -103,13 +120,43 @@ function partedProof(
   return true;
 }
 
-export function verify(implementation: AnyImplementation, options: { readonly candidates?: number; readonly ways?: number } = {}): ProofReport {
+export function verify(implementation: AnyImplementation, options: VerifyOptions = {}): ProofReport {
+  const { mutants, ...budgets } = options;
+  const report = proved(implementation, budgets);
+  return mutants === undefined ? report : { ...report, mutants: mutantsOf(implementation, mutants, budgets) };
+}
+
+function mutantsOf(implementation: AnyImplementation, declared: NonNullable<VerifyOptions["mutants"]>, budgets: VerifyOptions): readonly MutantProof[] {
+  if (implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
+  const written = (decision: AnyImplementation["cases"][string]) => decision.kind === "rules" ? decision.runs ?? decision.expression : undefined;
+  const sites = sitesOf(...Object.values(implementation.cases).map(written));
+  for (const [name, replacements] of Object.entries(declared)) {
+    const places = Object.keys(replacements);
+    if (places.length === 0) throw new SpecificationError(`Mutant ${name} replaces no mutation site`);
+    for (const place of places) {
+      if (!sites.has(place)) throw new SpecificationError(`Mutant ${name} replaces ${place}, which the model does not declare as a mutation site (it declares: ${[...sites.keys()].join(", ") || "none"})`);
+    }
+  }
+  return Object.entries(declared).map(([name, replacements]): MutantProof => {
+    const cases = Object.fromEntries(Object.entries(implementation.cases).map(([tag, decision]) => {
+      const template = written(decision);
+      return [tag, template === undefined ? decision : { ...decision, runs: mutatedMachine({ update: template }, sites, replacements).update }];
+    }));
+    const report = proved({ ...implementation, cases } as AnyImplementation, budgets);
+    const refuted = report.decisions.find(item => item.status === "refuted");
+    if (refuted !== undefined) return { name, status: "killed", reason: refuted.reason, ...refuted.counterexample === undefined ? {} : { counterexample: refuted.counterexample } };
+    if (report.status === "verified") return { name, status: "survived", reason: "Every input keeps what the model is held to" };
+    return { name, status: "undetermined", reason: report.decisions.find(item => item.status === "undetermined")?.reason ?? "Not every input was tried" };
+  });
+}
+
+function proved(implementation: AnyImplementation, options: { readonly candidates?: number; readonly ways?: number } = {}): ProofReport {
   const candidates = options.candidates ?? 4096, ways = options.ways ?? 10000;
   for (const limit of [candidates, ways]) if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Proof budgets must be positive safe integers");
   if (implementation.pipeline) {
     const [first, second] = implementation.pipeline;
     const boundary = pipelineBoundary(first, second, candidates);
-    return summarize([...implementation.pipeline.flatMap(stage => verify(stage, options).decisions), boundary]);
+    return summarize([...implementation.pipeline.flatMap(stage => proved(stage, options).decisions), boundary]);
   }
   if (implementation.external) return summarize([{ decision: implementation.behavior.name, status: "undetermined", reason: "External implementation has no inspectable body" }]);
   const definition = implementation.behavior;
