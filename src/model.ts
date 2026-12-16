@@ -5,7 +5,7 @@ import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom
 import type { Rounding } from "./exact.js";
 import type { AnyBehavior, Execution, RulesDecision, Branch } from "./behavior.js";
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
-import { DEPS, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
+import { DEPS, compare, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
 import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema.js";
 import type { Step } from "./ways.js";
@@ -155,7 +155,7 @@ export function localRoots(value: unknown): readonly string[] {
 export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
 export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
-  return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition, yes, no });
+  return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition: isTerm(condition) ? compare("==", condition, true) : condition, yes, no });
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });
@@ -327,6 +327,39 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
   }
   visit(template);
   return nodes;
+}
+// A condition left where a value is expected is the boolean it holds as: `{ big: state.a.$gte(2) }` is `{ big: choose(state.a.$gte(2), true, false) }`.
+// Only a rule the builders made counts (they carry `$and`), so a plain value that happens to have a `kind` key is left alone, and the
+// condition of a `choose` stays a condition. A node or an object is rebuilt only where something under it changed, and a part that is
+// shared is rebuilt once, so the template keeps its shape and its size.
+export function conditionsAsBooleans(template: unknown): unknown {
+  const done = new Map<unknown, unknown>();
+  function read(value: unknown): unknown {
+    if (typeof value !== "object" || value === null || isTerm(value) || atom(value)) return value;
+    if (done.has(value)) return done.get(value);
+    const result = rebuilt(value);
+    done.set(value, result);
+    return result;
+  }
+  function rebuilt(value: object): unknown {
+    if (typeof (value as { $and?: unknown }).$and === "function") return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
+    const node = nodeOf(value);
+    if (node?.kind === "bind") return changed(value, [node.value, node.body], ([next, body]) => expression({ ...node, value: next, body }));
+    if (node?.kind === "map") return changed(value, [node.values, node.body], ([values, body]) => expression({ ...node, values, body }));
+    if (node?.kind === "fold") return changed(value, [node.values, node.initial, node.body], ([values, initial, body]) => expression({ ...node, values, initial, body }));
+    if (node?.kind === "call") return changed(value, [node.input], ([input]) => expression({ ...node, input }));
+    if (node?.kind === "choose") return changed(value, [node.yes, node.no], ([yes, no]) => expression({ ...node, yes, no }));
+    if (node?.kind === "construct") return changed(value, [node.value], ([next]) => expression({ ...node, value: next }));
+    if (node?.kind === "operation" || node?.kind === "temporal") return changed(value, [node.left, node.right], ([left, right]) => expression({ ...node, left, right }));
+    if (Array.isArray(value)) return changed(value, value, next => next);
+    const entries = Object.entries(value);
+    return changed(value, entries.map(([, child]) => child), next => Object.fromEntries(entries.map(([key], index) => [key, next[index]])));
+  }
+  function changed(original: unknown, children: readonly unknown[], build: (children: unknown[]) => unknown): unknown {
+    const next = children.map(read);
+    return next.every((child, index) => child === children[index]) ? original : build(next);
+  }
+  return read(template);
 }
 export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), remaining = { value: 10000 }): unknown {
   if (--remaining.value < 0) throw new Error("Model declaration exceeds 10000 nodes");

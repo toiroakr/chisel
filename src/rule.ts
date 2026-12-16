@@ -354,8 +354,9 @@ export function withDeps(input: unknown, deps: unknown): unknown {
     : { ...input, [DEPS]: deps, [INPUT]: input };
 }
 
-export function rootTerm<T>(key: string): TermOf<T> {
-  return termAt([key], "value") as TermOf<T>;
+// `spread` lists the fields `{ ...term }` brings, or throws the refusal a state with no fixed fields gives: a term holds no value, so it cannot name its fields itself.
+export function rootTerm<T>(key: string, spread?: () => readonly string[]): TermOf<T> {
+  return termAt([key], "value", spread) as TermOf<T>;
 }
 
 export function termPaths(rule: Rule): readonly (readonly string[])[] {
@@ -885,7 +886,7 @@ export const OPERATORS: Readonly<Record<string, Operator>> = {
   ne: "!=",
 };
 
-function termAt(path: readonly string[], measure: Measure): Term<unknown> {
+function termAt(path: readonly string[], measure: Measure, spread?: () => readonly string[]): Term<unknown> {
   const data: PositionTermData = { kind: "position", path, measure };
   const self: Term<unknown> = new Proxy({} as Term<unknown>, {
     get: (_target, key) => {
@@ -931,6 +932,13 @@ function termAt(path: readonly string[], measure: Measure): Term<unknown> {
       }
     },
     has: (_target, key) => key === TERM,
+    ...spread === undefined ? {} : {
+      ownKeys: () => [...spread()],
+      getOwnPropertyDescriptor: (_target: Term<unknown>, key: string | symbol) =>
+        typeof key === "string" && spread().includes(key)
+          ? { value: termAt([...path, key], "value"), enumerable: true, configurable: true, writable: true }
+          : undefined,
+    },
   });
   return self;
 }

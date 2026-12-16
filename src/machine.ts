@@ -3,7 +3,7 @@
 // the code that runs. Completeness requires a finite command domain.
 import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
-import { childrenOf, interpret, nodeOf } from "./model.js";
+import { childrenOf, conditionsAsBooleans, interpret, nodeOf } from "./model.js";
 import type { Template } from "./model.js";
 import { fast } from "./fast.js";
 import { registerAt } from "./at-term.js";
@@ -67,6 +67,15 @@ export interface Machine<State, Command> {
   readonly update: MachineCommand<State, Command>;
 }
 
+// What `{ ...state }` brings into an update: the fields the state schema declares, so every analysis reads the update as if each were written out.
+function fieldsOf(name: string, state: Schema<unknown>): readonly string[] {
+  const shape = (state as { readonly kind?: string; readonly shape?: object });
+  if (shape.kind !== "object" || shape.shape === undefined) {
+    throw new SpecificationError(`Machine ${name} spreads its state, which is a sum or not an object: the fields of a sum depend on the case, so write each field out`);
+  }
+  return Object.keys(shape.shape);
+}
+
 export function machine<State, Command>(name: string, definition: {
   // What the machine is, drawn as the title of its state diagram and written under its heading by `chisel docs`.
   readonly description?: string;
@@ -88,7 +97,7 @@ export function machine<State, Command>(name: string, definition: {
   if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
-  const update = definition.update(rootTerm<State>("state"), rootTerm<Command>("command"));
+  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", () => fieldsOf(name, definition.state)), rootTerm<Command>("command"))) as MachineCommand<State, Command>;
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;
