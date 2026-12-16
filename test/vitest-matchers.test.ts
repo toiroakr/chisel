@@ -128,4 +128,8 @@ describe("what a limit leaves out", () => {
     expect(text).toContain("update threw");
     expect(text).toMatch(/commands:[\s\S]*amount: 2/);
   });
+
+  it("refuses a truncated report instead of passing it as held", () => {
+    expect(() => expect({ status: "held", states: 0 } as never).toBeHeld()).toThrow("a checkMachine report");
+  });
 });

@@ -63,7 +63,7 @@ export function whyMachineBroken(report: MachineReport<unknown, unknown>): strin
   ].join("\n");
 }
 
-const isMachineReport = (value: unknown): value is MachineReport<unknown, unknown> => ["held", "broken", "undetermined"].includes((value as { status?: unknown } | null)?.status as string) && typeof (value as { states?: unknown }).states === "number";
+const isMachineReport = (value: unknown): value is MachineReport<unknown, unknown> => ["held", "broken", "undetermined"].includes((value as { status?: unknown } | null)?.status as string) && typeof (value as { states?: unknown }).states === "number" && typeof (value as { transitions?: unknown }).transitions === "number";
 const MEANING = {
   gap: "every property still holds with the change: a property is missing, or the change is not one the model must refuse",
   equivalent: "it reaches the same states by the same transitions as the original, so it changes nothing: the replacement was probably written wrong",
