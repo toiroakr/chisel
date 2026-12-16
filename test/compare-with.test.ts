@@ -118,4 +118,8 @@ describe("compareWith", () => {
     const answer: { outcome: string } = report.mismatches[0]?.actual ?? { outcome: "" };
     expect(answer.outcome).toBeDefined();
   });
+
+  it("refuses a where that answers a promise, which would hold for every input", () => {
+    expect(() => compareWith(agreeing, { reference: real as never, project: project as never, where: (async () => false) as never })).toThrow("where answered a promise");
+  });
 });

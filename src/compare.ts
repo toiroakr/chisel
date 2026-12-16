@@ -66,7 +66,7 @@ export function compareWith<B extends AnyBehavior, Answer>(
   let compared = 0;
   for (const value of domain.values) {
     const input = value as BehaviorInput<B>;
-    if (options.where !== undefined && !options.where(input)) continue;
+    if (options.where !== undefined && !settled(options.where(input), "where", input)) continue;
     compared += 1;
     try {
       const result = performSync(implementation, input, options.deps).result;
