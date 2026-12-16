@@ -175,8 +175,8 @@ describe("a condition inside an effect", () => {
   const build = (written: boolean) => c.machine("effected", {
     state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1, big: false }],
     update: state => ({
-      effects: [c.effect("store", { a: state.a, big: (written ? c.choose(state.a.$gte(2), true, false) : state.a.$gte(2)) as never })],
-    }) as never,
+      effects: [c.effect("store", { a: state.a, big: written ? c.choose(state.a.$gte(2), true, false) : state.a.$gte(2) })],
+    }),
   });
   it("is still an effect, so the TLA+ translation reads it as the written choose does", async () => {
     const [short, written] = [build(false), build(true)];

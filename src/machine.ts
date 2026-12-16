@@ -32,8 +32,8 @@ const RECORDS = ((globalThis as Record<symbol, unknown>)[Symbol.for("chisel.effe
 export const copiedEffectRecord = (original: object, copy: object): void => { if (RECORDS.has(original)) RECORDS.add(copy); };
 export const isEffectRecord = (value: unknown): boolean => typeof value === "object" && value !== null && RECORDS.has(value);
 
-export function effect<State>(name: string, state: Template<NoInfer<State>>, options: {
-  readonly failure?: Template<NoInfer<State>>;
+export function effect<State>(name: string, state: Template<WithConditions<NoInfer<State>>>, options: {
+  readonly failure?: Template<WithConditions<NoInfer<State>>>;
   readonly ifUnchanged?: boolean;
   readonly writes?: readonly string[];
 } = {}): Template<Effect<State>> {
@@ -57,10 +57,13 @@ export type MachineCommand<State, Command> = Template<{
 
 // A `boolean` field of what an update writes also takes a condition, which is read as the boolean it holds as. Only the update's own return type says so:
 // widening `Template` itself would make `Machine<State, Command>` stop being assignable to `Machine<State, unknown>` everywhere a machine is handed on.
-type WithConditions<T> = T extends boolean ? T | Rule : T extends readonly (infer E)[] ? readonly WithConditions<E>[] : T extends object ? { readonly [K in keyof T]: WithConditions<T[K]> } : T;
+export type WithConditions<T> = T extends boolean ? T | Rule : T extends readonly (infer E)[] ? readonly WithConditions<E>[] : T extends object ? { readonly [K in keyof T]: WithConditions<T[K]> } : T;
 export type WrittenUpdate<State, Command> = MachineCommand<State, Command> | Template<{
   readonly state: WithConditions<State>;
-  readonly commands?: readonly Command[];
+  readonly commands?: readonly WithConditions<Command>[];
+} | {
+  readonly effects: readonly Effect<State>[];
+  readonly commands?: readonly WithConditions<Command>[];
 }>;
 
 export interface Machine<State, Command> {
