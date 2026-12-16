@@ -152,9 +152,9 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Term<boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose(condition: boolean | Rule | Term<boolean>, yes: unknown, no: unknown): unknown {
   return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition: isTerm(condition) ? compare("==", condition, true) : condition, yes, no });
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
@@ -331,8 +331,9 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
 // A condition left where a value is expected is the boolean it holds as: `{ big: state.a.$gte(2) }` is `{ big: choose(state.a.$gte(2), true, false) }`.
 // Only a rule the builders made counts (they carry `$and`), so a plain value that happens to have a `kind` key is left alone, and the
 // condition of a `choose` stays a condition. A node or an object is rebuilt only where something under it changed, and a part that is
-// shared is rebuilt once, so the template keeps its shape and its size.
-export function conditionsAsBooleans(template: unknown): unknown {
+// shared is rebuilt once, so the template keeps its shape and its size. `rebuiltObject` hears of each plain object rebuilt, for a caller
+// that tells some of them apart by identity (the records `effect` makes).
+export function conditionsAsBooleans(template: unknown, rebuiltObject?: (original: object, copy: object) => void): unknown {
   const done = new Map<unknown, unknown>();
   function read(value: unknown): unknown {
     if (typeof value !== "object" || value === null || isTerm(value) || atom(value)) return value;
@@ -353,7 +354,11 @@ export function conditionsAsBooleans(template: unknown): unknown {
     if (node?.kind === "operation" || node?.kind === "temporal") return changed(value, [node.left, node.right], ([left, right]) => expression({ ...node, left, right }));
     if (Array.isArray(value)) return changed(value, value, next => next);
     const entries = Object.entries(value);
-    return changed(value, entries.map(([, child]) => child), next => Object.fromEntries(entries.map(([key], index) => [key, next[index]])));
+    return changed(value, entries.map(([, child]) => child), next => {
+      const copy = Object.fromEntries(entries.map(([key], index) => [key, next[index]]));
+      rebuiltObject?.(value, copy);
+      return copy;
+    });
   }
   function changed(original: unknown, children: readonly unknown[], build: (children: unknown[]) => unknown): unknown {
     const next = children.map(read);

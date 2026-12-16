@@ -8,7 +8,7 @@ import type { Template } from "./model.js";
 import { fast } from "./fast.js";
 import { registerAt } from "./at-term.js";
 import { copyOf, rootTerm } from "./rule.js";
-import type { TermOf } from "./rule.js";
+import type { Rule, TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
 
 // An effect names a write to something outside the machine and the state the machine is
@@ -29,6 +29,7 @@ export interface Effect<State> {
 
 // The records `effect` makes, told apart from a state or command that happens to hold `kind: "effect"`: by being one of these, and no field a user's value may carry. Kept on the global object since a specification is loaded in a module graph of its own.
 const RECORDS = ((globalThis as Record<symbol, unknown>)[Symbol.for("chisel.effect.records")] ??= new WeakSet<object>()) as WeakSet<object>;
+export const copiedEffectRecord = (original: object, copy: object): void => { if (RECORDS.has(original)) RECORDS.add(copy); };
 export const isEffectRecord = (value: unknown): boolean => typeof value === "object" && value !== null && RECORDS.has(value);
 
 export function effect<State>(name: string, state: Template<NoInfer<State>>, options: {
@@ -51,6 +52,14 @@ export type MachineCommand<State, Command> = Template<{
   readonly commands?: readonly Command[];
 } | {
   readonly effects: readonly Effect<State>[];
+  readonly commands?: readonly Command[];
+}>;
+
+// A `boolean` field of what an update writes also takes a condition, which is read as the boolean it holds as. Only the update's own return type says so:
+// widening `Template` itself would make `Machine<State, Command>` stop being assignable to `Machine<State, unknown>` everywhere a machine is handed on.
+type WithConditions<T> = T extends boolean ? T | Rule : T extends readonly (infer E)[] ? readonly WithConditions<E>[] : T extends object ? { readonly [K in keyof T]: WithConditions<T[K]> } : T;
+export type WrittenUpdate<State, Command> = MachineCommand<State, Command> | Template<{
+  readonly state: WithConditions<State>;
   readonly commands?: readonly Command[];
 }>;
 
@@ -87,7 +96,7 @@ export function machine<State, Command>(name: string, definition: {
   // `derive` names fields of the state that are computed from the drawn ones instead of drawn (`derive: { tables: s => s.h.$at(s.cp) }`): `schema` stays the whole state, the
   // derived fields are left out of the draw and of the candidate count, each is set from the drawn fields, and `where` is checked on the full start.
   readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown; readonly derive?: { readonly [K in keyof State]?: (drawn: TermOf<State>) => Template<State[K]> } };
-  readonly update: (state: TermOf<State>, command: TermOf<Command>) => MachineCommand<State, Command>;
+  readonly update: (state: TermOf<State>, command: TermOf<Command>) => WrittenUpdate<State, Command>;
 }): Machine<State, Command> {
   registerAt();
   if (Object.hasOwn(definition, "invariants") || Object.hasOwn(definition, "transitions")) {
@@ -97,7 +106,7 @@ export function machine<State, Command>(name: string, definition: {
   if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
-  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", () => fieldsOf(name, definition.state)), rootTerm<Command>("command"))) as MachineCommand<State, Command>;
+  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", () => fieldsOf(name, definition.state)), rootTerm<Command>("command")), copiedEffectRecord) as MachineCommand<State, Command>;
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;

@@ -153,3 +153,35 @@ describe("a boolean field given to the combinators", () => {
     expect(report.status).toBe("held");
   });
 });
+
+describe("what the types accept", () => {
+  const Flags = c.object({ a: c.int(), big: c.boolean(), note: c.string().optional() });
+  it("takes a condition for a boolean field, and a boolean field for choose, without a cast", () => {
+    const machine = c.machine("typed", {
+      state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1, big: false }],
+      update: state => ({ state: { a: state.a, big: state.a.$gte(2), ...{} } }),
+    });
+    const chosen = c.machine("typed-choose", {
+      state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1, big: true }],
+      update: state => ({ state: { a: c.choose(state.big, 1, 0), big: state.big } }),
+    });
+    expect(c.runMachine(machine, { a: 3, big: false }, "go").state).toStrictEqual({ a: 3, big: true });
+    expect(c.runMachine(chosen, { a: 5, big: false }, "go").state).toStrictEqual({ a: 0, big: false });
+  });
+});
+
+describe("a condition inside an effect", () => {
+  const Flags = c.object({ a: c.int().min(0).max(3), big: c.boolean() });
+  const build = (written: boolean) => c.machine("effected", {
+    state: Flags, command: c.enum(["go"] as const), initial: [{ a: 1, big: false }],
+    update: state => ({
+      effects: [c.effect("store", { a: state.a, big: (written ? c.choose(state.a.$gte(2), true, false) : state.a.$gte(2)) as never })],
+    }) as never,
+  });
+  it("is still an effect, so the TLA+ translation reads it as the written choose does", async () => {
+    const [short, written] = [build(false), build(true)];
+    const verdict = async (machine: typeof short) => (await v.checkMachineTla(v.specifyMachine(machine, { invariants: [] }))).status;
+    expect(await verdict(written)).toBe("held");
+    expect(await verdict(short)).toBe("held");
+  });
+});
