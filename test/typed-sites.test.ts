@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+
+const Step = c.object({ n: c.int().min(0).max(3) });
+const below3 = v.invariant<{ n: number }>("n stays below 3", state => state.n.$lt(3));
+
+describe("a mutation site declared once, with the type of its context", () => {
+  const target = c.site<{ to: number }>("next");
+  const stepping = v.specifyMachine(c.machine("stepping", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+    update: state => ({ state: c.choose(state.n.$eq(0), target({ n: 1 as const }, { to: 1 }),
+      c.choose(state.n.$eq(1), target({ n: 2 as const }, { to: 2 }), state)) }) as never }), { invariants: [below3] });
+
+  it("names the place like mutationSite does and hands the replacement the context written beside it", () => {
+    const own = v.checkMachine(stepping, { mutants: { "keeps its own target": c.mutant(target, context => ({ n: context.to })) } });
+    expect(own.mutants).toMatchObject([{ description: "keeps its own target", status: "equivalent" }]);
+    const jump = v.checkMachine(stepping, { mutants: { "jumps to three": c.mutant(target, () => ({ n: 3 })) } });
+    expect(jump.mutants).toMatchObject([{ description: "jumps to three", status: "killed" }]);
+  });
+
+  it("takes the type of the context from the site, so a mutant needs no interface of its own", () => {
+    c.mutant(target, context => ({ n: context.to }));
+    // @ts-expect-error `to` is a number, so it has no `length`
+    c.mutant(target, context => context.to.length);
+    // @ts-expect-error the context has no field `from`
+    c.mutant(target, context => context.from);
+  });
+
+  it("is refused where the context does not match, before the machine is built", () => {
+    // @ts-expect-error this site declares a context, so a place must give one
+    target({ n: 1 as const });
+    const none = c.site("plain");
+    expect(() => none({ n: 1 })).not.toThrow();
+    // @ts-expect-error this site declares no context
+    none({ n: 2 }, { to: 1 });
+  });
+
+  it("is the name a mutant replaces, so two sites cannot be mixed up", () => {
+    expect(target.siteName).toBe("next");
+    expect(c.mutant(target, () => ({ n: 3 }))).toStrictEqual({ next: expect.any(Function) });
+  });
+
+  it("composes several sites into one mutant by spreading", () => {
+    const other = c.site("again");
+    const twice = v.specifyMachine(c.machine("twice", { state: Step, command: c.enum(["go"] as const), initial: [{ n: 0 }],
+      update: state => ({ state: c.choose(state.n.$eq(0), target({ n: 1 as const }, { to: 1 }), other({ n: 0 as const })) }) as never }), { invariants: [below3] });
+    const report = v.checkMachine(twice, { mutants: { both: { ...c.mutant(target, () => ({ n: 3 })), ...c.mutant(other, () => ({ n: 0 })) } } });
+    expect(report.mutants).toMatchObject([{ description: "both", status: "killed" }]);
+  });
+});

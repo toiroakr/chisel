@@ -54,3 +54,22 @@ export const siteOf = (value: unknown): Place | undefined => {
   const key = siteKey(value);
   return key === undefined ? undefined : places().get(key);
 };
+
+// What `site` returns: `mutationSite` under a name fixed once, whose `context` is typed. A site that declares no context takes none.
+export interface Site<Context> {
+  <T>(template: T, ...context: [Context] extends [undefined] ? [] : [Context]): T;
+  readonly siteName: string;
+}
+
+// Declares a site once, with the type of the context its places hand a replacement, and is used on both sides: in the machine (`scriptSite(value, { before, after })`) and in
+// the mutant (`mutant(scriptSite, ({ before, after }) => …)`), so the mutant's argument is typed by the declaration instead of an interface written beside each mutant.
+export function site<Context = undefined>(name: string): Site<Context> {
+  const place = (template: unknown, context?: unknown) => mutationSite(name, template, context);
+  return Object.assign(place, { siteName: name }) as unknown as Site<Context>;
+}
+
+// One entry of a mutant (`checkMachine(specification, { mutants: { "script after commit": mutant(scriptSite, …) } })`): `replacement` for the places of `declared`, a function
+// of their context or the value itself. Spread several to replace several sites in one mutant.
+export function mutant<Context>(declared: Site<Context>, replacement: ((context: Context) => unknown) | object): Readonly<Record<string, unknown>> {
+  return { [declared.siteName]: replacement };
+}
