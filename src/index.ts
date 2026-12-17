@@ -33,6 +33,7 @@ export type {
   AnyVariantsSchema,
   ArraySchema,
   Infer,
+  SchemaTerms,
   InferShape,
   DateSchema,
   DateTimeSchema,
@@ -56,6 +57,8 @@ export type {
 export type { Comparable, Condition, InvariantRule, Operand, Operator, Rule, Term, TermOf } from "./rule.js";
 export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js";
 export { fields, at } from "./fields.js";
+export { compareWith } from "./compare.js";
+export type { CompareOptions, ComparisonReport, Mismatch } from "./compare.js";
 export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
 
@@ -206,7 +209,7 @@ export { verify } from "./proof.js";
 export { checkProtocol } from "./conformance.js";
 export type { EffectApi, ProtocolFailure, ProtocolOptions, ProtocolReport } from "./conformance.js";
 export type { ProtocolRule } from "./protocol.js";
-export type { ConstructionProof, ProofReport } from "./proof.js";
+export type { ConstructionProof, MutantProof, ProofReport, VerifyOptions } from "./proof.js";
 
 export { Rational, INT64_MIN, INT64_MAX } from "./exact.js";
 export { int64, rational } from "./schema.js";
