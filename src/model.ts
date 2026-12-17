@@ -5,7 +5,7 @@ import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom
 import type { Rounding } from "./exact.js";
 import type { AnyBehavior, Execution, RulesDecision, Branch } from "./behavior.js";
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
-import { DEPS, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
+import { DEPS, compare, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
 import { IS } from "./is-key.js";
 import type { Is } from "./is.js";
@@ -156,12 +156,12 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
-export function choose(given: boolean | Rule | Is | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
+export function choose(given: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
   const condition = typeof given === "object" && given !== null && IS in given ? (given as Is)[IS](selfTerm()) : given;
-  const settled = nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
+  const settled = isTerm(condition) ? compare("==", condition, true) : nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
   return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
@@ -376,6 +376,57 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
 // Set by `mutationSite` the first time a place is named, not imported: a bundle that only runs a model must not carry the code that names places.
 let carrySite: ((from: unknown, to: unknown) => void) | undefined;
 export const carrySitesWith = (carry: (from: unknown, to: unknown) => void): void => { carrySite = carry; };
+// A condition left where a value is expected is the boolean it holds as: `{ big: state.a.$gte(2) }` is `{ big: choose(state.a.$gte(2), true, false) }`.
+// A rule counts by carrying `$and` or by the `kind` and fields it names (a copy such as `{ ...rule }` loses the non-enumerable `$and`, as `conditioned` and
+// `isRuleOnly` also allow for); a state that merely has a `kind` field is left alone, and the
+// condition of a `choose` stays a condition. A node or an object is rebuilt only where something under it changed, and a part that is
+// shared is rebuilt once, so the template keeps its shape and its size. `rebuiltObject` hears of each plain object rebuilt, for a caller
+// that tells some of them apart by identity (the records `effect` makes).
+// What each kind of rule holds, so that a value counts as a copied rule only when it holds exactly that (and the `name` a rule may carry): a state
+// with `kind: "all"` and a field of its own is data, not a rule.
+const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  compare: ["operator", "left", "right"], relation: ["relation", "subject", "other"], all: ["of", "element", "each"], any: ["of", "element", "each"],
+  and: ["rules"], or: ["rules"], not: ["rule"],
+};
+const isRuleCopy = (value: object): boolean => {
+  const fields = RULE_FIELDS[(value as { kind?: string }).kind ?? ""];
+  return fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
+};
+export function conditionsAsBooleans(template: unknown, rebuiltObject?: (original: object, copy: object) => void): unknown {
+  const done = new Map<unknown, unknown>();
+  function read(value: unknown): unknown {
+    if (typeof value !== "object" || value === null || isTerm(value) || atom(value)) return value;
+    if (done.has(value)) return done.get(value);
+    const result = rebuilt(value);
+    done.set(value, result);
+    return result;
+  }
+  function rebuilt(value: object): unknown {
+    const node = nodeOf(value);
+    if (typeof (value as { $and?: unknown }).$and === "function" || (node === undefined && isRuleCopy(value))) {
+      return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
+    }
+    if (node?.kind === "bind") return changed(value, [node.value, node.body], ([next, body]) => expression({ ...node, value: next, body }));
+    if (node?.kind === "map") return changed(value, [node.values, node.body], ([values, body]) => expression({ ...node, values, body }));
+    if (node?.kind === "fold") return changed(value, [node.values, node.initial, node.body], ([values, initial, body]) => expression({ ...node, values, initial, body }));
+    if (node?.kind === "call") return changed(value, [node.input], ([input]) => expression({ ...node, input }));
+    if (node?.kind === "choose") return changed(value, [node.yes, node.no], ([yes, no]) => expression({ ...node, yes, no }));
+    if (node?.kind === "construct") return changed(value, [node.value], ([next]) => expression({ ...node, value: next }));
+    if (node?.kind === "operation" || node?.kind === "temporal") return changed(value, [node.left, node.right], ([left, right]) => expression({ ...node, left, right }));
+    if (Array.isArray(value)) return changed(value, value, next => next);
+    const entries = Object.entries(value);
+    return changed(value, entries.map(([, child]) => child), next => {
+      const copy = Object.fromEntries(entries.map(([key], index) => [key, next[index]]));
+      rebuiltObject?.(value, copy);
+      return copy;
+    });
+  }
+  function changed(original: unknown, children: readonly unknown[], build: (children: unknown[]) => unknown): unknown {
+    const next = children.map(read);
+    return next.every((child, index) => child === children[index]) ? original : build(next);
+  }
+  return read(template);
+}
 export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), remaining = { value: 10000 }): unknown {
   const built = rebuiltTemplate(value, ancestors, remaining);
   if (built !== value) carrySite?.(value, built);
