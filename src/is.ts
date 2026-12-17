@@ -27,7 +27,7 @@ export interface Is {
 // A list names several conditions, any of which holds.
 export function is<Input = Record<string, unknown>>(facts: Facts<Input> | readonly Facts<Input>[]): Is {
   const alternatives = (Array.isArray(facts) ? facts : [facts]) as readonly Readonly<Record<string, unknown>>[];
-  if (alternatives.length === 0) throw new Error("c.is names no field, so it would hold of every input");
+  if (alternatives.length === 0) throw new Error("c.is names no condition, so nothing would match it");
   alternatives.forEach(emptyRefused);
   const each = (named: Readonly<Record<string, unknown>>, root: Equal) => join(false, readings(named, root), rules => conditionOf({ kind: "and", rules }));
   return Object.freeze({ [IS]: (root: object) => join(true, alternatives.map(named => each(named, root as Equal)), rules => conditionOf({ kind: "or", rules })) });

@@ -179,7 +179,8 @@ describe("clause.only, c.oneOf as an answer, and c.is over a list", () => {
     expect(() => perform("conflict", workspace)).toThrow(/a conflict needs another app id or an application owner/);
   });
 
-  it("refuses c.is([]) as it refuses c.is({}), since nothing would match it", () => {
-    expect(() => c.is([])).toThrow(/c.is names no field/);
+  it("refuses c.is([]), since nothing would match it, as it refuses c.is({}), which everything would", () => {
+    expect(() => c.is([])).toThrow(/c.is names no condition/);
+    expect(() => c.is({})).toThrow(/c.is names no field/);
   });
 });
