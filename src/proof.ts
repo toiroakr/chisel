@@ -3,7 +3,8 @@ import { SpecificationError } from "./errors.js";
 import { mutatedMachine, sitesOf } from "./mutate.js";
 import { provesNumeric, provesTemporal } from "./interval.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
-import { brokenEnsures, refuseOlderKinds } from "./behavior.js";
+import { brokenEnsures, performExecutionSync, refuseOlderKinds } from "./behavior.js";
+import { isPromiseLike } from "./data.js";
 import { brokenProtocol } from "./protocol.js";
 import type { ProtocolRule } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
@@ -173,6 +174,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
   const definition = implementation.behavior;
   const decisions: ConstructionProof[] = [];
   for (const [tag, decision] of Object.entries(implementation.cases)) {
+    if (decision.kind === "callback") { decisions.push(ranOnEveryInput(implementation, tag, decision, candidates)); continue; }
     if (decision.kind !== "model" || decision.expression === undefined) {
       decisions.push({ decision: decision.kind === "todo" ? tag : decision.id, status: "undetermined", reason: "Use model() to make all constructions and decisions inspectable" });
       continue;
@@ -253,6 +255,38 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     decisions.push({ ...base, status: proven ? "verified" : "undetermined", reason: proven ? "Every construction and postcondition follows from the input, path conditions, and dependency contracts" : budget.remaining < 0 ? `Proof exceeds ${ways} paths` : "Universal construction safety could not be proved from the available contracts and conditions" });
   }
   return summarize(decisions);
+}
+// A function has no expression to prove over, so it is run: on every input its case takes where they can all be listed, which is a proof by exhaustion, and otherwise
+// only on those listed, which can refute but never verify. What it is held to is what `perform` holds it to (the answer's schema, the clauses, the protocol), by `perform` itself.
+function ranOnEveryInput(implementation: AnyImplementation, tag: string, decision: Extract<AnyImplementation["cases"][string], { readonly kind: "callback" }>, candidates: number): ConstructionProof {
+  const definition = implementation.behavior;
+  const base = { decision: decision.id };
+  const called = Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes !== "nothing").map(([name]) => name);
+  if (called.length > 0) return { ...base, status: "undetermined", reason: `A function is run on values only, and ${called.join(", ")} must be called: use model() to make the decision inspectable` };
+  const valued = Object.keys(definition.dependencies).length > 0;
+  const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).map(([name, dependency]) => [name, dependency.output]))) }), candidates, []);
+  // The answer a promise stands for cannot be told by running it, and a rejection left alone would end the process as unhandled.
+  let promised = false;
+  const watched = { ...implementation, cases: { ...implementation.cases, [tag]: { ...decision, run: (input: never, deps: never) => {
+    const answer = decision.run(input, deps);
+    if (isPromiseLike(answer)) { promised = true; Promise.resolve(answer).catch(() => undefined); }
+    return answer;
+  } } } } as AnyImplementation;
+  const undecided = { ...base, status: "undetermined" as const, reason: "A function that answers a promise cannot be run to its answer here: use perform, which awaits it" };
+  for (const candidate of domain.values) {
+    const { input, deps } = candidate as { input: unknown; deps: unknown };
+    if (tagOf(definition.input, input) !== tag) continue;
+    try {
+      performExecutionSync(watched, input as never, (valued ? deps : undefined) as never);
+    } catch (error) {
+      if (promised) return undecided;
+      return { ...base, status: "refuted", reason: error instanceof Error ? error.message : String(error), counterexample: valued ? { input, deps } : input };
+    }
+    if (promised) return undecided;
+  }
+  return domain.exhaustive
+    ? { ...base, status: "verified", reason: "Every valid input was run" }
+    : { ...base, status: "undetermined", reason: `The inputs of ${definition.name} cannot all be listed within ${candidates} candidates, and a function has nothing to prove the rest from` };
 }
 function containsCalls(value: unknown): boolean {
   return nodeOf(value)?.kind === "call" || childrenOf(value).some(containsCalls);
