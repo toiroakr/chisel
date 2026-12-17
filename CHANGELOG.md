@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.8.4
+
+### Patch Changes
+
+- 1b03691: Restore support for Vitest 5.0 and 5.1.0–5.1.1 in the optional Vitest peer dependency.
+
 ## 0.8.3
 
 ### Patch Changes
