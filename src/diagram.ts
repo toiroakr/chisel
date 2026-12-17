@@ -19,6 +19,7 @@ import { decimalLabel } from "./schema.js";
 import type { DecimalSchema } from "./schema.js";
 import { describeWay, WAY_LIMIT } from "./ways.js";
 import type { Way } from "./ways.js";
+import { refuseOlderKinds } from "./behavior.js";
 import type { AnyImplementation } from "./behavior.js";
 import type { RuleCoverage } from "./specification.js";
 
@@ -828,6 +829,7 @@ export function reachable(expression: unknown): readonly ReturnType<typeof itera
 }
 
 export function diagramFlow(implementation: AnyImplementation, options: FlowDiagramOptions = {}): FlowDiagram {
+  refuseOlderKinds(implementation);
   const maxNodes = positiveLimit(options.maxNodes, 40, "maxNodes");
   const grouped = new Map<AnyImplementation["cases"][string], string[]>();
   for (const [tag, decision] of Object.entries(implementation.cases)) grouped.set(decision, [...grouped.get(decision) ?? [], tag]);
