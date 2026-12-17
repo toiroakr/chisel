@@ -388,9 +388,23 @@ const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   compare: ["operator", "left", "right"], relation: ["relation", "subject", "other"], all: ["of", "element", "each"], any: ["of", "element", "each"],
   and: ["rules"], or: ["rules"], not: ["rule"],
 };
+// A rule built by the term operators always has a term where data would have a plain value: a comparison reads a term on one side, a quantifier
+// ranges over a term (`of`), a relation has a term as its `subject`, and a connective holds rules. Without that a value of this shape is state data.
 const isRuleCopy = (value: object): boolean => {
-  const fields = RULE_FIELDS[(value as { kind?: string }).kind ?? ""];
-  return fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
+  const kind = (value as { kind?: string }).kind ?? "";
+  const fields = RULE_FIELDS[kind];
+  const part = value as Record<string, unknown>;
+  const shaped = fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
+  if (!shaped) return false;
+  const rule = (candidate: unknown): boolean => typeof candidate === "object" && candidate !== null && (typeof (candidate as { $and?: unknown }).$and === "function" || (nodeOf(candidate) === undefined && isRuleCopy(candidate)));
+  switch (kind) {
+    case "compare": return isTerm(part.left) || isTerm(part.right);
+    case "relation": return isTerm(part.subject);
+    case "all": case "any": return isTerm(part.of);
+    case "and": case "or": return Array.isArray(part.rules) && part.rules.length > 0 && part.rules.every(rule);
+    case "not": return rule(part.rule);
+    default: return false;
+  }
 };
 export function conditionsAsBooleans(template: unknown, rebuiltObject?: (original: object, copy: object) => void): unknown {
   const done = new Map<unknown, unknown>();
