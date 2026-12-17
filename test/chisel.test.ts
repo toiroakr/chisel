@@ -45,7 +45,7 @@ function publishingImplementation(definition: ReturnType<typeof publishingBehavi
   return implement(definition, {
     cases: {
       draft: {
-        kind: "decision",
+        kind: "callback",
         id: "publish-draft",
         run: input => ({
           result: { type: "accepted", id: input.id },
@@ -53,7 +53,7 @@ function publishingImplementation(definition: ReturnType<typeof publishingBehavi
         }),
       },
       published: {
-        kind: "decision",
+        kind: "callback",
         id: "reject-published",
         run: () => ({
           result: { type: "rejected", reason: "already-published" },
@@ -218,7 +218,7 @@ describe("check failure reporting", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -253,7 +253,7 @@ describe("check failure reporting", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -261,7 +261,7 @@ describe("check failure reporting", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },
@@ -288,7 +288,7 @@ describe("check failure reporting", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -296,7 +296,7 @@ describe("check failure reporting", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },
@@ -327,7 +327,7 @@ describe("perform error handling", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -349,7 +349,7 @@ describe("perform error handling", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: () => ({
             result: { type: "unknown-type" } as never,
@@ -357,7 +357,7 @@ describe("perform error handling", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },
@@ -378,7 +378,7 @@ describe("perform error handling", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -386,7 +386,7 @@ describe("perform error handling", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },
@@ -553,7 +553,7 @@ describe("perform invalid input and cases", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: (input: { readonly id: string }) => ({
             result: { type: "accepted", id: input.id },
@@ -664,14 +664,14 @@ describe("check example validation", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: () => {
             throw new Error("boom");
           },
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },
@@ -717,12 +717,12 @@ describe("coverage-driven adequacy vetoes", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: () => ({ result: "accepted", effects: [{ type: "notify", id: "a" }] }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({ result: "already-published", effects: [] }),
         },
@@ -761,7 +761,7 @@ describe("coverage-driven adequacy vetoes", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -769,7 +769,7 @@ describe("coverage-driven adequacy vetoes", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "accept-published-too",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -831,7 +831,7 @@ describe("coverage-driven adequacy vetoes", () => {
     const implementation = implement(definition, {
       cases: {
         draft: {
-          kind: "decision",
+          kind: "callback",
           id: "publish-draft",
           run: input => ({
             result: { type: "accepted", id: input.id },
@@ -839,7 +839,7 @@ describe("coverage-driven adequacy vetoes", () => {
           }),
         },
         published: {
-          kind: "decision",
+          kind: "callback",
           id: "reject-published",
           run: () => ({
             result: { type: "rejected", reason: "already-published" },

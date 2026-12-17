@@ -1,7 +1,7 @@
 import { MAX_DATE_TIME } from "./rule.js";
 import { temporalNeighbor, timelineOf } from "./temporal.js";
 import { deepEqual } from "./equal.js";
-import type { AnyBehavior, AnyImplementation, ComparisonReached, RulesDecision } from "./behavior.js";
+import type { AnyBehavior, AnyImplementation, ComparisonReached, ModelBody } from "./behavior.js";
 import type { Border } from "./border.js";
 import type { Carrier } from "./border.js";
 import { bordersOf, decimalCarrier, decimalUnitsCarrier, integerCarrier, nanosecondCarrier, normalize, numberCarrier } from "./border.js";
@@ -23,7 +23,7 @@ export interface GuardBorder {
   readonly comparison: CompareRule;
   readonly border: Border;
   readonly origin?: {
-    readonly decision: RulesDecision<unknown, unknown, unknown>;
+    readonly decision: ModelBody<unknown, unknown, unknown>;
     readonly scope: AnySchema;
     readonly tag: string;
   };
@@ -76,7 +76,7 @@ export function guardBordersOf(implementation: AnyImplementation): readonly Guar
   const at = (segments: readonly string[]): Position | undefined =>
     positions.find(position => deepEqual(position.segments, segments));
   return Object.entries(implementation.cases).flatMap(([tag, decision]) =>
-    decision.kind !== "rules"
+    decision.kind !== "model"
       ? []
       : decision.guards.flatMap(candidate =>
           walk(
@@ -321,7 +321,7 @@ export interface GuardPartition {
 export function guardPartitionsOf(implementation: AnyImplementation): readonly GuardPartition[] {
   const input = implementation.behavior.input;
   const thresholds = Object.entries(implementation.cases).flatMap(([tag, decision]) =>
-    decision.kind !== "rules"
+    decision.kind !== "model"
       ? []
       : decision.guards.flatMap(candidate =>
           thresholdsIn(
@@ -331,7 +331,7 @@ export function guardPartitionsOf(implementation: AnyImplementation): readonly G
         ),
   );
   const relations = Object.entries(implementation.cases).flatMap(([tag, decision]) =>
-    decision.kind !== "rules"
+    decision.kind !== "model"
       ? []
       : decision.guards.flatMap(candidate => relationThresholdsIn(candidate.condition, framesFor(implementation.behavior, tag, decision))),
   );
@@ -1002,7 +1002,7 @@ function differenceCarrier({ kind: first, scale: firstScale }: Side, { kind: sec
 
 export function comparisonsNotReadOf(implementation: AnyImplementation): readonly string[] {
   const unread = Object.entries(implementation.cases).flatMap(([tag, decision]) =>
-    decision.kind !== "rules"
+    decision.kind !== "model"
       ? []
       : decision.guards.flatMap(candidate =>
           unreadIn(candidate.condition, framesFor(implementation.behavior, tag, decision)).map(
@@ -1013,7 +1013,7 @@ export function comparisonsNotReadOf(implementation: AnyImplementation): readonl
   // A place more relations are written against than their combinations are
   // drawn for is divided into no partition.
   const relations = Object.entries(implementation.cases).flatMap(([tag, decision]) =>
-    decision.kind !== "rules" ? [] : decision.guards.flatMap(candidate => relationThresholdsIn(candidate.condition, framesFor(implementation.behavior, tag, decision))),
+    decision.kind !== "model" ? [] : decision.guards.flatMap(candidate => relationThresholdsIn(candidate.condition, framesFor(implementation.behavior, tag, decision))),
   );
   // Relations counted as relationClasses counts them: one per relation and
   // operand, operands compared by value rather than by how they render.

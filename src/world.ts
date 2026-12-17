@@ -548,7 +548,7 @@ function inputFor(operation: { readonly implementation: AnyImplementation; reado
 
 function guardsOf(implementation: AnyImplementation): Rule[] {
   return Object.values(implementation.cases).flatMap(decision =>
-    decision !== undefined && decision.kind === "rules" ? decision.guards.map(guard => guard.condition) : [],
+    decision !== undefined && decision.kind === "model" ? decision.guards.map(guard => guard.condition) : [],
   );
 }
 

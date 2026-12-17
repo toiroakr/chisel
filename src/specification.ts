@@ -20,7 +20,8 @@ import type {
   Implementation,
   Todo,
 } from "./behavior.js";
-import type { ArmTaken, ComparisonReached, RulesDecision, WayTaken } from "./behavior.js";
+import type { ArmTaken, ComparisonReached, ModelBody, WayTaken } from "./behavior.js";
+import { refuseOlderKind } from "./behavior.js";
 import type { Step, Way } from "./ways.js";
 import { UNLIMITED_WAYS, WAY_LIMIT, describeWay, eachWayOf, sameSteps } from "./ways.js";
 import { changeOf } from "./changes.js";
@@ -432,6 +433,16 @@ export interface CheckOptions {
   readonly progress?: (phase: string) => void;
 }
 
+function refuseOlderKinds(implementation: AnyImplementation): void {
+  if (implementation.pipeline !== undefined) {
+    for (const stage of implementation.pipeline) refuseOlderKinds(stage);
+    return;
+  }
+  for (const [tag, body] of Object.entries(implementation.cases)) {
+    refuseOlderKind(implementation.behavior.name, tag, body);
+  }
+}
+
 export async function check(
   specification: Specification,
   options: CheckOptions = {},
@@ -446,6 +457,7 @@ export async function check(
     FEASIBILITY_COMBINATION_LIMIT,
   );
   const definition = specification.examples.behavior;
+  if (specification.implementation !== undefined) refuseOlderKinds(specification.implementation);
   const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
   const light = options.level === "light";
@@ -1043,6 +1055,7 @@ export function modelChanges(specification: Specification, options: CheckOptions
   const combinations = positiveLimit("feasibility.combinations", options.feasibility?.combinations, FEASIBILITY_COMBINATION_LIMIT);
   const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
+  if (specification.implementation !== undefined) refuseOlderKinds(specification.implementation);
   return changesFrom(specification.implementation, plansOf(specification.implementation, combinations, wayLimit), wayLimit);
 }
 
@@ -1053,8 +1066,8 @@ function changesFrom(
 ): readonly ModelChange[] {
   if (implementation === undefined || implementation.pipeline !== undefined || implementation.external !== undefined) return [];
   return decisionsWithCases(implementation).flatMap(([decision]) => {
-    if (decision.kind !== "rules" || plans.get(decision)?.kind !== "too many") return [];
-    const change = changeOf(decision as RulesDecision<unknown, unknown, unknown>, wayLimit);
+    if (decision.kind !== "model" || plans.get(decision)?.kind !== "too many") return [];
+    const change = changeOf(decision as ModelBody<unknown, unknown, unknown>, wayLimit);
     return change === undefined ? [] : [change];
   });
 }
@@ -1073,7 +1086,7 @@ function pastLimitOf(
   if (implementation === undefined || implementation.pipeline !== undefined || implementation.external !== undefined) return [];
   return decisionsWithCases(implementation).flatMap(([decision]) => {
     const plan = plans.get(decision);
-    return decision.kind === "rules" && plan?.kind === "ways" && plan.ways.length > limit ? [{ decision: decision.id, ways: plan.ways.length, limit }] : [];
+    return decision.kind === "model" && plan?.kind === "ways" && plan.ways.length > limit ? [{ decision: decision.id, ways: plan.ways.length, limit }] : [];
   });
 }
 
@@ -1109,6 +1122,7 @@ export function generate(
     FEASIBILITY_COMBINATION_LIMIT,
   );
   const definition = target.kind === "behavior" ? target : target.behavior;
+  if (implementation !== undefined) refuseOlderKinds(implementation);
   const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   options.progress?.(`${definition.name}: composing rows`);
   const rows =
@@ -1441,7 +1455,7 @@ export function generate(
 
   const plans = plansOf(implementation, combinations, wayLimit);
   for (const [tag, decision] of Object.entries(implementation?.cases ?? {})) {
-    if (decision.kind !== "rules") {
+    if (decision.kind !== "model") {
       continue;
     }
     const wayOf = (given: unknown, deps: unknown) => traceSync(implementation!, given, tracedWith(deps)).way;
@@ -1592,7 +1606,7 @@ export function generate(
           }
         }
       }
-      const searched = domainOf(definition.input, combinations, constantsOf(decision.kind === "rules" ? decision.guards.map(guard => guard.condition) : []));
+      const searched = domainOf(definition.input, combinations, constantsOf(decision.kind === "model" ? decision.guards.map(guard => guard.condition) : []));
       for (const given of searched.values) {
         if (takes(given, withFrom(given).with, way)) return { given, origin: given };
       }
@@ -1659,7 +1673,7 @@ function suggestedRowsFor(
   const suggested: (GeneratedExample & { readonly origin: unknown })[] = [];
   const seen = [...taken];
   for (const [decision, tags] of decisionsWithCases(implementation)) {
-    const expression = decision.kind === "rules" ? decision.expression : undefined;
+    const expression = decision.kind === "model" ? decision.expression : undefined;
     if (expression === undefined) continue;
     const origins = rows.filter(row => tags.includes(tagOf(definition.input, row.given) ?? ""));
     for (const call of callsIn(expression)) {
@@ -1994,7 +2008,7 @@ function measureRules(
   }
   const decided = decisionsWithCases(implementation);
   const notRead = decided.flatMap(([decision]) =>
-    decision.kind === "decision" || (decision.kind === "rules" && plans.get(decision)?.kind === "too many")
+    decision.kind === "callback" || (decision.kind === "model" && plans.get(decision)?.kind === "too many")
       ? [decision.id]
       : [],
   );
@@ -2002,7 +2016,7 @@ function measureRules(
     taken.some(item => item.decision === decision && item.within === way.within && sameSteps(item.steps, way.steps));
   const rules = decided.flatMap(([decision, tags]) => {
     const plan = plans.get(decision);
-    if (decision.kind !== "rules" || plan === undefined || plan.kind === "too many") {
+    if (decision.kind !== "model" || plan === undefined || plan.kind === "too many") {
       return [];
     }
     const ways = plan.kind === "finite" ? plan.reached.map(item => item.way) : plan.ways;
@@ -2046,7 +2060,7 @@ function measureArms(
   }
   const decided = decisionsWithCases(implementation);
   const notRead = decided.flatMap(([decision]) =>
-    decision.kind === "decision" || (decision.kind === "rules" && plans.get(decision)?.kind === "too many")
+    decision.kind === "callback" || (decision.kind === "model" && plans.get(decision)?.kind === "too many")
       ? [decision.id]
       : [],
   );
@@ -2054,7 +2068,7 @@ function measureArms(
     taken.some(item => item.decision === decision && item.guard === guard && item.arm === arm);
   const arms = decided.flatMap(([decision, tags]) => {
     const plan = plans.get(decision);
-    if (decision.kind !== "rules" || plan === undefined || plan.kind === "too many") {
+    if (decision.kind !== "model" || plan === undefined || plan.kind === "too many") {
       return [];
     }
     const ways =
@@ -2209,7 +2223,7 @@ function searchedWays(
   const cached = searches.get(decision as object)?.get(key);
   if (cached !== undefined) return cached;
   const answering = Object.fromEntries(fakes.map(table => [table.dependency, answerFrom(table)]));
-  const rules = Object.values(implementation.cases).flatMap(item => item.kind === "rules" ? item.guards.map(guard => guard.condition) : []);
+  const rules = Object.values(implementation.cases).flatMap(item => item.kind === "model" ? item.guards.map(guard => guard.condition) : []);
   const values = Object.entries(definition.dependencies).filter(([, declared]) => declared.takes === "nothing");
   const expression = (decision as { readonly expression?: unknown }).expression;
   // Only the fields the ways turn on are tried, the rest held at a placeholder,
@@ -2933,7 +2947,7 @@ function guardReadSegmentsOf(implementation: AnyImplementation | undefined): rea
     return [];
   }
   return Object.entries(implementation.cases).flatMap(([tag, decision]) => {
-    if (decision.kind !== "rules") {
+    if (decision.kind !== "model") {
       return [];
     }
     const root = [`@${tag}`];
@@ -3235,7 +3249,7 @@ function planFor(
 ): ReadonlyMap<unknown, WayPlan> {
   const plans = new Map<unknown, WayPlan>();
   for (const [decision, tags] of implementation === undefined ? [] : decisionsWithCases(implementation)) {
-    if (decision.kind !== "rules") {
+    if (decision.kind !== "model") {
       continue;
     }
     const reaches = tags.map(tag => ({

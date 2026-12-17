@@ -33,7 +33,7 @@ export const 注文確定 = spec("注文確定", {
   implementation: implement(注文を確定する, {
     cases: {
       商品あり: {
-        kind: "decision",
+        kind: "callback",
         id: "確定する",
         run: cart => ({
           result: { 結果: "確定", カートID: cart.カートID },
