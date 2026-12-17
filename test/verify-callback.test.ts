@@ -56,4 +56,35 @@ describe("verify of a function implementation", () => {
     const broken = c.implement(Named, { model: { kind: "callback", id: "named", run: () => ({ result: "quiet", effects: [] }) } });
     expect(c.verify(broken).decisions[0]).toMatchObject({ status: "refuted" });
   });
+  it("leaves a function undetermined where the behavior declares a function dependency it must call", () => {
+    const Looked = c.behavior("looked", {
+      input: c.object({ id: c.boolean() }),
+      result: c.enum(["found", "missing", "gone"]),
+      dependencies: { look: c.dependency(c.object({ id: c.boolean() }), c.enum(["found", "missing"])) },
+      ensures: clause => [clause.always("any answer", (input, value) => c.or(input.id.$eq(true), value.$ne("gone")))],
+    });
+    const implementation = c.implement(Looked, { model: { kind: "callback", id: "looked", run: () => ({ result: "found" as const, effects: [] }) } });
+    expect(c.verify(implementation).decisions[0]).toMatchObject({ status: "undetermined" });
+    expect(c.verify(implementation).decisions[0]!.reason).toContain("look");
+  });
+
+  it("hands a function the value dependencies and names them in the counterexample", () => {
+    const Rated = c.behavior("rated", {
+      input: c.object({ vip: c.boolean() }),
+      result: c.enum(["cheap", "full"]),
+      dependencies: { season: c.dependency(c.enum(["low", "high"])) },
+      ensures: clause => [clause.always("a guest who is not a vip is never answered cheap", (input, value) => c.or(input.vip.$eq(true), value.$ne("cheap")))],
+    });
+    const implementation = c.implement(Rated, { model: { kind: "callback", id: "rated", run: (_input: { vip: boolean }, deps: { season: "low" | "high" }) => ({ result: deps.season === "high" ? "cheap" as const : "full" as const, effects: [] }) } });
+    expect(c.verify(implementation).decisions[0]).toMatchObject({ status: "refuted", counterexample: { deps: { season: "high" } } });
+  });
+  it("also runs a function on a negative zero, which an integer between 0 and 0 takes", () => {
+    const Zero = c.behavior("zero", {
+      input: c.object({ n: c.int().min(0).max(0) }),
+      result: c.enum(["ok", "bad"]),
+      ensures: clause => [clause.always("an integer of 0 is answered ok", (input, value) => c.or(input.n.$ne(0), value.$eq("ok")))],
+    });
+    const implementation = c.implement(Zero, { model: { kind: "callback", id: "zero", run: (input: { n: number }) => ({ result: Object.is(input.n, -0) ? "bad" as const : "ok" as const, effects: [] }) } });
+    expect(c.verify(implementation).decisions[0]).toMatchObject({ status: "refuted" });
+  });
 });

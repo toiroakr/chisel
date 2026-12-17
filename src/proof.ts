@@ -264,7 +264,7 @@ function ranOnEveryInput(implementation: AnyImplementation, tag: string, decisio
   const called = Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes !== "nothing").map(([name]) => name);
   if (called.length > 0) return { ...base, status: "undetermined", reason: `A function is run on values only, and ${called.join(", ")} must be called: use model() to make the decision inspectable` };
   const valued = Object.keys(definition.dependencies).length > 0;
-  const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).map(([name, dependency]) => [name, dependency.output]))) }), candidates, []);
+  const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).map(([name, dependency]) => [name, dependency.output]))) }), candidates, [], { signedZero: true });
   // The answer a promise stands for cannot be told by running it, and a rejection left alone would end the process as unhandled.
   let promised = false;
   const watched = { ...implementation, cases: { ...implementation.cases, [tag]: { ...decision, run: (input: never, deps: never) => {
