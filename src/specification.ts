@@ -21,6 +21,7 @@ import type {
   Todo,
 } from "./behavior.js";
 import type { ArmTaken, ComparisonReached, ModelBody, WayTaken } from "./behavior.js";
+import { refuseOlderKinds } from "./behavior.js";
 import type { Step, Way } from "./ways.js";
 import { UNLIMITED_WAYS, WAY_LIMIT, describeWay, eachWayOf, sameSteps } from "./ways.js";
 import { changeOf } from "./changes.js";
@@ -446,6 +447,7 @@ export async function check(
     FEASIBILITY_COMBINATION_LIMIT,
   );
   const definition = specification.examples.behavior;
+  if (specification.implementation !== undefined) refuseOlderKinds(specification.implementation);
   const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
   const light = options.level === "light";
@@ -1043,6 +1045,7 @@ export function modelChanges(specification: Specification, options: CheckOptions
   const combinations = positiveLimit("feasibility.combinations", options.feasibility?.combinations, FEASIBILITY_COMBINATION_LIMIT);
   const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
+  if (specification.implementation !== undefined) refuseOlderKinds(specification.implementation);
   return changesFrom(specification.implementation, plansOf(specification.implementation, combinations, wayLimit), wayLimit);
 }
 
@@ -1109,6 +1112,7 @@ export function generate(
     FEASIBILITY_COMBINATION_LIMIT,
   );
   const definition = target.kind === "behavior" ? target : target.behavior;
+  if (implementation !== undefined) refuseOlderKinds(implementation);
   const wayLimit = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   options.progress?.(`${definition.name}: composing rows`);
   const rows =

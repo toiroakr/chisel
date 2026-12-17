@@ -38,4 +38,24 @@ describe("what a case is decided by is named for what it is", () => {
     expect(refused.exitCode).toBe(2);
     expect(v.diagramFlow).toBeTypeOf("function");
   });
+
+  describe("an implementation built with the kinds of an older version", () => {
+    const aged = (kind: string) => {
+      const current = c.implement(answer, { cases: { only: c.model("only", input => ({ result: c.choose(input.big.$eq(true), "a" as const, "b" as const), effects: [] })) } });
+      return { ...current, cases: { only: { ...(current.cases.only as object), kind } } } as never as typeof current;
+    };
+
+    it.each(["rules", "decision"])("is refused by perform, naming the case and the kind %s", async kind => {
+      await expect(c.perform(aged(kind), { kind: "only", big: true })).rejects.toThrow(
+        new RegExp(`case only .* kind "${kind}".* older version`),
+      );
+      expect(() => c.performSync(aged(kind), { kind: "only", big: true })).toThrow(c.SpecificationError);
+    });
+
+    it.each(["rules", "decision"])("is refused by check and generate, never reported as covered (kind %s)", async kind => {
+      const implementation = aged(kind);
+      await expect(c.check(c.spec("aged", { implementation, examples: c.examples(answer, {}) }))).rejects.toThrow(/older version/);
+      expect(() => c.generate(answer, implementation)).toThrow(/older version/);
+    });
+  });
 });

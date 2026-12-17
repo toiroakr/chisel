@@ -4,7 +4,7 @@
 
 Name what decides a case for what it is, so that "decision" stops meaning four things. The same inputs give the same answers and reports for an implementation rebuilt with this version.
 
-Implementations built with an older version are not supported. Rebuild them with the matching package version before you upgrade the runtime. An older `/full` model can throw a `TypeError`.
+Implementations built with an older version are not supported: `perform`, `performSync`, `check`, `generate` and `modelChanges` refuse a case whose kind is `"decision"` or `"rules"` with a `SpecificationError` that asks for a rebuild, instead of running it as a callback or reporting its ways as complete.
 
 - The hand-written case body (`Decision`, `kind: "decision"`) is a `Callback`, `kind: "callback"`.
 - What `model()` (and `action()` with guards) builds (`RulesDecision`, `kind: "rules"`) is a `ModelBody`, `kind: "model"`.
