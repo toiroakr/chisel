@@ -639,9 +639,11 @@ export function refuseOlderKind(behavior: string, tag: string, { kind }: { reado
   if (kind === "decision" || kind === "rules") throw new SpecificationError(`${behavior}: case ${tag} is "${kind}", built by an older version: rebuild it`);
 }
 
-export function refuseOlderKinds(implementation: AnyImplementation): void {
+export function refuseOlderKinds(implementation: AnyImplementation, seen = new Set<AnyImplementation>()): void {
+  if (seen.has(implementation)) return;
+  seen.add(implementation);
   if (implementation.pipeline !== undefined) {
-    for (const stage of implementation.pipeline) refuseOlderKinds(stage);
+    for (const stage of implementation.pipeline) refuseOlderKinds(stage, seen);
     return;
   }
   for (const [tag, body] of Object.entries(implementation.cases)) {
