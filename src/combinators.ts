@@ -3,6 +3,8 @@ import type { Condition, Rule, Term } from "./rule.js";
 import { choose, choiceAsCondition, nodeOf } from "./model.js";
 import type { Expression, Template } from "./model.js";
 import { join, negate } from "./truth.js";
+import { negated } from "./is-key.js";
+import type { Is, Not } from "./is.js";
 
 export type Truth = boolean | Rule;
 // A `choose` between conditions is read as the condition it chooses (`choiceAsCondition`); Truth itself is not widened to it, which breaks the types that name Truth.
@@ -29,10 +31,13 @@ export function or(...values: readonly (Truth | Held | Choice)[]): boolean | (Ru
   return settled(join(true, values.map(truthOf), rules => conditionOf({ kind: "or", rules })));
 }
 export function not(value: Held): Rule & Condition;
+export function not<Value extends string | number | bigint>(value: Value): Not<Value>;
 export function not(value: Truth | Term<boolean>): boolean | (Rule & Condition);
 export function not(value: Truth | Held | Choice): boolean | (Rule & Condition);
-export function not(value: Truth | Held | Choice): boolean | (Rule & Condition) {
-  return settled(negate(truthOf(value), rule => conditionOf({ kind: "not", rule })));
+export function not(value: unknown): unknown {
+  // A value, not a condition: `c.is({ appId: c.not("absent") })` means any other value than "absent".
+  if (typeof value !== "boolean" && nodeOf(value) === undefined && !isTerm(value) && !(typeof value === "object" && value !== null && typeof (value as { kind?: unknown }).kind === "string")) return negated(value);
+  return settled(negate(truthOf(value as Truth | Held | Choice), rule => conditionOf({ kind: "not", rule })));
 }
 export function implies(premise: Held, conclusion: Held): Rule & Condition;
 export function implies(premise: Truth | Term<boolean>, conclusion: Truth | Term<boolean>): boolean | (Rule & Condition);
@@ -88,6 +93,6 @@ export function select<Value>(branches: readonly (readonly [Truth | Choice, NoIn
   return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
-export function cond<Result>(branches: readonly (readonly [Truth | Choice, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
+export function cond<Result>(branches: readonly (readonly [Truth | Choice | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
   return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
 }

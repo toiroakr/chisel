@@ -475,6 +475,24 @@ ensures: () => [
 
 `clause.when(name, resultCases, rule)` narrows by the answer's case. `c.protocol` and `c.given` are functions of their own rather than methods of the builders, so a bundle holds their checks only where a behavior writes one.
 
+A condition over fields is written as the values it expects with `c.is`, in the place of a rule in `c.cond` and `c.choose`: `c.is({ owner: "application", appId: "other" })` holds when `owner` is `"application"` and `appId` is `"other"`, whatever the fields it leaves out hold. A value may be `c.not("absent")` (any other value) or `c.oneOf(["absent", "own"])` (any of them), and a nested object names the field inside it. `clause.never(name, c.is({ … }), answer)` says the answer (the case's name where the result is a sum) is never given when the condition holds of the input:
+
+```ts
+const classify = c.behavior("classify", {
+  input: Facts,
+  result: c.enum(["own", "conflict", "unmanaged"]),
+  effects: c.variants("kind", {}),
+  ensures: clause => [clause.never("an application never owns a resource tagged with another app id", c.is({ owner: "application", appId: "other" }), "own")],
+});
+// in the model of the case
+c.cond([
+  [c.is({ labelled: false }), "unmanaged"],
+  [c.is({ owner: "application", appId: c.not("absent") }), "conflict"],
+], "own")
+```
+
+`c.is` does not know the input it will read, so the types do not check its field names: write `c.is<Input>({ … })` with the input's type to have the names and values checked. Left unchecked, a misspelt name is refused where the model or the `clause.never` is declared, as a read of a field that may be left out, except for a top-level name written in `c.choose` or `c.cond`, which holds like any comparison with a field that is not there. Inside a nested object the facts are read in the order they are written, so name a sum's discriminant before the fields only some of its cases have (`{ pay: { kind: "card", last4: "4242" } }`). A `c.is` always reads the input of the case it is written in (not an element of a `c.map` or `c.fold`), and `c.is({})` or an empty nested object is refused since it holds of everything. A `c.is` stands alone: join conditions by naming more fields in one, or by the order of `c.cond`'s branches, since `c.and` and `c.or` read rules, not a `c.is`.
+
 ## The calls a behavior makes
 
 `effects` declares which calls a behavior makes; `ensures` says nothing of them. `protocol` says what order they come in and when they may be made, and `verify` and `checkProtocol` hold code to it. A workspace is deleted only after its expiry is read again, and only if that second read still says it has passed: someone may have renewed it in between. The input carries both reads, so the interruption is a pair of values the checks try:
