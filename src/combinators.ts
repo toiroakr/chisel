@@ -3,6 +3,8 @@ import type { Condition, Rule } from "./rule.js";
 import { choose } from "./model.js";
 import type { Template } from "./model.js";
 import { join, negate } from "./truth.js";
+import { negated } from "./is.js";
+import type { Is, Not } from "./is.js";
 
 export type Truth = boolean | Rule;
 
@@ -22,8 +24,11 @@ export function or(...values: readonly Truth[]): boolean | (Rule & Condition) {
 }
 export function not(value: Rule): Rule & Condition;
 export function not(value: Truth): boolean | (Rule & Condition);
-export function not(value: Truth): boolean | (Rule & Condition) {
-  return settled(negate(value, rule => conditionOf({ kind: "not", rule })));
+export function not<Value extends string | number | bigint>(value: Value): Not<Value>;
+export function not(value: unknown): unknown {
+  // A value, not a condition: `c.is({ appId: c.not("absent") })` means any other value than "absent".
+  if (typeof value !== "boolean" && !(typeof value === "object" && value !== null && typeof (value as { kind?: unknown }).kind === "string")) return negated(value);
+  return settled(negate(value as Truth, rule => conditionOf({ kind: "not", rule })));
 }
 export function implies(premise: Rule, conclusion: Rule): Rule & Condition;
 export function implies(premise: Truth, conclusion: Truth): boolean | (Rule & Condition);
@@ -76,6 +81,6 @@ export function select<Value>(branches: readonly (readonly [Truth, NoInfer<Widen
   return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
-export function cond<Result>(branches: readonly (readonly [Truth, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
+export function cond<Result>(branches: readonly (readonly [Truth | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
   return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
 }

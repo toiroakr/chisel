@@ -7,6 +7,8 @@ import type { AnyBehavior, Execution, RulesDecision, Branch } from "./behavior.j
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
 import { DEPS, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
+import { isCondition, resolved } from "./is.js";
+import type { Is } from "./is.js";
 import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema.js";
 import type { Step } from "./ways.js";
 import { NO_FACTS, outcomesOf } from "./outcomes.js";
@@ -153,8 +155,9 @@ export function localRoots(value: unknown): readonly string[] {
   return childrenOf(value).flatMap(localRoots);
 }
 export function choose<Yes, No = Yes>(condition: Rule, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Is, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose(given: boolean | Rule | Is, yes: unknown, no: unknown): unknown {
+  const condition = isCondition(given) ? resolved(given, selfTerm()) : given;
   return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition, yes, no });
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
