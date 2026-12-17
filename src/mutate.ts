@@ -170,7 +170,7 @@ export function mutationsOf(update: unknown): readonly Mutation[] {
   return out;
 }
 
-export interface SitePlace { readonly key: object; readonly context: unknown; readonly paths: readonly (readonly string[] | undefined)[] }
+export interface SitePlace { readonly key: object; readonly context: unknown; readonly declaration?: object; readonly paths: readonly (readonly string[] | undefined)[] }
 
 // The places of a machine named with `mutationSite`, by name, in the order a walk of `templates` first reaches them. A choice's condition is read too
 // (`childrenOf` leaves it out, as a mutation replaces the choice as a whole), but only as the condition itself, never what it is made of.
@@ -181,7 +181,7 @@ export function sitesOf(...templates: readonly unknown[]): ReadonlyMap<string, r
     if (typeof value === "object" && value !== null) { if (seen.has(value)) return; seen.add(value); }
     const place = siteOf(value);
     const key = siteKey(value);
-    if (place !== undefined && key !== undefined) found.set(place.name, [...found.get(place.name) ?? [], { key, context: place.context, paths: place.paths }]);
+    if (place !== undefined && key !== undefined) found.set(place.name, [...found.get(place.name) ?? [], { key, context: place.context, ...place.declaration === undefined ? {} : { declaration: place.declaration }, paths: place.paths }]);
     const node = nodeOf(value);
     if (node?.kind === "choose") visit(node.condition);
     for (const child of childrenOf(value)) visit(child);
