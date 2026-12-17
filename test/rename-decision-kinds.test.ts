@@ -57,5 +57,11 @@ describe("what a case is decided by is named for what it is", () => {
       await expect(c.check(c.spec("aged", { implementation, examples: c.examples(answer, {}) }))).rejects.toThrow(/older version/);
       expect(() => c.generate(answer, implementation)).toThrow(/older version/);
     });
+
+    it.each(["rules", "decision"])("is refused by wayTable and diagramFlow instead of drawn as a callback (kind %s)", kind => {
+      const implementation = aged(kind);
+      expect(() => v.wayTable(c.spec("aged", { implementation, examples: c.examples(answer, {}) }))).toThrow(/older version/);
+      expect(() => v.diagramFlow(implementation)).toThrow(/older version/);
+    });
   });
 });

@@ -23,7 +23,7 @@ import type {
   Todo,
 } from "./behavior.js";
 import type { ArmTaken, ComparisonReached, ModelBody, WayTaken } from "./behavior.js";
-import { refuseOlderKind } from "./behavior.js";
+import { refuseOlderKinds } from "./behavior.js";
 import type { Step, Way } from "./ways.js";
 import { UNLIMITED_WAYS, WAY_LIMIT, describeWay, eachWayOf, sameSteps } from "./ways.js";
 import { changeOf } from "./changes.js";
@@ -450,16 +450,6 @@ export interface CheckOptions {
   // Told each phase of the check as it enters it, for saying on stderr what a
   // long measurement is on.
   readonly progress?: (phase: string) => void;
-}
-
-function refuseOlderKinds(implementation: AnyImplementation): void {
-  if (implementation.pipeline !== undefined) {
-    for (const stage of implementation.pipeline) refuseOlderKinds(stage);
-    return;
-  }
-  for (const [tag, body] of Object.entries(implementation.cases)) {
-    refuseOlderKind(implementation.behavior.name, tag, body);
-  }
 }
 
 export async function check(
