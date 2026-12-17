@@ -489,7 +489,7 @@ c.cond([
 ], "own")
 ```
 
-A `c.is` stands alone: join conditions by naming more fields in one, or by the order of `c.cond`'s branches, since `c.and` and `c.or` read rules, not a `c.is`.
+`c.is` does not know the input it will read, so a misspelt field name is not caught by the types and holds, as any comparison with a field that is not there does: write `c.is<Facts>({ … })` with the input's type to have the names and values checked. A `c.is` always reads the input of the case it is written in (not an element of a `c.map` or `c.fold`), and `c.is({})` is refused since it holds of everything. A `c.is` stands alone: join conditions by naming more fields in one, or by the order of `c.cond`'s branches, since `c.and` and `c.or` read rules, not a `c.is`.
 
 ## The calls a behavior makes
 

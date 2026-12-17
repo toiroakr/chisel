@@ -1,4 +1,4 @@
-import { conditionOf } from "./rule.js";
+import { conditionOf, isTerm } from "./rule.js";
 import type { Condition, Rule } from "./rule.js";
 import { join } from "./truth.js";
 
@@ -28,9 +28,11 @@ export interface Is {
 }
 
 export function is<Input = Record<string, unknown>>(facts: Facts<Input>): Is {
+  if (Object.keys(facts).length === 0) throw new Error("c.is names no field, so it would hold of every input");
   return Object.freeze({ [IS]: facts as Readonly<Record<string, unknown>> });
 }
 export function oneOf<Value>(values: readonly Value[]): OneOf<Value> {
+  if (values.length === 0) throw new Error("c.oneOf names no value, so nothing would match it");
   return Object.freeze({ [ONE_OF]: values });
 }
 export const negated = <Value>(value: Value): Not<Value> => Object.freeze({ [NOT]: value });
@@ -42,7 +44,7 @@ const isOneOf = (value: unknown): value is OneOf<unknown> => hasSymbol(value, ON
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value) as unknown;
-  return (prototype === Object.prototype || prototype === null) && typeof (value as { kind?: unknown }).kind !== "string";
+  return prototype === Object.prototype || prototype === null;
 };
 
 type Equal = { $eq(other: unknown): Rule & Condition; $ne(other: unknown): Rule & Condition } & Record<string, unknown>;
@@ -52,7 +54,7 @@ const readings = (facts: Readonly<Record<string, unknown>>, at: Equal): readonly
     const term = at[key] as Equal;
     if (isNegated(expected)) return term.$ne(expected[NOT]);
     if (isOneOf(expected)) return join(true, expected[ONE_OF].map(value => term.$eq(value)), rules => conditionOf({ kind: "or", rules }));
-    if (isPlainObject(expected)) return join(false, readings(expected, term), rules => conditionOf({ kind: "and", rules }));
+    if (!isTerm(expected) && isPlainObject(expected)) return join(false, readings(expected, term), rules => conditionOf({ kind: "and", rules }));
     return term.$eq(expected);
   });
 

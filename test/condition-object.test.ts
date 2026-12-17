@@ -86,3 +86,50 @@ describe("clause.never, a condition under which an answer is never given", () =>
     expect(report.ensures.rules.map(entry => entry.clause)).toContain("an application never owns a resource tagged with another app id");
   });
 });
+
+describe("c.is over nested fields and sums", () => {
+  const Order = c.variants("kind", {
+    order: c.object({
+      pay: c.variants("kind", { card: c.object({ last4: c.string() }), cash: c.object({}) }),
+      address: c.object({ country: c.enum(["JP", "US"]) }),
+    }),
+  });
+  const verdict = c.behavior("verdict", {
+    input: Order,
+    result: c.variants("verdict", { ok: c.object({}), blocked: c.object({}) }),
+    effects: c.variants("kind", {}),
+    ensures: clause => [clause.never("a US cash order is never ok", c.is({ pay: { kind: "cash" }, address: { country: "US" } }), "ok")],
+  });
+  type Verdict = c.Infer<typeof verdict.result>;
+  const implementationOf = (cashInUs: Verdict) => c.implement(verdict, { cases: { order: c.model<c.Infer<typeof Order>, Verdict, never>("verdict", () => ({
+    result: c.cond<Verdict>([[c.is({ pay: { kind: "cash" }, address: { country: "US" } }), cashInUs]], { verdict: "ok" }),
+    effects: [],
+  })) } });
+  const given = (pay: c.Infer<typeof Order>["pay"], country: "JP" | "US") => ({ kind: "order" as const, pay, address: { country } });
+
+  it("reads a field of a nested object and the discriminant of a nested sum", () => {
+    const implementation = implementationOf({ verdict: "blocked" });
+    expect(c.performSync(implementation, given({ kind: "cash" }, "US")).result).toStrictEqual({ verdict: "blocked" });
+    expect(c.performSync(implementation, given({ kind: "cash" }, "JP")).result).toStrictEqual({ verdict: "ok" });
+    expect(c.performSync(implementation, given({ kind: "card", last4: "4242" }, "US")).result).toStrictEqual({ verdict: "ok" });
+  });
+
+  it("checks the names and values of c.is<Input> against the input", () => {
+    type Input = { owner: "workspace" | "application" };
+    c.is<Input>({ owner: "workspace" });
+    // @ts-expect-error a misspelt field is refused once the input's type is given
+    c.is<Input>({ owne: "workspace" });
+    // @ts-expect-error a value the field does not take is refused
+    c.is<Input>({ owner: "nobody" });
+  });
+
+  it("holds a clause.never over a sum result to the case's name", () => {
+    expect(() => c.performSync(implementationOf({ verdict: "ok" }), given({ kind: "cash" }, "US"))).toThrow(/a US cash order is never ok/);
+    expect(c.performSync(implementationOf({ verdict: "ok" }), given({ kind: "cash" }, "JP")).result).toStrictEqual({ verdict: "ok" });
+  });
+
+  it("refuses a c.is that names no field and a c.oneOf that names no value", () => {
+    expect(() => c.is({})).toThrow(/names no field/);
+    expect(() => c.oneOf([])).toThrow(/names no value/);
+  });
+});
