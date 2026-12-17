@@ -9,7 +9,7 @@
 // finds nothing is evidence, not a proof.
 import { placeholderOf } from "./placeholders.js";
 import type { AnyImplementation } from "./behavior.js";
-import { performExecution, SpecificationError, TodoDecision } from "./behavior.js";
+import { performExecution, refuseOlderKinds, SpecificationError, TodoDecision } from "./behavior.js";
 import { constantsOf, domainOf, integralBounds } from "./domain.js";
 import { formatTypeScriptValue } from "./codegen.js";
 import { deepEqual } from "./equal.js";
@@ -252,6 +252,7 @@ export async function explore<T>(
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
   }
+  for (const operation of declaration.operations) refuseOlderKinds(operation.implementation);
   const main = mulberry32(seed);
   const tally = declaration.operations.map(operation => ({ name: operation.name ?? operation.implementation.behavior.name, ran: 0, moved: 0, skipped: 0, pending: 0 }));
   // Why an operation could not be run where it was reached, by its index.

@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import { arg, defineCommand, runCommand as executeCommand } from "@politty/zod";
 import { tsImport } from "tsx/esm/api";
 import { z } from "zod";
-import { isBehavior, performExecution } from "./behavior.js";
+import { isBehavior, performExecution, refuseOlderKinds } from "./behavior.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { decode, encode } from "./codec.js";
 import { array, enumOf, int, object, string } from "./schema.js";
@@ -302,6 +302,7 @@ const equivalentCommand = defineCommand({
       if (typeof value !== "object" || value === null || value.kind !== "implementation" || !isBehavior(value.behavior)) {
         throw new Error(`${args.file} exports no implementation named ${name}`);
       }
+      refuseOlderKinds(value as AnyImplementation);
       return value as AnyImplementation;
     };
     const left = pick(args.left);
