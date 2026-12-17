@@ -452,13 +452,13 @@ export type ImplementOptions<B extends AnyBehavior> = {
   readonly controls?: ControlTable<B["effects"]>;
   readonly constructs?: readonly Schema<unknown>[];
 } & (B["input"]["discriminant"] extends typeof SINGLE_INPUT
-  ? { readonly model: SingleModel<B> | Todo }
+  ? { readonly model: SingleModel<B> | Todo | Callback<BehaviorInput<B>, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>> }
   : { readonly cases: CasesWithDefault<B> });
 
 export function implement<B extends AnyBehavior>(definition: B, options: NoInfer<ImplementOptions<B>>): Implementation<NoInfer<B>>;
 export function implement(
   definition: AnyBehavior,
-  declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
+  declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo | Callback<never, unknown, unknown, never>; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
 ): Implementation<AnyBehavior> {
   const options = { ...declared, cases: declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases };
   const written = casesWithoutDefault(definition, options.cases);
@@ -498,7 +498,7 @@ export function implement(
 }
 
 // The one case of a single input decided by a function of the input.
-function singleCase(definition: AnyBehavior, { cases, model: decide }: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo }): CasesWithDefault<AnyBehavior> {
+function singleCase(definition: AnyBehavior, { cases, model: decide }: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo | Callback<never, unknown, unknown, never> }): CasesWithDefault<AnyBehavior> {
   if (decide === undefined || cases !== undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
   if (typeof decide !== "function") return { [SINGLE_CASE]: decide } as never;
   const build = definition.effectless === true ? (input: never, deps: never) => ({ result: decide(input, deps) }) : decide;
