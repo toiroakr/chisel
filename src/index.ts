@@ -208,7 +208,7 @@ export { verify } from "./proof.js";
 export { checkProtocol } from "./conformance.js";
 export type { EffectApi, ProtocolFailure, ProtocolOptions, ProtocolReport } from "./conformance.js";
 export type { ProtocolRule } from "./protocol.js";
-export type { ConstructionProof, ProofReport } from "./proof.js";
+export type { ConstructionProof, MutantProof, ProofReport, VerifyOptions } from "./proof.js";
 
 export { Rational, INT64_MIN, INT64_MAX } from "./exact.js";
 export { int64, rational } from "./schema.js";

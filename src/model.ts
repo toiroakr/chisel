@@ -370,7 +370,15 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
   visit(template);
   return nodes;
 }
+// Set by `mutationSite` the first time a place is named, not imported: a bundle that only runs a model must not carry the code that names places.
+let carrySite: ((from: unknown, to: unknown) => void) | undefined;
+export const carrySitesWith = (carry: (from: unknown, to: unknown) => void): void => { carrySite = carry; };
 export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), remaining = { value: 10000 }): unknown {
+  const built = rebuiltTemplate(value, ancestors, remaining);
+  if (built !== value) carrySite?.(value, built);
+  return built;
+}
+function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { value: number }): unknown {
   if (--remaining.value < 0) throw new Error("Model declaration exceeds 10000 nodes");
   if (typeof value === "function" || typeof value === "symbol") throw new Error("Model expressions cannot contain callbacks or symbols");
   if (typeof value === "object" && value !== null && STEPS.has(value)) throw new Error("A step made with step() is handed to map or fold, not left in a model");
