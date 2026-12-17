@@ -114,7 +114,9 @@ export function performSync<B extends AnyBehavior>(
     if (item.cases !== undefined && !item.cases.includes(outcome as string)) continue;
     if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe((item as { inner?: Rule }).inner ?? item.rule, "")}`);
   }
-  const effects = (execution.effects ?? []).map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
+  const answered = execution.effects ?? (definition.effects.variantTags.length === 0 ? [] : undefined);
+  if (answered === undefined) throw new SpecificationError(`${definition.name} answered no list of effects, which it declares`);
+  const effects = answered.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
   (definition.protocol as ProtocolRules | undefined)?.check?.(effects, definition.effects.discriminant, { input: scope, value });
   return (definition.effectless === true ? value : { result: value, effects }) as Answered<B>;
 }

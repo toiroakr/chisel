@@ -83,6 +83,32 @@ describe("a behavior with no effects and a result of several cases", () => {
   });
 });
 
+describe("what stays refused", () => {
+  const Written = c.variants("kind", { write: c.object({}) });
+  it("does not read a missing list of effects as none where effects are declared", () => {
+    const written = c.behavior("written", { input: Facts, result: c.boolean(), effects: Written });
+    const implementation = c.implement(written, {
+      cases: { facts: c.model<c.Infer<typeof Facts>, boolean, c.Infer<typeof Written>>("written", () => ({ result: true }) as never) },
+    });
+    expect(() => c.performSync(implementation, given)).toThrow(/answered no list of effects/);
+  });
+
+  it("reads an expected result that looks like todo() as a result where the schema takes it", async () => {
+    const Looks = c.variants("kind", { todo: c.object({ reason: c.string() }), done: c.object({}) });
+    const looks = c.behavior("looks", { input: Facts, result: Looks });
+    const rows = c.examples(looks, { row: { given, expect: { kind: "todo", reason: "x" } } });
+    const outcome = await c.test(rows, () => ({ kind: "done" }));
+    expect(outcome.skipped).toStrictEqual([]);
+    expect(outcome.failures.map(row => row.name)).toStrictEqual(["row"]);
+  });
+
+  it("shows a failure as the result alone", async () => {
+    const rows = c.examples(classify, { labelled: { given, expect: "own" } });
+    const outcome = await c.test(rows, () => "unmanaged");
+    expect(outcome.failures[0]!.message).toBe('Expected "own", received "unmanaged"');
+  });
+});
+
 describe("the lean entry", () => {
   it("answers with the result itself too", async () => {
     const Input = lean.variants("kind", { facts: lean.object({ labelled: lean.boolean() }) });

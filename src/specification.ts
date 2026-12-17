@@ -82,6 +82,12 @@ interface RunOutcome {
   readonly error?: unknown;
 }
 
+// An answer as a failure message shows it: a behavior with no effects is written as its result alone.
+function shown(definition: AnyBehavior, answer: unknown): string {
+  const written = definition.effectless === true ? (answer as Execution<unknown, unknown>).result : answer;
+  return JSON.stringify(written, (_, value) => typeof value === "bigint" ? `${value}n` : value);
+}
+
 async function runAndCompare<B extends AnyBehavior>(
   definition: B,
   name: string,
@@ -97,7 +103,7 @@ async function runAndCompare<B extends AnyBehavior>(
         ? undefined
         : {
             name,
-            message: `Expected ${JSON.stringify(expected, (_, value) => typeof value === "bigint" ? `${value}n` : value)}, received ${JSON.stringify(actual, (_, value) => typeof value === "bigint" ? `${value}n` : value)}`,
+            message: `Expected ${shown(definition, expected)}, received ${shown(definition, actual)}`,
           },
     };
   } catch (error) {
@@ -388,7 +394,8 @@ export function examples<B extends AnyBehavior>(
       kind: "example" as const,
       name,
       ...row,
-      expect: behavior.effectless === true && !isTodo(row.expect) ? { result: row.expect, effects: [] } : row.expect,
+      // A result that happens to look like todo() (a case named todo with a reason) is a result where the schema takes it.
+      expect: behavior.effectless === true && (!isTodo(row.expect) || behavior.result.parse(row.expect).success) ? { result: row.expect, effects: [] } : row.expect,
     })) as ExampleSet<B>["rows"],
   };
 }
@@ -1861,7 +1868,7 @@ async function evaluateRow<B extends AnyBehavior>(
       return actual as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
     });
     if (outcome.failure !== undefined) {
-      return { name, status: "failed", message: outcome.failure.message, ...(actual === undefined ? {} : { actual }) };
+      return { name, status: "failed", message: outcome.failure.message, ...(actual === undefined ? {} : { actual: definition.effectless === true ? (actual as Execution<unknown, unknown>).result : actual }) };
     }
     return { name, status: "passed", actual: (definition.effectless === true ? (actual as Execution<unknown, unknown>).result : actual) as Answered<B> };
   } catch (error) {

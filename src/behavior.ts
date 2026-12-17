@@ -616,7 +616,9 @@ function validated<B extends AnyBehavior>(
     );
   }
   const parsedEffects: unknown[] = [];
-  for (const [index, effect] of (execution.effects ?? []).entries()) {
+  const answered = execution.effects ?? (definition.effects.variantTags.length === 0 ? [] : undefined);
+  if (answered === undefined) throw new SpecificationError(`${definition.name} answered no list of effects, which it declares`);
+  for (const [index, effect] of answered.entries()) {
     const parsedEffect = definition.effects.parse(effect, `$.effects[${index}]`);
     if (!parsedEffect.success) {
       throw new SpecificationError(formatIssues("Invalid effect", parsedEffect.issues));

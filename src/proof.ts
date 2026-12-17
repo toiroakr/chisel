@@ -217,7 +217,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         const prepared = prepareExpression(path.value, definition, tag, pathScope, path.steps, candidates, budget);
         if (!prepared) return false;
         const execution = prepared.value as { result?: unknown; effects?: unknown };
-        const answered = execution.effects === undefined && definition.effectless === true ? [] : execution.effects;
+        const answered = execution.effects === undefined && definition.effects.variantTags.length === 0 ? [] : execution.effects;
         const prove = (schema: AnySchema, value: unknown): boolean => provesValue(schema, value, prepared.scope, path.steps, candidates);
         if (checks.answer !== undefined && (!intermediates(prepared.value, prove) || !prove(checks.answer, execution.result) || !Array.isArray(answered) || !answered.every(effect => prove(definition.effects, effect)))) return false;
         for (const clause of checks.clauses) {
