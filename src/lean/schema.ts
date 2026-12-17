@@ -2,6 +2,7 @@ import { compileRule, describe, gte, length, lte, term } from "./rule.js";
 import type { Ref } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
+import { SINGLE_INPUT, reserved } from "../single-input.js";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const ok = <T>(value: T): ValidationResult<T> => ({ success: true, value });
@@ -59,6 +60,7 @@ export function object<const Shape extends ObjectShape>(shape: Shape): ObjectSch
 }
 
 export function variants<const Discriminant extends string, const Variants extends VariantTable>(discriminant: Discriminant, variants: Variants): VariantsSchema<Discriminant, Variants> {
+  if (reserved(discriminant, variants)) throw new Error("#input is a reserved discriminant");
   const variantTags = Object.keys(variants);
   return {
     kind: "variants",
@@ -68,11 +70,12 @@ export function variants<const Discriminant extends string, const Variants exten
     invariants: [],
     parse(value: unknown, path = "$") {
       if (!isRecord(value)) return fail(path, "Expected an object");
-      const { [discriminant]: tag, ...fields } = value as Readonly<Record<string, unknown>>;
+      const { [discriminant]: written, ...fields } = value as Readonly<Record<string, unknown>>;
+      const tag = discriminant === SINGLE_INPUT ? variantTags[0] : written;
       if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) return fail(`${path}.${discriminant}`, `Expected one of ${variantTags.join(", ")}`);
       const variant = variants[tag]!;
-      const result = variant.parse(Object.hasOwn(variant.shape, discriminant) ? value : fields, path);
-      return result.success ? ok({ [discriminant]: tag, ...result.value }) : result;
+      const result = variant.parse(discriminant === SINGLE_INPUT || Object.hasOwn(variant.shape, discriminant) ? value : fields, path);
+      return result.success ? ok(discriminant === SINGLE_INPUT ? result.value : { [discriminant]: tag, ...result.value }) : result;
     },
   } as unknown as VariantsSchema<Discriminant, Variants>;
 }

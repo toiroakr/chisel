@@ -1,5 +1,6 @@
 import { requireTemporal } from "./temporal-global.js";
 import { Rational, decimalConstructor } from "./exact.js";
+import { SINGLE_INPUT } from "./single-input.js";
 import type {
   AnySchema, AnyVariantsSchema, ArraySchema, ObjectSchema, ObjectShape,
   OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult,
@@ -74,7 +75,7 @@ function convert(schema: AnySchema, value: unknown, direction: Direction, path: 
     const source = value as Readonly<Record<string, unknown>>;
     if (schema.kind === "variants") {
       const sum = schema as AnyVariantsSchema;
-      const tag = source[sum.discriminant];
+      const tag = sum.discriminant === SINGLE_INPUT ? sum.variantTags[0] : source[sum.discriminant];
       if (typeof tag !== "string" || !Object.hasOwn(sum.variants, tag)) {
         return value;
       }

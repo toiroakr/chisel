@@ -19,6 +19,7 @@ import { DEPS, describeTerm, isTerm, localLabel, pathsOf, positionData, termData
 import type { Term } from "./rule.js";
 import { object, tagOf } from "./schema.js";
 import { isEvaluationLimit } from "./exact.js";
+import { taggedFields } from "./single-input.js";
 
 export interface StopCoverage {
   readonly decision: string;
@@ -133,7 +134,7 @@ export function stopsOf(
     // placeholder, since sampling the domain seldom reaches an edge.
     const bases: StopRow[] = [
       ...candidates.slice(0, 4),
-      ...tags.map(tag => ({ given: { ...(placeholderOf(definition.input.variants[tag]!) as object), [definition.input.discriminant]: tag }, deps: candidates[0]?.deps })),
+      ...tags.map(tag => ({ given: taggedFields(definition.input.discriminant, tag, placeholderOf(definition.input.variants[tag]!) as object), deps: candidates[0]?.deps })),
     ];
     for (const step of steps) candidates.push(...edgesFor(step, bases));
     const stopped = new Map<unknown, StopRow>();

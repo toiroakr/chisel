@@ -1,7 +1,8 @@
 import { invokeDependency } from "./dependency.js";
 import { DATA, isPromiseLike, snapshotValue } from "./data.js";
-import { interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
-import type { Translation } from "./model.js";
+import { interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
+import type { Template, Translation } from "./model.js";
+import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "./single-input.js";
 import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
 import type {
   AnySchema,
@@ -290,8 +291,13 @@ export function isTodo(value: unknown): value is Todo {
   );
 }
 
+// A behavior takes a sum of cases, or one object, which it holds as a sum of the one case `input`.
+export type SingleInput<Input extends ObjectSchema<ObjectShape>> = VariantsSchema<typeof SINGLE_INPUT, { readonly [SINGLE_CASE]: Input }>;
+export type InputOf<Input> = Input extends AnyVariantsSchema ? Input : Input extends ObjectSchema<ObjectShape> ? SingleInput<Input> : never;
+type InputSchemas = AnyVariantsSchema | ObjectSchema<ObjectShape>;
+
 type BehaviorOptions<
-  InputSchema extends AnyVariantsSchema,
+  InputSchema extends InputSchemas,
   ResultSchema extends Schema<unknown>,
   Requires extends DeclaredDependencies,
 > = {
@@ -302,7 +308,7 @@ type BehaviorOptions<
   readonly ensures?: (
     clause: EnsuresBuilder<Infer<InputSchema>, ResultSchema>,
   ) => readonly EnsuresClause[];
-  readonly disregards?: Disregards<NoInfer<InputSchema>>;
+  readonly disregards?: Disregards<NoInfer<InputOf<InputSchema>>>;
 };
 
 export type NoEffects = VariantsSchema<"effect", {}>;
@@ -313,18 +319,19 @@ export type ModelAnswer<Result, Effect> = [Effect] extends [never]
   : Execution<Result, Effect>;
 
 export function behavior<
-  const InputSchema extends AnyVariantsSchema,
+  const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined }): Behavior<InputSchema, ResultSchema, NoEffects, Requires> & Effectless;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined }): Behavior<InputOf<InputSchema>, ResultSchema, NoEffects, Requires> & Effectless;
 export function behavior<
-  const InputSchema extends AnyVariantsSchema,
+  const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const EffectSchema extends AnyVariantsSchema,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputSchema, ResultSchema, EffectSchema, Requires>;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
 export function behavior(name: string, declared: unknown): AnyBehavior {
-  const options = declared as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
+  const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
+  const options = { ...asWritten, input: isVariantsSchema(asWritten.input as AnySchema) ? asWritten.input : variants(SINGLE_INPUT, singleTable(asWritten.input as ObjectSchema<ObjectShape>)) } as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
   if (options.input.variantTags.includes("$default")) {
     throw new SpecificationError(`${name} cannot take a case named $default`);
   }
@@ -425,14 +432,26 @@ export type CasesWithDefault<B extends AnyBehavior> =
       readonly $default: CaseDecision<B, BehaviorInput<B>>;
     });
 
-export function implement<B extends AnyBehavior>(
-  definition: B,
-  options: NoInfer<{
-    readonly cases: CasesWithDefault<B>;
-    readonly controls?: ControlTable<B["effects"]>;
-    readonly constructs?: readonly Schema<unknown>[];
-  }>,
-): Implementation<NoInfer<B>> {
+// How the one case of a single input is decided, written as a function of the input: it answers the result itself where the behavior declares no effects, else the result with its effects.
+export type SingleModel<B extends AnyBehavior> = (
+  input: TermOf<BehaviorInput<B>>,
+  deps: TermOf<BehaviorDeps<B>>,
+) => Template<B extends Effectless ? BehaviorResult<B> : ModelAnswer<BehaviorResult<B>, BehaviorEffect<B>>>;
+
+// A behavior whose input is one object is implemented by `model` and no cases; every other is implemented by its cases.
+export type ImplementOptions<B extends AnyBehavior> = {
+  readonly controls?: ControlTable<B["effects"]>;
+  readonly constructs?: readonly Schema<unknown>[];
+} & (B["input"]["discriminant"] extends typeof SINGLE_INPUT
+  ? { readonly model: SingleModel<B> | Todo }
+  : { readonly cases: CasesWithDefault<B> });
+
+export function implement<B extends AnyBehavior>(definition: B, options: NoInfer<ImplementOptions<B>>): Implementation<NoInfer<B>>;
+export function implement(
+  definition: AnyBehavior,
+  declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
+): Implementation<AnyBehavior> {
+  const options = { ...declared, cases: declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases };
   const written = casesWithoutDefault(definition, options.cases);
   const writtenTags = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
@@ -465,8 +484,16 @@ export function implement<B extends AnyBehavior>(
     kind: "implementation",
     behavior: definition,
     cases,
-    controls: options.controls ?? ({} as ControlTable<B["effects"]>),
+    controls: options.controls ?? ({} as ControlTable<AnyVariantsSchema>),
   };
+}
+
+// The one case of a single input decided by a function of the input.
+function singleCase(definition: AnyBehavior, { cases, model: decide }: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo }): CasesWithDefault<AnyBehavior> {
+  if (decide === undefined || cases !== undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
+  if (typeof decide !== "function") return { [SINGLE_CASE]: decide } as never;
+  const build = definition.effectless === true ? (input: never, deps: never) => ({ result: decide(input, deps) }) : decide;
+  return { [SINGLE_CASE]: model(definition.name, build as never) } as never;
 }
 
 // A case may be named like an Object.prototype member, such as toString, so a

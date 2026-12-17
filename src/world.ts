@@ -20,6 +20,7 @@ import { copyOf, holds, isDecimal, rootTerm, selfTerm } from "./rule.js";
 export { copyOf };
 import { object } from "./schema.js";
 import { externalsIn, positiveLimit } from "./specification.js";
+import { taggedFields } from "./single-input.js";
 import type {
   AnySchema,
   AnyVariantsSchema,
@@ -541,7 +542,7 @@ function inputFor(operation: { readonly implementation: AnyImplementation; reado
     const { [operation.state]: _, ...others } = schema.variants[tag]!.shape;
     const rest = sampler(object(others), constants, random)();
     if (rest === undefined) continue;
-    const input = { [schema.discriminant]: tag, ...(rest as object), [operation.state]: state };
+    const input = taggedFields(schema.discriminant, tag, { ...(rest as object), [operation.state]: state });
     if (schema.parse(input).success) return input;
   }
   return undefined;
@@ -621,7 +622,7 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
         // A sum with no case holds no value.
         if (sum.variantTags.length === 0) return undefined;
         const tag = pick(sum.variantTags);
-        return { [sum.discriminant]: tag, ...(draw(sum.variants[tag]!) as object) };
+        return taggedFields(sum.discriminant, tag, draw(sum.variants[tag]!) as object);
       }
       case "optional":
         return random() < 0.2 ? undefined : draw((current as OptionalSchema<unknown>).schema);
