@@ -25,6 +25,12 @@
       "matchPackageNames": ["vitest", "@vitest/*"]
     },
     {
+      "description": "Keep the optional Vitest peer compatible with existing Vitest 5 users when updating the pinned test runner.",
+      "matchDepTypes": ["peerDependencies"],
+      "matchPackageNames": ["vitest"],
+      "rangeStrategy": "replace"
+    },
+    {
       "groupName": "typescript",
       "matchPackageNames": ["typescript", "@types/*", "@typescript/*"]
     },
