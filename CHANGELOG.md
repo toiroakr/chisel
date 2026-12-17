@@ -1,5 +1,15 @@
 # @toiroakr/chisel
 
+## 0.8.1
+
+### Patch Changes
+
+- d5ae26e: A behavior may leave out `effects`. `perform` and `performSync` then answer the result itself instead of `{ result, effects }`, a model may answer `{ result }`, an example row writes `expect` as the result, and a conformance subject answers the result. A behavior that writes `effects` is unchanged; `performExecution` and `performExecutionSync` answer `{ result, effects }` for either. Both the full and the lean entry take it.
+- 0df5308: `verify`, `explore` and `chisel equivalent` now refuse an implementation built by an older version (a case whose kind is `"rules"` or `"decision"`) with a `SpecificationError`, as every other entry that takes an implementation already does. Before, `verify` answered `undetermined` with the misleading reason "Use model() to make all constructions and decisions inspectable", `explore` reported the operation as one it could not run, and `chisel equivalent` said a case was not proved.
+- 86bcb38: `wayTable` and `diagramFlow` now refuse an implementation built by an older version (a case whose kind is `"rules"` or `"decision"`) with a `SpecificationError`, as `perform`, `check` and `generate` already do, instead of drawing it as a hand-written callback.
+- 59209c9: fix(deps): update dependency tla-ts to ^0.0.20
+- 99cf0b2: fix(deps): update dependency @politty/zod to ^0.8.1
+
 ## 0.8.0
 
 ### Minor Changes
