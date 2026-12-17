@@ -2,7 +2,9 @@
 "@toiroakr/chisel": minor
 ---
 
-Name what decides a case for what it is, so that "decision" stops meaning four things. Nothing else changes: the same inputs give the same answers and reports.
+Name what decides a case for what it is, so that "decision" stops meaning four things. The same inputs give the same answers and reports for an implementation rebuilt with this version.
+
+Implementations built with an older version are not supported. Rebuild them with the matching package version before you upgrade the runtime. An older `/full` model can throw a `TypeError`.
 
 - The hand-written case body (`Decision`, `kind: "decision"`) is a `Callback`, `kind: "callback"`.
 - What `model()` (and `action()` with guards) builds (`RulesDecision`, `kind: "rules"`) is a `ModelBody`, `kind: "model"`.
