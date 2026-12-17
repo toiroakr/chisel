@@ -124,7 +124,7 @@
     "url": "git+https://github.com/toiroakr/chisel.git"
   },
   "peerDependencies": {
-    "vitest": ">=5.1.2"
+    "vitest": ">=5"
   },
   "peerDependenciesMeta": {
     "vitest": {
