@@ -47,7 +47,7 @@ describe("what a case is decided by is named for what it is", () => {
 
     it.each(["rules", "decision"])("is refused by perform, naming the case and the kind %s", async kind => {
       await expect(c.perform(aged(kind), { kind: "only", big: true })).rejects.toThrow(
-        new RegExp(`case only .* kind "${kind}".* older version`),
+        new RegExp(`case only is "${kind}", built by an older version`),
       );
       expect(() => c.performSync(aged(kind), { kind: "only", big: true })).toThrow(c.SpecificationError);
     });

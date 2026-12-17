@@ -616,26 +616,11 @@ function decisionFor(
   return selected;
 }
 
-const CURRENT_KINDS: readonly string[] = ["todo", "callback", "model"];
-
 // An implementation built by an older version names its cases "decision" and
-// "rules". Reading one as a callback fails at run time, and the analyses would
-// skip it and call the ways complete, so it is refused where it is read.
-function refuseOlderKind(behavior: string, tag: string, body: { readonly kind: string }): void {
-  if (CURRENT_KINDS.includes(body.kind)) return;
-  throw new SpecificationError(
-    `${behavior}: case ${tag} has kind "${body.kind}", which this version does not read. It was built with an older version: rebuild it with this one.`,
-  );
-}
-
-export function refuseOlderKinds(implementation: AnyImplementation): void {
-  if (implementation.pipeline !== undefined) {
-    for (const stage of implementation.pipeline) refuseOlderKinds(stage);
-    return;
-  }
-  for (const [tag, body] of Object.entries(implementation.cases)) {
-    refuseOlderKind(implementation.behavior.name, tag, body);
-  }
+// "rules". Read as a callback it fails at run time, and the analyses would skip
+// it and call the ways complete, so it is refused where it is read.
+export function refuseOlderKind(behavior: string, tag: string, { kind }: { readonly kind: string }): void {
+  if (kind === "decision" || kind === "rules") throw new SpecificationError(`${behavior}: case ${tag} is "${kind}", built by an older version: rebuild it`);
 }
 
 // perform for a caller that cannot await: the same parsing, decision and
