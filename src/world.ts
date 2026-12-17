@@ -621,7 +621,7 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
         // A sum with no case holds no value.
         if (sum.variantTags.length === 0) return undefined;
         const tag = pick(sum.variantTags);
-        return { [sum.discriminant]: tag, ...(draw(sum.variants[tag]!) as object) };
+        return taggedFields(sum.discriminant, tag, draw(sum.variants[tag]!) as object);
       }
       case "optional":
         return random() < 0.2 ? undefined : draw((current as OptionalSchema<unknown>).schema);

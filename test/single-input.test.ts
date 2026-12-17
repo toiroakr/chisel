@@ -182,4 +182,24 @@ describe("a single input and what reads its values", () => {
     const leanOne = lean.behavior("one", { input: lean.object({ n: lean.int() }), result: lean.int() });
     expect(() => lean.performSync(lean.implement(leanOne, { model: (input: { n: number }) => input.n } as never), { n: 1, "#input": "forged" } as never)).toThrow();
   });
+
+  it("takes a declared #input field as data, not as the case to run (lean)", () => {
+    const declared = lean.behavior("declared", { input: lean.object({ "#input": lean.string() }), result: lean.string() });
+    const run = lean.implement(declared, { model: (input: { "#input": string }) => input["#input"] } as never);
+    expect(lean.performSync(run, { "#input": "anything" } as never)).toBe("anything");
+  });
+
+  it("draws a plain object for a single input in a world operation", () => {
+    const draws: unknown[] = [];
+    const one = c.behavior("one", { input: c.object({ n: c.int().min(0).max(3) }), result: c.int() });
+    const counting = c.world("drawing", {
+      state: c.int().min(0).max(3),
+      initial: [0],
+      operations: [{ implementation: c.implement(one, { model: input => input.n }), input: (_state: number, draw: { value(schema: unknown): unknown }) => { const v = draw.value(one.input); draws.push(v); return v; }, next: (state: number) => state }],
+      invariants: [c.invariant("non-negative", state => (state as unknown as { $gte(bound: number): never }).$gte(0))],
+    } as never);
+    void c.explore(counting as never, { runs: 1, steps: 2 });
+    expect(draws.length).toBeGreaterThan(0);
+    for (const v of draws) expect(Object.keys(v as object)).toStrictEqual(["n"]);
+  });
 });
