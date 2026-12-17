@@ -4,6 +4,7 @@ import type { Terms } from "./rule.js";
 import type { EnsuresClause } from "../behavior.js";
 import type { Infer, Schema, Tags, VariantOf } from "../schema.js";
 import type { Rule } from "../rule.js";
+import { SINGLE_INPUT } from "../single-input.js";
 
 // What `ensures` takes beside the clauses `clause.when` and `clause.always` build: handed the input's discriminant, it builds the clause. `input` and `result` only carry the schemas' types to the rule.
 export type Given<InputSchema extends Schema<unknown>, ResultSchema extends Schema<unknown>> = {
@@ -20,6 +21,7 @@ export function given<InputSchema extends Schema<unknown>, ResultSchema extends 
   rule: (input: Terms<VariantOf<InputSchema, Tag>>, value: Terms<Infer<ResultSchema>>) => Rule,
 ): Given<InputSchema, ResultSchema> {
   return discriminant => {
+    if (discriminant === SINGLE_INPUT) throw new Error("A single input has no case; use clause.always");
     const inner = clause(name, undefined, rule as never);
     const input = term(["input"]) as unknown as Record<string, never>;
     const named = (tag: string) => ({ kind: "compare", operator: "==", left: input[discriminant], right: tag });

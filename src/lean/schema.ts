@@ -2,7 +2,7 @@ import { compileRule, describe, gte, length, lte, term } from "./rule.js";
 import type { Ref } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
-import { SINGLE_INPUT } from "../single-input.js";
+import { SINGLE_INPUT, reserved } from "../single-input.js";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const ok = <T>(value: T): ValidationResult<T> => ({ success: true, value });
@@ -60,6 +60,7 @@ export function object<const Shape extends ObjectShape>(shape: Shape): ObjectSch
 }
 
 export function variants<const Discriminant extends string, const Variants extends VariantTable>(discriminant: Discriminant, variants: Variants): VariantsSchema<Discriminant, Variants> {
+  if (reserved(discriminant, variants)) throw new Error("#input is a reserved discriminant");
   const variantTags = Object.keys(variants);
   return {
     kind: "variants",

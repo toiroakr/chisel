@@ -7,7 +7,7 @@ import { compileRule, describe, term } from "./rule.js";
 import { variants } from "./schema.js";
 import { model } from "./model.js";
 import type { Template } from "./model.js";
-import { SINGLE_CASE, SINGLE_INPUT } from "../single-input.js";
+import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "../single-input.js";
 import type { Terms } from "./rule.js";
 import type {
   Answered, AnyBehavior, Behavior, BehaviorDeps, BehaviorEffect, Effectless, InputOf, ModelAnswer, NoEffects, Todo, BehaviorInput, BehaviorResult, ControlTable, EnsuresClause, Execution, Implementation, ImplementationCases,
@@ -53,7 +53,7 @@ export function behavior<
 >(name: string, options: LeanOptions<InputSchema, ResultSchema> & { readonly effects: EffectSchema; readonly protocol?: Protocolled<InputOf<InputSchema>, EffectSchema> }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema>;
 export function behavior(name: string, declared: unknown): AnyBehavior {
   const options = declared as LeanOptions<AnyVariantsSchema, Schema<unknown>> & { readonly effects?: AnyVariantsSchema; readonly protocol?: Protocolled<AnyVariantsSchema, AnyVariantsSchema> };
-  const input = (options.input as { kind: string }).kind === "variants" ? options.input : variants(SINGLE_INPUT, { [SINGLE_CASE]: options.input as unknown as ObjectSchema<ObjectShape> });
+  const input = (options.input as { kind: string }).kind === "variants" ? options.input : variants(SINGLE_INPUT, singleTable(options.input as unknown as ObjectSchema<ObjectShape>) as never);
   const ensures = (options.ensures?.(clauses as never) ?? []).map(item => (typeof item === "function" ? item(input.discriminant) : item)) as EnsuresClause[];
   const effects = options.effects ?? variants("effect", {});
   const protocol = options.protocol?.(effects);
@@ -101,14 +101,14 @@ export function implement(
   definition: AnyBehavior,
   declared: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
 ): Implementation<AnyBehavior> {
-  const cases = (declared.cases ?? singleCase(definition, declared.model)) as ImplementationCases<AnyBehavior>;
+  const cases = (declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases) as ImplementationCases<AnyBehavior>;
   declarationChecks.cases?.(definition, cases, declared.constructs);
   return { kind: "implementation", behavior: definition, cases, controls: declared.controls ?? {} } as Implementation<AnyBehavior>;
 }
 
 // The one case of a single input decided by a function of the input, which answers the result itself where the behavior declares no effects.
-function singleCase(definition: AnyBehavior, decide: ((input: never, deps: never) => unknown) | Todo | undefined): ImplementationCases<AnyBehavior> {
-  if (decide === undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
+function singleCase(definition: AnyBehavior, { cases, model: decide }: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo }): ImplementationCases<AnyBehavior> {
+  if (decide === undefined || cases !== undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
   if (typeof decide !== "function") return { [SINGLE_CASE]: decide } as never;
   const build = definition.effectless === true ? (input: never, deps: never) => ({ result: decide(input, deps) }) : decide;
   return { [SINGLE_CASE]: model(definition.name, build as never) } as never;

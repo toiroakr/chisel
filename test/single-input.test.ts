@@ -139,3 +139,40 @@ describe("a single input through the tools", () => {
     expect(text).not.toContain("cases:");
   });
 });
+
+describe("a single input and what reads its values", () => {
+  const Pair = c.object({ n: c.int().min(0).max(10), tag: c.string() });
+
+  it("proves a model that answers the whole input, as it does for the one case of a sum", () => {
+    const echo = c.behavior("echo", { input: Pair, result: Pair });
+    expect(c.verify(c.implement(echo, { model: input => input })).status).toBe("verified");
+  });
+
+  it("hands a world operation the plain object, with no discriminant", async () => {
+    const bump = c.behavior("bump", { input: c.object({ count: c.int().min(0).max(5), by: c.int().min(1).max(2) }), result: c.object({ count: c.int().min(0).max(5) }) });
+    const counting = c.world("counting", {
+      state: c.int().min(0).max(5),
+      initial: [0],
+      operations: [{ implementation: c.implement(bump, { model: input => ({ count: input.by }) }), state: "count" }],
+      invariants: [c.invariant("below one", state => (state as unknown as { $lt(bound: number): never }).$lt(1))],
+    } as never);
+    const report = await c.explore(counting as never, { runs: 1, steps: 2 }) as unknown as { counterexample: { steps: { input: object }[] } };
+    expect(Object.keys(report.counterexample.steps[0]!.input).sort()).toStrictEqual(["by", "count"]);
+  });
+
+  it("is implemented by cases or by a model, never both", () => {
+    const sum = c.behavior("sum", { input: c.variants("kind", { a: c.object({}) }), result: Outcome });
+    expect(() => c.implement(classify, { cases: { input: c.todo("x") }, model: () => "own" } as never)).toThrow(/by its cases, or by a model/);
+    expect(() => c.implement(sum, { cases: { a: c.todo("x") }, model: () => "own" } as never)).toThrow(/by its cases, or by a model/);
+    expect(() => lean.implement(lean.behavior("l", { input: lean.object({}), result: lean.enum(["a"]) }), { cases: { input: lean.todo("x") }, model: () => "a" } as never)).toThrow(/by its cases, or by a model/);
+  });
+
+  it("keeps #input for the one case a behavior makes of an object, and refuses a sum written with it", () => {
+    expect(() => c.variants("#input", { a: c.object({}) })).toThrow(/reserved/);
+    expect(() => lean.variants("#input", { a: lean.object({}) })).toThrow(/reserved/);
+  });
+
+  it("refuses an input-case clause on the lean entry, since a single input has no case to name", () => {
+    expect(() => lean.behavior("g", { input: lean.object({ n: lean.int() }), result: lean.int(), ensures: () => [lean.given("c", ["input"] as never, () => lean.eq(1, 1))] as never })).toThrow(/single input/);
+  });
+});

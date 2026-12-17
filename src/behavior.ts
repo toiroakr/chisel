@@ -2,7 +2,7 @@ import { invokeDependency } from "./dependency.js";
 import { DATA, isPromiseLike, snapshotValue } from "./data.js";
 import { interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
 import type { Template, Translation } from "./model.js";
-import { SINGLE_CASE, SINGLE_INPUT } from "./single-input.js";
+import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "./single-input.js";
 import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
 import type {
   AnySchema,
@@ -331,7 +331,7 @@ export function behavior<
 >(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
 export function behavior(name: string, declared: unknown): AnyBehavior {
   const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
-  const options = { ...asWritten, input: isVariantsSchema(asWritten.input as AnySchema) ? asWritten.input : variants(SINGLE_INPUT, { [SINGLE_CASE]: asWritten.input as ObjectSchema<ObjectShape> }) } as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
+  const options = { ...asWritten, input: isVariantsSchema(asWritten.input as AnySchema) ? asWritten.input : variants(SINGLE_INPUT, singleTable(asWritten.input as ObjectSchema<ObjectShape>)) } as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
   if (options.input.variantTags.includes("$default")) {
     throw new SpecificationError(`${name} cannot take a case named $default`);
   }
@@ -451,7 +451,7 @@ export function implement(
   definition: AnyBehavior,
   declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
 ): Implementation<AnyBehavior> {
-  const options = { ...declared, cases: declared.cases ?? singleCase(definition, declared.model) };
+  const options = { ...declared, cases: declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases };
   const written = casesWithoutDefault(definition, options.cases);
   const writtenTags = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
@@ -489,8 +489,8 @@ export function implement(
 }
 
 // The one case of a single input decided by a function of the input.
-function singleCase(definition: AnyBehavior, decide: ((input: never, deps: never) => unknown) | Todo | undefined): CasesWithDefault<AnyBehavior> {
-  if (decide === undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
+function singleCase(definition: AnyBehavior, { cases, model: decide }: { readonly cases?: unknown; readonly model?: ((input: never, deps: never) => unknown) | Todo }): CasesWithDefault<AnyBehavior> {
+  if (decide === undefined || cases !== undefined || definition.input.discriminant !== SINGLE_INPUT) throw new SpecificationError(`${definition.name} is implemented by its cases, or by a model where its input is one object`);
   if (typeof decide !== "function") return { [SINGLE_CASE]: decide } as never;
   const build = definition.effectless === true ? (input: never, deps: never) => ({ result: decide(input, deps) }) : decide;
   return { [SINGLE_CASE]: model(definition.name, build as never) } as never;

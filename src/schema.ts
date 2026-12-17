@@ -6,7 +6,7 @@ import type { Decimal } from "decimal.js";
 import { deepEqual } from "./equal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { ElementLabels, InvariantRule, Operator, Rule, Term, TermOf } from "./rule.js";
-import { SINGLE_INPUT, taggedFields } from "./single-input.js";
+import { SINGLE_INPUT, reserved, taggedFields } from "./single-input.js";
 import {
   conjuncts,
   constantsOf,
@@ -670,6 +670,7 @@ export function variants<
   discriminant: Discriminant,
   variants: Variants,
 ): Chained<VariantsSchema<Discriminant, Variants>> {
+  if (reserved(discriminant, variants)) throw new Error("#input is a reserved discriminant");
   const variantTags = Object.keys(variants) as (keyof Variants & string)[];
 
   return refinable<Chained<VariantsSchema<Discriminant, Variants>>>({

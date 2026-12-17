@@ -17,6 +17,7 @@ import { isVariantsSchema, schemaAtPath, tagOf, object, literal, array } from ".
 import type { Step } from "./ways.js";
 import { outcomesOf } from "./ways.js";
 import { NO_FACTS, withSteps } from "./outcomes.js";
+import { taggedFields } from "./single-input.js";
 
 export interface ConstructionProof {
   readonly decision: string;
@@ -278,7 +279,7 @@ function prepareExpression(template: unknown, definition: AnyBehavior, tag: stri
     if (!valid) return undefined;
     const position = isTerm(value) ? positionData(value) : undefined;
     if (position?.path.length === 0 && position.measure === "value") {
-      return { ...Object.fromEntries(Object.keys(definition.input.variants[tag]!.shape).map(key => [key, positionTerm([key], "value")])), [definition.input.discriminant]: tag };
+      return taggedFields(definition.input.discriminant, tag, Object.fromEntries(Object.keys(definition.input.variants[tag]!.shape).map(key => [key, positionTerm([key], "value")])));
     }
     const original = nodeOf(value);
     if (original?.kind === "bind") {
