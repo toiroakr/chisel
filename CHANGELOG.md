@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.8.2
+
+### Patch Changes
+
+- 943109f: A machine whose state holds a value shaped like a rule, such as `{ kind: "compare", operator: "==", left: 3, right: 4 }`, no longer fails with `$.saved: Expected an object` when its update writes that value back. The update template reads a copy of a rule as a condition only where the copy holds a term (a comparison with a term on one side, a quantifier over a term, a relation on a term, a connective of rules); a value without one is state data and is kept as written.
+  
+  A hand-written object with no term in it, such as a comparison of two constants or an empty `and`, cannot be told from state data and is read as data; write the condition with the term operators to have it read as one.
+- d297a91: A behavior whose input is one object may write `input: c.object({ ... })` without wrapping it in `c.variants`, and `c.implement` then takes `model: input => ...` in place of `cases`: the function answers the result itself where the behavior declares no effects, and `{ result, effects }` where it does, and `model: c.todo(...)` leaves it to be decided. Values stay the plain object (no discriminant) in `perform`, example rows, generated rows and JSON; the analyses read it as a sum of one case named `input`. A behavior that takes a sum of cases is unchanged. Both the full and the lean entry take it.
+
 ## 0.8.1
 
 ### Patch Changes
