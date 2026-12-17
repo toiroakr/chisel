@@ -105,7 +105,7 @@
   "devDependencies": {
     "@changesets/cli": "3.1.0",
     "@types/node": "26.6.11",
-    "@vitest/coverage-v8": "^5.0.1",
+    "@vitest/coverage-v8": "5.0.3",
     "esbuild": "0.28.2",
     "fast-check": "4.11.0",
     "jsdom": "31.0.1",
@@ -114,7 +114,7 @@
     "puppeteer-core": "26.1.0",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.0.2",
-    "vitest": "^5.0.1"
+    "vitest": "5.0.3"
   },
   "publishConfig": {
     "access": "public"
@@ -124,7 +124,7 @@
     "url": "git+https://github.com/toiroakr/chisel.git"
   },
   "peerDependencies": {
-    "vitest": ">=5"
+    "vitest": ">=5.1.2"
   },
   "peerDependenciesMeta": {
     "vitest": {
