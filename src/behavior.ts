@@ -35,10 +35,14 @@ import {
   termData,
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
+import { conditionOf } from "./rule.js";
+import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
+import { IS } from "./is-key.js";
+import type { Is } from "./is.js";
 
 export interface Execution<Result, Effect> {
   readonly result: Result;
@@ -120,6 +124,12 @@ export interface EnsuresBuilder<Input, ResultSchema extends Schema<unknown>> {
   always(
     name: string,
     rule: (input: TermOf<Input>, value: TermOf<Infer<ResultSchema>>) => Rule,
+  ): EnsuresClause;
+  // The answer (the case's name where the result is a sum) is never given when the condition holds of the input.
+  never(
+    name: string,
+    condition: Is,
+    answer: ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>,
   ): EnsuresClause;
 }
 
@@ -293,7 +303,7 @@ export function behavior<
   if (Object.keys(options.dependencies ?? {}).length && (options.input.discriminant === DEPS || options.input.variantTags.some(tag => Object.hasOwn(options.input.variants[tag]!.shape, DEPS)))) {
     throw new SpecificationError("#deps is reserved when dependencies are declared");
   }
-  const clauses = options.ensures?.(ensuresBuilder()) ?? [];
+  const clauses = options.ensures?.(ensuresBuilder(options.result)) ?? [];
   const repeated = clauses.find(
     (clause, index) => clauses.findIndex(other => other.name === clause.name) !== index,
   );
@@ -334,7 +344,7 @@ export function behavior<
   };
 }
 
-function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(): EnsuresBuilder<
+function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(result: ResultSchema): EnsuresBuilder<
   Input,
   ResultSchema
 > {
@@ -350,6 +360,12 @@ function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(): EnsuresB
   return {
     when: (name, cases, rule) => build(name, cases, rule as never),
     always: (name, rule) => build(name, undefined, rule as never),
+    never: (name, condition, answer) => build(name, undefined, (input, value) => {
+      const answered = isVariantsSchema(result) ? (value as Record<string, Term<unknown> & { $ne(other: unknown): Rule & Condition }>)[result.discriminant]! : value as { $ne(other: unknown): Rule & Condition };
+      const differs = answered.$ne(answer);
+      const when = condition[IS](input);
+      return typeof when === "boolean" ? differs : conditionOf({ kind: "or", rules: [conditionOf({ kind: "not", rule: when }), differs] });
+    }),
   };
 }
 
