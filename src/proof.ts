@@ -3,7 +3,7 @@ import { SpecificationError } from "./errors.js";
 import { mutatedMachine, sitesOf } from "./mutate.js";
 import { provesNumeric, provesTemporal } from "./interval.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
-import { brokenEnsures } from "./behavior.js";
+import { brokenEnsures, refuseOlderKinds } from "./behavior.js";
 import { brokenProtocol } from "./protocol.js";
 import type { ProtocolRule } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
@@ -121,6 +121,7 @@ function partedProof(
 }
 
 export function verify(implementation: AnyImplementation, options: VerifyOptions = {}): ProofReport {
+  refuseOlderKinds(implementation);
   const { mutants, ...budgets } = options;
   if (mutants !== undefined && implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
   const report = proved(implementation, budgets);
