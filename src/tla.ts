@@ -615,7 +615,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     throw error;
   }
   let result: Awaited<ReturnType<typeof proveTla>>;
-  try { result = await proveTla({ source, backend: "tla-ts" }); }
+  try { result = await proveTla({ source }); }
   catch (error) {
     const reason = error instanceof RangeError && error.message === "Invalid string length"
       ? "tla-ts could not write the range of an integer (±9007199254740991) into the proof it falls back to when its first backend does not discharge an obligation, so some obligation is probably not provable"
