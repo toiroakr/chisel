@@ -1,5 +1,5 @@
 import { SpecificationError } from "./errors.js";
-import { nodeOf } from "./model.js";
+import { carrySitesWith, nodeOf } from "./model.js";
 import { isTerm } from "./rule.js";
 
 // `paths` are the fields of the named record that hold this very object (`undefined`: the named value itself); a leaf held in two fields has two.
@@ -26,6 +26,7 @@ export const siteKey = (value: unknown): object | undefined => nodeOf(value) ?? 
 // terms it was built from (`before` and `after` of the step) are not in reach of the code that writes the mutant. The registry is global, so an
 // object is named once: name what the machine's builder makes, not a constant shared between machines.
 export function mutationSite<T>(name: string, template: T, context?: unknown): T {
+  carrySitesWith(carrySite);
   const key = siteKey(template);
   if (key === undefined) throw new SpecificationError(`A mutation site wraps an expression, a record or a rule, not ${String(template)}`);
   const register = (value: unknown, path: readonly string[] | undefined) => {
@@ -54,3 +55,10 @@ export const siteOf = (value: unknown): Place | undefined => {
   const key = siteKey(value);
   return key === undefined ? undefined : places().get(key);
 };
+
+// `model()` rebuilds its template node by node to check and freeze it, so the copy of a named place is the same place under the same name.
+function carrySite(from: unknown, to: unknown): void {
+  const place = siteOf(from);
+  const key = siteKey(to);
+  if (place !== undefined && key !== undefined) places().set(key, place);
+}

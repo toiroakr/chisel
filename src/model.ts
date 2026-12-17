@@ -10,6 +10,8 @@ import { array, isVariantsSchema } from "./schema.js";
 import type { Schema, AnyVariantsSchema, Infer, Tags, VariantOf } from "./schema.js";
 import type { Step } from "./ways.js";
 import { NO_FACTS, outcomesOf } from "./outcomes.js";
+import { join, negate } from "./truth.js";
+import { conditionOf } from "./rule.js";
 import type { Facts } from "./outcomes.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
@@ -152,10 +154,50 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule | Term<boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Term<boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose(condition: boolean | Rule | Term<boolean>, yes: unknown, no: unknown): unknown {
-  return typeof condition === "boolean" ? condition ? yes : no : expression({ kind: "choose", condition: isTerm(condition) ? compare("==", condition, true) : condition, yes, no });
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
+export function choose(condition: boolean | Rule | Term<boolean> | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
+  const settled = isTerm(condition) ? compare("==", condition, true) : nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
+  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
+}
+// A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
+// left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here,
+// a place of the input too (`x.$eq(true)` says what is meant, where a place left out would hold as `true` does). The premise stands in both halves, so a chain
+// of n of them holds 2^n comparisons; `CHOICE_LIMIT` refuses one that grows past what a model written by hand reaches, rather than let a run take for ever.
+const CHOICE_LIMIT = 256;
+// The size is counted from the shape of the rule or the choose, never carried along with it: a rule made by not, and or or, or one written by hand,
+// holds as many comparisons as its parts do. Each node is counted once (by identity), so a chain whose branches are one node is told apart from a deep one
+// before anything is expanded.
+const sizes = new WeakMap<object, number>();
+function sizeOf(value: unknown): number {
+  if (typeof value === "boolean") return 0;
+  if (typeof value !== "object" || value === null || isTerm(value)) return 1;
+  const known = sizes.get(value);
+  if (known !== undefined) return known;
+  const node = nodeOf(value);
+  const kind = (value as { kind?: unknown }).kind;
+  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+    : node !== undefined ? 1
+    : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
+    : kind === "not" ? sizeOf((value as { rule: unknown }).rule)
+    : 1;
+  sizes.set(value, size);
+  return size;
+}
+const allOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(false, values, rules => conditionOf({ kind: "and", rules }));
+const anyOf = (...values: readonly (boolean | Rule)[]) => join<Rule>(true, values, rules => conditionOf({ kind: "or", rules }));
+export function choiceAsCondition(value: unknown): boolean | Rule {
+  if (typeof value === "boolean") return value;
+  const node = nodeOf(value);
+  if (node?.kind === "choose") {
+    const size = sizeOf(value);
+    if (size > CHOICE_LIMIT) throw new Error(`A choose used as a condition is nested so deep that it holds ${size} comparisons (at most ${CHOICE_LIMIT}): its premise stands in both of its branches. Write the condition out with c.and and c.or`);
+    const [premise, yes, no] = [node.condition as Rule, choiceAsCondition(node.yes), choiceAsCondition(node.no)];
+    return anyOf(allOf(premise, yes), allOf(negate(premise, rule => conditionOf({ kind: "not", rule })), no));
+  }
+  if (node === undefined && !isTerm(value) && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
+  throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node !== undefined ? `a ${node.kind} expression` : isTerm(value) ? "a place of the input (write `.$eq(true)`)" : "neither"}`);
 }
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });
@@ -328,6 +370,9 @@ export function choicesOf(template: unknown): readonly Extract<Node, { kind: "ch
   visit(template);
   return nodes;
 }
+// Set by `mutationSite` the first time a place is named, not imported: a bundle that only runs a model must not carry the code that names places.
+let carrySite: ((from: unknown, to: unknown) => void) | undefined;
+export const carrySitesWith = (carry: (from: unknown, to: unknown) => void): void => { carrySite = carry; };
 // A condition left where a value is expected is the boolean it holds as: `{ big: state.a.$gte(2) }` is `{ big: choose(state.a.$gte(2), true, false) }`.
 // A rule counts by carrying `$and` or by the `kind` and fields it names (a copy such as `{ ...rule }` loses the non-enumerable `$and`, as `conditioned` and
 // `isRuleOnly` also allow for); a state that merely has a `kind` field is left alone, and the
@@ -380,6 +425,11 @@ export function conditionsAsBooleans(template: unknown, rebuiltObject?: (origina
   return read(template);
 }
 export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), remaining = { value: 10000 }): unknown {
+  const built = rebuiltTemplate(value, ancestors, remaining);
+  if (built !== value) carrySite?.(value, built);
+  return built;
+}
+function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { value: number }): unknown {
   if (--remaining.value < 0) throw new Error("Model declaration exceeds 10000 nodes");
   if (typeof value === "function" || typeof value === "symbol") throw new Error("Model expressions cannot contain callbacks or symbols");
   if (typeof value === "object" && value !== null && STEPS.has(value)) throw new Error("A step made with step() is handed to map or fold, not left in a model");
