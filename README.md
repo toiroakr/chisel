@@ -1155,6 +1155,18 @@ for (const row of cancelOrderExamples.rows) {
 
 `evaluate` returns `{ name, status: "passed", actual }`, `{ name, status: "failed", message, actual? }`, or `{ name, status: "skipped", reason }`. A failed row includes the answer when the subject returned one. A missing row name throws `SpecificationError` instead of silently skipping the test. `test` uses the same evaluation and keeps its existing `{ failures, skipped }` return shape. Neither function runs `with` or `fakes` against production code; the subject and the caller provide that environment.
 
+## Comparing a model with the function it replaces
+
+`c.compareWith(implementation, { reference })` runs the model and an existing function on every input the behavior's schema holds (booleans, enums, bounded integers, the cases of a sum) and returns `{ compared, mismatches }`, each mismatch being the input and what each side answered. `project` reads the model's result as the reference answers (the whole result when left out), `where` narrows the inputs to those the real code can receive, and `deps` passes the dependencies a model declares. `deps` is one fixed value for each dependency, not a list of them. `limit` (100000) counts the inputs the schema holds before `where` narrows them, `-0` counted where a number takes it. A schema that cannot be listed whole (a free string, an unbounded number, a record, more inputs than `limit`) throws instead of skipping the field, since a skipped field would make the comparison look complete. `reference` and `project` answer values (a promise is refused), and a model, reference or projection that throws names the input it threw on.
+
+```ts
+const report = c.compareWith(classifyOwnershipImplementation, {
+  reference: input => realClassify(toRealArguments(input)),
+  project: result => result.outcome,
+});
+expect(report.mismatches).toStrictEqual([]);
+```
+
 ## Asserting in a test that a model is verified
 
 `import "@toiroakr/chisel/vitest"` (once, in a setup file or a test file) adds three Vitest matchers that print the reason and the counterexample, one field per line, instead of leaving a report to be read as JSON:
