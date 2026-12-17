@@ -1,4 +1,5 @@
-import { TERM, compileRule, isTerm, reader, registry, term, withLocal } from "./rule.js";
+import { TERM, compileRule, isTerm, reader, registry, ruleOf, term, withLocal } from "./rule.js";
+import type { Choice } from "./rule.js";
 import { formatIssues } from "../errors.js";
 import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
@@ -19,9 +20,11 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
-export function choose<Yes, No = Yes>(condition: Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
-export function choose(condition: boolean | Rule, yes: unknown, no: unknown): unknown {
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
+export function choose(given: boolean | Rule | Choice, yes: unknown, no: unknown): unknown {
+  const condition = ruleOf(given);
   if (typeof condition === "boolean") return condition ? yes : no;
   registry.nodes.choose = (node: { condition: Rule; yes: unknown; no: unknown }, compile) => {
     const [test, then, otherwise] = [compileRule(node.condition), compile(node.yes), compile(node.no)];

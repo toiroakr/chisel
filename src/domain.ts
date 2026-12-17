@@ -207,16 +207,20 @@ function decimalGrid(schema: AnySchema, scale: number, limit: number): Decimal[]
   return points;
 }
 
+// Walks the indexes of the domains like an odometer (the last domain fastest), so that only the tuples kept are built:
+// building each domain's partial tuples copied every prefix again, a cost that grew with the cube of an array's length.
 function productOf(domains: readonly Domain[], limit: number): { values: unknown[][]; exhaustive: boolean } {
-  let values: unknown[][] = [[]];
   let exhaustive = domains.every(domain => domain.exhaustive);
-  for (const domain of domains) {
-    const next: unknown[][] = [];
-    outer: for (const prefix of values) for (const value of domain.values) {
-      if (next.length >= limit) { exhaustive = false; break outer; }
-      next.push([...prefix, value]);
-    }
-    values = next;
+  const values: unknown[][] = [];
+  if (domains.some(domain => domain.values.length === 0)) return { values, exhaustive };
+  const at = domains.map(() => 0);
+  for (;;) {
+    if (values.length >= limit) { exhaustive = false; break; }
+    values.push(domains.map((domain, index) => domain.values[at[index]!]));
+    let place = domains.length - 1;
+    while (place >= 0 && at[place]! + 1 === domains[place]!.values.length) at[place--] = 0;
+    if (place < 0) break;
+    at[place]!++;
   }
   return { values, exhaustive };
 }
