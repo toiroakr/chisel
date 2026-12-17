@@ -39,4 +39,14 @@ describe("a state value that looks like a rule", () => {
     });
     expect(c.runMachine(m, { ok: false }, "go").state).toStrictEqual({ ok: true });
   });
+
+  it("reads a hand-written comparison of two constants as data, since nothing but a term tells it from a state value", () => {
+    const m = c.machine("constants", {
+      state: c.object({ ok: c.boolean() }),
+      command: c.enum(["go"] as const),
+      initial: [{ ok: false }],
+      update: () => ({ state: { ok: { kind: "compare", operator: "==", left: 1, right: 1 } as never } }),
+    });
+    expect(() => c.runMachine(m, { ok: false }, "go")).toThrow("Expected a boolean");
+  });
 });
