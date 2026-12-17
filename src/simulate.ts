@@ -26,7 +26,7 @@ export interface SimulationReport<State, Command> {
   // One entry per declared goal, absent when the machine declares none. A goal a walk entered is `reached`, with the commands of that walk up to the state
   // (not shrunk); every other goal is `undetermined`, never `unreached`, since sampling cannot show that no run gets there.
   // `observedIn` is how many of the `runs` walks entered the goal in some state, the rate Quint's `--witnesses` reports.
-  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "undetermined"; readonly observedIn: number; readonly trace?: MachineTrace<State, Command> })[];
+  readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "undetermined"; readonly observedIn: number; readonly trace?: MachineTrace<State, Command>; readonly traces?: readonly MachineTrace<State, Command>[] })[];
 }
 
 const STUCK = "Stuck in a state that is not terminal: no command changes it";
@@ -97,13 +97,21 @@ function shrunkTrace<State, Command>(specification: MachineSpecification<State, 
   return { commands: kept.map(item => item.command), steps, exhausted: false };
 }
 
+// 32-bit FNV-1a, a name's own bits for the seed.
+function foldedSeed(text: string): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash;
+}
+
 // Samples random runs of a machine, for a state space too large to enumerate with `checkMachine`.
 // One seeded stream drives every choice (the start, each command, each failing effect and death),
 // so the same seed gives the same runs.
 export function simulateMachine<State, Command>(specification: MachineSpecification<State, Command>, options: {
   readonly runs?: number;
   readonly steps?: number;
-  readonly seed?: number;
+  // A string is folded into the 32-bit seed (FNV-1a), so a model can be named by its own text.
+  readonly seed?: number | string;
   readonly maxCommands?: number;
   readonly domainLimit?: number;
   // Cut the counterexample down by dropping commands, one and then two at a time, while a replay breaks the same property. Default true.
@@ -112,28 +120,32 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   readonly shrinkLimit?: number;
   // The chance that an effect fails (and, for a machine that declares `crashes`, that the process dies at a point), from 0 to 1. Default 0.2.
   readonly faultRate?: number;
+  // `reached`: each goal also lists, in `traces`, the trace of every run that entered it, not only the first run's.
+  // Every one is kept in memory (about runs x steps states), and a run that breaks a property ends the sampling, so only the runs up to it are listed.
+  readonly collect?: "reached";
 } = {}): SimulationReport<State, Command> {
   const runs = positiveLimit(options.runs, 100, "runs");
   const length = positiveLimit(options.steps, 20, "steps");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const seed = options.seed ?? 1;
+  const given = options.seed ?? 1;
+  const seed = typeof given === "string" ? foldedSeed(given) : given;
   // The random source reads a seed as 32 unsigned bits, so any other number would draw the runs of another seed.
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
-    throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${seed}`);
+    throw new SpecificationError(`seed must be an integer from 0 to 4294967295, but was ${given}`);
   }
   const shrinkLimit = positiveLimit(options.shrinkLimit, 10000, "shrinkLimit");
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
   if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads`);
-  const reproduce = `Use seed=${seed} to reproduce`;
+  const reproduce = `Use seed=${typeof given === "string" ? JSON.stringify(given) : seed} to reproduce`;
   const random = mulberry32(seed);
   const domain = domainOf(specification.machine.command as AnySchema, domainLimit);
   const commands = domain.values as Command[];
   let incomplete: string | undefined;
   let total = 0;
   // A goal is looked at in every state a walk is in, so the first trace to one is the walk's own shortest.
-  const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, observedIn: 0, lastRun: -1 }));
+  const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, observedIn: 0, lastRun: -1, traces: [] as MachineTrace<State, Command>[] }));
   // The run being walked, or -1 while the listed starts are looked at before any run, which count for no run.
   let currentRun = -1;
   const observe = (state: State, start: State, drawn: readonly Command[], steps: readonly MachineStep<State, Command>[]) => {
@@ -142,12 +154,16 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       try {
         if (!checks(goal.goal.holds, state)) continue;
         if (currentRun >= 0) { goal.observedIn++; goal.lastRun = currentRun; }
-        goal.found ??= { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` };
+        const collecting = options.collect === "reached" && currentRun >= 0;
+        if (goal.found !== undefined && !collecting) continue;
+        const trace = { start, commands: [...drawn], steps: [...steps], reason: `Reached ${goal.goal.name}` };
+        goal.found ??= trace;
+        if (collecting) goal.traces.push(trace);
       } catch (error) { if (!(error instanceof EvaluationLimit)) throw error; }
     }
   };
   const reachedOf = (): Pick<SimulationReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(item => ({
-    name: item.goal.name, ...notesOfLaw(item.goal), observedIn: item.observedIn, ...item.found ? { status: "reached" as const, trace: item.found } : { status: "undetermined" as const } })) };
+    name: item.goal.name, ...notesOfLaw(item.goal), observedIn: item.observedIn, ...options.collect === "reached" ? { traces: item.traces } : {}, ...item.found ? { status: "reached" as const, trace: item.found } : { status: "undetermined" as const } })) };
   // Whether no command, run with every effect succeeding, changes a state that is not terminal; undefined where that could not be read to the end.
   // A command the schema does not enumerate might be the way out, so a domain cut short claims nothing.
   const probed = new Map<string, { readonly state: State; readonly stuck: boolean | undefined }[]>();
@@ -220,11 +236,12 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     if (specification.machine.initialFrom !== undefined) {
       const startDraw = drawStart(specification.machine, random);
       for (let run = 0; run < runs; run++) {
-        const refused = startChecked(startDraw(), 0);
+        currentRun = run;
+        const refused = startChecked(startDraw(), run + 1);
         if (refused !== undefined && refused !== "skip") return refused;
       }
     }
-    return report(0);
+    return report(specification.machine.initialFrom === undefined ? 0 : runs);
   }
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
   const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(specification.machine, random);
