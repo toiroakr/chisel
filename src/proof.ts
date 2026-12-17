@@ -189,14 +189,15 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         const execution = interpret(written, withDeps(input, Object.keys(definition.dependencies).length ? deps : undefined)) as { result: unknown; effects: readonly unknown[] };
         const result = definition.result.parse(execution.result);
         if (!result.success) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message}`).join("; "));
-        if (!Array.isArray(execution.effects)) throw new Error("Effects must be an array");
-        for (const effect of execution.effects) {
+        const effects = execution.effects ?? [];
+        if (!Array.isArray(effects)) throw new Error("Effects must be an array");
+        for (const effect of effects) {
           const parsed = definition.effects.parse(effect);
           if (!parsed.success) throw new Error(parsed.issues[0]!.message);
         }
         const broken = brokenEnsures(definition, input, result.value);
         if (broken) throw new Error(`Ensures ${broken.name} does not hold`);
-        const unkept = brokenProtocol(definition.protocol, execution.effects.map(effect => tagOf(definition.effects, effect) ?? ""), rule => holds(rule, { input, value: result.value }));
+        const unkept = brokenProtocol(definition.protocol, effects.map(effect => tagOf(definition.effects, effect) ?? ""), rule => holds(rule, { input, value: result.value }));
         if (unkept) throw new Error(`Protocol ${unkept.name} does not hold`);
       } catch (error) {
         failed = { ...base, status: error instanceof EvaluationLimit ? "undetermined" : "refuted", reason: error instanceof Error ? error.message : String(error), ...(error instanceof EvaluationLimit ? {} : { counterexample: Object.keys(definition.dependencies).length ? { input, deps } : input }) };
@@ -216,8 +217,9 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         const prepared = prepareExpression(path.value, definition, tag, pathScope, path.steps, candidates, budget);
         if (!prepared) return false;
         const execution = prepared.value as { result?: unknown; effects?: unknown };
+        const answered = execution.effects === undefined && definition.effects.variantTags.length === 0 ? [] : execution.effects;
         const prove = (schema: AnySchema, value: unknown): boolean => provesValue(schema, value, prepared.scope, path.steps, candidates);
-        if (checks.answer !== undefined && (!intermediates(prepared.value, prove) || !prove(checks.answer, execution.result) || !Array.isArray(execution.effects) || !execution.effects.every(effect => prove(definition.effects, effect)))) return false;
+        if (checks.answer !== undefined && (!intermediates(prepared.value, prove) || !prove(checks.answer, execution.result) || !Array.isArray(answered) || !answered.every(effect => prove(definition.effects, effect)))) return false;
         for (const clause of checks.clauses) {
           const resultTag = isVariantsSchema(definition.result) ? tagOf(definition.result, execution.result) : undefined;
           if (clause.cases && resultTag !== undefined && !clause.cases.includes(resultTag)) continue;
@@ -226,7 +228,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         }
         if (checks.protocol !== undefined && checks.protocol.length > 0) {
           // A call whose kind cannot be read off the path is one the protocol cannot be proved of.
-          const invoked = Array.isArray(execution.effects) ? execution.effects.map(effect => tagOf(definition.effects, effect)) : undefined;
+          const invoked = Array.isArray(answered) ? answered.map(effect => tagOf(definition.effects, effect)) : undefined;
           if (invoked === undefined || invoked.some(call => call === undefined)) return false;
           const calls = invoked as string[];
           if (brokenProtocol(checks.protocol.filter(rule => rule.kind !== "only"), calls) !== undefined) return false;

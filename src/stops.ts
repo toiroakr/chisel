@@ -8,7 +8,7 @@
 // to stop, and `not resolved` otherwise, which is read as neither.
 import { placeholderForOf, placeholderOf } from "./placeholders.js";
 import type { AnyImplementation, ModelBody } from "./behavior.js";
-import { performSync } from "./behavior.js";
+import { performExecutionSync } from "./behavior.js";
 import { constantsOf, domainOf } from "./domain.js";
 import { feasibilityScope } from "./guard-borders.js";
 import { completes } from "./interval.js";
@@ -148,7 +148,7 @@ export function stopsOf(
       try {
         withStops((step, error) => {
           if (own.has(step) && !isEvaluationLimit(error) && !stopped.has(step)) stopped.set(step, row);
-        }, () => performSync(implementation as never, row.given as never, row.deps as never));
+        }, () => performExecutionSync(implementation as never, row.given as never, row.deps as never));
       } catch (error) {
         if (isEvaluationLimit(error)) incomplete = true;
         // A run that stops is what is looked for; one that fails elsewhere says nothing of the steps.

@@ -10,5 +10,5 @@ export type { Kind, Terms } from "./rule.js";
 export type { Rule } from "../rule.js";
 export type { ProtocolRule } from "../protocol.js";
 export type {
-  AnyBehavior, AnyImplementation, Behavior, BehaviorEffect, BehaviorInput, BehaviorResult, ControlPolicy, ControlTable, Execution, Implementation,
+  AnyBehavior, AnyImplementation, Behavior, BehaviorEffect, BehaviorInput, BehaviorResult, ControlPolicy, ControlTable, Execution, Implementation, Answered, Effectless, ModelAnswer, NoEffects,
 } from "../behavior.js";
