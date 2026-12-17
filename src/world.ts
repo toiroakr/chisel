@@ -9,7 +9,7 @@
 // finds nothing is evidence, not a proof.
 import { placeholderOf } from "./placeholders.js";
 import type { AnyImplementation } from "./behavior.js";
-import { perform, SpecificationError, TodoDecision } from "./behavior.js";
+import { performExecution, SpecificationError, TodoDecision } from "./behavior.js";
 import { constantsOf, domainOf, integralBounds } from "./domain.js";
 import { formatTypeScriptValue } from "./codegen.js";
 import { deepEqual } from "./equal.js";
@@ -361,7 +361,7 @@ async function walk<T>(
     const before = state;
     let execution: { readonly result: unknown; readonly effects: readonly unknown[] };
     try {
-      execution = await perform(operation.implementation, input as never, operation.deps as never);
+      execution = await performExecution(operation.implementation, input as never, operation.deps as never);
     } catch (error) {
       // A case still todo is unfinished work, not a state the invariants refuse.
       if (error instanceof TodoDecision) {

@@ -4,7 +4,7 @@ import { formatIssues } from "../errors.js";
 import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
 import { declarationChecks } from "../hooks.js";
-import type { Execution, RulesDecision } from "../behavior.js";
+import type { Execution, ModelAnswer, RulesDecision } from "../behavior.js";
 import type { Expression } from "../model.js";
 import type { Rule } from "../rule.js";
 
@@ -138,7 +138,7 @@ export type ModelDecision<Input, Result, Effect, Deps> = RulesDecision<Input, Re
 
 export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
-  build: (input: Terms<NoInfer<Input>>, deps: Terms<NoInfer<Deps>>) => Template<Execution<NoInfer<Result>, NoInfer<Effect>>>,
+  build: (input: Terms<NoInfer<Input>>, deps: Terms<NoInfer<Deps>>) => Template<ModelAnswer<NoInfer<Result>, NoInfer<Effect>>>,
 ): ModelDecision<Input, Result, Effect, Deps> {
   const written = build(term() as never, term([DEPS]) as never);
   // The analyses read the copy the checks make, taken now as what runs is, so the two cannot come apart when the caller changes the template later.

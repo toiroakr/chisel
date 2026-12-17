@@ -1,5 +1,5 @@
 import type { AnyBehavior, BehaviorDeps, BehaviorInput, BehaviorResult, Implementation } from "./behavior.js";
-import { performSync } from "./behavior.js";
+import { performExecutionSync } from "./behavior.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { SpecificationError } from "./errors.js";
@@ -69,7 +69,7 @@ export function compareWith<B extends AnyBehavior, Answer>(
     if (options.where !== undefined && !settled(options.where(input), "where", input)) continue;
     compared += 1;
     try {
-      const result = performSync(implementation, input, options.deps).result;
+      const result = performExecutionSync(implementation, input, options.deps).result;
       const actual = options.project !== undefined ? settled(options.project(result), "project", input) : (result as unknown as Answer);
       const expected = settled(options.reference(input), "reference", input);
       if (!deepEqual(expected, actual)) mismatches.push({ input, expected, actual });

@@ -8,7 +8,7 @@
 // that passed comes out differently under it. Only a row that takes a second
 // element can: a run that takes none is the rewrite's answer already.
 import type { AnyImplementation, RulesDecision } from "./behavior.js";
-import { SpecificationError, performSync } from "./behavior.js";
+import { SpecificationError, performExecutionSync } from "./behavior.js";
 import { childrenOf, iterationsOf, nodeOf, withWalk } from "./model.js";
 import type { Walk } from "./model.js";
 import { describeTerm, isTerm, localLabel, pathsOf, pathsRead, termData } from "./rule.js";
@@ -145,7 +145,7 @@ export function runWalk(implementation: AnyImplementation, given: unknown, deps:
     elements.set(node, counts);
   };
   try {
-    const actual = withWalk(rewrite, observe, () => performSync(implementation as never, given as never, deps as never));
+    const actual = withWalk(rewrite, observe, () => performExecutionSync(implementation as never, given as never, deps as never));
     return { actual, elements };
   } catch (error) {
     if (error instanceof SpecificationError && error.message.includes("answered a promise")) return { pending: true, elements };

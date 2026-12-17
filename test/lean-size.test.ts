@@ -28,7 +28,7 @@ describe("a decision run from the function-based runtime", () => {
     const found = await sizes("p");
     for (const text of ["is not a declared effect", "Protocol ", "function given"]) expect(found.text, text).toContain(text);
     expect(found.plain).toBeLessThan(19_700);
-    expect(found.minified).toBeLessThan(10_800);
+    expect(found.minified).toBeLessThan(10_900);
     expect(found.gzip).toBeLessThan(4_350);
   });
 

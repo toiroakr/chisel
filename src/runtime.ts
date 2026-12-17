@@ -1,10 +1,10 @@
 export { machine, effect, isMachine, runMachine, driveMachine, MachineFailure, MachineLimitError } from "./machine.js";
 export { mutant, mutationSite, site } from "./mutation-site.js";
 export type { Site } from "./mutation-site.js";
-export { action, behavior, caseOf, external, implement, match, perform, performSync, todo, SpecificationError, TodoDecision } from "./behavior.js";
+export { action, behavior, caseOf, external, implement, match, perform, performExecution, performExecutionSync, performSync, todo, SpecificationError, TodoDecision } from "./behavior.js";
 export type {
   AnyBehavior, AnyImplementation, Behavior, BehaviorDeps, BehaviorEffect, BehaviorInput, BehaviorResult, ControlPolicy, ControlTable,
-  Execution, Implementation, SuppliedDeps,
+  Answered, Effectless, Execution, Implementation, ModelAnswer, NoEffects, SuppliedDeps,
 } from "./behavior.js";
 export { dependency } from "./dependency.js";
 export { decode, encode } from "./codec.js";

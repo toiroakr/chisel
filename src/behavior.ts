@@ -6,6 +6,7 @@ import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
 import type {
   AnySchema,
   AnyVariantsSchema,
+  VariantsSchema,
   EnumSchema,
   Infer,
   ObjectSchema,
@@ -40,7 +41,7 @@ import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
-import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
+import { isVariantsSchema, schemaAtPath, tagOf, variants } from "./schema.js";
 import { IS } from "./is-key.js";
 import type { Is } from "./is.js";
 
@@ -145,6 +146,8 @@ export interface Behavior<
   readonly input: InputSchema;
   readonly result: ResultSchema;
   readonly effects: EffectSchema;
+  // Set when the behavior was declared without `effects`: it answers its result itself.
+  readonly effectless?: true;
   readonly dependencies: Requires;
   readonly ensures: readonly EnsuresClause[];
   // What it says of the order and the conditions of its calls; absent when it says nothing.
@@ -167,6 +170,15 @@ export type Disregards<InputSchema extends AnyVariantsSchema> = {
     ? Disregarded<VariantOf<InputSchema, Key>>
     : Disregarded<Fielded<Infer<InputSchema>>>;
 };
+
+export interface Effectless {
+  readonly effectless: true;
+}
+
+// What perform answers: the result itself where the behavior declares no effects, else the result with its effects.
+export type Answered<B extends AnyBehavior> = B extends Effectless
+  ? BehaviorResult<B>
+  : Execution<BehaviorResult<B>, BehaviorEffect<B>>;
 
 export type AnyBehavior = Behavior<AnyVariantsSchema, Schema<unknown>, AnyVariantsSchema, DeclaredDependencies>;
 
@@ -277,22 +289,41 @@ export function isTodo(value: unknown): value is Todo {
   );
 }
 
-export function behavior<
-  const InputSchema extends AnyVariantsSchema,
-  const ResultSchema extends Schema<unknown>,
-  const EffectSchema extends AnyVariantsSchema,
-  const Requires extends DeclaredDependencies = {},
->(name: string, options: {
+type BehaviorOptions<
+  InputSchema extends AnyVariantsSchema,
+  ResultSchema extends Schema<unknown>,
+  Requires extends DeclaredDependencies,
+> = {
   readonly description?: string;
   readonly input: InputSchema;
   readonly result: ResultSchema;
-  readonly effects: EffectSchema;
   readonly dependencies?: Requires;
   readonly ensures?: (
     clause: EnsuresBuilder<Infer<InputSchema>, ResultSchema>,
   ) => readonly EnsuresClause[];
   readonly disregards?: Disregards<NoInfer<InputSchema>>;
-}): Behavior<InputSchema, ResultSchema, EffectSchema, Requires> {
+};
+
+export type NoEffects = VariantsSchema<"effect", {}>;
+
+// What a model answers: the effects may be left out where the behavior declares none.
+export type ModelAnswer<Result, Effect> = [Effect] extends [never]
+  ? { readonly result: Result; readonly effects?: readonly never[] }
+  : Execution<Result, Effect>;
+
+export function behavior<
+  const InputSchema extends AnyVariantsSchema,
+  const ResultSchema extends Schema<unknown>,
+  const Requires extends DeclaredDependencies = {},
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined }): Behavior<InputSchema, ResultSchema, NoEffects, Requires> & Effectless;
+export function behavior<
+  const InputSchema extends AnyVariantsSchema,
+  const ResultSchema extends Schema<unknown>,
+  const EffectSchema extends AnyVariantsSchema,
+  const Requires extends DeclaredDependencies = {},
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputSchema, ResultSchema, EffectSchema, Requires>;
+export function behavior(name: string, declared: unknown): AnyBehavior {
+  const options = declared as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
   if (options.input.variantTags.includes("$default")) {
     throw new SpecificationError(`${name} cannot take a case named $default`);
   }
@@ -334,8 +365,9 @@ export function behavior<
     ...(options.description === undefined ? {} : { description: options.description }),
     input: options.input,
     result: options.result,
-    effects: options.effects,
-    dependencies: options.dependencies ?? ({} as Requires),
+    effects: options.effects ?? variants("effect", {}),
+    ...(options.effects === undefined ? { effectless: true as const } : {}),
+    dependencies: options.dependencies ?? {},
     ensures: clauses,
     get disregards() {
       return disregards();
@@ -499,8 +531,21 @@ export async function perform<B extends AnyBehavior>(
   implementation: Implementation<B>,
   input: BehaviorInput<B>,
   deps?: SuppliedDeps<B>,
+): Promise<Answered<B>> {
+  return answeredBy(implementation, (await runTraced(implementation, input, deps)).execution);
+}
+
+// perform with the effects kept, whether or not the behavior declares any.
+export async function performExecution<B extends AnyBehavior>(
+  implementation: Implementation<B>,
+  input: BehaviorInput<B>,
+  deps?: SuppliedDeps<B>,
 ): Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>> {
   return (await runTraced(implementation, input, deps)).execution;
+}
+
+function answeredBy<B extends AnyBehavior>(implementation: Implementation<B>, execution: Execution<unknown, unknown>): Answered<B> {
+  return (implementation.behavior.effectless === true ? execution.result : execution) as Answered<B>;
 }
 
 export async function runTraced<B extends AnyBehavior>(
@@ -570,7 +615,7 @@ function validated<B extends AnyBehavior>(
     );
   }
   const parsedEffects: unknown[] = [];
-  for (const [index, effect] of execution.effects.entries()) {
+  for (const [index, effect] of (execution.effects ?? []).entries()) {
     const parsedEffect = definition.effects.parse(effect, `$.effects[${index}]`);
     if (!parsedEffect.success) {
       throw new SpecificationError(formatIssues("Invalid effect", parsedEffect.issues));
@@ -633,6 +678,14 @@ function decisionFor(
 // perform for a caller that cannot await: the same parsing, decision and
 // validation, refusing an implementation whose answer would be a promise.
 export function performSync<B extends AnyBehavior>(
+  implementation: Implementation<B>,
+  input: BehaviorInput<B>,
+  deps?: BehaviorDeps<B>,
+): Answered<B> {
+  return answeredBy(implementation, executeSync(implementation as AnyImplementation, input, deps));
+}
+
+export function performExecutionSync<B extends AnyBehavior>(
   implementation: Implementation<B>,
   input: BehaviorInput<B>,
   deps?: BehaviorDeps<B>,
