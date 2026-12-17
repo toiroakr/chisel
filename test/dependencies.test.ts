@@ -32,7 +32,7 @@ const 受付する = behavior("受付する", {
 const 今で受け付ける = implement(受付する, {
   cases: {
     申込済み: {
-      kind: "decision",
+      kind: "callback",
       id: "今で受け付ける",
       run: (_, 依存) => ({ result: { 受付日時: 依存.現在時刻 }, effects: [] }),
     },
@@ -142,7 +142,7 @@ describe("a function dependency", () => {
   const 照会して答える = implement(在庫を確かめる, {
     cases: {
       注文済み: {
-        kind: "decision",
+        kind: "callback",
         id: "照会して答える",
         run: (注文, 依存) => ({
           result: { 在庫あり: 依存.在庫を照会する(注文.商品ID) > 0 },
@@ -528,7 +528,7 @@ describe("a dependency declared as another behavior", () => {
   const 在庫で決める = implement(注文する, {
     cases: {
       入力済み: {
-        kind: "decision",
+        kind: "callback",
         id: "在庫で決める",
         run: (注文, 依存) => ({
           result: { 在庫あり: 依存.在庫({ 種別: "商品", 商品ID: 注文.商品ID }).在庫数 > 0 },

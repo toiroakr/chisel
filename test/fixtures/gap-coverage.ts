@@ -40,12 +40,12 @@ const definition = inlineBehavior();
 const implementation = implement(definition, {
   cases: {
     ready: {
-      kind: "decision",
+      kind: "callback",
       id: "ready",
       run: input => ({ result: { type: "ok", id: input.id }, effects: [] }),
     },
     archived: {
-      kind: "decision",
+      kind: "callback",
       id: "archived",
       run: () => ({ result: { type: "ok", id: "mismatched" }, effects: [] }),
     },

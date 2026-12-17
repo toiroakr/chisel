@@ -128,7 +128,7 @@ export function verify(implementation: AnyImplementation, options: VerifyOptions
 }
 
 function mutantsOf(implementation: AnyImplementation, declared: NonNullable<VerifyOptions["mutants"]>, budgets: VerifyOptions): readonly MutantProof[] {
-  const written = (decision: AnyImplementation["cases"][string]) => decision.kind === "rules" ? decision.runs ?? decision.expression : undefined;
+  const written = (decision: AnyImplementation["cases"][string]) => decision.kind === "model" ? decision.runs ?? decision.expression : undefined;
   const sites = sitesOf(...Object.values(implementation.cases).map(written));
   for (const [name, replacements] of Object.entries(declared)) {
     const places = Object.keys(replacements);
@@ -171,7 +171,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
   const definition = implementation.behavior;
   const decisions: ConstructionProof[] = [];
   for (const [tag, decision] of Object.entries(implementation.cases)) {
-    if (decision.kind !== "rules" || decision.expression === undefined) {
+    if (decision.kind !== "model" || decision.expression === undefined) {
       decisions.push({ decision: decision.kind === "todo" ? tag : decision.id, status: "undetermined", reason: "Use model() to make all constructions and decisions inspectable" });
       continue;
     }

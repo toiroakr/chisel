@@ -55,8 +55,8 @@ export interface Todo {
   readonly reason: string;
 }
 
-export interface Decision<Input, Result, Effect, Deps = unknown> {
-  readonly kind: "decision";
+export interface Callback<Input, Result, Effect, Deps = unknown> {
+  readonly kind: "callback";
   readonly id: string;
   run(input: Input, deps: Deps): Execution<Result, Effect> | Promise<Execution<Result, Effect>>;
 }
@@ -81,7 +81,8 @@ export type Otherwise<Input, Result, Effect, Deps = unknown> =
   | Handler<Input, Result, Effect, Deps>
   | Match<Input, Result, Effect, Deps>;
 
-export interface RulesDecision<Input, Result, Effect, Deps = unknown> {
+// What the analyses can read of a case: the body `model()` builds, and the one `action()` builds from its guards. A function written by hand is a `Callback`.
+export interface ModelBody<Input, Result, Effect, Deps = unknown> {
   // The model as the analyses read it: with what its bindings hold read where
   // they are read, so a choice on a bound field is a guard on that field.
   readonly expression?: unknown;
@@ -90,7 +91,7 @@ export interface RulesDecision<Input, Result, Effect, Deps = unknown> {
   // is recorded in the terms the analyses read.
   readonly runs?: unknown;
   readonly translate?: Translation;
-  readonly kind: "rules";
+  readonly kind: "model";
   readonly id: string;
   readonly guards: readonly Guard<Input, Result, Effect, Deps>[];
   readonly otherwise: Otherwise<Input, Result, Effect, Deps>;
@@ -199,8 +200,8 @@ export type SuppliedDeps<B> = B extends { readonly dependencies: infer Requires 
 
 export type ImplementationCases<B extends AnyBehavior> = {
   readonly [Tag in Tags<B["input"]>]:
-    | Decision<VariantOf<B["input"], Tag>, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
-    | RulesDecision<
+    | Callback<VariantOf<B["input"], Tag>, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
+    | ModelBody<
         VariantOf<B["input"], Tag>,
         BehaviorResult<B>,
         BehaviorEffect<B>,
@@ -246,9 +247,9 @@ export function action<Input, Result, Effect, Deps = unknown>(
     ) => readonly Guard<NoInfer<Input>, NoInfer<Result>, NoInfer<Effect>, NoInfer<Deps>>[];
     readonly run: Otherwise<NoInfer<Input>, NoInfer<Result>, NoInfer<Effect>, NoInfer<Deps>>;
   },
-): RulesDecision<Input, Result, Effect, Deps> {
+): ModelBody<Input, Result, Effect, Deps> {
   return {
-    kind: "rules",
+    kind: "model",
     id,
     guards:
       body.guards?.(selfTerm<NoInfer<Input>>(), depsTerm<ValueDepsOf<NoInfer<Deps>>>()) ?? [],
@@ -414,8 +415,8 @@ export function brokenEnsures(
 }
 
 type CaseDecision<B extends AnyBehavior, Input> =
-  | Decision<Input, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
-  | RulesDecision<Input, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
+  | Callback<Input, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
+  | ModelBody<Input, BehaviorResult<B>, BehaviorEffect<B>, BehaviorDeps<B>>
   | Todo;
 
 export type CasesWithDefault<B extends AnyBehavior> =
@@ -440,7 +441,7 @@ export function implement<B extends AnyBehavior>(
   const analysed = new Map<unknown, unknown>();
   for (const [decision, tags] of writtenTags) {
     const rules = decision as ImplementationCases<AnyBehavior>[string];
-    if (rules.kind !== "rules" || rules.runs === undefined) continue;
+    if (rules.kind !== "model" || rules.runs === undefined) continue;
     let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
     const read = () => {
       if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
@@ -576,9 +577,9 @@ export async function runTraced<B extends AnyBehavior>(
   const arms: ArmTaken[] = [];
   const comparisons: ComparisonReached[] = [];
   const steps: { distinction: Branch; outcome: boolean | string }[] = [];
-  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "model" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
-    selected.kind === "rules"
+    selected.kind === "model"
       ? await decide(
           selected,
           decisionInput,
@@ -594,7 +595,7 @@ export async function runTraced<B extends AnyBehavior>(
     execution: validated(definition, decisionInput, execution),
     arms,
     comparisons,
-    way: selected.kind === "rules" ? { decision: selected.id, steps } : undefined,
+    way: selected.kind === "model" ? { decision: selected.id, steps } : undefined,
     iterations,
   };
 }
@@ -672,7 +673,15 @@ function decisionFor(
   if (selected.kind === "todo") {
     throw new TodoDecision(definition.name, tag, selected.reason);
   }
+  refuseOlderKind(definition.name, tag, selected);
   return selected;
+}
+
+// An implementation built by an older version names its cases "decision" and
+// "rules". Read as a callback it fails at run time, and the analyses would skip
+// it and call the ways complete, so it is refused where it is read.
+export function refuseOlderKind(behavior: string, tag: string, { kind }: { readonly kind: string }): void {
+  if (kind === "decision" || kind === "rules") throw new SpecificationError(`${behavior}: case ${tag} is "${kind}", built by an older version: rebuild it`);
 }
 
 // perform for a caller that cannot await: the same parsing, decision and
@@ -704,9 +713,9 @@ function executeSync(implementation: AnyImplementation, input: unknown, deps: un
     return validated(definition, parsedInput, { result: continued.result, effects: [...answered.effects, ...continued.effects] });
   }
   const selected = decisionFor(implementation, parsedInput);
-  const decisionInput = selected.kind === "rules" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
+  const decisionInput = selected.kind === "model" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
   const execution =
-    selected.kind === "rules"
+    selected.kind === "model"
       ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, pending => {
           Promise.resolve(pending).catch(() => undefined);
           throw new SpecificationError(`${definition.name} answered a promise; use perform, which awaits it`);
@@ -734,7 +743,7 @@ export function traceSync(
   const parsed = implementation.behavior.input.parse(input);
   const tag = parsed.success ? tagOf(implementation.behavior.input, parsed.value) : undefined;
   const decision = tag === undefined ? undefined : implementation.cases[tag];
-  if (!parsed.success || decision?.kind !== "rules") {
+  if (!parsed.success || decision?.kind !== "model") {
     return { comparisons: [], way: undefined, iterations: [] };
   }
   const iterations: WayTaken[] = [];
@@ -780,7 +789,7 @@ export function comparisonsReached(
 }
 
 function decide<Result, Effect>(
-  decision: RulesDecision<unknown, Result, Effect>,
+  decision: ModelBody<unknown, Result, Effect>,
   input: unknown,
   deps: unknown,
   arms: ArmTaken[],

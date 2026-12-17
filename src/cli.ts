@@ -39,8 +39,8 @@ import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { explainMachine, renderExplanation } from "./explain.js";
-import { diagramData, diagramDecision, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
-import { decisionTable } from "./decision-table.js";
+import { diagramData, diagramFlow, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
+import { wayTable } from "./way-table.js";
 import { exampleTable } from "./example-table.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
@@ -318,7 +318,7 @@ const equivalentCommand = defineCommand({
     const results: { readonly case: string; readonly result: LeanProofResult }[] = [];
     for (const tag of [...new Set([...Object.keys(left.cases), ...Object.keys(right.cases)])]) {
       const a = left.cases[tag], b = right.cases[tag];
-      const inspected = (decision: typeof a) => decision?.kind === "rules" ? (decision.runs ?? decision.expression) : undefined;
+      const inspected = (decision: typeof a) => decision?.kind === "model" ? (decision.runs ?? decision.expression) : undefined;
       const sides = [left, right];
       if (a === undefined || b === undefined) { results.push({ case: tag, result: undetermined(`${a === undefined ? args.left : args.right} has no such case`) }); continue; }
       if (inspected(a) === undefined || inspected(b) === undefined) { results.push({ case: tag, result: undetermined("A case not written with model() cannot be compared") }); continue; }
@@ -431,14 +431,14 @@ function legendWordsOf(file: string): Record<string, string> {
 
 const diagramCommand = defineCommand({
   name: "diagram",
-  description: "Draw a diagram, or write a table: the reachable states of each machine as a Graphviz DOT graph (--kind state, drawn with `dot -Tsvg`, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind decision) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
+  description: "Draw a diagram, or write a table: the reachable states of each machine as a Graphviz DOT graph (--kind state, drawn with `dot -Tsvg`, commands are the arrows, a state that breaks an invariant is marked with the shortest way to it) the choices of each model() as a flowchart (--kind flow) or the data the behaviors work on as an entity-relationship diagram (--kind data)",
   args: z.object({
     file: arg(z.string().optional(), { positional: true, description: "The spec file exporting a behavior or specification (not needed with --legend-words)" }),
     legendWords: arg(z.boolean().default(false), { description: "Print the English wording of the legend as a JSON object, keyed as --legend-text takes it, and stop: translate the values and pass the file back with --legend-text. {fields} in \"fields\" stands for the list of the box's fields" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for loading the module and exploring" }),
-    kind: arg(z.enum(["state", "decision", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (decision), a table of the ways of each implementation with the condition, result and whether an example row takes it (table), a table of the example rows with only the fields that change as columns (examples), or the data of the behaviors (data)" }),
+    kind: arg(z.enum(["state", "flow", "table", "examples", "data"]).default("state"), { description: "What to draw: the states of a machine (state), the choices of a model (flow), a table of the ways of each implementation with the condition, result and whether an example row takes it (table), a table of the example rows with only the fields that change as columns (examples), or the data of the behaviors (data)" }),
     name: arg(z.string().optional(), { description: "The machine to draw" }),
-    behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind decision, --kind data)" }),
+    behavior: arg(z.string().optional(), { description: "The behavior whose model or data to draw (--kind flow, --kind data)" }),
     view: arg(z.string().optional(), { description: "Fold the states by these state fields (comma separated, for example phase): states with the same values are one node" }),
     out: arg(z.string().optional(), { description: "Write the diagram to this file instead of printing it" }),
     showRefusals: arg(z.boolean().default(false), { description: "Also draw a command that leaves the state as it was" }),
@@ -446,7 +446,7 @@ const diagramCommand = defineCommand({
     legendOut: arg(z.string().optional(), { description: "Also write the legend of a state diagram, as a diagram of its own, to this file (with --legend none the figure then has none)" }),
     legendText: arg(z.string().optional(), { description: "A JSON file with the wording of the legend, to replace the English one (keys: plain, initial, terminal, fields, arrow, guards, groups, definitions, cut, counterexample, loop, loopsFailed, loopsDied, loopsUnchanged, stopped, violated)" }),
     guardLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most characters of a condition on an arrow of a state diagram (default: no limit, the whole condition). A longer one is cut at a group boundary (whole 'all of' / 'any of' members are kept while they fit) and each group that lost members ends in a '…' line; the // guard line of the arrow keeps the whole condition" }),
-    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for decisions and data), or the most rows of a table (default 200)" }),
+    maxNodes: arg(z.coerce.number().int().positive().optional(), { description: "The most nodes to draw (default 60 for states, 40 for flowcharts and data), or the most rows of a table (default 200)" }),
     maxStates: arg(z.coerce.number().int().positive().optional(), { description: "The most states to explore (default 10000)" }),
     maxCommands: arg(z.coerce.number().int().positive().optional(), { description: "The most follow-up commands to run in one step (default 1000)" }),
     maxOutcomes: arg(z.coerce.number().int().positive().optional(), { description: "The most outcomes of one command to try (default 1000)" }),
@@ -490,7 +490,7 @@ const diagramCommand = defineCommand({
         for (const implementation of implementations) {
           const specification = { ...target.specification, implementation };
           const report = await check(specification);
-          const table = decisionTable(specification, {
+          const table = wayTable(specification, {
             ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
             ...args.maxNodes === undefined ? {} : { maxRows: args.maxNodes },
           });
@@ -504,7 +504,7 @@ const diagramCommand = defineCommand({
       else await writeFile(resolve(args.out), text);
       return;
     }
-    if (args.kind === "decision") {
+    if (args.kind === "flow") {
       const targets = await loadTargets(args.file, args.behavior, true);
       const drawn: string[] = [];
       const names: string[] = [];
@@ -513,7 +513,7 @@ const diagramCommand = defineCommand({
         const implementations = [...new Set([...target.specification.implementation === undefined ? [] : [target.specification.implementation], ...target.implementations ?? []])];
         for (const implementation of implementations) {
           const report = await check({ ...target.specification, implementation });
-          const diagram = diagramDecision(implementation, {
+          const diagram = diagramFlow(implementation, {
             ...report.measures.rules.status === "complete" || report.measures.rules.status === "partial" ? { coverage: report.measures.rules.rules } : {},
             ...args.maxNodes === undefined ? {} : { maxNodes: args.maxNodes },
           });

@@ -123,9 +123,9 @@ describe("emitted Mermaid parses", () => {
     await expect(mermaid.parse(text)).resolves.toBeTruthy();
   };
 
-  it("parses the decision flowchart, the data diagram and the trace sequence", async () => {
+  it("parses the flow chart, the data diagram and the trace sequence", async () => {
     const { implementation } = await import("../examples/verified.spec.js");
-    const decision = v.diagramDecision(implementation);
+    const decision = v.diagramFlow(implementation);
     if (decision.status !== "drawn") throw new Error("expected drawn");
     await parses(decision.text);
 

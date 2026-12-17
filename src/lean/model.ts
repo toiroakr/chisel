@@ -4,7 +4,7 @@ import { formatIssues } from "../errors.js";
 import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
 import { declarationChecks } from "../hooks.js";
-import type { Execution, ModelAnswer, RulesDecision } from "../behavior.js";
+import type { Execution, ModelAnswer, ModelBody } from "../behavior.js";
 import type { Expression } from "../model.js";
 import type { Rule } from "../rule.js";
 
@@ -132,20 +132,20 @@ function compile(template: unknown): (scope: unknown) => unknown {
   return () => template;
 }
 
-export type ModelDecision<Input, Result, Effect, Deps> = RulesDecision<Input, Result, Effect, Deps> & {
+export type LeanModelBody<Input, Result, Effect, Deps> = ModelBody<Input, Result, Effect, Deps> & {
   readonly run: (scope: unknown) => Execution<Result, Effect>;
 };
 
 export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
   build: (input: Terms<NoInfer<Input>>, deps: Terms<NoInfer<Deps>>) => Template<ModelAnswer<NoInfer<Result>, NoInfer<Effect>>>,
-): ModelDecision<Input, Result, Effect, Deps> {
+): LeanModelBody<Input, Result, Effect, Deps> {
   const written = build(term() as never, term([DEPS]) as never);
   // The analyses read the copy the checks make, taken now as what runs is, so the two cannot come apart when the caller changes the template later.
   const template = declarationChecks.template?.(written) ?? written;
   const run = compile(template);
   return Object.freeze({
-    kind: "rules",
+    kind: "model",
     id,
     expression: template,
     runs: template,
@@ -156,7 +156,7 @@ export function model<Input, Result, Effect, Deps = unknown>(
       throw new Error("Expression models are interpreted");
     },
     run,
-  }) as unknown as ModelDecision<Input, Result, Effect, Deps>;
+  }) as unknown as LeanModelBody<Input, Result, Effect, Deps>;
 }
 
 export { TERM };

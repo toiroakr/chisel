@@ -1,5 +1,5 @@
 import { SpecificationError } from "./behavior.js";
-import type { AnyBehavior, EnsuresClause, ImplementationCases, RulesDecision } from "./behavior.js";
+import type { AnyBehavior, EnsuresClause, ImplementationCases, ModelBody } from "./behavior.js";
 import { DATA } from "./data.js";
 import { declarationChecks } from "./hooks.js";
 import { factsOf, leftOutReadIn, leftOutReadInModel } from "./absence.js";
@@ -29,7 +29,7 @@ function checkMatch(
   tags: readonly string[],
   decision: ImplementationCases<AnyBehavior>[string],
 ): void {
-  if (decision?.kind !== "rules" || typeof decision.otherwise === "function") {
+  if (decision?.kind !== "model" || typeof decision.otherwise === "function") {
     return;
   }
   const { path: keys, measure } = positionOf(decision.otherwise.on);
@@ -89,7 +89,7 @@ function checkGuards(
   tags: readonly string[],
   decision: ImplementationCases<AnyBehavior>[string],
 ): void {
-  if (decision?.kind !== "rules") {
+  if (decision?.kind !== "model") {
     return;
   }
   for (const tag of tags) {
@@ -145,7 +145,7 @@ function implementationIssues(
   constructs: readonly Schema<unknown>[] | undefined,
 ): void {
   for (const decision of tagsOf.keys() as IterableIterator<ImplementationCases<AnyBehavior>[string]>) {
-    if (decision.kind !== "rules" || decision.runs === undefined) continue;
+    if (decision.kind !== "model" || decision.runs === undefined) continue;
     const dependencyIssue = modelDependencyIssue(decision.runs, definition, tagsOf.get(decision)!);
     if (dependencyIssue) throw new SpecificationError(dependencyIssue);
     const inspect = (value: unknown): void => {
@@ -167,7 +167,7 @@ declarationChecks.ensures = ensuresIssue;
 declarationChecks.implementation = implementationIssues;
 declarationChecks.run = (decision, definition, tag) => {
   const rules = decision as ImplementationCases<AnyBehavior>[string];
-  return rules.kind === "rules" && rules.runs !== undefined ? modelDependencyIssue(rules.runs, definition, [tag]) : undefined;
+  return rules.kind === "model" && rules.runs !== undefined ? modelDependencyIssue(rules.runs, definition, [tag]) : undefined;
 };
 
 function satisfiedPlaceholder(schema: AnySchema, base: (name?: string) => unknown, invariants: readonly Rule[], name?: string): unknown {
@@ -224,7 +224,7 @@ function declaredAt(schema: Schema<unknown>, keys: readonly string[]): Schema<un
 }
 
 declarationChecks.analysis = (rules, definition, tags) => {
-  const decision = rules as RulesDecision<unknown, unknown, unknown>;
+  const decision = rules as ModelBody<unknown, unknown, unknown>;
   const schemaAt = (path: readonly string[]) => {
     const found = tags.map(tag => declaredAt(definition.input.variants[tag] as Schema<unknown>, path));
     return found.every(schema => schema !== undefined && schema === found[0]) ? found[0] : undefined;

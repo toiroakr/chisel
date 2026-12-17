@@ -784,14 +784,14 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   return { status: "drawn", text: [...head, ...body, "}"].join("\n") + "\n", legend: standaloneDot, nodes: nodeCount, edges: shown.length, violations, notes, definitions, checks: arrowsChecked.checks };
 }
 
-export interface DecisionDiagramOptions {
+export interface FlowDiagramOptions {
   // How each way through the model was met, as `check` reports it in `measures.rules`: a way no row takes (`gap`, `answer owed`) is drawn dashed, one no input can take (`no row owed`) greyed out.
   readonly coverage?: readonly RuleCoverage[];
   // The most nodes drawn (default 40); past it the diagram is refused.
   readonly maxNodes?: number;
 }
 
-export type DecisionDiagram =
+export type FlowDiagram =
   | { readonly status: "drawn"; readonly text: string; readonly nodes: number; readonly ways: number; readonly open: number; readonly coverage: readonly RuleCoverage[]; readonly notes: readonly string[] }
   | { readonly status: "refused"; readonly reason: string };
 
@@ -827,7 +827,7 @@ export function reachable(expression: unknown): readonly ReturnType<typeof itera
   return [...new Set(iterationsOf(expression))].filter(iteration => !listed || entries.some(entry => entry.node === iteration));
 }
 
-export function diagramDecision(implementation: AnyImplementation, options: DecisionDiagramOptions = {}): DecisionDiagram {
+export function diagramFlow(implementation: AnyImplementation, options: FlowDiagramOptions = {}): FlowDiagram {
   const maxNodes = positiveLimit(options.maxNodes, 40, "maxNodes");
   const grouped = new Map<AnyImplementation["cases"][string], string[]>();
   for (const [tag, decision] of Object.entries(implementation.cases)) grouped.set(decision, [...grouped.get(decision) ?? [], tag]);
@@ -841,7 +841,7 @@ export function diagramDecision(implementation: AnyImplementation, options: Deci
   let id = 0;
   for (const [decision, tags] of grouped) {
     const name = tags.join(", ");
-    if (decision.kind !== "rules" || decision.expression === undefined) {
+    if (decision.kind !== "model" || decision.expression === undefined) {
       notes.push(`${name}: not a model, so it is not drawn (only model() reads as a flow)`);
       continue;
     }

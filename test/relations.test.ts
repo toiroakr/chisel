@@ -58,7 +58,7 @@ describe("relations of a place to a value the source writes", () => {
   });
 
   it("describes a relation as the reports write it", () => {
-    expect(社員だけ.cases.request.kind === "rules" && 社員だけ.cases.request.guards.map(guard => describeRule(guard.condition))).toStrictEqual([
+    expect(社員だけ.cases.request.kind === "model" && 社員だけ.cases.request.guards.map(guard => describeRule(guard.condition))).toStrictEqual([
       'endsWith($.email, "@example.com")',
       'hasKey($.rates, "USD")',
       'includes($.tags, "vip")',

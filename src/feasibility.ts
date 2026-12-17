@@ -8,7 +8,7 @@ import type { CompareRule, LinearTermData, Measure, Operator, Rule, Term } from 
 import { DEPS, indexed, boundTermPath, conjuncts, describeRule, differenceOf, holds, isTerm, positionData, positionOf, readOperand, termData, termPaths, counts, partsOfMeasure, positionTerm } from "./rule.js";
 import type { AnySchema, AnyVariantsSchema, EnumSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isVariantsSchema, schemaAtPath } from "./schema.js";
-import type { RulesDecision } from "./behavior.js";
+import type { ModelBody } from "./behavior.js";
 import type { Step, Way } from "./ways.js";
 import { relationsVerdict } from "./relations.js";
 import type { RelationStep } from "./relations.js";
@@ -1353,7 +1353,7 @@ export interface Reached {
 // combination taking it, of the combinations that keep every such invariant.
 // Undefined otherwise.
 export function finiteReach(
-  decision: RulesDecision<unknown, unknown, unknown>,
+  decision: ModelBody<unknown, unknown, unknown>,
   scope: AnySchema,
   combinations: number,
   fixed: readonly (readonly string[])[] = [],
@@ -1438,7 +1438,7 @@ function describeStep(step: Step): string {
   return step.distinction.kind === "match" ? `match ${positionOf(step.distinction.on).path.join(".")}` : describeRule(step.distinction);
 }
 
-function decisionPaths(decision: RulesDecision<unknown, unknown, unknown>): readonly (readonly string[])[] | undefined {
+function decisionPaths(decision: ModelBody<unknown, unknown, unknown>): readonly (readonly string[])[] | undefined {
   const paths: (readonly string[])[] = [];
   const collect = (rule: Rule): boolean => {
     switch (rule.kind) {
@@ -1521,7 +1521,7 @@ function fieldInvariants(
   return [...own, ...Object.entries(shape).flatMap(([key, field]) => fieldInvariants(field, [...prefix, key]))];
 }
 
-function traceFinite(decision: RulesDecision<unknown, unknown, unknown>, value: unknown): Way {
+function traceFinite(decision: ModelBody<unknown, unknown, unknown>, value: unknown): Way {
   const steps: Step[] = [];
   const distinguish = (distinction: Step["distinction"], outcome: boolean | string) => {
     steps.push({ distinction, outcome });

@@ -4,7 +4,7 @@ import { isTerm } from "./rule.js";
 import { NO_FACTS, outcomesOf, withStep } from "./outcomes.js";
 import type { Facts } from "./outcomes.js";
 export { outcomesOf } from "./outcomes.js";
-import type { Branch, RulesDecision } from "./behavior.js";
+import type { Branch, ModelBody } from "./behavior.js";
 import type { Rule } from "./rule.js";
 import { describeRule, describeTerm } from "./rule.js";
 
@@ -45,13 +45,13 @@ export const WAY_LIMIT = 10_000;
 // the caller's time limit stops it.
 export const UNLIMITED_WAYS = Number.MAX_SAFE_INTEGER;
 
-export function waysOf(decision: RulesDecision<unknown, unknown, unknown>): readonly Way[] {
+export function waysOf(decision: ModelBody<unknown, unknown, unknown>): readonly Way[] {
   return [...eachWayOf(decision)];
 }
 
 // The ways through the guards one at a time, in the order waysOf lists them,
 // so a caller can stop before building them all.
-export function* eachWayOf(decision: RulesDecision<unknown, unknown, unknown>, wayLimit = WAY_LIMIT): Generator<Way> {
+export function* eachWayOf(decision: ModelBody<unknown, unknown, unknown>, wayLimit = WAY_LIMIT): Generator<Way> {
   if (decision.expression !== undefined) {
     const parts = independentParts(decision.expression);
     if (parts === undefined) for (const path of modelPaths(decision.expression)) yield { steps: path.steps, choices: path.choices, exit: "otherwise" };
