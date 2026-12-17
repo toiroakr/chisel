@@ -175,4 +175,11 @@ describe("a single input and what reads its values", () => {
   it("refuses an input-case clause on the lean entry, since a single input has no case to name", () => {
     expect(() => lean.behavior("g", { input: lean.object({ n: lean.int() }), result: lean.int(), ensures: () => [lean.given("c", ["input"] as never, () => lean.eq(1, 1))] as never })).toThrow(/single input/);
   });
+
+  it("refuses an undeclared #input key like any other key", () => {
+    const one = c.behavior("one", { input: c.object({ n: c.int() }), result: c.int() });
+    expect(() => c.performSync(c.implement(one, { model: input => input.n }), { n: 1, "#input": "forged" } as never)).toThrow(/Unexpected key/);
+    const leanOne = lean.behavior("one", { input: lean.object({ n: lean.int() }), result: lean.int() });
+    expect(() => lean.performSync(lean.implement(leanOne, { model: (input: { n: number }) => input.n } as never), { n: 1, "#input": "forged" } as never)).toThrow();
+  });
 });

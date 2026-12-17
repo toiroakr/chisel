@@ -706,7 +706,7 @@ export function variants<
     }
 
     const { [discriminant]: _tag, ...fields } = source;
-    const result = variant.parse(Object.hasOwn(variant.shape, discriminant) ? source : fields, path);
+    const result = variant.parse(discriminant === SINGLE_INPUT || Object.hasOwn(variant.shape, discriminant) ? source : fields, path);
     return result.success
       ? valid(taggedFields(discriminant, tag, result.value as object) as VariantsValue<
           Discriminant,

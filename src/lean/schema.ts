@@ -74,7 +74,7 @@ export function variants<const Discriminant extends string, const Variants exten
       const tag = discriminant === SINGLE_INPUT ? variantTags[0] : written;
       if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) return fail(`${path}.${discriminant}`, `Expected one of ${variantTags.join(", ")}`);
       const variant = variants[tag]!;
-      const result = variant.parse(Object.hasOwn(variant.shape, discriminant) ? value : fields, path);
+      const result = variant.parse(discriminant === SINGLE_INPUT || Object.hasOwn(variant.shape, discriminant) ? value : fields, path);
       return result.success ? ok(discriminant === SINGLE_INPUT ? result.value : { [discriminant]: tag, ...result.value }) : result;
     },
   } as unknown as VariantsSchema<Discriminant, Variants>;
