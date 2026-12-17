@@ -4,6 +4,7 @@ import { describeRule, describeTerm, isTerm } from "./rule.js";
 import { describeWay } from "./ways.js";
 import type { Way } from "./ways.js";
 import { positiveLimit } from "./machine.js";
+import { refuseOlderKinds } from "./behavior.js";
 import { reachable, resultText } from "./diagram.js";
 import type { Specification, RuleCoverage } from "./specification.js";
 
@@ -70,6 +71,7 @@ const rendered = (rows: readonly WayRow[]): WayTable => {
 // A way table from an implementation's cases: for each case of the input, the condition that selects each way, the result it gives, and whether an example row takes it.
 export function wayTable(specification: Specification, options: WayTableOptions = {}): WayTable {
   const implementation = specification.implementation;
+  if (implementation !== undefined) refuseOlderKinds(implementation);
   if (implementation === undefined) throw new Error(`${specification.name} has no implementation, so there is no way to tabulate`);
   const maxRows = positiveLimit(options.maxRows, 200, "maxRows");
   const input = implementation.behavior.input;
