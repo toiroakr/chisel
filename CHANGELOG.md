@@ -1,5 +1,34 @@
 # @toiroakr/chisel
 
+## 0.8.0
+
+### Minor Changes
+
+- 0335b08: Name what decides a case for what it is, so that "decision" stops meaning four things. The same inputs give the same answers and reports for an implementation rebuilt with this version.
+  
+  Implementations built with an older version are not supported: `perform`, `performSync`, `check`, `generate` and `modelChanges` refuse a case whose kind is `"decision"` or `"rules"` with a `SpecificationError` that asks for a rebuild, instead of running it as a callback or reporting its ways as complete.
+  
+  - The hand-written case body (`Decision`, `kind: "decision"`) is a `Callback`, `kind: "callback"`.
+  - What `model()` (and `action()` with guards) builds (`RulesDecision`, `kind: "rules"`) is a `ModelBody`, `kind: "model"`.
+  - `chisel diagram --kind decision` is `--kind flow`, and `diagramDecision`, `DecisionDiagram` and `DecisionDiagramOptions` of `@toiroakr/chisel/verification` are `diagramFlow`, `FlowDiagram` and `FlowDiagramOptions`.
+  - The table `chisel diagram --kind table` writes is a way table: `decisionTable`, `DecisionTable`, `DecisionRow` and `DecisionTableOptions` are `wayTable`, `WayTable`, `WayRow` and `WayTableOptions`.
+  
+  The fields `decision` and `rules` of the JSON report keep their names.
+
+### Patch Changes
+
+- 88a9f68: Read a `c.choose` between conditions or booleans as the condition it chooses where a condition is expected: as the condition of another `c.choose`, or an argument of `c.and`, `c.or`, `c.not`, `c.implies`, `c.iff` and `c.ite`. It used to be taken for a rule that nothing satisfies, so the run always took the `no` branch (or, under `c.not`, always the `yes` one) without an error. A branch that is neither a condition nor a boolean is now refused where the model is written. A choose nested so deep that its condition would hold more than 256 comparisons is refused as well, and so is a place of the input as one of its branches (write `.$eq(true)`).
+- 8918343: Add `c.compareWith(implementation, { reference, project?, where? })`, which runs a model and an existing function on every input of the behavior's schema and reports the inputs they answer differently. A schema that cannot be listed whole is refused rather than skipped; `where` narrows the inputs, `deps` fixes the model's dependencies and `limit` bounds the inputs.
+- 688d68c: Add `c.is`, a condition written as the values it expects (`c.is({ owner: "application", appId: "other" })`; fields it leaves out may hold anything, a value may be `c.not("absent")` or `c.oneOf([...])`), which stands in the place of a rule in `c.cond` and `c.choose`, and `clause.never(name, condition, answer)`, which says an answer is never given when the condition holds of the input. `c.not` of a string, number or bigint now makes the value to avoid instead of being refused. `c.is` and `c.oneOf` are exported from the full entry and `@toiroakr/chisel/runtime`.
+- b7fbd78: Listing the values of an array (`domainOf`, used by `check`, `generate`, `world` and the machine checks) no longer takes time in proportion to the cube of the longest length: an array of at most 4000 elements took 10.6 s to list and now takes under a second.
+- 4e22c20: Export `SchemaTerms<typeof Schema>`, the type of the terms a `refine` callback is handed for a schema, so a helper that builds a rule from them types its parameter instead of using `any`. `TermOf<T>` (one field) was already exported.
+- e7e449e: `c.fields(keys, schema)` takes the names and one schema they share and keeps the names in the type (`Record<"A" | "B", T>`), so a state with one entry per name is read as typed terms (`state.tables.A.here`) and `c.Infer` gives the state of a trace without a hand-written interface or casts. The form that takes a shape of different schemas is unchanged.
+- 6675e1a: A machine update can spread the state (`{ ...state, step: "y" }` keeps every field it does not name), a condition written where a value is expected is read as the boolean it holds as (a `boolean` field takes `state.a.$gte(2)` without `c.choose(…, true, false)`), and a `boolean` field given as it stands to `c.not`, `c.and`, `c.or`, `c.implies`, `c.iff` and `c.choose` is read as the condition that it is true, where it answered wrongly without an error before.
+- 2ffbe72: `simulateMachine` takes `collect: "reached"`, which lists in each goal's `traces` the trace of every run that entered it (not only the first), and a string `seed`, folded into the 32-bit seed so a model can be named by its own text.
+- 6f5d036: Add `site<Context>(name)` and `mutant(site, replacement)`: a mutation site is declared once with the type of its context, used both where the machine names the place and where the mutant replaces it, so a mutant's argument is typed by the declaration instead of an interface written beside each mutant. `mutationSite` is unchanged.
+- 148d2bf: `verify` takes `mutants`: changes written by hand to the places of a model named with `mutationSite`, each reported as `killed` (with the input that breaks the answer's schema, a clause or the protocol), `survived` or `undetermined`, over the same inputs the model itself is verified on. `model` keeps a place's name on the copy it makes.
+- 9867ffe: Add Vitest matchers `toBeVerified`, `toBeHeld` and `toKillAllMutants` (`@toiroakr/chisel/vitest`) that print the decision, the failing clause and the counterexample one field per line, and the plain functions they are made of (`@toiroakr/chisel/matchers`). Vitest 5 or later is an optional peer dependency.
+
 ## 0.7.1
 
 ### Patch Changes
