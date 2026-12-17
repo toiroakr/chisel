@@ -4,9 +4,10 @@ import type { Given } from "./given.js";
 import type { ProtocolRules } from "../protocol.js";
 import { declarationChecks } from "../hooks.js";
 import { compileRule, describe, term } from "./rule.js";
+import { variants } from "./schema.js";
 import type { Terms } from "./rule.js";
 import type {
-  AnyBehavior, Behavior, BehaviorEffect, BehaviorInput, BehaviorResult, ControlTable, EnsuresClause, Execution, Implementation, ImplementationCases,
+  Answered, AnyBehavior, Behavior, BehaviorEffect, Effectless, NoEffects, BehaviorInput, BehaviorResult, ControlTable, EnsuresClause, Execution, Implementation, ImplementationCases,
 } from "../behavior.js";
 import type { Infer, Schema, AnyVariantsSchema, Tags, ValidationResult, VariantOf } from "../schema.js";
 import type { Rule } from "../rule.js";
@@ -28,22 +29,29 @@ const clauses: Clauses<never, never> = {
   always: (name, rule) => clause(name, undefined, rule as never),
 };
 
+type LeanOptions<InputSchema extends AnyVariantsSchema, ResultSchema extends Schema<unknown>> = {
+  readonly description?: string;
+  readonly input: InputSchema;
+  readonly result: ResultSchema;
+  readonly ensures?: (clause: Clauses<InputSchema, ResultSchema>) => readonly (EnsuresClause | Given<InputSchema, ResultSchema>)[];
+  readonly disregards?: Readonly<Record<string, unknown>>;
+};
+
+export function behavior<
+  const InputSchema extends AnyVariantsSchema,
+  const ResultSchema extends Schema<unknown>,
+>(name: string, options: LeanOptions<InputSchema, ResultSchema> & { readonly effects?: undefined; readonly protocol?: undefined }): Behavior<InputSchema, ResultSchema, NoEffects> & Effectless;
 export function behavior<
   const InputSchema extends AnyVariantsSchema,
   const ResultSchema extends Schema<unknown>,
   const EffectSchema extends AnyVariantsSchema,
->(name: string, options: {
-  readonly description?: string;
-  readonly input: InputSchema;
-  readonly result: ResultSchema;
-  readonly effects: EffectSchema;
-  readonly ensures?: (clause: Clauses<InputSchema, ResultSchema>) => readonly (EnsuresClause | Given<InputSchema, ResultSchema>)[];
-  readonly protocol?: Protocolled<InputSchema, EffectSchema>;
-  readonly disregards?: Readonly<Record<string, unknown>>;
-}): Behavior<InputSchema, ResultSchema, EffectSchema> {
+>(name: string, options: LeanOptions<InputSchema, ResultSchema> & { readonly effects: EffectSchema; readonly protocol?: Protocolled<InputSchema, EffectSchema> }): Behavior<InputSchema, ResultSchema, EffectSchema>;
+export function behavior(name: string, declared: unknown): AnyBehavior {
+  const options = declared as LeanOptions<AnyVariantsSchema, Schema<unknown>> & { readonly effects?: AnyVariantsSchema; readonly protocol?: Protocolled<AnyVariantsSchema, AnyVariantsSchema> };
   const ensures = (options.ensures?.(clauses as never) ?? []).map(item => (typeof item === "function" ? item(options.input.discriminant) : item)) as EnsuresClause[];
-  const protocol = options.protocol?.(options.effects);
-  declarationChecks.behavior?.(name, ensures, options);
+  const effects = options.effects ?? variants("effect", {});
+  const protocol = options.protocol?.(effects);
+  declarationChecks.behavior?.(name, ensures, { ...options, effects });
   const written = options.disregards ?? {};
   let disregarded: Readonly<Record<string, readonly (readonly string[])[]>> | undefined;
   const disregards = () => {
@@ -57,14 +65,15 @@ export function behavior<
     ...(options.description === undefined ? {} : { description: options.description }),
     input: options.input,
     result: options.result,
-    effects: options.effects,
+    effects,
+    ...(options.effects === undefined ? { effectless: true as const } : {}),
     dependencies: {},
     ensures,
     ...(protocol === undefined ? {} : { protocol }),
     get disregards() {
       return disregards();
     },
-  } as Behavior<InputSchema, ResultSchema, EffectSchema>;
+  } as AnyBehavior;
 }
 
 type Run = (scope: unknown) => Execution<unknown, unknown>;
@@ -90,7 +99,7 @@ export function performSync<B extends AnyBehavior>(
   implementation: Implementation<B>,
   input: BehaviorInput<B>,
   _deps?: unknown,
-): Execution<BehaviorResult<B>, BehaviorEffect<B>> {
+): Answered<B> {
   const { behavior: definition } = implementation;
   const scope = must(definition.input.parse(input), "Invalid input") as Record<string, unknown>;
   const tag = scope[definition.input.discriminant] as string;
@@ -105,11 +114,13 @@ export function performSync<B extends AnyBehavior>(
     if (item.cases !== undefined && !item.cases.includes(outcome as string)) continue;
     if (!(item as EnsuresClause & { holds(scope: unknown): boolean }).holds({ input: scope, value })) throw new SpecificationError(`Ensures ${item.name} does not hold: ${describe((item as { inner?: Rule }).inner ?? item.rule, "")}`);
   }
-  const effects = execution.effects.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
+  const answered = execution.effects ?? (definition.effects.variantTags.length === 0 ? [] : undefined);
+  if (answered === undefined) throw new SpecificationError(`${definition.name} answered no list of effects, which it declares`);
+  const effects = answered.map((effect, index) => must(definition.effects.parse(effect, `$.effects[${index}]`), "Invalid effect")) as Record<string, unknown>[];
   (definition.protocol as ProtocolRules | undefined)?.check?.(effects, definition.effects.discriminant, { input: scope, value });
-  return { result: value, effects } as unknown as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
+  return (definition.effectless === true ? value : { result: value, effects }) as Answered<B>;
 }
 
-export async function perform<B extends AnyBehavior>(implementation: Implementation<B>, input: BehaviorInput<B>, deps?: unknown): Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>> {
+export async function perform<B extends AnyBehavior>(implementation: Implementation<B>, input: BehaviorInput<B>, deps?: unknown): Promise<Answered<B>> {
   return performSync(implementation, input, deps);
 }

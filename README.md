@@ -61,6 +61,8 @@ The root has the schemas `string`, `rawString`, `jsDate`, `boolean`, `number`, `
 
 `c.performSync(implementation, input, deps)` answers what `perform` answers, for a caller that cannot await: it parses and validates the same way and throws `SpecificationError` where a dependency or a decision answers a promise.
 
+A behavior that makes no calls leaves `effects` out. `c.behavior("classify", { input, result: c.enum(["own", "unmanaged"]) })` is then a decision that only answers: `c.performSync(classification, input)` and `c.perform(...)` answer the result itself (`"own"`), not `{ result: "own", effects: [] }`, a model may answer `{ result }` with no `effects`, an example row writes `expect: "own"` (or `c.caseOf(...)`, or `c.todo(...)`), a conformance subject given to `c.test` and `c.evaluate` answers the result (a subject answering `{ result, effects: [] }` is read as a result that is that object), and an action's `run` still answers `{ result, effects: [] }`; a composition of such behaviors answers `{ result, effects }`, since it is a behavior of its own with no flag. A behavior that writes `effects`, even `c.variants("kind", {})`, answers `{ result, effects }` as before, and `c.performExecution` and `c.performExecutionSync` answer that pair for either.
+
 The first version describes the domain vocabulary and the behavior boundary, not its implementation. `variants(discriminant, { case: object(...) })` declares a discriminated union: a value is exactly one of the named cases, told apart by the discriminant field (Souther calls this a sum type). An `object` holds exactly the fields it declares: a value carrying another key is refused, not trimmed, so a model answering with a stray field fails `check` instead of passing it.
 
 ```ts

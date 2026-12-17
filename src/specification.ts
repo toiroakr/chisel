@@ -16,6 +16,8 @@ import type {
   BehaviorInput,
   BehaviorResult,
   CaseOnly,
+  Answered,
+  Effectless,
   Execution,
   Implementation,
   Todo,
@@ -80,22 +82,28 @@ interface RunOutcome {
   readonly error?: unknown;
 }
 
+// An answer as a failure message shows it: a behavior with no effects is written as its result alone.
+function shown(definition: AnyBehavior, answer: unknown): string {
+  const written = definition.effectless === true ? (answer as Execution<unknown, unknown>).result : answer;
+  return JSON.stringify(written, (_, value) => typeof value === "bigint" ? `${value}n` : value);
+}
+
 async function runAndCompare<B extends AnyBehavior>(
   definition: B,
   name: string,
   given: BehaviorInput<B>,
-  expected: Expected<B>,
-  subject: ConformanceSubject<B>,
+  expected: Executed<B>,
+  subject: (given: BehaviorInput<B>) => Execution<BehaviorResult<B>, BehaviorEffect<B>> | Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>>,
 ): Promise<RunOutcome> {
   try {
     const actual = await subject(given);
     return {
       actual,
-      failure: answers(definition, expected, actual)
+      failure: answers(definition, expected as Expected<AnyBehavior>, actual)
         ? undefined
         : {
             name,
-            message: `Expected ${JSON.stringify(expected, (_, value) => typeof value === "bigint" ? `${value}n` : value)}, received ${JSON.stringify(actual, (_, value) => typeof value === "bigint" ? `${value}n` : value)}`,
+            message: `Expected ${shown(definition, expected)}, received ${shown(definition, actual)}`,
           },
     };
   } catch (error) {
@@ -132,7 +140,7 @@ export interface Example<B extends AnyBehavior> {
   readonly name: string;
   readonly given: BehaviorInput<B>;
   readonly with?: BehaviorWith<B>;
-  readonly expect: Expected<B> | Todo;
+  readonly expect: Executed<B> | Todo;
 }
 
 export interface ExampleSet<B extends AnyBehavior> {
@@ -348,9 +356,7 @@ export interface GeneratedExample {
 
 export type ConformanceSubject<B extends AnyBehavior> = (
   input: BehaviorInput<B>,
-) =>
-  | Execution<BehaviorResult<B>, BehaviorEffect<B>>
-  | Promise<Execution<BehaviorResult<B>, BehaviorEffect<B>>>;
+) => Answered<B> | Promise<Answered<B>>;
 
 export interface ExampleRow<B extends AnyBehavior> {
   readonly given: BehaviorInput<B>;
@@ -359,7 +365,13 @@ export interface ExampleRow<B extends AnyBehavior> {
 }
 
 // The answer a row states: the whole result, or only its case.
-export type Expected<B extends AnyBehavior> = Execution<
+// Where the behavior declares no effects, the answer is written as the result itself.
+export type Expected<B extends AnyBehavior> = B extends Effectless
+  ? BehaviorResult<B> | CaseOnly<Tags<B["result"]>>
+  : Execution<BehaviorResult<B> | CaseOnly<Tags<B["result"]>>, BehaviorEffect<B>>;
+
+// The answer as a row keeps it, with its effects, whether or not the behavior declares any.
+export type Executed<B extends AnyBehavior> = Execution<
   BehaviorResult<B> | CaseOnly<Tags<B["result"]>>,
   BehaviorEffect<B>
 >;
@@ -378,7 +390,13 @@ export function examples<B extends AnyBehavior>(
   return {
     kind: "example-set",
     behavior,
-    rows: Object.entries(table).map(([name, row]) => ({ kind: "example" as const, name, ...row })),
+    rows: Object.entries(table).map(([name, row]) => ({
+      kind: "example" as const,
+      name,
+      ...row,
+      // A result that happens to look like todo() (a case named todo with a reason) is a result where the schema takes it.
+      expect: behavior.effectless === true && (!isTodo(row.expect) || behavior.result.parse(row.expect).success) ? { result: row.expect, effects: [] } : row.expect,
+    })) as ExampleSet<B>["rows"],
   };
 }
 
@@ -1796,7 +1814,7 @@ export interface TestOutcome {
 }
 
 export type RowEvaluation<B extends AnyBehavior> =
-  | { readonly name: string; readonly status: "passed"; readonly actual: Execution<BehaviorResult<B>, BehaviorEffect<B>> }
+  | { readonly name: string; readonly status: "passed"; readonly actual: Answered<B> }
   | { readonly name: string; readonly status: "failed"; readonly message: string; readonly actual?: unknown }
   | { readonly name: string; readonly status: "skipped"; readonly reason: string };
 
@@ -1833,15 +1851,16 @@ async function evaluateRow<B extends AnyBehavior>(
       assertEnsures(definition, row.given, expected.result, "Example");
     }
     const outcome = await runAndCompare(definition, name, input.value as BehaviorInput<B>, expected, async given => {
-      actual = await subject(given);
+      const answered = await subject(given);
+      actual = definition.effectless === true ? { result: answered, effects: [] } : answered;
       assertExecution(definition, actual, false);
       assertEnsures(definition, row.given, actual.result, "Answer");
       return actual as Execution<BehaviorResult<B>, BehaviorEffect<B>>;
     });
     if (outcome.failure !== undefined) {
-      return { name, status: "failed", message: outcome.failure.message, ...(actual === undefined ? {} : { actual }) };
+      return { name, status: "failed", message: outcome.failure.message, ...(actual === undefined ? {} : { actual: definition.effectless === true ? (actual as Execution<unknown, unknown>).result : actual }) };
     }
-    return { name, status: "passed", actual: actual as Execution<BehaviorResult<B>, BehaviorEffect<B>> };
+    return { name, status: "passed", actual: (definition.effectless === true ? (actual as Execution<unknown, unknown>).result : actual) as Answered<B> };
   } catch (error) {
     return { name, status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
