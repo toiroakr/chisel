@@ -137,3 +137,50 @@ describe("c.is over nested fields and sums", () => {
     expect(() => c.oneOf([])).toThrow(/names no value/);
   });
 });
+
+describe("clause.only, c.oneOf as an answer, and c.is over a list", () => {
+  const Many = c.enum(["own", "takeover", "conflict", "unmanaged"]);
+  type Many = c.Infer<typeof Many>;
+  const FactsOnly = c.object({
+    owner: c.enum(["workspace", "application"]),
+    labelled: c.boolean(),
+    appId: c.enum(["absent", "own", "other"]),
+  });
+  const classifyMany = c.behavior("classify-many", {
+    input: FactsOnly,
+    result: Many,
+    ensures: clause => [
+      clause.only("only the workspace takes over", "takeover", c.is({ owner: "workspace" })),
+      clause.only("only a labelled resource is owned or taken over", c.oneOf(["own", "takeover"]), c.is({ labelled: true })),
+      clause.never("an unlabelled resource is never in conflict or owned", c.is({ labelled: false }), c.oneOf(["conflict", "own"])),
+      clause.only("a conflict needs another app id or an application owner", "conflict", c.is([{ appId: "other" }, { owner: "application", labelled: true }])),
+    ],
+  });
+  const implementationOf = (answer: Many) => c.implement(classifyMany, { model: () => answer });
+  const perform = (answer: Many, facts: c.Infer<typeof FactsOnly>) => c.performSync(implementationOf(answer), facts);
+  const workspace = { owner: "workspace", labelled: true, appId: "absent" } as const;
+  const application = { owner: "application", labelled: true, appId: "own" } as const;
+
+  it("lets an answer through where its condition holds, and refuses it elsewhere, naming the clause", () => {
+    expect(perform("takeover", workspace)).toBe("takeover");
+    expect(() => perform("takeover", application)).toThrow(/only the workspace takes over/);
+  });
+
+  it("takes a list of answers as c.oneOf, for only and for never alike", () => {
+    expect(perform("unmanaged", { ...workspace, labelled: false })).toBe("unmanaged");
+    expect(() => perform("conflict", { ...application, labelled: false })).toThrow(/an unlabelled resource is never in conflict or owned/);
+    expect(() => perform("own", { ...workspace, labelled: false })).toThrow(/only a labelled resource is owned or taken over/);
+    expect(perform("own", { ...application, labelled: true })).toBe("own");
+  });
+
+  it("reads c.is of a list as any of its conditions", () => {
+    expect(perform("conflict", { owner: "workspace", labelled: true, appId: "other" })).toBe("conflict");
+    expect(perform("conflict", application)).toBe("conflict");
+    expect(() => perform("conflict", workspace)).toThrow(/a conflict needs another app id or an application owner/);
+  });
+
+  it("refuses c.is([]), since nothing would match it, as it refuses c.is({}), which everything would", () => {
+    expect(() => c.is([])).toThrow(/c.is names no condition/);
+    expect(() => c.is({})).toThrow(/c.is names no field/);
+  });
+});

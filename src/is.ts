@@ -1,9 +1,7 @@
 import { conditionOf, isTerm } from "./rule.js";
 import type { Condition, Rule } from "./rule.js";
 import { join } from "./truth.js";
-import { IS, NOT } from "./is-key.js";
-
-const ONE_OF = Symbol.for("chisel.oneOf");
+import { IS, NOT, ONE_OF } from "./is-key.js";
 
 export interface Not<Value> {
   readonly [NOT]: Value;
@@ -26,10 +24,13 @@ export interface Is {
   readonly [IS]: (root: object) => boolean | (Rule & Condition);
 }
 
-export function is<Input = Record<string, unknown>>(facts: Facts<Input>): Is {
-  const named = facts as Readonly<Record<string, unknown>>;
-  emptyRefused(named);
-  return Object.freeze({ [IS]: (root: object) => join(false, readings(named, root as Equal), rules => conditionOf({ kind: "and", rules })) });
+// A list names several conditions, any of which holds.
+export function is<Input = Record<string, unknown>>(facts: Facts<Input> | readonly Facts<Input>[]): Is {
+  const alternatives = (Array.isArray(facts) ? facts : [facts]) as readonly Readonly<Record<string, unknown>>[];
+  if (alternatives.length === 0) throw new Error("c.is names no condition, so nothing would match it");
+  alternatives.forEach(emptyRefused);
+  const each = (named: Readonly<Record<string, unknown>>, root: Equal) => join(false, readings(named, root), rules => conditionOf({ kind: "and", rules }));
+  return Object.freeze({ [IS]: (root: object) => join(true, alternatives.map(named => each(named, root as Equal)), rules => conditionOf({ kind: "or", rules })) });
 }
 export function oneOf<Value>(values: readonly Value[]): OneOf<Value> {
   if (values.length === 0) throw new Error("c.oneOf names no value, so nothing would match it");

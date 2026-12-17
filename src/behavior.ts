@@ -43,8 +43,8 @@ import { declarationChecks } from "./hooks.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf, variants } from "./schema.js";
-import { IS } from "./is-key.js";
-import type { Is } from "./is.js";
+import { IS, ONE_OF } from "./is-key.js";
+import type { Is, OneOf } from "./is.js";
 
 export interface Execution<Result, Effect> {
   readonly result: Result;
@@ -117,6 +117,8 @@ export interface EnsuresClause {
   readonly rule: Rule;
 }
 
+type Answer<ResultSchema extends Schema<unknown>> = ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>;
+
 export interface EnsuresBuilder<Input, ResultSchema extends Schema<unknown>> {
   when<Tag extends Tags<ResultSchema>>(
     name: string,
@@ -127,12 +129,10 @@ export interface EnsuresBuilder<Input, ResultSchema extends Schema<unknown>> {
     name: string,
     rule: (input: TermOf<Input>, value: TermOf<Infer<ResultSchema>>) => Rule,
   ): EnsuresClause;
-  // The answer (the case's name where the result is a sum) is never given when the condition holds of the input.
-  never(
-    name: string,
-    condition: Is,
-    answer: ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>,
-  ): EnsuresClause;
+  // The answer (the case's name where the result is a sum), or none of the answers of a c.oneOf, is never given when the condition holds of the input.
+  never(name: string, condition: Is, answer: Answer<ResultSchema> | OneOf<Answer<ResultSchema>>): EnsuresClause;
+  // The answer, or one of the answers of a c.oneOf, is given only when the condition holds of the input.
+  only(name: string, answer: Answer<ResultSchema> | OneOf<Answer<ResultSchema>>, condition: Is): EnsuresClause;
 }
 
 export interface Behavior<
@@ -396,15 +396,24 @@ function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(result: Res
     cases,
     rule: rule(rootTerm("input") as never, rootTerm("value") as never),
   });
+  // The rule that the answer is none of the values written (the case's name for a sum, every value of a c.oneOf).
+  const differsFrom = (answer: unknown, value: unknown): Rule & Condition => {
+    const answered = (isVariantsSchema(result) ? (value as Record<string, unknown>)[result.discriminant] : value) as { $ne(other: unknown): Rule & Condition };
+    const listed = typeof answer === "object" && answer !== null && ONE_OF in answer ? (answer as { readonly [ONE_OF]: readonly unknown[] })[ONE_OF] : [answer];
+    return listed.length === 1 ? answered.$ne(listed[0]) : conditionOf({ kind: "and", rules: listed.map(each => answered.$ne(each)) });
+  };
+  // `never`: the answer differs wherever the condition holds; `only`: the answer differs wherever the condition does not.
+  const ruled = (name: string, condition: Is, answer: unknown, never: boolean): EnsuresClause => build(name, undefined, (input, value) => {
+    const differs = differsFrom(answer, value);
+    const when = condition[IS](input);
+    if (typeof when === "boolean") return when === never ? differs : conditionOf({ kind: "or", rules: [differs, conditionOf({ kind: "not", rule: differs })] });
+    return conditionOf({ kind: "or", rules: [never ? conditionOf({ kind: "not", rule: when }) : when, differs] });
+  });
   return {
     when: (name, cases, rule) => build(name, cases, rule as never),
     always: (name, rule) => build(name, undefined, rule as never),
-    never: (name, condition, answer) => build(name, undefined, (input, value) => {
-      const answered = isVariantsSchema(result) ? (value as Record<string, Term<unknown> & { $ne(other: unknown): Rule & Condition }>)[result.discriminant]! : value as { $ne(other: unknown): Rule & Condition };
-      const differs = answered.$ne(answer);
-      const when = condition[IS](input);
-      return typeof when === "boolean" ? differs : conditionOf({ kind: "or", rules: [conditionOf({ kind: "not", rule: when }), differs] });
-    }),
+    never: (name, condition, answer) => ruled(name, condition, answer, true),
+    only: (name, answer, condition) => ruled(name, condition, answer, false),
   };
 }
 
