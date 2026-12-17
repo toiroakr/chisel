@@ -76,6 +76,7 @@ export type Otherwise<Input, Result, Effect, Deps = unknown> =
   | Handler<Input, Result, Effect, Deps>
   | Match<Input, Result, Effect, Deps>;
 
+// What the analyses can read of a case: the body `model()` builds, and the one `action()` builds from its guards. A function written by hand is a `Callback`.
 export interface ModelBody<Input, Result, Effect, Deps = unknown> {
   // The model as the analyses read it: with what its bindings hold read where
   // they are read, so a choice on a bound field is a guard on that field.

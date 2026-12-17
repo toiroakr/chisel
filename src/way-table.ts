@@ -67,10 +67,10 @@ const rendered = (rows: readonly WayRow[]): WayTable => {
   return { rows, text: `${[...header, ...body].join("\n")}\n` };
 };
 
-// A decision table from an implementation's cases: for each case of the input, the condition that selects each way, the result it gives, and whether an example row takes it.
+// A way table from an implementation's cases: for each case of the input, the condition that selects each way, the result it gives, and whether an example row takes it.
 export function wayTable(specification: Specification, options: WayTableOptions = {}): WayTable {
   const implementation = specification.implementation;
-  if (implementation === undefined) throw new Error(`${specification.name} has no implementation, so there is no decision to tabulate`);
+  if (implementation === undefined) throw new Error(`${specification.name} has no implementation, so there is no way to tabulate`);
   const maxRows = positiveLimit(options.maxRows, 200, "maxRows");
   const input = implementation.behavior.input;
   if (!isVariantsSchema(input)) throw new Error(`${implementation.behavior.name} does not take a sum of cases, so there is no table to write`);

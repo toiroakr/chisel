@@ -262,7 +262,7 @@ describe("chisel machines", () => {
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);
   });
-  it("writes a decision table with diagram --kind table", async () => {
+  it("writes a way table with diagram --kind table", async () => {
     const file = fixture("examples/verified.spec.ts");
     const drawn = await run(["diagram", file, "--kind", "table"]);
     expect(drawn.exitCode).toBe(0);
@@ -1002,7 +1002,7 @@ describe("chisel check with a border no row tells from a line beside it", () => 
   });
 });
 
-describe("chisel check and generate with a rules decision", () => {
+describe("chisel check and generate with a model body", () => {
   async function output(command: "check" | "generate"): Promise<string> {
     const result = await run([command, fixture("test/fixtures/rules.ts")]);
     return stdoutOf(result);
@@ -1018,7 +1018,7 @@ describe("chisel check and generate with a rules decision", () => {
     ]).toStrictEqual([true, true, true]);
   });
 
-  it("prints the rules of the decision with the way each one goes", async () => {
+  it("prints the rules of the model body with the way each one goes", async () => {
     const text = await output("check");
 
     expect([
