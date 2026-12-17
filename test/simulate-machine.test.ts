@@ -160,6 +160,36 @@ describe("simulateMachine", () => {
       expect(report.reached![1]).not.toHaveProperty("trace");
     });
 
+    it("collects the trace of every run that entered a goal, one per run, with collect: reached", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3), at(999_999)] }), { ...options, collect: "reached" });
+      const [three, never] = report.reached!;
+      expect(three!.traces!.length).toBe(three!.observedIn);
+      expect(three!.traces!.length).toBeGreaterThan(1);
+      expect(three!.traces!.every(trace => trace.reason === "Reached at 3" && trace.steps.at(-1)?.after === 3)).toBe(true);
+      expect(never).toMatchObject({ status: "undetermined", traces: [] });
+    });
+
+    it("counts each drawn start as a run that entered a goal when the command schema has nothing to draw", () => {
+      const start = c.object({ n: c.int().min(0).max(0) });
+      const idle = c.machine("idle", { state: start, command: c.int().min(1).max(0), initialFrom: { schema: start }, update: state => ({ state }) });
+      const report = v.simulateMachine(v.specifyMachine(idle, { reaches: [v.reach<{ n: number }>("at zero", state => state.n.$eq(0))] }), { runs: 5, collect: "reached" });
+      expect(report.reached![0]).toMatchObject({ status: "reached", observedIn: 5 });
+      expect(report.reached![0]!.traces).toHaveLength(5);
+    });
+
+    it("has no traces unless asked for them", () => {
+      const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(3)] }), options);
+      expect(report.reached![0]).not.toHaveProperty("traces");
+    });
+
+    it("takes a string as the seed, the same string drawing the same runs and another string other runs", () => {
+      const specification = v.specifyMachine(climber, { reaches: [at(3)] });
+      const draw = (seed: string) => v.simulateMachine(specification, { ...options, seed, collect: "reached" }).reached![0]!.traces!.map(trace => trace.commands.join(","));
+      expect(draw("model-a")).toStrictEqual(draw("model-a"));
+      expect(draw("model-a")).not.toStrictEqual(draw("model-b"));
+      expect(v.simulateMachine(specification, { ...options, seed: "model-a" }).reproduce).toContain('seed="model-a"');
+    });
+
     it("reads a goal an initial state holds as reached with no commands", () => {
       const report = v.simulateMachine(v.specifyMachine(climber, { reaches: [at(0)] }), options);
       expect(report.reached).toMatchObject([{ name: "at 0", status: "reached", trace: { start: 0, commands: [], steps: [] } }]);

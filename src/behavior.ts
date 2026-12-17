@@ -35,12 +35,13 @@ import {
   termData,
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
+import { conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf } from "./schema.js";
-import { neverRule } from "./is.js";
+import { IS } from "./is-key.js";
 import type { Is } from "./is.js";
 
 export interface Execution<Result, Effect> {
@@ -360,7 +361,9 @@ function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(result: Res
     always: (name, rule) => build(name, undefined, rule as never),
     never: (name, condition, answer) => build(name, undefined, (input, value) => {
       const answered = isVariantsSchema(result) ? (value as Record<string, Term<unknown> & { $ne(other: unknown): Rule & Condition }>)[result.discriminant]! : value as { $ne(other: unknown): Rule & Condition };
-      return neverRule(condition, input, answered.$ne(answer));
+      const differs = answered.$ne(answer);
+      const when = condition[IS](input);
+      return typeof when === "boolean" ? differs : conditionOf({ kind: "or", rules: [conditionOf({ kind: "not", rule: when }), differs] });
     }),
   };
 }

@@ -119,6 +119,9 @@ describe("c.is over nested fields and sums", () => {
     c.is<Input>({ owner: "workspace" });
     // @ts-expect-error a misspelt field is refused once the input's type is given
     c.is<Input>({ owne: "workspace" });
+    type Nullable = { address: { country: "US" | "JP"; city: string } | null };
+    c.is<Nullable>({ address: { country: "US" } });
+    c.is<Nullable>({ address: null });
     // @ts-expect-error a value the field does not take is refused
     c.is<Input>({ owner: "nobody" });
   });
@@ -130,6 +133,7 @@ describe("c.is over nested fields and sums", () => {
 
   it("refuses a c.is that names no field and a c.oneOf that names no value", () => {
     expect(() => c.is({})).toThrow(/names no field/);
+    expect(() => c.is({ pay: {} })).toThrow(/names no field/);
     expect(() => c.oneOf([])).toThrow(/names no value/);
   });
 });

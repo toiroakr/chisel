@@ -1,5 +1,6 @@
 import { compareText } from "../text.js";
 import type { Operator, Rule } from "../rule.js";
+import type { Expression } from "../model.js";
 import { join, negate } from "../truth.js";
 
 export const TERM = Symbol.for("chisel.term");
@@ -138,32 +139,72 @@ const notOf = (rule: Rule): Rule => {
 };
 const isConstant = (value: unknown): value is boolean => typeof value === "boolean";
 
+// A choose between conditions is the condition `(c and p) or (not c and q)`; left as a node, no rule holds of it and a run takes the `no` branch without a word.
+// The premise stands in both halves, so a chain of n holds 2^n comparisons: refused past 256, as is a branch that is no condition (a place included).
+export type Choice = Expression<Rule | boolean>;
+const sizes = new WeakMap<object, number>();
+const nodeIn = (value: unknown) => typeof value === "object" && value !== null ? (value as Record<symbol, { kind: string; condition: Rule; yes: unknown; no: unknown } | undefined>)[Symbol.for("chisel.expression")] : undefined;
+// Counted from the shape, once for each node: a rule made by not, and or or, or written by hand, holds as many comparisons as its parts do.
+function sizeOf(value: unknown): number {
+  if (typeof value === "boolean") return 0;
+  if (typeof value !== "object" || value === null || TERM in value) return 1;
+  const known = sizes.get(value);
+  if (known !== undefined) return known;
+  const node = nodeIn(value);
+  const { kind } = value as { kind?: unknown };
+  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+    : node !== undefined ? 1
+    : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
+    : kind === "not" ? sizeOf((value as { rule: unknown }).rule)
+    : 1;
+  sizes.set(value, size);
+  return size;
+}
+export function ruleOf(value: unknown, inner?: boolean): boolean | Rule {
+  const node = nodeIn(value);
+  if (node?.kind === "choose") {
+    const size = sizeOf(value);
+    if (size > 256) throw new Error(`A choose as a condition is nested too deep (${size} comparisons, at most 256): write it with and and or`);
+    const [premise, yes, no] = [node.condition, ruleOf(node.yes, true), ruleOf(node.no, true)];
+    return or(and(premise, yes), and(not(premise), no));
+  }
+  if (inner && !isConstant(value) && (value === null || typeof value !== "object" || TERM in value || typeof (value as { kind?: unknown }).kind !== "string")) throw new Error("A choose as a condition must choose between conditions or booleans (write .$eq(true) for a place)");
+  return value as boolean | Rule;
+}
+
 export function and(...rules: readonly Rule[]): Rule;
 export function and(...values: readonly (boolean | Rule)[]): boolean | Rule;
-export function and(...values: readonly (boolean | Rule)[]): boolean | Rule {
+export function and(...values: readonly (boolean | Rule | Choice)[]): boolean | Rule;
+export function and(...given: readonly (boolean | Rule | Choice)[]): boolean | Rule {
+  const values = given.map(value => ruleOf(value));
   return values.some(isConstant) ? join(false, values, andOf) : andOf(values as readonly Rule[]);
 }
 export function or(...rules: readonly Rule[]): Rule;
 export function or(...values: readonly (boolean | Rule)[]): boolean | Rule;
-export function or(...values: readonly (boolean | Rule)[]): boolean | Rule {
+export function or(...values: readonly (boolean | Rule | Choice)[]): boolean | Rule;
+export function or(...given: readonly (boolean | Rule | Choice)[]): boolean | Rule {
+  const values = given.map(value => ruleOf(value));
   return values.some(isConstant) ? join(true, values, orOf) : orOf(values as readonly Rule[]);
 }
 export function not(rule: Rule): Rule;
 export function not(value: boolean | Rule): boolean | Rule;
-export function not(value: boolean | Rule): boolean | Rule {
-  return negate(value, notOf);
+export function not(value: boolean | Rule | Choice): boolean | Rule;
+export function not(value: boolean | Rule | Choice): boolean | Rule {
+  return negate(ruleOf(value), notOf);
 }
 export function implies(premise: Rule, conclusion: Rule): Rule;
 export function implies(premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule;
-export function implies(premise: boolean | Rule, conclusion: boolean | Rule): boolean | Rule {
+export function implies(premise: boolean | Rule | Choice, conclusion: boolean | Rule | Choice): boolean | Rule;
+export function implies(premise: boolean | Rule | Choice, conclusion: boolean | Rule | Choice): boolean | Rule {
   return or(not(premise), conclusion);
 }
 export function iff(left: Rule, right: Rule): Rule;
 export function iff(left: boolean | Rule, right: boolean | Rule): boolean | Rule;
-export function iff(left: boolean | Rule, right: boolean | Rule): boolean | Rule {
+export function iff(left: boolean | Rule | Choice, right: boolean | Rule | Choice): boolean | Rule;
+export function iff(left: boolean | Rule | Choice, right: boolean | Rule | Choice): boolean | Rule {
   return and(implies(left, right), implies(right, left));
 }
-export const ite = (condition: boolean | Rule, yes: boolean | Rule, no: boolean | Rule): boolean | Rule => or(and(condition, yes), and(not(condition), no));
+export const ite = (condition: boolean | Rule | Choice, yes: boolean | Rule | Choice, no: boolean | Rule | Choice): boolean | Rule => or(and(condition, yes), and(not(condition), no));
 
 export function length(of: Ref<unknown>): Ref<number> {
   registry.measures.length = value => typeof value === "string" ? [...value].length : Array.isArray(value) ? value.length : Object.keys(value as object).length;
