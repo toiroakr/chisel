@@ -3,7 +3,7 @@ import { isRational } from "./exact.js";
 import { answersOf, choicesOf, iterationsOf, localsOf } from "./model.js";
 import { casesLeft, choiceFacts, factsOf } from "./absence.js";
 import type { Fact } from "./absence.js";
-import type { AnyBehavior, RulesDecision } from "./behavior.js";
+import type { AnyBehavior, ModelBody } from "./behavior.js";
 import type { CompareRule, ElementLabels, RelationRule, Rule, Term } from "./rule.js";
 import { DEPS, conjuncts, describeRule, holds, isTerm, normalize, stepInto, pathsRead, positionData, positionOf, positionTerm, localLabel, rebaseRule, describeLiteral } from "./rule.js";
 import { enumOf, isVariantsSchema, object, schemaAtPath, tagOf, variants } from "./schema.js";
@@ -117,7 +117,7 @@ export function describeConstant(value: unknown): string {
 export function offGridEqualityIn(
   definition: AnyBehavior,
   tag: string,
-  decision: RulesDecision<unknown, unknown, unknown, unknown>,
+  decision: ModelBody<unknown, unknown, unknown, unknown>,
 ): string | undefined {
   const frames = framesFor(definition, tag, decision);
   const facts = decision.expression === undefined ? undefined : choiceFacts(decision.expression);

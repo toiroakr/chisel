@@ -17,13 +17,13 @@ export type { NamedCondition, Conditions, MachineSpecification, MachineReport, G
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";
-export { diagramMachine, diagramDecision, diagramData, diagramTrace, legendWords } from "./diagram.js";
-export type { Diagram, DiagramOptions, DecisionDiagram, DecisionDiagramOptions, DataDiagram, DataDiagramOptions, TraceDiagram, TraceDiagramOptions } from "./diagram.js";
+export { diagramMachine, diagramFlow, diagramData, diagramTrace, legendWords } from "./diagram.js";
+export type { Diagram, DiagramOptions, FlowDiagram, FlowDiagramOptions, DataDiagram, DataDiagramOptions, TraceDiagram, TraceDiagramOptions } from "./diagram.js";
 export { diagramStyle } from "./diagram-style.js";
 export { exampleTable } from "./example-table.js";
 export type { ExampleSection, ExampleTable } from "./example-table.js";
-export { decisionTable } from "./decision-table.js";
-export type { DecisionRow, DecisionTable, DecisionTableOptions } from "./decision-table.js";
+export { wayTable } from "./way-table.js";
+export type { WayRow, WayTable, WayTableOptions } from "./way-table.js";
 export { lintOverclaims } from "./explain-lint.js";
 export type { Overclaim } from "./explain-lint.js";
 export type { Claim, Evidence, Explanation, Goal, LawExample, ExampleOptions, Sensitivity } from "./explain.js";

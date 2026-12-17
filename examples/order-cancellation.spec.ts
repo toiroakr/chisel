@@ -42,7 +42,7 @@ export const cancelOrder = c.behavior("cancel-order", {
 const implementation = c.implement(cancelOrder, {
   cases: {
     unpaid: {
-      kind: "decision",
+      kind: "callback",
       id: "cancel-unpaid",
       run: order => ({
         result: {
@@ -59,7 +59,7 @@ const implementation = c.implement(cancelOrder, {
       }),
     },
     paid: {
-      kind: "decision",
+      kind: "callback",
       id: "cancel-paid",
       run: order => ({
         result: {
@@ -82,7 +82,7 @@ const implementation = c.implement(cancelOrder, {
     },
     preparing: c.todo("Whether preparation can be cancelled is undecided"),
     shipped: {
-      kind: "decision",
+      kind: "callback",
       id: "reject-shipped",
       run: () => ({
         result: { type: "rejected", reason: "already-shipped" },
@@ -90,7 +90,7 @@ const implementation = c.implement(cancelOrder, {
       }),
     },
     cancelled: {
-      kind: "decision",
+      kind: "callback",
       id: "reject-cancelled",
       run: () => ({
         result: { type: "rejected", reason: "already-cancelled" },

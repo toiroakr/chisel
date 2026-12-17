@@ -7,7 +7,7 @@
 // step before it answered — and a rewrite is told apart when some answered row
 // that passed comes out differently under it. Only a row that takes a second
 // element can: a run that takes none is the rewrite's answer already.
-import type { AnyImplementation, RulesDecision } from "./behavior.js";
+import type { AnyImplementation, ModelBody } from "./behavior.js";
 import { SpecificationError, performSync } from "./behavior.js";
 import { childrenOf, iterationsOf, nodeOf, withWalk } from "./model.js";
 import type { Walk } from "./model.js";
@@ -42,7 +42,7 @@ export interface WalkRow {
 }
 
 export interface Fold {
-  readonly decision: RulesDecision<unknown, unknown, unknown>;
+  readonly decision: ModelBody<unknown, unknown, unknown>;
   readonly tags: readonly string[];
   readonly node: unknown;
   readonly label: string;
@@ -61,14 +61,14 @@ export function foldsOf(implementation: AnyImplementation | undefined): readonly
   if (implementation === undefined || implementation.pipeline !== undefined || implementation.external !== undefined) return [];
   const decisions = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(implementation.cases ?? {})) {
-    if ((decision as { kind?: string } | undefined)?.kind !== "rules") continue;
+    if ((decision as { kind?: string } | undefined)?.kind !== "model") continue;
     const tags = decisions.get(decision) ?? [];
     tags.push(tag);
     decisions.set(decision, tags);
   }
   const folds: Fold[] = [];
   for (const [decision, tags] of decisions) {
-    const rules = decision as RulesDecision<unknown, unknown, unknown>;
+    const rules = decision as ModelBody<unknown, unknown, unknown>;
     const written = rules.runs ?? rules.expression;
     if (written === undefined) continue;
     for (const node of new Set(iterationsOf(written))) {

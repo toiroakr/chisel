@@ -6,7 +6,7 @@
 // decision alone, by counting its ways without listing them, so it can be said
 // before anything is measured and does not change with what the measurement
 // finds.
-import type { RulesDecision } from "./behavior.js";
+import type { ModelBody } from "./behavior.js";
 import { childrenOf, choicesOf, independentParts, nodeOf } from "./model.js";
 import { describeRule, isTerm } from "./rule.js";
 import type { Rule } from "./rule.js";
@@ -40,7 +40,7 @@ export interface ModelChange {
   readonly message: string;
 }
 
-export function changeOf(decision: RulesDecision<unknown, unknown, unknown>, limit: number): ModelChange | undefined {
+export function changeOf(decision: ModelBody<unknown, unknown, unknown>, limit: number): ModelChange | undefined {
   return decision.expression !== undefined ? expressionChange(decision.id, decision.expression, limit) : guardsChange(decision, limit);
 }
 
@@ -347,7 +347,7 @@ function conditionsIn(template: unknown): readonly string[] {
 
 // --- guards ------------------------------------------------------------------
 
-function guardsChange(decision: RulesDecision<unknown, unknown, unknown>, limit: number): ModelChange | undefined {
+function guardsChange(decision: ModelBody<unknown, unknown, unknown>, limit: number): ModelChange | undefined {
   const counts = decision.guards.map(guard => outcomeCounts(guard.condition as Rule));
   const { otherwise } = decision;
   const matched = typeof otherwise !== "function";

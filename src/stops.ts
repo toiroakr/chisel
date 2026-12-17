@@ -7,7 +7,7 @@
 // construction is proved, or the exact range of the operation leaves no room
 // to stop, and `not resolved` otherwise, which is read as neither.
 import { placeholderForOf, placeholderOf } from "./placeholders.js";
-import type { AnyImplementation, RulesDecision } from "./behavior.js";
+import type { AnyImplementation, ModelBody } from "./behavior.js";
 import { performSync } from "./behavior.js";
 import { constantsOf, domainOf } from "./domain.js";
 import { feasibilityScope } from "./guard-borders.js";
@@ -105,12 +105,12 @@ export function stopsOf(
   const definition = implementation.behavior;
   const decisions = new Map<unknown, string[]>();
   for (const [tag, decision] of Object.entries(implementation.cases ?? {})) {
-    if ((decision as { kind?: string } | undefined)?.kind !== "rules" || (decision as RulesDecision<unknown, unknown, unknown>).expression === undefined) continue;
+    if ((decision as { kind?: string } | undefined)?.kind !== "model" || (decision as ModelBody<unknown, unknown, unknown>).expression === undefined) continue;
     decisions.set(decision, [...(decisions.get(decision) ?? []), tag]);
   }
   const coverage: StopCoverage[] = [];
   for (const [decision, tags] of decisions) {
-    const rules = decision as RulesDecision<unknown, unknown, unknown>;
+    const rules = decision as ModelBody<unknown, unknown, unknown>;
     const written = rules.runs ?? rules.expression;
     const steps = stepsIn(written);
     if (steps.length === 0) continue;

@@ -115,7 +115,7 @@ export function verify(implementation: AnyImplementation, options: { readonly ca
   const definition = implementation.behavior;
   const decisions: ConstructionProof[] = [];
   for (const [tag, decision] of Object.entries(implementation.cases)) {
-    if (decision.kind !== "rules" || decision.expression === undefined) {
+    if (decision.kind !== "model" || decision.expression === undefined) {
       decisions.push({ decision: decision.kind === "todo" ? tag : decision.id, status: "undetermined", reason: "Use model() to make all constructions and decisions inspectable" });
       continue;
     }

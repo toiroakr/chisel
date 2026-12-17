@@ -51,7 +51,7 @@ export function pairCoverage(
   const obligations: PairObligation[] = [];
   const witnesses: { obligation: PairObligation; given: unknown }[] = [];
   const notRead: string[] = [];
-  const rules = Object.values(implementation?.cases ?? {}).flatMap(decision => decision.kind === "rules" ? decision.guards.map(guard => guard.condition) : []);
+  const rules = Object.values(implementation?.cases ?? {}).flatMap(decision => decision.kind === "model" ? decision.guards.map(guard => guard.condition) : []);
   let searched: ReturnType<typeof domainOf> | undefined;
   const validRows = rows.filter(row => definition.input.parse(row.given).success);
   let attempted = 0;
@@ -191,7 +191,7 @@ function interactionsOf(implementation: AnyImplementation | undefined, all: read
   const tags = new Set(all.map(segments => segments[0]).filter((tag): tag is string => tag?.startsWith("@") === true).map(tag => tag.slice(1)));
   for (const tag of tags) {
     const decision = implementation?.cases[tag];
-    byCase.set(tag, decision?.kind === "rules" && decision.runs !== undefined ? groupsOfModel(decision.runs) : undefined);
+    byCase.set(tag, decision?.kind === "model" && decision.runs !== undefined ? groupsOfModel(decision.runs) : undefined);
   }
   const fieldOf = (segments: readonly string[]) => segments[1]?.startsWith(".") === true ? segments[1].slice(1) : undefined;
   return {

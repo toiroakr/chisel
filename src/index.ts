@@ -113,7 +113,7 @@ export type {
   CasesWithDefault,
   ControlPolicy,
   ControlTable,
-  Decision,
+  Callback,
   Disregards,
   EnsuresBuilder,
   EnsuresClause,
@@ -124,7 +124,7 @@ export type {
   Match,
   Otherwise,
   Todo,
-  RulesDecision,
+  ModelBody,
 } from "./behavior.js";
 
 export {

@@ -192,19 +192,19 @@ describe("a behavior's description in the flowchart of its model", () => {
   };
 
   it("is the title of the flowchart, kept in front matter so the figure starts as it did", async () => {
-    const diagram = v.diagramDecision(await withDescription('Decides what a "big" order costs;  by line.') as never);
+    const diagram = v.diagramFlow(await withDescription('Decides what a "big" order costs;  by line.') as never);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.startsWith(`---\ntitle: "Decides what a \\"big\\" order costs; by line."\n---\nflowchart TD\n`)).toBe(true);
   });
 
   it("writes the title as a YAML string, so a backslash in the description stays valid YAML", async () => {
-    const diagram = v.diagramDecision(await withDescription("Matches \\d+ lines.") as never);
+    const diagram = v.diagramFlow(await withDescription("Matches \\d+ lines.") as never);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.startsWith(`---\ntitle: "Matches \\\\d+ lines."\n---\n`)).toBe(true);
   });
 
   it("adds no front matter to a behavior without a description", async () => {
-    const diagram = v.diagramDecision(await withDescription() as never);
+    const diagram = v.diagramFlow(await withDescription() as never);
     if (diagram.status !== "drawn") throw new Error("expected drawn");
     expect(diagram.text.startsWith("flowchart TD\n")).toBe(true);
   });

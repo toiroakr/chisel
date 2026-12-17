@@ -3,7 +3,7 @@ import { fast } from "./fast.js";
 import type { Decimal } from "decimal.js";
 import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom, roundedAt } from "./exact.js";
 import type { Rounding } from "./exact.js";
-import type { AnyBehavior, Execution, RulesDecision, Branch } from "./behavior.js";
+import type { AnyBehavior, Execution, ModelBody, Branch } from "./behavior.js";
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
 import { DEPS, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
@@ -358,11 +358,11 @@ export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), 
 export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
   build: (input: TermOf<NoInfer<Input>>, deps: TermOf<NoInfer<Deps>>) => Template<Execution<NoInfer<Result>, NoInfer<Effect>>>,
-): RulesDecision<Input, Result, Effect, Deps> {
+): ModelBody<Input, Result, Effect, Deps> {
   const template = checkedTemplate(build(selfTerm<NoInfer<Input>>(), depsTerm<NoInfer<Deps>>()));
   return Object.freeze({
-    kind: "rules", id, expression: template, runs: template,
-    guards: guardsOf(template) as RulesDecision<Input, Result, Effect, Deps>["guards"],
+    kind: "model", id, expression: template, runs: template,
+    guards: guardsOf(template) as ModelBody<Input, Result, Effect, Deps>["guards"],
     otherwise: () => { throw new Error("Expression models are interpreted"); },
   });
 }
@@ -838,7 +838,7 @@ export function inlineInputBindings(template: unknown, schemaAt: (path: readonly
   return inlined ? result : template;
 }
 
-export function guardsOf(template: unknown): RulesDecision<unknown, unknown, unknown>["guards"] {
+export function guardsOf(template: unknown): ModelBody<unknown, unknown, unknown>["guards"] {
   return choicesOf(template).map(node => ({ kind: "guard" as const, condition: node.condition, orElse: () => { throw new Error("Expression guards are interpreted"); } }));
 }
 

@@ -246,19 +246,19 @@ describe("chisel machines", () => {
     }
   });
 
-  it("draws the choices of a model as a flowchart with diagram --kind decision", async () => {
+  it("draws the choices of a model as a flowchart with diagram --kind flow", async () => {
     const file = fixture("examples/verified.spec.ts");
-    const drawn = await run(["diagram", file, "--kind", "decision"]);
+    const drawn = await run(["diagram", file, "--kind", "flow"]);
     expect(drawn.exitCode).toBe(0);
     expect(stdoutOf(drawn)).toContain("flowchart TD");
     expect(stdoutOf(drawn)).toContain('{"$.first == true"}');
     // Several implementations of one behavior are each drawn, in a fenced block of its own.
-    const several = await run(["diagram", fixture("examples/equivalent.spec.ts"), "--kind", "decision"]);
+    const several = await run(["diagram", fixture("examples/equivalent.spec.ts"), "--kind", "flow"]);
     expect(several.exitCode).toBe(0);
     expect(stdoutOf(several).match(/```mermaid/g)).toHaveLength(3);
     expect(stdoutOf(several)).toContain("(implementation 2)");
     expect(stdoutOf(several)).toContain("(implementation 3)");
-    const refused = await run(["diagram", file, "--kind", "decision", "--max-nodes", "3"]);
+    const refused = await run(["diagram", file, "--kind", "flow", "--max-nodes", "3"]);
     expect(refused.exitCode).toBe(1);
     expect(String(refused.error?.message)).toMatch(/maxNodes/);
   });

@@ -194,7 +194,7 @@ describe("verdict over a rules decision", () => {
           guards: 入力 => [入力.数量.$lte(10).$else(() => ({ result: {}, effects: [] }))],
           run: () => ({ result: {}, effects: [] }),
         }),
-        確定済み: { kind: "decision", id: "何もしない", run: () => ({ result: {}, effects: [] }) },
+        確定済み: { kind: "callback", id: "何もしない", run: () => ({ result: {}, effects: [] }) },
       },
     });
     const report = await check(

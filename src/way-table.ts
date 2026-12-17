@@ -7,22 +7,22 @@ import { positiveLimit } from "./machine.js";
 import { reachable, resultText } from "./diagram.js";
 import type { Specification, RuleCoverage } from "./specification.js";
 
-export interface DecisionTableOptions {
+export interface WayTableOptions {
   // How each way through the model was met, as `check` reports it in `measures.rules`; without it the column counts the rows of the input case instead.
   readonly coverage?: readonly RuleCoverage[];
   // The most rows written (default 200); past it the table is refused.
   readonly maxRows?: number;
 }
 
-export interface DecisionRow {
+export interface WayRow {
   readonly inputCase: string;
   readonly condition: string;
   readonly result: string;
   readonly examples: string;
 }
 
-export interface DecisionTable {
-  readonly rows: readonly DecisionRow[];
+export interface WayTable {
+  readonly rows: readonly WayRow[];
   readonly text: string;
 }
 
@@ -61,14 +61,14 @@ function conditionOf(way: Way, description?: string): string {
   return `each of ${isTerm(way.within.values) ? `${describeTerm(way.within.values)}[]` : "an element"}: ${text}`;
 }
 
-const rendered = (rows: readonly DecisionRow[]): DecisionTable => {
+const rendered = (rows: readonly WayRow[]): WayTable => {
   const header = ["| Input case | Condition | Result | Example rows |", "| --- | --- | --- | --- |"];
   const body = rows.map(row => `| ${cell(row.inputCase)} | ${cell(row.condition)} | ${cell(row.result)} | ${cell(row.examples)} |`);
   return { rows, text: `${[...header, ...body].join("\n")}\n` };
 };
 
 // A decision table from an implementation's cases: for each case of the input, the condition that selects each way, the result it gives, and whether an example row takes it.
-export function decisionTable(specification: Specification, options: DecisionTableOptions = {}): DecisionTable {
+export function wayTable(specification: Specification, options: WayTableOptions = {}): WayTable {
   const implementation = specification.implementation;
   if (implementation === undefined) throw new Error(`${specification.name} has no implementation, so there is no decision to tabulate`);
   const maxRows = positiveLimit(options.maxRows, 200, "maxRows");
@@ -79,7 +79,7 @@ export function decisionTable(specification: Specification, options: DecisionTab
     const tag = tagOf(input, example.given);
     if (tag !== undefined) rowsPerCase.set(tag, (rowsPerCase.get(tag) ?? 0) + 1);
   }
-  const rows: DecisionRow[] = [];
+  const rows: WayRow[] = [];
   // An external implementation and a composition keep no cases of their own, so nothing is missing from them.
   const unreadable = implementation.external !== undefined
     ? `external (${implementation.external.reason}), so its conditions are not in the specification`
@@ -87,7 +87,7 @@ export function decisionTable(specification: Specification, options: DecisionTab
   if (unreadable !== undefined) {
     return { ...rendered([{ inputCase: "all", condition: unreadable, result: "not readable", examples: rowsFor(specification.examples.rows.length) }]) };
   }
-  const add = (row: DecisionRow): void => {
+  const add = (row: WayRow): void => {
     rows.push(row);
     if (rows.length > maxRows) throw new Error(`more than ${maxRows} rows were needed, so the table is not written; raise maxRows (--max-nodes) or tabulate a smaller behavior`);
   };
@@ -102,7 +102,7 @@ export function decisionTable(specification: Specification, options: DecisionTab
       add({ inputCase: tag, condition: "not decided yet (todo)", result: "none", examples: counted });
       continue;
     }
-    if (decision.kind !== "rules" || decision.expression === undefined) {
+    if (decision.kind !== "model" || decision.expression === undefined) {
       add({ inputCase: tag, condition: "not written as a model, so the condition is in code the table cannot read", result: "not readable", examples: counted });
       continue;
     }

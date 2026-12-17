@@ -55,7 +55,7 @@ const 検証するの実装 = implement(検証する, {
 const 価格を付けるの実装 = implement(価格を付ける, {
   cases: {
     有効: {
-      kind: "decision",
+      kind: "callback",
       id: "単価100円",
       run: 有効 => ({
         result: { 結果: "見積", 金額: 有効.数量 * 100 },
@@ -686,8 +686,8 @@ describe("running a composition", () => {
     });
     const 無効を受けるの実装 = implement(無効を受ける, {
       cases: {
-        見積: { kind: "decision", id: "見積を完了", run: () => ({ result: { 結果: "完了" }, effects: [] }) },
-        無効: { kind: "decision", id: "無効を完了", run: () => ({ result: { 結果: "完了" }, effects: [] }) },
+        見積: { kind: "callback", id: "見積を完了", run: () => ({ result: { 結果: "完了" }, effects: [] }) },
+        無効: { kind: "callback", id: "無効を完了", run: () => ({ result: { 結果: "完了" }, effects: [] }) },
       },
     });
     const [三段, 三段の実装] = compose("三段", [検証するの実装, 価格を付けるの実装, 無効を受けるの実装]);

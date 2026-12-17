@@ -95,7 +95,7 @@ describe("equivalence partitions in the adequacy report", () => {
         implementation: implement(注文を確定する, {
           cases: {
             商品あり: {
-              kind: "decision",
+              kind: "callback",
               id: "確定する",
               run: cart => ({
                 result: { 結果: "確定", カートID: cart.カートID },
@@ -131,7 +131,7 @@ describe("graded evidence in the adequacy report", () => {
   const 常に不可 = implement(判定する, {
     cases: {
       商品あり: {
-        kind: "decision",
+        kind: "callback",
         id: "常に不可",
         run: () => ({ result: { 結果: "不可", 理由: "在庫不足" }, effects: [] }),
       },
@@ -271,7 +271,7 @@ describe("measures and verdict", () => {
   const 確定する = implement(注文を確定する, {
     cases: {
       商品あり: {
-        kind: "decision",
+        kind: "callback",
         id: "確定する",
         run: cart => ({
           result: { 結果: "確定", カートID: cart.カートID },

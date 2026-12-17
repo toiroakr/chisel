@@ -139,7 +139,7 @@ const 具体例 = c.examples(予約をキャンセルする, {
 const 実装 = c.implement(予約をキャンセルする, {
   cases: {
     受付済み: {
-      kind: "decision",
+      kind: "callback",
       id: "受付済みをキャンセルする",
       run: 予約 => ({
         result: { 結果: "受理", 予約ID: 予約.予約ID },
@@ -153,7 +153,7 @@ const 実装 = c.implement(予約をキャンセルする, {
       }),
     },
     予約確定: {
-      kind: "decision",
+      kind: "callback",
       id: "返金可否を計算してキャンセルする",
       run: 予約 => {
         const result = { 結果: "受理", 予約ID: 予約.予約ID } as const;
@@ -181,7 +181,7 @@ const 実装 = c.implement(予約をキャンセルする, {
       },
     },
     チェックイン済み: {
-      kind: "decision",
+      kind: "callback",
       id: "チェックイン後は拒否する",
       run: () => ({
         result: { 結果: "拒否", 理由: "チェックイン済み" },
@@ -189,7 +189,7 @@ const 実装 = c.implement(予約をキャンセルする, {
       }),
     },
     キャンセル済み: {
-      kind: "decision",
+      kind: "callback",
       id: "再キャンセルを拒否する",
       run: () => ({
         result: { 結果: "拒否", 理由: "キャンセル済み" },
