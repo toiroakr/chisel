@@ -38,6 +38,7 @@ import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
 import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
+import { SINGLE_INPUT } from "./single-input.js";
 import { explainMachine, renderExplanation } from "./explain.js";
 import { diagramData, diagramFlow, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
 import { wayTable } from "./way-table.js";
@@ -1463,9 +1464,9 @@ function formatImplementationScaffold(target: LoadedTarget): string {
   const controls = definition.effects.variantTags;
   return [
     `export const ${target.behaviorBinding}Implementation = c.implement(${target.behaviorBinding}, {`,
-    "  cases: {",
-    ...entries(definition.input.variantTags, "decision"),
-    "  },",
+    ...(definition.input.discriminant === SINGLE_INPUT
+      ? ['  model: c.todo("the model is yet to be decided"),']
+      : ["  cases: {", ...entries(definition.input.variantTags, "decision"), "  },"]),
     ...(controls.length === 0 ? [] : ["  controls: {", ...entries(controls, "control"), "  },"]),
     "});",
   ].join("\n");

@@ -75,6 +75,7 @@ import type { DividedInstance, Position } from "./partition.js";
 import { coordinatesIn, excludedCases, positionsOf, writeExactly } from "./partition.js";
 import { isVariantsSchema, object, schemaAtPath, tagOf } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, Tags } from "./schema.js";
+import { taggedFields } from "./single-input.js";
 
 interface RunOutcome {
   readonly actual: unknown;
@@ -2259,7 +2260,7 @@ function searchedWays(
     ? inputSchema
     : object({ input: inputSchema, deps: object(Object.fromEntries(values.map(([name, declared]) => [name, declared.output as AnySchema]))) }) as AnySchema;
   const raw = domainOf(schema, combinations, constantsOf(rules));
-  const filled = (input: unknown) => (projected === undefined ? input : { ...placeholder, ...(input as object), [definition.input.discriminant]: tag });
+  const filled = (input: unknown) => (projected === undefined ? input : { ...placeholder, ...(input as object), ...taggedFields(definition.input.discriminant, tag, {}) });
   const domain = {
     exhaustive: raw.exhaustive,
     values: raw.values.map(value => (values.length === 0 ? filled(value) : { ...(value as object), input: filled((value as { input: unknown }).input) })),
@@ -2539,7 +2540,7 @@ function factoredWitness(way: Way, implementation: Implementation<AnyBehavior>, 
     for (const [a, b] of pairs) {
       for (const other of rest.values) {
         if (++tried > combinations) return { exhaustive: false };
-        const given = { ...placeholder, ...(other as object), [first.path[0]!]: a, [second.path[0]!]: b, [definition.input.discriminant]: tag };
+        const given = { ...placeholder, ...(other as object), [first.path[0]!]: a, [second.path[0]!]: b, ...taggedFields(definition.input.discriminant, tag, {}) };
         if (!definition.input.parse(given).success) {
           // A pair a factor's own bounds refuse is no input. One they take, in an input refused for what else it holds, may be refused only by the placeholder: the search then proves nothing.
           if (variant.shape[first.path[0]!]!.parse(a).success && variant.shape[second.path[0]!]!.parse(b).success) refused = true;

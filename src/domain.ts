@@ -17,6 +17,7 @@ export interface Domain {
 // What the rules write as values, read by the domain and the placeholders.
 export { constantsOf } from "./rule.js";
 import { constantsOf } from "./rule.js";
+import { taggedFields } from "./single-input.js";
 
 export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean } = {}): Domain {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Domain limit must be a positive safe integer");
@@ -61,7 +62,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
         for (const tag of sum.variantTags) {
           const child = nested(sum.variants[tag]!);
           exhaustive &&= child.exhaustive;
-          values.push(...child.values.map(value => ({ [sum.discriminant]: tag, ...(value as object) })));
+          values.push(...child.values.map(value => taggedFields(sum.discriminant, tag, value as object)));
           if (values.length > limit) { exhaustive = false; break; }
         }
         return finish(values, exhaustive);

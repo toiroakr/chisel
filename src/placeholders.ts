@@ -1,5 +1,6 @@
 import { declarationChecks } from "./hooks.js";
 import type { AnySchema } from "./schema.js";
+import { taggedFields } from "./single-input.js";
 
 type Shaped = AnySchema & {
   readonly value?: unknown;
@@ -53,5 +54,5 @@ export function placeholderOf(schema: AnySchema, name?: string): unknown {
 
 export function placeholderForOf(schema: AnySchema, tag: string): unknown {
   const sum = schema as Shaped;
-  return sum.placeholderFor !== undefined ? sum.placeholderFor(tag) : { [sum.discriminant!]: tag, ...(placeholderOf(sum.variants![tag]!) as object) };
+  return sum.placeholderFor !== undefined ? sum.placeholderFor(tag) : taggedFields(sum.discriminant!, tag, placeholderOf(sum.variants![tag]!) as object);
 }

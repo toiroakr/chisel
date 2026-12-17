@@ -6,6 +6,7 @@ import type { Decimal } from "decimal.js";
 import { deepEqual } from "./equal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { ElementLabels, InvariantRule, Operator, Rule, Term, TermOf } from "./rule.js";
+import { SINGLE_INPUT, taggedFields } from "./single-input.js";
 import {
   conjuncts,
   constantsOf,
@@ -194,15 +195,16 @@ export type VariantsValue<
   Discriminant extends string,
   Variants extends VariantTable,
 > = {
-  [K in keyof Variants & string]: Readonly<Record<Discriminant, K>> &
-    Infer<Variants[K]>;
+  [K in keyof Variants & string]: VariantValue<Discriminant, Variants, K>;
 }[keyof Variants & string];
 
 export type VariantValue<
   Discriminant extends string,
   Variants extends VariantTable,
   Tag extends keyof Variants & string,
-> = Readonly<Record<Discriminant, Tag>> & Infer<Variants[Tag]>;
+> = Discriminant extends typeof SINGLE_INPUT
+  ? Infer<Variants[Tag]>
+  : Readonly<Record<Discriminant, Tag>> & Infer<Variants[Tag]>;
 
 export interface VariantsSchema<
   Discriminant extends string,
@@ -689,7 +691,7 @@ export function variants<
     }
 
     const source = value as Readonly<Record<string, unknown>>;
-    const tag = source[discriminant];
+    const tag = discriminant === SINGLE_INPUT ? variantTags[0] : source[discriminant];
     if (typeof tag !== "string" || !Object.hasOwn(variants, tag)) {
       return invalid(
         `${path}.${discriminant}`,
@@ -705,7 +707,7 @@ export function variants<
     const { [discriminant]: _tag, ...fields } = source;
     const result = variant.parse(Object.hasOwn(variant.shape, discriminant) ? source : fields, path);
     return result.success
-      ? valid({ [discriminant]: tag, ...result.value } as VariantsValue<
+      ? valid(taggedFields(discriminant, tag, result.value as object) as VariantsValue<
           Discriminant,
           Variants
         >)
@@ -716,7 +718,7 @@ export function variants<
     tag: Tag,
   ): VariantValue<Discriminant, Variants, Tag> {
     const fields = placeholderOf(variants[tag]!) as Record<string, unknown>;
-    return { [discriminant]: tag, ...fields } as VariantValue<
+    return taggedFields(discriminant, tag, fields) as VariantValue<
       Discriminant,
       Variants,
       Tag
@@ -732,7 +734,7 @@ export function tagOf(schema: AnyVariantsSchema, value: unknown): string | undef
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
   }
-  const tag = (value as Readonly<Record<string, unknown>>)[schema.discriminant];
+  const tag = schema.discriminant === SINGLE_INPUT ? schema.variantTags[0] : (value as Readonly<Record<string, unknown>>)[schema.discriminant];
   return typeof tag === "string" && schema.variantTags.includes(tag)
     ? tag
     : undefined;
