@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.8.6
+
+### Patch Changes
+
+- 89c172d: fix(deps): update dependency tla-ts to ^0.0.21
+
 ## 0.8.5
 
 ### Patch Changes
