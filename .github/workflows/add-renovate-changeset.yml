@@ -91,6 +91,9 @@ jobs:
   commit:
     name: Commit changeset
     needs: detect
+    environment:
+      name: release
+      deployment: false
     if: needs.detect.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -117,7 +120,7 @@ jobs:
       - name: Commit changeset
         uses: suzuki-shunsuke/commit-action@5eaa5ecce3ffe93d09a85b946dc5136e3713b1b7 # v1.1.0
         with:
-          app_id: ${{ secrets.APP_ID }}
+          client_id: ${{ vars.APP_CLIENT_ID }}
           app_private_key: ${{ secrets.APP_PRIVATE_KEY }}
           commit_message: "chore: add changeset for renovate"
           files: |
