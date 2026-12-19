@@ -31,6 +31,7 @@ import type { StateSpaceReport } from "./machine-space.js";
 import type { StartGroups } from "./machine-groups.js";
 import { canonicalOf, compileSymmetry, lawGap, unreached, updateGap } from "./machine-symmetry.js";
 import type { Symmetries, Symmetry } from "./machine-symmetry.js";
+import type { Carrying } from "./carrying.js";
 
 export type { Symmetry } from "./machine-symmetry.js";
 
@@ -324,7 +325,8 @@ export interface MachineMatrix<Command> {
   }[];
 }
 
-export interface MachineReport<State, Command> {
+export type MachineReport<State, Command> = Carrying<MachineReportFields<State, Command>, "broken", "counterexample">;
+export interface MachineReportFields<State, Command> {
   readonly status: "held" | "broken" | "undetermined";
   readonly states: number;
   readonly transitions: number;

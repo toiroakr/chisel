@@ -94,8 +94,8 @@ export type Term<T> = {
 export type Operand<T> = Term<T> | T;
 
 export interface Condition {
-  $and(other: Rule): Rule & Condition;
-  $or(other: Rule): Rule & Condition;
+  $and(other: Rule | Term<boolean>): Rule & Condition;
+  $or(other: Rule | Term<boolean>): Rule & Condition;
   $not(): Rule & Condition;
   $else<Input, Result, Effect, Deps = unknown>(
     orElse: (input: Input, deps: Deps) => Execution<Result, Effect>,
@@ -134,8 +134,8 @@ interface Transformable {
 }
 
 interface Quantified<E> {
-  $all(each: (element: TermOf<E>) => Rule): Rule & Condition;
-  $any(each: (element: TermOf<E>) => Rule): Rule & Condition;
+  $all(each: (element: TermOf<E>) => Rule | Term<boolean>): Rule & Condition;
+  $any(each: (element: TermOf<E>) => Rule | Term<boolean>): Rule & Condition;
   // Whether some element is the value (Souther's List.contains): a value the
   // source writes or one a position holds.
   $includes(value: Operand<E>): Rule & Condition;
@@ -297,7 +297,7 @@ let quantifiedDepth = 0;
 function quantified(
   kind: "all" | "any",
   of: Term<unknown>,
-  each: (element: TermOf<unknown>) => Rule,
+  each: (element: TermOf<unknown>) => unknown,
 ): Rule & Condition {
   const element = `#each${quantifiedDepth}`;
   quantifiedDepth += 1;
@@ -306,19 +306,31 @@ function quantified(
       kind,
       of: of as Term<readonly unknown[]>,
       element,
-      each: each(termAt([element], "value") as TermOf<unknown>),
+      each: conditionGiven(`$${kind}`, each(termAt([element], "value") as TermOf<unknown>)),
     });
   } finally {
     quantifiedDepth -= 1;
   }
 }
 
+const RULE_KINDS: ReadonlySet<unknown> = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
+
+// A boolean field as it stands is the condition that it is true. Anything else that is no rule is refused where it is written: held as a rule, it never holds.
+export function conditionGiven(to: string, value: unknown): Rule {
+  if (isTerm(value)) return compare("==", value, true);
+  if (typeof value === "object" && value !== null && RULE_KINDS.has((value as { kind?: unknown }).kind)) return value as Rule;
+  const object = (typeof value === "object" && value !== null) || typeof value === "function";
+  const given = object ? `a ${typeof value === "function" ? "function" : "value that is no condition"}` : typeof value === "string" ? JSON.stringify(value) : String(value);
+  const also = typeof value === "boolean" || object ? ": c.and, c.or and c.not also take a boolean and a choose between conditions" : "";
+  throw new Error(`${to} takes a condition, such as $.paid.$eq(true), or a boolean field as it stands, not ${given}${also}`);
+}
+
 // The combinators are not enumerable, so a rule still compares, prints and
 // serialises as the plain data the analysis reads.
 function condition(rule: Rule): Rule & Condition {
   Object.defineProperties(rule, {
-    $and: { value: (other: Rule) => condition({ kind: "and", rules: [rule, other] }) },
-    $or: { value: (other: Rule) => condition({ kind: "or", rules: [rule, other] }) },
+    $and: { value: (other: unknown) => condition({ kind: "and", rules: [rule, conditionGiven("$and", other)] }) },
+    $or: { value: (other: unknown) => condition({ kind: "or", rules: [rule, conditionGiven("$or", other)] }) },
     $not: { value: () => condition({ kind: "not", rule }) },
     $else: { value: (orElse: Guard<unknown, unknown, unknown>["orElse"]) => ({ kind: "guard", condition: rule, orElse }) },
   });
@@ -354,8 +366,8 @@ export function withDeps(input: unknown, deps: unknown): unknown {
     : { ...input, [DEPS]: deps, [INPUT]: input };
 }
 
-// `spread` lists the fields `{ ...term }` brings, or throws the refusal a state with no fixed fields gives: a term holds no value, so it cannot name its fields itself.
-export function rootTerm<T>(key: string, spread?: () => readonly string[]): TermOf<T> {
+// `spread` lists the fields `{ ...term }` brings for the term at a path below the root (none for the root itself), or throws the refusal a value with no fixed fields gives: a term holds no value, so it cannot name its fields itself.
+export function rootTerm<T>(key: string, spread?: (below: readonly string[]) => readonly string[]): TermOf<T> {
   return termAt([key], "value", spread) as TermOf<T>;
 }
 
@@ -497,6 +509,8 @@ export function holds(
       decide?.(rule, outcome);
       return outcome;
     }
+    default:
+      throw new Error(isTerm(rule) ? `${describeTerm(rule)} is a place, not a condition: write .$eq(true) on it` : "A value that is no condition stands where one is held");
   }
 }
 
@@ -886,7 +900,7 @@ export const OPERATORS: Readonly<Record<string, Operator>> = {
   ne: "!=",
 };
 
-function termAt(path: readonly string[], measure: Measure, spread?: () => readonly string[]): Term<unknown> {
+function termAt(path: readonly string[], measure: Measure, spread?: (below: readonly string[]) => readonly string[]): Term<unknown> {
   const data: PositionTermData = { kind: "position", path, measure };
   const self: Term<unknown> = new Proxy({} as Term<unknown>, {
     get: (_target, key) => {
@@ -898,7 +912,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: () => readon
         return undefined;
       }
       if (!key.startsWith("$")) {
-        return termAt([...path, key], "value");
+        return termAt([...path, key], "value", spread);
       }
       const name = key.slice(1);
       const operator = Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined;
@@ -918,7 +932,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: () => readon
           return () => termAt(path, measureOf([...partsOfMeasure(measure).transforms, name], "value"));
         case "all":
         case "any":
-          return (each: (element: TermOf<unknown>) => Rule) => quantified(name, self, each);
+          return (each: (element: TermOf<unknown>) => unknown) => quantified(name, self, each);
         case "at":
           return (index: unknown) => atHooks.pick!(path, measure, index);
         case "includes":
@@ -928,15 +942,15 @@ function termAt(path: readonly string[], measure: Measure, spread?: () => readon
         case "hasKey":
           return (other: unknown) => condition({ kind: "relation", relation: name, subject: self, other });
         default:
-          return termAt([...path, key], "value");
+          return termAt([...path, key], "value", spread);
       }
     },
     has: (_target, key) => key === TERM,
     ...spread === undefined ? {} : {
-      ownKeys: () => [...spread()],
+      ownKeys: () => [...spread(path.slice(1))],
       getOwnPropertyDescriptor: (_target: Term<unknown>, key: string | symbol) =>
-        typeof key === "string" && spread().includes(key)
-          ? { value: termAt([...path, key], "value"), enumerable: true, configurable: true, writable: true }
+        typeof key === "string" && spread(path.slice(1)).includes(key)
+          ? { value: termAt([...path, key], "value", spread), enumerable: true, configurable: true, writable: true }
           : undefined,
     },
   });

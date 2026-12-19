@@ -1,7 +1,7 @@
-import { compare, conditionOf, isTerm } from "./rule.js";
+import { conditionGiven, conditionOf, isTerm } from "./rule.js";
 import type { Condition, Rule, Term } from "./rule.js";
 import { choose, choiceAsCondition, nodeOf } from "./model.js";
-import type { Expression, Template } from "./model.js";
+import type { Expression, Template, WrittenFor } from "./model.js";
 import { join, negate } from "./truth.js";
 import { negated } from "./is-key.js";
 import type { Is, Not } from "./is.js";
@@ -11,8 +11,8 @@ export type Truth = boolean | Rule;
 export type Choice = Expression<Rule | boolean>;
 // A boolean field as it stands is the condition that it is true. It is no `Truth` of its own, so the types of code that takes a `Truth` stay as they were.
 type Held = Rule | Term<boolean>;
-const truthOf = (value: Truth | Held | Choice): Truth =>
-  typeof value === "boolean" ? value : isTerm(value) ? compare("==", value, true) : nodeOf(value) !== undefined ? choiceAsCondition(value as Choice) : value as Truth;
+const truthOf = (name: string, value: Truth | Held | Choice): Truth =>
+  typeof value === "boolean" ? value : nodeOf(value) !== undefined ? choiceAsCondition(value as Choice) : conditionGiven(name, value);
 
 // A rule made without the methods of a condition (a copy, or one a schema holds) gets them on a copy of its own, since the rule given may be shared or frozen.
 const conditioned = (rule: Rule): Rule & Condition => typeof (rule as Partial<Condition>).$and === "function" ? rule as Rule & Condition : conditionOf({ ...rule });
@@ -22,13 +22,13 @@ export function and(first: Held, ...rest: readonly Held[]): Rule & Condition;
 export function and(...values: readonly (Truth | Term<boolean>)[]): boolean | (Rule & Condition);
 export function and(...values: readonly (Truth | Held | Choice)[]): boolean | (Rule & Condition);
 export function and(...values: readonly (Truth | Held | Choice)[]): boolean | (Rule & Condition) {
-  return settled(join(false, values.map(truthOf), rules => conditionOf({ kind: "and", rules })));
+  return settled(join(false, values.map(value => truthOf("and", value)), rules => conditionOf({ kind: "and", rules })));
 }
 export function or(first: Held, ...rest: readonly Held[]): Rule & Condition;
 export function or(...values: readonly (Truth | Term<boolean>)[]): boolean | (Rule & Condition);
 export function or(...values: readonly (Truth | Held | Choice)[]): boolean | (Rule & Condition);
 export function or(...values: readonly (Truth | Held | Choice)[]): boolean | (Rule & Condition) {
-  return settled(join(true, values.map(truthOf), rules => conditionOf({ kind: "or", rules })));
+  return settled(join(true, values.map(value => truthOf("or", value)), rules => conditionOf({ kind: "or", rules })));
 }
 export function not(value: Held): Rule & Condition;
 export function not<Value extends string | number | bigint>(value: Value): Not<Value>;
@@ -37,7 +37,7 @@ export function not(value: Truth | Held | Choice): boolean | (Rule & Condition);
 export function not(value: unknown): unknown {
   // A value, not a condition: `c.is({ appId: c.not("absent") })` means any other value than "absent".
   if (typeof value !== "boolean" && nodeOf(value) === undefined && !isTerm(value) && !(typeof value === "object" && value !== null && typeof (value as { kind?: unknown }).kind === "string")) return negated(value);
-  return settled(negate(truthOf(value as Truth | Held | Choice), rule => conditionOf({ kind: "not", rule })));
+  return settled(negate(truthOf("not", value as Truth | Held | Choice), rule => conditionOf({ kind: "not", rule })));
 }
 export function implies(premise: Held, conclusion: Held): Rule & Condition;
 export function implies(premise: Truth | Term<boolean>, conclusion: Truth | Term<boolean>): boolean | (Rule & Condition);
@@ -93,6 +93,8 @@ export function select<Value>(branches: readonly (readonly [Truth | Choice, NoIn
   return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
+export function cond<Result>(branches: NoInfer<readonly (readonly [Truth | Choice | Is, Template<Result>])[]>, otherwise: NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Template<Result>;
+export function cond<Result>(branches: readonly (readonly [Truth | Choice | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result>;
 export function cond<Result>(branches: readonly (readonly [Truth | Choice | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
   return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
 }

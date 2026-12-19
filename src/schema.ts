@@ -8,6 +8,7 @@ import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { ElementLabels, InvariantRule, Operator, Rule, Term, TermOf } from "./rule.js";
 import { SINGLE_INPUT, reserved, taggedFields } from "./single-input.js";
 import {
+  conditionGiven,
   conjuncts,
   constantsOf,
   decimalStep,
@@ -280,7 +281,8 @@ function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonl
       if (name !== undefined && invariants.some(invariant => invariant.name === name)) {
         throw new Error(`Invariant ${name} is declared more than once`);
       }
-      const refined: Rule = name === undefined ? rule(selfTerm()) : { ...rule(selfTerm()), name };
+      const written = conditionGiven("refine", rule(selfTerm()));
+      const refined: Rule = name === undefined ? written : { ...written, name };
       const refused = declarationChecks.refine?.(refined, schema as unknown as AnySchema);
       if (refused !== undefined) {
         throw new Error(`refine ${refused}`);

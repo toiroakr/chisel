@@ -11,6 +11,7 @@ import type { MachineSpecification } from "./machine-check.js";
 import { tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
 import { checks, copyOf } from "./world.js";
+import type { Carrying } from "./carrying.js";
 
 // What the machine did to a command that the code is asked to do the same to: an effect that failed
 // (`index` is its place in the command's effects) or the process dying after `after` effects. `step`
@@ -38,7 +39,8 @@ export interface ReplayStep<State, Command> {
   readonly threw?: string;
 }
 
-export interface MachineReplayReport<State, Command> {
+export type MachineReplayReport<State, Command> = Carrying<MachineReplayReportFields<State, Command>, "failed", "failure">;
+export interface MachineReplayReportFields<State, Command> {
   readonly status: "passed" | "failed" | "undetermined";
   // How many sequences were replayed, each from a reset.
   readonly replayed: number;

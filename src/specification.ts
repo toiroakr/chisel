@@ -47,6 +47,7 @@ import {
   feasibilityScope,
 } from "./guard-borders.js";
 import { brokenProtocol } from "./protocol.js";
+import { taking } from "./errors.js";
 import {
   SpecificationError,
   TodoDecision,
@@ -452,10 +453,14 @@ export interface CheckOptions {
   readonly progress?: (phase: string) => void;
 }
 
+const SPECIFICATION = "a specification (what spec returns)";
+const EXAMPLE_SET = "an example set (what examples returns)";
+
 export async function check(
   specification: Specification,
   options: CheckOptions = {},
 ): Promise<AdequacyReport> {
+  taking("check", ["specification"], SPECIFICATION, specification);
   const limits = {
     combinations: positiveLimit("disregards.combinations", options.disregards?.combinations, DISREGARD_COMBINATION_LIMIT),
     candidates: positiveLimit("disregards.candidates", options.disregards?.candidates, DISREGARD_CANDIDATE_LIMIT),
@@ -1061,6 +1066,7 @@ export async function check(
 // the rest within the limit. Read off the shape of the model, without running
 // a row, so it can be said before the measurement and is not changed by it.
 export function modelChanges(specification: Specification, options: CheckOptions = {}): readonly ModelChange[] {
+  taking("modelChanges", ["specification"], SPECIFICATION, specification);
   const combinations = positiveLimit("feasibility.combinations", options.feasibility?.combinations, FEASIBILITY_COMBINATION_LIMIT);
   const limitGiven = positiveLimit("feasibility.ways", options.feasibility?.ways, WAY_LIMIT);
   const wayLimit = options.toTheEnd === true ? UNLIMITED_WAYS : limitGiven;
@@ -1125,6 +1131,8 @@ export function generate(
   implementation?: AnyImplementation,
   options: GenerationOptions = {},
 ): GenerationReport {
+  taking("generate", ["behavior", "example-set"], "a behavior or an example set (what behavior or examples returns), and the implementation after it", target);
+  if (implementation !== undefined) taking("generate", ["implementation"], "an implementation (what implement returns) as its second argument", implementation);
   const combinations = positiveLimit(
     "feasibility.combinations",
     options.feasibility?.combinations,
@@ -1824,6 +1832,7 @@ export async function evaluate<B extends AnyBehavior>(
   name: string,
   subject: NoInfer<ConformanceSubject<B>>,
 ): Promise<RowEvaluation<B>> {
+  taking("evaluate", ["example-set"], EXAMPLE_SET, exampleSet);
   const row = exampleSet.rows.find(row => row.name === name);
   if (row === undefined) {
     throw new SpecificationError(`No example named ${name} in ${exampleSet.behavior.name}`);
@@ -1905,6 +1914,7 @@ export async function test<B extends AnyBehavior>(
   exampleSet: ExampleSet<B>,
   subject: NoInfer<ConformanceSubject<B>>,
 ): Promise<TestOutcome> {
+  taking("test", ["example-set"], EXAMPLE_SET, exampleSet);
   const failures: ExampleFailure[] = [];
   const skipped: { name: string; reason: string }[] = [];
   for (const row of exampleSet.rows) {

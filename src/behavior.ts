@@ -37,11 +37,11 @@ import {
   termData,
   rootsRead, positionOf, describeTerm,
 } from "./rule.js";
-import { conditionOf } from "./rule.js";
+import { conditionGiven, conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
-import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
+import { SpecificationError, TodoDecision, formatIssues, taking } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf, variants } from "./schema.js";
 import { IS, ONE_OF } from "./is-key.js";
 import type { Is, OneOf } from "./is.js";
@@ -394,7 +394,7 @@ function ensuresBuilder<Input, ResultSchema extends Schema<unknown>>(result: Res
   ): EnsuresClause => ({
     name,
     cases,
-    rule: rule(rootTerm("input") as never, rootTerm("value") as never),
+    rule: conditionGiven(`Ensures ${name}`, rule(rootTerm("input") as never, rootTerm("value") as never)),
   });
   // The rule that the answer is none of the values written (the case's name for a sum, every value of a c.oneOf).
   const differsFrom = (answer: unknown, value: unknown): Rule & Condition => {
@@ -682,6 +682,7 @@ async function runStages(
 }
 
 function parsedInputOf(implementation: AnyImplementation, input: unknown): unknown {
+  taking("perform", ["implementation"], "an implementation (what implement returns)", implementation);
   const definition = implementation.behavior;
   const parsedInput = definition.input.parse(input);
   if (!parsedInput.success) {

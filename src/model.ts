@@ -5,7 +5,7 @@ import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom
 import type { Rounding } from "./exact.js";
 import type { AnyBehavior, ModelAnswer, ModelBody, Branch } from "./behavior.js";
 import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
-import { DEPS, compare, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
+import { DEPS, compare, conditionGiven, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
 import { IS } from "./is-key.js";
 import type { Is } from "./is.js";
@@ -27,6 +27,11 @@ export interface Expression<T> {
 export type Template<T> = Term<T> | Expression<T> | (T extends readonly (infer E)[]
   ? readonly Template<E>[]
   : T extends object ? { readonly [K in keyof T]: Template<T[K]> } : T);
+// `choose`, `cond` and `bind` are typed by what they are written for where that is known, so a branch holding a place of the input is read as a template of that type.
+// It is not known where nothing expects a type, nor where the caller's own types are still being inferred, which asks for a type no value has (a field of `never`):
+// the overload then takes one argument more than a call can give, so the call is read by the next one, whatever the types of its arguments, `any` included.
+type FieldsOfNever<T> = T extends readonly unknown[] ? never : T extends object ? { [K in keyof T]-?: [T[K]] extends [never] ? K : never }[keyof T] : never;
+export type WrittenFor<T> = unknown extends T ? [nothingExpectsAType: never] : [T] extends [never] ? [nothingExpectsAType: never] : [FieldsOfNever<T>] extends [never] ? [] : [nothingExpectsAType: never];
 export type Node =
   | { readonly kind: "bind"; readonly name: string; readonly schema: Schema<unknown>; readonly value: unknown; readonly body: unknown }
   | { readonly kind: "map"; readonly name: string; readonly element: Schema<unknown>; readonly output: Schema<unknown>; readonly values: unknown; readonly body: unknown }
@@ -72,7 +77,9 @@ export function describeOperand(value: unknown): string {
   if (node !== undefined) return "…";
   return typeof value === "string" ? JSON.stringify(value) : atom(value) ? String(value) : "…";
 }
-export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
+export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Expression<Result>;
+export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result>;
+export function bind<Value, Result>(schema: Schema<Value>, value: Template<Value>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
   const name = localName(value);
   return expression({ kind: "bind", name, schema: schema as Schema<unknown>, value, body: build(rootTerm<Value>(name)) });
 }
@@ -156,13 +163,15 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Template<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
 export function choose(given: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
   const condition = typeof given === "object" && given !== null && IS in given ? (given as Is)[IS](selfTerm()) : given;
   const settled = isTerm(condition) ? compare("==", condition, true) : nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
-  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
+  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: conditionGiven("choose", settled), yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
 // left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here,
@@ -391,8 +400,8 @@ const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 // A rule built by the term operators always has a term where data would have a plain value: a comparison reads a term on one side, a quantifier
 // ranges over a term (`of`), a relation has a term as its `subject`, and a connective holds rules. Without that a value of this shape is state data.
 const isRuleCopy = (value: object): boolean => {
-  const kind = (value as { kind?: string }).kind ?? "";
-  const fields = RULE_FIELDS[kind];
+  const { kind } = value as { kind?: unknown };
+  const fields = typeof kind === "string" && Object.hasOwn(RULE_FIELDS, kind) ? RULE_FIELDS[kind] : undefined;
   const part = value as Record<string, unknown>;
   const shaped = fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
   if (!shaped) return false;

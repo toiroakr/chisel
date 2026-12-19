@@ -215,6 +215,7 @@ const compiled = new WeakMap<object, (scope: unknown) => boolean>();
 export function compileRule(rule: Rule): (scope: unknown) => boolean {
   let found = compiled.get(rule);
   if (found === undefined) {
+    if (isTerm(rule)) throw new Error(`${describeOperand(rule, "$")} is a place, not a condition: write eq(place, true)`);
     const build = registry.rules[rule.kind];
     if (build === undefined) throw new Error(`No way to hold ${rule.kind}`);
     found = build(rule as never, compileRule);

@@ -11,6 +11,7 @@ import type { EvaluatedCommand } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { checks, refusedBy } from "./world.js";
 import { refuseAssumed } from "./machine-refine.js";
+import type { Carrying } from "./carrying.js";
 
 export interface InterleavingStep<State, Command, Faults extends boolean = false> {
   readonly copy: number;
@@ -37,7 +38,8 @@ export interface InterleavingTrace<State, Command, Faults extends boolean = fals
   readonly reason: string;
 }
 
-export interface InterleavingReport<State, Command, Faults extends boolean = false, External extends boolean = false> {
+export type InterleavingReport<State, Command, Faults extends boolean = false, External extends boolean = false> = Carrying<InterleavingReportFields<State, Command, Faults, External>, "broken", "counterexample">;
+export interface InterleavingReportFields<State, Command, Faults extends boolean = false, External extends boolean = false> {
   readonly status: "held" | "broken" | "undetermined";
   readonly states: number;
   readonly reason?: string;
