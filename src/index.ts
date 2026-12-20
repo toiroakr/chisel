@@ -199,7 +199,7 @@ export type { Draw, ExploredStep, ExploreReport, ExploreReportFields, Invariant,
 export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
 export { mutant, mutationSite, site } from "./mutation-site.js";
 export type { Site } from "./mutation-site.js";
-export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
+export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect, WrittenUpdate } from "./machine.js";
 export type { Composition } from "./composition.js";
 
 export { decode, encode } from "./codec.js";
@@ -213,7 +213,7 @@ export type { StepValue } from "./model.js";
 export { OutOfRoom } from "./exact.js";
 export type { Rounding } from "./exact.js";
 export type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
-export type { Expression, Template } from "./model.js";
+export type { Chosen, Expression, Template } from "./model.js";
 
 export { verify } from "./proof.js";
 export { checkProtocol } from "./conformance.js";

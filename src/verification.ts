@@ -44,4 +44,4 @@ export { runMachineOutcomes } from "./machine.js";
 export { valuesOf } from "./domain.js";
 export type { ValuesOptions } from "./domain.js";
 export type { MachineOutcome } from "./machine.js";
-export type { MachineSubject, MachineReplayReport, MachineReplayReportFields, ReplayFault, ReplayStep, ReplayFailure, ReplayedStep, ReplayCalibration, CalibrationGap, ReplayReach } from "./replay.js";
+export type { MachineSubject, MachineReplayReport, MachineReplayReportFields, ReplayFault, ReplayStep, ReplayFailure, ReplayedStep, AnsweredStep, ReplayCalibration, CalibrationGap, ReplayReach } from "./replay.js";

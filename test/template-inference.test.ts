@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
-import type { Expression, Template } from "../src/model.js";
+import type { Chosen, Expression, Template } from "../src/model.js";
 import { selfTerm } from "../src/rule.js";
 
 type Equal<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -168,7 +168,7 @@ describe("choose and cond between records holding places of the input", () => {
       const placed: Template<{ shown: number }> = c.choose(input.total.$gt(input.n), { shown: input.n }, { shown: input.total });
       const first: Template<{ shown: number }> = c.cond([[input.total.$gt(input.n), { shown: input.n }]], { shown: 2 });
       const named = c.choose<{ shown: number; truncated: boolean }>(input.total.$gt(input.n), { shown: input.n, truncated: true }, { shown: input.total, truncated: false });
-      same<typeof named, Expression<{ shown: number; truncated: boolean }>>(true);
+      same<typeof named, Chosen<{ shown: number; truncated: boolean }>>(true);
       expect([placed, first]).toHaveLength(2);
       return { result: named };
     });
@@ -179,16 +179,18 @@ describe("choose and cond between records holding places of the input", () => {
     const n = selfTerm<{ n: number }>().n;
     const rule = n.$gt(1);
     const plain = c.choose(rule, { shown: 1, truncated: true }, { shown: 2, truncated: false });
-    same<typeof plain, Expression<{ shown: number; truncated: boolean }>>(true);
+    same<typeof plain, Chosen<{ shown: number; truncated: boolean }>>(true);
     const terms = c.choose(rule, n, 3);
-    same<typeof terms, Expression<number>>(true);
+    same<typeof terms, Chosen<number>>(true);
     const first = c.cond([[rule, 1]], 2);
-    same<typeof first, Template<number>>(true);
+    same<typeof first, Chosen<number>>(true);
+    const settled = c.cond([[true, 1]], 2);
+    same<typeof settled, Template<number>>(true);
     const bound = c.bind(c.int(), n, value => c.choose(value.$gt(1), value, 0));
     same<typeof bound, Expression<number>>(true);
     const pick = <T>(a: Template<T>, b: Template<T>): Expression<T> => c.choose(rule, a, b);
     const firstOf = <T>(a: Template<T>, b: Template<T>): Template<T> => c.cond([[rule, a]], b);
-    expect([plain, terms, first, bound, pick(1, 2), firstOf(1, 2)]).toHaveLength(6);
+    expect([plain, terms, first, settled, bound, pick(1, 2), firstOf(1, 2)]).toHaveLength(7);
   });
 
   it("answers `any` for branches typed `any`, as it did, where nothing expects a type", () => {

@@ -1,7 +1,7 @@
 import { conditionGiven, conditionOf, isTerm } from "./rule.js";
 import type { Condition, Rule, Term } from "./rule.js";
 import { choose, choiceAsCondition, nodeOf } from "./model.js";
-import type { Expression, Template, WrittenFor } from "./model.js";
+import type { Chosen, Expression, Template, WrittenFor } from "./model.js";
 import { join, negate } from "./truth.js";
 import { negated } from "./is-key.js";
 import type { Is, Not } from "./is.js";
@@ -93,8 +93,12 @@ export function select<Value>(branches: readonly (readonly [Truth | Choice, NoIn
   return branches.reduceRight<TruthTree>((rest, [when, then]) => chosenTree("select", when, then as TruthTree, rest), otherwise as TruthTree) as Widened<Value>;
 }
 
+// With a first branch, each chosen on a condition and none on a boolean or a `c.is`, it answers a choice, which is compared as a place is.
+type Branches<When, Result> = readonly [readonly [When, Template<Result>], ...(readonly [When, Template<Result>])[]];
+export function cond<Result>(branches: NoInfer<Branches<Held | Choice, Result>>, otherwise: NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Chosen<Result>;
 export function cond<Result>(branches: NoInfer<readonly (readonly [Truth | Choice | Is, Template<Result>])[]>, otherwise: NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Template<Result>;
+export function cond<Result>(branches: Branches<Held | Choice, Result>, otherwise: Template<Result>): 0 extends 1 & Result ? any : Chosen<Result>;
 export function cond<Result>(branches: readonly (readonly [Truth | Choice | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result>;
-export function cond<Result>(branches: readonly (readonly [Truth | Choice | Is, Template<Result>])[], otherwise: Template<Result>): Template<Result> {
-  return branches.reduceRight<Template<Result>>((rest, [when, then]) => choose(when, then, rest), otherwise);
+export function cond(branches: readonly (readonly [Truth | Held | Choice | Is, unknown])[], otherwise: unknown): unknown {
+  return branches.reduceRight<unknown>((rest, [when, then]) => choose(when as Truth, then, rest), otherwise);
 }

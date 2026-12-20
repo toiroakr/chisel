@@ -1,6 +1,6 @@
 import { compareText } from "../text.js";
 import type { Operator, Rule } from "../rule.js";
-import type { Expression } from "../model.js";
+import type { Built as Expression } from "../model.js";
 import { join, negate } from "../truth.js";
 
 export const TERM = Symbol.for("chisel.term");

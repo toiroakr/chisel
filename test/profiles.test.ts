@@ -16,16 +16,16 @@ const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(69_700);
+    expect((await bundled("a")).size).toBeLessThan(72_060);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(134_450);
+    expect((await bundled("b")).size).toBeLessThan(136_780);
   });
   it("C: A with temporal schemas and arithmetic", async () => {
-    expect((await bundled("c")).size).toBeLessThan(74_250);
+    expect((await bundled("c")).size).toBeLessThan(76_610);
   });
   it("D: A with the declaration checks", async () => {
-    expect((await bundled("d")).size).toBeLessThan(143_700);
+    expect((await bundled("d")).size).toBeLessThan(146_670);
   });
   it("E: the full entry", async () => {
     // Budget the user owns; bytes measured: origin/main 719,721, PR 159 720,629, PR 162 724,106, PR 158 719,991, more PRs coming.

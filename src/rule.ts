@@ -5,6 +5,7 @@ import { deepEqual } from "./equal.js";
 import type { Decimal } from "decimal.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
 import type { Execution, Guard } from "./behavior.js";
+import type { ChosenOperand } from "./model.js";
 
 type Moment =
   | Date
@@ -102,13 +103,16 @@ export interface Condition {
   ): Guard<Input, Result, Effect, Deps>;
 }
 
+// What a place is compared with: a value, a place, or a value chosen between them with choose or cond.
+type Comparand<T> = Operand<T> | ChosenOperand<T>;
+
 interface Ordered<T> {
-  $lt(other: Operand<T>): Rule & Condition;
-  $lte(other: Operand<T>): Rule & Condition;
-  $gt(other: Operand<T>): Rule & Condition;
-  $gte(other: Operand<T>): Rule & Condition;
-  $eq(other: Operand<T>): Rule & Condition;
-  $ne(other: Operand<T>): Rule & Condition;
+  $lt(other: Comparand<T>): Rule & Condition;
+  $lte(other: Comparand<T>): Rule & Condition;
+  $gt(other: Comparand<T>): Rule & Condition;
+  $gte(other: Comparand<T>): Rule & Condition;
+  $eq(other: Comparand<T>): Rule & Condition;
+  $ne(other: Comparand<T>): Rule & Condition;
 }
 
 interface Arithmetic<T> {
@@ -117,8 +121,8 @@ interface Arithmetic<T> {
 }
 
 interface Equatable<T> {
-  $eq(other: Operand<T>): Rule & Condition;
-  $ne(other: Operand<T>): Rule & Condition;
+  $eq(other: Comparand<T>): Rule & Condition;
+  $ne(other: Comparand<T>): Rule & Condition;
 }
 
 interface Measured {
@@ -891,6 +895,15 @@ export function compare(operator: Operator, left: unknown, right: unknown): Rule
   return condition({ kind: "compare", operator, left: held(left), right: held(right) });
 }
 
+// A place compared with what a model computes is no comparison of two values: src/model.ts registers how it is read (a chosen value branch by branch) or refused.
+export const expressionHooks: { compared?: (operator: Operator, left: unknown, right: unknown) => Rule & Condition } = {};
+const EXPRESSION = Symbol.for("chisel.expression");
+export function comparedTo(operator: Operator, self: Term<unknown>, other: unknown): Rule & Condition {
+  return expressionHooks.compared !== undefined && typeof other === "object" && other !== null && EXPRESSION in other
+    ? expressionHooks.compared(operator, self, other)
+    : compare(operator, self, other);
+}
+
 export const OPERATORS: Readonly<Record<string, Operator>> = {
   lt: "<",
   lte: "<=",
@@ -917,7 +930,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
       const name = key.slice(1);
       const operator = Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined;
       if (operator !== undefined) {
-        return (other: unknown) => compare(operator, self, other);
+        return (other: unknown) => comparedTo(operator, self, other);
       }
       switch (name) {
         case "plus":
@@ -1052,7 +1065,7 @@ function linearTerm(data: LinearTermData): Term<unknown> {
       const name = key.slice(1);
       const operator = Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined;
       if (operator !== undefined) {
-        return (other: unknown) => compare(operator, self, other);
+        return (other: unknown) => comparedTo(operator, self, other);
       }
       if (name === "plus") {
         return (other: unknown) => linearTerm(combined(data, other, 1));
@@ -1289,8 +1302,12 @@ export function linearCombination(items: readonly { readonly operand: unknown; r
 
 // The rule with each operand `replace` answers for put in its place: a path it
 // answers is read as the term or constant it gives, measured as the operand
-// read it. Undefined where a replacement cannot stand in: a length or a
-// transform of an expression, or an expression inside a quantifier's range.
+// read it. A comparison, a relation or a quantifier's range a replacement
+// cannot stand in for (a length or a transform of an expression, an expression
+// as a range) is left as written, and so is a rule nothing is replaced in.
+// `made` keeps what each rule was rewritten to, so a rule written once and
+// held in two places is one object after the rewrite too: the ways and a run's
+// comparisons are matched by the rule they hold.
 // A replacement may be a value divided by a whole number (`over`), as a
 // quotient by a constant is: it stands in only where a comparison can be
 // multiplied out, never as a value of its own.
@@ -1316,58 +1333,73 @@ export function substitutedOperand(value: unknown, replace: (path: readonly stri
     }
     if (data.kind === "at") return pathsOf(data).some(path => replace(path) !== undefined) ? undefined : { with: value };
     const items: { operand: unknown; coefficient: number }[] = [{ operand: data.constant, coefficient: 1 }];
+    let replaced = false;
     for (const part of data.parts) {
       const found = part.measure === "value" ? replace(part.path) : undefined;
       if (found === undefined && part.measure !== "value" && replace(part.path) !== undefined) return undefined;
       if (found?.over !== undefined) return undefined;
+      replaced ||= found !== undefined;
       items.push({ operand: found === undefined ? termAt(part.path, part.measure) : found.with, coefficient: part.coefficient });
     }
+    if (!replaced) return { with: value };
     const combined = linearCombination(items);
     return combined === undefined ? undefined : { with: combined };
   }
 }
 
-export function substitutedRule(rule: Rule, replace: (path: readonly string[]) => Replacement | undefined): Rule | undefined {
+export function substitutedRule(rule: Rule, replace: (path: readonly string[]) => Replacement | undefined, made: Map<Rule, Rule> = new Map()): Rule {
+  const known = made.get(rule);
+  if (known !== undefined) return known;
   const operand = (value: unknown) => substitutedOperand(value, replace);
-  const named = <R extends Rule>(made: R): R => (rule.name === undefined ? made : { ...made, name: rule.name });
-  switch (rule.kind) {
-    case "compare": {
-      const left = operand(rule.left), right = operand(rule.right);
-      if (left === undefined || right === undefined) return undefined;
-      if (left.over === undefined && right.over === undefined) return named({ kind: "compare", operator: rule.operator, left: left.with, right: right.with });
-      if (left.over !== undefined && right.over !== undefined) return undefined;
-      // x / k op y is x op y * k, the order turned where k is negative. A
-      // quotient is a rational, which compares as written only with a rational.
-      const divisor = (left.over ?? right.over)!;
-      if (!isRational(left.over === undefined ? left.with : right.with)) return undefined;
-      const multiplied = scaledBy(left.over === undefined ? left.with : right.with, divisor);
-      if (multiplied === undefined) return undefined;
-      const operator = divisor < 0 ? mirrored[rule.operator] : rule.operator;
-      return left.over !== undefined
-        ? named({ kind: "compare", operator, left: left.with, right: multiplied })
-        : named({ kind: "compare", operator, left: multiplied, right: right.with });
+  const named = <R extends Rule>(built: R): R => (rule.name === undefined ? built : { ...built, name: rule.name });
+  const inner = (part: Rule) => substitutedRule(part, replace, made);
+  const substituted = (): Rule | undefined => {
+    switch (rule.kind) {
+      case "compare": {
+        const left = operand(rule.left), right = operand(rule.right);
+        if (left === undefined || right === undefined) return undefined;
+        if (left.over === undefined && right.over === undefined) {
+          return left.with === rule.left && right.with === rule.right ? rule : named({ kind: "compare", operator: rule.operator, left: left.with, right: right.with });
+        }
+        if (left.over !== undefined && right.over !== undefined) return undefined;
+        // x / k op y is x op y * k, the order turned where k is negative. A
+        // quotient is a rational, which compares as written only with a rational.
+        const divisor = (left.over ?? right.over)!;
+        if (!isRational(left.over === undefined ? left.with : right.with)) return undefined;
+        const multiplied = scaledBy(left.over === undefined ? left.with : right.with, divisor);
+        if (multiplied === undefined) return undefined;
+        const operator = divisor < 0 ? mirrored[rule.operator] : rule.operator;
+        return left.over !== undefined
+          ? named({ kind: "compare", operator, left: left.with, right: multiplied })
+          : named({ kind: "compare", operator, left: multiplied, right: right.with });
+      }
+      case "relation": {
+        const subject = operand(rule.subject), other = operand(rule.other);
+        if (subject === undefined || other === undefined || subject.over !== undefined || other.over !== undefined || !isTerm(subject.with)) return undefined;
+        return subject.with === rule.subject && other.with === rule.other ? rule
+          : named({ kind: "relation", relation: rule.relation, subject: subject.with as Term<unknown>, other: other.with });
+      }
+      case "all":
+      case "any": {
+        const found = operand(rule.of);
+        const of = found !== undefined && found.over === undefined && isTerm(found.with) ? found.with as Term<readonly unknown[]> : rule.of;
+        const each = inner(rule.each);
+        return of === rule.of && each === rule.each ? rule : named({ ...rule, of, each });
+      }
+      case "and":
+      case "or": {
+        const rules = rule.rules.map(inner);
+        return rules.every((part, index) => part === rule.rules[index]) ? rule : named({ kind: rule.kind, rules });
+      }
+      case "not": {
+        const negated = inner(rule.rule);
+        return negated === rule.rule ? rule : named({ kind: "not", rule: negated });
+      }
     }
-    case "relation": {
-      const subject = operand(rule.subject), other = operand(rule.other);
-      if (subject === undefined || other === undefined || subject.over !== undefined || other.over !== undefined || !isTerm(subject.with)) return undefined;
-      return named({ kind: "relation", relation: rule.relation, subject: subject.with as Term<unknown>, other: other.with });
-    }
-    case "all":
-    case "any": {
-      const of = operand(rule.of);
-      const each = substitutedRule(rule.each, replace);
-      return of === undefined || !isTerm(of.with) || each === undefined ? undefined : named({ ...rule, of: of.with as Term<readonly unknown[]>, each });
-    }
-    case "and":
-    case "or": {
-      const rules = rule.rules.map(part => substitutedRule(part, replace));
-      return rules.some(part => part === undefined) ? undefined : named({ kind: rule.kind, rules: rules as Rule[] });
-    }
-    case "not": {
-      const inner = substitutedRule(rule.rule, replace);
-      return inner === undefined ? undefined : named({ kind: "not", rule: inner });
-    }
-  }
+  };
+  const result = substituted() ?? rule;
+  made.set(rule, result);
+  return result;
 }
 
 // A value multiplied by a whole number, a term or a number, decimal or rational
