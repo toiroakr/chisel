@@ -598,6 +598,9 @@ const modelCheckCommand = defineCommand({
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
     slice: arg(z.boolean().default(false), { description: "With --engine chisel, know a state by the fields the checked laws can come to depend on only and leave the rest out of the search; where the code cannot be read to prove a field irrelevant (or the machine has requires, terminal, liveness, columns, symmetry or interleavings) every field is kept and the reason is printed" }),
+    counterexamples: arg(z.enum(["first", "each-law", "each-state"]).optional(), { description: "With --engine chisel, go on after a violation and print the shortest run that breaks each law (each-law) or that reaches each state breaking one (each-state); --out-itf and --out-sequence still write the first (default first)" }),
+    maxCounterexamples: arg(z.coerce.number().int().positive().optional(), { description: "With --counterexamples each-law or each-state, how many to list before the search stops (default 100)" }),
+    noFaults: arg(z.boolean().default(false), { description: "With --engine chisel, run each command only with every effect succeeding and the process alive; held then says nothing of a run where an effect fails" }),
     only: arg(z.array(z.string()).default([]), { description: "Check only the invariant, transition, reach goal or liveness property with this name (repeatable; not with --except)" }),
     except: arg(z.array(z.string()).default([]), { description: "Check every invariant, transition, reach goal and liveness property but the one with this name (repeatable; not with --only)" }),
   }),
@@ -621,6 +624,9 @@ const modelCheckCommand = defineCommand({
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.stateSpace && (simulating || args.engine !== "chisel" || args.sampleStarts !== undefined || args.jobs > 1)) throw new Error(`--state-space is only used with --engine chisel, without ${simulating ? "--simulate" : args.sampleStarts !== undefined ? "--sample-starts" : args.jobs > 1 ? "--jobs" : "--engine tla"}`);
     if (args.slice && (simulating || args.engine !== "chisel" || args.jobs > 1 || args.stateSpace)) throw new Error(`--slice is only used with --engine chisel, without ${simulating ? "--simulate" : args.jobs > 1 ? "--jobs" : args.stateSpace ? "--state-space" : "--engine tla"}`);
+    const collecting = args.counterexamples !== undefined && args.counterexamples !== "first";
+    if ((args.counterexamples !== undefined || args.noFaults) && (simulating || args.engine !== "chisel")) throw new Error(`--counterexamples and --no-faults are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
+    if (args.maxCounterexamples !== undefined && !collecting) throw new Error("--max-counterexamples is only used with --counterexamples each-law or each-state");
     if (args.accepted !== undefined && !args.mutate) throw new Error("--accepted is only used with --mutate");
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
@@ -685,6 +691,9 @@ const modelCheckCommand = defineCommand({
       ...(args.stateSpace ? { stateSpace: true } : {}),
       ...(args.slice ? { slice: true } : {}),
       ...(args.sampleStarts === undefined ? {} : { sampleStarts: args.sampleStarts, ...args.seed === undefined ? {} : { seed: args.seed } }),
+      ...(collecting ? { counterexamples: args.counterexamples === "each-law" ? "each law" as const : "each state" as const } : {}),
+      ...(args.maxCounterexamples === undefined ? {} : { maxCounterexamples: args.maxCounterexamples }),
+      ...(args.noFaults ? { faults: false } : {}),
     };
     const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
@@ -752,9 +761,12 @@ const modelCheckCommand = defineCommand({
         const { bits, collisionBound } = report.fingerprint as { bits: number; collisionBound: number };
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
       }
-      if ("counterexample" in report && report.counterexample) {
-        console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
-        printNotes(report.counterexample as LawNotes);
+      if ("faults" in report && report.faults === false) console.log(`  no effect was failed and no process died (--no-faults)${report.status === "held" ? ", so held says nothing of a run where one does" : ""}`);
+      const listed = "counterexamples" in report ? report.counterexamples as readonly LawNotes[] | undefined : undefined;
+      if (listed) console.log(`  ${listed.length} counterexample${listed.length === 1 ? "" : "s"}, the shortest for ${args.counterexamples === "each-law" ? "each law broken" : "each state that breaks a law"}:`);
+      for (const found of listed ?? ("counterexample" in report && report.counterexample ? [report.counterexample as LawNotes] : [])) {
+        console.log(`  ${JSON.stringify(found, jsonReplacer)}`);
+        printNotes(found);
       }
       for (const item of "mutants" in report ? report.mutants as readonly MutantReport<unknown, unknown>[] ?? [] : []) {
         console.log(`  mutant ${item.status}${item.accepted === undefined ? "" : " (accepted)"}: ${item.description}${item.accepted !== undefined ? ` (accepted: ${item.accepted})` : item.reason !== undefined && item.status !== "killed" ? ` (${item.reason})` : ""}`);

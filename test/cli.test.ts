@@ -424,6 +424,38 @@ describe("chisel machines", () => {
     }
   });
 
+  it("lists a run for each law with --counterexamples, leaves failures out with --no-faults, and refuses both where they cannot be done", async () => {
+    const file = fixture("test/fixtures/two-laws.spec.ts");
+    const first = JSON.parse(stdoutOf(await run(["model-check", file, "--json"])));
+    expect(first[0]).toMatchObject({ status: "broken", counterexample: { reason: "Invariant charged only when paid failed after mark failed" } });
+    expect(Object.keys(first[0])).not.toContain("counterexamples");
+    expect(Object.keys(first[0])).not.toContain("faults");
+    const each = await run(["model-check", file, "--counterexamples", "each-law", "--json"]);
+    expect(each.exitCode).toBe(1);
+    expect(JSON.parse(stdoutOf(each))[0].counterexamples.map((trace: { reason: string }) => trace.reason)).toStrictEqual([
+      "Invariant charged only when paid failed after mark failed", "Invariant refunded only when paid failed"]);
+    const text = stdoutOf(await run(["model-check", file, "--counterexamples", "each-law"]));
+    expect(text).toContain("  2 counterexamples, the shortest for each law broken:");
+    expect(text.match(/"reason":"Invariant/g)).toHaveLength(2);
+    const states = JSON.parse(stdoutOf(await run(["model-check", file, "--counterexamples", "each-state", "--max-counterexamples", "3", "--json"])));
+    expect(states[0]).toMatchObject({ status: "broken", reason: "Reached maxCounterexamples (3); the search stopped there" });
+    expect(states[0].counterexamples).toHaveLength(3);
+    const quiet = JSON.parse(stdoutOf(await run(["model-check", file, "--no-faults", "--counterexamples", "each-law", "--json"])));
+    expect(quiet[0].faults).toBe(false);
+    expect(quiet[0].counterexamples.map((trace: { reason: string }) => trace.reason)).toStrictEqual(["Invariant refunded only when paid failed"]);
+    expect(stdoutOf(await run(["model-check", file, "--no-faults"]))).toContain("  no effect was failed and no process died (--no-faults)");
+    expect(stdoutOf(await run(["model-check", file, "--no-faults", "--jobs", "2", "--json"]))).toBe(stdoutOf(await run(["model-check", file, "--no-faults", "--json"])));
+    for (const flags of [["--counterexamples", "each-law"], ["--no-faults"]]) {
+      for (const other of [["--engine", "tla"], ["--simulate"]]) {
+        const refused = await run(["model-check", file, ...flags, ...other]);
+        expect(refused.exitCode).toBe(1);
+        expect(String(refused.error)).toContain("--counterexamples and --no-faults are only used with --engine chisel");
+      }
+    }
+    const lone = await run(["model-check", file, "--max-counterexamples", "3"]);
+    expect(String(lone.error)).toContain("--max-counterexamples is only used with --counterexamples each-law or each-state");
+  });
+
   it("reproduces the same machine counterexample with the same seed", async () => {
     const file = fixture("test/fixtures/simulate-counter.spec.ts");
     const broken = await run(["model-check", file, "--seed", "1", "--runs", "50", "--steps", "10", "--json"]);

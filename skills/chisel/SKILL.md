@@ -35,7 +35,7 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 `chisel model-check <file>` (add `--json` for the report, `--engine tla` for TLC, `--mutate` to change each guard once and list the changes no property rejects, `--state-space` to break the states down by field and name the fields no rule reads; not with `--engine tla`, `--simulate`, `--sample-starts` or `--jobs` above 1; a machine with `symmetry` or states that are not records gets no breakdown) prints one status per machine and exits 1 unless every one is `held` (with `--mutate`, a mutation `gap` also exits 1):
 
 - `held`: every reachable state, within the search limits, keeps every property. The search finished.
-- `broken`: a property failed. The report carries the shortest command sequence that reaches it (the counterexample): after `if (report.status === "broken")`, `report.counterexample` is there without a second check. Fix the machine or the property.
+- `broken`: a property failed. The report carries the shortest command sequence that reaches it (the counterexample): after `if (report.status === "broken")`, `report.counterexample` is there without a second check. Fix the machine or the property. The search ends at the first violation; to see every broken law in one run, pass `counterexamples: "each law"` (`--counterexamples each-law`), or `"each state"` for every state that breaks one, and read `report.counterexamples`. Do not weaken a law to get past the first, and do not rebuild the machine over fewer commands: `where: ({ state, command }) => boolean` leaves steps out of the search (`report.leftOut`).
 - `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (the CLI flags `--max-states`, `--max-depth` and `--max-memory` (not applied to the `(interleavings)` report), or the `checkMachine` options `domainLimit`, `maxCommands`, `maxOutcomes` and `maxMemory`, in bytes), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
 - `mismatch` (`--engine tla` only): the TLA+ translation disagreed with the TypeScript it came from, so neither answer is trusted.
 
@@ -44,6 +44,14 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 ## Replay a machine against code
 
 `replayMachine(machine, subject)` runs the model's transitions against production code. The subject is three functions: `reset(state)` puts the code in a state, `run(command, faults)` runs one command (inject the `faults` listed), `read()` returns the state the code is in. The machine walks every reachable state and command, and the report is `passed`, `failed` (with the shortest sequence, the state the machine expected and the one the code answered, in `report.failure` once `report.status === "failed"`) or `undetermined` (a limit such as `maxReplays` was hit). `replayMachine(machine, subject, { traces: [fromItf(text)] })` replays recorded ITF traces instead.
+
+The replay ends at the first disagreement. To find the others without rewriting the machine:
+
+- `maxFailures: 20` goes on and lists them in `report.failures`; nothing is replayed through a step the code disagreed at (`report.unreplayed` counts the states that cut off).
+- `where: ({ state, command }) => boolean` leaves steps out (a command, or one known disagreement); `report.leftOut` counts them.
+- `mayThrow: ({ state, command }) => boolean` says where the code may refuse a command the machine runs. Do not add a `requires` for that alone: `checkMachine` also holds a `requires` to change the state wherever it holds.
+- `depth: n` replays every sequence of at most `n` commands, for code whose answer depends on the way a state was reached. The default replays one shortest way to each state.
+- `faults: false` replays only the runs where every effect succeeds; `checkMachine(specification, { faults: false })` (`--no-faults`) searches the same runs. `runMachineOutcomes(machine, state, command)` lists every outcome of one command for a harness of your own.
 
 ```ts
 const subject = { reset: state => { /* build the code in `state` */ }, run: async (command, faults) => { /* call it */ }, read: () => service.snapshot() };
