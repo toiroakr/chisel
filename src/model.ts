@@ -357,6 +357,19 @@ export function modelDependencyIssue(template: unknown, definition: AnyBehavior,
   }
   return inspect(template);
 }
+// Everything modelDependencyIssue reads of the behavior and the case a template runs under: while it reads the same, a template that cannot change is answered the same.
+export function declaredFor(definition: AnyBehavior, tag: string): string {
+  const dependencies = definition.dependencies as Readonly<Record<string, { readonly takes?: unknown; readonly output?: Partial<AnyVariantsSchema> } | undefined>>;
+  return JSON.stringify([
+    definition.input.discriminant,
+    Object.getOwnPropertyNames(definition.input.variants[tag]?.shape ?? {}),
+    Object.keys(dependencies).length,
+    Object.getOwnPropertyNames(dependencies).map(name => {
+      const { takes, output } = dependencies[name] ?? {};
+      return [name, takes, output?.kind, output?.discriminant, output?.variantTags];
+    }),
+  ]);
+}
 // A call whose answer is a sum bound under a sum sharing none of its cases: every answer fails to bind.
 function answerRefusedBy(value: unknown, bound: Schema<unknown>, definition: AnyBehavior): string | undefined {
   const call = nodeOf(value);

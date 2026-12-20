@@ -324,3 +324,31 @@ it("refuses a binding of a dependency's answer under a sum that takes none of th
     result: c.bind(bound, c.call(deps.lookup, input.key) as never, () => 1), effects: [],
   })) } })).toThrow("Model binds the answer of lookup under a schema taking none of the cases it declares (a), so every run fails");
 });
+
+it("still refuses a model whose declaration was moved after a run that passed", async () => {
+  const dependencies = { enabled: c.dependency(c.boolean()) };
+  const definition = c.behavior("declaration moved between runs", {
+    input: c.variants("kind", { request: c.object({}) }),
+    result: c.int().min(0).max(1), effects: c.variants("kind", {}), dependencies,
+  });
+  const impl = c.implement(definition, { cases: { request: c.model("choose", (_, deps) => ({
+    result: c.choose(deps.enabled.$eq(true), 1, 0), effects: [],
+  })) } });
+  expect((await c.perform(impl, { kind: "request" }, { enabled: true })).result).toBe(1);
+  expect((await c.perform(impl, { kind: "request" }, { enabled: false })).result).toBe(0);
+  Object.setPrototypeOf(dependencies, { enabled: dependencies.enabled });
+  Reflect.deleteProperty(dependencies, "enabled");
+  await expect(c.perform(impl, { kind: "request" }, { enabled: false })).rejects.toThrow("Model requires a declared value dependency enabled");
+});
+
+it("refuses a decision run under a behavior that does not declare what it reads, after it ran under one that does", () => {
+  const shape = { input: c.variants("kind", { request: c.object({}) }), result: c.int().min(0).max(1), effects: c.variants("kind", {}) };
+  const declaring = c.behavior("declares enabled", { ...shape, dependencies: { enabled: c.dependency(c.boolean()) } });
+  const impl = c.implement(declaring, { cases: { request: c.model("choose", (_, deps) => ({
+    result: c.choose(deps.enabled.$eq(true), 1, 0), effects: [],
+  })) } });
+  expect(c.performSync(impl, { kind: "request" }, { enabled: true }).result).toBe(1);
+  const other = c.behavior("declares another", { ...shape, dependencies: { disabled: c.dependency(c.boolean()) } });
+  const moved = { ...impl, behavior: other } as unknown as typeof impl;
+  expect(() => c.performSync(moved, { kind: "request" }, { enabled: true })).toThrow("Model requires a declared value dependency enabled");
+});

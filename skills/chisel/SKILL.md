@@ -8,7 +8,7 @@ description: Write, check and replay state machines with @toiroakr/chisel. Use w
 Import map (the package root is small on purpose):
 
 - `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
-- `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`.
+- `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`.
 
 ## Write an update
 
@@ -51,7 +51,7 @@ The replay ends at the first disagreement. To find the others without rewriting 
 - `where: ({ state, command }) => boolean` leaves steps out (a command, or one known disagreement); `report.leftOut` counts them.
 - `mayThrow: ({ state, command }) => boolean` says where the code may refuse a command the machine runs. Do not add a `requires` for that alone: `checkMachine` also holds a `requires` to change the state wherever it holds.
 - `depth: n` replays every sequence of at most `n` commands, for code whose answer depends on the way a state was reached. The default replays one shortest way to each state.
-- `faults: false` replays only the runs where every effect succeeds; `checkMachine(specification, { faults: false })` (`--no-faults`) searches the same runs. `runMachineOutcomes(machine, state, command)` lists every outcome of one command for a harness of your own.
+- `faults: false` replays only the runs where every effect succeeds; `checkMachine(specification, { faults: false })` (`--no-faults`) searches the same runs. `runMachineOutcomes(machine, state, command)` lists every outcome of one command for a harness of your own, and `valuesOf(machine.command)` (also from `@toiroakr/chisel/verification`) lists every command of a finite command schema, in the order the checks run them, so the commands are never written out a second time.
 
 ```ts
 const subject = { reset: state => { /* build the code in `state` */ }, run: async (command, faults) => { /* call it */ }, read: () => service.snapshot() };

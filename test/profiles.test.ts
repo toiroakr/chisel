@@ -25,7 +25,7 @@ describe("how large each usage profile bundles", () => {
     expect((await bundled("c")).size).toBeLessThan(74_250);
   });
   it("D: A with the declaration checks", async () => {
-    expect((await bundled("d")).size).toBeLessThan(142_800);
+    expect((await bundled("d")).size).toBeLessThan(143_700);
   });
   it("E: the full entry", async () => {
     // Budget the user owns; bytes measured: origin/main 719,721, PR 159 720,629, PR 162 724,106, PR 158 719,991, more PRs coming.

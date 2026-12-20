@@ -26,7 +26,7 @@ describe("compareWith", () => {
     const wrong = modelOf(i => i.labelled.$eq(true));
     const report = compareWith(wrong, { reference: real as never, project: project as never });
     expect(report.compared).toBe(4);
-    expect(report.mismatches).toStrictEqual([{ input: { question: "desired", owner: "application", labelled: true }, expected: "unmanaged", actual: "own" }]);
+    expect(report.mismatches).toStrictEqual([{ input: { question: "desired", owner: "application", labelled: true }, model: "own", reference: "unmanaged", expected: "unmanaged", actual: "own" }]);
   });
 
   it("compares the whole result when no projection is given", () => {

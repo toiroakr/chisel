@@ -76,6 +76,7 @@ describe("what a case is decided by is named for what it is", () => {
       ["modelChanges", implementation => c.modelChanges(specified(implementation))],
       ["verify", implementation => c.verify(implementation)],
       ["compareWith", implementation => c.compareWith(implementation, { reference: () => "a" as const })],
+      ["compareWithAsync", implementation => c.compareWithAsync(implementation, { reference: async () => "a" as const })],
       ["explore", exploring],
       ["wayTable", implementation => v.wayTable(specified(implementation))],
       ["diagramFlow", implementation => v.diagramFlow(implementation)],

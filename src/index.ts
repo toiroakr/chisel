@@ -59,8 +59,10 @@ export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js"
 export { is, oneOf } from "./is.js";
 export type { Facts, Is, Not, OneOf, Pattern } from "./is.js";
 export { fields, at } from "./fields.js";
-export { compareWith } from "./compare.js";
-export type { CompareOptions, ComparisonReport, Mismatch } from "./compare.js";
+export { compareWith, compareWithAsync, inputsOf } from "./compare.js";
+export type { CompareOptions, CompareAsyncOptions, ComparisonReport, InputsOptions, Mismatch } from "./compare.js";
+export { valuesOf } from "./domain.js";
+export type { ValuesOptions } from "./domain.js";
 export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
 

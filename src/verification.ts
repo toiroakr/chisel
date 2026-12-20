@@ -41,5 +41,7 @@ export type { TlaItfTrace, TlaTraceStep } from "./tla-itf.js";
 export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
 export { replayMachine } from "./replay.js";
 export { runMachineOutcomes } from "./machine.js";
+export { valuesOf } from "./domain.js";
+export type { ValuesOptions } from "./domain.js";
 export type { MachineOutcome } from "./machine.js";
 export type { MachineSubject, MachineReplayReport, MachineReplayReportFields, ReplayFault, ReplayStep, ReplayFailure, ReplayedStep, ReplayCalibration, CalibrationGap, ReplayReach } from "./replay.js";

@@ -110,6 +110,8 @@ Guards feed it too (`src/guard-borders.ts`). A guard comparing a position with a
 
 The CLI accepts `--behavior` on `check`, `generate` and `run`, matching the declared name. `run` can load an exported implementation without a separately exported behavior, selects exactly one distinct implementation, refuses dependencies, decodes `--input`, performs once and encodes the execution. The other commands retain their behavior/spec export discovery. `docs/souther-comparison.html` records the comparison against a pinned Souther commit.
 
+`src/compare.ts` holds `compareWith` (synchronous), `compareWithAsync` (reference, project and function dependencies may answer a promise; one input at a time, in order) and `inputsOf(implementation | behavior, { where, limit })`, all listing the input through `wholeDomain` in `src/domain.ts` with `-0`; `valuesOf(schema, { where, limit, negativeZero })` there is the public listing of a finite schema (exported from `src/index.ts` and `src/verification.ts`; `domainOf` stays internal), and all of them refuse a schema that cannot be listed whole instead of sampling it. A `Mismatch` is `{ input, model, reference, expected, actual }`, `expected`/`actual` being the earlier names of `reference`/`model`. `declarationChecks.run` (`src/checks.ts`) keeps, per frozen template, the readings of the behavior (`declaredFor` in `src/model.ts`: everything `modelDependencyIssue` reads of the definition and case) under which the template was found sound, so a run does not walk the expression again; a change to `modelDependencyIssue` that reads something new of the definition must add it to `declaredFor`.
+
 
 ## Inspectable models and strict guarantees
 
