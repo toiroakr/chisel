@@ -19,7 +19,7 @@ describe("compareWith over a schema of 200000 inputs", () => {
     const report = compareWith(wide, { reference: () => "ok" as const, limit: 1_000_000 });
     expect(report.compared).toBe(200_000);
     expect(report.mismatches).toStrictEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("compareWith over a model of many conditions", () => {

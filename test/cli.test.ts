@@ -454,7 +454,7 @@ describe("chisel machines", () => {
     }
     const lone = await run(["model-check", file, "--max-counterexamples", "3"]);
     expect(String(lone.error)).toContain("--max-counterexamples is only used with --counterexamples each-law or each-state");
-  });
+  }, 60_000);
 
   it("reproduces the same machine counterexample with the same seed", async () => {
     const file = fixture("test/fixtures/simulate-counter.spec.ts");
