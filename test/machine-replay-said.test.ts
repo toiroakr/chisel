@@ -39,6 +39,21 @@ describe("the sequence a replay failure is worded by", () => {
     expect(report.failure.reason).toBe('After create, find {"name":""} the machine reaches {"made":true,"answer":"NOT_FOUND"} but the subject reads {"made":true,"answer":"found"}');
   });
 
+  it("shows different kinds of returned values distinctly", async () => {
+    for (const [actual, expected, actualText, expectedText] of [
+      [1n, "1n", "1n", '"1n"'],
+      [Symbol("found"), undefined, "Symbol(found)", "undefined"],
+      [new Map([["dev", true]]), new Map([["dev", false]]), 'Map(1) [["dev",true]]', 'Map(1) [["dev",false]]'],
+    ] as const) {
+      const subject = findsTheEmptyName();
+      const report = await v.replayMachine(lookups, {
+        ...subject,
+        run: async command => { await subject.run(command, []); return actual; },
+      }, { faults: false, answers: () => expected });
+      expect(report.failure?.reason).toBe(`After create run answers ${actualText} but answers gives ${expectedText}`);
+    }
+  });
+
   it("names a command that threw by its fields too", async () => {
     const report = await v.replayMachine(lookups, findsTheEmptyName(true), { faults: false });
     expect(report.failure?.reason).toBe('find {"name":""} threw "no name" although the machine runs it');
@@ -60,14 +75,14 @@ describe("the sequence a replay failure is worded by", () => {
   });
 
   it("cuts a command written at length, and keeps it whole in the steps", async () => {
-    const long = "x".repeat(300);
+    const long = "x".repeat(104) + "😀".repeat(100);
     const Note = c.variants("type", { note: c.object({ text: c.literal(long) }) });
     const notes = c.machine("notes", {
       state: c.object({ noted: c.boolean() }), command: Note, initial: [{ noted: false }],
       update: () => ({ state: { noted: true } }),
     });
     const report = await v.replayMachine(notes, { reset: () => undefined, run: () => undefined, read: () => ({ noted: false }) });
-    expect(report.failure?.reason).toBe(`After note {"text":"${"x".repeat(105)}… the machine reaches {"noted":true} but the subject reads {"noted":false}`);
+    expect(report.failure?.reason).toBe(`After note {"text":"${"x".repeat(104)}… the machine reaches {"noted":true} but the subject reads {"noted":false}`);
     expect(report.failure?.steps[0]!.command).toStrictEqual({ type: "note", text: long });
   });
 });
@@ -133,8 +148,7 @@ describe("a command replayed where its precondition is false", () => {
 
   it("says so where the machine changes the state all the same, which is what the code is compared with", async () => {
     const report = await v.replayMachine(counter(false), refusing(), { faults: false });
-    expect(report.failure?.reason).toBe('After up {"by":0} the machine reaches {"n":1} but the subject reads {"n":0}; the requires precondition of up {"by":0} is false there, ' +
-      "yet the machine's update changes the state, and it is the state the update gives that is compared (checkMachine reports such a step as broken)");
+    expect(report.failure?.reason).toBe('After up {"by":0} the machine reaches {"n":1} but the subject reads {"n":0}; the machine changes state despite an unmet requires precondition (up {"by":0})');
     expect(v.checkMachine(counter(false))).toMatchObject({ status: "broken", counterexample: { reason: "up changed the state although its precondition was false" } });
   });
 
@@ -340,7 +354,7 @@ describe("replayMachine reset straight to each state", () => {
 
   it("is not used with traces or depth, and takes no other value", async () => {
     const { subject } = code();
-    await expect(v.replayMachine(flags, subject, { resetTo: "state", traces: [] })).rejects.toThrow("resetTo is not used with traces, which say themselves what is replayed");
+    await expect(v.replayMachine(flags, subject, { resetTo: "state", traces: [] })).rejects.toThrow('resetTo: "state" is not used with traces, which say themselves what is replayed');
     await expect(v.replayMachine(flags, subject, { resetTo: "state", depth: 2 })).rejects.toThrow('depth replays sequences of commands, which resetTo: "state" does not run: give one of the two');
     await expect(v.replayMachine(flags, subject, { resetTo: "states" as never })).rejects.toThrow('resetTo must be "start" or "state"');
     expect(await v.replayMachine(flags, subject, { resetTo: "start" })).toStrictEqual({ status: "passed", replayed: 12, states: 4 });

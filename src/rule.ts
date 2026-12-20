@@ -1,4 +1,4 @@
-import { Rational, isRational, fractionOf, decimalOf } from "./exact.js";
+import { Rational, isRational, fractionOf, decimalOf, decimalText } from "./exact.js";
 import { compareText } from "./text.js";
 import { fast } from "./fast.js";
 import { deepEqual } from "./equal.js";
@@ -898,8 +898,13 @@ export function compare(operator: Operator, left: unknown, right: unknown): Rule
 // A place compared with what a model computes is no comparison of two values: src/model.ts registers how it is read (a chosen value branch by branch) or refused.
 export const expressionHooks: { compared?: (operator: Operator, left: unknown, right: unknown) => Rule & Condition } = {};
 const EXPRESSION = Symbol.for("chisel.expression");
+const isExpression = (value: unknown): boolean => typeof value === "object" && value !== null && EXPRESSION in value;
+function termOperand(name: string, value: unknown): unknown {
+  if (isExpression(value)) throw new Error(`$${name} takes a place or a written value. Use c.bind to name what the expression answers`);
+  return value;
+}
 export function comparedTo(operator: Operator, self: Term<unknown>, other: unknown): Rule & Condition {
-  return expressionHooks.compared !== undefined && typeof other === "object" && other !== null && EXPRESSION in other
+  return expressionHooks.compared !== undefined && isExpression(other)
     ? expressionHooks.compared(operator, self, other)
     : compare(operator, self, other);
 }
@@ -934,9 +939,9 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
       }
       switch (name) {
         case "plus":
-          return (other: unknown) => linearTerm(combined(data, other, 1));
+          return (other: unknown) => linearTerm(combined(data, termOperand("plus", other), 1));
         case "minus":
-          return (other: unknown) => linearTerm(combined(data, other, -1));
+          return (other: unknown) => linearTerm(combined(data, termOperand("minus", other), -1));
         case "length":
           return () => termAt(path, measureOf(partsOfMeasure(measure).transforms, "length"));
         case "trim":
@@ -947,13 +952,13 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
         case "any":
           return (each: (element: TermOf<unknown>) => unknown) => quantified(name, self, each);
         case "at":
-          return (index: unknown) => atHooks.pick!(path, measure, index);
+          return (index: unknown) => atHooks.pick!(path, measure, termOperand("at", index));
         case "includes":
         case "startsWith":
         case "endsWith":
         case "contains":
         case "hasKey":
-          return (other: unknown) => condition({ kind: "relation", relation: name, subject: self, other });
+          return (other: unknown) => condition({ kind: "relation", relation: name, subject: self, other: termOperand(name, other) });
         default:
           return termAt([...path, key], "value", spread);
       }
@@ -1068,10 +1073,10 @@ function linearTerm(data: LinearTermData): Term<unknown> {
         return (other: unknown) => comparedTo(operator, self, other);
       }
       if (name === "plus") {
-        return (other: unknown) => linearTerm(combined(data, other, 1));
+        return (other: unknown) => linearTerm(combined(data, termOperand("plus", other), 1));
       }
       if (name === "minus") {
-        return (other: unknown) => linearTerm(combined(data, other, -1));
+        return (other: unknown) => linearTerm(combined(data, termOperand("minus", other), -1));
       }
       return undefined;
     },
@@ -1093,7 +1098,7 @@ export function readLinear(data: LinearTermData, value: unknown): unknown {
   if (total.denominator === 1n && (total.numerator < BigInt(Number.MIN_SAFE_INTEGER) || total.numerator > BigInt(Number.MAX_SAFE_INTEGER))) {
     throw new Error("Exact integer arithmetic exceeds the safe range; use int64 or Rational expressions");
   }
-  return decimalOf(total).toNumber();
+  return total.denominator === 1n ? Number(total.numerator) : Number(decimalText(total));
 }
 
 function scaled(value: unknown, coefficient: number): unknown {

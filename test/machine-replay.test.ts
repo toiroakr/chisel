@@ -495,6 +495,41 @@ describe("reporting which reach goals the real implementation entered", () => {
   const toPaid = trace([created, paid], ["pay"]);
   const toShipped = trace([created, paid, shipped], ["pay", "ship"]);
 
+  it("uses the state depth and checks answers for individual commands with effects", async () => {
+    const { subject, log } = subjectOf();
+    const report = await v.replayMachine(goals, {
+      ...subject,
+      run: async (command, faults) => {
+        try { await subject.run(command, faults); }
+        catch { return faults[0]?.kind ?? "refused"; }
+        return "ok";
+      },
+    }, {
+      resetTo: "state",
+      where: ({ state, command }) => command.type !== "pay" || state.status === "created",
+      answers: ({ state, command, faults }) => faults[0]?.kind ?? (command.type === "ship" && state.status !== "paid" ? "refused" : "ok"),
+    });
+    expect(report.status, report.failure?.reason).toBe("passed");
+    expect(report.reached).toStrictEqual([{ name: "shipped", status: "reached", step: 2 }, { name: "charged but created", status: "reached", step: 1 }]);
+    expect(log.sequences.every(sequence => sequence.length === 1)).toBe(true);
+    expect(log.runs.some(({ faults }) => faults.some(fault => fault.kind === "fails"))).toBe(true);
+  });
+
+  it("can explicitly reset to the start of a trace", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toShipped], resetTo: "start" });
+    expect(report).toMatchObject({ status: "passed", reached: [{ name: "shipped", step: 2 }, { status: "unreached" }] });
+  });
+
+  it("asks mayThrow even when requires already permits a refusal", async () => {
+    const { subject } = subjectOf();
+    await expect(v.replayMachine(goals, subject, {
+      resetTo: "state",
+      faults: false,
+      where: ({ command }) => command.type === "ship",
+      mayThrow: () => undefined as never,
+    })).rejects.toThrow("mayThrow must answer a boolean");
+  });
+
   it("names the trace and step where a goal first held, and leaves the other unreached when the replay ran to its end", async () => {
     const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid, toShipped] });
     expect(report.status).toBe("passed");

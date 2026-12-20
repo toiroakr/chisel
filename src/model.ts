@@ -70,7 +70,10 @@ export type Node =
 
 // Not enumerable, as a rule's `$and` is not, so an expression is still read, copied and compared as the node it holds.
 const COMPARING: PropertyDescriptorMap = Object.fromEntries(Object.entries(OPERATORS).map(([name, operator]) =>
-  [`$${name}`, { value(this: unknown, other: unknown) { return compared(operator, this, other); } }]));
+  [`$${name}`, { value(this: unknown, other: unknown) {
+    if (nodeOf(this) === undefined) throw new Error(`Call $${name} on the expression it compares`);
+    return compared(operator, this, other);
+  } }]));
 function expression<T>(node: Node): Expression<T> {
   return Object.freeze(Object.defineProperties({ [EXPRESSION]: Object.freeze(node) }, COMPARING)) as Expression<T>;
 }
@@ -218,7 +221,7 @@ function sizeOf(value: unknown): number {
   if (known !== undefined) return known;
   const node = nodeOf(value);
   const kind = (value as { kind?: unknown }).kind;
-  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+  const size = node?.kind === "choose" ? 2 * Math.max(1, sizeOf(node.condition)) + sizeOf(node.yes) + sizeOf(node.no)
     : node !== undefined ? 1
     : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
     : kind === "not" ? sizeOf((value as { rule: unknown }).rule)

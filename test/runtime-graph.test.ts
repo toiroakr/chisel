@@ -19,6 +19,18 @@ describe("production import graph", () => {
       expect(normalized.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
     }
   }
+  it("evaluates linear terms without registering decimal.js", async () => {
+    vi.resetModules();
+    const c = await import("../src/runtime.js");
+    const State = c.object({ n: c.number() });
+    const machine = c.machine("addition", {
+      state: State, command: c.enum(["add"]), initial: [{ n: 0 }],
+      update: state => ({ state: { n: state.n.$plus(0.2) } }),
+    });
+    expect(c.runMachine(machine, { n: 1 }, "add").state).toEqual({ n: 1.2 });
+    expect(c.runMachine(machine, { n: 0.1 }, "add").state).toEqual({ n: 0.3 });
+  });
+
   it("points the package root at the production entry", () => {
     const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"));
     expect(manifest.exports["."].import).toBe("./dist/lean/index.js");

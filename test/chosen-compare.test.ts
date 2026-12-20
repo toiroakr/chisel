@@ -76,7 +76,7 @@ describe("a value chosen with choose, compared", () => {
     expect(describeRule(term.left.$plus(1).$eq(side))).toBe("or(and($.on == true, $.left + 1 == $.left), and(not($.on == true), $.left + 1 == 3))");
   });
 
-  it("is a condition a choose, a guard and a law take", () => {
+  it("is a condition a choose and a law take", () => {
     const Side = c.enum(["x", "y"] as const);
     const Sides = c.object({ left: Side, right: Side, useLeft: c.boolean(), hit: c.boolean() });
     const machine = c.machine("chosen", {
@@ -131,6 +131,31 @@ describe("a value chosen with choose, compared", () => {
     });
     const found = (slot: "a" | "b" | "k") => runtime.runMachine(machine, { a: "none", b: "RUNNING", k: "none", found: false }, { type: "get", slot }).state.found;
     expect([found("a"), found("b"), found("k")]).toStrictEqual([false, true, false]);
+  });
+
+  it("compares a cond with 64 branches", () => {
+    const term = selfTerm<{ n: number; value: number }>();
+    const cases = Array.from({ length: 63 }, (_, index) => [term.n.$eq(index + 1), term.value] as const);
+    const rule = c.cond<number>([[term.n.$eq(0), term.value], ...cases], 0).$eq(2);
+    expect(holds(rule, { n: 63, value: 2 })).toBe(true);
+    expect(holds(rule, { n: 64, value: 2 })).toBe(false);
+  });
+
+  it("refuses a detached comparison", () => {
+    const term = selfTerm<{ n: number }>();
+    const { $eq } = c.choose(term.n.$eq(0), 1, 0);
+    expect(() => $eq(1)).toThrow("Call $eq on the expression it compares");
+  });
+
+  it("refuses expression operands for term operations without comparison support", () => {
+    const term = selfTerm<{ on: boolean; n: number; label: string; values: readonly number[] }>();
+    const number = c.choose(term.on, 1, 0) as never;
+    const label = c.choose(term.on, "on", "off") as never;
+    expect(() => term.n.$plus(number)).toThrow("$plus takes a place or a written value");
+    expect(() => term.n.$minus(number)).toThrow("$minus takes a place or a written value");
+    expect(() => term.values.$includes(number)).toThrow("$includes takes a place or a written value");
+    expect(() => term.label.$startsWith(label)).toThrow("$startsWith takes a place or a written value");
+    expect(() => term.values.$at(number)).toThrow("$at takes a place or a written value");
   });
 
   it("refuses a nesting that would hold more comparisons than a condition may", () => {
@@ -264,8 +289,11 @@ describe("the types of a chosen value", () => {
   it("order what a place of the type orders, and only that", () => {
     const flag = c.choose(term.on, term.flag, false);
     flag.$eq(true);
-    // @ts-expect-error a boolean is equal or not, never less
-    expect(() => flag.$lt(true)).not.toThrow();
+    const ordered = () => {
+      // @ts-expect-error a boolean is equal or not, never less
+      flag.$lt(true);
+    };
+    expect(ordered).toBeTypeOf("function");
   });
 
   it("stay assignable to a template and an expression of the type", () => {

@@ -487,9 +487,12 @@ export function enumOf<const T extends string>(
   values: readonly [T, ...T[]],
   options: { readonly labels?: { readonly [Value in T]?: string } } = {},
 ): EnumSchema<T> {
-  if (values.some(value => !value.isWellFormed() || value !== value.normalize("NFC"))) throw new Error("Enum declarations must use NFC Unicode text");
   if (values.length === 0) {
     throw new Error("enum names no value");
+  }
+  for (const value of values) {
+    if (typeof value !== "string") throw new Error(`enum takes strings, but received ${value === null ? "null" : typeof value}`);
+    if (!value.isWellFormed() || value !== value.normalize("NFC")) throw new Error("Enum declarations must use NFC Unicode text");
   }
   const repeated = values.find((value, index) => values.indexOf(value) !== index);
   if (repeated !== undefined) {
