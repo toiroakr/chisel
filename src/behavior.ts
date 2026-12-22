@@ -1,7 +1,7 @@
 import { InvalidInputError } from "./errors.js";
 import { invokeDependency } from "./dependency.js";
 import { DATA, isPromiseLike, snapshotValue } from "./data.js";
-import { CONSTANT_CASE, choicesOf, interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
+import { CONSTANT_CASE, interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
 import type { Template, Translation } from "./model.js";
 import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "./single-input.js";
 import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
@@ -36,7 +36,7 @@ import {
   depsTerm,
   withDeps,
   termData,
-  pathsRead, rootsRead, positionOf, describeTerm,
+  rootsRead, positionOf, describeTerm,
 } from "./rule.js";
 import { conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
@@ -461,59 +461,37 @@ export function implement(
   definition: AnyBehavior,
   declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo | Callback<never, unknown, unknown, never>; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
 ): Implementation<AnyBehavior> {
-  const options = { ...declared, cases: declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases };
-  const written = casesWithoutDefault(definition, options.cases);
-  const writtenTags = new Map<unknown, string[]>();
-  for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
-    writtenTags.set(decision, [...(writtenTags.get(decision) ?? []), tag]);
-  }
-  const analysed = new Map<unknown, unknown>();
-  for (const [decision, tags] of writtenTags) {
-    const rules = decision as ImplementationCases<AnyBehavior>[string];
+  const written = casesWithoutDefault(definition, declared.cases && declared.model === undefined ? declared.cases : singleCase(definition, declared));
+  const cases = { ...written };
+  const tagsOf = Map.groupBy(Object.keys(cases), tag => cases[tag]!);
+  // Iterate a snapshot, since each compiled body replaces its original key.
+  for (const [rules, tags] of [...tagsOf]) {
     if (rules.kind !== "model" || rules.runs === undefined) continue;
-    // Partial rules treat missing operands as satisfied. Table rows must
-    // therefore read required fields even without the optional check hooks.
-    for (const choice of choicesOf(rules.runs)) {
-      if (!choice.tableRows) continue;
-      for (const path of pathsRead(choice.condition)) {
-        if (path.length === 1 && path[0] === definition.input.discriminant && path[0] !== SINGLE_INPUT) continue;
-        for (const tag of tags) {
-          let field: Schema<unknown> = definition.input.variants[tag]!;
-          for (const key of path) {
-            const shape = field.kind === "object" ? (field as ObjectSchema<ObjectShape>).shape : undefined;
-            if (!shape || !Object.hasOwn(shape, key) || shape[key]!.kind === "optional") {
-              throw new SpecificationError(`Table condition requires a declared, required field at $.${path.join(".")}`);
-            }
-            field = shape[key]!;
-          }
-        }
-      }
-    }
-    const id = CONSTANT_CASE in rules ? `constant ${JSON.stringify(tags)}` : rules.id;
+    declarationChecks.tables?.(rules.runs, definition, tags);
     let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
     const read = () => {
-      if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
-      return analysis ?? undefined;
+      if (analysis === undefined && declarationChecks.analysis) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
+      return analysis;
     };
-    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id, runs: rules.runs, otherwise: rules.otherwise }, {
-      expression: { enumerable: true, get: () => read()?.expression ?? rules.expression },
-      translate: { enumerable: true, get: () => read()?.translate },
-      guards: { enumerable: true, get: () => read()?.guards ?? rules.guards },
-    })));
+    const body = Object.freeze({
+      kind: rules.kind,
+      id: CONSTANT_CASE in rules ? `constant ${JSON.stringify(tags)}` : rules.id,
+      runs: rules.runs,
+      otherwise: rules.otherwise,
+      get expression() { return read()?.expression ?? rules.expression; },
+      get translate() { return read()?.translate; },
+      get guards() { return read()?.guards ?? rules.guards; },
+    });
+    tagsOf.delete(rules);
+    tagsOf.set(body as typeof rules, tags);
+    for (const tag of tags) cases[tag] = body as typeof rules;
   }
-  const cases = Object.fromEntries(
-    Object.entries(written).map(([tag, decision]) => [tag, analysed.get(decision) ?? decision]),
-  ) as typeof written;
-  const tagsOf = new Map<unknown, string[]>();
-  for (const [tag, decision] of Object.entries(cases) as [string, unknown][]) {
-    tagsOf.set(decision, [...(tagsOf.get(decision) ?? []), tag]);
-  }
-  declarationChecks.implementation?.(definition, tagsOf, options.constructs);
+  declarationChecks.implementation?.(definition, tagsOf, declared.constructs);
   return {
     kind: "implementation",
     behavior: definition,
     cases,
-    controls: options.controls ?? ({} as ControlTable<AnyVariantsSchema>),
+    controls: declared.controls ?? ({} as ControlTable<AnyVariantsSchema>),
   };
 }
 
@@ -784,17 +762,14 @@ function executeSync(implementation: AnyImplementation, input: unknown, deps: un
   }
   const selected = decisionFor(implementation, parsedInput);
   const decisionInput = selected.kind === "model" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
-  const execution =
-    selected.kind === "model"
-      ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, pending => {
-          Promise.resolve(pending).catch(() => undefined);
-          throw new SpecificationError(`${definition.name} answered a promise; use perform, which awaits it`);
-        })
-      : selected.run(parsedInput as never, answeringValues(definition, deps) as never);
-  if (isPromiseLike(execution)) {
-    Promise.resolve(execution).catch(() => undefined);
+  const rejectPromise = (pending: unknown): never => {
+    Promise.resolve(pending).catch(() => undefined);
     throw new SpecificationError(`${definition.name} answered a promise; use perform, which awaits it`);
-  }
+  };
+  const execution = selected.kind === "model"
+    ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, rejectPromise)
+    : selected.run(parsedInput as never, answeringValues(definition, deps) as never);
+  if (isPromiseLike(execution)) rejectPromise(execution);
   return validated(definition, decisionInput, execution as Execution<unknown, unknown>);
 }
 

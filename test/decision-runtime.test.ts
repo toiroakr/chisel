@@ -21,3 +21,12 @@ it("keeps the analysis wrapper out of the public scalar decision input", () => {
   // @ts-expect-error decide accepts the raw enum only
   expect(() => c.decide(enabled, { value: "yes" })).toThrow(c.InvalidInputError);
 });
+
+it("does not let undefined turn a comparison into a wildcard", () => {
+  for (const flag of [undefined, c.oneOf([true, undefined]), c.not(undefined as never)]) {
+    expect(() => c.decision("read", {
+      input: c.object({ flag: c.boolean() }), result: c.boolean(),
+      model: input => c.table(input, [[{ flag } as never, true], [c.otherwise, false]]),
+    })).toThrow(/undefined/);
+  }
+});

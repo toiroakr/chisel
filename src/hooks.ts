@@ -3,6 +3,7 @@ import type { Rule, Term } from "./rule.js";
 import type { AnySchema, AnyVariantsSchema, Schema } from "./schema.js";
 
 export interface DeclarationChecks {
+  tables?(template: unknown, definition: AnyBehavior, tags: readonly string[]): void;
   cases?(definition: AnyBehavior, cases: Readonly<Record<string, unknown>>, constructs: readonly Schema<unknown>[] | undefined): void;
   template?(template: unknown): unknown;
   behavior?(name: string, ensures: readonly EnsuresClause[], options: Pick<AnyBehavior, "input" | "result" | "effects">): void;

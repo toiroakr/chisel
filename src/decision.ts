@@ -4,9 +4,12 @@ import { InvalidInputError, SpecificationError } from "./errors.js";
 import { is } from "./is.js";
 import type { Facts } from "./is.js";
 import { IS } from "./is-key.js";
-import { CONSTANT_CASE, expressionOf, model } from "./model.js";
+import { declarationChecks } from "./hooks.js";
+import { SINGLE_INPUT } from "./single-input.js";
+import { pathsRead } from "./rule.js";
+import { choicesOf, CONSTANT_CASE, expressionOf, model } from "./model.js";
 import type { Template } from "./model.js";
-import type { Term, TermOf } from "./rule.js";
+import type { Rule, Term, TermOf } from "./rule.js";
 import { object } from "./schema.js";
 import type { EnumSchema, Infer, ObjectSchema, ObjectShape, Schema } from "./schema.js";
 
@@ -93,6 +96,36 @@ export function decide<B extends AnyBehavior & Effectless>(
   }
 }
 
+// Register only when a table is built so programs that never use one
+// do not carry the table validator.
+function validateTables(template: unknown, definition: AnyBehavior, tags: readonly string[]) {
+  // Partial rules treat missing operands as satisfied. Table rows must
+  // therefore read required fields even without the optional check hooks.
+  for (const choice of choicesOf(template)) {
+    if (!choice.tableRows) continue;
+    for (const path of pathsRead(choice.condition)) {
+      if (path.length === 1 && path[0] === definition.input.discriminant && path[0] !== SINGLE_INPUT) continue;
+      for (const tag of tags) {
+        let field: Schema<unknown> = definition.input.variants[tag]!;
+        for (const key of path) {
+          const shape = field.kind === "object" ? (field as ObjectSchema<ObjectShape>).shape : undefined;
+          if (!shape || !Object.hasOwn(shape, key) || shape[key]!.kind === "optional") {
+            throw new SpecificationError(`Table condition requires a declared, required field at $.${path.join(".")}`);
+          }
+          field = shape[key]!;
+        }
+      }
+    }
+  }
+}
+
+function assertDefined(rule: Rule): void {
+  if (rule.kind === "and" || rule.kind === "or") rule.rules.forEach(assertDefined);
+  if (rule.kind === "compare" && (rule.left === undefined || rule.right === undefined)) {
+    throw new SpecificationError("A table row cannot compare a field to undefined");
+  }
+}
+
 export const otherwise = Symbol.for("chisel.otherwise");
 type Row<I, R> = readonly [Facts<NoInfer<I>>, NoInfer<Template<R>>];
 type Fallback<R> = readonly [typeof otherwise, NoInfer<Template<R>>];
@@ -103,6 +136,7 @@ export function table<I extends object, const R>(
   input: Term<I>,
   rows: readonly [Row<I, R>, ...Row<I, R>[], Fallback<R>],
 ): Template<R> {
+  declarationChecks.tables = validateTables;
   const last = rows.length - 1;
   if (last < 1 || rows[last]![0] !== otherwise) throw new SpecificationError("A table needs a row and a final otherwise");
   let answer = rows[last]![1];
@@ -111,6 +145,7 @@ export function table<I extends object, const R>(
     if (facts === otherwise) throw new SpecificationError("Only the final row may be otherwise");
     const condition = is<I>(facts)[IS](input);
     if (typeof condition === "boolean") throw new SpecificationError("A table row needs a condition on a field");
+    assertDefined(condition);
     answer = expressionOf<R>({ kind: "choose", condition, yes, no: answer, tableRows: last - index });
   }
   return answer;
