@@ -631,7 +631,7 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
   try {
     const signedStates = domainOf(specification.machine.state as never, limit, [], { signedZero: true });
     const signedCommands = domainOf(specification.machine.command as never, limit, [], { signedZero: true });
-    if (!signedStates.exhaustive || !signedCommands.exhaustive || signedStates.values.length * signedCommands.values.length > 2000)
+    if (!signedStates.exhaustive || !signedCommands.exhaustive || signedStates.values.length * signedCommands.values.length > VALIDATION_PAIR_LIMIT)
       return "Finite induction: the signed-zero-aware domain exceeds the exhaustive validation budget";
     const nativeViolation = validateFiniteInduction(specification, signedStates.values as State[], signedCommands.values as Command[]);
     if (nativeViolation !== undefined) return `Finite induction: ${nativeViolation}`;
