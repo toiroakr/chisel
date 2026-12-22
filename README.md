@@ -1098,6 +1098,29 @@ The diagram draws what the exploration reached and is not a claim that the laws 
 
 `diagramStyle` (`@toiroakr/chisel/verification`, also shipped as `skills/chisel-explain/mermaid.json`) is the Mermaid configuration the flow, data and sequence diagrams are drawn with (`mmdc -c`), not the state diagram, which is Graphviz DOT: plain-text labels and a white patch behind an arrow's label. `npm run check:render -- <file.mmd>` draws such a diagram with it in headless Chrome and fails when text sticks out of its box or an arrow does not reach a box.
 
+## Reviewing verification assumptions
+
+Collect the checks you run in a TypeScript module. Give each check a stable name. For example, a file `evidence.ts` can export this report using the machine specification from your project.
+
+```ts
+import { checkMachine, verificationEvidence } from "@toiroakr/chisel/verification";
+import { order } from "./order.spec.js";
+
+export const evidence = verificationEvidence({
+  orders: { kind: "machine", report: checkMachine(order, { mutate: true }) },
+  clock: { kind: "assumption", reason: "The host supplies a monotonic clock" },
+});
+```
+
+```sh
+chisel trust evidence.ts > reviewed.json
+chisel trust evidence.ts --baseline reviewed.json
+```
+
+Review the first output before committing it. The second command exits 1 for an added assumption or a changed reason and lists removed assumptions too. `compareTrust(current, baseline)` compares the same records in memory. It compares the supplied trust decisions only. Keep running the checks themselves in CI, since a failed replay or a missing check can leave the assumptions unchanged.
+
+Use `kind: "external"` with an `implementation` from `c.external`, or `kind: "lean"` with a `report` from `proveProperty` or `proveEquivalent`. A proved result includes its axioms and actual hypothesis statements. Machine reports include accepted mutation gaps, fingerprints and unproved refinements. For a machine using symmetry, also pass its original `symmetry` declaration alongside the report. Use `simulation`, `replay` and `protocol` with their reports to keep the samples and checks of actual code visible beside proofs. Only checks and boundaries you supply are included. An external service's name and justification cannot detect a change in its implementation.
+
 ## Invariants a world keeps
 
 Examples show that each behavior answers as its rows say. Some properties hold of a record only because the guards of several operations keep them together, and no single guard says so: a purchase order never receives more than it ordered because receiving checks what is open and changing the quantity checks what is received. Leave out either check and every example of each operation still passes, yet create, approve, issue, receive 3 of 8, then change the quantity to 2 reaches an order that has received more than it ordered.

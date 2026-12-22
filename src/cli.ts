@@ -43,6 +43,8 @@ import { explainMachine, renderExplanation } from "./explain.js";
 import { diagramData, diagramFlow, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
 import { wayTable } from "./way-table.js";
 import { exampleTable } from "./example-table.js";
+import { compareTrust } from "./evidence.js";
+import type { EvidenceReport } from "./evidence.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -925,6 +927,25 @@ function missingExport(error: unknown): never[] {
   throw error;
 }
 
+const trustCommand = defineCommand({
+  name: "trust",
+  description: "Print exported verification evidence and fail on new assumptions relative to a baseline",
+  args: z.object({
+    file: fileArg,
+    baseline: arg(z.string().optional(), { description: "JSON from a reviewed trust run" }),
+  }),
+  run: async args => {
+    const module = await tsImport(pathToFileURL(resolve(args.file)).href, import.meta.url);
+    const evidence = module.evidence as EvidenceReport | undefined;
+    if (evidence?.kind !== "verification-evidence" || !Array.isArray(evidence.checks) || !evidence.checks.length) {
+      throw new Error("Export evidence from verificationEvidence(...)");
+    }
+    const diff = compareTrust(evidence, args.baseline === undefined ? evidence : JSON.parse(readFileSync(args.baseline, "utf8")));
+    console.log(JSON.stringify(args.baseline === undefined ? evidence : { ...evidence, ...diff }, null, 2));
+    if (diff.added.length) throw new Error("New or changed assumptions need review");
+  },
+});
+
 const replCommand = defineCommand({
   name: "repl",
   description: "Keep a machine's state in a session and step it with the commands read from stdin",
@@ -971,6 +992,7 @@ export const cli = defineCommand({
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
     "run-machine": runMachineCommand,
+    trust: trustCommand,
     repl: replCommand,
   },
 });

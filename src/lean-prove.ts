@@ -21,7 +21,7 @@ export interface LeanOptions {
 }
 
 export type LeanProofResult =
-  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly signedZero: "not told apart"; readonly scope: string; readonly source: string }
+  | { readonly status: "proved"; readonly engine: "lean"; readonly axioms: readonly string[]; readonly assumptions: readonly string[]; readonly hypotheses?: readonly string[]; readonly signedZero: "not told apart"; readonly scope: string; readonly source: string }
   | { readonly status: "refuted"; readonly engine: "chisel"; readonly input: unknown; readonly left: unknown; readonly right: unknown }
   | { readonly status: "undetermined"; readonly reason: string; readonly source?: string };
 
@@ -660,7 +660,7 @@ function goalOf(left: unknown, right: unknown, scope: Scope): Goal {
 }
 
 // The statement that two models answer alike for every input the schema allows, in Lean.
-export function equivalenceSource(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
+export function equivalenceSource(left: unknown, right: unknown, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[]; hypotheses: readonly string[] } {
   const scope = newScope(schema);
   const goals = leafPairs(left, right).map(([x, y]) => goalOf(x, y, scope));
   const { binders, named, preamble, unpack, assumptions } = assemble(schema, scope);
@@ -670,7 +670,7 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
     : goals.length === 1 ? goals[0]!.proof(facts)
     : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof(facts)}`).join("\n")}`;
   const lemmas = goals.some(goal => goal.folded) ? FOLD_CONGRUENCE : "";
-  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${unpack}${proof}\n#print axioms equivalent\n`, assumptions };
+  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${unpack}${proof}\n#print axioms equivalent\n`, assumptions, hypotheses: named.map(item => item.prop) };
 }
 
 function run(lean: string, source: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly output: string; readonly missing: boolean }> {
@@ -703,7 +703,7 @@ type Checked = Extract<LeanProofResult, { status: "proved" | "undetermined" }>;
 
 // Asks Lean whether `source` is a proof, and reads what it says: a missing tool, a timeout, a failed proof search and a proof that rests on `sorry` are
 // all `undetermined`, never proved.
-async function checkSource(source: string, assumptions: readonly string[], options: LeanOptions): Promise<Checked> {
+async function checkSource(source: string, assumptions: readonly string[], options: LeanOptions, hypotheses: readonly string[] = []): Promise<Checked> {
   const result = await run(options.lean ?? process.env.CHISEL_LEAN ?? "lean", source, options.timeoutMs ?? 60000);
   if (result.missing) return { status: "undetermined", reason: "no lean executable was found (set options.lean or CHISEL_LEAN)", source };
   if (result.code === null) return { status: "undetermined", reason: `lean did not finish: ${result.output.trim().slice(0, 300)}`, source };
@@ -716,7 +716,7 @@ async function checkSource(source: string, assumptions: readonly string[], optio
   const axioms = /depends on axioms: \[([^\]]*)\]/.exec(result.output)?.[1]?.split(",").map(name => name.trim()).filter(Boolean)
     ?? (/does not depend on any axioms/.test(result.output) ? [] : undefined);
   if (axioms === undefined || axioms.includes("sorryAx")) return { status: "undetermined", reason: `lean accepted it with ${axioms === undefined ? "an unreadable axiom list" : "sorry"}`, source };
-  return { status: "proved", engine: "lean", axioms, assumptions, signedZero: "not told apart", scope: SCOPE, source };
+  return { status: "proved", engine: "lean", axioms, assumptions, hypotheses, signedZero: "not told apart", scope: SCOPE, source };
 }
 
 // The inputs of the schema chisel tries before asking Lean, each also with its zeros as -0.
@@ -747,7 +747,7 @@ export async function proveEquivalent(left: unknown, right: unknown, schema: Obj
     if (error instanceof Refusal) return { status: "undetermined", reason: `Lean has no translation of ${error.message}` };
     throw error;
   }
-  return checkSource(translated.source, translated.assumptions, options);
+  return checkSource(translated.source, translated.assumptions, options, translated.hypotheses);
 }
 
 // A property of models over every input of a schema, stated so that Lean proves it with no proof written by the user.
@@ -797,7 +797,7 @@ function withSelf<T>(binding: Binding, scope: Scope, run: () => T): T {
   try { return run(); } finally { scope.self = before; }
 }
 
-export function propertySource(property: Property, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[] } {
+export function propertySource(property: Property, schema: ObjectSchema<ObjectShape>): { source: string; assumptions: readonly string[]; hypotheses: readonly string[] } {
   const scope = newScope(schema);
   const element = (property.kind === "map" ? nodeOf(property.map) : property.kind === "fold" ? nodeOf(property.fold) : undefined);
   const extra: Hypothesis[] = [];
@@ -835,7 +835,7 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
   }
   const { binders, named, preamble, unpack, assumptions } = assemble(schema, scope, extra);
   const facts = (list: string) => factsOver(named, list);
-  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${unpack}${proof(facts)}\n#print axioms property\n`, assumptions };
+  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${unpack}${proof(facts)}\n#print axioms property\n`, assumptions, hypotheses: named.map(item => item.prop) };
 }
 
 export async function proveProperty(property: Property, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<PropertyResult> {
@@ -859,7 +859,7 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
     if (error instanceof Refusal) return { status: "undetermined", reason: `Lean has no translation of ${error.message}` };
     throw error;
   }
-  return checkSource(translated.source, translated.assumptions, options);
+  return checkSource(translated.source, translated.assumptions, options, translated.hypotheses);
 }
 
 // What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
