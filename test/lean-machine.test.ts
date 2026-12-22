@@ -12,7 +12,7 @@ const hasLean = spawnSync(lean, ["--version"]).status === 0;
 const withLean = (name: string, body: () => Promise<void>) => (hasLean ? it : it.skip)(name, body, 120_000);
 const nowhere = { lean: "/nonexistent/lean" };
 
-// Ten trillion values: past every `domainLimit` (so `checkMachine` cannot enumerate the state space) and past the 32 bits TLC reads (so the tla backend refuses it).
+// Ten trillion values: past every `domainLimit` (so `checkMachine` cannot enumerate the state space) and past the old proof backend’s 32-bit literal limit.
 const LIMIT = 10_000_000_000_000;
 const stock = (guard: number) => c.machine("stock", {
   state: c.int().min(0).max(LIMIT), command: c.boolean(), initial: [0],
@@ -68,7 +68,7 @@ describe("proveMachine with the Lean backend", () => {
   withLean("proves an invariant of an int field over ten trillion values without enumerating them", async () => {
     const specification = v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] });
     expect(v.checkMachine(specification).status).toBe("undetermined");
-    expect((await v.proveMachine(specification)).status).toBe("undetermined");
+    expect(await v.proveMachine(specification, nowhere)).toMatchObject({ status: "proved", engine: "smt" });
     const proof = await v.proveMachine(specification, { backend: "lean", lean });
     expect(proof).toMatchObject({ status: "proved", backend: "lean" });
     expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands", `at most ${LIMIT}`]);

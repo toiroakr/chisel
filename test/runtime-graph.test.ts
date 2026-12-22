@@ -15,7 +15,7 @@ describe("production import graph", () => {
   function expectRuntimeOnly(imports: ReadonlySet<string>): void {
     const normalized = [...imports].map(path => path.replaceAll("\\", "/").replace(/^\.\//, ""));
     for (const name of excluded) expect(normalized.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
-    for (const name of ["tla-ts", "@soasme/manyan", "zod", "@politty", "tsx"]) {
+    for (const name of ["@soasme/manyan", "z3-solver", "zod", "@politty", "tsx"]) {
       expect(normalized.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
     }
   }
@@ -31,7 +31,7 @@ describe("production import graph", () => {
     for (const name of [...excluded, "src/rule.ts", "src/model.ts", "src/schema.ts", "src/behavior.ts", "src/exact.ts", "src/equal.ts", "src/data.ts", "src/dependency.ts", "src/machine.ts", "src/protocol.ts", "src/conformance.ts"]) {
       expect(imports.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
     }
-    for (const name of ["decimal.js", "zod", "tla-ts", "@soasme/manyan", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
+    for (const name of ["decimal.js", "zod", "@soasme/manyan", "z3-solver", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
   });
 
   it.each(["a", "p"])("builds a decision from the function-based runtime (fixture %s, with and without a protocol) with no analysis, no protocol analysis and no recording harness", async fixture => {
@@ -39,7 +39,7 @@ describe("production import graph", () => {
     for (const name of [...excluded, "src/protocol.ts", "src/conformance.ts", "src/rule.ts", "src/model.ts", "src/behavior.ts", "src/machine.ts"]) {
       expect(imports.some(path => path === name || path.endsWith(`/${name}`)), name).toBe(false);
     }
-    for (const name of ["decimal.js", "zod", "tla-ts", "@soasme/manyan", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
+    for (const name of ["decimal.js", "zod", "@soasme/manyan", "z3-solver", "tsx"]) expect(imports.some(path => path.includes(`node_modules/${name}/`)), name).toBe(false);
   });
 
   it("excludes verification tools and TLA+ from the runtime entry", async () => {
@@ -70,7 +70,7 @@ describe("production import graph", () => {
 
   it("keeps the runtime entry within its size budget", async () => {
     const result = await build({ entryPoints: [resolve(import.meta.dirname, "../src/runtime.ts")], bundle: true, platform: "node", format: "esm",
-      write: false, external: ["temporal-spec", "tla-ts", "@soasme/manyan"] });
+      write: false, external: ["temporal-spec", "@soasme/manyan", "z3-solver"] });
     expect(result.outputFiles[0]!.text.length).toBeLessThan(165_000);
   });
 

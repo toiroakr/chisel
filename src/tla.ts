@@ -548,56 +548,95 @@ export interface InductiveProof {
   readonly status: "proved" | "undetermined";
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
+  readonly engine?: "manyan" | "smt" | "lean";
   readonly reason?: string;
   readonly induction?: InductionCounterexample;
 }
 
-// This is a universal inductive proof, not finite-state model checking. A
-// theorem is reported proved only when tla-ts discharges its obligation.
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: { readonly backend?: "tla"; readonly domainLimit?: number }): Promise<InductiveProof>;
-// `backend: "lean"` states the same obligations as Lean theorems over every value of the schemas (`src/lean-machine.ts`, loaded only then).
+// Finite induction runs the independent checker from *every* schema state
+// satisfying the invariants, not just the reachable states. Open domains go to SMT or Lean. The old "tla" spelling remains an
+// alias for the default to avoid breaking callers.
+export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt" };
+
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean"; readonly domainLimit?: number }) = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
-  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const listed = withStarts(specification, limit);
   if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };
   specification = listed.specification;
   const early = await inductionFirst(specification, options.domainLimit);
   if (early !== undefined) return early;
-  let source: string;
   const names = obligationNames(specification);
+  // The TLA module is diagnostic for the symbolic engines, not their input.
+  // Keep legacy refusals for the Lean fallback (notably unvalidated local
+  // constructions), but do not impose the TLA renderer's limitations on
+  // the independently typed SMT lowering.
+  let source: string | undefined;
+  let renderError: string | undefined;
   try { source = inductionToTla(specification); }
   catch (error) {
-    if (error instanceof SpecificationError) return { status: "undetermined", obligations: [], reason: error.message };
+    if (!(error instanceof SpecificationError)) throw error;
+    renderError = error.message;
+  }
+  const diagnostic = source === undefined ? {} : { source };
+  const unknown = (reason: string): InductiveProof => ({ status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), ...diagnostic, reason });
+  if (source !== undefined && options.backend !== "smt") {
+    const finite = await finiteInduction(specification, Math.min(limit, 1000));
+    if (finite === true) return { status: "proved", engine: "manyan", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
+    if (typeof finite === "string") return unknown(finite);
+  }
+  const smt = await (await import("./smt-machine.js")).proveMachineSmt(specification, options.timeoutMs);
+  if (smt?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
+  if (smt?.status === "undetermined") return unknown(smt.reason ?? "SMT proof did not finish");
+  if (options.backend === "smt") return unknown("The specification is outside the typed SMT fragment");
+  if (renderError !== undefined) return { status: "undetermined", obligations: [], reason: renderError };
+  const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
+  const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: true });
+  if (result.status !== "proved") return unknown(result.reason);
+  // Lean may introduce extra obligations (e.g. distinct keys for a paired
+  // transition). We require all of them to close, not just the public names.
+  if (!names.every(name => result.obligations.some(item => item.name === name && item.status === "proved"))) return unknown("Lean did not report every induction obligation");
+  return { status: "proved", engine: "lean", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
+}
+
+// Only a completely enumerated and completely validated domain can establish
+// a proof. The finite checker validates every pair reached from the
+// inductive hypotheses, including every state satisfying the invariants.
+// Any checker/translation limit falls back to universal proof, not success.
+async function finiteInduction<State, Command>(specification: MachineSpecification<State, Command>, limit: number): Promise<true | string | undefined> {
+  // Restrict the eager finite proof to small, uncomplicated schemas and
+  // cap the cross product; the symbolic engines handle larger domains.
+  const small = (schema: AnySchema): boolean => schema.kind === "object"
+    ? Object.keys((schema as ObjectSchema<ObjectShape>).shape).length > 0 && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(child => small(child as AnySchema))
+    : schema.kind === "array" ? small((schema as ArraySchema<unknown>).element as AnySchema)
+    : schema.kind === "optional" ? small((schema as OptionalSchema<unknown>).schema as AnySchema)
+      : ["boolean", "enum", "literal", "integer", "int64"].includes(schema.kind);
+  if (!small(specification.machine.state as AnySchema) || !small(specification.machine.command as AnySchema)) return undefined;
+  const states = domainOf(specification.machine.state as never, limit);
+  const commands = domainOf(specification.machine.command as never, limit);
+  if (!states.exhaustive || !commands.exhaustive || commands.values.length === 0 ||
+      states.values.length * commands.values.length > 2000) return undefined;
+  try {
+    const candidates = states.values.filter(state => specification.invariants.every(item => checks(item.holds, state)));
+    const initial = [...specification.machine.initial, ...candidates as State[]];
+    const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
+    const report = await checkMachineTla({
+      ...inductive, reaches: [], liveness: [], fair: [], strongFair: [],
+      machine: { ...specification.machine, initial },
+    }, { domainLimit: limit, validationLimit: VALIDATION_PAIR_LIMIT, maxCommands: 8 });
+    if (report.status === "held" && report.validation?.status === "validated") return true;
+    if (report.status === "broken" || report.status === "mismatch") {
+      const reason = report.reason === "TypeOK" || report.reason === "Plans" ? "state contract or emitted command violation" : report.reason ?? "violation";
+      return `Finite induction: ${reason}`;
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof SpecificationError || error instanceof EvaluationLimit) return undefined;
     throw error;
   }
-  let result: Awaited<ReturnType<typeof import("tla-ts").prove>>;
-  try { result = await (await import("tla-ts")).prove({ source }); }
-  catch (error) {
-    const reason = error instanceof RangeError && error.message === "Invalid string length"
-      ? "tla-ts could not write the range of an integer (±9007199254740991) into the proof it falls back to when its first backend does not discharge an obligation, so some obligation is probably not provable"
-      : error instanceof Error ? error.message : String(error);
-    return { status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), source, reason };
-  }
-  const theoremLines = source.split("\n").flatMap((line, index) => line.startsWith("THEOREM ") ? [index + 1] : []);
-  const grouped = names.map(() => [] as typeof result.obligations);
-  let unmatched = false;
-  for (const obligation of result.obligations) {
-    const line = Number(obligation.location.split(":")[0]);
-    const index = theoremLines.indexOf(line);
-    if (index < 0 || index >= grouped.length) unmatched = true;
-    else grouped[index]!.push(obligation);
-  }
-  const obligations = grouped.map((items, index) => {
-    const failed = items.find(item => item.status === "failed" || item.status === "unsupported");
-    return { name: names[index]!,
-      status: items.length > 0 && items.every(item => item.status === "proved" || item.status === "trivial") ? "proved" as const : "undetermined" as const,
-      ...(failed && "reason" in failed ? { reason: failed.reason } : {}),
-    };
-  });
-  return { status: !unmatched && theoremLines.length === names.length && result.missingProofCount === 0 && result.omittedProofCount === 0 && obligations.every(item => item.status === "proved") ? "proved" : "undetermined",
-    obligations, source };
 }
 
 // Rendering an induction module is independent of running a prover. Lean's
@@ -652,6 +691,7 @@ export function inductionToTla<State, Command>(specification: MachineSpecificati
 // on an obligation that has no proof, and it answers only "unknown" there.
 async function inductionFirst<State, Command>(specification: MachineSpecification<State, Command>, domainLimit: number | undefined): Promise<InductiveProof | undefined> {
   const limit = domainLimit ?? 300;
+  if (specification.invariants.length === 0) return undefined;
   let induction: InductionCounterexample | undefined;
   try {
     const found = checkMachine(specification, { domainLimit: limit, maxStates: limit });
@@ -689,7 +729,7 @@ function set(values: readonly string[]): string {
   return `{${values.join(", ")}}`;
 }
 
-// What the proof engine reads (tla-ts, which holds integers of any size) of a carried temporal count, past the 32 bits `tlaInteger` keeps for TLC.
+// Unbounded integer literals in the diagnostic induction module.
 const wide = (value: bigint): string => value < 0n ? `(${value})` : `${value}`;
 const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
@@ -703,8 +743,6 @@ export class Compiler {
   }
 
   private integer(value: number | bigint): string {
-    if (this.proving && (value < -2147483648 || value > 2147483647))
-      throw new SpecificationError(`TLA+ proof translation cannot represent the integer ${value}: TLC reads integers from -2147483648 to 2147483647. Use the Lean backend for wide proof literals`);
     return tlaInteger(value);
   }
 

@@ -6,7 +6,7 @@ const fixture = (name: string) => resolve(import.meta.dirname, "fixtures/profile
 
 async function bundled(name: string) {
   const result = await build({ entryPoints: [fixture(name)], bundle: true, platform: "node", format: "esm", write: false,
-    metafile: true, external: ["temporal-spec", "tla-ts", "@soasme/manyan"] });
+    metafile: true, external: ["temporal-spec", "@soasme/manyan", "z3-solver"] });
   const inputs = Object.entries(Object.values(result.metafile.outputs)[0]!.inputs).filter(([, used]) => used.bytesInOutput > 0).map(([path]) => path.replaceAll("\\", "/"));
   const text = result.outputFiles[0]!.text;
   return { text, size: text.length, has: (part: string) => inputs.some(path => path.includes(part)) };

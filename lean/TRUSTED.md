@@ -4,9 +4,9 @@ A theorem of `ChiselTla` says: *given* some hypotheses and a model, a property o
 trust for that to say something about `chisel` and about the answers of `tla-ts`. Each entry says what checks it and how far that check reaches.
 The details of every theorem are in [README.md](README.md).
 
-## Checker migration (in progress)
+## Checker migration
 
-The finite model checker is migrating from tla-ts to Manyan (issue #524). The historical results and limits below describe the original tla-ts oracle. The migrated oracle evaluated 32,267 translated vectors with Manyan 0.33.2 in strict mode: zero disagreements with the Lean TLA+ model, and 65,422 total vectors with zero disagreement with Chisel. The text validator checked 3,703 pairs (15 whole modules, 44 interleavings, 20 induction modules) with zero disagreements. The translator now refuses Boolean order when an operand field's kind is unknown, rather than relying on evaluation of a conjunction whose other operand is FALSE. The inductive proof backend is still tla-ts; Lean is an independent alternative.
+The finite model checker has migrated from tla-ts to Manyan (issue #524). The historical results and limits below describe the original tla-ts oracle. The migrated oracle evaluated 32,267 translated vectors with Manyan 0.33.2 in strict mode: zero disagreements with the Lean TLA+ model, and 65,422 total vectors with zero disagreement with Chisel. The text validator checked 3,703 pairs (15 whole modules, 44 interleavings, 20 induction modules) with zero disagreements. The translator now refuses Boolean order when an operand field's kind is unknown, rather than relying on evaluation of a conjunction whose other operand is FALSE. The inductive proof dispatcher now uses Manyan, Z3 and Lean; tla-ts is not a dependency. The SMT and Lean source lowerings and solver invocations are separate trust boundaries: see [proof backends](../docs/proof-backends.md). The historical TLA+ induction theorems below do not establish correctness of either new symbolic lowering.
 
 ## At a glance
 

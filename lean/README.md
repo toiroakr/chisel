@@ -1,5 +1,7 @@
 # ChiselTla
 
+> Migration note: references to tla-ts below describe the historical model and observations. The live evaluator is Manyan, and the default proof dispatcher uses Manyan, Z3 and Lean. This Lean development does not prove the independent SMT lowering. See [proof backends](../docs/proof-backends.md).
+
 A Lean 4 development proving that `src/tla.ts` translates a chisel machine to TLA+ faithfully. What it rests on (what is proved, what is checked by sampling or at run time, and what is trusted) is in [TRUSTED.md](TRUSTED.md).
 
 The model is in `ChiselTla/Core.lean` (the source semantics of `src/rule.ts` and `src/model.ts`, the TLA+ semantics, and the

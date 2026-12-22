@@ -1,5 +1,7 @@
 # Verifying a machine for every value in Lean (`proveMachine(spec, { backend: "lean" })`)
 
+> The comparison with tla-ts below is historical. The current default is Manyan for small finite induction, Z3 for the typed SMT fragment, and Lean for other supported proofs. See [proof backends](proof-backends.md).
+
 Issue #212 asked for what Quint's Veil backend does: an invariant proved for every value of the constants, with the proof checked by Lean, not by enumeration. This page records what the spike found and what the backend claims.
 
 ## What it does
