@@ -1,6 +1,7 @@
+import { InvalidInputError } from "./errors.js";
 import { invokeDependency } from "./dependency.js";
 import { DATA, isPromiseLike, snapshotValue } from "./data.js";
-import { interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
+import { CONSTANT_CASE, choicesOf, interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
 import type { Template, Translation } from "./model.js";
 import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "./single-input.js";
 import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
@@ -35,7 +36,7 @@ import {
   depsTerm,
   withDeps,
   termData,
-  rootsRead, positionOf, describeTerm,
+  pathsRead, rootsRead, positionOf, describeTerm,
 } from "./rule.js";
 import { conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
@@ -470,12 +471,31 @@ export function implement(
   for (const [decision, tags] of writtenTags) {
     const rules = decision as ImplementationCases<AnyBehavior>[string];
     if (rules.kind !== "model" || rules.runs === undefined) continue;
+    // Partial rules treat missing operands as satisfied. Table rows must
+    // therefore read required fields even without the optional check hooks.
+    for (const choice of choicesOf(rules.runs)) {
+      if (!choice.tableRows) continue;
+      for (const path of pathsRead(choice.condition)) {
+        if (path.length === 1 && path[0] === definition.input.discriminant && path[0] !== SINGLE_INPUT) continue;
+        for (const tag of tags) {
+          let field: Schema<unknown> = definition.input.variants[tag]!;
+          for (const key of path) {
+            const shape = field.kind === "object" ? (field as ObjectSchema<ObjectShape>).shape : undefined;
+            if (!shape || !Object.hasOwn(shape, key) || shape[key]!.kind === "optional") {
+              throw new SpecificationError(`Table condition requires a declared, required field at $.${path.join(".")}`);
+            }
+            field = shape[key]!;
+          }
+        }
+      }
+    }
+    const id = CONSTANT_CASE in rules ? `constant ${JSON.stringify(tags)}` : rules.id;
     let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
     const read = () => {
       if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
       return analysis ?? undefined;
     };
-    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id: rules.id, runs: rules.runs, otherwise: rules.otherwise }, {
+    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id, runs: rules.runs, otherwise: rules.otherwise }, {
       expression: { enumerable: true, get: () => read()?.expression ?? rules.expression },
       translate: { enumerable: true, get: () => read()?.translate },
       guards: { enumerable: true, get: () => read()?.guards ?? rules.guards },
@@ -566,10 +586,10 @@ export interface ArmTaken {
 
 export async function perform<B extends AnyBehavior>(
   implementation: Implementation<B>,
-  input: BehaviorInput<B>,
+  input: BehaviorInput<B> | (B extends { readonly scalarInput: infer I } ? Infer<I> : never),
   deps?: SuppliedDeps<B>,
 ): Promise<Answered<B>> {
-  return answeredBy(implementation, (await runTraced(implementation, input, deps)).execution);
+  return answeredBy(implementation, (await runTraced(implementation, input as BehaviorInput<B>, deps)).execution);
 }
 
 // perform with the effects kept, whether or not the behavior declares any.
@@ -683,9 +703,9 @@ async function runStages(
 
 function parsedInputOf(implementation: AnyImplementation, input: unknown): unknown {
   const definition = implementation.behavior;
-  const parsedInput = definition.input.parse(input);
+  const parsedInput = definition.input.parse("scalarInput" in definition && typeof input === "string" ? { value: input } : input);
   if (!parsedInput.success) {
-    throw new SpecificationError(formatIssues("Invalid input", parsedInput.issues));
+    throw new InvalidInputError(parsedInput.issues);
   }
   if (implementation.external !== undefined) {
     throw new SpecificationError(
@@ -738,7 +758,7 @@ export function refuseOlderKinds(implementation: AnyImplementation, seen = new S
 // validation, refusing an implementation whose answer would be a promise.
 export function performSync<B extends AnyBehavior>(
   implementation: Implementation<B>,
-  input: BehaviorInput<B>,
+  input: BehaviorInput<B> | (B extends { readonly scalarInput: infer I } ? Infer<I> : never),
   deps?: BehaviorDeps<B>,
 ): Answered<B> {
   return answeredBy(implementation, executeSync(implementation as AnyImplementation, input, deps));
