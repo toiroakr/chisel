@@ -21,6 +21,15 @@ const stock = (guard: number) => c.machine("stock", {
 const below = (bound: number) => c.invariant<number>(`at most ${bound}`, state => state.$lte(bound));
 
 describe("proveMachine with the Lean backend", () => {
+  withLean("proves an invariant for all signed 64-bit states, without enumeration", async () => {
+    const min = -9223372036854775808n, max = 9223372036854775807n;
+    const State = c.object({ n: c.int64().min(min).max(max) });
+    const machine = c.machine("wide counter", { state: State, command: c.boolean(), initial: [{ n: min }],
+      update: s => ({ state: { n: c.choose(s.n.$lt(max), c.arithmetic("add", s.n, 1n), s.n) } }) });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("bounded", s => s.n.$lte(max))] });
+    expect((await v.proveMachine(spec, { backend: "lean", lean })).status).toBe("proved");
+  });
+
   withLean("proves an invariant of an int field over ten trillion values without enumerating them", async () => {
     const specification = v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] });
     expect(v.checkMachine(specification).status).toBe("undetermined");
