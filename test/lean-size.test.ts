@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 
 async function sizes(name: string) {
   const entryPoints = [resolve(import.meta.dirname, "fixtures/lean", `${name}.ts`)];
-  const plain = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, external: ["temporal-spec", "@soasme/manyan", "z3-solver"] });
-  const minified = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, minify: true, external: ["temporal-spec", "@soasme/manyan", "z3-solver"] });
+  const plain = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, external: ["temporal-spec", "@soasme/manyan"] });
+  const minified = await build({ entryPoints, bundle: true, platform: "node", format: "esm", write: false, minify: true, external: ["temporal-spec", "@soasme/manyan"] });
   const code = minified.outputFiles[0]!.contents;
   return { plain: plain.outputFiles[0]!.text.length, minified: code.length, gzip: gzipSync(code).length, text: plain.outputFiles[0]!.text };
 }

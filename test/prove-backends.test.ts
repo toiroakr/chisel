@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+
+const noLean = { lean: "/nonexistent/lean" };
+
+describe("induction without tla-ts", () => {
+  it("proves a small finite domain without Lean", async () => {
+    const machine = c.machine("finite", { state: c.boolean(), command: c.boolean(), initial: [false],
+      update: state => ({ state }) });
+    const spec = v.specifyMachine(machine);
+    expect(await v.proveMachine(spec, noLean)).toMatchObject({ status: "proved", engine: "manyan" });
+    expect(await v.proveMachine(spec, { ...noLean, backend: "tla" })).toMatchObject({ status: "proved", engine: "manyan" });
+  });
+
+  it("proves a finite domain crossing the JavaScript safe integer limit without Lean", async () => {
+    const max = 9223372036854775807n;
+    const min = max - 2n;
+    const machine = c.machine("wide finite", { state: c.int64().min(min).max(max), command: c.boolean(), initial: [min],
+      update: state => ({ state: c.choose(state.$lt(max), c.arithmetic("add", state, 1n), state) }) });
+    expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "proved", engine: "manyan" });
+  });
+
+  it("finite induction does not require the emitted-command queue to terminate", async () => {
+    const machine = c.machine("emits again", { state: c.boolean(), command: c.boolean(), initial: [false],
+      update: (state, command) => ({ state, commands: [command] }) });
+    expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "proved", engine: "manyan" });
+  });
+
+  it("does not report a proof when the open domain requires unavailable Lean", async () => {
+    const machine = c.machine("open", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state }) });
+    expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "undetermined" });
+  });
+
+  it("does not erase null emitted-command lists, which the runtime refuses", async () => {
+    const machine = c.machine("bad command list", { state: c.int64(), command: c.boolean(), initial: [0n],
+      update: state => ({ state, commands: null }) as never });
+    const spec = v.specifyMachine(machine);
+    expect((await v.proveMachine(spec)).status).toBe("undetermined");
+    expect((await v.proveMachine(spec, { backend: "lean" })).status).not.toBe("proved");
+  });
+});

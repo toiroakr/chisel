@@ -25,7 +25,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: sudo apt-get install --yes --no-install-recommends graphviz
       - run: npm ci
-      # Complex induction obligations fall back to Lean; arithmetic and
+      # Complex induction obligations fall back to Lean;
       # finite proofs are also tested with a deliberately missing Lean.
       - name: Install Lean for induction regression tests
         env:

@@ -553,19 +553,19 @@ export interface InductiveProof {
   readonly status: "proved" | "undetermined";
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
-  readonly engine?: "manyan" | "smt" | "lean";
+  readonly engine?: "manyan" | "lean";
   readonly reason?: string;
   readonly induction?: InductionCounterexample;
 }
 
 // Finite induction runs the independent checker from *every* schema state
-// satisfying the invariants, not just the reachable states. Open domains go to SMT or Lean. The old "tla" spelling remains an
+// satisfying the invariants, not just the reachable states. Open domains go to Lean. The old "tla" spelling remains an
 // alias for the default to avoid breaking callers.
-export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt" };
+export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" };
 
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
   const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -575,10 +575,8 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   const early = await inductionFirst(specification, options.domainLimit);
   if (early !== undefined) return early;
   const names = obligationNames(specification);
-  // The TLA module is diagnostic for the symbolic engines, not their input.
-  // Keep legacy refusals for the Lean fallback (notably unvalidated local
-  // constructions), but do not impose the TLA renderer's limitations on
-  // the independently typed SMT lowering.
+  // The TLA module is diagnostic for Lean, not its input. Preserve legacy
+  // translation refusals, including unvalidated local constructions.
   let source: string | undefined;
   let renderError: string | undefined;
   try { source = inductionToTla(specification); }
@@ -588,15 +586,11 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   }
   const diagnostic = source === undefined ? {} : { source };
   const unknown = (reason: string): InductiveProof => ({ status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), ...diagnostic, reason });
-  if (source !== undefined && options.backend !== "smt") {
+  if (source !== undefined) {
     const finite = await finiteInduction(specification, Math.min(limit, 1000));
     if (finite === true) return { status: "proved", engine: "manyan", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
     if (typeof finite === "string") return unknown(finite);
   }
-  const smt = await (await import("./smt-machine.js")).proveMachineSmt(specification, options.timeoutMs);
-  if (smt?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
-  if (smt?.status === "undetermined") return unknown(smt.reason ?? "SMT proof did not finish");
-  if (options.backend === "smt") return unknown("The specification is outside the typed SMT fragment");
   if (renderError !== undefined) return { status: "undetermined", obligations: [], reason: renderError };
   const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
   const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: true });
@@ -901,7 +895,7 @@ export class Compiler {
       // so that TLA+ computes only what TypeScript computes; guard unsafe number intermediates.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       const numbers = this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
-      const bigints = !this.proving && this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
+      const bigints = this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
       if (symbol !== undefined && (numbers || bigints)) {
         // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
         const expression = `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;

@@ -28,6 +28,7 @@ describe("proveMachine with the Lean backend", () => {
       update: s => ({ state: { n: c.choose(s.n.$lt(max), c.arithmetic("add", s.n, 1n), s.n) } }) });
     const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("bounded", s => s.n.$lte(max))] });
     expect((await v.proveMachine(spec, { backend: "lean", lean })).status).toBe("proved");
+    expect(await v.proveMachine(spec, { lean })).toMatchObject({ status: "proved", engine: "lean" });
   });
 
   withLean("proves an initial sum case with omitted fields", async () => {
@@ -68,7 +69,8 @@ describe("proveMachine with the Lean backend", () => {
   withLean("proves an invariant of an int field over ten trillion values without enumerating them", async () => {
     const specification = v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] });
     expect(v.checkMachine(specification).status).toBe("undetermined");
-    expect(await v.proveMachine(specification, nowhere)).toMatchObject({ status: "proved", engine: "smt" });
+    expect(await v.proveMachine(specification, nowhere)).toMatchObject({ status: "undetermined" });
+    expect(await v.proveMachine(specification, { lean })).toMatchObject({ status: "proved", engine: "lean" });
     const proof = await v.proveMachine(specification, { backend: "lean", lean });
     expect(proof).toMatchObject({ status: "proved", backend: "lean" });
     expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands", `at most ${LIMIT}`]);
