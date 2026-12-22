@@ -31,11 +31,17 @@ export async function executeNative(request: Omit<NativeRequest, "kind" | "id">,
     await Promise.all([writeFile(join(directory, name + ".tla"), source), writeFile(join(directory, name + ".cfg"), config)]);
     signal?.throwIfAborted();
     const args = ["-strict", "-result", "chisel-result.json", name + ".tla"];
-    const result = await new Promise<{ status: number; output: string }>((resolve, reject) =>
-      execFile(binary, args, { cwd: directory, maxBuffer: 64 * 1024 * 1024, signal, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    let closed = Promise.resolve();
+    const completion = new Promise<{ status: number; output: string }>((resolve, reject) => {
+      const child = execFile(binary, args, { cwd: directory, maxBuffer: 64 * 1024 * 1024, signal, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
         if (error && typeof error.code !== "number") reject(error);
         else resolve({ status: error ? error.code as number : 0, output: stdout + stderr });
-      }));
+      });
+      // Abort may invoke execFile's callback before the actual OS child exit.
+      // Await close (including reaping and stdio cleanup) before removing files.
+      closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    });
+    const result = await completion.finally(() => closed);
     const bytes = await readFile(join(directory, "chisel-result.json")).catch(error => {
       if (error.code === "ENOENT") return undefined;
       throw error;
