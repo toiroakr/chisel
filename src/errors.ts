@@ -23,3 +23,10 @@ export class TodoDecision extends SpecificationError {
 export function todo(reason = "not decided yet"): { readonly kind: "todo"; readonly reason: string; readonly refuse: (behavior: string, variant: string) => TodoDecision } {
   return { kind: "todo", reason, refuse: (behavior, variant) => new TodoDecision(behavior, variant, reason) };
 }
+
+export class InvalidInputError extends SpecificationError {
+  constructor(readonly issues: readonly { readonly path: string; readonly message: string }[]) {
+    super(formatIssues("Invalid input", issues));
+    this.name = "InvalidInputError";
+  }
+}

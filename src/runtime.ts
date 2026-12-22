@@ -1,3 +1,5 @@
+export { decision, decide, table, otherwise, always } from "./decision.js";
+export { InvalidInputError } from "./errors.js";
 export { machine, effect, isMachine, runMachine, driveMachine, MachineFailure, MachineLimitError } from "./machine.js";
 export { mutant, mutationSite, site } from "./mutation-site.js";
 export type { Site } from "./mutation-site.js";

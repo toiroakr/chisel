@@ -95,6 +95,33 @@ export const cancelOrder = c.behavior("cancel-order", {
 });
 ```
 
+### Pure decisions and decision tables
+
+With `@toiroakr/chisel/full` or `@toiroakr/chisel/runtime`, declare and implement a pure decision in one call.
+
+```ts
+import * as c from "@toiroakr/chisel/full";
+
+const classify = c.decision("classify", {
+  input: c.object({ managed: c.boolean(), owner: c.enum(["workspace", "application"]) }),
+  result: c.enum(["own", "unmanaged", "conflict"]),
+  model: input => c.table(input, [
+    [{ managed: false }, "unmanaged"],
+    [{ owner: "workspace" }, "own"],
+    [c.otherwise, "conflict"],
+  ]),
+});
+
+c.decide(classify, { managed: true, owner: "workspace" }); // "own"
+c.verify(classify).tables; // /full only
+```
+
+The first matching row wins. Conditions can only read required input fields. Leave fields out to accept any value for those fields. A final `otherwise` is required. A table lowers to ordinary choices. For a table giving the entire result of a dependency-free case, `verify` reports an input reaching each row, including the fallback. A missing witness means `unreachable` only after exhaustive enumeration. Otherwise the row is `undetermined`.
+
+`decision` takes a plain object or an enum as its input schema. Pass enum values directly to `decide`, `perform` and `performSync`. The underlying behavior used for examples and analysis represents a scalar as `{ value }`. Use `implementation.behavior` to write examples. For a sum input, keep `behavior` and `implement`; a constant case can be written as `failed: c.always({ verdict: "keep" })`.
+
+`decide` accepts only effectless implementations. It throws `InvalidInputError` (a `SpecificationError` subclass) with validation issues for rejected inputs. Its message can include the rejected primitive value. Result and contract errors remain separate.
+
 ## 2. Generate unanswered examples
 
 ```sh

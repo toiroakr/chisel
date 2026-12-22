@@ -38,6 +38,7 @@ export interface ProofReport {
   readonly status: "verified" | "refuted" | "undetermined";
   readonly decisions: readonly ConstructionProof[];
   readonly mutants?: readonly MutantProof[];
+  readonly tables?: readonly DecisionTableCoverage[];
 }
 export interface VerifyOptions {
   readonly candidates?: number;
@@ -126,7 +127,9 @@ export function verify(implementation: AnyImplementation, options: VerifyOptions
   refuseOlderKinds(implementation);
   const { mutants, ...budgets } = options;
   if (mutants !== undefined && implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
-  const report = proved(implementation, budgets);
+  const checked = proved(implementation, budgets);
+  const tables = tableCoverage(implementation, budgets.candidates ?? 4096);
+  const report = tables.length ? { ...checked, tables } : checked;
   return mutants === undefined ? report : { ...report, mutants: mutantsOf(implementation, mutants, budgets) };
 }
 
@@ -716,4 +719,46 @@ function substitute(rule: Rule, template: unknown, bound: ReadonlySet<string> = 
     return parts.every((part): part is Rule => part !== undefined) ? { ...rule, rules: parts } : undefined;
   }
   return undefined;
+}
+
+export interface DecisionTableCoverage {
+  readonly variant: string;
+  readonly rows: readonly {
+    readonly row: number | "otherwise";
+    readonly status: "reached" | "unreachable" | "undetermined";
+    readonly input?: unknown;
+  }[];
+}
+
+// Only a table returning the entire result is entered on every input of its
+// case. Nested tables would need reachability data for the enclosing paths.
+function tableCoverage(implementation: AnyImplementation, limit: number): DecisionTableCoverage[] {
+  const definition = implementation.behavior;
+  if (Object.keys(definition.dependencies).length || implementation.pipeline) return [];
+  const tables: DecisionTableCoverage[] = [];
+  for (const [variant, body] of Object.entries(implementation.cases)) {
+    if (body.kind !== "model") continue;
+    const first = nodeOf((body.runs as { result?: unknown } | undefined)?.result);
+    if (first?.kind !== "choose" || !first.tableRows) continue;
+    const conditions: Rule[] = [];
+    let next = first as ReturnType<typeof nodeOf>;
+    while (conditions.length < first.tableRows && next?.kind === "choose") {
+      conditions.push(next.condition);
+      next = nodeOf(next.no);
+    }
+    if (conditions.length !== first.tableRows) continue;
+    const domain = domainOf(definition.input, limit, constantsOf(conditions), { signedZero: true });
+    const witnesses = new Map<number, unknown>();
+    for (const input of domain.values) {
+      if (tagOf(definition.input, input) !== variant) continue;
+      const selected = conditions.findIndex(rule => holds(rule, input));
+      if (!witnesses.has(selected)) witnesses.set(selected, input);
+    }
+    tables.push({ variant, rows: [...conditions.keys(), -1].map(index => ({
+      row: index < 0 ? "otherwise" : index + 1,
+      status: witnesses.has(index) ? "reached" : domain.exhaustive ? "unreachable" : "undetermined",
+      ...(witnesses.has(index) ? { input: witnesses.get(index) } : {}),
+    })) });
+  }
+  return tables;
 }
