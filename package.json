@@ -111,7 +111,7 @@
     "jsdom": "31.3.0",
     "mermaid": "12.4.1",
     "pkg-pr-new": "0.0.95",
-    "puppeteer-core": "26.1.0",
+    "puppeteer-core": "26.2.0",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
