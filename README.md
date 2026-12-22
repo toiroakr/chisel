@@ -446,6 +446,32 @@ Following Souther 0.5.0, a check also reports `walks`: every `fold` a model writ
 
 Any free-form `run` closure, including `action({ run })` and match handlers, may contain hidden branches and constructions. Declared guards still have coverage measurements, but `measures.constructions` is `undetermined`, so the specification cannot be certified. The same holds for a comparison inside `rules` that Chisel cannot draw a line from.
 
+## Checking a contract without running its implementation
+
+A shipping rule can allow free shipping for a total of 49 even when the implementation charges the right fee. An implication requires free shipping at 50 and above and leaves lower totals open. An equivalence (`iff`) also excludes free shipping below 50.
+
+```ts
+import * as c from "@toiroakr/chisel/full";
+import { shipping, rows } from "./examples/shipping.spec.js";
+
+c.checkContract(rows);                              // Must each example follow from the contract?
+c.analyzeContract(shipping, { deterministic: true }); // Does every input have exactly one result?
+c.mutateContract(rows);                             // Which changed clauses escape these examples?
+```
+
+`checkContract` needs only the example set. A row is `entailed` when at least one result is allowed and every allowed result matches the expectation. A `caseOf` expectation requires just that case. An alternative answer shows an underconstrained row. Invalid rows, unanswered rows, contradictions, counterexamples and incomplete searches all prevent success. An empty table entails no examples here.
+
+`analyzeContract` checks that each input admits a result. Ask for `deterministic` only when two valid results would be a bug. `mutateContract` requires an entailed table, removes clauses and changes comparisons and logical connectives. For compiled clauses from the root runtime, only whole-clause removal is tested. A gap is a change with an observable difference that the examples miss. See `difference.added` and `difference.removed` for witnesses. An empty run, an inconclusive change, an omitted change (past `maxMutants`, default 100) or a gap makes `complete` false.
+
+```sh
+chisel contract examples/shipping.spec.ts --deterministic --mutate
+chisel diff examples/shipping.spec.ts test/fixtures/weaker-shipping.spec.ts
+```
+
+Both commands print JSON. The first checks all examples supplied and exits 1 on any failed or incomplete check. With no examples it checks the domain alone unless mutation testing was requested. The second (`diffContracts(before, after)`) exits 1 if the proposed contract permits any new answer, including when it also forbids some old answers, or if the comparison is inconclusive. Strengthening alone passes the comparison. Run `contract` too to detect contradictory requirements. Select one behavior with `--behavior` when comparing files with several.
+
+These checks cover effectless behaviors without dependencies. The budget (`candidates`, CLI `--candidates`, default 4096) bounds each enumeration and the pairs checked in each search. Only exhaustive searches can establish a universal result. Comparison needs the same nonempty finite input and result domains on both sides. Neither the model nor production code is run.
+
 ## Postconditions and dependencies
 
 A behavior can state what it ensures of its answer, and declare the outside world it needs:

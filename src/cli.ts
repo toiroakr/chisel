@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { arg, defineCommand, runCommand as executeCommand } from "@politty/zod";
 import { tsImport } from "tsx/esm/api";
 import { z } from "zod";
+import { analyzeContract, checkContract, diffContracts, mutateContract } from "./contracts.js";
 import { isBehavior, performExecution, refuseOlderKinds } from "./behavior.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { decode, encode } from "./codec.js";
@@ -93,6 +94,54 @@ function pairOptions(args: { pairObligations?: number | undefined; pairCandidate
 
 const behaviorArg = arg(z.string().optional(), {
   description: "Only target the specification whose declared behavior name matches",
+});
+
+const contractArgs = {
+  file: fileArg,
+  behavior: behaviorArg,
+  candidates: arg(z.coerce.number().int().positive().default(4096), { description: "Maximum input and result pairs per search" }),
+};
+
+const contractCommand = defineCommand({
+  name: "contract",
+  description: "Check the results allowed by a pure behavior, independently of its implementation (JSON)",
+  args: z.object({
+    ...contractArgs,
+    deterministic: arg(z.boolean().default(false), { description: "Require a unique result for each valid input" }),
+    mutate: arg(z.boolean().default(false), { description: "Require the examples to detect changes to the contract" }),
+  }),
+  run: async args => {
+    const targets = await loadTargets(args.file, args.behavior, true);
+    const reports = targets.map(({ specification }) => {
+      const examples = specification.examples;
+      const analysis = analyzeContract(examples.behavior, args);
+      const checked = checkContract(examples, args);
+      const mutation = args.mutate && checked.entailed ? mutateContract(examples, args) : undefined;
+      return { ...analysis, examples: checked, mutation };
+    });
+    console.log(JSON.stringify(reports, jsonReplacer, 2));
+    if (reports.some(r => r.status !== "held" || (r.examples.rows.length && !r.examples.entailed) ||
+       (args.mutate && !r.mutation?.complete))) throw new Error("A contract check failed or was incomplete");
+  },
+});
+
+const diffCommand = defineCommand({
+  name: "diff",
+  description: "Compare two finite pure contracts (JSON). Fail on newly allowed answers or an incomplete comparison",
+  args: z.object({
+    ...contractArgs,
+    after: arg(z.string(), { positional: true, description: "File exporting the proposed behavior" }),
+  }),
+  run: async args => {
+    const pick = async (file: string) => {
+      const targets = await loadTargets(file, args.behavior, true);
+      if (targets.length !== 1) throw new Error("Select one contract with --behavior");
+      return targets[0]!.specification.examples.behavior;
+    };
+    const diff = diffContracts(await pick(args.file), await pick(args.after), args);
+    console.log(JSON.stringify(diff, jsonReplacer, 2));
+    if (diff.status !== "equivalent" && diff.status !== "strengthened") throw new Error("Contract comparison: " + diff.status);
+  },
 });
 
 const checkCommand = defineCommand({
@@ -959,6 +1008,8 @@ export const cli = defineCommand({
   description: "A toolkit for growing an executable business specification step by step",
   subCommands: {
     check: checkCommand,
+    contract: contractCommand,
+    diff: diffCommand,
     generate: generateCommand,
     run: runCommand,
     verify: verifyCommand,
