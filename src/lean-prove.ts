@@ -221,8 +221,37 @@ function proposition(rule: Rule, scope: Scope): string {
     case "compare": {
       // A plain number a decimal is compared with is the exact decimal it is written as (`0.5`), which is no integer.
       const plain = (value: unknown, other: Operand): Operand => typeof value === "number" && other.kind === "decimal" && Number.isFinite(value) ? { text: fraction(value, scope), kind: "decimal" } : operand(value, scope);
+      // A literal record with integer/Boolean fields and optional omissions has
+      // an exact product/Option representation. Do not coerce other literal
+      // shapes or normalize values as that would change deep equality. Zero
+      // is refused here: Lean Int does not distinguish 0 from -0.
+      const record = (value: unknown, other: unknown): Operand | undefined => {
+        if (value === null || typeof value !== "object" || isTerm(value) || nodeOf(value) !== undefined || Object.getPrototypeOf(value) !== Object.prototype || !isTerm(other)) return undefined;
+        const data = termData(other);
+        if (data.kind !== "position" || data.measure !== "value") return undefined;
+        const schema = place(data.path, data.measure, scope).schema;
+        if (schema.kind !== "object") return undefined;
+        const fields = fieldsOf(schema)!;
+        const values = value as Record<string, unknown>;
+        if (Reflect.ownKeys(values).some(key => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(values, key) || !fields.some(field => field.name === key))) return undefined;
+        for (const field of fields) {
+          const optional = field.schema.kind === "optional";
+          const child = optional ? field.schema.schema as AnySchema : field.schema;
+          if (child.kind !== "integer" && child.kind !== "boolean") return undefined;
+          if (!Object.hasOwn(values, field.name)) {
+            if (!optional) return undefined;
+            continue;
+          }
+          const item = values[field.name];
+          if (child.kind === "integer" ? typeof item !== "number" || !Number.isSafeInteger(item) || item === 0 : typeof item !== "boolean") return undefined;
+        }
+        return { text: constructed(schema, value, scope), kind: "other" };
+      };
+      const leftRecord = record(rule.left, rule.right), rightRecord = record(rule.right, rule.left);
       let left: Operand, right: Operand;
-      if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
+      if (leftRecord !== undefined) { left = leftRecord; right = operand(rule.right, scope); }
+      else if (rightRecord !== undefined) { left = operand(rule.left, scope); right = rightRecord; }
+      else if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
       else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
       else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
       for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
@@ -320,7 +349,7 @@ function foldParts(node: FoldNode, scope: Scope): { step: string; initial: strin
 }
 
 function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
-  if (schema.kind === "optional") return value === undefined ? "none" : `(some ${constructed(schema.schema, value, scope)})`;
+  if (schema.kind === "optional") return value === undefined ? `(none : ${tyText(schema)})` : `(some ${constructed(schema.schema, value, scope)})`;
   // A choice between values written out (a record, an object) is a choice of their Lean values; `expression` reads only numbers and places.
   const chosen = nodeOf(value);
   const written = (branch: unknown) => typeof branch === "object" && branch !== null && !isTerm(branch) && nodeOf(branch) === undefined;
@@ -339,7 +368,7 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
       if (schema.kind === "variants" && (typeof tag !== "string" || among === undefined)) return refuse("a constructed sum whose case is not written out");
       const parts = fields.map(field => {
         if (schema.kind === "variants" && field.name === schema.discriminant) return text(tag as string);
-        if (among !== undefined && !(field.name in among)) return "default";
+        if (among !== undefined && !(field.name in among)) return `(default : ${tyText(field.schema)})`;
         return constructed(among?.[field.name] ?? field.schema, record[field.name], scope);
       });
       return parts.length === 1 ? parts[0]! : `(${parts.join(", ")})`;
