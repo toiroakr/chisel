@@ -245,3 +245,17 @@ it("uses the protocol evaluator for both signs of zero", async () => {
   expect(verify(implementation).status).toBe("refuted");
   expect(verify(implementation, { candidates: 1 }).status).not.toBe("verified");
 });
+
+it("does not skip a call guarded by root equality at negative zero", () => {
+  const b = c.behavior("zero", {
+    input: c.object({ n: c.pipe(c.int(), c.min(0), c.max(0)) }), result: c.boolean(),
+    effects: c.variants("type", { remove: c.object({}) }),
+    protocol: c.protocol(p => [p.only("remove", i => c.eq(i.n, 0))]),
+  });
+  const implementation = c.implement(b, {
+    model: i => ({ result: true, effects: c.choose(c.eq(i.n, 0), [], [{ type: "remove" as const }]) }),
+  });
+  expect(() => c.performSync(implementation, { n: -0 })).toThrow(/Protocol/);
+  expect(verify(implementation).status).toBe("refuted");
+  expect(verify(implementation, { candidates: 1 }).status).toBe("undetermined");
+});

@@ -184,13 +184,22 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     const dependencyIssue = modelDependencyIssue(written, definition, [tag]);
     if (dependencyIssue) { decisions.push({ ...base, status: "undetermined", reason: dependencyIssue }); continue; }
     const calls = containsCalls(written);
-    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)), { signedZero: !!definition.protocol?.length || definition.ensures.some(clause => !!clause.holds) });
+    // A root model compiles its guards with the root runtime's equality. The
+    // stored closure belongs to the original expression, never to a mutant.
+    const compiled = (decision as { run?: (input: unknown) => unknown }).run;
+    const sensitive = compiled !== undefined && decision.guards.some(guard => mayCompareSignedZero(guard.condition));
+    if (sensitive && written !== decision.expression) {
+      decisions.push({ ...base, status: "undetermined", reason: "A changed root guard may distinguish signed zero" });
+      continue;
+    }
+    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)), { signedZero: sensitive || !!definition.protocol?.length || definition.ensures.some(clause => !!clause.holds) });
     let failed: ConstructionProof | undefined;
     for (const candidate of calls ? [] : domain.values) {
       const { input, deps } = candidate as { input: unknown; deps: unknown };
       if (tagOf(definition.input, input) !== tag) continue;
       try {
-        const execution = interpret(written, withDeps(input, Object.keys(definition.dependencies).length ? deps : undefined)) as { result: unknown; effects: readonly unknown[] };
+        const scope = withDeps(input, Object.keys(definition.dependencies).length ? deps : undefined);
+        const execution = (compiled && written === decision.expression ? compiled(scope) : interpret(written, scope)) as { result: unknown; effects: readonly unknown[] };
         const result = definition.result.parse(execution.result);
         if (!result.success) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message}`).join("; "));
         const effects = execution.effects ?? [];
@@ -211,6 +220,10 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     }
     if (failed) { decisions.push(failed); continue; }
     if (!calls && domain.exhaustive) { decisions.push({ ...base, status: "verified", reason: "Every valid input was checked, including intermediate constructions" }); continue; }
+    if (sensitive) {
+      decisions.push({ ...base, status: "undetermined", reason: "The symbolic search does not distinguish signed zero in root guards" });
+      continue;
+    }
     const scope = feasibilityScope(definition, tag);
     const budget = { remaining: ways };
     // Whether every way through `template` constructs what `checks` asks of it: the answer and the
