@@ -228,3 +228,20 @@ describe("a root protocol on a full behavior", () => {
     await expect(checkProtocol(empty, () => {})).rejects.toThrow(/no protocol rules/);
   });
 });
+
+it("uses the protocol evaluator for both signs of zero", async () => {
+  const b = full.behavior("zero", {
+    input: full.object({ n: full.int().min(0).max(0) }), result: full.boolean(),
+    effects: full.variants("type", { remove: full.object({}) }),
+    protocol: c.protocol(p => [p.only("remove", i => c.eq(i.n, 0))]),
+  });
+  const implementation = full.implement(b, {
+    model: () => ({ result: true, effects: [{ type: "remove" as const }] }),
+    controls: {},
+  });
+  expect(() => full.performSync(implementation, { n: -0 })).toThrow(/Protocol/);
+  const report = await checkProtocol(b, api => api.remove());
+  expect(report.failures.map(item => item.input)).toStrictEqual([{ n: -0 }]);
+  expect(verify(implementation).status).toBe("refuted");
+  expect(verify(implementation, { candidates: 1 }).status).not.toBe("verified");
+});

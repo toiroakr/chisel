@@ -1,8 +1,7 @@
 // Runs code that makes its calls itself (a function that lists, asks, then deletes) against what a behavior declares of those calls.
 import { SpecificationError, formatIssues } from "./errors.js";
-import { brokenProtocol } from "./protocol.js";
 import { constantsOf, domainOf } from "./domain.js";
-import { copyOf, holds } from "./rule.js";
+import { copyOf } from "./rule.js";
 import type { AnyBehavior, BehaviorInput } from "./behavior.js";
 import type { Tags, VariantOf } from "./schema.js";
 
@@ -45,7 +44,7 @@ export async function checkProtocol<B extends AnyBehavior>(
   const protocol = definition.protocol;
   if (!protocol?.length) throw new SpecificationError(`${definition.name} declares no protocol rules`);
   const coverage = options.coverage ? protocol.map(rule => ({ name: rule.name, triggered: 0 })) : undefined;
-  const domain = options.inputs === undefined ? domainOf(definition.input, options.candidates ?? 4096, constantsOf(protocol.flatMap(rule => (rule.kind === "only" ? [rule.rule] : [])))) : undefined;
+  const domain = options.inputs === undefined ? domainOf(definition.input, options.candidates ?? 4096, constantsOf(protocol.flatMap(rule => (rule.kind === "only" ? [rule.rule] : []))), { signedZero: true }) : undefined;
   const inputs = (options.inputs ?? domain!.values) as readonly BehaviorInput<B>[];
   if (!inputs.length) throw new SpecificationError("checkProtocol needs at least one input");
   const answers = (options.answers ?? {}) as Record<string, ((input: unknown, call: unknown) => unknown) | undefined>;
@@ -74,7 +73,7 @@ export async function checkProtocol<B extends AnyBehavior>(
       const rule = protocol[index]!;
       if (calls.includes(rule.kind === "before" ? rule.later : rule.effect)) row.triggered++;
     });
-    const unkept = undeclared === undefined ? brokenProtocol(protocol, calls, rule => holds(rule, { input: asked, value: undefined })) : undefined;
+    const unkept = undeclared === undefined ? protocol.find(rule => !rule.kept(calls, { input: asked, value: undefined })) : undefined;
     if (undeclared !== undefined) failures.push({ input: asked, calls, reason: undeclared });
     else if (unkept !== undefined) failures.push({ input: asked, calls, reason: `Protocol ${unkept.name} does not hold` });
   }

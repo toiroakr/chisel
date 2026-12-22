@@ -116,6 +116,7 @@ export interface EnsuresClause {
   readonly name: string;
   readonly cases: readonly string[] | undefined;
   readonly rule: Rule;
+  readonly holds?: (scope: unknown) => boolean;
 }
 
 type Answer<ResultSchema extends Schema<unknown>> = ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>;
@@ -433,7 +434,7 @@ export function brokenEnsures(
   return definition.ensures.find(
     clause =>
       (clause.cases === undefined || (tag !== undefined && clause.cases.includes(tag))) &&
-      !holds(clause.rule, { input, value: result }),
+      !(clause.holds?.({ input, value: result }) ?? holds(clause.rule, { input, value: result })),
   );
 }
 

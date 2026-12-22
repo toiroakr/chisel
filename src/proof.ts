@@ -184,7 +184,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     const dependencyIssue = modelDependencyIssue(written, definition, [tag]);
     if (dependencyIssue) { decisions.push({ ...base, status: "undetermined", reason: dependencyIssue }); continue; }
     const calls = containsCalls(written);
-    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)));
+    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)), { signedZero: !!definition.protocol?.length || definition.ensures.some(clause => !!clause.holds) });
     let failed: ConstructionProof | undefined;
     for (const candidate of calls ? [] : domain.values) {
       const { input, deps } = candidate as { input: unknown; deps: unknown };
@@ -201,7 +201,8 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         }
         const broken = brokenEnsures(definition, input, result.value);
         if (broken) throw new Error(`Ensures ${broken.name} does not hold`);
-        const unkept = brokenProtocol(definition.protocol, effects.map(effect => tagOf(definition.effects, effect) ?? ""), rule => holds(rule, { input, value: result.value }));
+        const calls = effects.map(effect => tagOf(definition.effects, effect) ?? "");
+        const unkept = definition.protocol?.find(rule => !rule.kept(calls, { input, value: result.value }));
         if (unkept) throw new Error(`Protocol ${unkept.name} does not hold`);
       } catch (error) {
         failed = { ...base, status: error instanceof EvaluationLimit ? "undetermined" : "refuted", reason: error instanceof Error ? error.message : String(error), ...(error instanceof EvaluationLimit ? {} : { counterexample: Object.keys(definition.dependencies).length ? { input, deps } : input }) };
@@ -228,7 +229,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
           const resultTag = isVariantsSchema(definition.result) ? tagOf(definition.result, execution.result) : undefined;
           if (clause.cases && resultTag !== undefined && !clause.cases.includes(resultTag)) continue;
           const rule = substitute(clause.rule, { input: positionTerm([], "value"), value: execution.result });
-          if (!rule || !provesRule(rule, prepared.scope, path.steps, candidates)) return false;
+          if (!rule || (clause.holds && mayCompareSignedZero(rule)) || !provesRule(rule, prepared.scope, path.steps, candidates)) return false;
         }
         if (checks.protocol !== undefined && checks.protocol.length > 0) {
           // A call whose kind cannot be read off the path is one the protocol cannot be proved of.
@@ -238,6 +239,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
           if (brokenProtocol(checks.protocol.filter(rule => rule.kind !== "only"), calls) !== undefined) return false;
           for (const rule of checks.protocol) {
             if (rule.kind !== "only" || !calls.includes(rule.effect)) continue;
+            if (mayCompareSignedZero(rule.rule)) return false;
             const condition = substitute(rule.rule, { input: positionTerm([], "value"), value: execution.result });
             if (!condition || !provesRule(condition, prepared.scope, path.steps, candidates)) return false;
           }
@@ -604,6 +606,23 @@ function mayBeAbsent(schema: AnySchema, path: readonly string[]): boolean {
 }
 function containsSymbolic(value: unknown): boolean {
   return isTerm(value) || nodeOf(value) !== undefined || childrenOf(value).some(containsSymbolic);
+}
+// The symbolic ordering identifies the two signs of zero. A root equality
+// with zero or another term needs concrete checking instead.
+function mayCompareSignedZero(rule: Rule): boolean {
+  switch (rule.kind) {
+    case "compare": {
+      if (rule.operator !== "==" && rule.operator !== "!=") return false;
+      if (rule.left === 0 || rule.right === 0) return true;
+      if (!isTerm(rule.left) || !isTerm(rule.right)) return false;
+      const a = positionData(rule.left), b = positionData(rule.right);
+      return !a || !b || a.measure !== b.measure || a.path.length !== b.path.length || a.path.some((key, i) => key !== b.path[i]);
+    }
+    case "and": case "or": return rule.rules.some(mayCompareSignedZero);
+    case "not": return mayCompareSignedZero(rule.rule);
+    case "all": case "any": return mayCompareSignedZero(rule.each);
+    default: return false;
+  }
 }
 function provesRule(rule: Rule, scope: AnySchema, steps: readonly Step[], limit: number): boolean {
   if (termPaths(rule).length === 0) return holds(rule, {});
