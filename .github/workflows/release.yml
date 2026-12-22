@@ -41,23 +41,11 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         run: npm ci
-      # npm publish runs prepublishOnly, including the induction regression
-      # suite that exercises Lean as the complex-proof fallback.
-      - name: Install Lean for prepublish checks
-        env:
-          LEAN_VERSION: "4.36.0"
-          LEAN_SHA256: "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
-        run: |
-          archive="lean-${LEAN_VERSION}-linux.tar.zst"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/$archive"
-          echo "${LEAN_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
-          tar --zstd -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/lean-${LEAN_VERSION}-linux/bin" >> "$GITHUB_PATH"
       - name: Create Release PR or Publish
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           version-script: npm run version-packages
-          publish-script: npm run release
+          publish-script: bash scripts/publish-ci.sh
           pr-title: "chore: release"
           commit-message: "chore: release"
           create-github-releases: true

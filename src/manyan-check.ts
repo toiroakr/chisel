@@ -18,34 +18,15 @@ interface RawResult {
   left: number | null;
 }
 
-// Native installations can use a single Manyan executable, while npm users
-// need no compiler, JVM or executable installation.
+// Prefer the pinned native binary on supported platforms. The bundled WASM
+// fallback is available for unsupported platforms and explicit comparisons.
 async function execute(name: string, source: string, config: string): Promise<{ status: number; output: string; bytes: Uint8Array | undefined }> {
-  const args = ["-strict", "-result", "chisel-result.json", name + ".tla"];
-  const binary = process.env.CHISEL_MANYAN;
-  if (binary === undefined) {
-    const { run } = await import("@soasme/manyan");
-    const result = await run(args, { files: { [name + ".tla"]: source, [name + ".cfg"]: config } });
-    return { status: result.status, output: result.output, bytes: result.files["chisel-result.json"] };
-  }
-  const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { execFile } = await import("node:child_process");
-  const directory = await mkdtemp(join(tmpdir(), "chisel-manyan-"));
-  try {
-    await Promise.all([writeFile(join(directory, name + ".tla"), source), writeFile(join(directory, name + ".cfg"), config)]);
-    const result = await new Promise<{ status: number; output: string }>((resolve, reject) =>
-      execFile(binary, args, { cwd: directory, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error && typeof error.code !== "number") reject(error);
-        else resolve({ status: error ? error.code as number : 0, output: stdout + stderr });
-      }));
-    const bytes = await readFile(join(directory, "chisel-result.json")).catch(error => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    return { ...result, bytes };
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  const { manyanBinary, runNative } = await import("./native-manyan.js");
+  const binary = await manyanBinary();
+  if (binary !== undefined) return runNative(name, source, config, binary);
+  const { run } = await import("@soasme/manyan");
+  const result = await run(["-strict", "-result", "chisel-result.json", name + ".tla"], { files: { [name + ".tla"]: source, [name + ".cfg"]: config } });
+  return { status: result.status, output: result.output, bytes: result.files["chisel-result.json"] };
 }
 
 export async function check(options: { source: string; config: string; onPrint?: (line: string) => void }): Promise<CheckResult> {

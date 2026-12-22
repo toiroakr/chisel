@@ -602,7 +602,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     return unknown(error.message);
   }
   const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
-  const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: true });
+  const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: options.search ?? true });
   if (result.status !== "proved") return unknown(result.reason);
   // Lean may introduce extra obligations (e.g. distinct keys for a paired
   // transition). We require all of them to close, not just the public names.

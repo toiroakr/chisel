@@ -350,18 +350,20 @@ function foldParts(node: FoldNode, scope: Scope): { step: string; initial: strin
 
 // Product encodings are positional. A term copied into a different record
 // shape is not a valid construction merely because Lean sees the same type.
-function sameConstructionShape(source: AnySchema, target: AnySchema): boolean {
+function sameConstructionShape(source: AnySchema, target: AnySchema, copied = false): boolean {
   if (source.kind === "object" && target.kind === "object") {
     const a = fieldsOf(source)!, b = fieldsOf(target)!;
-    return a.length === b.length && a.every((field, index) => field.name === b[index]!.name && sameConstructionShape(field.schema, b[index]!.schema));
+    return a.length === b.length && a.every((field, index) => field.name === b[index]!.name && sameConstructionShape(field.schema, b[index]!.schema, copied));
   }
   if (source.kind === "variants" && target.kind === "variants") {
     return source.discriminant === target.discriminant && source.variantTags.length === target.variantTags.length &&
-      source.variantTags.every((tag: string, i: number) => tag === target.variantTags[i] && sameConstructionShape(source.variants[tag], target.variants[tag]));
+      source.variantTags.every((tag: string, i: number) => tag === target.variantTags[i] && sameConstructionShape(source.variants[tag], target.variants[tag], copied));
   }
-  if (source.kind === "array" && target.kind === "array") return sameConstructionShape(source.element, target.element);
-  if (source.kind === "record" && target.kind === "record") return sameConstructionShape(source.value, target.value);
-  if (source.kind === "optional" && target.kind === "optional") return sameConstructionShape(source.schema, target.schema);
+  if (source.kind === "array" && target.kind === "array") return sameConstructionShape(source.element, target.element, copied);
+  if (source.kind === "record" && target.kind === "record") return sameConstructionShape(source.value, target.value, copied);
+  if (source.kind === "optional" && target.kind === "optional") return sameConstructionShape(source.schema, target.schema, copied);
+  // Optional and nested copies bypass parsing; a raw source is not NFC.
+  if (copied && source.kind === "rawString" && target.kind !== "rawString") return false;
   if (source.kind === "int64" || target.kind === "int64") return source.kind === target.kind;
   return kindOf(source) !== "other" && kindOf(source) === kindOf(target);
 }
@@ -372,7 +374,7 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
       const data = termData(value);
       if (data.kind === "position" && data.measure === "value") {
         const source = bindingAt(data.path, scope).schema;
-        if (source.kind === "optional") return sameConstructionShape(source, schema) ? expression(value, scope) : refuse("an optional copy whose schema shape differs from its destination");
+        if (source.kind === "optional") return sameConstructionShape(source, schema, true) ? expression(value, scope) : refuse("an optional copy whose schema shape differs from its destination");
       }
     }
     return value === undefined ? `(none : ${tyText(schema)})` : `(some ${constructed(schema.schema, value, scope)})`;
@@ -428,7 +430,11 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
     case "date": case "datetime": return refuse(refusedCalendar(schema.kind));
     case "decimal": return isDecimal(value) || (typeof value === "number" && Number.isFinite(value)) ? fraction(value, scope) : refuse("a constructed decimal that is not a decimal");
     case "rational": return isRational(value) ? fraction(value, scope) : refuse("a constructed rational that is not a rational");
-    case "literal": return typeof value !== typeof schema.value || (value === null) !== (schema.value === null) ? refuse("a constructed literal of the wrong kind") : value === null ? "()" : operand(value, scope).text;
+    case "literal": {
+      const actual = typeof value === "string" ? value.normalize("NFC") : value;
+      if (!Object.is(actual, schema.value) || Object.is(actual, -0)) return refuse("a constructed value that does not match its literal");
+      return actual === null ? "()" : operand(actual, scope).text;
+    }
     default: return refuse(`a constructed ${schema.kind}`);
   }
 }

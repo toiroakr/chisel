@@ -38,6 +38,13 @@ describe("induction without tla-ts", () => {
     expect(await v.proveMachine(spec, noLean)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("precondition") });
   });
 
+  it("validates command endings rather than unobservable intermediate writes", async () => {
+    const machine = c.machine("two writes", { state: c.boolean(), command: c.boolean(), initial: [false],
+      update: () => ({ effects: [c.effect<boolean>("first", true, { failure: false }), c.effect<boolean>("second", false, { failure: false })] }) });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<boolean>("false at boundaries", state => state.$eq(false))] });
+    expect(await v.proveMachine(spec, noLean)).toMatchObject({ status: "proved", engine: "manyan" });
+  });
+
   it("finite induction does not require the emitted-command queue to terminate", async () => {
     const machine = c.machine("emits again", { state: c.boolean(), command: c.boolean(), initial: [false],
       update: (state, command) => ({ state, commands: [command] }) });

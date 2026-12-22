@@ -34,7 +34,7 @@ partial def valEq : Val → Val → Bool
 structure Verdict where
   model : Bool
   chisel : Bool
-  /-- The model of TLA+ on the translated rule, and Manyan on the text the translator wrote (`none` where TLC refuses). -/
+  /-- The model of TLA+ on the translated rule, and Manyan on the text the translator wrote (`none` where Manyan cannot evaluate). -/
   tla : Option (Option Bool × Option Bool)
 
 /-- A vector of an expression: chisel's `interpret` gave a value or threw (`failed`), and the model gives `some` value or `none`. -/

@@ -194,10 +194,6 @@ export function validateFiniteInduction<State, Command>(
       let plan: EvaluatedCommand<State, Command>;
       try { plan = evaluateCommand(spec.machine, state, command); }
       catch { return "state contract or emitted command violation"; }
-      for (const value of plan.effects ?? []) {
-        const failed = holds(value.state) ?? (Object.hasOwn(value, "failure") ? holds(value.failure as State) : undefined);
-        if (failed !== undefined) return failed;
-      }
       const tag = Object.keys(spec.requires).length === 0 ? undefined : tagOf(spec.machine.command as never, command);
       for (const { after, stopped } of endings(state, plan, spec.crashes)) {
         const failed = holds(after);

@@ -72,7 +72,7 @@
     "schema"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
+    "build": "node scripts/vendor-manyan.mjs --all && tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
     "bench:machine": "tsx bench/model-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -88,7 +88,10 @@
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "release": "changeset publish",
-    "check:render": "node scripts/check-render.mjs"
+    "check:render": "node scripts/check-render.mjs",
+    "prepare:manyan": "node scripts/vendor-manyan.mjs",
+    "pretest": "npm run prepare:manyan",
+    "prepack": "node scripts/vendor-manyan.mjs --all"
   },
   "engines": {
     "node": "^22.22.0 || ^24.15.0 || >=26.0.0"

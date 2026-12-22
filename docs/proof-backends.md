@@ -4,7 +4,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 
 | Task | Engine | Additional installation |
 | --- | --- | --- |
-| TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | None with bundled WASM; optionally `CHISEL_MANYAN` |
+| TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | None with bundled native executable or WASM fallback; optionally `CHISEL_MANYAN` |
 | Small finite inductive domains | Manyan | Same |
 | Other supported universal induction | Lean 4 | A Lean toolchain (`CHISEL_LEAN` or `--lean`) |
 
@@ -17,7 +17,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 
 ## Trust and limitations
 
-- Manyan supports exact signed 64-bit arithmetic without a JVM. Its WASM build is bundled; native Manyan is written in C, not Go or Rust.
+- Manyan supports exact signed 64-bit arithmetic without a JVM. The published npm package bundles pinned Linux/macOS x64/arm64 executables, selected automatically, plus WASM for other platforms. Windows upstream builds require a Cygwin DLL and are not bundled. `CHISEL_MANYAN=wasm` forces WASM; a compatible absolute executable path overrides selection. Native Manyan is written in C, not Go or Rust. No network downloads occur when installing or running the package. From a source checkout run `npm run prepare:manyan` to prepare the host binary.
 - Open-domain proofs that previously needed no additional installation may now require Lean. This is an intentional migration limitation; when Lean is unavailable the proof is undetermined, never falsely successful.
 - The generated Lean source translation is not proved correct against the entire TypeScript runtime. The Lean development of the TLA translation concerns a different semantic model. Regression tests and independent finite translation validation complement it.
 - The default Lean fallback conservatively refuses explicit number operations whose intermediate safe-integer bounds cannot be established from the schema, and integer division whose exactness is not established. The existing explicit Lean backend retains its own mathematical interpretation.
