@@ -21,6 +21,23 @@ describe("induction without tla-ts", () => {
     expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "proved", engine: "manyan" });
   });
 
+  it("proves finite tagged commands including empty payloads without Lean", async () => {
+    const Command = c.variants("type", { open: c.object({}), close: c.object({}) });
+    const State = c.object({ open: c.boolean() });
+    const machine = c.machine("door", { state: State, command: Command, initial: [{ open: false }],
+      update: (_state, command) => ({ state: { open: c.choose(command.type.$eq("open"), true, false) } }) });
+    expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "proved", engine: "manyan" });
+  });
+
+  it("does not conflate signed-zero state changes when proving a forbidden command", async () => {
+    const State = c.object({ a: c.int().min(0).max(0), b: c.int().min(0).max(0) });
+    const Command = c.variants("type", { swap: c.object({}) });
+    const machine = c.machine("signed zero", { state: State, command: Command, initial: [{ a: 0, b: 0 }],
+      update: state => ({ state: { a: state.b, b: state.a } }) });
+    const spec = v.specifyMachine(machine, { requires: { swap: state => state.a.$ne(0) } });
+    expect(await v.proveMachine(spec, noLean)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("precondition") });
+  });
+
   it("finite induction does not require the emitted-command queue to terminate", async () => {
     const machine = c.machine("emits again", { state: c.boolean(), command: c.boolean(), initial: [false],
       update: (state, command) => ({ state, commands: [command] }) });

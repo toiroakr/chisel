@@ -7,7 +7,7 @@ import { childrenOf, nodeOf } from "./model.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
-import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
+import { validateFiniteInduction, validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import { checks } from "./world.js";
 import { EvaluationLimit } from "./exact.js";
@@ -618,7 +618,8 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
   // Restrict the eager finite proof to small, uncomplicated schemas and
   // cap the cross product; the symbolic engines handle larger domains.
   const small = (schema: AnySchema): boolean => schema.kind === "object"
-    ? Object.keys((schema as ObjectSchema<ObjectShape>).shape).length > 0 && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(child => small(child as AnySchema))
+    ? Object.values((schema as ObjectSchema<ObjectShape>).shape).every(child => small(child as AnySchema))
+    : schema.kind === "variants" ? Object.values((schema as AnyVariantsSchema).variants).every(child => small(child as AnySchema))
     : schema.kind === "array" ? small((schema as ArraySchema<unknown>).element as AnySchema)
     : schema.kind === "optional" ? small((schema as OptionalSchema<unknown>).schema as AnySchema)
       : ["boolean", "enum", "literal", "integer", "int64"].includes(schema.kind);
@@ -628,6 +629,12 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
   if (!states.exhaustive || !commands.exhaustive || commands.values.length === 0 ||
       states.values.length * commands.values.length > 2000) return undefined;
   try {
+    const signedStates = domainOf(specification.machine.state as never, limit, [], { signedZero: true });
+    const signedCommands = domainOf(specification.machine.command as never, limit, [], { signedZero: true });
+    if (!signedStates.exhaustive || !signedCommands.exhaustive || signedStates.values.length * signedCommands.values.length > 2000)
+      return "Finite induction: the signed-zero-aware domain exceeds the exhaustive validation budget";
+    const nativeViolation = validateFiniteInduction(specification, signedStates.values as State[], signedCommands.values as Command[]);
+    if (nativeViolation !== undefined) return `Finite induction: ${nativeViolation}`;
     const candidates = states.values.filter(state => specification.invariants.every(item => checks(item.holds, state)));
     const initial = [...specification.machine.initial, ...candidates as State[]];
     const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;

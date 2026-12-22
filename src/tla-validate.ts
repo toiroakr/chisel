@@ -176,6 +176,43 @@ function* endings<State, Command>(before: State, plan: EvaluatedCommand<State, C
   yield { after: current, stopped: false, died: false };
 }
 
+// The TLA+ encoding has only one zero. Before claiming finite induction,
+// additionally check the actual TypeScript inputs (including both signs of
+// zero) and every command boundary. This is a necessary guard, not a substitute
+// for the independent Manyan verdict.
+export function validateFiniteInduction<State, Command>(
+  spec: MachineSpecification<State, Command>, states: readonly State[], commands: readonly Command[],
+): string | undefined {
+  const holds = (state: State) => spec.invariants.find(item => !checks(item.holds, state))?.name;
+  for (const initial of spec.machine.initial) {
+    const failed = holds(initial);
+    if (failed !== undefined) return `initial: ${failed}`;
+  }
+  for (const state of states) {
+    if (holds(state) !== undefined) continue;
+    for (const command of commands) {
+      let plan: EvaluatedCommand<State, Command>;
+      try { plan = evaluateCommand(spec.machine, state, command); }
+      catch { return "state contract or emitted command violation"; }
+      for (const value of plan.effects ?? []) {
+        const failed = holds(value.state) ?? (Object.hasOwn(value, "failure") ? holds(value.failure as State) : undefined);
+        if (failed !== undefined) return failed;
+      }
+      const tag = Object.keys(spec.requires).length === 0 ? undefined : tagOf(spec.machine.command as never, command);
+      for (const { after, stopped } of endings(state, plan, spec.crashes)) {
+        const failed = holds(after);
+        if (failed !== undefined) return failed;
+        for (const transition of spec.transitions) {
+          if (refusedBy(transition, spec.name, state, after) !== undefined) return transition.name;
+        }
+        if (tag !== undefined && Object.hasOwn(spec.requires, tag) && preconditionFailure(spec.requires[tag], state, command, after, stopped) !== undefined)
+          return `${tag}: its precondition disagrees with whether it changes the state`;
+      }
+    }
+  }
+  return undefined;
+}
+
 type ModuleText<State, Command> = Pick<TlaModule, "source" | "goals" | "commands"> & { readonly concurrent?: ConcurrentInput<State, Command> };
 
 function lawChecks<State, Command>(

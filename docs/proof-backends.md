@@ -12,7 +12,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 
 ## What constitutes a proof?
 
-1. A finite check may prove induction only if both domains are exhaustive and every schema state satisfying the invariant is an initial state of the augmented check. The actual initial states are also checked. A valid reachability run alone is insufficient. The independent TLA+ translation must be fully validated, never sampled, and Manyan must complete successfully. The checked action is restricted to one step; emitted-command queue termination is not part of induction. Budget exhaustion is inconclusive.
+1. A finite check may prove induction only if both domains are exhaustive and every schema state satisfying the invariant is an initial state of the augmented check. The actual initial states are also checked. A valid reachability run alone is insufficient. The native validation also checks both signs of zero before collapsing them into TLA+ integers. The independent TLA+ translation must be fully validated, never sampled, and Manyan must complete successfully. The checked action is restricted to one step; emitted-command queue termination is not part of induction. Budget exhaustion is inconclusive.
 2. The existing Lean backend must close all generated theorems on Lean's standard axioms, including additional distinct-key obligations. A refusal, failed tactic, missing Lean executable, or extra axiom is not proof. The default result keeps the previous proved/undetermined shape; the explicit Lean backend exposes axiom and broken trace details.
 
 ## Trust and limitations
