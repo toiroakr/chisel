@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as full from "../src/index.js";
 import * as c from "../src/lean/index.js";
 import { checkProtocol, perform, verify } from "../src/index.js";
 
@@ -190,5 +191,40 @@ describe("code that makes its own calls, checked against the declaration", () =>
     expect(report.status).toBe("passed");
     expect(report.exhaustive).toBe(false);
     expect(report.checked).toBeGreaterThan(1);
+  });
+});
+
+
+describe("a root protocol on a full behavior", () => {
+  const definition = full.behavior("delete", {
+    input: full.object({ expired: full.boolean() }),
+    result: full.boolean(),
+    effects: full.variants("type", { check: full.object({}), remove: full.object({}) }),
+    protocol: c.protocol(rule => [
+      rule.before("check", "remove"),
+      rule.only("remove", input => c.eq(input.expired, true)),
+    ]),
+  });
+
+  it("enforces both the order and the condition on every input", async () => {
+    const bad = await checkProtocol(definition, api => api.remove());
+    expect(bad.status).toBe("failed");
+    expect(bad.failures).toHaveLength(2);
+    expect(bad.failures[0]!.reason).toMatch(/check before every remove/);
+    const second = await checkProtocol(definition, api => { api.check(); api.remove(); });
+    expect(second.failures.map(item => item.input)).toStrictEqual([{ expired: false }]);
+    const good = await checkProtocol(definition, (api, input) => {
+      api.check();
+      if (input.expired) api.remove();
+    }, { coverage: true });
+    expect(good.status).toBe("passed");
+    expect(good.coverage?.map(row => row.triggered)).toStrictEqual([1, 1]);
+    const idle = await checkProtocol(definition, () => {}, { coverage: true });
+    expect(idle.coverage?.map(row => row.triggered)).toStrictEqual([0, 0]);
+  });
+
+  it("does not certify a missing protocol", async () => {
+    const empty = full.behavior("empty", { input: full.object({}), result: full.boolean() });
+    await expect(checkProtocol(empty, () => {})).rejects.toThrow(/no protocol rules/);
   });
 });
