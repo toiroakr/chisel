@@ -4,6 +4,10 @@ A theorem of `ChiselTla` says: *given* some hypotheses and a model, a property o
 trust for that to say something about `chisel` and about the answers of `tla-ts`. Each entry says what checks it and how far that check reaches.
 The details of every theorem are in [README.md](README.md).
 
+## Checker migration (in progress)
+
+The finite model checker is migrating from tla-ts to Manyan (issue #524). The conformance results and limits below describe the original tla-ts oracle; they are not evidence of Manyan's agreement with the Lean model. The wide integer renderer, exact result decoding and the guards for unsafe number arithmetic require separate conformance checks. The inductive proof backend is still tla-ts.
+
 ## At a glance
 
 | Component | What it is | Why it stays trusted, or is a limit | What checks it at run time |

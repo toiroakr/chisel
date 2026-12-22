@@ -4,7 +4,7 @@ import { exploreInterleavings, type Joint } from "./interleave.js";
 // same inputs. Render the expected values independently of the compiler.
 import { SpecificationError } from "./behavior.js";
 import { listedStarts } from "./initial.js";
-import { check, formatValue } from "tla-ts";
+import { check, formatValue } from "./manyan-check.js";
 import { domainOf } from "./domain.js";
 import { EvaluationLimit } from "./exact.js";
 import { evaluateCommand } from "./machine.js";

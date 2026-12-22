@@ -62,10 +62,21 @@ describe("a decimal in a state is a count of units of its scale in TLA+", () => 
     expect(text).toContain("(10 * (state).items[j].amount) > 5");
   });
 
-  it("refuses a decimal constant whose unit count leaves 32 bits", async () => {
+  it("accepts a decimal constant whose unit count leaves 32 bits", async () => {
     const report = await v.checkMachineTla(resting("too many units", cents, [price("0.01")], [invariantOf("huge", s => s.price.$lt(D("30000000.00")))]));
-    expect(report.status).toBe("undetermined");
-    expect(JSON.stringify(report)).toContain("TLC reads integers");
+    expect(report.status).toBe("held");
+  });
+
+  it("preserves adjacent decimal units beyond the safe number range in a trace", async () => {
+    const State = c.object({ amount: c.decimal(2).min(D("90071992547409.92")).max(D("90071992547409.94")) });
+    const machine = c.machine("wide decimal", { state: State, command: c.boolean(), initial: [{ amount: D("90071992547409.92") }],
+      update: s => ({ state: { amount: c.choose(s.amount.$lt(D("90071992547409.94")), c.arithmetic("add", s.amount, D("0.01")), s.amount) } }) });
+    const spec = v.specifyMachine(machine, { invariants: [invariantOf("limit", s => s.amount.$lt(D("90071992547409.94")))] });
+    const report = await v.checkMachineTla(spec);
+    expect(report).toMatchObject({ status: "broken", reason: "limit", validation: { status: "validated" } });
+    expect(report.trace?.map(step => step.state)).toEqual([
+      "[amount |-> 9007199254740992]", "[amount |-> 9007199254740993]", "[amount |-> 9007199254740994]",
+    ]);
   });
 
   describe("a decimal written in an update", () => {

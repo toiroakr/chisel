@@ -105,8 +105,8 @@ describe("round and divide in a machine, against real TLC", () => {
       expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("quotient on its own");
     });
 
-    it("refuses a scale whose power of ten TLC cannot read, however large", () => {
-      for (const places of [10, 5000, 1_000_000]) {
+    it("refuses a scale whose power of ten exceeds the supported literal range, however large", () => {
+      for (const places of [19, 5000, 1_000_000]) {
         const declaration = c.machine("fine", { state: c.decimal(2).min(D("0")).max(D("1")), command: c.boolean(), initial: [D("0")], update: (state: any) => ({ state: c.round(state, places, "floor") }) as never });
         expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("cannot round to");
       }

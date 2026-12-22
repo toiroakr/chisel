@@ -1,5 +1,5 @@
 import { guarded, unguarded } from "./fixtures/interleave-shop.spec.js";
-import { check } from "tla-ts";
+import { check } from "../src/manyan-check.js";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";

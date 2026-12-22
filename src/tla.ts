@@ -1,4 +1,4 @@
-import { check as checkTla, formatValue, prove as proveTla } from "tla-ts";
+import { check as checkTla, formatValue } from "./manyan-check.js";
 import { withStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
@@ -43,7 +43,7 @@ export interface TlaModule {
 type Names = ReadonlyMap<string, string>;
 
 // Compiles the executable expression itself. No sampled transition table is
-// substituted for it: tla-ts evaluates Step and the invariant independently.
+// substituted for it: Manyan evaluates Step and the invariant independently.
 // What one command can do when each of its effects may fail: the state it ends in and the
 // commands it emits, for the run in which every effect succeeds and for the failure of each.
 // The outcomes of a command with effects: every effect succeeds, the failure of each effect, and with
@@ -91,7 +91,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     throw new SpecificationError("TLA+ translation requires finite, exhaustively enumerated state and command schemas");
   }
   if (commands.values.length === 0) throw new SpecificationError("TLA+ translation requires at least one command");
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   const name = moduleName("", machine.name);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const properties = machine.invariants.map((invariant, index) => ({
@@ -162,7 +162,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   return { name, source, config, states: states.values.length, commands: commands.values.length, ...goals };
 }
 
-// What tla-ts says when TLC stops on a value it cannot take, in the terms of the machine.
+// What the checker says when it stops on a value it cannot take, in the terms of the machine.
 function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
@@ -215,7 +215,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const trusted = report.status !== "mismatch" && module !== undefined && goals !== undefined && report.validation !== undefined;
   const run = async (config: string) => {
     try { return await checkTla({ source: module!.source, config }); }
-    catch (error) { return `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
+    catch (error) { return `Manyan could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
   };
   const effectful = hasEffect(machine.machine.update);
   const reached = await Promise.all(machine.reaches.map(async (goal, index) => {
@@ -245,7 +245,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
     return { name: goal.name, ...notes, status: "undetermined" as const, reason: result.status === "success"
       ? "The goal may hold between the effects of a command, which TLA+ does not step through; check the machine with checkMachine"
       : result.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
-        : `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}` };
+        : `Manyan could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}` };
   }));
   let result: TlaReport = reached.length === 0 ? report : { ...report, reached };
   if (machine.terminal !== undefined && report.status === "held") {
@@ -265,7 +265,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
         if (typeof quiet !== "string" && quiet.status !== "success") result = { ...result, status: "undetermined", reason: "terminal is not read for a command that emits commands: whether the state changes is only known once they have run; check the machine with checkMachine" };
         else if (typeof quiet === "string") result = { ...result, status: "undetermined", reason: quiet };
       } else result = { ...result, status: "undetermined", reason: found.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
-        : `tla-ts could not complete the check: ${explained(`${found.status}${found.failure ? `: ${found.failure.message}` : ""}`)}` };
+        : `Manyan could not complete the check: ${explained(`${found.status}${found.failure ? `: ${found.failure.message}` : ""}`)}` };
     }
   }
   return result;
@@ -314,7 +314,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, generatedStates: 0,
-    reason: `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
+    reason: `Manyan could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
   const validation = validated.validation;
   if (result.status === "success") return { status: "held", states: result.distinctStates, generatedStates: result.generatedStates, validation, module };
   if (result.status === "invariant-violation" && result.violation?.name === "Budget") return {
@@ -333,7 +333,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
         : result.violation?.name ?? "An invariant was violated",
     ...traceOf(result.violation), module };
   return { status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates, validation,
-    reason: `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
+    reason: `Manyan could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
 }
 
 // Copies of the machine as processes sharing one state (see `checkInterleavings`). Each copy keeps the
@@ -387,7 +387,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, module, ...seen,
-    reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
+    reason: `Manyan could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
   if (result.status === "success" && validated.validation.interleaving?.complete === false) {
     return { status: "undetermined", states: result.distinctStates, module, ...seen,
       reason: "The native interleaving graph could not be compared completely within the validation bounds" };
@@ -407,7 +407,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     reason: /^Inv\d+$/.test(violated) ? specification.invariants[Number(violated.slice(3))]?.name ?? violated
       : /^Trans\d+$/.test(violated) ? `${specification.name} moved the state in a way ${specification.transitions[Number(violated.slice(5))]?.name} does not allow` : violated };
   return { status: "undetermined", states: result.distinctStates, module, ...seen,
-    reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
+    reason: `Manyan could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
 }
 
 // The pairs the translation is compared on are drawn from the states reachable from the machine's initial states, which are the starts where the check runs from them.
@@ -425,7 +425,7 @@ function domainLines<State, Command>(specification: MachineSpecification<State, 
   const commands = domainOf(machine.command as never, limit);
   const states = domainOf(machine.state as never, limit);
   if (!commands.exhaustive || !states.exhaustive || commands.values.length === 0) return [];
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   return [`StateDomain == ${set(states.values.map(value => compiler.stateValue(value)))}`, `CommandDomain == ${set(commands.values.map(value => compiler.commandValue(value)))}`];
 }
 
@@ -446,7 +446,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const name = moduleName("Interleave", machine.name);
   const copies = options.copies.length;
@@ -614,8 +614,8 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     if (error instanceof SpecificationError) return { status: "undetermined", obligations: [], reason: error.message };
     throw error;
   }
-  let result: Awaited<ReturnType<typeof proveTla>>;
-  try { result = await proveTla({ source }); }
+  let result: Awaited<ReturnType<typeof import("tla-ts").prove>>;
+  try { result = await (await import("tla-ts")).prove({ source }); }
   catch (error) {
     const reason = error instanceof RangeError && error.message === "Invalid string length"
       ? "tla-ts could not write the range of an integer (±9007199254740991) into the proof it falls back to when its first backend does not discharge an obligation, so some obligation is probably not provable"
@@ -692,8 +692,14 @@ export class Compiler {
   private readonly strings = new Set<string>();
   private ranked = false;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
-  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {
+  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false, private readonly checkedArithmetic = false) {
     this.decimals = holdsDecimal(stateSchema) || holdsDecimal(commandSchema);
+  }
+
+  private integer(value: number | bigint): string {
+    if (this.proving && (value < -2147483648 || value > 2147483647))
+      throw new SpecificationError(`TLA+ proof translation cannot represent the integer ${value}: TLC reads integers from -2147483648 to 2147483647. Use the Lean backend for wide proof literals`);
+    return tlaInteger(value);
   }
 
   // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
@@ -730,7 +736,7 @@ export class Compiler {
         // TypeScript keeps a result of more places than the field only when its trailing digits are zero, and refuses it otherwise. The same count
         // is kept when the units divide, and where they do not TLC meets an empty CHOOSE, an evaluation error that leaves the check undetermined
         // rather than carrying on with a value TypeScript would not have.
-        const units = exact.text(exact.scale), step = tlaInteger(10n ** BigInt(exact.scale - stored));
+        const units = exact.text(exact.scale), step = this.integer(10n ** BigInt(exact.scale - stored));
         return `(IF (${units} % ${step}) = 0 THEN (${units} \\div ${step}) ELSE (CHOOSE refused \\in {} : TRUE))`;
       }
     }
@@ -817,13 +823,20 @@ export class Compiler {
         return `Append(${this.value(node.left, names)}, ${this.value(node.right, names, false, array.element as AnySchema)})`;
       }
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
-      // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
+      // so that TLA+ computes only what TypeScript computes; guard unsafe number intermediates.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
-      if (symbol !== undefined && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+      const numbers = this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
+      const bigints = !this.proving && this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
+      if (symbol !== undefined && (numbers || bigints)) {
         // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
-        return `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
+        const expression = `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
+        if (numbers && this.checkedArithmetic && this.operationMagnitude(node.operator, node.left, node.right, names) > 9007199254740991n) {
+          const result = `arithmetic${this.next++}`;
+          return `(LET ${result} == ${expression} IN IF ${result} >= -9007199254740991 /\\ ${result} <= 9007199254740991 THEN ${result} ELSE (CHOOSE refused \\in {} : TRUE))`;
+        }
+        return expression;
       }
-      if (node.operator === "divide" && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+      if (node.operator === "divide" && (numbers || bigints)) {
         // JavaScript divides to a fraction (7 / 2 is 3.5), which no integer holds, so only an exact quotient is written and TLC meets the rest as an
         // empty CHOOSE. `\div` floors and takes a negative divisor; a zero divisor is an evaluation error in TLC as `Division by zero` is a throw in TypeScript.
         const left = signed(this.value(node.left, names)), right = signed(this.value(node.right, names));
@@ -845,14 +858,14 @@ export class Compiler {
       return tlaString(folded);
     }
     if (typeof value === "boolean") return String(value).toUpperCase();
-    if (typeof value === "bigint") return tlaInteger(value);
+    if (typeof value === "bigint") return this.integer(value);
     // -0 and 0 are one integer to TLA+: a rule compares them as equal, so as an operand of a comparison it is written as 0 (not as the constant of `hasKey` or `includes`, which compare exactly). `deepEqual` tells them apart in an array or a record
     // and where a state is compared with the one before, so there a translation could not keep both.
     if (typeof value === "number" && Object.is(value, -0)) {
       if (this.nested > 0 || this.reading === 0) throw new SpecificationError("TLA+ translation cannot write negative zero except as an operand of a comparison: TLA+ has one zero, and TypeScript tells -0 from 0 inside an array or a record and when it compares a state with the one before");
       return "0";
     }
-    if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
+    if (typeof value === "number" && Number.isSafeInteger(value)) return this.integer(value);
     if (Array.isArray(value)) {
       const element = result ? undefined : elementTarget(target);
       return `<<${value.map(item => this.value(item, names, false, element)).join(", ")}>>`;
@@ -918,7 +931,7 @@ export class Compiler {
   private decimalValue(operand: unknown, names: Names): { scale: number; text: (at: number) => string } | undefined {
     if (isDecimal(operand)) {
       const digits = digitsOf(operand);
-      return digits === undefined ? undefined : { scale: digits.places, text: at => tlaInteger(unitsAt(digits, at)!) };
+      return digits === undefined ? undefined : { scale: digits.places, text: at => this.integer(unitsAt(digits, at)!) };
     }
     const node = nodeOf(operand);
     if (node?.kind === "operation" && node.operator === "round") return this.roundedValue(node, names);
@@ -930,7 +943,7 @@ export class Compiler {
         const scale = left.scale + right.scale;
         return { scale, text: at => {
           const product = `(${signed(left.text(left.scale))} * ${signed(right.text(right.scale))})`;
-          return at === scale ? product : `(${tlaInteger(10n ** BigInt(at - scale))} * ${product})`;
+          return at === scale ? product : `(${this.integer(10n ** BigInt(at - scale))} * ${product})`;
         } };
       }
       const symbol = node.operator === "add" ? "+" : "-";
@@ -954,15 +967,15 @@ export class Compiler {
   // other in `%`, and TypeScript's Rational keeps its denominator positive). A zero divisor, as a Rational refuses it, is an evaluation error in TLC.
   private roundedValue(node: { readonly left: unknown; readonly right: unknown; readonly mode?: string }, names: Names): { scale: number; text: (at: number) => string } {
     const scale = node.right as number, mode = node.mode ?? "half-even";
-    // 10^10 is past TLC's 32 bits, so a larger scale is refused here, before a power of ten is built that a very large scale would make a RangeError.
-    if (scale >= 10) throw new SpecificationError(`TLA+ translation cannot round to ${scale} places: 10^${scale} is past the integers TLC reads (32 bits)`);
+    // Bound powers of ten before exponentiation to avoid huge allocations.
+    if (scale >= (this.proving ? 10 : 19)) throw new SpecificationError(`TLA+ translation cannot round to ${scale} places: 10^${scale} is outside the signed 64-bit literal range`);
     const exact = (operand: unknown): { scale: number; text: string } => {
       const decimal = this.decimalValue(operand, names);
       if (decimal !== undefined) return { scale: decimal.scale, text: decimal.text(decimal.scale) };
       if (this.wholeNumber(operand, names)) return { scale: 0, text: this.value(operand, names) };
       throw new SpecificationError("TLA+ translation cannot preserve round of anything but a whole number or a decimal of a known scale, or the quotient of two such");
     };
-    const times = (text: string, places: number) => places === 0 ? signed(text) : `(${tlaInteger(10n ** BigInt(places))} * ${signed(text)})`;
+    const times = (text: string, places: number) => places === 0 ? signed(text) : `(${this.integer(10n ** BigInt(places))} * ${signed(text)})`;
     const inner = nodeOf(node.left);
     let numerator: string, denominator: string;
     if (inner?.kind === "operation" && inner.operator === "quotient") {
@@ -972,7 +985,7 @@ export class Compiler {
     } else {
       const value = exact(node.left);
       numerator = times(value.text, scale);
-      denominator = tlaInteger(10n ** BigInt(value.scale));
+      denominator = this.integer(10n ** BigInt(value.scale));
     }
     const [n, d, a, b, q, r] = ["n", "d", "a", "b", "q", "r"].map(name => `${name}${this.next++}`);
     const up = `(IF ${a} >= 0 THEN (${q} + 1) ELSE ${q})`, down = `(IF ${a} >= 0 THEN ${q} ELSE (${q} + 1))`;
@@ -981,7 +994,7 @@ export class Compiler {
       : `(IF (2 * ${r}) < ${b} THEN ${q} ELSE (IF (2 * ${r}) > ${b} THEN (${q} + 1) ELSE ${tie}))`;
     const text = `(LET ${n} == ${numerator} IN LET ${d} == ${denominator} IN LET ${a} == (IF ${d} < 0 THEN (0 - ${n}) ELSE ${n}) IN LET ${b} == (IF ${d} < 0 THEN (0 - ${d}) ELSE ${d}) IN `
       + `LET ${q} == (${a} \\div ${b}) IN LET ${r} == (${a} % ${b}) IN (IF ${r} = 0 THEN ${q} ELSE ${chosen}))`;
-    return { scale, text: at => at === scale ? text : `(${tlaInteger(10n ** BigInt(at - scale))} * ${text})` };
+    return { scale, text: at => at === scale ? text : `(${this.integer(10n ** BigInt(at - scale))} * ${text})` };
   }
 
   // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
@@ -997,6 +1010,62 @@ export class Compiler {
     const node = nodeOf(operand);
     if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply" || node.operator === "divide") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
+    return false;
+  }
+
+  // Keep the existing renderer's text for arithmetic that cannot exceed the
+  // safe number range. Otherwise guard every intermediate operation, even if
+  // its final result would return to the range (e.g. x*x - x*x).
+  private numberMagnitude(value: unknown, names: Names): bigint {
+    const unknown = 9007199254740992n;
+    const abs = (n: bigint) => n < 0n ? -n : n;
+    if (typeof value === "number" && Number.isSafeInteger(value)) return abs(BigInt(value));
+    if (isTerm(value)) {
+      const data = termData(value);
+      if (data.kind !== "position") return unknown;
+      const schema = this.schemaRead(data.path, names);
+      if (!schema) return unknown;
+      if (schema.kind === "literal") {
+        const literal = (schema as unknown as { value: unknown }).value;
+        return typeof literal === "number" && Number.isSafeInteger(literal) ? abs(BigInt(literal)) : unknown;
+      }
+      if (data.measure !== "length" && schema.kind !== "integer") return unknown;
+      const { lower, upper } = integralBounds(schema, data.measure);
+      if (!Number.isSafeInteger(lower) || upper === undefined || !Number.isSafeInteger(upper)) return unknown;
+      return BigInt(Math.max(Math.abs(lower), Math.abs(upper)));
+    }
+    const node = nodeOf(value);
+    if (node?.kind === "operation") return this.operationMagnitude(node.operator, node.left, node.right, names);
+    if (node?.kind === "choose") {
+      const yes = this.numberMagnitude(node.yes, names), no = this.numberMagnitude(node.no, names);
+      return yes > no ? yes : no;
+    }
+    return unknown;
+  }
+
+  private operationMagnitude(operator: string, left: unknown, right: unknown, names: Names): bigint {
+    const a = this.numberMagnitude(left, names), b = this.numberMagnitude(right, names);
+    if (operator === "add" || operator === "subtract") return a + b;
+    if (operator === "multiply") return a * b;
+    if (operator === "divide") return a; // only exact division by a nonzero integer
+    return 9007199254740992n;
+  }
+
+  // BigInt arithmetic must never be silently mixed with numbers. Unlike
+  // number arithmetic its intermediate values need not fit the safe range.
+  private wholeBigInt(operand: unknown, names: Names): boolean {
+    if (typeof operand === "bigint") return true;
+    const bigintSchema = (schema: AnySchema | undefined) =>
+      schema?.kind === "int64" || schema?.kind === "literal" && typeof (schema as unknown as { value: unknown }).value === "bigint";
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      if (data.kind === "linear") return false;
+      if (data.kind === "at") return !partsOfMeasureLength(data.measure) && bigintSchema(this.atLeaf(data, names));
+      return data.measure === "value" && bigintSchema(this.schemaRead(data.path, names));
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "operation") return ["add", "subtract", "multiply", "divide"].includes(node.operator) && this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
+    if (node?.kind === "choose") return this.wholeBigInt(node.yes, names) && this.wholeBigInt(node.no, names);
     return false;
   }
 
@@ -1276,19 +1345,19 @@ export class Compiler {
 
   // An operand counted in units: its scale, whether it is a decimal (or a number with places), and how it is written at a finer scale.
   private unitsOf(operand: unknown, names: Names): { scale: number; decimal: boolean; text: (scale: number) => string } | undefined {
-    const scaled = (text: string, scale: number) => (at: number) => at === scale ? text : `(${tlaInteger(10 ** (at - scale))} * ${text})`;
+    const scaled = (text: string, scale: number) => (at: number) => at === scale ? text : `(${this.integer(10n ** BigInt(at - scale))} * ${text})`;
     const constant = digitsOf(operand);
     if (constant !== undefined && !isTerm(operand)) {
-      return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, text: at => tlaInteger(unitsAt(constant, at)!) };
+      return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, text: at => this.integer(unitsAt(constant, at)!) };
     }
     if (!isTerm(operand)) return undefined;
     const data = termData(operand);
-    if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names)) ? { scale: 0, decimal: false, text: scale => `(${tlaInteger(10 ** scale)} * ${this.atParts(data, names).text})` } : undefined;
+    if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names)) ? { scale: 0, decimal: false, text: scale => `(${this.integer(10n ** BigInt(scale))} * ${this.atParts(data, names).text})` } : undefined;
     const positionScale = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
       if (measure === "length") return { scale: 0, decimal: false };
       const schema = this.schemaRead(path, names);
       if (schema === undefined && this.decimals) throw new SpecificationError(`TLA+ translation cannot tell the scale of ${["$", ...path].join(".")}, and the machine holds decimals: a decimal there would be compared in the wrong units`);
-      if (schema?.kind === "integer" || schema?.kind === "int64") return { scale: 0, decimal: false };
+      if (schema?.kind === "integer") return { scale: 0, decimal: false };
       if (schema?.kind === "decimal") {
         const scale = (schema as unknown as { scale: number | undefined }).scale;
         return scale === undefined ? undefined : { scale, decimal: true };
@@ -1309,8 +1378,8 @@ export class Compiler {
       text: at => `(${[...parts.map(({ part, found }) => {
         const weight = BigInt(part.coefficient as number) * 10n ** BigInt(at - found!.scale);
         const value = this.position(part.path, part.measure, names);
-        return weight === 1n ? value : `(${tlaInteger(weight)} * ${value})`;
-      }), tlaInteger(unitsAt(offset, at)!)].join(" + ")})`,
+        return weight === 1n ? value : `(${this.integer(weight)} * ${value})`;
+      }), this.integer(unitsAt(offset, at)!)].join(" + ")})`,
     };
   }
 
@@ -1411,11 +1480,11 @@ export class Compiler {
     if (data.kind === "at") return this.atParts(data, names).text;
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
-      const constant = tlaInteger(data.constant as number);
+      const constant = this.integer(data.constant as number);
       const parts = data.parts.map(part => {
         if (!Number.isSafeInteger(part.coefficient)) throw new SpecificationError("TLA+ translation requires integer coefficients");
         const value = this.position(part.path, part.measure, names);
-        return part.coefficient === 1 ? value : `(${tlaInteger(part.coefficient as number)} * ${value})`;
+        return part.coefficient === 1 ? value : `(${this.integer(part.coefficient as number)} * ${value})`;
       });
       return `(${[...parts, constant].join(" + ")})`;
     }
@@ -1521,9 +1590,9 @@ function fieldTarget(schema: AnySchema | undefined, key: string, literal: Record
   return undefined;
 }
 
-// TLC reads integers of 32 bits only.
+// Signed 64-bit literals; the checker uses wider intermediate arithmetic.
 function tlaInteger(value: number | bigint): string {
-  if (value >= 2147483648 || value <= -2147483649) throw new SpecificationError(`TLA+ translation cannot represent the integer ${value}: TLC reads integers from -2147483648 to 2147483647. Narrow the range of the field, or check the machine with checkMachine`);
+  if (BigInt(value) > 9223372036854775807n || BigInt(value) < -9223372036854775808n) throw new SpecificationError(`TLA+ translation cannot represent the integer ${value}: the supported range is -9223372036854775808 to 9223372036854775807. Narrow the range of the field, or check the machine with checkMachine`);
   return String(value);
 }
 

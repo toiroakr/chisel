@@ -90,7 +90,7 @@ describe("the translation is checked against the TypeScript it came from", () =>
     if (outcome.kind !== "mismatch") return;
     expect(outcome.mismatches[0]).toMatchObject({ what: "step", state: 1, command: true });
     expect(outcome.mismatches[0]!.expected).toBe("[state |-> 2, commands |-> <<>>]");
-    expect(outcome.mismatches[0]!.translated).toBe("[state |-> 1, commands |-> <<>>]");
+    expect(outcome.mismatches[0]!.translated).toBe("[commands |-> <<>>, state |-> 1]");
   });
 
   it("reports a mismatch as such, not as undetermined, and runs nothing else on it", async () => {
@@ -184,8 +184,8 @@ describe("what TLA+ cannot take is refused up front, with what to change", () =>
     v.specifyMachine(c.machine("limit", { state, command, initial: [initial], update: (s: any) => ({ state: s }) }), { invariants: [holdsOf("rule", invariant)] });
   const reason = async (spec: any) => { const report = await v.checkMachineTla(spec); expect(report.status).toBe("undetermined"); return report.reason ?? ""; };
 
-  it("an integer of 2^31 or more", async () => {
-    expect(await reason(stateMachine(c.int().min(2147483647).max(2147483648), 2147483647, s => s.$gt(0)))).toMatch(/cannot represent the integer 2147483648: TLC reads integers from -2147483648 to 2147483647/);
+  it("supports integers beyond 2^31", async () => {
+    expect(await v.checkMachineTla(stateMachine(c.int().min(2147483647).max(2147483648), 2147483647, s => s.$gt(0)))).toMatchObject({ status: "held" });
   });
   it("a string with a control character TLA+ has no escape for", async () => {
     expect(await reason(stateMachine(c.enum(["a\u0001b", "c"] as const), "c", s => s.$ne("a\u0001b")))).toMatch(/control character U\+0001 has no TLA\+ escape/);
