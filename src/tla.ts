@@ -565,52 +565,10 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   specification = listed.specification;
   const early = await inductionFirst(specification, options.domainLimit);
   if (early !== undefined) return early;
-  const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   let source: string;
-  const requiredTags = Object.keys(specification.requires);
   const names = obligationNames(specification);
-  try {
-    const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
-    const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
-    const stateOK = compiler.schema(machine.state as AnySchema, "s");
-    const commandOK = compiler.schema(machine.command as AnySchema, "c");
-    const invariants = machine.invariants.map((item, index) => ({ name: `Inv${index}`,
-      formula: compiler.atTheState(() => compiler.condition(item.holds, new Map(), "s")) }));
-    const assumption = ["StateOK(s)", "CommandOK(c)", ...invariants.map(item => `${item.name}(s)`)].join(" /\\ ");
-    const effectful = hasEffect(machine.update);
-    const defs = ["Step", ...(effectful ? ["Outcomes"] : []), "StateOK", "CommandOK", ...invariants.map(item => item.name)].join(", ");
-    const output = effectful ? "r" : "Step(s, c)";
-    const over = (body: string) => `\\A s, c: (${assumption}) => ${effectful ? `\\A r \\in Outcomes(s, c): ${body}` : body}`;
-    const transitions = machine.transitions.map(item => item.each
-      ? compiler.paired(item.holds, item.each, schemaAtPath(machine.state as never, item.each.path)?.kind, "s", `${output}.state`)
-      : compiler.condition(item.holds, new Map([["before", "s"], ["after", `${output}.state`]]), "s"));
-    const formulae = [
-      `\\A s: InitState(s) => (StateOK(s)${invariants.map(item => ` /\\ ${item.name}(s)`).join("")})`,
-      over(`StateOK(${output}.state)`),
-      over(`\\A i \\in 1..Len(${output}.commands): CommandOK(${output}.commands[i])`),
-      ...invariants.map(item => over(`${item.name}(${output}.state)`)),
-      ...transitions.map(formula => over(`(s = ${output}.state \\/ (${formula}))`)),
-      ...requiredTags.flatMap(tag => {
-        const pre = compiler.condition(specification.requires[tag], new Map([["state", "s"], ["command", "c"]]), "s");
-        const isTag = `c${access((machine.command as unknown as AnyVariantsSchema).discriminant)} = ${JSON.stringify(tag)}`;
-        const unchanged = unchangedFormula(machine.state as AnySchema, "s", `${output}.state`);
-        return [over(`(${isTag} => (${unchanged} \\/ (${pre})))`),
-          over(`(${isTag} => (${effectful ? `${output}.stopped \\/ ` : ""}~(${pre}) \\/ ~(${unchanged})))`)];
-      }),
-    ];
-    source = [
-      "---- MODULE ChiselInduction ----",
-      "EXTENDS Naturals, Integers, Sequences",
-      `Step(s, c) == ${step}`,
-      ...(effectful ? outcomesDefinition(specification.crashes) : []),
-      `StateOK(s) == ${stateOK}`,
-      `CommandOK(c) == ${commandOK}`,
-      `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.stateValue(value)))}`,
-      ...invariants.map(item => `${item.name}(s) == ${item.formula}`),
-      ...formulae.map((formula, index) => `THEOREM ${formula} PROOF BY DEF ${index === 0 ? `InitState, StateOK${invariants.map(item => `, ${item.name}`).join("")}` : defs}`),
-      "====",
-    ].join("\n");
-  } catch (error) {
+  try { source = inductionToTla(specification); }
+  catch (error) {
     if (error instanceof SpecificationError) return { status: "undetermined", obligations: [], reason: error.message };
     throw error;
   }
@@ -640,6 +598,54 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   });
   return { status: !unmatched && theoremLines.length === names.length && result.missingProofCount === 0 && result.omittedProofCount === 0 && obligations.every(item => item.status === "proved") ? "proved" : "undetermined",
     obligations, source };
+}
+
+// Rendering an induction module is independent of running a prover. Lean's
+// renderer conformance can check this text even for a non-inductive machine.
+export function inductionToTla<State, Command>(specification: MachineSpecification<State, Command>): string {
+  refuseAssumed(specification, "inductionToTla");
+  const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
+  const requiredTags = Object.keys(specification.requires);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
+  const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
+  const stateOK = compiler.schema(machine.state as AnySchema, "s");
+  const commandOK = compiler.schema(machine.command as AnySchema, "c");
+  const invariants = machine.invariants.map((item, index) => ({ name: `Inv${index}`,
+    formula: compiler.atTheState(() => compiler.condition(item.holds, new Map(), "s")) }));
+  const assumption = ["StateOK(s)", "CommandOK(c)", ...invariants.map(item => `${item.name}(s)`)].join(" /\\ ");
+  const effectful = hasEffect(machine.update);
+  const defs = ["Step", ...(effectful ? ["Outcomes"] : []), "StateOK", "CommandOK", ...invariants.map(item => item.name)].join(", ");
+  const output = effectful ? "r" : "Step(s, c)";
+  const over = (body: string) => `\\A s, c: (${assumption}) => ${effectful ? `\\A r \\in Outcomes(s, c): ${body}` : body}`;
+  const transitions = machine.transitions.map(item => item.each
+    ? compiler.paired(item.holds, item.each, schemaAtPath(machine.state as never, item.each.path)?.kind, "s", `${output}.state`)
+    : compiler.condition(item.holds, new Map([["before", "s"], ["after", `${output}.state`]]), "s"));
+  const formulae = [
+    `\\A s: InitState(s) => (StateOK(s)${invariants.map(item => ` /\\ ${item.name}(s)`).join("")})`,
+    over(`StateOK(${output}.state)`),
+    over(`\\A i \\in 1..Len(${output}.commands): CommandOK(${output}.commands[i])`),
+    ...invariants.map(item => over(`${item.name}(${output}.state)`)),
+    ...transitions.map(formula => over(`(s = ${output}.state \\/ (${formula}))`)),
+    ...requiredTags.flatMap(tag => {
+      const pre = compiler.condition(specification.requires[tag], new Map([["state", "s"], ["command", "c"]]), "s");
+      const isTag = `c${access((machine.command as unknown as AnyVariantsSchema).discriminant)} = ${JSON.stringify(tag)}`;
+      const unchanged = unchangedFormula(machine.state as AnySchema, "s", `${output}.state`);
+      return [over(`(${isTag} => (${unchanged} \\/ (${pre})))`),
+        over(`(${isTag} => (${effectful ? `${output}.stopped \\/ ` : ""}~(${pre}) \\/ ~(${unchanged})))`)];
+    }),
+  ];
+  return [
+    "---- MODULE ChiselInduction ----",
+    "EXTENDS Naturals, Integers, Sequences",
+    `Step(s, c) == ${step}`,
+    ...(effectful ? outcomesDefinition(specification.crashes) : []),
+    `StateOK(s) == ${stateOK}`,
+    `CommandOK(c) == ${commandOK}`,
+    `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.stateValue(value)))}`,
+    ...invariants.map(item => `${item.name}(s) == ${item.formula}`),
+    ...formulae.map((formula, index) => `THEOREM ${formula} PROOF BY DEF ${index === 0 ? `InitState, StateOK${invariants.map(item => `, ${item.name}`).join("")}` : defs}`),
+    "====",
+  ].join("\n");
 }
 
 // The machine can look for a state that keeps the invariants and a command that breaks one over its finite domains; asking the prover first would spend minutes
@@ -786,12 +792,37 @@ export class Compiler {
       const initial = this.value(node.initial, names, false, node.output as AnySchema);
       const operator = `local${this.next++}`, accumulator = `local${this.next++}`, index = `index${this.next++}`;
       const inner = new Map([...names, [node.name, `${sequence}[${index}]`], [node.accumulator, accumulator]]);
+      const initialBound = this.numberMagnitude(node.initial, names);
+      const magnitudes = [node.name, node.accumulator].map(name => [name, this.localMagnitudes.get(name)] as const);
+      for (const [name] of magnitudes) this.localMagnitudes.delete(name);
       const outers = [node.name, node.accumulator].map(name => [name, this.locals.get(name)] as const);
       this.locals.set(node.name, node.element as AnySchema);
       this.locals.set(node.accumulator, node.output as AnySchema);
       try {
         if (!this.foldKind(node.initial, kind as "integer" | "boolean", names) || !this.foldKind(node.body, kind as "integer" | "boolean", inner)) {
           throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
+        }
+        // A simple additive fold over a bounded array has a bounded accumulator,
+        // even when its accumulator schema is an unbounded integer. Establish
+        // this before rendering the step, so needless overflow guards do not
+        // change the already-certified small-integer renderer.
+        const operation = nodeOf(node.body);
+        if (kind === "integer" && operation?.kind === "operation" && ["add", "subtract"].includes(operation.operator)) {
+          const isAccumulator = (value: unknown) => isTerm(value) && (() => {
+            const term = termData(value);
+            return term.kind === "position" && term.measure === "value" && term.path.length === 1 && term.path[0] === node.accumulator;
+          })();
+          const isElement = (value: unknown) => isTerm(value) && (() => {
+            const term = termData(value);
+            return term.kind === "position" && term.path.length === 1 && term.path[0] === node.name && term.measure === "value";
+          })();
+          const item = isAccumulator(operation.left) && isElement(operation.right) ? operation.right
+            : isAccumulator(operation.right) && isElement(operation.left) ? operation.left : undefined;
+          const bound = integralBounds(array as AnySchema, "length").upper;
+          if (item !== undefined && bound !== undefined && Number.isSafeInteger(bound) && bound >= 0) {
+            const itemBound = this.numberMagnitude(item, inner);
+            this.localMagnitudes.set(node.accumulator, initialBound + BigInt(bound) * itemBound);
+          }
         }
         const body = this.value(node.body, inner, false, node.output as AnySchema);
         const outerSelf = this.selfSchema;
@@ -803,6 +834,7 @@ export class Compiler {
         const guarded = (rest: string) => checks.length === 0 ? rest : `IF (${checks.join(" /\\ ")}) THEN ${rest} ELSE (CHOOSE refused \\in {} : TRUE)`;
         return `(LET RECURSIVE ${operator}(_, _) ${operator}(${accumulator}, ${index}) == ${guarded(`IF (${index} > Len(${sequence})) THEN ${accumulator} ELSE ${operator}(${body}, (${index} + 1))`)} IN ${operator}(${initial}, 1))`;
       } finally {
+        for (const [name, magnitude] of magnitudes) if (magnitude === undefined) this.localMagnitudes.delete(name); else this.localMagnitudes.set(name, magnitude);
         for (const [name, outer] of outers) if (outer === undefined) this.locals.delete(name); else this.locals.set(name, outer);
       }
     }
@@ -1016,6 +1048,8 @@ export class Compiler {
   // Keep the existing renderer's text for arithmetic that cannot exceed the
   // safe number range. Otherwise guard every intermediate operation, even if
   // its final result would return to the range (e.g. x*x - x*x).
+  private readonly localMagnitudes = new Map<string, bigint>();
+
   private numberMagnitude(value: unknown, names: Names): bigint {
     const unknown = 9007199254740992n;
     const abs = (n: bigint) => n < 0n ? -n : n;
@@ -1023,6 +1057,10 @@ export class Compiler {
     if (isTerm(value)) {
       const data = termData(value);
       if (data.kind !== "position") return unknown;
+      if (data.path.length === 1 && data.measure === "value" && names.has(data.path[0]!)) {
+        const magnitude = this.localMagnitudes.get(data.path[0]!);
+        if (magnitude !== undefined) return magnitude;
+      }
       const schema = this.schemaRead(data.path, names);
       if (!schema) return unknown;
       if (schema.kind === "literal") {
@@ -1410,6 +1448,8 @@ export class Compiler {
       if (kinds.some(kind => kind !== first || !(first === "integer" || (!this.proving && (first === "text" || first === "boolean"))))) {
         throw new SpecificationError(`TLA+ translation cannot order ${left ?? "a value"} with ${right ?? "a value"} by ${rule.operator}: it orders integers, strings, enums and booleans of one kind. Compare with == or !=`);
       }
+      if (first === "boolean" && (left === undefined || right === undefined))
+        throw new SpecificationError("TLA+ translation cannot order a Boolean with an operand whose field kind is unknown or absent");
       if (first === "text" || first === "boolean") order = first;
     }
     const sequenceOrRecord = (kind: string | undefined) => kind === "array" || kind === "object" || kind === "variants";

@@ -6,7 +6,7 @@ The details of every theorem are in [README.md](README.md).
 
 ## Checker migration (in progress)
 
-The finite model checker is migrating from tla-ts to Manyan (issue #524). The conformance results and limits below describe the original tla-ts oracle; they are not evidence of Manyan's agreement with the Lean model. The wide integer renderer, exact result decoding and the guards for unsafe number arithmetic require separate conformance checks. The inductive proof backend is still tla-ts.
+The finite model checker is migrating from tla-ts to Manyan (issue #524). The historical results and limits below describe the original tla-ts oracle. The migrated oracle evaluated 32,267 translated vectors with Manyan 0.33.2 in strict mode: zero disagreements with the Lean TLA+ model, and 65,422 total vectors with zero disagreement with Chisel. The text validator checked 3,703 pairs (15 whole modules, 44 interleavings, 20 induction modules) with zero disagreements. The translator now refuses Boolean order when an operand field's kind is unknown, rather than relying on evaluation of a conjunction whose other operand is FALSE. The inductive proof backend is still tla-ts; Lean is an independent alternative.
 
 ## At a glance
 

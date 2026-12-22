@@ -190,6 +190,9 @@ describe("what TLA+ cannot take is refused up front, with what to change", () =>
   it("a string with a control character TLA+ has no escape for", async () => {
     expect(await reason(stateMachine(c.enum(["a\u0001b", "c"] as const), "c", s => s.$ne("a\u0001b")))).toMatch(/control character U\+0001 has no TLA\+ escape/);
   });
+  it("refuses Boolean ordering against an undeclared field rather than silently returning false", async () => {
+    expect(await reason(stateMachine(c.object({ flag: B }), { flag: true }, s => s.flag.$lt(s.missing)))).toContain("operand whose field kind is unknown or absent");
+  });
   it("an ordering of values of two kinds, or of what has no order", async () => {
     expect(await reason(stateMachine(c.enum(["a", "b"] as const), "a", s => s.$lt(1)))).toMatch(/cannot order enum with integer by </);
     expect(await reason(stateMachine(B, false, s => s.$gt(1)))).toMatch(/cannot order boolean with integer by >/);
