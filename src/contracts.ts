@@ -1,11 +1,12 @@
 // The relation between inputs and results, independent of any implementation.
-import { brokenEnsures, isCaseOnly, isTodo } from "./behavior.js";
+import { isCaseOnly, isTodo } from "./behavior.js";
 import type { AnyBehavior } from "./behavior.js";
 import { constantsOf, domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { SpecificationError } from "./errors.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { ExampleSet } from "./specification.js";
+import { holds } from "./rule.js";
 import type { Rule, Operator } from "./rule.js";
 
 export interface ContractOptions {
@@ -42,8 +43,16 @@ function domains(definition: AnyBehavior, limit: number) {
   };
 }
 
-const allows = (behavior: AnyBehavior, input: unknown, result: unknown) =>
-  brokenEnsures(behavior, input, result) === undefined;
+const compiled = (clause: AnyBehavior["ensures"][number]) =>
+  (clause as { holds?: (scope: unknown) => boolean }).holds;
+
+function allows(behavior: AnyBehavior, input: unknown, result: unknown): boolean {
+  const tag = isVariantsSchema(behavior.result) ? tagOf(behavior.result, result) : undefined;
+  const scope = { input, value: result };
+  return behavior.ensures.every(clause =>
+    (clause.cases !== undefined && (tag === undefined || !clause.cases.includes(tag))) ||
+    (compiled(clause)?.(scope) ?? holds(clause.rule, scope)));
+}
 
 // An empty set of allowed outputs must never prove a row by vacuous implication.
 export function checkContract<B extends AnyBehavior>(examples: ExampleSet<B>, options: ContractOptions = {}) {
@@ -69,17 +78,20 @@ export function checkContract<B extends AnyBehavior>(examples: ExampleSet<B>, op
       rejected = !allows(definition, input.value, parsed.value);
     }
     const detail = { ...row, expected };
-    let found = false;
+    let found = !isCaseOnly(expected) && !rejected;
+    let other: { alternative: unknown } | undefined;
+    let exhaustive = results.exhaustive;
     for (const result of results.values) {
-      if (remaining-- <= 0) return { ...detail, status: "undetermined" };
+      if (remaining <= 0) { exhaustive = false; break; }
+      remaining--;
       if (!allows(definition, input.value, result)) continue;
-      if (!matches(result)) {
-        const status = rejected ? "refuted" : "underconstrained";
-        return { ...detail, status, alternative: result };
-      }
-      found = true;
+      if (matches(result)) found = true;
+      else other ??= { alternative: result };
+      if (other && (found || rejected)) break;
     }
-    if (!results.exhaustive) return { ...detail, status: rejected ? "refuted" : "undetermined" };
+    if (other && found) return { ...detail, ...other, status: "underconstrained" };
+    if ((other && exhaustive) || (rejected && (other || !exhaustive))) return { ...detail, ...other, status: "refuted" };
+    if (!exhaustive) return { ...detail, ...other, status: "undetermined" };
     return { ...detail, status: found ? "entailed" : "contradiction" };
   });
   return { behavior: definition.name, rows, entailed: rows.length > 0 && rows.every(row => row.status === "entailed") };
@@ -164,6 +176,9 @@ function* changes(definition: AnyBehavior) {
   const clauses = definition.ensures;
   for (const [index, clause] of clauses.entries()) {
     yield { description: "remove " + clause.name, ensures: clauses.filter((_, i) => i !== index) };
+    // The root stores a compiled predicate on the original clause. Reusing it
+    // after rewriting the expression would silently test the old predicate.
+    if (compiled(clause)) continue;
     for (const [description, rule] of variants(clause.rule, clause.name)) {
       yield { description, ensures: clauses.with(index, { ...clause, rule }) };
     }

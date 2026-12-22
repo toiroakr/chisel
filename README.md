@@ -461,7 +461,7 @@ c.mutateContract(rows);                             // Which changed clauses esc
 
 `checkContract` needs only the example set. A row is `entailed` when at least one result is allowed and every allowed result matches the expectation. A `caseOf` expectation requires just that case. An alternative answer shows an underconstrained row. Invalid rows, unanswered rows, contradictions, counterexamples and incomplete searches all prevent success. An empty table entails no examples here.
 
-`analyzeContract` checks that each input admits a result. Ask for `deterministic` only when two valid results would be a bug. `mutateContract` requires an entailed table, removes clauses and changes comparisons and logical connectives. A gap is a change with an observable difference that the examples miss. See `difference.added` and `difference.removed` for witnesses. An empty run, an inconclusive change, an omitted change (past `maxMutants`, default 100) or a gap makes `complete` false.
+`analyzeContract` checks that each input admits a result. Ask for `deterministic` only when two valid results would be a bug. `mutateContract` requires an entailed table, removes clauses and changes comparisons and logical connectives. For compiled clauses from the root runtime, only whole-clause removal is tested. A gap is a change with an observable difference that the examples miss. See `difference.added` and `difference.removed` for witnesses. An empty run, an inconclusive change, an omitted change (past `maxMutants`, default 100) or a gap makes `complete` false.
 
 ```sh
 chisel contract examples/shipping.spec.ts --deterministic --mutate

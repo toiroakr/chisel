@@ -90,3 +90,28 @@ describe("contract CLI", () => {
     expect((await run("contract", after, "--mutate")).exitCode).toBe(1);
   });
 });
+
+it("distinguishes a forbidden case from two permitted cases", () => {
+  const b = c.behavior("cases", {
+    input: c.object({ flag: c.boolean() }),
+    result: c.variants("outcome", { no: c.object({}), yes: c.object({}) }),
+    ensures: clause => [clause.always("yes iff flag", (i, r) => c.iff(i.flag.$eq(true), r.outcome.$eq("yes")))],
+  });
+  const rows = c.examples(b, { wrong: { given: { flag: false }, expect: c.caseOf("yes") } });
+  expect(c.checkContract(rows).rows[0]?.status).toBe("refuted");
+  expect(c.checkContract(rows, { candidates: 1 }).rows[0]?.status).toBe("undetermined");
+});
+
+it("respects the root runtime's signed-zero equality including after clause removal", async () => {
+  const root = await import("../src/lean/index.js");
+  const zero = root.behavior("zero", {
+    input: root.object({ n: root.pipe(root.int(), root.min(0), root.max(0)) }),
+    result: root.boolean(),
+    ensures: clause => [clause.always("positive zero", (i, r) => root.iff(root.eq(i.n, 0), root.eq(r, true)))],
+  });
+  const given = { n: -0 };
+  expect(c.checkContract(c.examples(zero, { negative: { given, expect: true } })).entailed).toBe(false);
+  const good = c.examples(zero, { negative: { given, expect: false } });
+  expect(c.checkContract(good).entailed).toBe(true);
+  expect(c.mutateContract(good).mutants[0]?.status).toBe("killed");
+});
