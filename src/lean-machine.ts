@@ -142,7 +142,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
       if (node?.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${list(node.yes)} else ${list(node.no)})`;
       return refuse("emitted commands that are neither a list nor a choice between lists");
     };
-    return list(record.commands ?? []);
+    return list(record.commands === undefined ? [] : record.commands);
   }, scope);
 
   // Whether some leaf of the update writes `effects`: the state a command ends in is then one of several (each effect may fail), not one expression.

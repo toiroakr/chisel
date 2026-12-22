@@ -299,7 +299,7 @@ function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;
 }
 
-async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>): Promise<TlaReport> {
+async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>, singleStep = false): Promise<TlaReport> {
   let module: TlaModule;
   try { module = toTla(machine, options); }
   catch (error) {
@@ -312,7 +312,12 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
   if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
     reason: mismatchReason(validated.mismatches) };
   let result: Awaited<ReturnType<typeof checkTla>>;
-  try { result = await checkTla({ source: module.source, config: module.config }); }
+  // Finite induction starts from every admissible state, so only the first
+  // transition matters. Following its emitted commands could hit the queue
+  // budget even when every individual transition is inductive.
+  const source = singleStep ? module.source.replace(/====$/, "InductionNext == depth = 0 /\\ Next\n====") : module.source;
+  const config = singleStep ? module.config.replace("NEXT Next ", "NEXT InductionNext ") : module.config;
+  try { result = await checkTla({ source, config }); }
   catch (error) { return { status: "undetermined", states: 0, generatedStates: 0,
     reason: `Manyan could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
   const validation = validated.validation;
@@ -623,10 +628,10 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
     const candidates = states.values.filter(state => specification.invariants.every(item => checks(item.holds, state)));
     const initial = [...specification.machine.initial, ...candidates as State[]];
     const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
-    const report = await checkMachineTla({
+    const report = await checkInvariantsTla({
       ...inductive, reaches: [], liveness: [], fair: [], strongFair: [],
       machine: { ...specification.machine, initial },
-    }, { domainLimit: limit, validationLimit: VALIDATION_PAIR_LIMIT, maxCommands: 8 });
+    }, { domainLimit: limit, validationLimit: VALIDATION_PAIR_LIMIT, maxCommands: 2 }, true);
     if (report.status === "held" && report.validation?.status === "validated") return true;
     if (report.status === "broken" || report.status === "mismatch") {
       const reason = report.reason === "TypeOK" || report.reason === "Plans" ? "state contract or emitted command violation" : report.reason ?? "violation";

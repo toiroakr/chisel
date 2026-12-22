@@ -197,14 +197,14 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
       return;
     }
     if (node !== undefined || typeof update !== "object" || update === null || Array.isArray(update) ||
-        !Object.hasOwn(update, "state") || Object.hasOwn(update, "effects")) return refuse();
+        Object.getPrototypeOf(update) !== Object.prototype || !Object.hasOwn(update, "state") || Object.hasOwn(update, "effects")) return refuse();
     const record = update as Record<string, unknown>;
     lower.safety = [];
     const next = lower.expression(record.state, scope);
     const contract = lower.promise(stateSchema, next);
     goals.get("state contract")!.push(implies(path, and([contract, ...lower.safety])));
     lower.safety = [];
-    const emits = record.commands ?? [];
+    const emits = record.commands === undefined ? [] : record.commands;
     if (!Array.isArray(emits)) return refuse();
     const emitted = emits.map(value => lower.promise(commandSchema, lower.expression(value, scope)));
     goals.get("emitted commands")!.push(implies(path, and([...emitted, ...lower.safety])));
