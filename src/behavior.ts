@@ -40,6 +40,7 @@ import {
 import { conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
+import type { Protocolled } from "./lean/protocol.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf, variants } from "./schema.js";
@@ -115,6 +116,7 @@ export interface EnsuresClause {
   readonly name: string;
   readonly cases: readonly string[] | undefined;
   readonly rule: Rule;
+  readonly holds?: (scope: unknown) => boolean;
 }
 
 type Answer<ResultSchema extends Schema<unknown>> = ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>;
@@ -322,15 +324,20 @@ export function behavior<
   const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined }): Behavior<InputOf<InputSchema>, ResultSchema, NoEffects, Requires> & Effectless;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined; readonly protocol?: undefined }): Behavior<InputOf<InputSchema>, ResultSchema, NoEffects, Requires> & Effectless;
 export function behavior<
   const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const EffectSchema extends AnyVariantsSchema,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema; readonly protocol?: Protocolled<InputSchema, EffectSchema> }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
 export function behavior(name: string, declared: unknown): AnyBehavior {
-  const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
+  const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & {
+    readonly effects?: AnyVariantsSchema;
+    readonly protocol?: Protocolled<InputSchemas, AnyVariantsSchema>;
+  };
+  if (asWritten.protocol !== undefined && !asWritten.effects) throw new SpecificationError("A protocol requires declared effects");
+  const protocol = asWritten.protocol?.(asWritten.effects!);
   const options = { ...asWritten, input: isVariantsSchema(asWritten.input as AnySchema) ? asWritten.input : variants(SINGLE_INPUT, singleTable(asWritten.input as ObjectSchema<ObjectShape>)) } as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
   if (options.input.variantTags.includes("$default")) {
     throw new SpecificationError(`${name} cannot take a case named $default`);
@@ -377,6 +384,7 @@ export function behavior(name: string, declared: unknown): AnyBehavior {
     ...(options.effects === undefined ? { effectless: true as const } : {}),
     dependencies: options.dependencies ?? {},
     ensures: clauses,
+    ...(protocol === undefined ? {} : { protocol }),
     get disregards() {
       return disregards();
     },
@@ -426,7 +434,7 @@ export function brokenEnsures(
   return definition.ensures.find(
     clause =>
       (clause.cases === undefined || (tag !== undefined && clause.cases.includes(tag))) &&
-      !holds(clause.rule, { input, value: result }),
+      !(clause.holds?.({ input, value: result }) ?? holds(clause.rule, { input, value: result })),
   );
 }
 

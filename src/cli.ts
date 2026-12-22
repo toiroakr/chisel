@@ -644,6 +644,7 @@ const modelCheckCommand = defineCommand({
     outSequence: arg(z.string().optional(), { description: "Write each counterexample as a Mermaid sequence diagram to this file (several: the machine name goes before the extension)" }),
     maxSteps: arg(z.coerce.number().int().positive().optional(), { description: "With --out-sequence, the most steps of a counterexample to draw (default 60)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
+    strict: arg(z.boolean().default(false), { description: "With --mutate, fail if no changes were tried or any were omitted or undetermined" }),
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
     slice: arg(z.boolean().default(false), { description: "With --engine chisel, know a state by the fields the checked laws can come to depend on only and leave the rest out of the search; where the code cannot be read to prove a field irrelevant (or the machine has requires, terminal, liveness, columns, symmetry or interleavings) every field is kept and the reason is printed" }),
@@ -670,6 +671,7 @@ const modelCheckCommand = defineCommand({
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.stateSpace && (simulating || args.engine !== "chisel" || args.sampleStarts !== undefined || args.jobs > 1)) throw new Error(`--state-space is only used with --engine chisel, without ${simulating ? "--simulate" : args.sampleStarts !== undefined ? "--sample-starts" : args.jobs > 1 ? "--jobs" : "--engine tla"}`);
     if (args.slice && (simulating || args.engine !== "chisel" || args.jobs > 1 || args.stateSpace)) throw new Error(`--slice is only used with --engine chisel, without ${simulating ? "--simulate" : args.jobs > 1 ? "--jobs" : args.stateSpace ? "--state-space" : "--engine tla"}`);
+    if (args.strict && !args.mutate) throw new Error("--strict is only used with --mutate");
     if (args.accepted !== undefined && !args.mutate) throw new Error("--accepted is only used with --mutate");
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
@@ -735,11 +737,19 @@ const modelCheckCommand = defineCommand({
       ...(args.slice ? { slice: true } : {}),
       ...(args.sampleStarts === undefined ? {} : { sampleStarts: args.sampleStarts, ...args.seed === undefined ? {} : { seed: args.seed } }),
     };
+    const incomplete: string[] = [];
     const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
         const lanes = args.jobs > 1 ? groupLanes({ file: args.file, name: declaration.name, only: args.only, except: args.except, options }) : undefined;
         const checked = lanes === undefined ? checkMachine(declaration, options)
           : await checkMachineParallel(declaration, { ...options, jobs: args.jobs }, lanes.run).finally(() => lanes.close());
+        if (args.strict && checked.status === "held") {
+          const unknown = checked.mutants?.filter(item => item.status === "undetermined").length ?? 0;
+          const omitted = checked.mutantsOmitted ?? 0;
+          if (!checked.mutants?.length || unknown || omitted) {
+            incomplete.push(`${declaration.name} (${checked.mutants?.length ?? 0} tried, ${unknown} undetermined, ${omitted} omitted)`);
+          }
+        }
         return [{ name: declaration.name, ...checked },
           ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
             ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
@@ -823,6 +833,7 @@ const modelCheckCommand = defineCommand({
         for (const cell of row.cells) console.log(`    ${JSON.stringify(cell.command, jsonReplacer)}: changes ${cell.changes}${cell.precondition === undefined ? "" : `, precondition ${cell.precondition}`}`);
       }
     }
+    if (incomplete.length) throw new Error(`Incomplete mutation check for ${incomplete.join(", ")}`);
     if (reports.some(report => report.status !== "held" || ("mutants" in report && (report.mutants as readonly MutantReport<unknown, unknown>[]).some(item => item.status === "gap" && item.accepted === undefined)) || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
   },
 });

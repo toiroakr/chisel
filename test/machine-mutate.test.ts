@@ -139,6 +139,7 @@ describe("model-check --mutate", () => {
       const { result, mutants, reports } = await run("--accepted", file);
       expect(result.exitCode).toBe(0);
       expect(mutants.filter(item => item.status === "gap").every(item => item.accepted === "the order is checked by the warehouse")).toBe(true);
+      expect((await run("--strict", "--accepted", file)).result.exitCode).toBe(0);
       expect(reports[0].acceptedNotUsed).toStrictEqual(["a change nobody makes"]);
     });
     it("refuses a file that is no object of reasons, and the option without --mutate", async () => {
@@ -155,5 +156,25 @@ describe("model-check --mutate", () => {
       const many = await runCommand(cli, ["model-check", several, "--mutate", "--accepted", written("{}")], { captureLogs: true });
       expect(many.error?.message).toMatch(/--accepted applies to one machine/);
     });
+  });
+});
+
+describe("model-check --mutate --strict", () => {
+  it("requires conclusive changes even when the original fits within the state budget", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "strict-mutation-")), "toggle.ts");
+    writeFileSync(file, `
+      import * as c from "${resolve(import.meta.dirname, "../src/index.ts")}";
+      import * as v from "${resolve(import.meta.dirname, "../src/verification.ts")}";
+      export const toggle = v.specifyMachine(c.machine("toggle", {
+        state: c.object({ on: c.boolean() }), initial: [{ on: false }],
+        command: c.variants("type", { toggle: c.object({}) }),
+        update: s => ({ state: c.choose(s.on.$eq(true), { on: true }, s) }),
+      }), {});
+    `);
+    const run = (...args: string[]) => runCommand(cli, ["model-check", file, "--json", ...args], { captureLogs: true });
+    expect((await run("--strict")).error?.message).toMatch(/--strict is only used with --mutate/);
+    expect((await run("--mutate", "--max-states", "1")).exitCode).toBe(0);
+    expect((await run("--mutate", "--strict", "--max-states", "1")).error?.message).toMatch(/incomplete mutation/i);
+    expect((await run("--mutate", "--strict", "--max-states", "2")).exitCode).toBe(1);
   });
 });
