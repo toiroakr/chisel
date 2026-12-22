@@ -225,3 +225,5 @@ export type { Int64Schema, RationalSchema } from "./schema.js";
 
 export { data } from "./data.js";
 export type { DataSchema, Named } from "./data.js";
+export { analyzeContract, checkContract, diffContracts, mutateContract } from "./contracts.js";
+export type { ContractDiff, ContractFinding, ContractMutation, ContractOptions, ContractRow } from "./contracts.js";
