@@ -20,6 +20,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 - Manyan supports exact signed 64-bit arithmetic without a JVM. Its WASM build is bundled; native Manyan is written in C, not Go or Rust.
 - Open-domain proofs that previously needed no additional installation may now require Lean. This is an intentional migration limitation; when Lean is unavailable the proof is undetermined, never falsely successful.
 - The generated Lean source translation is not proved correct against the entire TypeScript runtime. The Lean development of the TLA translation concerns a different semantic model. Regression tests and independent finite translation validation complement it.
+- The default Lean fallback conservatively refuses explicit number operations whose intermediate safe-integer bounds cannot be established from the schema, and integer division whose exactness is not established. The existing explicit Lean backend retains its own mathematical interpretation.
 - The TLA renderer's conservative refusals are still applied before the default Lean fallback to avoid silently erasing local schema checks. Explicit Lean proofs have their own supported fragment.
 - Tests requiring Lean use the pinned CI toolchain. Finite regression tests explicitly check proofs with a nonexistent Lean path.
 

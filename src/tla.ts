@@ -592,6 +592,15 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     if (typeof finite === "string") return unknown(finite);
   }
   if (renderError !== undefined) return { status: "undetermined", obligations: [], reason: renderError };
+  // The existing Lean translation models mathematical integers. It does not
+  // check the JavaScript safe-number range at every intermediate operation.
+  // Refuse such a proof unless the independent renderer can establish that
+  // explicit number arithmetic is safe, even if the final value fits.
+  try { inductionToTla(specification, true); }
+  catch (error) {
+    if (!(error instanceof SpecificationError)) throw error;
+    return unknown(error.message);
+  }
   const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
   const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: true });
   if (result.status !== "proved") return unknown(result.reason);
@@ -640,11 +649,11 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
 
 // Rendering an induction module is independent of running a prover. Lean's
 // renderer conformance can check this text even for a non-inductive machine.
-export function inductionToTla<State, Command>(specification: MachineSpecification<State, Command>): string {
+export function inductionToTla<State, Command>(specification: MachineSpecification<State, Command>, requireSafeArithmetic = false): string {
   refuseAssumed(specification, "inductionToTla");
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   const requiredTags = Object.keys(specification.requires);
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true, false, requireSafeArithmetic);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const stateOK = compiler.schema(machine.state as AnySchema, "s");
   const commandOK = compiler.schema(machine.command as AnySchema, "c");
@@ -737,7 +746,7 @@ export class Compiler {
   private readonly strings = new Set<string>();
   private ranked = false;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
-  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false, private readonly checkedArithmetic = false) {
+  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false, private readonly checkedArithmetic = false, private readonly requireSafeArithmetic = false) {
     this.decimals = holdsDecimal(stateSchema) || holdsDecimal(commandSchema);
   }
 
@@ -899,13 +908,15 @@ export class Compiler {
       if (symbol !== undefined && (numbers || bigints)) {
         // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
         const expression = `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
-        if (numbers && this.checkedArithmetic && this.operationMagnitude(node.operator, node.left, node.right, names) > 9007199254740991n) {
+        if (numbers && (this.checkedArithmetic || this.requireSafeArithmetic) && this.operationMagnitude(node.operator, node.left, node.right, names) > 9007199254740991n) {
+          if (this.requireSafeArithmetic) throw new SpecificationError("Inductive proof cannot establish that every intermediate number operation stays within JavaScript's safe integer range");
           const result = `arithmetic${this.next++}`;
           return `(LET ${result} == ${expression} IN IF ${result} >= -9007199254740991 /\\ ${result} <= 9007199254740991 THEN ${result} ELSE (CHOOSE refused \\in {} : TRUE))`;
         }
         return expression;
       }
       if (node.operator === "divide" && (numbers || bigints)) {
+        if (this.requireSafeArithmetic) throw new SpecificationError("Inductive proof cannot establish that integer division is exact and nonzero");
         // JavaScript divides to a fraction (7 / 2 is 3.5), which no integer holds, so only an exact quotient is written and TLC meets the rest as an
         // empty CHOOSE. `\div` floors and takes a negative divisor; a zero divisor is an evaluation error in TLC as `Division by zero` is a throw in TypeScript.
         const left = signed(this.value(node.left, names)), right = signed(this.value(node.right, names));

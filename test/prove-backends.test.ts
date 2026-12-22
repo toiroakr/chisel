@@ -32,6 +32,14 @@ describe("induction without tla-ts", () => {
     expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "undetermined" });
   });
 
+  it("does not prove an unsafe intermediate number operation even when its mathematical result fits", async () => {
+    const machine = c.machine("unsafe intermediate", { state: c.int(), command: c.boolean(), initial: [1],
+      update: state => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", state, 2), state) }) });
+    expect(await v.proveMachine(v.specifyMachine(machine))).toMatchObject({
+      status: "undetermined", reason: expect.stringContaining("intermediate number operation"),
+    });
+  });
+
   it("does not erase null emitted-command lists, which the runtime refuses", async () => {
     const machine = c.machine("bad command list", { state: c.int64(), command: c.boolean(), initial: [0n],
       update: state => ({ state, commands: null }) as never });
