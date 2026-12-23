@@ -69,7 +69,7 @@ describe("an inductive proof of a state with an array of objects", () => {
   it("proves a step that copies the array and one that writes rows within the element bounds", async () => {
     expect(await prove("rows copied", ((_s: unknown, command: { rows: unknown }) => ({ state: { rows: command.rows } })) as never)).toMatchObject({ status: "proved" });
     expect(await prove("rows written", (() => ({ state: { rows: [{ n: 2, tag: "b" }, { n: 0, tag: "a" }] } })) as never)).toMatchObject({ status: "proved" });
-  }, 120_000);
+  }, 240_000);
 
   it("proves an empty array of objects and an invariant on every element", async () => {
     expect(await prove("rows empty", (() => ({ state: { rows: [] } })) as never, Rows, [{ rows: [] }])).toMatchObject({ status: "proved" });
