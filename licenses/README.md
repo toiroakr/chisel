@@ -26,7 +26,9 @@ The managed Z3 5.5.0 CLI is extracted from official platform wheels. See
 The reproducibility experiment builds the Z3 5.5.0 CLI from the pinned
 source archive using Zig 0.15.2 targeting Windows GNU x64 and ARM64,
 with static C++ runtime and no separate Z3 or C++ runtime DLLs. In
-addition to the Z3 MIT notice, retain the notices from the pinned Zig 0.15.2
+addition to the Z3 MIT notice, preserve the exact upstream source license and
+consolidated native source copyright notices in [z3-windows-source.txt](z3-windows-source.txt),
+including non-Microsoft contributors. Retain the notices from the pinned Zig 0.15.2
 wheel. Its top-level `LICENSE` and `lib/libc/mingw/COPYING` were compared
 byte-for-byte with [zig.txt](zig.txt) and [mingw-w64.txt](mingw-w64.txt);
 they are identical. Their 0.15.2 source references are

@@ -79,7 +79,7 @@ jobs:
           mkdir release
           cp replicas/z3-windows-a/*.exe release/
           cp licenses/README.md release/README-licenses.md
-          cp licenses/z3.txt licenses/zig.txt licenses/mingw-w64.txt \
+          cp licenses/z3.txt licenses/z3-windows-source.txt licenses/zig.txt licenses/mingw-w64.txt \
             licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
             licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
             licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt \
