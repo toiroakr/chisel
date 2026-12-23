@@ -10,6 +10,8 @@ on:
 
 permissions: {}
 
+# Sole supported writer (including reusable calls): never edit its drafts
+# in the UI/CLI or another workflow while a run is active.
 concurrency:
   group: publish-manyan-windows
   cancel-in-progress: false
@@ -48,6 +50,7 @@ jobs:
           name: manyan-publication-${{ matrix.replica }}
           path: dist-manyan/*.exe
           if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
           retention-days: 90
 
   compare:
@@ -75,6 +78,7 @@ jobs:
           name: manyan-publication-candidate
           path: replicas/manyan-publication-a/*.exe
           if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
           retention-days: 90
 
   native:

@@ -101,6 +101,32 @@ class Tests(unittest.TestCase):
                              "owner/repo/.github/workflows/publish-manyan-windows.yml")
             self.assertIn("--deny-self-hosted-runners", args)
 
+    def test_publication_workflow_guard_accepts_main_caller_and_dispatch(self):
+        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_ACTIONS": "true",
+               "GITHUB_REF": "refs/heads/main"}
+        for name in ("release.yml", "publish-manyan-windows.yml"):
+            context = {**env, "GITHUB_WORKFLOW_REF": f"owner/repo/.github/workflows/{name}@refs/heads/main"}
+            m.require_publication_workflow(context)
+            for key in context:
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    m.require_publication_workflow({**context, key: ""})
+
+    def test_verification_uses_attestation_token_only_for_verification(self):
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "app", "ATTESTATION_TOKEN": "actions"}):
+            with mock.patch.object(m, "gh") as fake_gh:
+                for command in ("verify", "verify-asset", "upload", "edit"):
+                    m.Publisher.release(self.publisher, command, self.tag)
+                    self.assertEqual(fake_gh.call_args.kwargs["token"],
+                                     "actions" if command in ("verify", "verify-asset") else None)
+
+    def assert_post_upload_attestation(self):
+        actions = self.actions()
+        edit = actions.index("edit")
+        last_download = max(i for i, action in enumerate(actions[:edit]) if action == "download")
+        self.assertEqual(actions[last_download + 1:edit].count("provenance"), 2)
+        self.assertEqual({call[1] for call in self.calls[last_download + 1:edit] if call[0] == "provenance"},
+                         set(self.publisher.targets))
+
     def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
         release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
             {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old", "download_count": 0}
@@ -116,6 +142,7 @@ class Tests(unittest.TestCase):
         self.publisher.publish()
         self.assertLess(self.actions().index("provenance"), self.actions().index("create"))
         self.assertLess(self.actions().index("download"), self.actions().index("edit"))
+        self.assert_post_upload_attestation()
         self.assertEqual(self.state, "published")
         self.publisher.verify()
         self.assertEqual(self.actions().count("verify-asset"), 6)
@@ -159,6 +186,7 @@ class Tests(unittest.TestCase):
         self.remote[name] = (self.candidate / name).read_bytes()
         self.publisher.publish()
         self.assertNotIn("create", self.actions())
+        self.assert_post_upload_attestation()
         self.assertFalse(any(c[0] == "upload" and pathlib.Path(c[1]).name == name for c in self.calls))
         self.publisher.verify()
         self.assertEqual(self.actions().count("verify-asset"), 6)

@@ -42,7 +42,10 @@ class Publisher:
                   f"repos/{self.repo}/contents/{path}?ref={ref}", capture=True)
 
     def release(self, *args):
-        return gh("release", *args, "--repo", self.repo)
+        # Verification uses the Actions token with attestations:read/write,
+        # while release uploads/edits keep using the narrowly scoped App token.
+        token = os.environ.get("ATTESTATION_TOKEN") if args[0] in ("verify", "verify-asset") else None
+        return gh("release", *args, "--repo", self.repo, token=token)
 
     def require_immutable_setting(self):
         if self.api("immutable-releases", "-H", "X-GitHub-Api-Version: 2026-03-10").get("enabled") is not True:
@@ -227,6 +230,16 @@ class Publisher:
                 self.provenance(directory / name)
 
 
+def require_publication_workflow(env):
+    repo = env.get("GITHUB_REPOSITORY", "")
+    workflows = {f"{repo}/.github/workflows/{name}@refs/heads/main"
+                 for name in ("release.yml", "publish-manyan-windows.yml")}
+    if (not repo or env.get("GITHUB_ACTIONS") != "true"
+            or env.get("GITHUB_WORKFLOW_REF") not in workflows
+            or env.get("GITHUB_REF") != "refs/heads/main"):
+        raise RuntimeError("Only the serialized main Manyan publication workflow may write releases")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("phase", choices=("preflight", "publish", "verify"))
@@ -239,6 +252,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"state={status}\n")
     elif a.phase == "publish":
+        require_publication_workflow(os.environ)
         publisher.publish()
     else:
         publisher.verify()

@@ -103,8 +103,9 @@ jobs:
           PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
-          if python - "$tag" "$RUNNER_TEMP/package-releases.json" <<'PYTHON'
+          for lookup in {1..12}; do
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
+            if python - "$tag" "$RUNNER_TEMP/package-releases.json" <<'PYTHON'
           import json, sys
           tag, path = sys.argv[1:]
           releases = [r for page in json.load(open(path)) for r in page if r["tag_name"] == tag and not r["draft"]]
@@ -113,15 +114,21 @@ jobs:
           if len(releases) != 1 or releases[0].get("immutable") is not True:
               sys.exit(2)
           PYTHON
-          then
-            for attempt in {1..12}; do
-              if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
+            then
+              for attempt in {1..12}; do
+                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
+                sleep 10
+              done
+              exit 1
+            else
+              status=$?
+              if [ "$status" -ne 1 ]; then exit "$status"; fi
+              if [ "$PACKAGE_PUBLISHED" != true ]; then
+                echo "No package release for $tag yet"
+                exit 0
+              fi
+              if [ "$lookup" -eq 12 ]; then exit 1; fi
               sleep 10
-            done
-            exit 1
-          else
-            status=$?
-            if [ "$status" -ne 1 ] || [ "$PACKAGE_PUBLISHED" = true ]; then exit "$status"; fi
-            echo "No package release for $tag yet"
-          fi
-
+            fi
+          done
+          exit 1
