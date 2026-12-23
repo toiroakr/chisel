@@ -1,0 +1,243 @@
+Z3 5.5.0 source copyright notices
+Source archive SHA-256: ae601820dab340a831df42f7d2f74ff13a523a2616dcec98002b0fb66db2c83d
+Source: https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0
+The original upstream LICENSE.txt is reproduced below, followed by consolidated
+copyright notices from the native source tree, including test and binding files
+conservatively even when not linked into the Windows executable.
+
+Z3
+Copyright (c) Microsoft Corporation
+All rights reserved. 
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Consolidated native source copyright notices:
+
+Copyright (c) 2006 Microsoft Corporation
+
+Copyright (c) 2006 Microsoft Corporation and Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_sem_matcher.cpp
+ - src/muz/spacer/spacer_sem_matcher.h
+
+Copyright (c) 2006-2015 Microsoft Corporation
+
+Copyright (c) 2007 Microsoft Corporation
+
+Copyright (c) 2008 Microsoft Corporation
+
+Copyright (c) 2009 Microsoft Corporation
+
+Copyright (c) 2010 Microsoft Corporation
+
+Copyright (c) 2010 Microsoft Corporation and Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_qe_project.cpp
+
+Copyright (c) 2011 Microsoft Corporation
+
+Copyright (c) 2012 Microsoft Corporation
+
+Copyright (c) 2013 Microsoft Corporation
+
+Copyright (c) 2014 Microsoft Corporation
+
+Copyright (c) 2015 Microsoft Corporation
+
+Copyright (c) 2016 Microsoft Corporation
+
+Copyright (c) 2017 Arie Gurfinkel
+Source files:
+ - src/api/z3_spacer.h
+ - src/ast/proofs/proof_utils.cpp
+ - src/ast/rewriter/factor_equivs.cpp
+ - src/ast/rewriter/factor_equivs.h
+ - src/muz/spacer/spacer_antiunify.cpp
+ - src/muz/spacer/spacer_antiunify.h
+ - src/muz/spacer/spacer_iuc_solver.cpp
+ - src/muz/spacer/spacer_iuc_solver.h
+ - src/muz/spacer/spacer_legacy_frames.cpp
+ - src/muz/spacer/spacer_legacy_frames.h
+ - src/muz/spacer/spacer_legacy_mbp.cpp
+ - src/muz/spacer/spacer_legacy_mev.cpp
+ - src/muz/spacer/spacer_legacy_mev.h
+ - src/muz/spacer/spacer_matrix.cpp
+ - src/muz/spacer/spacer_matrix.h
+ - src/muz/spacer/spacer_proof_utils.cpp
+ - src/muz/spacer/spacer_proof_utils.h
+ - src/muz/spacer/spacer_prop_solver.cpp
+ - src/muz/spacer/spacer_prop_solver.h
+ - src/muz/spacer/spacer_qe_project.h
+ - src/muz/spacer/spacer_unsat_core_learner.cpp
+ - src/muz/spacer/spacer_unsat_core_learner.h
+ - src/muz/spacer/spacer_unsat_core_plugin.cpp
+ - src/muz/spacer/spacer_unsat_core_plugin.h
+ - src/parsers/smt2/marshal.cpp
+ - src/parsers/smt2/marshal.h
+ - src/util/min_cut.cpp
+ - src/util/min_cut.h
+
+Copyright (c) 2017 Microsoft Corporation
+
+Copyright (c) 2017 Microsoft Corporation and Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_context.cpp
+ - src/muz/spacer/spacer_context.h
+ - src/muz/spacer/spacer_dl_interface.cpp
+ - src/muz/spacer/spacer_dl_interface.h
+ - src/muz/spacer/spacer_generalizers.cpp
+ - src/muz/spacer/spacer_generalizers.h
+ - src/muz/spacer/spacer_quant_generalizer.cpp
+
+Copyright (c) 2017 Microsoft Corporation and Matteo Marescotti
+Source files:
+ - src/muz/spacer/spacer_callback.cpp
+ - src/muz/spacer/spacer_callback.h
+
+Copyright (c) 2017 Microsoft Corporation, Simon Cruanes
+Source files:
+ - src/ast/recfun_decl_plugin.cpp
+ - src/ast/recfun_decl_plugin.h
+
+Copyright (c) 2017-2018 Saint-Petersburg State University
+Source files:
+ - src/muz/transforms/dl_mk_synchronize.cpp
+ - src/muz/transforms/dl_mk_synchronize.h
+
+Copyright (c) 2018 Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_mbc.h
+ - src/muz/spacer/spacer_pdr.cpp
+ - src/muz/spacer/spacer_pdr.h
+ - src/muz/spacer/spacer_sat_answer.h
+ - src/muz/transforms/dl_mk_elim_term_ite.cpp
+ - src/muz/transforms/dl_mk_elim_term_ite.h
+
+Copyright (c) 2018 Arie Gurfinkel and Microsoft Corporation
+Source files:
+ - src/muz/spacer/spacer_sym_mux.cpp
+ - src/muz/spacer/spacer_sym_mux.h
+
+Copyright (c) 2018 Microsoft Corporation
+
+Copyright (c) 2018 Microsoft Corporation, Simon Cruanes
+Source files:
+ - src/smt/theory_recfun.cpp
+
+Copyright (c) 2019 Microsoft Corporation
+
+Copyright (c) 2019 Microsoft Corporation and Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_arith_generalizers.cpp
+ - src/muz/spacer/spacer_conjecture.cpp
+
+Copyright (c) 2020 Arie Gurfinkel
+Source files:
+ - src/muz/spacer/spacer_arith_kernel.cpp
+ - src/muz/spacer/spacer_arith_kernel.h
+ - src/muz/spacer/spacer_cluster.cpp
+ - src/muz/spacer/spacer_cluster.h
+ - src/muz/spacer/spacer_cluster_util.cpp
+ - src/muz/spacer/spacer_concretize.cpp
+ - src/muz/spacer/spacer_concretize.h
+ - src/muz/spacer/spacer_convex_closure.cpp
+ - src/muz/spacer/spacer_convex_closure.h
+ - src/muz/spacer/spacer_expand_bnd_generalizer.cpp
+ - src/muz/spacer/spacer_expand_bnd_generalizer.h
+ - src/muz/spacer/spacer_global_generalizer.cpp
+ - src/muz/spacer/spacer_global_generalizer.h
+
+Copyright (c) 2020 Microsoft Corporation
+
+Copyright (c) 2021 Microsoft Corporation
+
+Copyright (c) 2022 Microsoft Corporation
+
+Copyright (c) 2023 Microsoft Corporation
+
+Copyright (c) 2024 Microsoft Corporation
+
+Copyright (c) 2025
+Source files:
+ - src/nlsat/nlsat_common.h
+
+Copyright (c) 2025 Daily Test Coverage Improver
+Source files:
+ - src/test/api_algebraic.cpp
+ - src/test/api_datalog.cpp
+ - src/test/api_pb.cpp
+ - src/test/api_polynomial.cpp
+ - src/test/api_special_relations.cpp
+
+Copyright (c) 2025 Microsoft Corporation
+
+Copyright (c) 2026
+Source files:
+ - src/math/ff/ff_unique.h
+
+Copyright (c) 2026 Microsoft Corporation
+
+Copyright (c) 2026 Romain Soulat
+Source files:
+ - src/api/api_finite_field.cpp
+ - src/ast/ff/ff_evidence.cpp
+ - src/ast/ff/ff_evidence.h
+ - src/ast/ff/ff_solver.cpp
+ - src/ast/ff/ff_solver.h
+ - src/ast/ff_decl_plugin.cpp
+ - src/ast/ff_decl_plugin.h
+ - src/ast/rewriter/ff_bv_operations.h
+ - src/ast/rewriter/ff_rewriter.h
+ - src/ast/simplifiers/ff_circuit_simplifier.cpp
+ - src/ast/simplifiers/ff_domain_analysis.h
+ - src/ast/simplifiers/ff_simplify.cpp
+ - src/ast/simplifiers/ff_simplify.h
+ - src/cmd_context/extra_cmds/ff_certificate_cmds.cpp
+ - src/cmd_context/extra_cmds/ff_certificate_cmds.h
+ - src/math/ff/ff_certificate.cpp
+ - src/math/ff/ff_certificate.h
+ - src/math/ff/ff_f4.cpp
+ - src/math/ff/ff_f4.h
+ - src/math/ff/ff_field.h
+ - src/math/ff/ff_params.h
+ - src/math/ff/ff_polynomial.cpp
+ - src/math/ff/ff_polynomial.h
+ - src/math/ff/ff_tiny.cpp
+ - src/math/ff/ff_tiny.h
+ - src/model/ff_factory.h
+ - src/sat/smt/ff_solver.cpp
+ - src/sat/smt/ff_solver.h
+ - src/smt/theory_ff.cpp
+ - src/smt/theory_ff.h
+ - src/tactic/ff/ff2bv_tactic.cpp
+ - src/tactic/ff/ff2bv_tactic.h
+ - src/tactic/ff/ff_sat_tactic.cpp
+ - src/tactic/ff/ff_simplify_tactic.cpp
+ - src/tactic/ff/ff_solve_tactic.cpp
+ - src/tactic/ff/ff_solve_tactic.h
+ - src/tactic/ff/ff_unique_tactic.cpp
+ - src/tactic/portfolio/ff_tactic.cpp
+ - src/tactic/portfolio/ff_tactic.h
+ - src/test/ff_domain.cpp
+ - src/test/ff_euf.cpp
+ - src/test/ff_native_proof.cpp
+ - src/test/ff_solver.cpp
+ - src/test/finite_field.cpp
+ - src/test/sat_smt_proof_scope.cpp
+ - src/test/smt_proof_checker.cpp
+ - src/test/smt_proof_weakening.cpp
+
+Copyright (c) Arie Gurfinkel
+Source files:
+ - src/qe/mbp/mbp_term_graph.cpp
+ - src/qe/mbp/mbp_term_graph.h
+
+Copyright (c) Microsoft Corporation, Arie Gurfinkel 2017
+Source files:
+ - src/api/api_qe.cpp
+

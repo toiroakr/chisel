@@ -1,0 +1,301 @@
+"""Exercise publication/recovery gates without contacting GitHub or publishing."""
+import hashlib
+import importlib.util
+import pathlib
+import shutil
+import struct
+import tempfile
+import unittest
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-z3-windows.py"))
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+notice_spec = importlib.util.spec_from_file_location("notices", pathlib.Path(__file__).with_name("verify-z3-windows-notices.py"))
+notices = importlib.util.module_from_spec(notice_spec)
+notice_spec.loader.exec_module(notices)
+
+
+guid_spec = importlib.util.spec_from_file_location("guid", pathlib.Path(__file__).with_name("verify-z3-windows-guid-exclusion.py"))
+guid = importlib.util.module_from_spec(guid_spec)
+guid_spec.loader.exec_module(guid)
+
+
+class GuidExclusionTests(unittest.TestCase):
+    def test_zero_raw_size_requires_empty_section_definition(self):
+        # Two sections: one 16-byte GUID and an empty BSS.
+        header_size = 20 + 2 * 40
+        symptr = header_size + 16
+        header = struct.pack("<HHIIIHH", 0x8664, 2, 0, symptr, 4, 0, 0)
+        def section(name, size, ptr, flags):
+            return struct.pack("<8sIIIIIIHHI", name, 0, 0, size, ptr, 0, 0, 0, 0, flags)
+        def symbol(name, number, length):
+            return (struct.pack("<8sIhHBB", name, 0, number, 0, 3, 1)
+                    + struct.pack("<I", length) + bytes(14))
+        value = bytes(range(1, 17))
+        def obj(bss_length):
+            return (header + section(b".rdata$g", 16, header_size, 0x40)
+                    + section(b".bss", 0, 0, 0x80) + value
+                    + symbol(b".rdata$g", 1, 16) + symbol(b".bss", 2, bss_length)
+                    + struct.pack("<I", 4))
+        self.assertEqual(guid.coff_constants(obj(0), 0x8664), {value})
+        with self.assertRaisesRegex(RuntimeError, "uninitialized"):
+            guid.coff_constants(obj(8), 0x8664)
+
+    def test_no_match(self):
+        guid.verify_excluded(b"\0" * 128, {bytes(range(1, 17)), bytes(range(1, 21))})
+
+    def test_unaligned_match_fails(self):
+        for constant in (bytes(range(1, 17)), bytes(range(1, 21))):
+            with self.subTest(size=len(constant)), self.assertRaisesRegex(RuntimeError, "offset 3"):
+                guid.verify_excluded(b"abc" + constant + b"def", {constant})
+
+
+class PublicationWorkflowTests(unittest.TestCase):
+    def test_only_serialized_main_workflow_can_publish(self):
+        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_ACTIONS": "true",
+               "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/publish-z3-windows.yml@refs/heads/main",
+               "GITHUB_REF": "refs/heads/main", "Z3_RELEASE_TAG": "z3-v5.5.0-zig.1"}
+        publisher.require_publication_workflow(env)
+        for key in env:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                publisher.require_publication_workflow({**env, key: ""})
+        wrong_values = {
+            "GITHUB_REPOSITORY": "other/repo",
+            "GITHUB_ACTIONS": "false",
+            "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/other.yml@refs/heads/main",
+            "GITHUB_REF": "refs/heads/other",
+            "Z3_RELEASE_TAG": "z3-v5.5.0-zig.2",
+        }
+        for key, value in wrong_values.items():
+            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                publisher.require_publication_workflow({**env, key: value})
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = pathlib.Path(self.tmp.name)
+        self.candidate = self.directory / "candidate"
+        self.candidate.mkdir()
+        self.commit = "a" * 40
+        self.tag = "test-tag"
+        self.subject = publisher.Publisher("owner/repo", self.tag, self.commit, self.candidate)
+        for name in publisher.ASSETS - {"SHA256SUMS"}:
+            (self.candidate / name).write_text(name)
+        (self.candidate / "SHA256SUMS").write_text("\n".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+            for path in sorted(self.candidate.iterdir())) + "\n")
+        self.remote = {}
+        self.state = "absent"
+        self.target = self.commit
+        self.ref = []
+        self.tag_objects = {}
+        self.starters = {}
+        self.immutable_setting = True
+        self.release_immutable = True
+        self.calls = []
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(self.subject, "api", side_effect=self.api).start()
+        mock.patch.object(self.subject, "release", side_effect=self.release).start()
+        mock.patch.object(self.subject, "provenance", side_effect=lambda path: self.calls.append(("provenance", path.name))).start()
+
+    def api(self, path, *args):
+        if path == "immutable-releases":
+            return {"enabled": self.immutable_setting}
+        if path.startswith("git/matching-refs/"):
+            return self.ref
+        if path.startswith("git/tags/"):
+            return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
+        if path.startswith("releases?"):
+            release = {"tag_name": self.tag, "draft": self.state == "draft", "target_commitish": self.target,
+                       "id": 42, "immutable": self.release_immutable, "assets": [{"name": name, "state": "uploaded"} for name in self.remote] + list(self.starters.values())}
+            return [[release]] if self.state != "absent" else [[]]
+        self.fail(path)
+
+    def release(self, command, tag, *args):
+        self.assertEqual(tag, self.tag)
+        self.calls.append((command, *args))
+        if command == "create":
+            self.assertEqual(self.state, "absent")
+            self.assertEqual(args[args.index("--target") + 1], self.commit)
+            self.assertIn("--draft", args)
+            self.target = args[args.index("--target") + 1]
+            self.state = "draft"
+        elif command == "upload":
+            self.assertEqual(self.state, "draft")
+            for name in args:
+                path = pathlib.Path(name)
+                self.assertNotIn(path.name, self.remote)
+                self.remote[path.name] = path.read_bytes()
+        elif command == "download":
+            name = args[args.index("--pattern") + 1]
+            path = pathlib.Path(args[args.index("--dir") + 1]) / name
+            path.write_bytes(self.remote[name])
+        elif command == "edit":
+            self.assertEqual(self.state, "draft")
+            self.state = "published"
+            self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        elif command not in ("verify", "verify-asset"):
+            self.fail(command)
+
+    def actions(self):
+        return [call[0] for call in self.calls]
+
+    def test_create_and_read_only_recovery(self):
+        self.subject.publish()
+        self.assertEqual(self.state, "published")
+        self.assertEqual(set(self.remote), publisher.ASSETS)
+        self.assertLess(self.actions().index("provenance"), self.actions().index("create"))
+        self.assertLess(self.actions().index("download"), self.actions().index("edit"))
+        edit = self.actions().index("edit")
+        last_download = max(i for i, action in enumerate(self.actions()[:edit]) if action == "download")
+        proven = [call[1] for call in self.calls[last_download + 1:edit] if call[0] == "provenance"]
+        self.assertCountEqual(proven, publisher.ASSETS)
+        self.calls.clear()
+        self.subject.verify()
+        self.assertEqual(self.actions().count("verify-asset"), len(publisher.ASSETS))
+        self.assertEqual(self.actions().count("provenance"), len(publisher.ASSETS))
+        self.assertFalse(set(self.actions()) & {"create", "edit", "upload"})
+        with self.assertRaisesRegex(RuntimeError, "Already published"):
+            self.subject.publish()
+
+    def test_read_only_inspection_does_not_require_administration(self):
+        with mock.patch.object(self.subject, "require_immutable_setting", side_effect=PermissionError("admin unavailable")) as settings:
+            self.assertEqual(self.subject.preflight(read_only=True), "absent")
+            self.state = "draft"
+            self.assertEqual(self.subject.preflight(read_only=True), "draft")
+            settings.assert_not_called()
+            with self.assertRaises(PermissionError):
+                self.subject.preflight()
+            self.state = "published"
+            self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+            self.assertEqual(self.subject.preflight(read_only=True), "published")
+            self.assertEqual(self.subject.preflight(), "published")
+            self.assertEqual(settings.call_count, 1)
+
+    def test_resume_matching_draft_without_replacing_assets(self):
+        self.state = "draft"
+        name = "z3.txt"
+        self.remote[name] = (self.candidate / name).read_bytes()
+        self.subject.publish()
+        self.assertNotIn("create", self.actions())
+        upload = next(call for call in self.calls if call[0] == "upload")
+        self.assertNotIn(str(self.candidate / name), upload)
+        self.assertEqual(self.state, "published")
+
+    def test_mismatched_or_extra_draft_assets_are_rejected(self):
+        self.state = "draft"
+        for name, content in (("z3.txt", b"changed"), ("unrecognized", b"bad")):
+            self.remote = {name: content}
+            with self.assertRaises(RuntimeError):
+                self.subject.publish()
+            self.assertFalse(set(self.actions()) & {"upload", "edit"})
+
+    def test_annotated_tag_is_peeled(self):
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "tag", "sha": "b" * 40}}]
+        self.tag_objects = {"b" * 40: {"type": "tag", "sha": "c" * 40},
+                            "c" * 40: {"type": "commit", "sha": self.commit}}
+        self.assertEqual(self.subject.inspect()[0], "absent")
+        for obj in ({"type": "commit", "sha": "d" * 40}, {"type": "tree", "sha": "d" * 40},
+                    {"type": "tag", "sha": "b" * 40}):
+            self.tag_objects["c" * 40] = obj
+            with self.assertRaises(RuntimeError):
+                self.subject.inspect()
+
+    def test_starter_requires_manual_recovery_without_deletion(self):
+        self.state = "draft"
+        for size in (0, 1):
+            self.starters["z3.txt"] = {"name": "z3.txt", "state": "starter", "size": size, "id": 123}
+            with self.assertRaisesRegex(RuntimeError, "Incomplete release asset"):
+                self.subject.publish()
+            self.assertFalse(set(self.actions()) & {"upload", "edit", "delete-starter"})
+
+    def test_wrong_tag_or_draft_commit_is_rejected(self):
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": "b" * 40}}]
+        with self.assertRaisesRegex(RuntimeError, "tag does not identify"):
+            self.subject.publish()
+        self.ref = []
+        self.state, self.target = "draft", "b" * 40
+        with self.assertRaisesRegex(RuntimeError, "different commit"):
+            self.subject.publish()
+        self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
+
+    def test_disabled_immutability_or_failed_provenance_prevents_publication(self):
+        self.immutable_setting = False
+        with self.assertRaisesRegex(RuntimeError, "Immutable releases"):
+            self.subject.publish()
+        self.immutable_setting = True
+        self.subject.provenance.side_effect = RuntimeError("unverified provenance")
+        with self.assertRaisesRegex(RuntimeError, "unverified provenance"):
+            self.subject.publish()
+        self.assertNotIn("create", self.actions())
+
+    def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
+        release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
+            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old",
+             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "download_count": 0}
+        ]}
+        before = self.subject.release_snapshot(release)
+        asset = release["assets"][0]
+        asset["download_count"] = 1
+        self.assertEqual(before, self.subject.release_snapshot(release))
+        for field, changed in (("digest", "sha256:new"), ("created_at", "2026-01-02T00:00:00Z"),
+                               ("updated_at", "2026-01-02T00:00:00Z")):
+            with self.subTest(field=field):
+                original = asset[field]
+                asset[field] = changed
+                self.assertNotEqual(before, self.subject.release_snapshot(release))
+                asset[field] = original
+                self.assertEqual(before, self.subject.release_snapshot(release))
+
+    def test_checksum_requires_all_assets_and_exact_bytes(self):
+        (self.candidate / "z3.txt").write_text("tampered")
+        with self.assertRaisesRegex(RuntimeError, "SHA256SUMS"):
+            self.subject.publish()
+        self.assertNotIn("create", self.actions())
+
+    def test_published_nonimmutable_release_is_not_accepted(self):
+        self.state = "published"
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        self.assertTrue(self.immutable_setting)
+        self.release_immutable = False
+        with self.assertRaisesRegex(RuntimeError, "published immutable"):
+            self.subject.verify()
+        self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
+
+
+class NoticeTests(unittest.TestCase):
+    def test_complete_notice_digests_reject_any_change(self):
+        # Independent inventory: a removed pin must fail this test rather than
+        # silently disappearing from the fixture and mutation loop.
+        expected = {
+            "licenses/z3-windows-source.txt", "licenses/z3.txt", "licenses/zig.txt",
+            "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt",
+            "licenses/zig-libunwind.txt", "licenses/zig-mingw-pthread.txt", "licenses/zig-mingw-stdarg.txt",
+            "licenses/zig-libcxx-unicode.txt", "licenses/zig-libcxx-ryu.txt", "licenses/zig-windows-runtime.txt",
+        }
+        self.assertEqual(set(notices.NOTICES), expected)
+        self.assertEqual(publisher.ASSETS, {pathlib.Path(path).name for path in expected} | {
+            "z3-5.5.0-windows-x64.exe", "z3-5.5.0-windows-arm64.exe", "README-licenses.md", "SHA256SUMS",
+        })
+        repository = pathlib.Path(__file__).resolve().parent.parent
+        notices.verify_notices(repository)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "licenses").mkdir()
+            for relative in expected:
+                shutil.copyfile(repository / relative, root / relative)
+            notices.verify_notices(root)
+            for relative in expected:
+                path = root / relative
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                with self.assertRaisesRegex(RuntimeError, "Unexpected complete notice"):
+                    notices.verify_notices(root)
+                path.write_bytes(original)
+
+
+if __name__ == "__main__":
+    unittest.main()
