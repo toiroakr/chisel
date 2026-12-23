@@ -105,7 +105,8 @@ class WorkerTests(unittest.TestCase):
     def test_lease_private_and_atomic_on_failed_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = pathlib.Path(tmp) / "state"
-            state.mkdir(mode=0o755)
+            state.mkdir()
+            state.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "0700"):
                 worker.publish_ticket(self.ticket, state)
             state.chmod(0o700)
