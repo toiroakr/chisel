@@ -2,6 +2,10 @@ name: Publish or attest Windows Manyan
 
 on:
   workflow_call:
+    secrets:
+      APP_PRIVATE_KEY:
+        description: Release GitHub App private key (environment secret may supply it)
+        required: false
   workflow_dispatch:
 
 permissions: {}
@@ -12,6 +16,7 @@ concurrency:
 
 jobs:
   validate-ref:
+    name: Require main
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -46,6 +51,7 @@ jobs:
           retention-days: 90
 
   compare:
+    name: Compare exact independent builds
     needs: reproduce
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -97,7 +103,7 @@ jobs:
       - name: Verify and configure exact candidate
         shell: pwsh
         run: |
-          python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
+          python scripts/build-manyan-windows.py --verify-only --arch "$env:RUNNER_ARCH" --out-dir dist-manyan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-publication-cache" >> $env:GITHUB_ENV
@@ -112,8 +118,8 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write # OIDC identity for artifact provenance
+      attestations: write # publish build provenance for the exact candidate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

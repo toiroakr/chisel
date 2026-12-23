@@ -16,9 +16,10 @@ jobs:
     uses: ./.github/workflows/publish-manyan-windows.yml
     permissions:
       contents: read
-      id-token: write
-      attestations: write
-    secrets: inherit
+      id-token: write # OIDC identity for native build provenance
+      attestations: write # reusable workflow generates provenance
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   release:
     needs: manyan
