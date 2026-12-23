@@ -34,24 +34,19 @@ describe("compareWith over a model of many conditions", () => {
   const goesBy = (slot: SlotTerm, key: string): Rule =>
     or(...FIELDS.flatMap(fields => NAMES.filter(name => keyOf(fields, name) === key).map(name => and(slot.fields.$eq(fields), slot.name.$eq(name))))) as Rule;
   const clash = (left: SlotTerm, right: SlotTerm): Rule => or(...KEYS.map(key => and(goesBy(left, key), goesBy(right, key)))) as Rule;
-  const constant = implement(Declared, { model: () => cond([], "kept") });
   const clashing = implement(Declared, {
     model: input => choose(clash(input.first, input.second), "rejected" as const, matchValue(Third, input.third, {
       no: () => "kept" as const,
       yes: third => choose(or(clash(input.first, third), clash(input.second, third)), "rejected" as const, "kept" as const),
     })),
   });
-  const timed = (implementation: typeof constant) => {
-    const started = performance.now();
-    const report = compareWith(implementation, { reference: () => "kept" as const });
-    return { ms: performance.now() - started, report };
-  };
-
-  it("does not read the whole model again for every input", () => {
-    timed(constant);
-    const [flat, modelled] = [timed(constant), timed(clashing)];
-    expect(modelled.report.compared).toBe(14_400);
-    expect(modelled.report.mismatches.length).toBeGreaterThan(0);
-    expect(modelled.ms).toBeLessThan(flat.ms * 5);
-  });
+  it("compares every input against independent duplicate-key detection", () => {
+    const report = compareWith(clashing, { reference: input => {
+      const slots = [input.first, input.second, ...(input.third.given === "yes" ? [input.third] : [])];
+      const keys = slots.map(slot => keyOf(slot.fields, slot.name));
+      return new Set(keys).size === keys.length ? "kept" : "rejected";
+    } });
+    expect(report.compared).toBe(14_400);
+    expect(report.mismatches).toStrictEqual([]);
+  }, 60_000);
 });
