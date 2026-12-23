@@ -144,6 +144,55 @@ def header_inventory(deps, root):
                     for comment, paths in sorted(blocks.items())]
 
 
+def canonical_sha256(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def verify_observed_inputs(arch, members, headers, root, manifests, pins):
+    expected = pins["architectures"][arch]
+    if (len(members) != expected["selectedMemberCount"] or
+            canonical_sha256(members) != expected["selectedMembersSha256"]):
+        raise RuntimeError("Selected member records differ from the audited baseline")
+    if (len(headers) != expected["headerCount"] or
+            canonical_sha256(headers) != expected["headersSha256"]):
+        raise RuntimeError("Observed header inventory differs from the audited baseline")
+    mapped = expected["mappedArchiveSources"]
+    implementation = {r["archive"] + "/" + r["member"] for r in members
+                      if r["kind"] == "object" and r["archive"] != "compiler_rt.lib"}
+    if set(mapped) != implementation:
+        raise RuntimeError("Selected implementation member/source mapping differs")
+    all_mapped = {path for architecture in pins["architectures"].values()
+                  for path in architecture["mappedArchiveSources"].values()}
+    runtime = pins["runtimeSourceCandidates"]
+    if len(runtime) != len(set(runtime)) or set(pins["sources"]) != all_mapped | set(runtime):
+        raise RuntimeError("Incomplete or inconsistent source inventory")
+    required = set(mapped.values()) | set(runtime)
+    observed = {}
+    # Manifests describe observed compiler inputs, not a complete retained-code
+    # or attribution inventory. Require the reviewed paths and their lengths.
+    with tarfile.open(manifests, "r:gz") as archive:
+        for entry in archive:
+            if not entry.isfile():
+                continue
+            with archive.extractfile(entry) as stream:
+                for line in stream:
+                    fields = line.decode("utf-8", errors="replace").strip().split(maxsplit=5)
+                    if len(fields) == 6 and fields[5] in required and fields[0].isdigit():
+                        observed.setdefault(fields[5], set()).add(int(fields[0]))
+    if set(observed) != required:
+        raise RuntimeError(f"Reviewed source absent from cache inputs: {sorted(required - set(observed))}")
+    verified = {}
+    for name in sorted(required):
+        path = root / name
+        pin = pins["sources"][name]
+        if (not path.is_file() or not path.resolve().is_relative_to(root.resolve()) or
+                observed[name] != {pin["bytes"]} or path.stat().st_size != pin["bytes"] or
+                digest(path) != pin["sha256"]):
+            raise RuntimeError(f"Reviewed source differs from pinned bytes: {name}")
+        verified[name] = pin
+    return verified
+
+
 def capture(command, cwd, output):
     with output.open("wb") as stream:
         subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, check=True)
@@ -214,6 +263,15 @@ def main():
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": len(headers),
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
+    pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+    verified = verify_observed_inputs(args.arch, members, headers, root,
+                                      out / "zig-cache-manifests.tar.gz", pins)
+    write_json(out / "verified-reviewed-sources.json", {
+        "zigSourceCommit": pins["zigSourceCommit"],
+        "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
+        "runtimeSourceCandidates": pins["runtimeSourceCandidates"], "verified": verified,
+        "scope": "reviewed observed sources; not an exhaustive retained-code attribution"})
+    print(f"{args.arch}: verified {len(verified)} reviewed source files")
     print(f"{args.arch}: exact binary and audited replay verified; {len(members)} selected member records, {len(headers)} observed headers")
 
 

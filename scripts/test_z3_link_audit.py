@@ -1,4 +1,7 @@
+import copy
 import hashlib
+import io
+import tarfile
 import json
 import pathlib
 import tempfile
@@ -51,6 +54,73 @@ class AuditTests(unittest.TestCase):
                         "lld-link: Loaded kernel32.lib(KERNEL32.dll) for __imp_Sleep\n"):
             with self.assertRaises(RuntimeError):
                 audit.archive_members(invalid)
+
+    def test_reviewed_production_inventory(self):
+        pins = json.loads(pathlib.Path(audit.__file__).with_name("z3-link-audit-pins.json").read_text())
+        self.assertEqual(pins["zigSourceCommit"], "e4cbd752c8c05f131051f8c873cff7823177d7d3")
+        self.assertEqual(pins["observedRun"], 51413914248)
+        self.assertEqual(len(pins["sources"]), 135)
+        self.assertEqual(len(pins["runtimeSourceCandidates"]), 28)
+        self.assertEqual(len({p for a in pins["architectures"].values()
+                              for p in a["mappedArchiveSources"].values()}), 107)
+        for arch, count, headers, mapped in (("x64", 110, 1200, 106), ("arm64", 107, 1068, 103)):
+            expected = pins["architectures"][arch]
+            self.assertEqual((expected["selectedMemberCount"], expected["headerCount"],
+                              len(expected["mappedArchiveSources"])), (count, headers, mapped))
+            self.assertEqual(expected["mappedArchiveSources"]["libmingw32.lib/misc.obj"],
+                             "libc/mingw/gdtoa/misc.c")
+        self.assertIn("compiler_rt/stack_probe.zig", pins["runtimeSourceCandidates"])
+        self.assertIn("libc/mingw/crt/crtexe.c", pins["runtimeSourceCandidates"])
+
+    def test_source_and_observation_pins_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "member.c").write_bytes(b"a")
+            (root / "runtime.zig").write_bytes(b"bc")
+            members = [{"archive": "libmingw32.lib", "member": "member.obj",
+                        "kind": "object", "trigger": "symbol"}]
+            headers = {"header.h": {"sha256": "1" * 64, "bytes": 2}}
+            pins = {"architectures": {"x64": {
+                "selectedMemberCount": 1, "selectedMembersSha256": audit.canonical_sha256(members),
+                "headerCount": 1, "headersSha256": audit.canonical_sha256(headers),
+                "mappedArchiveSources": {"libmingw32.lib/member.obj": "member.c"}}},
+                "runtimeSourceCandidates": ["runtime.zig"],
+                "sources": {name: {"sha256": audit.digest(root / name), "bytes": (root / name).stat().st_size}
+                            for name in ("member.c", "runtime.zig")}}
+            manifests = root / "cache.tar.gz"
+
+            def manifest(data):
+                with tarfile.open(manifests, "w:gz") as archive:
+                    entry = tarfile.TarInfo("cache/h/input.txt")
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+
+            manifest(b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n")
+            def check(m=members, h=headers, p=pins):
+                return audit.verify_observed_inputs("x64", m, h, root, manifests, p)
+            self.assertEqual(set(check()), {"member.c", "runtime.zig"})
+            with self.assertRaisesRegex(RuntimeError, "Selected member"):
+                check(m=[dict(members[0], trigger="different")])
+            with self.assertRaisesRegex(RuntimeError, "header inventory"):
+                check(h={"header.h": {"sha256": "2" * 64, "bytes": 2}})
+            broken = copy.deepcopy(pins)
+            broken["architectures"]["x64"]["mappedArchiveSources"].clear()
+            with self.assertRaisesRegex(RuntimeError, "mapping differs"):
+                check(p=broken)
+            broken = copy.deepcopy(pins)
+            del broken["sources"]["runtime.zig"]
+            with self.assertRaisesRegex(RuntimeError, "source inventory"):
+                check(p=broken)
+            manifest(b"1 1 1 hash 1 member.c\n")
+            with self.assertRaisesRegex(RuntimeError, "absent from cache"):
+                check()
+            manifest(b"1 1 1 hash 1 member.c\n3 1 1 hash 1 runtime.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "pinned bytes"):
+                check()
+            manifest(b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n")
+            (root / "runtime.zig").write_bytes(b"bd")
+            with self.assertRaisesRegex(RuntimeError, "pinned bytes"):
+                check()
 
     def test_header_full_hash_notice_and_escape(self):
         with tempfile.TemporaryDirectory() as temp:

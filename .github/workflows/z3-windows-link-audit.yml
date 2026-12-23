@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/z3-windows-link-audit.yml"
       - "scripts/z3_link_audit.py"
+      - "scripts/z3-link-audit-pins.json"
       - "scripts/test_z3_link_audit.py"
       - "scripts/build-z3-windows.py"
       - "scripts/z3-windows-build-requirements.txt"
