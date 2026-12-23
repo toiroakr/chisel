@@ -37,6 +37,14 @@ class PackageReleaseVerificationTests(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ github.token }}", post)
         self.assertIn('exec bash scripts/verify-immutable-package-release.sh "$tag"', post)
 
+    def test_release_job_budget_includes_both_verification_helpers(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        release_job = workflow.split("\n  release:\n", 1)[1]
+        timeout_minutes = int(release_job.split("    timeout-minutes: ", 1)[1].splitlines()[0])
+        # The command-level regression below separately fixes the 12 attempts
+        # and 45s + 5s deadline. Allow both helpers and at least 15min headroom.
+        self.assertGreaterEqual(timeout_minutes * 60, 2 * (12 * 50 + 11 * 10) + 15 * 60)
+
     def test_exact_tag_and_repository_read_only_attempts_fail_closed(self):
         script = pathlib.Path(__file__).with_name("verify-immutable-package-release.sh")
         with tempfile.TemporaryDirectory() as tmp:

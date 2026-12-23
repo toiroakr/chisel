@@ -25,7 +25,9 @@ jobs:
     needs: manyan
     name: Release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The two bounded verification helpers can take 2 * (12 * 50s + 11 * 10s).
+    # Keep room for release discovery, installation, and Changesets as well.
+    timeout-minutes: 40
     environment: release
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
