@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
       pull-requests: write # changesets/action opens/updates the release PR
+      attestations: write # native Manyan build provenance
       id-token: write # NPM_CONFIG_PROVENANCE=true (npm provenance attestation via OIDC)
     steps:
       - name: Generate GitHub App token
@@ -41,6 +42,34 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         run: npm ci
+      - name: Prepare pinned Manyan candidate and verify existing immutable release
+        id: manyan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/prepare-manyan-attestation.sh
+      - name: Generate Manyan build provenance
+        if: steps.manyan.outputs.attest == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/manyan-candidate/*.exe
+      - name: Verify candidate build provenance
+        if: steps.manyan.outputs.attest == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in "$RUNNER_TEMP/manyan-candidate/"*.exe; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+              --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      - name: Generate immutable-setting read token for a new Manyan release
+        if: steps.manyan.outputs.published != 'true'
+        id: immutable-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
       - name: Create Release PR or Publish
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
@@ -52,4 +81,6 @@ jobs:
           github-token: ${{ steps.app-token.outputs.token }}
         env:
           NPM_CONFIG_PROVENANCE: "true"
+          ATTESTATION_TOKEN: ${{ github.token }}
+          IMMUTABILITY_TOKEN: ${{ steps.immutable-token.outputs.token }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
