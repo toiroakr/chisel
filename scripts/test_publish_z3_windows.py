@@ -60,6 +60,16 @@ class PublicationWorkflowTests(unittest.TestCase):
         for key in env:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
                 publisher.require_publication_workflow({**env, key: ""})
+        wrong_values = {
+            "GITHUB_REPOSITORY": "other/repo",
+            "GITHUB_ACTIONS": "false",
+            "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/other.yml@refs/heads/main",
+            "GITHUB_REF": "refs/heads/other",
+            "Z3_RELEASE_TAG": "z3-v5.5.0-zig.2",
+        }
+        for key, value in wrong_values.items():
+            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                publisher.require_publication_workflow({**env, key: value})
 
 
 class PublishTests(unittest.TestCase):
