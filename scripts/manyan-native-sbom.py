@@ -144,15 +144,44 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
             "comment": SCOPE + " Audit evidence: " + json.dumps({"traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}, sort_keys=True)}
 
 
+def verify_predicate(results, expected, subject_sha):
+    """Require the actual cryptographically verified predicate, not merely its type."""
+    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
+        raise ValueError("Invalid verified attestation result")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    for result in results:
+        verified = result.get("verificationResult") if isinstance(result, dict) else None
+        statement = verified.get("statement") if isinstance(verified, dict) else None
+        if not isinstance(statement, dict):
+            continue
+        subjects = statement.get("subject")
+        if (statement.get("predicateType") == "https://spdx.dev/Document"
+                and canonical(statement.get("predicate")) == canonical(expected)
+                and isinstance(subjects, list)
+                and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)
+                        and item["digest"].get("sha256") == subject_sha for item in subjects)):
+            return
+    raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
+
+
 def main():
-    import manyan_link_audit as audit
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate", required=True, type=pathlib.Path)
-    parser.add_argument("--audit-a", required=True, type=pathlib.Path)
-    parser.add_argument("--audit-b", required=True, type=pathlib.Path)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--out", required=True, type=pathlib.Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create")
+    create.add_argument("--candidate", required=True, type=pathlib.Path)
+    create.add_argument("--audit-a", required=True, type=pathlib.Path)
+    create.add_argument("--audit-b", required=True, type=pathlib.Path)
+    create.add_argument("--commit", required=True)
+    create.add_argument("--out", required=True, type=pathlib.Path)
+    verify = commands.add_parser("verify-predicate")
+    verify.add_argument("--binary", required=True, type=pathlib.Path)
+    verify.add_argument("--spdx", required=True, type=pathlib.Path)
+    verify.add_argument("--verification", required=True, type=pathlib.Path)
     args = parser.parse_args()
+    if args.command == "verify-predicate":
+        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), digest(args.binary.read_bytes()))
+        return
+    import manyan_link_audit as audit
     manifest = json.loads((ROOT / "src/manyan-windows.json").read_text())
     inv = audit.INVENTORY
     if set(manifest["targets"]) != {"x64", "arm64"}:
