@@ -7,7 +7,9 @@ using the Zig 0.17.1 C compiler and its MinGW-w64 runtime. These notices
 accompany the executable and are included in the npm package. The original
 source is checksum-verified before applying the single non-SEH setjmp compatibility
 change recorded in `scripts/build-manyan-windows.py` and `src/manyan-windows.json`.
-The `zig.2` release does not replace any `zig.1` asset.
+The `zig.2` release does not replace any `zig.1` asset. Linux x64 is the
+canonical release build host: two independent Linux builds must match the
+pinned digests, and native Windows CI executes those exact artifacts.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
 - Zig source and license: https://github.com/ziglang/zig/tree/0.17.1
