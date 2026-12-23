@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -34,6 +34,7 @@ const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("he
 // gate pins its exact bytes), but use a platform-neutral cache filename.
 const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
 const sourceNoticeVersion = "5.5.0";
+const sourceNoticeSize = 8061;
 const sourceNoticeHash = "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b";
 function checkSourceNoticeVersion(): void {
   if (z3Version !== sourceNoticeVersion) throw new Error("Z3 source notice version must be updated");
@@ -41,20 +42,43 @@ function checkSourceNoticeVersion(): void {
 async function sourceNotice(): Promise<Buffer> {
   checkSourceNoticeVersion();
   const bytes = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
-  if (sha(bytes) !== sourceNoticeHash) throw new Error("Z3 packaged source notice checksum mismatch");
+  if (bytes.length !== sourceNoticeSize || sha(bytes) !== sourceNoticeHash) throw new Error("Z3 packaged source notice checksum mismatch");
   return bytes;
 }
 function missing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 async function hasSourceNotice(path: string): Promise<boolean> {
-  let info;
-  try { info = await lstat(path); }
+  const invalid = (cause?: unknown) => new Error(`Invalid Z3 source notice at ${path}; stop Chisel and replace only this notice with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}); keep the verified executable`, { cause });
+  let before;
+  try { before = await lstat(path, { bigint: true }); }
   catch (error) { if (missing(error)) return false; throw error; }
-  if (!info.isFile() || sha(await readFile(path)) !== sourceNoticeHash) {
-    throw new Error(`Invalid Z3 source notice at ${path}; stop Chisel and replace only this notice with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}); keep the verified executable`);
-  }
-  return true;
+  const size = BigInt(sourceNoticeSize);
+  if (!before.isFile() || before.size !== size) throw invalid();
+  // On Unix, never follow a replacement symlink and do not block on a
+  // replacement FIFO. Keep verification on a single handle and bound the
+  // read even if a concurrent writer grows the file after the first stat.
+  // Windows does not expose O_NOFOLLOW on all filesystems; the before/after
+  // pathname identity checks are a fallback, not a hostile-cache guarantee.
+  let file;
+  try { file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+  catch (error) { throw invalid(error); }
+  try {
+    const opened = await file.stat({ bigint: true });
+    const same = (info: typeof opened) => info.isFile() && info.dev === opened.dev && info.ino === opened.ino && info.size === size;
+    if (!same(before) || !same(opened)) throw invalid();
+    const bytes = Buffer.alloc(sourceNoticeSize + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length !== sourceNoticeSize || sha(bytes.subarray(0, length)) !== sourceNoticeHash ||
+        !same(await file.stat({ bigint: true })) || !same(await lstat(path, { bigint: true }))) throw invalid();
+    return true;
+  } catch (error) { throw invalid(error); }
+  finally { await file.close(); }
 }
 async function ensureSourceNotice(directory: string, signal?: AbortSignal): Promise<void> {
   checkSourceNoticeVersion();
