@@ -1,49 +1,55 @@
 #!/usr/bin/env bash
-# Publish only the exact binaries pinned by Chisel. Never replace an existing asset.
+# Until the fully gated Manyan publisher (#538) is merged, verify only the
+# already-published immutable release. Never create, resume, or modify assets.
 set -euo pipefail
 tag=$(python -c 'import json; print(json.load(open("src/manyan-windows.json"))["releaseTag"])')
-version=$(python -c 'import json; print(json.load(open("src/manyan-windows.json"))["version"])')
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-  # Keep a newly created release private until every asset has been verified.
-  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-    --title "Manyan $version Windows native binaries" \
-    --notes "Pinned, reproducible MinGW-w64 x64 and arm64 builds; Windows system DLLs only. See src/manyan-windows.json for source commit, compiler and checksums."
+gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$dir/release.json"
+python - "$dir/release.json" "$tag" <<'PY_CHECK'
+import json, sys
+release = json.load(open(sys.argv[1]))
+if release.get("tag_name") != sys.argv[2] or release.get("draft") is not False or release.get("immutable") is not True:
+    raise SystemExit("Expected the published immutable Manyan release; use the gated publisher for new releases")
+PY_CHECK
+# Resolve the exact historical tag (including annotated tags).
+tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | python -c 'import json,sys; refs=[r["object"] for r in json.load(sys.stdin) if r["ref"]=="refs/tags/"+sys.argv[1]]; assert len(refs)<=1; print(json.dumps(refs[0]) if refs else "")' "$tag")
+if [[ -n "$tag_ref" ]]; then
+  for ((depth=0; depth<10; depth++)); do
+    tag_type=$(python -c 'import json,sys; print(json.loads(sys.argv[1])["type"])' "$tag_ref")
+    tag_sha=$(python -c 'import json,sys; print(json.loads(sys.argv[1])["sha"])' "$tag_ref")
+    [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    if [[ "$tag_type" == commit ]]; then break; fi
+    [[ "$tag_type" == tag ]] || exit 1
+    tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object')
+  done
+  [[ "$tag_type" == commit ]] || exit 1
+  notice_ref="$tag_sha"
+else
+  echo 'Published Manyan release tag is missing' >&2
+  exit 1
 fi
-# Resume partial releases by adding only missing assets. A mismatched existing
-# asset is a hard failure (never silently replace an allegedly pinned binary).
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > "$dir/release.json"
 mapfile -t binaries < <(python -c 'import json; print("\n".join(t["name"] for t in json.load(open("src/manyan-windows.json"))["targets"].values()))')
-mapfile -t existing < <(python -c 'import json,sys; print("\n".join(a["name"] for a in json.load(open(sys.argv[1]))["assets"]))' "$dir/release.json")
-has_asset() { printf '%s\n' "${existing[@]}" | grep -Fxq -- "$1"; }
-missing=()
+python - "$dir/release.json" <<'PY_CHECK'
+import json, sys
+release = json.load(open(sys.argv[1]))
+targets = list(json.load(open("src/manyan-windows.json"))["targets"].values())
+names = {target["name"] for target in targets}
+if len(targets) != 2 or len(names) != 2 or names & {"manyan.txt", "mingw-w64.txt", "zig.txt", "README.md"}:
+    raise SystemExit("Expected two distinct Manyan binaries")
+expected = names | {"manyan.txt", "mingw-w64.txt", "zig.txt", "README.md"}
+assets = release["assets"]
+if len(assets) != len(expected) or {a["name"] for a in assets} != expected or any(a.get("state") != "uploaded" for a in assets):
+    raise SystemExit("Published Manyan release does not have all six exact assets")
+PY_CHECK
 for name in "${binaries[@]}"; do
-  if has_asset "$name"; then
-    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$dir"
-  else
-    missing+=("$name")
-  fi
+  gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$dir"
 done
-if (( ${#missing[@]} )); then
-  python -m venv "$dir/venv"
-  "$dir/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-  "$dir/venv/bin/python" scripts/build-manyan-windows.py --out-dir "$dir/build"
-  for name in "${missing[@]}"; do cp "$dir/build/$name" "$dir/$name"; done
-fi
 python scripts/build-manyan-windows.py --verify-only --out-dir "$dir"
-for name in "${missing[@]}"; do
-  gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$dir/$name"
-done
 for path in licenses/manyan.txt licenses/mingw-w64.txt licenses/zig.txt licenses/README.md; do
   name=${path##*/}
-  if has_asset "$name"; then
-    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$dir"
-    cmp "$path" "$dir/$name"
-  else
-    gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$path"
-  fi
+  mkdir -p "$dir/notices"
+  gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path?ref=$notice_ref" > "$dir/notices/$name"
+  gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$dir"
+  cmp "$dir/notices/$name" "$dir/$name"
 done
-if python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["isDraft"])' "$dir/release.json"; then
-  gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-fi
