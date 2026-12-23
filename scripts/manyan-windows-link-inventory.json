@@ -1,0 +1,596 @@
+{
+  "targets": {
+    "arm64": {
+      "compiler_rt.lib(compiler_rt_zcu.obj)": {
+        "trigger": "__chkstk"
+      },
+      "libmingw32.lib(__initenv.obj)": {
+        "sha256": "7ca289f2891fef05351cc52879413c219b30de0258b950dbc7d4e10d05a01f97",
+        "source": "libc/mingw/misc/__initenv.c",
+        "trigger": "__declspec(dllimport) __initenv"
+      },
+      "libmingw32.lib(__p___initenv.obj)": {
+        "sha256": "034d66df82c6da68cc4bc59ff829ff3f18edd431cbe2f6376d51667f9b90f509",
+        "source": "libc/mingw/misc/__p___initenv.c",
+        "trigger": "__p___initenv"
+      },
+      "libmingw32.lib(_newmode.obj)": {
+        "sha256": "d85bb76f70f90b246c780ffbfbe6540a4d787b7801e98c8ac8c3edd50dcee971",
+        "source": "libc/mingw/crt/_newmode.c",
+        "trigger": "_newmode"
+      },
+      "libmingw32.lib(cinitexe.obj)": {
+        "sha256": "98c9238561c0ed1b3d7edfd1e32423dfda93c3ae285807873f637d03406bdcc9",
+        "source": "libc/mingw/crt/cinitexe.c",
+        "trigger": "__xc_a"
+      },
+      "libmingw32.lib(crt_handler.obj)": {
+        "sha256": "8e18f08118acb7ccebed9e63cc8f6aafafc861f39fbad153a3d2d44072e04f13",
+        "source": "libc/mingw/crt/crt_handler.c",
+        "trigger": "__mingw_SEH_error_handler"
+      },
+      "libmingw32.lib(dllargv.obj)": {
+        "sha256": "98a1bf05b8a037d68ba1ea98ae40a2230a4e734196879fee4bd215c5c3283112",
+        "source": "libc/mingw/crt/dllargv.c",
+        "trigger": "_setargv"
+      },
+      "libmingw32.lib(dmisc.obj)": {
+        "sha256": "e73637f5fe5e171d13ab4ce51671f20af98c2707fe6c3ba4f25c7bcd108e0f85",
+        "source": "libc/mingw/gdtoa/dmisc.c",
+        "trigger": "__freedtoa"
+      },
+      "libmingw32.lib(fpclassify.obj)": {
+        "sha256": "b13d35b92be3d44617d026653d12b07f4b354f294f73f3d9675de310f99b73c8",
+        "source": "libc/mingw/math/fpclassify.c",
+        "trigger": "__fpclassify"
+      },
+      "libmingw32.lib(gccmain.obj)": {
+        "sha256": "2a49147bab654c25b8f808339f665d205886a7210760d3105cd55230c081575c",
+        "source": "libc/mingw/crt/gccmain.c",
+        "trigger": "__main"
+      },
+      "libmingw32.lib(gdtoa.obj)": {
+        "sha256": "09ea9686def889450b16910562c5a884e87eee161c52e6c127d373688aac8559",
+        "source": "libc/mingw/gdtoa/gdtoa.c",
+        "trigger": "__gdtoa"
+      },
+      "libmingw32.lib(gethex.obj)": {
+        "sha256": "5a0ad56f9131cc773064e22f149759eab64b71b78dc32e5757a6017ef2b37201",
+        "source": "libc/mingw/gdtoa/gethex.c",
+        "trigger": "__gethex_D2A"
+      },
+      "libmingw32.lib(gmisc.obj)": {
+        "sha256": "7b4327dfc978aacfb950bd4c6970696ccc76ddb7159800a244ef2a0bb593dc5c",
+        "source": "libc/mingw/gdtoa/gmisc.c",
+        "trigger": "__rshift_D2A"
+      },
+      "libmingw32.lib(hd_init.obj)": {
+        "sha256": "57eea9b04616eaf2d50cc1171e645b389b43791762c54baf88180cd927e42d0a",
+        "source": "libc/mingw/gdtoa/hd_init.c",
+        "trigger": "__hexdig_D2A"
+      },
+      "libmingw32.lib(hexnan.obj)": {
+        "sha256": "96090e5b971c4d2f102513c4b73c3d381c6ae5c2b7df5b0f0fa8582c72cc4c49",
+        "source": "libc/mingw/gdtoa/hexnan.c",
+        "trigger": "__hexnan_D2A"
+      },
+      "libmingw32.lib(lgamma.obj)": {
+        "sha256": "d455e18b73b293c98ef3cfd2e2b8a6c32d513ec1123ae0553d168465c86b3c30",
+        "source": "libc/mingw/math/lgamma.c",
+        "trigger": "lgamma"
+      },
+      "libmingw32.lib(merr.obj)": {
+        "sha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea",
+        "source": "libc/mingw/crt/merr.c",
+        "trigger": "_matherr"
+      },
+      "libmingw32.lib(mingw-access.obj)": {
+        "sha256": "cb8a9c091cf1a8fd882f58f981f4c50f772ec89a547aee225ed134074668d0d7",
+        "source": "libc/mingw/misc/mingw-access.c",
+        "trigger": "__mingw_access"
+      },
+      "libmingw32.lib(mingw_fprintf.obj)": {
+        "sha256": "c19ffaac9e0ee6056bf4cd0316d021596b37ac800d04dd187b01db01533d839e",
+        "source": "libc/mingw/stdio/mingw_fprintf.c",
+        "trigger": "__mingw_fprintf"
+      },
+      "libmingw32.lib(mingw_fscanf.obj)": {
+        "sha256": "a45217420827c00370a6373e60990ccfb4af98258f86e304bbdfd035f517cc24",
+        "source": "libc/mingw/stdio/mingw_fscanf.c",
+        "trigger": "__mingw_fscanf"
+      },
+      "libmingw32.lib(mingw_helpers.obj)": {
+        "sha256": "a5639b68c3176c4c6a358c48f869c2a081434c07d7a0e435013f44909a2003c5",
+        "source": "libc/mingw/crt/mingw_helpers.c",
+        "trigger": "__mingw_app_type"
+      },
+      "libmingw32.lib(mingw_longjmp.obj)": {
+        "sha256": "f7c937c3e9ff87a3c1e2ae60895b855147b0b8448d26a87285c19352497b6c28",
+        "source": "libc/mingw/misc/mingw_longjmp.S",
+        "trigger": "__mingw_longjmp"
+      },
+      "libmingw32.lib(mingw_matherr.obj)": {
+        "sha256": "47ccdea07abacdd4629596084796291ecf35f4ccf951fa6b5038b6db2eb4c336",
+        "source": "libc/mingw/misc/mingw_matherr.c",
+        "trigger": "_MINGW_INSTALL_DEBUG_MATHERR"
+      },
+      "libmingw32.lib(mingw_pformat.obj)": {
+        "sha256": "f34f787710cea9ff56815f565c1acee61717dcb8eed5f2e0c755a8a033677ec1",
+        "source": "libc/mingw/stdio/mingw_pformat.c",
+        "trigger": "__mingw_pformat"
+      },
+      "libmingw32.lib(mingw_printf.obj)": {
+        "sha256": "97aedc9156f65c9f637c3e7fd3802fb4d851d729a6234f680e6a9cfad5d7525b",
+        "source": "libc/mingw/stdio/mingw_printf.c",
+        "trigger": "__mingw_printf"
+      },
+      "libmingw32.lib(mingw_sformat.obj)": {
+        "sha256": "201c8a3f865757e68def9cb35328ce45cce7995f0359f33e969fbca6ce0cd137",
+        "source": "libc/mingw/stdio/mingw_sformat.c",
+        "trigger": "__mingw_sformat"
+      },
+      "libmingw32.lib(mingw_snprintf.obj)": {
+        "sha256": "c88243e00668ad3b1f47786dff02677708a9ac0748c190737836236f4bf15195",
+        "source": "libc/mingw/stdio/mingw_snprintf.c",
+        "trigger": "__mingw_snprintf"
+      },
+      "libmingw32.lib(mingw_sprintf.obj)": {
+        "sha256": "dc981bcf60b5c488a8bcef962c3208fc403b3e885fa9cab2a0345d341d7bca0e",
+        "source": "libc/mingw/stdio/mingw_sprintf.c",
+        "trigger": "__mingw_sprintf"
+      },
+      "libmingw32.lib(mingw_vfscanf.obj)": {
+        "sha256": "e79464dc1b414c723aede89abbb646bd8f990f7619d2f2a590452cbdd42c095b",
+        "source": "libc/mingw/stdio/mingw_vfscanf.c",
+        "trigger": "__mingw_vfscanf"
+      },
+      "libmingw32.lib(mingw_vprintf.obj)": {
+        "sha256": "bf70af21689f82623f4d0e41d38c8eccf36e90d2d8107b11ed9ae3aef906535c",
+        "source": "libc/mingw/stdio/mingw_vprintf.c",
+        "trigger": "__mingw_vprintf"
+      },
+      "libmingw32.lib(mingw_vsnprintf.obj)": {
+        "sha256": "2d34ffad1f9151a2d891cc988dae2c44bceee2e53342ec4f18dba1822ed65f4a",
+        "source": "libc/mingw/stdio/mingw_vsnprintf.c",
+        "trigger": "__mingw_vsnprintf"
+      },
+      "libmingw32.lib(misc.obj)": {
+        "sha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6",
+        "source": "libc/mingw/gdtoa/misc.c",
+        "trigger": "__Balloc_D2A"
+      },
+      "libmingw32.lib(natstart.obj)": {
+        "sha256": "c65fb9a3cb70536b8f757e07df8febb0b1a5fd72889bcff4fee924add1078d14",
+        "source": "libc/mingw/crt/natstart.c",
+        "trigger": "__native_startup_lock"
+      },
+      "libmingw32.lib(pesect.obj)": {
+        "sha256": "445b26d25d9fe5c3270df3341cbe8af6da07ae3a82d7e9bbcef548f5893eaefd",
+        "source": "libc/mingw/crt/pesect.c",
+        "trigger": "__mingw_GetSectionCount"
+      },
+      "libmingw32.lib(pseudo-reloc-list.obj)": {
+        "sha256": "853116d1ba135ea499714152be5705c72678a86fbd9bd5b90469b0ad51ab8acc",
+        "source": "libc/mingw/crt/pseudo-reloc-list.c",
+        "trigger": "__RUNTIME_PSEUDO_RELOC_LIST_END__"
+      },
+      "libmingw32.lib(pseudo-reloc.obj)": {
+        "sha256": "5a99b13e8c0de14fe257790a29e3eefb3797a7755f89f8e0df9bd78618cb17ea",
+        "source": "libc/mingw/crt/pseudo-reloc.c",
+        "trigger": "_pei386_runtime_relocator"
+      },
+      "libmingw32.lib(signgam.obj)": {
+        "sha256": "9ea658d07a1764fa0099feeed3f2aa1a897a8de379431bb65402f968369f13be",
+        "source": "libc/mingw/math/signgam.c",
+        "trigger": "signgam"
+      },
+      "libmingw32.lib(smisc.obj)": {
+        "sha256": "6a7a15fd39207db7d47552da093a9b9b6dc012995bbf9cd2a8be03010972cbbb",
+        "source": "libc/mingw/gdtoa/smisc.c",
+        "trigger": "__copybits_D2A"
+      },
+      "libmingw32.lib(strtodg.obj)": {
+        "sha256": "8d2b5adcd5460558f2e1e8ab559322b7426beef13a39feb1c6527357a8f2f0e7",
+        "source": "libc/mingw/gdtoa/strtodg.c",
+        "trigger": "__strtodg"
+      },
+      "libmingw32.lib(strtodnrp.obj)": {
+        "sha256": "6ba3af87fadffcf6f194ec0e6c8b83c9193151d002adbd1c08db14ef29bb64dd",
+        "source": "libc/mingw/gdtoa/strtodnrp.c",
+        "trigger": "__mingw_strtod"
+      },
+      "libmingw32.lib(strtof.obj)": {
+        "sha256": "dd13fce1c569b0f6eba0f39600129efa1b3f20e30fa56037feb71fa085483b39",
+        "source": "libc/mingw/gdtoa/strtof.c",
+        "trigger": "__mingw_strtof"
+      },
+      "libmingw32.lib(sum.obj)": {
+        "sha256": "31850a02ddf36e48f7e33e0b4b822061b3759f9bf2bc5371dc360f4526d46e34",
+        "source": "libc/mingw/gdtoa/sum.c",
+        "trigger": "__sum_D2A"
+      },
+      "libmingw32.lib(tlsmcrt.obj)": {
+        "sha256": "1554046bfe714940c397bda91fe9b6e3d460504cad650d37eb7853f34f75138f",
+        "source": "libc/mingw/crt/tlsmcrt.c",
+        "trigger": "_CRT_MT"
+      },
+      "libmingw32.lib(tlssup.obj)": {
+        "sha256": "58a6ecfe81f0c905649963844fb14434651f91e2fafd226a9626119f8494eefc",
+        "source": "libc/mingw/crt/tlssup.c",
+        "trigger": "__dyn_tls_init_callback"
+      },
+      "libmingw32.lib(tlsthrd.obj)": {
+        "sha256": "122a47e66aebf14b1abfd8fb90d2569fb38ffcef49e2f989d6077a11cd3de2f5",
+        "source": "libc/mingw/crt/tlsthrd.c",
+        "trigger": "__mingw_TLScallback"
+      },
+      "libmingw32.lib(truncate.obj)": {
+        "sha256": "a39823ebf9b27e6a6283bfc61a65c7060953d8471aaeab851744d3764bff46a5",
+        "source": "libc/mingw/stdio/truncate.c",
+        "trigger": "truncate"
+      },
+      "libmingw32.lib(ucrt-access.obj)": {
+        "sha256": "356df04fcfa28eda784a9cc72097ba6fed73c404a831e9f70c8b10cb20343a5d",
+        "source": "libc/mingw/misc/ucrt-access.c",
+        "trigger": "access"
+      },
+      "libmingw32.lib(ucrt___local_stdio_printf_options.obj)": {
+        "sha256": "0c8ab6443db6f80930f95ee4f380faf7e0bd7a04ecafa0fcba8016bd77a0c98c",
+        "source": "libc/mingw/stdio/ucrt___local_stdio_printf_options.c",
+        "trigger": "__local_stdio_printf_options"
+      },
+      "libmingw32.lib(ucrt__getmainargs.obj)": {
+        "sha256": "7d9139300468218e77c1f4b1bc52ba2802b9273ad1f1b1c3e50be624039d2f5e",
+        "source": "libc/mingw/misc/ucrt__getmainargs.c",
+        "trigger": "__getmainargs"
+      },
+      "libmingw32.lib(ucrt_amsg_exit.obj)": {
+        "sha256": "ad8dd7eb0b4e2fef5b5c16f4934b7f5bca265246e18440ecb380ab8ffe1a8c6d",
+        "source": "libc/mingw/misc/ucrt_amsg_exit.c",
+        "trigger": "_amsg_exit"
+      },
+      "libmingw32.lib(ucrt_fprintf.obj)": {
+        "sha256": "080d99fcea70a61cde96b5347e8a381c28778928584227cb6b70a543c3b0933c",
+        "source": "libc/mingw/stdio/ucrt_fprintf.c",
+        "trigger": "fprintf"
+      },
+      "libmingw32.lib(ucrt_vfprintf.obj)": {
+        "sha256": "682fc042d9007afcfa6c022373178d22591af8c9cb93de9ab5525b3d17cd5b75",
+        "source": "libc/mingw/stdio/ucrt_vfprintf.c",
+        "trigger": "vfprintf"
+      },
+      "libmingw32.lib(usermatherr.obj)": {
+        "sha256": "9642a86e0f68b59b958866afaca5aa602ae632d361565128237b71cff4759e48",
+        "source": "libc/mingw/crt/usermatherr.c",
+        "trigger": "__mingw_setusermatherr"
+      },
+      "libmingw32.lib(wildcard.obj)": {
+        "sha256": "a574c6324511ef40619b62a7bfdfcfd4a24a101b790074979a53fd54f9b6b363",
+        "source": "libc/mingw/crt/wildcard.c",
+        "trigger": "_dowildcard"
+      },
+      "libmingw32.lib(xncommod.obj)": {
+        "sha256": "011050a8ff748ea000d630892a16dff86ab9ffc43503befe52c1c0b79cb25479",
+        "source": "libc/mingw/crt/xncommod.c",
+        "trigger": "_commode"
+      },
+      "libmingw32.lib(xthdloc.obj)": {
+        "sha256": "3320df224c561ac5335121ad4e1f342b90bda7a291d0f14e89ce16c2cb17e54d",
+        "source": "libc/mingw/crt/xthdloc.c",
+        "trigger": "__globallocalestatus"
+      },
+      "libmingw32.lib(xtxtmode.obj)": {
+        "sha256": "a1c826ee8a440cf86dbb1ae6db80e727af5f079b5797f93a3e3a616b3db2bdb9",
+        "source": "libc/mingw/crt/xtxtmode.c",
+        "trigger": "_fmode"
+      },
+      "zigc.lib(zigc_zcu.obj)": {
+        "trigger": "__isnan"
+      }
+    },
+    "x64": {
+      "compiler_rt.lib(compiler_rt_zcu.obj)": {
+        "trigger": "___chkstk_ms"
+      },
+      "libmingw32.lib(CRT_fp10.obj)": {
+        "sha256": "fa9af6a9c58207fc596b3babe8f0b91ebbd75a9cf73e15aa849289e7eb300643",
+        "source": "libc/mingw/crt/CRT_fp10.c",
+        "trigger": "_fpreset"
+      },
+      "libmingw32.lib(__initenv.obj)": {
+        "sha256": "7ca289f2891fef05351cc52879413c219b30de0258b950dbc7d4e10d05a01f97",
+        "source": "libc/mingw/misc/__initenv.c",
+        "trigger": "__declspec(dllimport) __initenv"
+      },
+      "libmingw32.lib(__p___initenv.obj)": {
+        "sha256": "034d66df82c6da68cc4bc59ff829ff3f18edd431cbe2f6376d51667f9b90f509",
+        "source": "libc/mingw/misc/__p___initenv.c",
+        "trigger": "__p___initenv"
+      },
+      "libmingw32.lib(_newmode.obj)": {
+        "sha256": "d85bb76f70f90b246c780ffbfbe6540a4d787b7801e98c8ac8c3edd50dcee971",
+        "source": "libc/mingw/crt/_newmode.c",
+        "trigger": "_newmode"
+      },
+      "libmingw32.lib(cinitexe.obj)": {
+        "sha256": "98c9238561c0ed1b3d7edfd1e32423dfda93c3ae285807873f637d03406bdcc9",
+        "source": "libc/mingw/crt/cinitexe.c",
+        "trigger": "__xc_a"
+      },
+      "libmingw32.lib(crt_handler.obj)": {
+        "sha256": "8e18f08118acb7ccebed9e63cc8f6aafafc861f39fbad153a3d2d44072e04f13",
+        "source": "libc/mingw/crt/crt_handler.c",
+        "trigger": "__mingw_SEH_error_handler"
+      },
+      "libmingw32.lib(dllargv.obj)": {
+        "sha256": "98a1bf05b8a037d68ba1ea98ae40a2230a4e734196879fee4bd215c5c3283112",
+        "source": "libc/mingw/crt/dllargv.c",
+        "trigger": "_setargv"
+      },
+      "libmingw32.lib(dmisc.obj)": {
+        "sha256": "e73637f5fe5e171d13ab4ce51671f20af98c2707fe6c3ba4f25c7bcd108e0f85",
+        "source": "libc/mingw/gdtoa/dmisc.c",
+        "trigger": "__freedtoa"
+      },
+      "libmingw32.lib(fmal.obj)": {
+        "sha256": "9f6c0e2f602aa85b5b0938fbca8f4cf73083b3b62372700e15ce273860cda30c",
+        "source": "libc/mingw/math/fmal.c",
+        "trigger": "fmal"
+      },
+      "libmingw32.lib(fpclassify.obj)": {
+        "sha256": "b13d35b92be3d44617d026653d12b07f4b354f294f73f3d9675de310f99b73c8",
+        "source": "libc/mingw/math/fpclassify.c",
+        "trigger": "__fpclassify"
+      },
+      "libmingw32.lib(g__fmt.obj)": {
+        "sha256": "b454af8493c1ed9e4747943bcede41a7e042c156923753584c2f383f8f5d2968",
+        "source": "libc/mingw/gdtoa/g__fmt.c",
+        "trigger": "NanDflt_ldus_D2A"
+      },
+      "libmingw32.lib(gccmain.obj)": {
+        "sha256": "2a49147bab654c25b8f808339f665d205886a7210760d3105cd55230c081575c",
+        "source": "libc/mingw/crt/gccmain.c",
+        "trigger": "__main"
+      },
+      "libmingw32.lib(gdtoa.obj)": {
+        "sha256": "09ea9686def889450b16910562c5a884e87eee161c52e6c127d373688aac8559",
+        "source": "libc/mingw/gdtoa/gdtoa.c",
+        "trigger": "__gdtoa"
+      },
+      "libmingw32.lib(gethex.obj)": {
+        "sha256": "5a0ad56f9131cc773064e22f149759eab64b71b78dc32e5757a6017ef2b37201",
+        "source": "libc/mingw/gdtoa/gethex.c",
+        "trigger": "__gethex_D2A"
+      },
+      "libmingw32.lib(gmisc.obj)": {
+        "sha256": "7b4327dfc978aacfb950bd4c6970696ccc76ddb7159800a244ef2a0bb593dc5c",
+        "source": "libc/mingw/gdtoa/gmisc.c",
+        "trigger": "__rshift_D2A"
+      },
+      "libmingw32.lib(hd_init.obj)": {
+        "sha256": "57eea9b04616eaf2d50cc1171e645b389b43791762c54baf88180cd927e42d0a",
+        "source": "libc/mingw/gdtoa/hd_init.c",
+        "trigger": "__hexdig_D2A"
+      },
+      "libmingw32.lib(hexnan.obj)": {
+        "sha256": "96090e5b971c4d2f102513c4b73c3d381c6ae5c2b7df5b0f0fa8582c72cc4c49",
+        "source": "libc/mingw/gdtoa/hexnan.c",
+        "trigger": "__hexnan_D2A"
+      },
+      "libmingw32.lib(lgamma.obj)": {
+        "sha256": "d455e18b73b293c98ef3cfd2e2b8a6c32d513ec1123ae0553d168465c86b3c30",
+        "source": "libc/mingw/math/lgamma.c",
+        "trigger": "lgamma"
+      },
+      "libmingw32.lib(merr.obj)": {
+        "sha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea",
+        "source": "libc/mingw/crt/merr.c",
+        "trigger": "_matherr"
+      },
+      "libmingw32.lib(mingw-access.obj)": {
+        "sha256": "cb8a9c091cf1a8fd882f58f981f4c50f772ec89a547aee225ed134074668d0d7",
+        "source": "libc/mingw/misc/mingw-access.c",
+        "trigger": "__mingw_access"
+      },
+      "libmingw32.lib(mingw_fprintf.obj)": {
+        "sha256": "c19ffaac9e0ee6056bf4cd0316d021596b37ac800d04dd187b01db01533d839e",
+        "source": "libc/mingw/stdio/mingw_fprintf.c",
+        "trigger": "__mingw_fprintf"
+      },
+      "libmingw32.lib(mingw_fscanf.obj)": {
+        "sha256": "a45217420827c00370a6373e60990ccfb4af98258f86e304bbdfd035f517cc24",
+        "source": "libc/mingw/stdio/mingw_fscanf.c",
+        "trigger": "__mingw_fscanf"
+      },
+      "libmingw32.lib(mingw_helpers.obj)": {
+        "sha256": "a5639b68c3176c4c6a358c48f869c2a081434c07d7a0e435013f44909a2003c5",
+        "source": "libc/mingw/crt/mingw_helpers.c",
+        "trigger": "__mingw_app_type"
+      },
+      "libmingw32.lib(mingw_matherr.obj)": {
+        "sha256": "47ccdea07abacdd4629596084796291ecf35f4ccf951fa6b5038b6db2eb4c336",
+        "source": "libc/mingw/misc/mingw_matherr.c",
+        "trigger": "_MINGW_INSTALL_DEBUG_MATHERR"
+      },
+      "libmingw32.lib(mingw_pformat.obj)": {
+        "sha256": "f34f787710cea9ff56815f565c1acee61717dcb8eed5f2e0c755a8a033677ec1",
+        "source": "libc/mingw/stdio/mingw_pformat.c",
+        "trigger": "__mingw_pformat"
+      },
+      "libmingw32.lib(mingw_printf.obj)": {
+        "sha256": "97aedc9156f65c9f637c3e7fd3802fb4d851d729a6234f680e6a9cfad5d7525b",
+        "source": "libc/mingw/stdio/mingw_printf.c",
+        "trigger": "__mingw_printf"
+      },
+      "libmingw32.lib(mingw_sformat.obj)": {
+        "sha256": "201c8a3f865757e68def9cb35328ce45cce7995f0359f33e969fbca6ce0cd137",
+        "source": "libc/mingw/stdio/mingw_sformat.c",
+        "trigger": "__mingw_sformat"
+      },
+      "libmingw32.lib(mingw_snprintf.obj)": {
+        "sha256": "c88243e00668ad3b1f47786dff02677708a9ac0748c190737836236f4bf15195",
+        "source": "libc/mingw/stdio/mingw_snprintf.c",
+        "trigger": "__mingw_snprintf"
+      },
+      "libmingw32.lib(mingw_sprintf.obj)": {
+        "sha256": "dc981bcf60b5c488a8bcef962c3208fc403b3e885fa9cab2a0345d341d7bca0e",
+        "source": "libc/mingw/stdio/mingw_sprintf.c",
+        "trigger": "__mingw_sprintf"
+      },
+      "libmingw32.lib(mingw_vfscanf.obj)": {
+        "sha256": "e79464dc1b414c723aede89abbb646bd8f990f7619d2f2a590452cbdd42c095b",
+        "source": "libc/mingw/stdio/mingw_vfscanf.c",
+        "trigger": "__mingw_vfscanf"
+      },
+      "libmingw32.lib(mingw_vprintf.obj)": {
+        "sha256": "bf70af21689f82623f4d0e41d38c8eccf36e90d2d8107b11ed9ae3aef906535c",
+        "source": "libc/mingw/stdio/mingw_vprintf.c",
+        "trigger": "__mingw_vprintf"
+      },
+      "libmingw32.lib(mingw_vsnprintf.obj)": {
+        "sha256": "2d34ffad1f9151a2d891cc988dae2c44bceee2e53342ec4f18dba1822ed65f4a",
+        "source": "libc/mingw/stdio/mingw_vsnprintf.c",
+        "trigger": "__mingw_vsnprintf"
+      },
+      "libmingw32.lib(misc.obj)": {
+        "sha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6",
+        "source": "libc/mingw/gdtoa/misc.c",
+        "trigger": "__Balloc_D2A"
+      },
+      "libmingw32.lib(natstart.obj)": {
+        "sha256": "c65fb9a3cb70536b8f757e07df8febb0b1a5fd72889bcff4fee924add1078d14",
+        "source": "libc/mingw/crt/natstart.c",
+        "trigger": "__native_startup_lock"
+      },
+      "libmingw32.lib(pesect.obj)": {
+        "sha256": "445b26d25d9fe5c3270df3341cbe8af6da07ae3a82d7e9bbcef548f5893eaefd",
+        "source": "libc/mingw/crt/pesect.c",
+        "trigger": "__mingw_GetSectionCount"
+      },
+      "libmingw32.lib(pseudo-reloc-list.obj)": {
+        "sha256": "853116d1ba135ea499714152be5705c72678a86fbd9bd5b90469b0ad51ab8acc",
+        "source": "libc/mingw/crt/pseudo-reloc-list.c",
+        "trigger": "__RUNTIME_PSEUDO_RELOC_LIST_END__"
+      },
+      "libmingw32.lib(pseudo-reloc.obj)": {
+        "sha256": "5a99b13e8c0de14fe257790a29e3eefb3797a7755f89f8e0df9bd78618cb17ea",
+        "source": "libc/mingw/crt/pseudo-reloc.c",
+        "trigger": "_pei386_runtime_relocator"
+      },
+      "libmingw32.lib(signgam.obj)": {
+        "sha256": "9ea658d07a1764fa0099feeed3f2aa1a897a8de379431bb65402f968369f13be",
+        "source": "libc/mingw/math/signgam.c",
+        "trigger": "signgam"
+      },
+      "libmingw32.lib(smisc.obj)": {
+        "sha256": "6a7a15fd39207db7d47552da093a9b9b6dc012995bbf9cd2a8be03010972cbbb",
+        "source": "libc/mingw/gdtoa/smisc.c",
+        "trigger": "__copybits_D2A"
+      },
+      "libmingw32.lib(strtodg.obj)": {
+        "sha256": "8d2b5adcd5460558f2e1e8ab559322b7426beef13a39feb1c6527357a8f2f0e7",
+        "source": "libc/mingw/gdtoa/strtodg.c",
+        "trigger": "__strtodg"
+      },
+      "libmingw32.lib(strtodnrp.obj)": {
+        "sha256": "6ba3af87fadffcf6f194ec0e6c8b83c9193151d002adbd1c08db14ef29bb64dd",
+        "source": "libc/mingw/gdtoa/strtodnrp.c",
+        "trigger": "__mingw_strtod"
+      },
+      "libmingw32.lib(strtof.obj)": {
+        "sha256": "dd13fce1c569b0f6eba0f39600129efa1b3f20e30fa56037feb71fa085483b39",
+        "source": "libc/mingw/gdtoa/strtof.c",
+        "trigger": "__mingw_strtof"
+      },
+      "libmingw32.lib(strtopx.obj)": {
+        "sha256": "f20619ead1e7714d6b363fa065e284ee155f2a0e8bfba050b788db2c58153e3d",
+        "source": "libc/mingw/gdtoa/strtopx.c",
+        "trigger": "__mingw_strtold"
+      },
+      "libmingw32.lib(sum.obj)": {
+        "sha256": "31850a02ddf36e48f7e33e0b4b822061b3759f9bf2bc5371dc360f4526d46e34",
+        "source": "libc/mingw/gdtoa/sum.c",
+        "trigger": "__sum_D2A"
+      },
+      "libmingw32.lib(tlsmcrt.obj)": {
+        "sha256": "1554046bfe714940c397bda91fe9b6e3d460504cad650d37eb7853f34f75138f",
+        "source": "libc/mingw/crt/tlsmcrt.c",
+        "trigger": "_CRT_MT"
+      },
+      "libmingw32.lib(tlssup.obj)": {
+        "sha256": "58a6ecfe81f0c905649963844fb14434651f91e2fafd226a9626119f8494eefc",
+        "source": "libc/mingw/crt/tlssup.c",
+        "trigger": "__dyn_tls_init_callback"
+      },
+      "libmingw32.lib(tlsthrd.obj)": {
+        "sha256": "122a47e66aebf14b1abfd8fb90d2569fb38ffcef49e2f989d6077a11cd3de2f5",
+        "source": "libc/mingw/crt/tlsthrd.c",
+        "trigger": "__mingw_TLScallback"
+      },
+      "libmingw32.lib(truncate.obj)": {
+        "sha256": "a39823ebf9b27e6a6283bfc61a65c7060953d8471aaeab851744d3764bff46a5",
+        "source": "libc/mingw/stdio/truncate.c",
+        "trigger": "truncate"
+      },
+      "libmingw32.lib(ucrt-access.obj)": {
+        "sha256": "356df04fcfa28eda784a9cc72097ba6fed73c404a831e9f70c8b10cb20343a5d",
+        "source": "libc/mingw/misc/ucrt-access.c",
+        "trigger": "access"
+      },
+      "libmingw32.lib(ucrt___local_stdio_printf_options.obj)": {
+        "sha256": "0c8ab6443db6f80930f95ee4f380faf7e0bd7a04ecafa0fcba8016bd77a0c98c",
+        "source": "libc/mingw/stdio/ucrt___local_stdio_printf_options.c",
+        "trigger": "__local_stdio_printf_options"
+      },
+      "libmingw32.lib(ucrt__getmainargs.obj)": {
+        "sha256": "7d9139300468218e77c1f4b1bc52ba2802b9273ad1f1b1c3e50be624039d2f5e",
+        "source": "libc/mingw/misc/ucrt__getmainargs.c",
+        "trigger": "__getmainargs"
+      },
+      "libmingw32.lib(ucrt_amsg_exit.obj)": {
+        "sha256": "ad8dd7eb0b4e2fef5b5c16f4934b7f5bca265246e18440ecb380ab8ffe1a8c6d",
+        "source": "libc/mingw/misc/ucrt_amsg_exit.c",
+        "trigger": "_amsg_exit"
+      },
+      "libmingw32.lib(ucrt_fprintf.obj)": {
+        "sha256": "080d99fcea70a61cde96b5347e8a381c28778928584227cb6b70a543c3b0933c",
+        "source": "libc/mingw/stdio/ucrt_fprintf.c",
+        "trigger": "fprintf"
+      },
+      "libmingw32.lib(ucrt_vfprintf.obj)": {
+        "sha256": "682fc042d9007afcfa6c022373178d22591af8c9cb93de9ab5525b3d17cd5b75",
+        "source": "libc/mingw/stdio/ucrt_vfprintf.c",
+        "trigger": "vfprintf"
+      },
+      "libmingw32.lib(usermatherr.obj)": {
+        "sha256": "9642a86e0f68b59b958866afaca5aa602ae632d361565128237b71cff4759e48",
+        "source": "libc/mingw/crt/usermatherr.c",
+        "trigger": "__mingw_setusermatherr"
+      },
+      "libmingw32.lib(wildcard.obj)": {
+        "sha256": "a574c6324511ef40619b62a7bfdfcfd4a24a101b790074979a53fd54f9b6b363",
+        "source": "libc/mingw/crt/wildcard.c",
+        "trigger": "_dowildcard"
+      },
+      "libmingw32.lib(xncommod.obj)": {
+        "sha256": "011050a8ff748ea000d630892a16dff86ab9ffc43503befe52c1c0b79cb25479",
+        "source": "libc/mingw/crt/xncommod.c",
+        "trigger": "_commode"
+      },
+      "libmingw32.lib(xthdloc.obj)": {
+        "sha256": "3320df224c561ac5335121ad4e1f342b90bda7a291d0f14e89ce16c2cb17e54d",
+        "source": "libc/mingw/crt/xthdloc.c",
+        "trigger": "__globallocalestatus"
+      },
+      "libmingw32.lib(xtxtmode.obj)": {
+        "sha256": "a1c826ee8a440cf86dbb1ae6db80e727af5f079b5797f93a3e3a616b3db2bdb9",
+        "source": "libc/mingw/crt/xtxtmode.c",
+        "trigger": "_fmode"
+      },
+      "zigc.lib(zigc_zcu.obj)": {
+        "trigger": "__isnan"
+      }
+    }
+  },
+  "zigVersion": "0.17.1"
+}
