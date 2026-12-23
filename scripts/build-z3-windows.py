@@ -141,8 +141,8 @@ def main():
         raise RuntimeError("Expected Zig 0.15.2")
     if not subprocess.check_output(["cmake", "--version"], text=True).startswith("cmake version 4.5.1\n"):
         raise RuntimeError("Expected CMake 4.5.1")
-    if subprocess.check_output(["ninja", "--version"], text=True).strip() != "1.13.2":
-        raise RuntimeError("Expected Ninja 1.13.2")
+    if subprocess.check_output(["ninja", "--version"], text=True).strip() != "1.13.2.git.kitware.jobserver-pipe-1":
+        raise RuntimeError("Expected pinned PyPI Ninja 1.13.2 (Kitware jobserver build)")
     args.work_dir.mkdir(parents=True, exist_ok=True)
     args.source_archive = (args.source_archive or args.work_dir / "source.tar.gz").resolve()
     source_archive(args.source_archive)
