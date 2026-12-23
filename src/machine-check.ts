@@ -4,8 +4,9 @@ import { commandConstants } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
-import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachine, runMachineOutcomes } from "./machine.js";
-import type { Machine, MachineExecution, MachineOutcome, MachineStep } from "./machine.js";
+import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
+import type { Machine, MachineExecution, MachineStep } from "./machine.js";
+import { selectedOutcomes } from "./machine-outcomes.js";
 import { findLasso } from "./liveness.js";
 import type { Edge } from "./liveness.js";
 import { registerAt } from "./at-term.js";
@@ -510,14 +511,6 @@ interface MachineCheckOptions<State = any, Command = any> {
 
 const collects = (options: MachineCheckOptions) => options.counterexamples !== undefined && options.counterexamples !== "first";
 
-// The ways a command can end that the search looks at: every one, or with `faults: false` the one where nothing fails.
-function outcomesFor<State, Command>(machine: Machine<State, Command>, state: State, command: Command,
-  limits: { readonly maxCommands: number; readonly maxOutcomes: number; readonly crashes: boolean; readonly parsed?: boolean }, faults: boolean): MachineOutcome<State, Command>[] {
-  if (faults) return runMachineOutcomes(machine, state, command, limits);
-  try { return [{ result: runMachine(machine, state, command, { maxCommands: limits.maxCommands, ...limits.parsed === undefined ? {} : { parsed: limits.parsed } }) }]; }
-  catch (error) { return [{ error }]; }
-}
-
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions<NoInfer<State>, NoInfer<Command>> = {}): MachineReport<State, Command> {
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
@@ -709,7 +702,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     const steps: MachineStep<State, Command>[] = [];
     let state: State = startOf(index);
     for (const link of chain) {
-      const outcome = outcomesFor(specification.machine, state, commandList[queue.command(link)]!, limits, faults)[queue.outcome(link)]!;
+      const outcome = selectedOutcomes(specification.machine, state, commandList[queue.command(link)]!, limits, faults)[queue.outcome(link)]!;
       steps.push(...outcome.result!.steps);
       state = outcome.result!.state;
     }
@@ -812,6 +805,12 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
   const unreadNodes: boolean[] = [];
   const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
+  const fair = specification.fair ?? [];
+  const strongFair = specification.strongFair ?? [];
+  if (liveness && commands.exhaustive) {
+    const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
+    if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
+  }
   // The reason to stop for memory, if the heap in use is past `maxMemory` (after a collection, where `gc` is exposed, since `heapUsed` counts garbage too).
   const memoryStop = (index: number): string | undefined => {
     if (maxMemory === undefined) return undefined;
@@ -859,7 +858,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
       if (!leftIn(current, command)) continue;
-      for (const [outcomeIndex, outcome] of outcomesFor(specification.machine, current, command, { ...limits, parsed: true }, faults).entries()) {
+      for (const [outcomeIndex, outcome] of selectedOutcomes(specification.machine, current, command, { ...limits, parsed: true }, faults).entries()) {
         transitions++;
         // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
         if (transitions % 1024 === 0) {
@@ -969,12 +968,6 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     }
   }
   if (liveness) {
-    const fair = specification.fair ?? [];
-    const strongFair = specification.strongFair ?? [];
-    if (commands.exhaustive) {
-      const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
-      if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
-    }
     // A state breaking `always` is a finite run. Initial states were collected before successors so their zero-command witnesses stay shortest.
     if (!collecting && brokenAlways) return { status: "broken", states: stateCount, transitions,
       counterexample: { ...brokenAlways.found, reason: alwaysBroken(brokenAlways.name) }, ...reachedOf(false) };
@@ -1160,7 +1153,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
     return true;
   };
   const outcomesOf = (specification: MachineSpecification<State, Command>, state: State, command: Command) =>
-    outcomesFor(specification.machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes }, options.faults !== false).map(outcome => ({
+    selectedOutcomes(specification.machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes }, options.faults !== false).map(outcome => ({
       ...outcome.result === undefined ? {} : { state: outcome.result.state, steps: outcome.result.steps },
       ...outcome.error === undefined ? {} : { error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) },
       ...outcome.error instanceof MachineLimitError ? { limit: true } : {} }));
