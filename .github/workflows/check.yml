@@ -84,7 +84,10 @@ jobs:
           echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
       - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
       - name: Prove using the managed executable without configuring its path
-        run: node --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
+        run: |
+          node_binary=$(command -v node)
+          mkdir -p "$RUNNER_TEMP/no-local-z3"
+          env -u CHISEL_Z3 PATH="$RUNNER_TEMP/no-local-z3" "$node_binary" --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
 
   changeset:
     name: Changeset validity
