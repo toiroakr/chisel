@@ -108,7 +108,7 @@ describe("chisel machines", () => {
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "open counter", status: "proved" }]);
   }, 15_000);
-  it("checks a generated TLA+ machine with tla-ts", async () => {
+  it("checks a generated TLA+ machine with Manyan", async () => {
     const result = await run(["model-check", fixture("examples/order-machine.spec.ts"), "--engine", "tla", "--json"]);
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(stdoutOf(result))).toMatchObject([{ name: "order fulfillment", status: "held" }]);
@@ -1377,7 +1377,7 @@ describe("chisel prove-machine --backend lean", () => {
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ status: "undetermined", induction: { invariant: "never three", state: 1, next: 3, reached: false } }]);
   });
 
-  it("prints the counterexample to induction with the default tla backend, which asks the prover nothing", async () => {
+  it("prints the counterexample to induction with the default backend, which asks the prover nothing", async () => {
     const file = fixture("examples/non-inductive-machine.spec.ts");
     const text = await run(["prove-machine", file]);
     expect(text.exitCode).toBe(1);

@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { arg, defineCommand, runCommand as executeCommand } from "@politty/zod";
 import { tsImport } from "tsx/esm/api";
 import { z } from "zod";
+import { analyzeContract, checkContract, diffContracts, mutateContract } from "./contracts.js";
 import { isBehavior, performExecution, refuseOlderKinds } from "./behavior.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
 import { decode, encode } from "./codec.js";
@@ -43,6 +44,8 @@ import { explainMachine, renderExplanation } from "./explain.js";
 import { diagramData, diagramFlow, diagramMachine, diagramTrace, legendWords } from "./diagram.js";
 import { wayTable } from "./way-table.js";
 import { exampleTable } from "./example-table.js";
+import { compareTrust } from "./evidence.js";
+import type { EvidenceReport } from "./evidence.js";
 import { lintOverclaims } from "./explain-lint.js";
 import { simulateMachine } from "./simulate.js";
 import { machineDocs } from "./machine-docs.js";
@@ -93,6 +96,54 @@ function pairOptions(args: { pairObligations?: number | undefined; pairCandidate
 
 const behaviorArg = arg(z.string().optional(), {
   description: "Only target the specification whose declared behavior name matches",
+});
+
+const contractArgs = {
+  file: fileArg,
+  behavior: behaviorArg,
+  candidates: arg(z.coerce.number().int().positive().default(4096), { description: "Maximum input and result pairs per search" }),
+};
+
+const contractCommand = defineCommand({
+  name: "contract",
+  description: "Check the results allowed by a pure behavior, independently of its implementation (JSON)",
+  args: z.object({
+    ...contractArgs,
+    deterministic: arg(z.boolean().default(false), { description: "Require a unique result for each valid input" }),
+    mutate: arg(z.boolean().default(false), { description: "Require the examples to detect changes to the contract" }),
+  }),
+  run: async args => {
+    const targets = await loadTargets(args.file, args.behavior, true);
+    const reports = targets.map(({ specification }) => {
+      const examples = specification.examples;
+      const analysis = analyzeContract(examples.behavior, args);
+      const checked = checkContract(examples, args);
+      const mutation = args.mutate && checked.entailed ? mutateContract(examples, args) : undefined;
+      return { ...analysis, examples: checked, mutation };
+    });
+    console.log(JSON.stringify(reports, jsonReplacer, 2));
+    if (reports.some(r => r.status !== "held" || (r.examples.rows.length && !r.examples.entailed) ||
+       (args.mutate && !r.mutation?.complete))) throw new Error("A contract check failed or was incomplete");
+  },
+});
+
+const diffCommand = defineCommand({
+  name: "diff",
+  description: "Compare two finite pure contracts (JSON). Fail on newly allowed answers or an incomplete comparison",
+  args: z.object({
+    ...contractArgs,
+    after: arg(z.string(), { positional: true, description: "File exporting the proposed behavior" }),
+  }),
+  run: async args => {
+    const pick = async (file: string) => {
+      const targets = await loadTargets(file, args.behavior, true);
+      if (targets.length !== 1) throw new Error("Select one contract with --behavior");
+      return targets[0]!.specification.examples.behavior;
+    };
+    const diff = diffContracts(await pick(args.file), await pick(args.after), args);
+    console.log(JSON.stringify(diff, jsonReplacer, 2));
+    if (diff.status !== "equivalent" && diff.status !== "strengthened") throw new Error("Contract comparison: " + diff.status);
+  },
 });
 
 const checkCommand = defineCommand({
@@ -595,6 +646,7 @@ const modelCheckCommand = defineCommand({
     outSequence: arg(z.string().optional(), { description: "Write each counterexample as a Mermaid sequence diagram to this file (several: the machine name goes before the extension)" }),
     maxSteps: arg(z.coerce.number().int().positive().optional(), { description: "With --out-sequence, the most steps of a counterexample to draw (default 60)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
+    strict: arg(z.boolean().default(false), { description: "With --mutate, fail if no changes were tried or any were omitted or undetermined" }),
     accepted: arg(z.string().optional(), { description: "With --mutate, a JSON file of the gaps that are fine as they are: an object from a change's description (as printed after `mutant gap:`) to the reason it is fine, which must not be empty. An accepted gap is still printed, marked accepted, and no longer fails the run; an entry that is no gap now is printed too" }),
     stateSpace: arg(z.boolean().default(false), { description: "With --engine chisel, also break the states reached down by field: the values each took, how many times it multiplies the states, and the fields no rule reads, with a line of advice for each field that can be left out" }),
     slice: arg(z.boolean().default(false), { description: "With --engine chisel, know a state by the fields the checked laws can come to depend on only and leave the rest out of the search; where the code cannot be read to prove a field irrelevant (or the machine has requires, terminal, liveness, columns, symmetry or interleavings) every field is kept and the reason is printed" }),
@@ -624,6 +676,7 @@ const modelCheckCommand = defineCommand({
     if (args.jobs > 1 && (simulating || args.engine !== "chisel" || args.mutate)) throw new Error(`--jobs is only used with --engine chisel, without ${simulating ? "--simulate" : args.mutate ? "--mutate" : "--engine tla"}`);
     if (args.stateSpace && (simulating || args.engine !== "chisel" || args.sampleStarts !== undefined || args.jobs > 1)) throw new Error(`--state-space is only used with --engine chisel, without ${simulating ? "--simulate" : args.sampleStarts !== undefined ? "--sample-starts" : args.jobs > 1 ? "--jobs" : "--engine tla"}`);
     if (args.slice && (simulating || args.engine !== "chisel" || args.jobs > 1 || args.stateSpace)) throw new Error(`--slice is only used with --engine chisel, without ${simulating ? "--simulate" : args.jobs > 1 ? "--jobs" : args.stateSpace ? "--state-space" : "--engine tla"}`);
+    if (args.strict && !args.mutate) throw new Error("--strict is only used with --mutate");
     const collecting = args.counterexamples !== undefined && args.counterexamples !== "first";
     if ((args.counterexamples !== undefined || args.noFaults) && (simulating || args.engine !== "chisel")) throw new Error(`--counterexamples and --no-faults are only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (args.maxCounterexamples !== undefined && !collecting) throw new Error("--max-counterexamples is only used with --counterexamples each-law or each-state");
@@ -695,11 +748,19 @@ const modelCheckCommand = defineCommand({
       ...(args.maxCounterexamples === undefined ? {} : { maxCounterexamples: args.maxCounterexamples }),
       ...(args.noFaults ? { faults: false } : {}),
     };
+    const incomplete: string[] = [];
     const checkOne = async (declaration: MachineSpecification<unknown, unknown>) => {
       if (args.engine === "chisel") {
         const lanes = args.jobs > 1 ? groupLanes({ file: args.file, name: declaration.name, only: args.only, except: args.except, options }) : undefined;
         const checked = lanes === undefined ? checkMachine(declaration, options)
           : await checkMachineParallel(declaration, { ...options, jobs: args.jobs }, lanes.run).finally(() => lanes.close());
+        if (args.strict && checked.status === "held") {
+          const unknown = checked.mutants?.filter(item => item.status === "undetermined").length ?? 0;
+          const omitted = checked.mutantsOmitted ?? 0;
+          if (!checked.mutants?.length || unknown || omitted) {
+            incomplete.push(`${declaration.name} (${checked.mutants?.length ?? 0} tried, ${unknown} undetermined, ${omitted} omitted)`);
+          }
+        }
         return [{ name: declaration.name, ...checked },
           ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
             ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
@@ -786,6 +847,7 @@ const modelCheckCommand = defineCommand({
         for (const cell of row.cells) console.log(`    ${JSON.stringify(cell.command, jsonReplacer)}: changes ${cell.changes}${cell.precondition === undefined ? "" : `, precondition ${cell.precondition}`}`);
       }
     }
+    if (incomplete.length) throw new Error(`Incomplete mutation check for ${incomplete.join(", ")}`);
     if (reports.some(report => report.status !== "held" || ("mutants" in report && (report.mutants as readonly MutantReport<unknown, unknown>[]).some(item => item.status === "gap" && item.accepted === undefined)) || goalsOf(report).some(goal => goal.status !== "reached"))) throw new Error("A machine has a counterexample, an undetermined result or an unreached goal");
   },
 });
@@ -875,16 +937,17 @@ const proveMachineCommand = defineCommand({
     name: arg(z.string().optional(), { description: "The machine to prove" }),
     json: arg(z.boolean().default(false), { description: "Print the proof obligations as JSON" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for the proof" }),
-    backend: arg(z.enum(["tla", "lean"]).default("tla"), { description: "The proof backend (lean proves for every value, checked by Lean)" }),
-    lean: arg(z.string().optional(), { description: "The lean executable of --backend lean (default: $CHISEL_LEAN, else lean on the path)" }),
+    backend: arg(z.enum(["auto", "tla", "lean", "smt"]).default("auto"), { description: "Proof backend (auto: finite Manyan, configured Z3, then Lean; smt: native Z3; tla is an alias for auto)" }),
+    lean: arg(z.string().optional(), { description: "The lean executable for universal proofs (default: $CHISEL_LEAN, else lean on the path)" }),
+    z3: arg(z.string().optional(), { description: "The Z3 executable for SMT proofs (default: $CHISEL_Z3, PATH, or managed download on Linux/macOS)" }),
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
     // Lean runs one declaration at a time, so the backend's own limit on parallel `lean` processes holds for the whole file.
     const prove = async (declaration: (typeof declarations)[number]) => ({
-      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration)),
+      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration, { backend: args.backend, timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }), ...(args.z3 === undefined ? {} : { z3: args.z3 }) })),
     });
-    const reports = args.backend === "lean" ? await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([])) : await Promise.all(declarations.map(prove));
+    const reports = await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([]));
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status}`);
@@ -937,6 +1000,25 @@ function missingExport(error: unknown): never[] {
   throw error;
 }
 
+const trustCommand = defineCommand({
+  name: "trust",
+  description: "Print exported verification evidence and fail on new assumptions relative to a baseline",
+  args: z.object({
+    file: fileArg,
+    baseline: arg(z.string().optional(), { description: "JSON from a reviewed trust run" }),
+  }),
+  run: async args => {
+    const module = await tsImport(pathToFileURL(resolve(args.file)).href, import.meta.url);
+    const evidence = module.evidence as EvidenceReport | undefined;
+    if (evidence?.kind !== "verification-evidence" || !Array.isArray(evidence.checks) || !evidence.checks.length) {
+      throw new Error("Export evidence from verificationEvidence(...)");
+    }
+    const diff = compareTrust(evidence, args.baseline === undefined ? evidence : JSON.parse(readFileSync(args.baseline, "utf8")));
+    console.log(JSON.stringify(args.baseline === undefined ? evidence : { ...evidence, ...diff }, null, 2));
+    if (diff.added.length) throw new Error("New or changed assumptions need review");
+  },
+});
+
 const replCommand = defineCommand({
   name: "repl",
   description: "Keep a machine's state in a session and step it with the commands read from stdin",
@@ -971,6 +1053,8 @@ export const cli = defineCommand({
   description: "A toolkit for growing an executable business specification step by step",
   subCommands: {
     check: checkCommand,
+    contract: contractCommand,
+    diff: diffCommand,
     generate: generateCommand,
     run: runCommand,
     verify: verifyCommand,
@@ -983,6 +1067,7 @@ export const cli = defineCommand({
     tla: tlaCommand,
     "prove-machine": proveMachineCommand,
     "run-machine": runMachineCommand,
+    trust: trustCommand,
     repl: replCommand,
   },
 });

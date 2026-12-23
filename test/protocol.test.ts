@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as full from "../src/index.js";
 import * as c from "../src/lean/index.js";
 import { checkProtocol, perform, verify } from "../src/index.js";
 
@@ -191,4 +192,70 @@ describe("code that makes its own calls, checked against the declaration", () =>
     expect(report.exhaustive).toBe(false);
     expect(report.checked).toBeGreaterThan(1);
   });
+});
+
+
+describe("a root protocol on a full behavior", () => {
+  const definition = full.behavior("delete", {
+    input: full.object({ expired: full.boolean() }),
+    result: full.boolean(),
+    effects: full.variants("type", { check: full.object({}), remove: full.object({}) }),
+    protocol: c.protocol(rule => [
+      rule.before("check", "remove"),
+      rule.only("remove", input => c.eq(input.expired, true)),
+    ]),
+  });
+
+  it("enforces both the order and the condition on every input", async () => {
+    const bad = await checkProtocol(definition, api => api.remove());
+    expect(bad.status).toBe("failed");
+    expect(bad.failures).toHaveLength(2);
+    expect(bad.failures[0]!.reason).toMatch(/check before every remove/);
+    const second = await checkProtocol(definition, api => { api.check(); api.remove(); });
+    expect(second.failures.map(item => item.input)).toStrictEqual([{ expired: false }]);
+    const good = await checkProtocol(definition, (api, input) => {
+      api.check();
+      if (input.expired) api.remove();
+    }, { coverage: true });
+    expect(good.status).toBe("passed");
+    expect(good.coverage?.map(row => row.triggered)).toStrictEqual([1, 1]);
+    const idle = await checkProtocol(definition, () => {}, { coverage: true });
+    expect(idle.coverage?.map(row => row.triggered)).toStrictEqual([0, 0]);
+  });
+
+  it("does not certify a missing protocol", async () => {
+    const empty = full.behavior("empty", { input: full.object({}), result: full.boolean() });
+    await expect(checkProtocol(empty, () => {})).rejects.toThrow(/no protocol rules/);
+  });
+});
+
+it("uses the protocol evaluator for both signs of zero", async () => {
+  const b = full.behavior("zero", {
+    input: full.object({ n: full.int().min(0).max(0) }), result: full.boolean(),
+    effects: full.variants("type", { remove: full.object({}) }),
+    protocol: c.protocol(p => [p.only("remove", i => c.eq(i.n, 0))]),
+  });
+  const implementation = full.implement(b, {
+    model: () => ({ result: true, effects: [{ type: "remove" as const }] }),
+    controls: {},
+  });
+  expect(() => full.performSync(implementation, { n: -0 })).toThrow(/Protocol/);
+  const report = await checkProtocol(b, api => api.remove());
+  expect(report.failures.map(item => item.input)).toStrictEqual([{ n: -0 }]);
+  expect(verify(implementation).status).toBe("refuted");
+  expect(verify(implementation, { candidates: 1 }).status).not.toBe("verified");
+});
+
+it("does not skip a call guarded by root equality at negative zero", () => {
+  const b = c.behavior("zero", {
+    input: c.object({ n: c.pipe(c.int(), c.min(0), c.max(0)) }), result: c.boolean(),
+    effects: c.variants("type", { remove: c.object({}) }),
+    protocol: c.protocol(p => [p.only("remove", i => c.eq(i.n, 0))]),
+  });
+  const implementation = c.implement(b, {
+    model: i => ({ result: true, effects: c.choose(c.eq(i.n, 0), [], [{ type: "remove" as const }]) }),
+  });
+  expect(() => c.performSync(implementation, { n: -0 })).toThrow(/Protocol/);
+  expect(verify(implementation).status).toBe("refuted");
+  expect(verify(implementation, { candidates: 1 }).status).toBe("undetermined");
 });

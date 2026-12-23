@@ -38,6 +38,7 @@ export interface ProofReport {
   readonly status: "verified" | "refuted" | "undetermined";
   readonly decisions: readonly ConstructionProof[];
   readonly mutants?: readonly MutantProof[];
+  readonly tables?: readonly DecisionTableCoverage[];
 }
 export interface VerifyOptions {
   readonly candidates?: number;
@@ -127,7 +128,9 @@ export function verify(implementation: AnyImplementation, options: VerifyOptions
   refuseOlderKinds(implementation);
   const { mutants, ...budgets } = options;
   if (mutants !== undefined && implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");
-  const report = proved(implementation, budgets);
+  const checked = proved(implementation, budgets);
+  const tables = tableCoverage(implementation, budgets.candidates ?? 4096);
+  const report = tables.length ? { ...checked, tables } : checked;
   return mutants === undefined ? report : { ...report, mutants: mutantsOf(implementation, mutants, budgets) };
 }
 
@@ -185,13 +188,22 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     const dependencyIssue = modelDependencyIssue(written, definition, [tag]);
     if (dependencyIssue) { decisions.push({ ...base, status: "undetermined", reason: dependencyIssue }); continue; }
     const calls = containsCalls(written);
-    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)));
+    // A root model compiles its guards with the root runtime's equality. The
+    // stored closure belongs to the original expression, never to a mutant.
+    const compiled = (decision as { run?: (input: unknown) => unknown }).run;
+    const sensitive = compiled !== undefined && decision.guards.some(guard => mayCompareSignedZero(guard.condition));
+    if (sensitive && written !== decision.expression) {
+      decisions.push({ ...base, status: "undetermined", reason: "A changed root guard may distinguish signed zero" });
+      continue;
+    }
+    const domain = domainOf(object({ input: definition.input, deps: object(Object.fromEntries(Object.entries(definition.dependencies).filter(([, dependency]) => dependency.takes === "nothing").map(([name, dependency]) => [name, dependency.output]))) }), candidates, constantsOf(decision.guards.map(guard => guard.condition)), { signedZero: sensitive || !!definition.protocol?.length || definition.ensures.some(clause => !!clause.holds) });
     let failed: ConstructionProof | undefined;
     for (const candidate of calls ? [] : domain.values) {
       const { input, deps } = candidate as { input: unknown; deps: unknown };
       if (tagOf(definition.input, input) !== tag) continue;
       try {
-        const execution = interpret(written, withDeps(input, Object.keys(definition.dependencies).length ? deps : undefined)) as { result: unknown; effects: readonly unknown[] };
+        const scope = withDeps(input, Object.keys(definition.dependencies).length ? deps : undefined);
+        const execution = (compiled && written === decision.expression ? compiled(scope) : interpret(written, scope)) as { result: unknown; effects: readonly unknown[] };
         const result = definition.result.parse(execution.result);
         if (!result.success) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message}`).join("; "));
         const effects = execution.effects ?? [];
@@ -202,7 +214,8 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
         }
         const broken = brokenEnsures(definition, input, result.value);
         if (broken) throw new Error(`Ensures ${broken.name} does not hold`);
-        const unkept = brokenProtocol(definition.protocol, effects.map(effect => tagOf(definition.effects, effect) ?? ""), rule => holds(rule, { input, value: result.value }));
+        const calls = effects.map(effect => tagOf(definition.effects, effect) ?? "");
+        const unkept = definition.protocol?.find(rule => !rule.kept(calls, { input, value: result.value }));
         if (unkept) throw new Error(`Protocol ${unkept.name} does not hold`);
       } catch (error) {
         failed = { ...base, status: error instanceof EvaluationLimit ? "undetermined" : "refuted", reason: error instanceof Error ? error.message : String(error), ...(error instanceof EvaluationLimit ? {} : { counterexample: Object.keys(definition.dependencies).length ? { input, deps } : input }) };
@@ -211,6 +224,10 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
     }
     if (failed) { decisions.push(failed); continue; }
     if (!calls && domain.exhaustive) { decisions.push({ ...base, status: "verified", reason: "Every valid input was checked, including intermediate constructions" }); continue; }
+    if (sensitive) {
+      decisions.push({ ...base, status: "undetermined", reason: "The symbolic search does not distinguish signed zero in root guards" });
+      continue;
+    }
     const scope = feasibilityScope(definition, tag);
     const budget = { remaining: ways };
     // Whether every way through `template` constructs what `checks` asks of it: the answer and the
@@ -229,7 +246,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
           const resultTag = isVariantsSchema(definition.result) ? tagOf(definition.result, execution.result) : undefined;
           if (clause.cases && resultTag !== undefined && !clause.cases.includes(resultTag)) continue;
           const rule = substitute(clause.rule, { input: positionTerm([], "value"), value: execution.result });
-          if (!rule || !provesRule(rule, prepared.scope, path.steps, candidates)) return false;
+          if (!rule || (clause.holds && mayCompareSignedZero(rule)) || !provesRule(rule, prepared.scope, path.steps, candidates)) return false;
         }
         if (checks.protocol !== undefined && checks.protocol.length > 0) {
           // A call whose kind cannot be read off the path is one the protocol cannot be proved of.
@@ -239,6 +256,7 @@ function proved(implementation: AnyImplementation, options: { readonly candidate
           if (brokenProtocol(checks.protocol.filter(rule => rule.kind !== "only"), calls) !== undefined) return false;
           for (const rule of checks.protocol) {
             if (rule.kind !== "only" || !calls.includes(rule.effect)) continue;
+            if (mayCompareSignedZero(rule.rule)) return false;
             const condition = substitute(rule.rule, { input: positionTerm([], "value"), value: execution.result });
             if (!condition || !provesRule(condition, prepared.scope, path.steps, candidates)) return false;
           }
@@ -606,6 +624,23 @@ function mayBeAbsent(schema: AnySchema, path: readonly string[]): boolean {
 function containsSymbolic(value: unknown): boolean {
   return isTerm(value) || nodeOf(value) !== undefined || childrenOf(value).some(containsSymbolic);
 }
+// The symbolic ordering identifies the two signs of zero. A root equality
+// with zero or another term needs concrete checking instead.
+function mayCompareSignedZero(rule: Rule): boolean {
+  switch (rule.kind) {
+    case "compare": {
+      if (rule.operator !== "==" && rule.operator !== "!=") return false;
+      if (rule.left === 0 || rule.right === 0) return true;
+      if (!isTerm(rule.left) || !isTerm(rule.right)) return false;
+      const a = positionData(rule.left), b = positionData(rule.right);
+      return !a || !b || a.measure !== b.measure || a.path.length !== b.path.length || a.path.some((key, i) => key !== b.path[i]);
+    }
+    case "and": case "or": return rule.rules.some(mayCompareSignedZero);
+    case "not": return mayCompareSignedZero(rule.rule);
+    case "all": case "any": return mayCompareSignedZero(rule.each);
+    default: return false;
+  }
+}
 function provesRule(rule: Rule, scope: AnySchema, steps: readonly Step[], limit: number): boolean {
   if (termPaths(rule).length === 0) return holds(rule, {});
   const facts = scopeFacts(scope);
@@ -685,4 +720,46 @@ function substitute(rule: Rule, template: unknown, bound: ReadonlySet<string> = 
     return parts.every((part): part is Rule => part !== undefined) ? { ...rule, rules: parts } : undefined;
   }
   return undefined;
+}
+
+export interface DecisionTableCoverage {
+  readonly variant: string;
+  readonly rows: readonly {
+    readonly row: number | "otherwise";
+    readonly status: "reached" | "unreachable" | "undetermined";
+    readonly input?: unknown;
+  }[];
+}
+
+// Only a table returning the entire result is entered on every input of its
+// case. Nested tables would need reachability data for the enclosing paths.
+function tableCoverage(implementation: AnyImplementation, limit: number): DecisionTableCoverage[] {
+  const definition = implementation.behavior;
+  if (Object.keys(definition.dependencies).length || implementation.pipeline) return [];
+  const tables: DecisionTableCoverage[] = [];
+  for (const [variant, body] of Object.entries(implementation.cases)) {
+    if (body.kind !== "model") continue;
+    const first = nodeOf((body.runs as { result?: unknown } | undefined)?.result);
+    if (first?.kind !== "choose" || !first.tableRows) continue;
+    const conditions: Rule[] = [];
+    let next = first as ReturnType<typeof nodeOf>;
+    while (conditions.length < first.tableRows && next?.kind === "choose") {
+      conditions.push(next.condition);
+      next = nodeOf(next.no);
+    }
+    if (conditions.length !== first.tableRows) continue;
+    const domain = domainOf(definition.input, limit, constantsOf(conditions), { signedZero: true });
+    const witnesses = new Map<number, unknown>();
+    for (const input of domain.values) {
+      if (tagOf(definition.input, input) !== variant) continue;
+      const selected = conditions.findIndex(rule => holds(rule, input));
+      if (!witnesses.has(selected)) witnesses.set(selected, input);
+    }
+    tables.push({ variant, rows: [...conditions.keys(), -1].map(index => ({
+      row: index < 0 ? "otherwise" : index + 1,
+      status: witnesses.has(index) ? "reached" : domain.exhaustive ? "unreachable" : "undetermined",
+      ...(witnesses.has(index) ? { input: witnesses.get(index) } : {}),
+    })) });
+  }
+  return tables;
 }

@@ -1,0 +1,41 @@
+{
+  "version": "5.5.0",
+  "targets": {
+    "linux-x64": {
+      "url": "https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl",
+      "archiveSize": 40323314,
+      "archiveHash": "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060",
+      "binarySize": 30584408,
+      "binaryHash": "da6ff4e0768c4deb4fff02b9feb77d7f0a300fcef85dccb96dff896330e874fa",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3",
+      "executable": "z3"
+    },
+    "linux-arm64": {
+      "url": "https://files.pythonhosted.org/packages/d0/a2/e73af2bcc8d59f9b6b459e381fb3002d5df83342ceefc26ec24329cd8d90/z3_solver-5.5.0.0-py3-none-manylinux_2_38_aarch64.whl",
+      "archiveSize": 33801869,
+      "archiveHash": "c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4",
+      "binarySize": 24539480,
+      "binaryHash": "61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3",
+      "executable": "z3"
+    },
+    "darwin-arm64": {
+      "url": "https://files.pythonhosted.org/packages/18/76/018e4426dde0cceb3b88bccd553aed4c5e8bf594e44d8cb37dfaebc39a79/z3_solver-5.5.0.0-py3-none-macosx_13_0_arm64.whl",
+      "archiveSize": 46997577,
+      "archiveHash": "e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89",
+      "binarySize": 33950640,
+      "binaryHash": "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3",
+      "executable": "z3"
+    },
+    "darwin-x64": {
+      "url": "https://files.pythonhosted.org/packages/b3/f0/2995c99438e948678e293c97dfecc86680384e51e1d31af1fe6b34dc5d55/z3_solver-5.5.0.0-py3-none-macosx_13_0_x86_64.whl",
+      "archiveSize": 50814094,
+      "archiveHash": "a48f023c77cbd15a9b1a91289e72a4cf186670478a06434e1bc77c98c76b2374",
+      "binarySize": 35578264,
+      "binaryHash": "925b53d178c6bcc9f6c91ab4a47d6295a991cba710b92328a9ce5aaab35e04cc",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3",
+      "executable": "z3"
+    }
+  }
+}

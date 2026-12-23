@@ -1,3 +1,5 @@
+export { decision, decide, table, otherwise, always } from "./decision.js";
+export { InvalidInputError } from "./errors.js";
 import "./decimal.js";
 import "./kinds/temporal.js";
 import "./kinds/rational.js";
@@ -219,7 +221,7 @@ export { verify } from "./proof.js";
 export { checkProtocol } from "./conformance.js";
 export type { EffectApi, ProtocolFailure, ProtocolOptions, ProtocolReport } from "./conformance.js";
 export type { ProtocolRule } from "./protocol.js";
-export type { ConstructionProof, MutantProof, ProofReport, VerifyOptions } from "./proof.js";
+export type { ConstructionProof, DecisionTableCoverage, MutantProof, ProofReport, VerifyOptions } from "./proof.js";
 
 export { Rational, INT64_MIN, INT64_MAX } from "./exact.js";
 export { int64, rational } from "./schema.js";
@@ -227,3 +229,5 @@ export type { Int64Schema, RationalSchema } from "./schema.js";
 
 export { data } from "./data.js";
 export type { DataSchema, Named } from "./data.js";
+export { analyzeContract, checkContract, diffContracts, mutateContract } from "./contracts.js";
+export type { ContractDiff, ContractFinding, ContractMutation, ContractOptions, ContractRow } from "./contracts.js";

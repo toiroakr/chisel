@@ -1,4 +1,6 @@
 import { Worker } from "node:worker_threads";
+import type { NativeRequest } from "./native-manyan.js";
+import type { Z3Request } from "./smt-machine.js";
 
 export interface IsolatedResult {
   readonly exitCode: number;
@@ -24,7 +26,7 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
   const entry = new URL(import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js", import.meta.url).href;
   const worker = new Worker(`const { workerData } = require("node:worker_threads");
     import("tsx/esm/api").then(({ tsImport }) => tsImport(workerData.entry, workerData.entry));`, {
-    eval: true, workerData: { chisel: true, entry, argv },
+    eval: true, workerData: { chisel: true, manyanNativeBroker: true, entry, argv },
     resourceLimits: { maxOldGenerationSizeMb: 256 }, stdout: true, stderr: true,
   });
   let bytes = 0;
@@ -48,6 +50,8 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
   const output: { stream: "stdout" | "stderr"; message: string }[] = [];
   return new Promise(resolve => {
     let done = false;
+    const nativeAbort = new AbortController();
+    const nativeRuns = new Set<Promise<void>>();
     // Lines said before the result that no callback took are kept before
     // whatever the run ends with, a failure as much as a result.
     const finish = async (ended: IsolatedResult) => {
@@ -63,6 +67,8 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
       clearTimeout(timer);
       clearTimeout(starter);
       if (ticker !== undefined) clearInterval(ticker);
+      nativeAbort.abort();
+      await Promise.allSettled(nativeRuns);
       await worker.terminate();
       resolve(result);
     };
@@ -72,7 +78,36 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
       if (bytes > 1024 * 1024) void finish({ exitCode: 1, logs: [], error: "Execution output exceeded 1 MiB" });
       else output.push({ stream, message: data.toString().trimEnd() });
     });
-    worker.on("message", (message: IsolatedResult | { readonly kind: "progress" | "early"; readonly message: string }) => {
+    worker.on("message", (message: IsolatedResult | NativeRequest | Z3Request | { readonly kind: "progress" | "early"; readonly message: string }) => {
+      if (done) return;
+      if ("kind" in message && message.kind === "manyan-native") {
+        const pending = (async () => {
+          try {
+            const { executeNative } = await import("./native-manyan.js");
+            const result = await executeNative(message, nativeAbort.signal);
+            if (!done) worker.postMessage({ kind: "manyan-native-result", id: message.id, result });
+          } catch (error) {
+            if (!done) worker.postMessage({ kind: "manyan-native-result", id: message.id, error: error instanceof Error ? error.message : String(error) });
+          }
+        })();
+        nativeRuns.add(pending);
+        void pending.then(() => nativeRuns.delete(pending), () => nativeRuns.delete(pending));
+        return;
+      }
+      if ("kind" in message && message.kind === "z3-native") {
+        const pending = (async () => {
+          try {
+            const { executeZ3 } = await import("./smt-machine.js");
+            const result = await executeZ3(message, nativeAbort.signal);
+            if (!done) worker.postMessage({ kind: "z3-native-result", id: message.id, result });
+          } catch (error) {
+            if (!done) worker.postMessage({ kind: "z3-native-result", id: message.id, error: error instanceof Error ? error.message : String(error) });
+          }
+        })();
+        nativeRuns.add(pending);
+        void pending.then(() => nativeRuns.delete(pending), () => nativeRuns.delete(pending));
+        return;
+      }
       if ("kind" in message && message.kind === "progress") {
         phase = message.message;
         // The first phase known after the run has gone on a while is said at once.

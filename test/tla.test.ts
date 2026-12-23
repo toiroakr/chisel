@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
-import { check } from "tla-ts";
+import { check } from "../src/manyan-check.js";
 import { Compiler } from "../src/tla.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -104,7 +104,7 @@ describe("TLA+ translation of executable machines", () => {
     expect(v.checkMachine(spec)).toMatchObject({ status: "broken" });
     expect(await v.checkMachineTla(spec)).toMatchObject({ status: "broken" });
   });
-  it("checks the same business reducer and invariant with tla-ts", async () => {
+  it("checks the same business reducer and invariant with Manyan", async () => {
     const translation = v.toTla(orderSpecification);
     expect(translation.source).toContain("Step(s, c) ==");
     expect(translation.source).toContain("pending' = Tail(pending) \\o");
@@ -197,14 +197,14 @@ describe("TLA+ translation of executable machines", () => {
       expect(await v.checkMachineTla(kept)).toMatchObject({ status: "held", validation: { status: "validated" } });
     });
 
-    it("reports a product past 32 bits as undetermined, where TypeScript throws", async () => {
+    it("reports an unsafe number product as undetermined, even if the final result is safe", async () => {
       // a singleton schema, so that the domain is enumerable and the check reaches the arithmetic
       const Wide = c.int().min(2147483647).max(2147483647);
       const wide = c.machine("wide", { state: Wide, command: c.enum(["go"] as const), initial: [2147483647],
         update: value => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", value, value), c.arithmetic("multiply", value, value)) }) as never });
       const specification = v.specifyMachine(wide, { invariants: [c.invariant<number>("zero or more", value => value.$gte(0))] });
       const report = await v.checkMachineTla(specification);
-      expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("Overflow when computing 2147483647*2147483647") });
+      expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("CHOOSE") });
     });
 
     it("folds -0 and text not in NFC where a rule compares them as scalars, and refuses them inside an array or a record, where deepEqual tells them apart", () => {
@@ -567,7 +567,7 @@ describe("TLA+ translation of executable machines", () => {
       expect(await outcomesAre(v.specifyMachine(checkout), zero, `"checkout"`,
         [record(two, false, false), record(zero, true, false)])).toBe("success");
       // a set that is not the outcomes is refused, so the comparison is not vacuous
-      await expect(outcomesAre(v.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).rejects.toThrow("equal to FALSE");
+      await expect(outcomesAre(v.specifyMachine(checkout), zero, `"checkout"`, [record(two, false, false)])).resolves.toBe("error");
     });
 
     it("leaves the state before an effect that declares no failure state, and indexes the failure of the effect that does", async () => {

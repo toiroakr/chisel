@@ -1,0 +1,83 @@
+"""Reproduce Chisel's Cygwin-free Windows releases with the pinned Zig wheel."""
+import argparse
+import hashlib
+import json
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+MANIFEST = json.loads((pathlib.Path(__file__).resolve().parents[1] / 'src/manyan-windows.json').read_text())
+
+def digest(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+def verify(path, target):
+    data = path.read_bytes()
+    if len(data) != target['size'] or digest(data) != target['sha256']:
+        raise RuntimeError(f'Unexpected size or SHA-256 for {path}: {digest(data)}')
+    pe = struct.unpack_from('<I', data, 60)[0]
+    machine, count, _, _, _, optional_size, _ = struct.unpack_from('<HHIIIHH', data, pe + 4)
+    if data[:2] != b'MZ' or data[pe:pe+4] != b'PE\0\0' or machine != target['machine']:
+        raise RuntimeError(f'Wrong PE architecture: {path}')
+    optional = pe + 24
+    if struct.unpack_from('<H', data, optional)[0] != 0x20b:
+        raise RuntimeError('Expected PE32+')
+    rva, _ = struct.unpack_from('<II', data, optional + 112 + 8)
+    sections = [struct.unpack_from('<IIII', data, optional + optional_size + 40*i + 8) for i in range(count)]
+    def locate(address):
+        return next(raw + address - va for vsize, va, rsize, raw in sections if va <= address < va + max(vsize, rsize))
+    at = locate(rva)
+    imports = []
+    while any(data[at:at+20]):
+        name = locate(struct.unpack_from('<I', data, at + 12)[0])
+        imports.append(data[name:data.index(b'\0', name)].decode().lower())
+        at += 20
+    if not imports or any(not (name == 'kernel32.dll' or name.startswith('api-ms-win-crt-')) for name in imports):
+        raise RuntimeError(f'Non-system DLL imports: {imports}')
+    print(f'{path.name}: {digest(data)}, {len(data)} bytes; Windows system DLLs only')
+
+def build(target, directory, source_dir):
+    output = directory / target['name']
+    with tempfile.TemporaryDirectory(prefix='chisel-manyan-build-') as tmp:
+        work = pathlib.Path(tmp)
+        for name, expected in MANIFEST['sources'].items():
+            if source_dir:
+                content = (source_dir / name).read_bytes()
+            else:
+                url = f'https://raw.githubusercontent.com/soasme/manyan/{MANIFEST["sourceCommit"]}/{name}'
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    content = response.read()
+            if digest(content) != expected:
+                raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
+            (work / name).write_bytes(content)
+        exe = f'manyan-{target["arch"]}.exe'
+        subprocess.run([sys.executable, '-m', 'ziglang', 'cc', '-target', f'{target["arch"]}-windows-gnu',
+                        '-O2', '-std=c11', '-static', '-g0', '-s', '-Wl,--stack,67108864',
+                        'manyan.c', 'manyan-std.c', '-lm', '-o', exe], cwd=work, check=True)
+        verify(work / exe, target)
+        shutil.copyfile(work / exe, output)
+    verify(output, target)
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--arch', choices=['x64', 'arm64', 'all'], default='all', type=str.lower)
+    parser.add_argument('--out-dir', required=True, type=pathlib.Path)
+    parser.add_argument('--source-dir', type=pathlib.Path)
+    parser.add_argument('--verify-only', action='store_true')
+    args = parser.parse_args()
+    directory = args.out_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    if not args.verify_only:
+        version = subprocess.check_output([sys.executable, '-m', 'ziglang', 'version'], text=True).strip()
+        if version != MANIFEST['zigVersion']:
+            raise RuntimeError(f'Expected Zig {MANIFEST["zigVersion"]}, got {version}')
+    for arch, target in MANIFEST['targets'].items():
+        if args.arch in ['all', arch]:
+            if args.verify_only:
+                verify(directory / target['name'], target)
+            else:
+                build(target, directory, args.source_dir)

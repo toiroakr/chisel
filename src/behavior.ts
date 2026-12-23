@@ -1,6 +1,7 @@
+import { InvalidInputError } from "./errors.js";
 import { invokeDependency } from "./dependency.js";
 import { DATA, isPromiseLike, snapshotValue } from "./data.js";
-import { interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
+import { CONSTANT_CASE, interpret, childrenOf, independentParts, guardsOf, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf, model } from "./model.js";
 import type { Template, Translation } from "./model.js";
 import { SINGLE_CASE, SINGLE_INPUT, singleTable } from "./single-input.js";
 import type { DeclaredDependencies, Resolved, Supplied } from "./dependency.js";
@@ -40,6 +41,7 @@ import {
 import { conditionGiven, conditionOf } from "./rule.js";
 import type { Condition } from "./rule.js";
 import { declarationChecks } from "./hooks.js";
+import type { Protocolled } from "./lean/protocol.js";
 import type { ProtocolRule, ProtocolRules } from "./protocol.js";
 import { SpecificationError, TodoDecision, formatIssues, taking } from "./errors.js";
 import { isVariantsSchema, schemaAtPath, tagOf, variants } from "./schema.js";
@@ -115,6 +117,7 @@ export interface EnsuresClause {
   readonly name: string;
   readonly cases: readonly string[] | undefined;
   readonly rule: Rule;
+  readonly holds?: (scope: unknown) => boolean;
 }
 
 type Answer<ResultSchema extends Schema<unknown>> = ResultSchema extends AnyVariantsSchema ? Tags<ResultSchema> : Infer<ResultSchema>;
@@ -322,15 +325,20 @@ export function behavior<
   const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined }): Behavior<InputOf<InputSchema>, ResultSchema, NoEffects, Requires> & Effectless;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects?: undefined; readonly protocol?: undefined }): Behavior<InputOf<InputSchema>, ResultSchema, NoEffects, Requires> & Effectless;
 export function behavior<
   const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
   const EffectSchema extends AnyVariantsSchema,
   const Requires extends DeclaredDependencies = {},
->(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
+>(name: string, options: BehaviorOptions<InputSchema, ResultSchema, Requires> & { readonly effects: EffectSchema; readonly protocol?: Protocolled<InputSchema, EffectSchema> }): Behavior<InputOf<InputSchema>, ResultSchema, EffectSchema, Requires>;
 export function behavior(name: string, declared: unknown): AnyBehavior {
-  const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
+  const asWritten = declared as BehaviorOptions<InputSchemas, Schema<unknown>, DeclaredDependencies> & {
+    readonly effects?: AnyVariantsSchema;
+    readonly protocol?: Protocolled<InputSchemas, AnyVariantsSchema>;
+  };
+  if (asWritten.protocol !== undefined && !asWritten.effects) throw new SpecificationError("A protocol requires declared effects");
+  const protocol = asWritten.protocol?.(asWritten.effects!);
   const options = { ...asWritten, input: isVariantsSchema(asWritten.input as AnySchema) ? asWritten.input : variants(SINGLE_INPUT, singleTable(asWritten.input as ObjectSchema<ObjectShape>)) } as BehaviorOptions<AnyVariantsSchema, Schema<unknown>, DeclaredDependencies> & { readonly effects?: AnyVariantsSchema };
   if (options.input.variantTags.includes("$default")) {
     throw new SpecificationError(`${name} cannot take a case named $default`);
@@ -377,6 +385,7 @@ export function behavior(name: string, declared: unknown): AnyBehavior {
     ...(options.effects === undefined ? { effectless: true as const } : {}),
     dependencies: options.dependencies ?? {},
     ensures: clauses,
+    ...(protocol === undefined ? {} : { protocol }),
     get disregards() {
       return disregards();
     },
@@ -426,7 +435,7 @@ export function brokenEnsures(
   return definition.ensures.find(
     clause =>
       (clause.cases === undefined || (tag !== undefined && clause.cases.includes(tag))) &&
-      !holds(clause.rule, { input, value: result }),
+      !(clause.holds?.({ input, value: result }) ?? holds(clause.rule, { input, value: result })),
   );
 }
 
@@ -460,40 +469,37 @@ export function implement(
   definition: AnyBehavior,
   declared: { readonly cases?: CasesWithDefault<AnyBehavior>; readonly model?: ((input: never, deps: never) => unknown) | Todo | Callback<never, unknown, unknown, never>; readonly controls?: ControlTable<AnyVariantsSchema>; readonly constructs?: readonly Schema<unknown>[] },
 ): Implementation<AnyBehavior> {
-  const options = { ...declared, cases: declared.cases === undefined || declared.model !== undefined ? singleCase(definition, declared) : declared.cases };
-  const written = casesWithoutDefault(definition, options.cases);
-  const writtenTags = new Map<unknown, string[]>();
-  for (const [tag, decision] of Object.entries(written) as [string, unknown][]) {
-    writtenTags.set(decision, [...(writtenTags.get(decision) ?? []), tag]);
-  }
-  const analysed = new Map<unknown, unknown>();
-  for (const [decision, tags] of writtenTags) {
-    const rules = decision as ImplementationCases<AnyBehavior>[string];
+  const written = casesWithoutDefault(definition, declared.cases && declared.model === undefined ? declared.cases : singleCase(definition, declared));
+  const cases = { ...written };
+  const tagsOf = Map.groupBy(Object.keys(cases), tag => cases[tag]!);
+  // Iterate a snapshot, since each compiled body replaces its original key.
+  for (const [rules, tags] of [...tagsOf]) {
     if (rules.kind !== "model" || rules.runs === undefined) continue;
+    declarationChecks.tables?.(rules.runs, definition, tags);
     let analysis: ReturnType<NonNullable<typeof declarationChecks.analysis>> | null | undefined;
     const read = () => {
-      if (analysis === undefined && declarationChecks.analysis !== undefined) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
-      return analysis ?? undefined;
+      if (analysis === undefined && declarationChecks.analysis) analysis = declarationChecks.analysis(rules, definition, tags) ?? null;
+      return analysis;
     };
-    analysed.set(decision, Object.freeze(Object.defineProperties({ kind: rules.kind, id: rules.id, runs: rules.runs, otherwise: rules.otherwise }, {
-      expression: { enumerable: true, get: () => read()?.expression ?? rules.expression },
-      translate: { enumerable: true, get: () => read()?.translate },
-      guards: { enumerable: true, get: () => read()?.guards ?? rules.guards },
-    })));
+    const body = Object.freeze({
+      kind: rules.kind,
+      id: CONSTANT_CASE in rules ? `constant ${JSON.stringify(tags)}` : rules.id,
+      runs: rules.runs,
+      otherwise: rules.otherwise,
+      get expression() { return read()?.expression ?? rules.expression; },
+      get translate() { return read()?.translate; },
+      get guards() { return read()?.guards ?? rules.guards; },
+    });
+    tagsOf.delete(rules);
+    tagsOf.set(body as typeof rules, tags);
+    for (const tag of tags) cases[tag] = body as typeof rules;
   }
-  const cases = Object.fromEntries(
-    Object.entries(written).map(([tag, decision]) => [tag, analysed.get(decision) ?? decision]),
-  ) as typeof written;
-  const tagsOf = new Map<unknown, string[]>();
-  for (const [tag, decision] of Object.entries(cases) as [string, unknown][]) {
-    tagsOf.set(decision, [...(tagsOf.get(decision) ?? []), tag]);
-  }
-  declarationChecks.implementation?.(definition, tagsOf, options.constructs);
+  declarationChecks.implementation?.(definition, tagsOf, declared.constructs);
   return {
     kind: "implementation",
     behavior: definition,
     cases,
-    controls: options.controls ?? ({} as ControlTable<AnyVariantsSchema>),
+    controls: declared.controls ?? ({} as ControlTable<AnyVariantsSchema>),
   };
 }
 
@@ -566,10 +572,10 @@ export interface ArmTaken {
 
 export async function perform<B extends AnyBehavior>(
   implementation: Implementation<B>,
-  input: BehaviorInput<B>,
+  input: BehaviorInput<B> | (B extends { readonly scalarInput: infer I } ? Infer<I> : never),
   deps?: SuppliedDeps<B>,
 ): Promise<Answered<B>> {
-  return answeredBy(implementation, (await runTraced(implementation, input, deps)).execution);
+  return answeredBy(implementation, (await runTraced(implementation, input as BehaviorInput<B>, deps)).execution);
 }
 
 // perform with the effects kept, whether or not the behavior declares any.
@@ -684,9 +690,9 @@ async function runStages(
 function parsedInputOf(implementation: AnyImplementation, input: unknown): unknown {
   taking("perform", ["implementation"], "an implementation (what implement returns)", implementation);
   const definition = implementation.behavior;
-  const parsedInput = definition.input.parse(input);
+  const parsedInput = definition.input.parse("scalarInput" in definition && typeof input === "string" ? { value: input } : input);
   if (!parsedInput.success) {
-    throw new SpecificationError(formatIssues("Invalid input", parsedInput.issues));
+    throw new InvalidInputError(parsedInput.issues);
   }
   if (implementation.external !== undefined) {
     throw new SpecificationError(
@@ -739,7 +745,7 @@ export function refuseOlderKinds(implementation: AnyImplementation, seen = new S
 // validation, refusing an implementation whose answer would be a promise.
 export function performSync<B extends AnyBehavior>(
   implementation: Implementation<B>,
-  input: BehaviorInput<B>,
+  input: BehaviorInput<B> | (B extends { readonly scalarInput: infer I } ? Infer<I> : never),
   deps?: BehaviorDeps<B>,
 ): Answered<B> {
   return answeredBy(implementation, executeSync(implementation as AnyImplementation, input, deps));
@@ -765,17 +771,14 @@ function executeSync(implementation: AnyImplementation, input: unknown, deps: un
   }
   const selected = decisionFor(implementation, parsedInput);
   const decisionInput = selected.kind === "model" && selected.runs !== undefined ? snapshotValue(parsedInput) : parsedInput;
-  const execution =
-    selected.kind === "model"
-      ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, pending => {
-          Promise.resolve(pending).catch(() => undefined);
-          throw new SpecificationError(`${definition.name} answered a promise; use perform, which awaits it`);
-        })
-      : selected.run(parsedInput as never, answeringValues(definition, deps) as never);
-  if (isPromiseLike(execution)) {
-    Promise.resolve(execution).catch(() => undefined);
+  const rejectPromise = (pending: unknown): never => {
+    Promise.resolve(pending).catch(() => undefined);
     throw new SpecificationError(`${definition.name} answered a promise; use perform, which awaits it`);
-  }
+  };
+  const execution = selected.kind === "model"
+    ? decide(selected, decisionInput, deps, [], () => undefined, () => undefined, definition, undefined, rejectPromise)
+    : selected.run(parsedInput as never, answeringValues(definition, deps) as never);
+  if (isPromiseLike(execution)) rejectPromise(execution);
   return validated(definition, decisionInput, execution as Execution<unknown, unknown>);
 }
 

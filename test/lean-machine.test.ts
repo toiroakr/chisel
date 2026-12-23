@@ -12,7 +12,7 @@ const hasLean = spawnSync(lean, ["--version"]).status === 0;
 const withLean = (name: string, body: () => Promise<void>) => (hasLean ? it : it.skip)(name, body, 120_000);
 const nowhere = { lean: "/nonexistent/lean" };
 
-// Ten trillion values: past every `domainLimit` (so `checkMachine` cannot enumerate the state space) and past the 32 bits TLC reads (so the tla backend refuses it).
+// Ten trillion values: past every `domainLimit` (so `checkMachine` cannot enumerate the state space) and past the old proof backend’s 32-bit literal limit.
 const LIMIT = 10_000_000_000_000;
 const stock = (guard: number) => c.machine("stock", {
   state: c.int().min(0).max(LIMIT), command: c.boolean(), initial: [0],
@@ -21,10 +21,56 @@ const stock = (guard: number) => c.machine("stock", {
 const below = (bound: number) => c.invariant<number>(`at most ${bound}`, state => state.$lte(bound));
 
 describe("proveMachine with the Lean backend", () => {
+  withLean("proves an invariant for all signed 64-bit states, without enumeration", async () => {
+    const min = -9223372036854775808n, max = 9223372036854775807n;
+    const State = c.object({ n: c.int64().min(min).max(max) });
+    const machine = c.machine("wide counter", { state: State, command: c.boolean(), initial: [{ n: min }],
+      update: s => ({ state: { n: c.choose(s.n.$lt(max), c.arithmetic("add", s.n, 1n), s.n) } }) });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<c.Infer<typeof State>>("bounded", s => s.n.$lte(max))] });
+    expect((await v.proveMachine(spec, { backend: "lean", lean })).status).toBe("proved");
+    expect(await v.proveMachine(spec, { lean })).toMatchObject({ status: "proved", engine: "lean" });
+  });
+
+  withLean("proves an initial sum case with omitted fields", async () => {
+    const State = c.object({ count: c.int().min(0), payment: c.variants("kind", {
+      none: c.object({}), card: c.object({ limit: c.int().min(0), used: c.int().min(0) }),
+    }) });
+    const machine = c.machine("sum written", { state: State, command: c.enum(["go"] as const),
+      initial: [{ count: 0, payment: { kind: "none" as const } }],
+      update: s => ({ state: { count: s.count, payment: { kind: "card" as const, limit: 5, used: 2 } } }) });
+    expect(await v.proveMachine(v.specifyMachine(machine, {
+      invariants: [c.invariant<c.Infer<typeof State>>("nonnegative", s => s.count.$gte(0))],
+    }), { backend: "lean", lean })).toMatchObject({ status: "proved" });
+  });
+
+  withLean("proves an initial state with an omitted optional field", async () => {
+    const State = c.object({ phase: c.enum(["open", "closed"] as const), note: c.enum(["a"] as const).optional() });
+    const machine = c.machine("optional dropped", { state: State, command: c.enum(["close"] as const),
+      initial: [{ phase: "open" as const, note: "a" as const }, { phase: "open" as const }],
+      update: () => ({ state: { phase: "closed" as const } }) });
+    expect(await v.proveMachine(v.specifyMachine(machine, {
+      invariants: [c.invariant<c.Infer<typeof State>>("phase", s => s.phase.$eq("open").$or(s.phase.$eq("closed")))],
+    }), { backend: "lean", lean })).toMatchObject({ status: "proved" });
+  });
+
+  withLean("proves a record inequality with all optional fields", async () => {
+    const State = c.object({ a: c.int().min(0).max(1).optional(), b: c.boolean().optional() });
+    type Value = c.Infer<typeof State>;
+    const machine = c.machine("all optional", { state: State, command: c.boolean(),
+      initial: [{}, { a: 0 }], update: (_s, command) => ({
+        state: c.choose((command as never as { $eq(value: boolean): never }).$eq(true), { b: true }, {}),
+      }) as never });
+    const spec = v.specifyMachine(machine, { invariants: [
+      c.invariant<Value>("not a", s => (s as never as { $ne(value: unknown): never }).$ne({ a: 1 })),
+    ] });
+    expect(await v.proveMachine(spec, { backend: "lean", lean })).toMatchObject({ status: "proved" });
+  });
+
   withLean("proves an invariant of an int field over ten trillion values without enumerating them", async () => {
     const specification = v.specifyMachine(stock(LIMIT), { invariants: [below(LIMIT)] });
     expect(v.checkMachine(specification).status).toBe("undetermined");
-    expect((await v.proveMachine(specification)).status).toBe("undetermined");
+    expect(await v.proveMachine(specification, nowhere)).toMatchObject({ status: "undetermined" });
+    expect(await v.proveMachine(specification, { lean })).toMatchObject({ status: "proved", engine: "lean" });
     const proof = await v.proveMachine(specification, { backend: "lean", lean });
     expect(proof).toMatchObject({ status: "proved", backend: "lean" });
     expect(proof.obligations.map(item => item.name)).toStrictEqual(["initial", "state contract", "emitted commands", `at most ${LIMIT}`]);

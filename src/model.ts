@@ -63,7 +63,7 @@ export type Node =
   | { readonly kind: "map"; readonly name: string; readonly element: Schema<unknown>; readonly output: Schema<unknown>; readonly values: unknown; readonly body: unknown }
   | { readonly kind: "fold"; readonly name: string; readonly accumulator: string; readonly element: Schema<unknown>; readonly output: Schema<unknown>; readonly values: unknown; readonly initial: unknown; readonly body: unknown }
   | { readonly kind: "call"; readonly dependency: Term<unknown>; readonly input: unknown }
-  | { readonly kind: "choose"; readonly condition: Rule; readonly yes: unknown; readonly no: unknown }
+  | { readonly kind: "choose"; readonly tableRows?: number; readonly condition: Rule; readonly yes: unknown; readonly no: unknown }
   | { readonly kind: "construct"; readonly schema: Schema<unknown>; readonly value: unknown }
   | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
   | { readonly kind: "temporal"; readonly operator: "plus" | "minus" | "between"; readonly left: unknown; readonly right: unknown; readonly unit: string; readonly overflow: Overflow };
@@ -552,6 +552,8 @@ function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { v
   if (node?.kind === "operation" || node?.kind === "temporal") return expression({ ...node, left: check(node.left), right: check(node.right) });
   return Object.freeze(Array.isArray(value) ? value.map(check) : Object.fromEntries(Object.entries(value as object).map(([key, child]) => [key, check(child)])));
 }
+export const CONSTANT_CASE = Symbol("constant case");
+
 export function model<Input, Result, Effect, Deps = unknown>(
   id: string,
   build: (input: TermOf<NoInfer<Input>>, deps: TermOf<NoInfer<Deps>>) => Template<ModelAnswer<NoInfer<Result>, NoInfer<Effect>>>,

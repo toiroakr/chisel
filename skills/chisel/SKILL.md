@@ -71,3 +71,11 @@ chisel prove-machine examples/open-machine.spec.ts
 ```
 
 Full reference: the README of the package.
+
+## Review a change in what the program promises
+
+1. Read the caller, its tests and the business rule. List boundary examples from that intent before reading the proposed implementation. Include one plausible wrong answer for each important rule.
+2. Check that the contract requires the expected answers and rules out the wrong ones. For a state machine, also reach the states that exercise each rule. Keep an unreachable premise visible.
+3. Compare the change with the previous contract. Show a newly allowed answer to the owner of the rule before accepting a weaker guarantee. Do not relax a condition just to pass a proof.
+4. Exercise the actual entrypoint. Replay traces or check its call protocol and test the assumptions about external services. A proof of a reducer cannot establish that its caller passed the right value.
+5. Use `verificationEvidence` and `chisel trust <file> --baseline reviewed.json` for the assumptions the project tracks. Report failures, sampled checks, empty coverage, unproved assumptions and omitted checks separately. Keep the check commands in CI alongside the baseline comparison.

@@ -1,5 +1,7 @@
 # What each engine proves, and what it costs
 
+> Historical page (before issue #524): the engine descriptions, commands and measurements below describe the previous tla-ts-based release, including the Lean timings from that release. They have not been rerun against the new backend. See [the current proof backends](proof-backends.md).
+
 Chisel has four ways to settle a claim about a model, and they answer different questions. This page says which engine answers what, and gives measurements of the cost on the same models. The numbers were taken with `bench/engines.ts` (raw output: `bench/results.json`), on an Apple M3 (8 cores), Node.js 26.13.1 and Lean 4.36.0, while the machine was busy with other work (load average 32 to 38 on 8 cores). Wall-clock times moved a lot with that load, so the tables give the CPU time (user plus system, of chisel and of the `lean` child) next to it, which moved much less. Repeat the run on a quiet machine before quoting a wall-clock number; the shape of the results (what grows with what) does not depend on the load.
 
 ```sh
