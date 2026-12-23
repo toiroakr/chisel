@@ -298,7 +298,12 @@ class LinkAuditTests(unittest.TestCase):
             "/verbose", "/map:/tmp/map", "-BREPRO", "-OUT:relink.exe", "cache path/manyan.obj",
             "cache/manyan-std.obj", "cache/crt2.obj", "libmingw32.lib",
         ])
+        for switch in ("-out:", "-oUt:"):
+            varied = driver.replace("-OUT:", switch)
+            self.assertEqual(audit.relink_arguments(varied, "manyan.exe", "relink.exe", "/tmp/map"),
+                             audit.relink_arguments(driver, "manyan.exe", "relink.exe", "/tmp/map"))
         for wrong in [driver + "\n" + driver, driver.replace("manyan.exe", "wrong.exe"),
+                      driver.replace("manyan.exe", "MANYAN.EXE"), driver + " -out:other.exe",
                       driver + " -OUT:other.exe", driver + " cache/extra.obj", driver + " cache/crt2.obj"]:
             with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
                 audit.relink_arguments(wrong, "manyan.exe", "relink.exe", "/tmp/map")

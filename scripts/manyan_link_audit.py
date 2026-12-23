@@ -61,14 +61,14 @@ def relink_arguments(driver_log, original, replay_output, map_path):
     if len(lines) != 1:
         raise RuntimeError("Expected exactly one lld-link driver invocation")
     args = shlex.split(lines[0])[1:]
-    out = "-OUT:" + original
-    if args.count(out) != 1 or sum(a.upper().startswith("-OUT:") for a in args) != 1:
+    outputs = [arg for arg in args if arg.upper().startswith("-OUT:")]
+    if len(outputs) != 1 or outputs[0][5:] != original:
         raise RuntimeError("Unexpected driver output filename")
     direct = sorted(pathlib.Path(a).name for a in args if a.lower().endswith(".obj") and not a.startswith("-"))
     if direct != ["crt2.obj", "manyan-std.obj", "manyan.obj"]:
         raise RuntimeError(f"Unexpected direct object inputs: {sorted(direct)}")
     return ["/verbose", "/map:" + str(map_path), *[
-        "-OUT:" + replay_output if arg == out else arg for arg in args
+        "-OUT:" + replay_output if arg == outputs[0] else arg for arg in args
     ]]
 
 
