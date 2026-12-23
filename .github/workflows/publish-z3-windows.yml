@@ -97,25 +97,38 @@ jobs:
     name: Execute exact candidate (${{ matrix.os }})
     needs: compare
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        include:
+          - os: windows-latest
+            arch: x64
+            target: x86_64-windows-gnu
+          - os: windows-11-arm
+            arch: arm64
+            target: aarch64-windows-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          architecture: ${{ matrix.arch }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: z3-windows-release-candidate
           path: release
       - name: Verify and execute the exact release candidate
         shell: pwsh
+        env:
+          Z3_ARCH: ${{ matrix.arch }}
         run: |
-          $arch = if ("${{ runner.arch }}" -eq "ARM64") { "arm64" } else { "x64" }
+          $arch = $env:Z3_ARCH
+          if ((node -p process.arch) -ne $arch) { throw "Wrong native Node architecture" }
           python scripts/build-z3-windows.py --verify-only --arch $arch --out-dir release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $binary = Resolve-Path "release/z3-5.5.0-windows-$arch.exe"
@@ -125,6 +138,22 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "sat") { throw "Z3 native smoke test failed: $answer" }
           $answer = "(assert false) (check-sat)" | & $binary -in
           if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "unsat") { throw "Z3 native unsat test failed: $answer" }
+          "CHISEL_TEST_Z3=$($binary.Path)" >> $env:GITHUB_ENV
+      - name: Build lifecycle fixture with separately pinned compiler
+        shell: pwsh
+        env:
+          Z3_FIXTURE_TARGET: ${{ matrix.target }}
+        run: |
+          python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
+          $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig/Scripts/python.exe"
+          & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          & $python -m ziglang cc -target "$env:Z3_FIXTURE_TARGET" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_TEST_Z3_FIXTURE=$fixture" >> $env:GITHUB_ENV
+      - run: npm ci
+      - run: npx vitest run test/prove-smt.test.ts test/native-z3.test.ts test/windows-z3-process.test.ts
 
   publish:
     name: Attest and publish immutable release
