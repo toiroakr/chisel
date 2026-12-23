@@ -129,6 +129,18 @@ describe("model-check --sample-starts", () => {
   });
 });
 
+it("validates fairness before returning an initially broken Always law", () => {
+  const machine = c.machine("invalid fairness", {
+    state: c.boolean(), command: c.variants("type", { go: c.object({}) }), initial: [false],
+    update: state => ({ state }),
+  });
+  const specification = v.specifyMachine(machine, {
+    liveness: [v.always<boolean>("never false", state => state.$eq(true))],
+    fair: ["missing"],
+  });
+  expect(() => v.checkMachine(specification)).toThrow("Machine invalid fairness declares no command missing");
+});
+
 it("collects an initially broken Always law before a longer successor witness", () => {
   const machine = c.machine("initial always", {
     state: c.boolean(), command: c.boolean(), initial: [false],
