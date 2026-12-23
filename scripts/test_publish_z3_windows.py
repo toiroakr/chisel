@@ -77,7 +77,6 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(self.subject, "api", side_effect=self.api).start()
         mock.patch.object(self.subject, "release", side_effect=self.release).start()
-        mock.patch.object(self.subject, "delete_empty_starter", side_effect=self.delete_starter).start()
         mock.patch.object(self.subject, "provenance", side_effect=lambda path: self.calls.append(("provenance", path.name))).start()
 
     def api(self, path, *args):
@@ -89,15 +88,9 @@ class PublishTests(unittest.TestCase):
             return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
         if path.startswith("releases?"):
             release = {"tag_name": self.tag, "draft": self.state == "draft", "target_commitish": self.target,
-                       "id": 42, "immutable": self.immutable, "assets": [{"name": name} for name in self.remote] + list(self.starters.values())}
+                       "id": 42, "immutable": self.immutable, "assets": [{"name": name, "state": "uploaded"} for name in self.remote] + list(self.starters.values())}
             return [[release]] if self.state != "absent" else [[]]
         self.fail(path)
-
-    def delete_starter(self, asset_id):
-        self.assertEqual(self.state, "draft")
-        name = next(name for name, asset in self.starters.items() if asset["id"] == asset_id)
-        del self.starters[name]
-        self.calls.append(("delete-starter", name))
 
     def release(self, command, tag, *args):
         self.assertEqual(tag, self.tag)
@@ -168,17 +161,13 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.subject.inspect()
 
-    def test_only_empty_draft_starter_can_be_deleted(self):
+    def test_starter_requires_manual_recovery_without_deletion(self):
         self.state = "draft"
-        self.starters["z3.txt"] = {"name": "z3.txt", "state": "starter", "size": 1, "id": 123}
-        with self.assertRaisesRegex(RuntimeError, "not empty"):
-            self.subject.publish()
-        self.assertNotIn("delete-starter", self.actions())
-        self.starters["z3.txt"]["size"] = 0
-        self.subject.publish()
-        self.assertIn("delete-starter", self.actions())
-        self.assertEqual(self.state, "published")
-        self.assertFalse(self.starters)
+        for size in (0, 1):
+            self.starters["z3.txt"] = {"name": "z3.txt", "state": "starter", "size": size, "id": 123}
+            with self.assertRaisesRegex(RuntimeError, "Incomplete release asset"):
+                self.subject.publish()
+            self.assertFalse(set(self.actions()) & {"upload", "edit", "delete-starter"})
 
     def test_wrong_tag_or_draft_commit_is_rejected(self):
         self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": "b" * 40}}]
@@ -199,6 +188,16 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unverified provenance"):
             self.subject.publish()
         self.assertNotIn("create", self.actions())
+
+    def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
+        release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
+            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old", "download_count": 0}
+        ]}
+        before = self.subject.release_snapshot(release)
+        release["assets"][0]["download_count"] = 1
+        self.assertEqual(before, self.subject.release_snapshot(release))
+        release["assets"][0]["digest"] = "sha256:new"
+        self.assertNotEqual(before, self.subject.release_snapshot(release))
 
     def test_checksum_requires_all_assets_and_exact_bytes(self):
         (self.candidate / "z3.txt").write_text("tampered")

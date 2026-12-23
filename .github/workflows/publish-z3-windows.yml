@@ -2,6 +2,12 @@ name: Publish Windows Z3
 
 on:
   workflow_dispatch:
+  # On the initial merge (or an explicit publication-workflow update), run
+  # every audit, independent build, and native gate before release publication.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-z3-windows.yml
 
 concurrency:
   group: publish-z3-windows
@@ -49,7 +55,7 @@ jobs:
           name: z3-windows-${{ matrix.replica }}
           path: dist-z3/*.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   compare:
     name: Compare independent builds
@@ -85,7 +91,7 @@ jobs:
           name: z3-windows-release-candidate
           path: release/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   native:
     name: Execute exact candidate (${{ matrix.os }})

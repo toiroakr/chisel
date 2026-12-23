@@ -91,28 +91,6 @@ class Publisher:
             obj = self.api(f"git/tags/{sha}")["object"]
         raise RuntimeError("Release tag does not resolve to a commit")
 
-    def remove_empty_starters(self, release):
-        # GitHub may leave a zero-byte starter after an upload 502. Only this
-        # incomplete draft placeholder (never a completed asset) may be removed.
-        files = self.candidate_files()
-        assets = release["assets"]
-        if len({a["name"] for a in assets}) != len(assets):
-            raise RuntimeError("Duplicate draft assets")
-        for asset in assets:
-            if asset["name"] not in files:
-                raise RuntimeError("Unexpected draft asset")
-            if asset.get("state") == "starter":
-                state, current = self.inspect()
-                if (state != "draft" or current["id"] != release["id"]
-                        or asset.get("size") != 0 or not isinstance(asset.get("id"), int)
-                        or not any(a == asset for a in current["assets"])):
-                    raise RuntimeError("Draft starter changed or is not empty")
-                self.delete_empty_starter(asset["id"])
-        return self.inspect()
-
-    def delete_empty_starter(self, asset_id):
-        gh("api", "--method", "DELETE", f"repos/{self.repo}/releases/assets/{asset_id}")
-
     def provenance(self, path):
         gh("attestation", "verify", str(path), "--repo", self.repo,
            "--source-digest", self.commit, "--source-ref", "refs/heads/main",
@@ -127,6 +105,8 @@ class Publisher:
         names = [asset["name"] for asset in release["assets"]]
         if len(names) != len(set(names)) or not set(names) <= files.keys():
             raise RuntimeError("Unexpected or duplicate existing release assets")
+        if any(asset.get("state") != "uploaded" for asset in release["assets"]):
+            raise RuntimeError("Incomplete release asset; stop concurrent uploads and review the abandoned placeholder manually")
         missing = sorted(files.keys() - set(names))
         if missing and not allow_missing:
             raise RuntimeError(f"Missing release assets: {missing}")
@@ -135,6 +115,17 @@ class Publisher:
             if (directory / name).read_bytes() != files[name].read_bytes():
                 raise RuntimeError(f"Release asset differs from the exact candidate: {name}")
         return [files[name] for name in missing]
+
+    @staticmethod
+    def release_snapshot(release):
+        # Asset download_count can change as verification downloads the draft.
+        # Compare identity and content metadata, not volatile counters.
+        fields = ("id", "name", "state", "size", "digest", "created_at", "updated_at")
+        assets = sorted(release["assets"], key=lambda asset: asset["name"])
+        return (
+            tuple(release.get(field) for field in ("id", "tag_name", "draft", "target_commitish", "immutable")),
+            tuple(tuple(asset.get(field) for field in fields) for asset in assets),
+        )
 
     def publish(self):
         self.require_immutable_setting()
@@ -151,11 +142,10 @@ class Publisher:
         if state != "draft":
             raise RuntimeError("Expected an unpublished draft")
         # Resume only a draft for the same commit, and only if all of its
-        # existing completed assets match. Never delete a completed asset
-        # or use --clobber; only empty starter placeholders may be removed.
-        state, release = self.remove_empty_starters(release)
-        if state != "draft":
-            raise RuntimeError("Draft changed before upload")
+        # existing assets match. GitHub exposes no atomic conditional
+        # asset deletion, so even a starter may not be deleted automatically:
+        # a repository writer must stop all uploads and remove an abandoned
+        # placeholder manually. Never delete or use --clobber.
         with tempfile.TemporaryDirectory() as tmp:
             missing = self.compare_assets(release, pathlib.Path(tmp), allow_missing=True)
         if missing:
@@ -174,7 +164,7 @@ class Publisher:
         # This metadata comparison narrows the race but GitHub has no atomic
         # compare-and-publish API; post-publication verification remains required.
         state, current = self.inspect()
-        if state != "draft" or current != release:
+        if state != "draft" or self.release_snapshot(current) != self.release_snapshot(release):
             raise RuntimeError("Release changed before publication")
         self.release("edit", self.tag, "--draft=false", "--prerelease", "--latest=false")
 
