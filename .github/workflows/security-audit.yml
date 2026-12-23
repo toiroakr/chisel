@@ -1,0 +1,88 @@
+name: Security audit
+
+on:
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src/manyan-windows.json"
+      - "src/manyan-download.ts"
+      - "src/z3-assets.json"
+      - "scripts/*requirements.txt"
+      - "scripts/build-manyan-windows.py"
+      - "scripts/build-z3-windows.py"
+      - "scripts/audit-native-advisories.py"
+      - "scripts/test_audit_native_advisories.py"
+      - ".github/workflows/security-audit.yml"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src/manyan-windows.json"
+      - "src/manyan-download.ts"
+      - "src/z3-assets.json"
+      - "scripts/*requirements.txt"
+      - "scripts/build-manyan-windows.py"
+      - "scripts/build-z3-windows.py"
+      - "scripts/audit-native-advisories.py"
+      - "scripts/test_audit_native_advisories.py"
+      - ".github/workflows/security-audit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm:
+    name: npm advisory audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - name: Audit complete locked graph and production dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-audit"
+          full=0
+          production=0
+          npm audit --package-lock-only --audit-level=low --json > "$RUNNER_TEMP/security-audit/npm-full.json" || full=$?
+          npm audit --package-lock-only --omit=dev --audit-level=low --json > "$RUNNER_TEMP/security-audit/npm-production.json" || production=$?
+          printf 'npm full exit=%s; production exit=%s\n' "$full" "$production"
+          test "$full" -eq 0 && test "$production" -eq 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: npm-advisory-audit
+          path: ${{ runner.temp }}/security-audit/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+  native:
+    name: Native and build-tool advisory audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts -p test_audit_native_advisories.py
+      - run: python3 scripts/audit-native-advisories.py --out "$RUNNER_TEMP/native-audit/report.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-advisory-audit
+          path: ${{ runner.temp }}/native-audit/report.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
