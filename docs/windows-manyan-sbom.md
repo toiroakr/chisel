@@ -124,3 +124,19 @@ CLI reference: [release verify](https://cli.github.com/manual/gh_release_verify)
 [attestation verify](https://cli.github.com/manual/gh_attestation_verify),
 [bundle download](https://cli.github.com/manual/gh_attestation_download),
 [trusted-root](https://cli.github.com/manual/gh_attestation_trusted-root).
+
+## Candidate-only header evidence
+
+The read-only Windows Manyan header-audit workflow builds the exact pinned
+Zig 0.17.1 executables and checks the binary hashes and PE imports. In the
+same pinned source directory, it subsequently runs a separate preprocessor
+dependency pass for each of the two translation units using the original
+compile flags (not the link-only flags). It checks project dependency hashes,
+requires other paths to resolve inside the installed toolchain, and preserves
+each raw dependency rule, stderr, full file SHA-256 inventory and conservatively
+matched notice comments. This is a preprocessor observation, not a record
+of retained header expressions or an exhaustive compiler-runtime source
+closure. The audit makes no release writes or signatures. A new immutable
+notice-complete tag must be separately reviewed; do not replace the six
+historical immutable assets, and do not switch the managed pin before
+verification of the actual new published bytes, complete notices and attestations.

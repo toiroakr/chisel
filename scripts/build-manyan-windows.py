@@ -40,7 +40,7 @@ def verify(path, target):
         raise RuntimeError(f'Non-system DLL imports: {imports}')
     print(f'{path.name}: {digest(data)}, {len(data)} bytes; Windows system DLLs only')
 
-def build(target, directory, source_dir):
+def build(target, directory, source_dir, header_audit_dir=None):
     output = directory / target['name']
     with tempfile.TemporaryDirectory(prefix='chisel-manyan-build-') as tmp:
         work = pathlib.Path(tmp)
@@ -67,10 +67,16 @@ def build(target, directory, source_dir):
             raise RuntimeError('Unexpected patched Manyan source checksum')
         source.write_bytes(patched)
         exe = f'manyan-{target["arch"]}.exe'
-        subprocess.run([sys.executable, '-m', 'ziglang', 'cc', '-D__USE_MINGW_SETJMP_NON_SEH',
-                        '-target', f'{target["arch"]}-windows-gnu', '-O2', '-std=c11', '-static', '-g0', '-s', '-Wl,--stack,67108864',
-                        'manyan.c', 'manyan-std.c', '-lm', '-o', exe], cwd=work, check=True)
+        compiler_flags = [sys.executable, '-m', 'ziglang', 'cc', '-D__USE_MINGW_SETJMP_NON_SEH',
+                          '-target', f'{target["arch"]}-windows-gnu', '-O2', '-std=c11', '-static', '-g0']
+        subprocess.run([*compiler_flags, '-s', '-Wl,--stack,67108864', 'manyan.c', 'manyan-std.c',
+                        '-lm', '-o', exe], cwd=work, check=True)
         verify(work / exe, target)
+        if header_audit_dir is not None:
+            from manyan_header_audit import observe
+            observe(compiler_flags, work, target, header_audit_dir, MANIFEST['sources'],
+                    MANIFEST['patchedManyanSha256'])
+            verify(work / exe, target)
         shutil.copyfile(work / exe, output)
     verify(output, target)
 
@@ -80,7 +86,10 @@ if __name__ == '__main__':
     parser.add_argument('--out-dir', required=True, type=pathlib.Path)
     parser.add_argument('--source-dir', type=pathlib.Path)
     parser.add_argument('--verify-only', action='store_true')
+    parser.add_argument('--header-audit-dir', type=pathlib.Path, help='Read-only Linux preprocessor evidence')
     args = parser.parse_args()
+    if args.header_audit_dir and (args.verify_only or not sys.platform.startswith('linux')):
+        parser.error('--header-audit-dir requires a Linux build (not --verify-only)')
     directory = args.out_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     if not args.verify_only:
@@ -92,4 +101,4 @@ if __name__ == '__main__':
             if args.verify_only:
                 verify(directory / target['name'], target)
             else:
-                build(target, directory, args.source_dir)
+                build(target, directory, args.source_dir, args.header_audit_dir.resolve() if args.header_audit_dir else None)
