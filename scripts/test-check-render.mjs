@@ -29,10 +29,11 @@ test("rendered Mermaid 13 arrows reach their nodes and a separated marker or str
     for (const src of [
       "flowchart TD\nA[Ready] --> B[Done]",
       "flowchart LR\nA[Ready] <--> B[Done]",
+      "flowchart LR\nA[Ready] --o B[Done]",
       "stateDiagram-v2\n[*] --> Ready\nReady --> Done: complete\nDone --> [*]",
     ]) {
       await render(src);
-      assert.ok(await page.$(".edgePaths g > path.marker"), "exercise explicit markers");
+      assert.ok(await page.$(".edgePaths g > path.marker, .edgePaths g > circle.marker"), "exercise explicit markers");
       assert.deepEqual(await problems(), []);
     }
     for (const mutation of ["remove marker", "move marker", "move stroke"]) {
@@ -46,6 +47,18 @@ test("rendered Mermaid 13 arrows reach their nodes and a separated marker or str
       }, mutation);
       assert.notEqual((await problems()).length, 0, mutation);
     }
+    await render("flowchart LR\nA[Ready] <--> B[Done]");
+    await page.evaluate(() => {
+      const edge = document.querySelector(".edgePaths g.edge");
+      const [a, b] = edge.querySelectorAll("path.marker");
+      b.setAttribute("d", a.getAttribute("d"));
+    });
+    assert.notEqual((await problems()).length, 0, "both arrowheads moved to one endpoint");
+
+    await render("flowchart LR\nA[Ready] --o B[Done]");
+    assert.ok(await page.$(".edgePaths g > circle.marker"), "exercise circle arrowhead");
+    await page.evaluate(() => document.querySelector(".edgePaths g > circle.marker").setAttribute("transform", "translate(30, 30)"));
+    assert.notEqual((await problems()).length, 0, "circle marker moved off its edge");
     // A legacy SVG marker reference still follows the original endpoint rule.
     await page.setContent('<svg width="200" height="150"><defs><marker id="tip" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z"/></marker></defs><rect x="20" y="10" width="40" height="20"/><rect x="20" y="100" width="40" height="20"/><g class="edgePaths"><path class="flowchart-link" d="M40,30 L40,100" marker-end="url(#tip)"/></g></svg>');
     assert.deepEqual(await page.evaluate(checkArrowConnections, await page.$("svg")), []);

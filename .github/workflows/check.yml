@@ -73,6 +73,13 @@ jobs:
           "$RUNNER_TEMP/z3-audit/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
           "$RUNNER_TEMP/z3-audit/bin/python" scripts/verify-z3-windows-notices.py
           python3 -m unittest discover -s scripts -p test_publish_z3_windows.py
+      - name: Check Mermaid SVG geometry in installed Chrome
+        if: matrix.node == '24.15.0'
+        run: |
+          set -euo pipefail
+          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          "$CHROME_PATH" --version
+          node --test scripts/test-check-render.mjs
       - run: npm run check
 
   manyan-windows-build:

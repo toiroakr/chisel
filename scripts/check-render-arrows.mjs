@@ -2,9 +2,13 @@
 // Mermaid 13 writes each arrowhead as a separate path beside its edge stroke.
 export function checkArrowConnections(root) {
   const found = [];
+  const explicitMarker = p => p.matches("path.marker, circle.marker") && p.parentElement.matches("g.edge, g.transition");
   const rects = [...root.querySelectorAll("rect")].map(r => r.getBoundingClientRect()).filter(b => b.width > 8 && b.height > 8);
-  const circles = [...root.querySelectorAll("circle")].map(c => c.getBoundingClientRect());
-  const touches = pt => [...rects, ...circles].some(b => pt.x >= b.left - 6 && pt.x <= b.right + 6 && pt.y >= b.top - 6 && pt.y <= b.bottom + 6);
+  const circles = [...root.querySelectorAll("circle")].filter(c => !explicitMarker(c)).map(c => c.getBoundingClientRect());
+  const boxes = [...rects, ...circles];
+  const inBox = (pt, b, margin) => pt.x >= b.left - margin && pt.x <= b.right + margin &&
+    pt.y >= b.top - margin && pt.y <= b.bottom + margin;
+  const touches = pt => boxes.some(b => inBox(pt, b, 6));
   const at = (path, d) => {
     const pt = path.getPointAtLength(d);
     const q = root.createSVGPoint();
@@ -12,7 +16,6 @@ export function checkArrowConnections(root) {
     q.y = pt.y;
     return q.matrixTransform(path.getScreenCTM());
   };
-  const explicitMarker = p => p.matches("path.marker") && p.parentElement.matches("g.edge, g.transition");
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   // Include the actual marker outline and filled interior, not a bigger tolerance
   // for bare strokes. Sampling the outline also handles open stroke-only markers.
@@ -24,6 +27,7 @@ export function checkArrowConnections(root) {
     const outline = Array.from({ length: count + 1 }, (_, i) => at(marker, len * i / count));
     return {
       touchesBox: outline.some(touches),
+      contactBoxes: boxes.flatMap((b, i) => outline.some(pt => inBox(pt, b, 1.5)) ? [i] : []),
       joins: pt => {
         const local = pt.matrixTransform(matrix.inverse());
         return (getComputedStyle(marker).fill !== "none" && marker.isPointInFill(local)) ||
@@ -34,11 +38,18 @@ export function checkArrowConnections(root) {
   for (const p of root.querySelectorAll("path.transition, .edgePaths path, path.flowchart-link")) {
     if (explicitMarker(p)) continue;
     const len = p.getTotalLength?.();
-    if (!len) continue;
+    const markers = [...p.parentElement.querySelectorAll(":scope > path.marker, :scope > circle.marker")].filter(explicitMarker).map(markerGeometry);
+    if (len === undefined || (len === 0 && markers.length === 0)) continue;
     const a = at(p, 0), b = at(p, len);
-    const markers = [...p.parentElement.querySelectorAll(":scope > path.marker")].filter(explicitMarker).map(markerGeometry);
     // Each separate marker must actually join this stroke and reach a node.
-    if (markers.some(m => !m.touchesBox || (!m.joins(a) && !m.joins(b)))) {
+    const distinctEndpoints = markers.some((m, i) =>
+      m.joins(a) && markers.some((other, j) => i !== j && other.joins(b)));
+    // Very short double-ended edges can have a zero-length stroke because the
+    // marker tips consume the gap. Their actual contact boxes must be distinct.
+    const distinctBoxes = markers.some((m, i) => m.contactBoxes.some(box =>
+      markers.some((other, j) => i !== j && other.contactBoxes.some(otherBox => otherBox !== box))));
+    if (markers.some(m => !m.touchesBox || (!m.joins(a) && !m.joins(b))) ||
+        (markers.length > 1 && (!distinctEndpoints || (len === 0 && !distinctBoxes)))) {
       found.push("an arrowhead is disconnected from its stroke or box");
     }
     const reaches = pt => touches(pt) || markers.some(m => m.touchesBox && m.joins(pt));
