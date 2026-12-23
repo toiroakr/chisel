@@ -21,3 +21,46 @@ provenance, an inventory of every statically linked or inlined component,
 or legal clearance. Source-specific attribution and binary redistribution
 review remain tracked by #543. Windows Manyan/Z3 have separate audited
 build, native test, immutable publication and attestation gates.
+
+## Consumer verification
+
+Use the exact local managed executable corresponding to the installed
+Chisel version and architecture, not the upstream archive, a downloaded
+installer, or a different solver found on PATH. Compare the binary SHA-256
+with that version's reviewed `src/manyan-download.ts` or
+`src/z3-assets.json` pin. The downloader also validates the upstream archive
+digest; the signed observed SBOM specifically identifies the extracted
+executable bytes.
+
+After the main attestation workflow succeeds, take the exact commit from
+the reviewed successful run. With a recent authenticated GitHub CLI:
+
+```sh
+set -eu
+binary=PATH_TO_EXACT_MANAGED_SOLVER
+commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
+gh attestation verify "$binary" --repo toiroakr/chisel \
+  --predicate-type https://spdx.dev/Document \
+  --source-ref refs/heads/main --source-digest "$commit" \
+  --signer-workflow toiroakr/chisel/.github/workflows/attest-managed-unix-sbom.yml \
+  --deny-self-hosted-runners --format json > verified-spdx.json
+```
+
+Use the signed predicate in that result and compare it with the SPDX
+JSON produced by the successful run. Confirm the observed archive URL,
+size and checksum, executable checksum and platform, and the notice
+digest against the reviewed downloader and notice files. The SBOM
+signature is from Chisel's observation workflow, not a signature from
+the original solver build.
+
+For offline use, prepare and verify the exact managed cache and retain its
+notice files before disconnecting, as well as the signed bundle and trusted
+root if cryptographic verification is required. Missing or invalid bytes
+may need a connected download. A manually selected Z3 executable is
+outside the managed-download pin checks. Follow GitHub CLI's
+[offline bundle download](https://cli.github.com/manual/gh_attestation_download),
+[trusted root](https://cli.github.com/manual/gh_attestation_trusted-root) and
+[verification](https://cli.github.com/manual/gh_attestation_verify) instructions;
+keep the same workflow, ref, commit and predicate restrictions when adding
+`--bundle` and `--custom-trusted-root`. A local hash check, unsigned SPDX,
+or a cached log is not a cryptographic attestation result.
