@@ -5,7 +5,7 @@ import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
 import { declarationChecks } from "../hooks.js";
 import type { Execution, ModelAnswer, ModelBody } from "../behavior.js";
-import type { Expression } from "../model.js";
+import type { Built as Expression } from "../model.js";
 import type { Rule } from "../rule.js";
 
 const EXPRESSION = Symbol.for("chisel.expression");

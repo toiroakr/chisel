@@ -4,8 +4,9 @@ import { commandConstants } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
-import { MachineFailure, MachineLimitError, isMachine, positiveLimit, runMachineOutcomes } from "./machine.js";
+import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
 import type { Machine, MachineExecution, MachineStep } from "./machine.js";
+import { selectedOutcomes } from "./machine-outcomes.js";
 import { findLasso } from "./liveness.js";
 import type { Edge } from "./liveness.js";
 import { registerAt } from "./at-term.js";
@@ -13,7 +14,7 @@ import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
-import { checks, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
+import { checks, copyOf, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
@@ -31,6 +32,7 @@ import type { StateSpaceReport } from "./machine-space.js";
 import type { StartGroups } from "./machine-groups.js";
 import { canonicalOf, compileSymmetry, lawGap, unreached, updateGap } from "./machine-symmetry.js";
 import type { Symmetries, Symmetry } from "./machine-symmetry.js";
+import type { Carrying } from "./carrying.js";
 
 export type { Symmetry } from "./machine-symmetry.js";
 
@@ -279,7 +281,8 @@ const symmetriesOf = (specification: { readonly name: string; readonly symmetry?
 function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, declared: readonly Symmetry[],
   laws: readonly { readonly kind: string; readonly name: string; readonly holds: unknown }[]) {
   const symmetries = compileSymmetry(machine.name, declared);
-  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE), commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE);
+  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE, [], { signedZero: true });
+  const commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE, [], { signedZero: true });
   const states = [...machine.initial, ...stateDomain.values as State[]];
   const commands = commandDomain.values;
   const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !containsVariants(machine.state), commands: commandDomain.exhaustive || !containsVariants(machine.command) });
@@ -324,12 +327,19 @@ export interface MachineMatrix<Command> {
   }[];
 }
 
-export interface MachineReport<State, Command> {
+export type MachineReport<State, Command> = Carrying<MachineReportFields<State, Command>, "broken", "counterexample">;
+export interface MachineReportFields<State, Command> {
   readonly status: "held" | "broken" | "undetermined";
   readonly states: number;
   readonly transitions: number;
   readonly reason?: string;
   readonly counterexample?: MachineTrace<State, Command>;
+  // Only with `counterexamples`, once the machine is broken: the runs found, in the order the search met them, `counterexample` first.
+  readonly counterexamples?: readonly MachineTrace<State, Command>[];
+  // Only with `faults: false`: no effect was failed and no process died in the search, so `held` says nothing of a run where one does.
+  readonly faults?: false;
+  // Only with `where`: how many steps (a command in a state reached) it left out of the search, so `held` says nothing of them.
+  readonly leftOut?: number;
   readonly matrix?: MachineMatrix<Command>;
   // One entry per declared goal. `unreached` only after the search was exhaustive; a cut-off search, or a violation that ended it, leaves it `undetermined`.
   readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly trace?: MachineTrace<State, Command> })[];
@@ -395,30 +405,71 @@ export function preconditionFailure(condition: unknown, state: unknown, command:
 
 // What `violation` says, with the invariant or transition broken, so a report can name what it protects.
 export function violationOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): { readonly reason: string; readonly law?: Invariant | Transition } | undefined {
-  for (const step of steps) {
-    const failed = step.performed?.find(item => item.outcome === "failed");
-    const stopped = failed !== undefined || step.died !== undefined;
-    const tag = tagOf(specification.machine.command as never, step.command);
-    const cause = failed !== undefined ? `${failed.name} failed` : step.died === undefined ? undefined
-      : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
-    const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
-    const broken = specification.invariants.find(invariant => !checks(invariant.holds, step.after));
-    if (broken) return { reason: after(`Invariant ${broken.name} failed`), law: broken };
-    for (const transition of specification.transitions) {
-      const reason = refusedBy(transition, specification.name, step.before, step.after);
-      if (reason !== undefined) return { reason: after(reason), law: transition };
-    }
-    const precondition = tag === undefined ? undefined : specification.requires[tag];
-    if (precondition !== undefined) {
-      const failure = preconditionFailure(precondition, step.before, step.command, step.after, stopped);
-      if (failure === "forbidden") return { reason: after(`${tag} changed the state although its precondition was false`) };
-      if (failure === "required") return { reason: `${tag} left the state unchanged although its precondition held` };
-    }
-  }
-  return undefined;
+  const first = violationsOf(specification, steps, false)[0];
+  return first === undefined ? undefined : first.law === undefined ? { reason: first.reason } : { reason: first.reason, law: first.law };
 }
 
-interface MachineCheckOptions {
+// A law a step breaks: `broke` names the law, and `at` is what of the step broke it (the state after it for an invariant, the step for the others).
+interface Violation {
+  readonly reason: string;
+  readonly law?: Invariant | Transition;
+  readonly broke: string;
+  readonly at: readonly unknown[];
+}
+
+const NO_VIOLATION: readonly Violation[] = [];
+
+// The laws the steps break, in the order `violationOf` reads them: the first only, or every one.
+function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void): readonly Violation[] {
+  let found: Violation[] | undefined;
+  const unread = Symbol("unread law");
+  const read = <T>(law: () => T): T | typeof unread => {
+    try { return law(); }
+    catch (error) {
+      if (!every || limited === undefined || !(error instanceof EvaluationLimit)) throw error;
+      limited(error.message);
+      return unread;
+    }
+  };
+  for (const step of steps) {
+      const failed = step.performed?.find(item => item.outcome === "failed");
+      const stopped = failed !== undefined || step.died !== undefined;
+      const tag = tagOf(specification.machine.command as never, step.command);
+      const cause = failed !== undefined ? `${failed.name} failed` : step.died === undefined ? undefined
+        : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
+      const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
+      for (const invariant of specification.invariants) {
+        const held = read(() => checks(invariant.holds, step.after));
+        if (held === unread || held) continue;
+        (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
+        if (!every) return found;
+      }
+      for (const transition of specification.transitions) {
+        const reason = read(() => refusedBy(transition, specification.name, step.before, step.after));
+        if (reason === unread || reason === undefined) continue;
+        (found ??= []).push({ reason: after(reason), law: transition, broke: `transition ${transition.name}`, at: [step.before, step.after] });
+        if (!every) return found;
+      }
+      const precondition = tag === undefined ? undefined : specification.requires[tag];
+      if (precondition !== undefined) {
+        const failure = read(() => preconditionFailure(precondition, step.before, step.command, step.after, stopped));
+        if (failure === unread) continue;
+        if (failure === "forbidden") (found ??= []).push({ reason: after(`${tag} changed the state although its precondition was false`), broke: `requires ${tag} forbidden`, at: [step.before, step.command, step.after] });
+        if (failure === "required") (found ??= []).push({ reason: `${tag} left the state unchanged although its precondition held`, broke: `requires ${tag} required`, at: [step.before, step.command] });
+        if (failure !== undefined && !every) return found!;
+      }
+  }
+  return found ?? NO_VIOLATION;
+}
+
+// A step the search may take: a state reached, and a command.
+export interface SearchedStep<State, Command> {
+  readonly state: State;
+  readonly command: Command;
+}
+
+// `State` and `Command` default to `any` so that the options of one machine pass through the search, which reads `where` as a function of any step.
+interface MachineCheckOptions<State = any, Command = any> {
   readonly maxStates?: number;
   readonly maxDepth?: number;
   readonly maxCommands?: number;
@@ -456,10 +507,37 @@ interface MachineCheckOptions {
   readonly slice?: boolean;
   // With `assumes`, check the refinements (default true); `false` leaves them out and the report says `not run`, so a search that held is `undetermined`.
   readonly refinements?: boolean;
+  // With `false`, each command is run only with every effect succeeding and the process alive, as `replayMachine` does with it, and the report says `faults: false`. Default true.
+  readonly faults?: boolean;
+  // Go on after a violation, through the state that broke a law, and list in `MachineReport.counterexamples` the shortest run that breaks `each law` (an invariant, a transition
+  // law, either half of a precondition, the terminal states, a liveness formula, a command the machine fails on), or the shortest run to `each state` that breaks one (each step,
+  // for a law over a step). Searches the starts in one queue (no start groups). Default `first`: the search ends at the first violation.
+  readonly counterexamples?: "first" | "each law" | "each state";
+  // With `counterexamples`, how many to list before the search stops (default 100).
+  readonly maxCounterexamples?: number;
+  // The steps to search: one it answers false for is left out, and so is every state only such steps lead to, as `replayMachine` reads its `where`. The laws are then held
+  // over the steps left in (`MachineReport.leftOut` counts the others), a stuck state is one no command left in changes, and an unfound goal is `undetermined` if any steps were left out.
+  // Searches the starts in one queue (no start groups). Not with `mutate`, `mutants`, `slice` or a declared symmetry.
+  readonly where?: (step: SearchedStep<State, Command>) => boolean;
+}
+
+const collects = (options: MachineCheckOptions) => options.counterexamples !== undefined && options.counterexamples !== "first";
+
+function validateFaults(options: Pick<MachineCheckOptions, "faults">): void {
+  if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
 }
 
 // Breadth-first search gives the shortest command sequence to a failure.
-export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions = {}): MachineReport<State, Command> {
+export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions<NoInfer<State>, NoInfer<Command>> = {}): MachineReport<State, Command> {
+  validateFaults(options);
+  if (options.where !== undefined) {
+    if (typeof options.where !== "function") throw new SpecificationError("where must be a function of a step ({ state, command }) that answers a boolean");
+    const other = options.mutate ? "mutate" : options.mutants !== undefined ? "mutants" : options.accepted !== undefined ? "accepted" : options.slice ? "slice" : undefined;
+    if (other !== undefined) throw new SpecificationError(`where is not used with ${other}, which ${other === "slice" ? "knows a state by some of its fields only" : "judges a change over every step"}`);
+    if (specification.symmetry !== undefined) throw new SpecificationError(`where is not used with the symmetry ${specification.name} declares, which a choice of steps need not keep`);
+  }
+  if (options.counterexamples !== undefined && !["first", "each law", "each state"].includes(options.counterexamples)) throw new SpecificationError(`counterexamples must be "first", "each law" or "each state", but was ${JSON.stringify(options.counterexamples)}`);
+  if (options.maxCounterexamples !== undefined && !collects(options)) throw new SpecificationError(`maxCounterexamples is read with counterexamples: "each law" or "each state"`);
   if (options.accepted !== undefined) {
     const { accepted, ...rest } = options;
     for (const [change, reason] of Object.entries(accepted)) if (reason.trim() === "") throw new SpecificationError(`Accepted change ${change} needs a reason`);
@@ -481,9 +559,14 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     const sites = checkedSites(specification, mutants);
     return withCustomMutants(specification, checkMachine(specification, rest), rest, mutants, sites);
   }
-  const found = search(specification, options);
+  return finished(specification, options, search(specification, options));
+}
+
+// What every search adds to its report once it is done.
+function finished<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, found: MachineReport<State, Command>): MachineReport<State, Command> {
   const orbits = symmetriesOf(specification);
-  const report = orbits === undefined ? found : { ...found, symmetry: { permutations: orbits.all.length } };
+  const symmetric = orbits === undefined ? found : { ...found, symmetry: { permutations: orbits.all.length } };
+  const report = options.faults === false ? { ...symmetric, faults: false as const } : symmetric;
   // Counted over every state a transition led to, those skipped as seen included, since a skipped one may be a collision.
   return withAssumptions(specification, options, options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report);
 }
@@ -499,7 +582,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || options.stateSpace || options.slice || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
+  if (grouped === undefined || options.stateSpace || options.slice || collects(options) || options.where !== undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -522,7 +605,16 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   const { initialFrom: _from, ...machine } = specification.machine;
   const starts = sampledStarts(specification.machine, count, seed);
   const sample = { starts: starts.length, candidates, seed };
-  let states = 0, transitions = 0;
+  // A shared BFS queue finds shortest witnesses across sampled starts and applies one global cap.
+  if (collects(options)) {
+    const report = search({ ...specification, machine: { ...machine, initial: starts } }, rest);
+    const reason = `${report.reason ?? report.status}; ${starts.length} sampled starts of ${candidates} candidates (seed ${seed}); other starts were not searched`;
+    const reached = report.reached?.map(goal => goal.status === "reached" ? goal : { ...goal, status: "undetermined" as const });
+    const goals = reached === undefined ? {} : { reached };
+    return report.status === "broken" ? { ...report, ...goals, sample, reason } : { ...report, ...goals, status: "undetermined", sample, reason };
+  }
+  let states = 0, transitions = 0, leftOut = 0;
+  const left = () => options.where === undefined ? {} : { leftOut };
   const cut: string[] = [];
   const goals = specification.reaches.map(() => undefined as MachineTrace<State, Command> | undefined);
   let slice: SliceReport | undefined;
@@ -532,12 +624,13 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
     const report = search({ ...specification, machine: { ...machine, initial: [start] } }, rest);
     states += report.states;
     transitions += report.transitions;
+    leftOut += report.leftOut ?? 0;
     slice ??= report.slice;
     report.reached?.forEach((goal, at) => { if (goal.trace !== undefined) goals[at] ??= goal.trace; });
-    if (report.status === "broken") return { ...report, states, transitions, ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
+    if (report.status === "broken") return { ...report, states, transitions, ...left(), ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
     if (report.status === "undetermined") cut.push(`start ${index + 1} ${startText(start)} is cut off: ${report.reason ?? "undetermined"}`);
   }
-  return { status: "undetermined", states, transitions, ...reached(), sample, ...slice === undefined ? {} : { slice },
+  return { status: "undetermined", states, transitions, ...left(), ...reached(), sample, ...slice === undefined ? {} : { slice },
     reason: `${starts.length} sampled starts of ${candidates} candidates (seed ${seed}), ${cut.length === 0 ? "each searched exhaustively" : `${cut.length} of them cut off before the search ended`}, ${states} states in all, no violation; the other starts were not searched, so this is not held${cut.length === 0 ? "" : `; ${cut.join("; ")}`}` };
 }
 
@@ -552,7 +645,9 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
   const space = options.stateSpace ? spaceTracker({ ...specification, machine: { ...specification.machine, ...declared.initialFrom === undefined ? {} : { initialFrom: declared.initialFrom } } }) : undefined;
   const slicing = options.slice ? sliceOf(specification) : undefined;
   const sliced = slicing === undefined || "off" in slicing ? undefined : slicing;
-  const report = exploreQueue(specification, options, held, space?.add, sliced?.project);
+  const left = options.where === undefined ? undefined : { out: 0 };
+  const searched = exploreQueue(specification, options, held, space?.add, sliced?.project, left);
+  const report = left === undefined ? searched : { ...searched, leftOut: left.out };
   const found = space?.report(report.status === "held");
   const withSpace = found === undefined ? report : { ...report, stateSpace: found };
   if (slicing === undefined) return withSpace;
@@ -560,22 +655,27 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
   return { ...withSpace, slice: "off" in slicing ? { kept: names, dropped: [], reason: slicing.off } : { kept: slicing.kept, dropped: slicing.dropped } };
 }
 
-function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void, project?: (state: unknown) => unknown): MachineReport<State, Command> {
+function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void, project?: (state: unknown) => unknown,
+  left?: { out: number }): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const liveness = specification.liveness.length > 0;
+  const faults = options.faults !== false;
+  const limits = { maxCommands, maxOutcomes, crashes: specification.crashes };
+  const collecting = collects(options);
+  const maxCounterexamples = positiveLimit(options.maxCounterexamples, 100, "maxCounterexamples");
   const maxMemory = options.maxMemory === undefined ? undefined : positiveLimit(options.maxMemory, 1, "maxMemory");
   const heapUsed = () => (globalThis as { process?: { memoryUsage?: () => { heapUsed: number } } }).process?.memoryUsage?.().heapUsed;
   if (maxMemory !== undefined && heapUsed() === undefined) throw new SpecificationError("maxMemory needs process.memoryUsage, which this runtime does not have");
   if (options.fingerprint && specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which cannot be checked with fingerprint: its graph needs the states themselves`);
-  const plain = domainOf(specification.machine.command as AnySchema, domainLimit);
+  const plain = domainOf(specification.machine.command as AnySchema, domainLimit, [], { signedZero: true });
   // Numbers the laws name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
   const commands = plain.exhaustive ? plain : domainOf(specification.machine.command as AnySchema, domainLimit,
     commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
-      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)));
+      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)), { signedZero: true });
   const commandList = commands.values as Command[];
   // A state is kept as its key and the way back to it (parent, command, and which of the command's outcomes), not its history: a state of plain data
   // is only a key in `exactSeen` (its index); any other is kept whole in `looseSeen` to tell two with one JSON text apart by `deepEqual`, as before.
@@ -618,7 +718,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     const steps: MachineStep<State, Command>[] = [];
     let state: State = startOf(index);
     for (const link of chain) {
-      const outcome = runMachineOutcomes(specification.machine, state, commandList[queue.command(link)]!, { maxCommands, maxOutcomes, crashes: specification.crashes })[queue.outcome(link)]!;
+      const outcome = selectedOutcomes(specification.machine, state, commandList[queue.command(link)]!, limits, faults)[queue.outcome(link)]!;
       steps.push(...outcome.result!.steps);
       state = outcome.result!.state;
     }
@@ -629,6 +729,27 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     return { commands: [...path.commands, command], steps: [...path.steps, ...steps] };
   };
   let incomplete: string | undefined;
+  const knownAt = (rule: unknown, node: number): boolean | undefined => {
+    try { return checks(rule, stateAt(node)); }
+    catch (error) {
+      if (!(error instanceof EvaluationLimit)) throw error;
+      incomplete ??= error.message;
+      return undefined;
+    }
+  };
+  // With `counterexamples`: the runs found, and what each was found for (a law, or a law and what broke it), so the same is not listed twice.
+  const collected: MachineTrace<State, Command>[] = [];
+  const told = new Map<string, (readonly unknown[])[]>();
+  // Set once a run was found that the list had no room for.
+  let over = false;
+  const collect = (broke: string, at: readonly unknown[], found: () => MachineTrace<State, Command>) => {
+    const key = options.counterexamples === "each law" ? broke : `${broke} ${at.map(startText).join(" ")}`;
+    const others = told.get(key) ?? [];
+    if (others.length > 0 && (options.counterexamples === "each law" || others.some(other => deepEqual(other, at)))) return;
+    if (collected.length === maxCounterexamples) { over = true; return; }
+    told.set(key, [...others, at]);
+    collected.push(found());
+  };
   const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, unread: false }));
   // A state is looked at as it is first found, so the first trace to a goal is a shortest one.
   const observe = (state: State, start: State, how: () => { commands: readonly Command[]; steps: readonly MachineStep<State, Command>[] }) => {
@@ -642,17 +763,39 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     }
   };
   const reachedOf = (exhaustive: boolean): Pick<MachineReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(goal => ({
-    name: goal.goal.name, ...notesOfLaw(goal.goal), ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread ? "unreached" as const : "undetermined" as const } })) };
+    name: goal.goal.name, ...notesOfLaw(goal.goal), ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread && !left?.out ? "unreached" as const : "undetermined" as const } })) };
+  const leftIn = (state: State, command: Command): boolean => {
+    if (left === undefined) return true;
+    const answer: unknown = options.where!({ state: copyOf(state), command: copyOf(command) });
+    if (typeof answer !== "boolean") throw new SpecificationError(`where must answer a boolean, but answered ${startText(answer)} for ${startText(command)} in ${startText(state)}`);
+    if (!answer) left.out++;
+    return answer;
+  };
+  const stuck = `Stuck in a state that is not terminal: no command ${left === undefined ? "" : "that where leaves in "}changes it`;
   for (const start of specification.machine.initial) {
-    let broken: Invariant | undefined;
-    try { broken = specification.invariants.find(invariant => !checks(invariant.holds, start)); }
-    catch (error) {
-      if (!(error instanceof EvaluationLimit)) throw error;
-      incomplete ??= error.message;
-      continue;
+    if (over) break;
+    if (collecting) {
+      for (const invariant of specification.invariants) {
+        try {
+          if (!checks(invariant.holds, start)) collect(`invariant ${invariant.name}`, [start], () => ({ start, commands: [], steps: [], reason: `Initial state violates ${invariant.name}`, ...notesOfLaw(invariant) }));
+        } catch (error) {
+          if (!(error instanceof EvaluationLimit)) throw error;
+          incomplete ??= error.message;
+        }
+        if (over) break;
+      }
+      if (over) break;
+    } else {
+      let broken: Invariant | undefined;
+      try { broken = specification.invariants.find(invariant => !checks(invariant.holds, start)); }
+      catch (error) {
+        if (!(error instanceof EvaluationLimit)) throw error;
+        incomplete ??= error.message;
+        continue;
+      }
+      if (broken) return ranked({ status: "broken", states: 0, transitions: 0,
+        counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) }, -1, start);
     }
-    if (broken) return ranked({ status: "broken", states: 0, transitions: 0,
-      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) }, -1, start);
     if (contains(start)) continue;
     if (stateCount === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`;
@@ -687,6 +830,12 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const graph: Edge<{ command: Command; steps: readonly MachineStep<State, Command>[] }>[][] = [];
   const unreadNodes: boolean[] = [];
   const nameOf = (command: Command) => tagOf(specification.machine.command as never, command) ?? (typeof command === "string" ? command : undefined);
+  const fair = specification.fair ?? [];
+  const strongFair = specification.strongFair ?? [];
+  if (liveness && commands.exhaustive) {
+    const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
+    if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
+  }
   // The reason to stop for memory, if the heap in use is past `maxMemory` (after a collection, where `gc` is exposed, since `heapUsed` counts garbage too).
   const memoryStop = (index: number): string | undefined => {
     if (maxMemory === undefined) return undefined;
@@ -696,7 +845,20 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   };
   let stopped = false;
   const symmetricLaws = [...specification.invariants, ...specification.reaches, ...specification.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: specification.terminal }]];
-  for (let index = 0; index < queue.length; index++) {
+  if (liveness && !over) {
+    for (const formula of alwaysFormulas) {
+      for (let node = 0; node < queue.length; node++) {
+        if (queue.parent(node) !== undefined || knownAt(formula.holds, node) !== false) continue;
+        if (collecting) {
+          collect(`always ${formula.name}`, [stateAt(node)], () => ({ start: startOf(node), ...pathTo(node), reason: alwaysBroken(formula.name) }));
+          if (over) break;
+        } else return { status: "broken", states: stateCount, transitions,
+          counterexample: { start: startOf(node), ...pathTo(node), reason: alwaysBroken(formula.name) }, ...reachedOf(false) };
+      }
+      if (over) break;
+    }
+  }
+  for (let index = 0; !over && index < queue.length; index++) {
     if (index % 256 === 0) {
       const over = memoryStop(index);
       if (over !== undefined) {
@@ -711,8 +873,12 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
       const tagOfCommand = (command: Command) => tagOf(specification.machine.command as never, command);
       const unsymmetric = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined);
       const gap = unsymmetric !== undefined ? `The declared symmetry does not hold: ${unsymmetric}` :
-        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits: { maxCommands, maxOutcomes, crashes: specification.crashes } }, current, commandList);
-      if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
+        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits, faults }, current, commandList);
+      if (gap !== undefined) {
+        if (collected.length > 0) return { status: "broken", states: stateCount, transitions, counterexample: collected[0]!, counterexamples: collected,
+          reason: gap, ...matrix(), ...reachedOf(false) };
+        return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
+      }
     }
     if (!liveness) queue.release(index);
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
@@ -722,7 +888,8 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     // A transition dropped at maxDepth or maxStates may have been the one that takes a fair command.
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
-      for (const [outcomeIndex, outcome] of runMachineOutcomes(specification.machine, current, command, { maxCommands, maxOutcomes, crashes: specification.crashes, parsed: true }).entries()) {
+      if (!leftIn(current, command)) continue;
+      for (const [outcomeIndex, outcome] of selectedOutcomes(specification.machine, current, command, { ...limits, parsed: true }, faults).entries()) {
         transitions++;
         // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
         if (transitions % 1024 === 0) {
@@ -733,15 +900,24 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         const failure = outcome.error;
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
           (failure instanceof MachineFailure || failure instanceof MachineLimitError ? failure.steps as MachineStep<State, Command>[] : []);
-        let broken: ReturnType<typeof violationOf>;
-        try { broken = violationOf(specification, steps); }
+        let violations: readonly Violation[];
+        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
           moves = undefined;
           continue;
         }
-        if (broken || (failure && !(failure instanceof MachineLimitError))) return ranked({
+        const broken = violations[0];
+        if (collecting) {
+          for (const item of violations) collect(item.broke, item.at, () => ({ start, ...trace(index, command, steps), reason: item.reason, ...notesOfLaw(item.law) }));
+          if (failure && !(failure instanceof MachineLimitError)) {
+            collect(`failure ${commandIndex}`, [current, command], () => ({ start, ...trace(index, command, steps), reason: failure instanceof Error ? failure.message : String(failure) }));
+            moves = undefined;
+            if (!over) continue;
+          }
+          if (over) { stopped = true; omitted = true; break; }
+        } else if (broken || (failure && !(failure instanceof MachineLimitError))) return ranked({
           status: "broken", states: stateCount, transitions,
           counterexample: { start: start, ...trace(index, command, steps),
             reason: broken?.reason ?? (failure instanceof Error ? failure.message : String(failure)), ...notesOfLaw(broken?.law) },
@@ -764,14 +940,20 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         }
         const next = result.state;
         // An outcome the depth or state limit keeps from the queue is still a settled state `always` must hold in.
-        if (alwaysFormulas.length > 0 && brokenAlways === undefined) {
+        if (alwaysFormulas.length > 0 && (collecting || brokenAlways === undefined)) {
           for (const formula of alwaysFormulas) {
-            try { if (checks(formula.holds, next) === false) { brokenAlways = { name: formula.name, found: { start: start, ...trace(index, command, steps) } }; break; } }
+            try {
+              if (checks(formula.holds, next) !== false) continue;
+              if (collecting) collect(`always ${formula.name}`, [next], () => ({ start, ...trace(index, command, steps), reason: alwaysBroken(formula.name) }));
+              else { brokenAlways = { name: formula.name, found: { start: start, ...trace(index, command, steps) } }; break; }
+            }
             catch (error) {
               if (!(error instanceof EvaluationLimit)) throw error;
               incomplete ??= error.message;
             }
+            if (over) break;
           }
+          if (over) { stopped = true; omitted = true; break; }
         }
         const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !unchanged, unchanged, payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
@@ -811,38 +993,25 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
       }
-      if (terminal === false) return ranked({ status: "broken", states: stateCount, transitions,
-        counterexample: { start: start, ...pathTo(index), reason: "Stuck in a state that is not terminal: no command changes it" }, ...reachedOf(false) }, queue.depth(index), start);
+      if (terminal === false && collecting) {
+        collect("terminal", [current], () => ({ start, ...pathTo(index), reason: stuck }));
+        if (over) { for (let rest = index + 1; rest < queue.length; rest++) { graph[rest] = []; unreadNodes[rest] = true; } break; }
+      } else if (terminal === false) return ranked({ status: "broken", states: stateCount, transitions,
+        counterexample: { start: start, ...pathTo(index), reason: stuck }, ...reachedOf(false) }, queue.depth(index), start);
     }
   }
-  if (liveness) {
-    const known = (rule: unknown, node: number): boolean | undefined => {
-      try { return checks(rule, queue.state(node)); }
-      catch (error) {
-        if (!(error instanceof EvaluationLimit)) throw error;
-        incomplete ??= error.message;
-        return undefined;
-      }
-    };
-    const fair = specification.fair ?? [];
-    const strongFair = specification.strongFair ?? [];
-    if (commands.exhaustive) {
-      const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
-      if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
-    }
-    // A state breaking `always` is a finite run, found whether or not every command could be listed.
-    const initialBad = alwaysFormulas.flatMap(formula => Array.from({ length: queue.length }, (_, node) => node).flatMap(node => queue.parent(node) === undefined && known(formula.holds, node) === false ? [{ name: formula.name, node }] : []))[0];
-    const early = initialBad ? { name: initialBad.name, found: { start: startOf(initialBad.node), ...pathTo(initialBad.node) } } : brokenAlways;
-    if (early) return { status: "broken", states: stateCount, transitions,
-      counterexample: { ...early.found, reason: `Always ${early.name} broken: it does not hold after these commands, which is a finite run, so there is no loop` }, ...reachedOf(false) };
+  if (liveness && !over) {
+    // A state breaking `always` is a finite run. Initial states were collected before successors so their zero-command witnesses stay shortest.
+    if (!collecting && brokenAlways) return { status: "broken", states: stateCount, transitions,
+      counterexample: { ...brokenAlways.found, reason: alwaysBroken(brokenAlways.name) }, ...reachedOf(false) };
     for (const property of specification.liveness) {
       if (property.kind === "always") continue;
       if (!commands.exhaustive) continue;
       const condition = property.kind === "leadsTo" ? property.conclusion : property.holds;
       const nodes = Array.from({ length: queue.length }, (_, node) => node);
       const initial = (node: number) => queue.parent(node) === undefined;
-      const premise = property.kind === "leadsTo" ? nodes.map(node => known(property.premise, node) === true) : nodes.map(initial);
-      const avoided = nodes.map(node => known(condition, node) === false);
+      const premise = property.kind === "leadsTo" ? nodes.map(node => knownAt(property.premise, node) === true) : nodes.map(initial);
+      const avoided = nodes.map(node => knownAt(condition, node) === false);
       const search = (fair: readonly string[], strong: readonly string[]) =>
         findLasso({ edges: graph, unread: unreadNodes, fair, strong, premise, avoided, anywhere: property.kind === "infinitelyOften" });
       const lasso = search(fair, strongFair);
@@ -859,20 +1028,26 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         : stronger.length > 0 ? `; it holds if ${stronger.join(" or ")} is declared in strongFair (strong fairness), weak fairness is not enough` : "";
       const what = property.kind === "leadsTo" ? "the premise holds and the conclusion never does" : property.kind === "eventually" ? "it never holds" : "it holds only finitely often";
       const label = property.kind === "leadsTo" ? "Liveness" : property.kind === "eventually" ? "Eventually" : "InfinitelyOften";
-      return { status: "broken", states: stateCount, transitions,
-        counterexample: { start: startOf(lasso.start), commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
-          steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
-          loopState: prefix.steps.length + lasso.approach.flatMap(edge => edge.payload.steps).length,
-          reason: `${label} ${property.name} broken: ${what} if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
-            (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing },
-        ...reachedOf(false) };
+      const looping: MachineTrace<State, Command> = { start: startOf(lasso.start), commands: [...prefix.commands, ...walked.map(edge => edge.payload.command)],
+        steps: [...prefix.steps, ...walked.flatMap(edge => edge.payload.steps)], loop: prefix.commands.length + lasso.approach.length,
+        loopState: prefix.steps.length + lasso.approach.flatMap(edge => edge.payload.steps).length,
+        reason: `${label} ${property.name} broken: ${what} if the last ${lasso.cycle.length} command${lasso.cycle.length === 1 ? "" : "s"} repeat forever` +
+          (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing };
+      if (!collecting) return { status: "broken", states: stateCount, transitions, counterexample: looping, ...reachedOf(false) };
+      collect(`liveness ${property.name}`, [], () => looping);
+      if (over) break;
     }
   }
+  if (over) incomplete ??= `Reached maxCounterexamples (${maxCounterexamples}); the search stopped there`;
   if (!commands.exhaustive) incomplete ??= `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
+  if (collected.length > 0) return { status: "broken", states: stateCount, transitions, counterexample: collected[0]!, counterexamples: collected,
+    ...incomplete === undefined ? {} : { reason: incomplete }, ...matrix(), ...reachedOf(incomplete === undefined) };
   return incomplete === undefined
     ? { status: "held", states: stateCount, transitions, ...matrix(), ...reachedOf(true) }
     : { status: "undetermined", states: stateCount, transitions, reason: incomplete, ...matrix(), ...reachedOf(false) };
 }
+
+const alwaysBroken = (name: string) => `Always ${name} broken: it does not hold after these commands, which is a finite run, so there is no loop`;
 
 // A group is only searched alone while the update leaves the constant fields as the analysis read it; a state that differs in one sends the search back to the one queue.
 class GroupEscape extends Error {}
@@ -962,10 +1137,11 @@ function mergedParts<State, Command>(specification: MachineSpecification<State, 
 
 // One group's search, for a worker that was handed the specification and the index: `undefined` where this machine has no groups (or the group's states left the constants), and the caller searches it whole.
 export function checkMachineGroup<State, Command>(specification: MachineSpecification<State, Command>, index: number, options: MachineCheckOptions = {}): GroupSummary | undefined {
+  validateFaults(options);
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return undefined;
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
+  if (grouped === undefined || collects(options) || options.where !== undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
   const report = exploreGroup(listed.specification, grouped, index, options);
   return report === undefined ? undefined : summaryOf(listed.specification, report);
 }
@@ -974,10 +1150,11 @@ export function checkMachineGroup<State, Command>(specification: MachineSpecific
 // winning violation and the goals' traces are then rebuilt here by searching only the groups they come from, so the report is the same whatever `jobs` is.
 export async function checkMachineParallel<State, Command>(specification: MachineSpecification<State, Command>,
   options: MachineCheckOptions & { readonly jobs: number }, run: (index: number) => Promise<GroupSummary | undefined>): Promise<MachineReport<State, Command>> {
+  validateFaults(options);
   const { jobs, ...rest } = options;
   positiveLimit(jobs, 1, "jobs");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
-  if ("reason" in listed || options.mutate || options.stateSpace || options.slice || jobs === 1) return checkMachine(specification, rest);
+  if ("reason" in listed || options.mutate || options.stateSpace || options.slice || collects(options) || options.where !== undefined || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
   if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
@@ -987,21 +1164,18 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   }));
   const parts = summaries.map((summary, index) => summary === undefined ? undefined : { summary, report: searchedAgain(() => exploreGroup(listed.specification, grouped, index, rest)) });
   const merged = parts.some(part => part === undefined) ? undefined : mergedParts(listed.specification, parts as Part<State, Command>[], rest);
-  const searched = merged ?? explore(listed.specification, rest);
-  const orbits = symmetriesOf(specification);
-  const report = orbits === undefined ? searched : { ...searched, symmetry: { permutations: orbits.all.length } };
-  return withAssumptions(specification, options, options.fingerprint ? { ...report, fingerprint: { bits: 128, collisionBound: collisionBound(report.states + report.transitions) } } : report);
+  return finished(specification, options, merged ?? explore(listed.specification, rest));
 }
 
 // The first command, after the shortest commands, at which the mutant does something other than the original, or whether there is none:
 // both are walked over the original's reachable states, so a difference anywhere is first seen at the earliest state it shows.
 function firstDifference<State, Command>(original: MachineSpecification<State, Command>, mutant: MachineSpecification<State, Command>,
-  options: { readonly maxStates?: number; readonly maxCommands?: number; readonly maxOutcomes?: number; readonly domainLimit?: number }):
+  options: { readonly maxStates?: number; readonly maxCommands?: number; readonly maxOutcomes?: number; readonly domainLimit?: number; readonly faults?: boolean }):
   { readonly status: "same" } | { readonly status: "differs"; readonly counterexample: MachineTrace<State, Command> } | { readonly status: "undetermined"; readonly reason: string } {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
-  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"), [], { signedZero: true });
   if (!commands.exhaustive) return { status: "undetermined", reason: "Command schema could not be exhaustively enumerated" };
   const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
   const seen = new Map<string, State[]>();
@@ -1015,7 +1189,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
     return true;
   };
   const outcomesOf = (specification: MachineSpecification<State, Command>, state: State, command: Command) =>
-    [...runMachineOutcomes(specification.machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes })].map(outcome => ({
+    selectedOutcomes(specification.machine, state, command, { maxCommands, maxOutcomes, crashes: specification.crashes }, options.faults !== false).map(outcome => ({
       ...outcome.result === undefined ? {} : { state: outcome.result.state, steps: outcome.result.steps },
       ...outcome.error === undefined ? {} : { error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) },
       ...outcome.error instanceof MachineLimitError ? { limit: true } : {} }));
@@ -1045,7 +1219,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
 }
 
 function withMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
-  options: Parameters<typeof checkMachine>[1] & object, maxMutants: number): MachineReport<State, Command> {
+  options: MachineCheckOptions, maxMutants: number): MachineReport<State, Command> {
   if (report.status === "broken") return { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
   const all = mutationsOf(specification.machine.update);
   const mutants = all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: { ...specification.machine, update: mutation.update as never } }, mutation.description, options));
@@ -1055,7 +1229,9 @@ function withMutants<State, Command>(specification: MachineSpecification<State, 
 // What checking `mutant` says against the original: killed when a property fails, otherwise whether it does anything the original does not. `original` has its
 // starts listed; the mutant's are listed here, since a change to `initialFrom` changes them.
 function judged<State, Command>(original: MachineSpecification<State, Command>, report: MachineReport<State, Command>, mutant: MachineSpecification<State, Command>,
-  description: string, options: Parameters<typeof checkMachine>[1] & object): MutantReport<State, Command> {
+  description: string, all: MachineCheckOptions): MutantReport<State, Command> {
+  // A mutant is killed by its first violation.
+  const { counterexamples: _counterexamples, maxCounterexamples: _maxCounterexamples, ...options } = all;
   const checked = checkMachine(mutant, options);
   if (checked.status === "broken") return { description, status: "killed", ...checked.counterexample === undefined ? {} : { counterexample: checked.counterexample },
     ...checked.counterexample === undefined ? {} : { reason: checked.counterexample.reason } };
@@ -1076,7 +1252,8 @@ function judged<State, Command>(original: MachineSpecification<State, Command>, 
   const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
   // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
   const { terminal: _terminal, ...sampledSpecification } = mutant;
-  const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
+  const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit },
+    ...options.faults === false ? { faultRate: 0 } : {} });
   if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
   return { description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
 }
@@ -1102,7 +1279,7 @@ function checkedSites<State, Command>(specification: MachineSpecification<State,
 
 // The mutants written by hand (`mutants`), each the machine with the named places replaced.
 function withCustomMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
-  options: Parameters<typeof checkMachine>[1] & object, declared: NonNullable<MachineCheckOptions["mutants"]>, sites: ReturnType<typeof checkedSites>): MachineReport<State, Command> {
+  options: MachineCheckOptions, declared: NonNullable<MachineCheckOptions["mutants"]>, sites: ReturnType<typeof checkedSites>): MachineReport<State, Command> {
   const { mutate: _mutate, maxMutants: _maxMutants, ...plain } = options;
   const machine = specification.machine;
   if (report.status === "broken") return report.mutants !== undefined ? report : { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };

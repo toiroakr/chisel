@@ -1,5 +1,5 @@
 import { EvaluationLimit } from "./exact.js";
-import { SpecificationError } from "./errors.js";
+import { SpecificationError, taking } from "./errors.js";
 import { mutatedMachine, sitesOf } from "./mutate.js";
 import { provesNumeric, provesTemporal } from "./interval.js";
 import type { AnyBehavior, AnyImplementation } from "./behavior.js";
@@ -124,6 +124,7 @@ function partedProof(
 }
 
 export function verify(implementation: AnyImplementation, options: VerifyOptions = {}): ProofReport {
+  taking("verify", ["implementation"], "an implementation (what implement returns; of a specification, its implementation)", implementation);
   refuseOlderKinds(implementation);
   const { mutants, ...budgets } = options;
   if (mutants !== undefined && implementation.pipeline) throw new SpecificationError("Mutants are written for one model, not for a composition of stages");

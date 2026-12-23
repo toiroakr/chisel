@@ -2,7 +2,8 @@
 import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
-import { MachineLimitError, runMachineOutcomes } from "./machine.js";
+import { MachineLimitError } from "./machine.js";
+import { selectedOutcomes } from "./machine-outcomes.js";
 import type { Machine } from "./machine.js";
 import { constantsOf, pathsRead } from "./rule.js";
 import type { Rule } from "./rule.js";
@@ -174,6 +175,7 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
   readonly requires: Readonly<Record<string, unknown>>;
   readonly tagOf: (command: Command) => string | undefined;
   readonly limits: { readonly maxCommands: number; readonly maxOutcomes: number; readonly crashes: boolean };
+  readonly faults?: boolean;
 }, state: State, commands: readonly Command[]): string | undefined {
   try {
     const found = compared(symmetries, machine, laws, state, commands);
@@ -195,8 +197,8 @@ function compared<State, Command>(symmetries: Symmetries, machine: Machine<State
       const movedCommand = permutation.command(command);
       const parsedCommand = machine.command.parse(movedCommand);
       if (!parsedCommand.success) return `Symmetry ${permutation.label} takes the command ${show(command)} to ${show(movedCommand)}, which the command schema refuses`;
-      const plain = runMachineOutcomes(machine, state, command, laws.limits);
-      const mirrored = runMachineOutcomes(machine, parsed.value, parsedCommand.value, laws.limits);
+      const plain = selectedOutcomes(machine, state, command, laws.limits, laws.faults !== false);
+      const mirrored = selectedOutcomes(machine, parsed.value, parsedCommand.value, laws.limits, laws.faults !== false);
       const where = `Command ${show(command)} from ${show(state)} under ${permutation.label}`;
       if (plain.some(outcome => outcome.error instanceof MachineLimitError) || mirrored.some(outcome => outcome.error instanceof MachineLimitError)) {
         return `${INCOMPLETE}The declared symmetry could not be compared: ${where} reached maxCommands (${laws.limits.maxCommands}) or maxOutcomes (${laws.limits.maxOutcomes}) on one side`;

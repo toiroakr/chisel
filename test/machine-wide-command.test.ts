@@ -47,7 +47,7 @@ describe("a command field drawn from a wide domain", () => {
     expect(report.counterexample!.commands).toStrictEqual([0.3]);
   });
   it("reads a start that looks like a rule as the data it is", () => {
-    const start = { kind: "all", x: 7 };
+    const start = { kind: "all" as const, x: 7 };
     const report = v.checkMachine(v.specifyMachine(c.machine("looks like a rule", {
       state: c.object({ kind: c.literal("all"), x: c.int().min(0).max(LIMIT) }), command: c.int().min(0).max(LIMIT), initial: [start],
       update: (state, command) => ({ state: { kind: "all", x: c.choose<number>(state.x.$plus(command).$lte(LIMIT), state.x.$plus(command), state.x) } }),

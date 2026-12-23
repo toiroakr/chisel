@@ -17,6 +17,7 @@ import type { TermOf } from "./rule.js";
 import type { AnySchema } from "./schema.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { checks } from "./world.js";
+import type { Carrying } from "./carrying.js";
 
 // `map` takes a state of the detailed machine to a state of the coarse one. It is read as a model expression, so a choice over the detailed state is written with `choose`.
 export interface Abstraction<Detailed = unknown, DetailedCommand = unknown, Coarse = unknown, CoarseCommand = unknown> {
@@ -90,7 +91,8 @@ export interface RefinementCounterexample<Detailed, DetailedCommand, Coarse> {
   readonly coarse?: { readonly before?: Coarse; readonly after: Coarse };
 }
 
-export interface RefinementReport<Detailed = unknown, DetailedCommand = unknown, Coarse = unknown> {
+export type RefinementReport<Detailed = unknown, DetailedCommand = unknown, Coarse = unknown> = Carrying<RefinementReportFields<Detailed, DetailedCommand, Coarse>, "broken", "failure">;
+export interface RefinementReportFields<Detailed = unknown, DetailedCommand = unknown, Coarse = unknown> {
   readonly status: "held" | "broken" | "undetermined";
   // Detailed states reached and the steps run from them, and the coarse states the detailed ones map to.
   readonly states: number;

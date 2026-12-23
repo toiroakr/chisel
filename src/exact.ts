@@ -107,7 +107,7 @@ export function fractionOf(value: number | bigint | Decimal | Rational): Rationa
   const numerator = BigInt(`${match[1]}${match[2]}${match[3] ?? ""}`);
   return shift >= 0 ? new Rational(numerator * 10n ** BigInt(shift)) : new Rational(numerator, 10n ** BigInt(-shift));
 }
-export function decimalOf(value: Rational): Decimal {
+export function decimalText(value: Rational): string {
   let denominator = value.denominator;
   let twos = 0, fives = 0;
   while (denominator % 2n === 0n) { denominator /= 2n; twos++; }
@@ -116,7 +116,11 @@ export function decimalOf(value: Rational): Decimal {
   const scale = Math.max(twos, fives);
   const units = value.numerator * 2n ** BigInt(scale - twos) * 5n ** BigInt(scale - fives);
   const text = (units < 0n ? -units : units).toString().padStart(scale + 1, "0");
-  return new (decimalConstructor())(`${units < 0n ? "-" : ""}${scale ? `${text.slice(0, -scale)}.${text.slice(-scale)}` : text}`);
+  return `${units < 0n ? "-" : ""}${scale ? `${text.slice(0, -scale)}.${text.slice(-scale)}` : text}`;
+}
+
+export function decimalOf(value: Rational): Decimal {
+  return new (decimalConstructor())(decimalText(value));
 }
 
 // A run cut short by a limit of evaluation, OutOfRoom included, told apart by

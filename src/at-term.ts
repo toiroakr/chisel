@@ -1,5 +1,5 @@
 // A term that picks an element of a list by a value of the state, `state.steps.$at(state.i).done`. It lives apart from rule.ts so that a bundle that never indexes a list leaves it out; importing this module registers it.
-import { OPERATORS, atHooks, movedTerm, pathsOf, compare, describeTerm, isTerm, measured, partsOfMeasure, readLinear, walked, measureOf, readOperand, positionTerm, termData } from "./rule.js";
+import { OPERATORS, atHooks, movedTerm, pathsOf, comparedTo, describeTerm, isTerm, measured, partsOfMeasure, readLinear, walked, measureOf, readOperand, positionTerm, termData } from "./rule.js";
 import type { AtTermData, Term } from "./rule.js";
 
 const TERM = Symbol.for("chisel.term");
@@ -24,7 +24,7 @@ function term(data: AtTermData): Term<unknown> {
       if (!key.startsWith("$")) return term({ ...data, rest: [...data.rest, key], measure: "value" });
       const name = key.slice(1);
       const operator = Object.hasOwn(OPERATORS, name) ? OPERATORS[name] : undefined;
-      if (operator !== undefined) return (other: unknown) => compare(operator, self, other);
+      if (operator !== undefined) return (other: unknown) => comparedTo(operator, self, other);
       switch (name) {
         case "length":
           return () => term({ ...data, measure: measureOf(partsOfMeasure(data.measure).transforms, "length") });

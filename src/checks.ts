@@ -7,7 +7,7 @@ import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
 import { checkedTemplate, childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
-import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, positionOf, rootsRead, satisfy } from "./rule.js";
+import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, isTerm, positionOf, rootsRead, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
 import { Rational } from "./exact.js";
 import type { Decimal } from "decimal.js";
@@ -165,6 +165,7 @@ declarationChecks.refine = (rule, schema) =>
   offGridEquality(rule, keys => fieldOf(schema, keys), "$") ?? leftOutReadIn(rule, { scope: schema });
 declarationChecks.ensures = ensuresIssue;
 declarationChecks.implementation = implementationIssues;
+// The run may reference mutable schemas, so validate the current binding contracts.
 declarationChecks.run = (decision, definition, tag) => {
   const rules = decision as ImplementationCases<AnyBehavior>[string];
   return rules.kind === "model" && rules.runs !== undefined ? modelDependencyIssue(rules.runs, definition, [tag]) : undefined;

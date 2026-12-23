@@ -324,3 +324,47 @@ it("refuses a binding of a dependency's answer under a sum that takes none of th
     result: c.bind(bound, c.call(deps.lookup, input.key) as never, () => 1), effects: [],
   })) } })).toThrow("Model binds the answer of lookup under a schema taking none of the cases it declares (a), so every run fails");
 });
+
+it("rechecks a bound sum when its variant tags are changed after a valid run", async () => {
+  const declared = c.variants("kind", { a: c.object({}) });
+  const bound = c.variants("kind", { a: c.object({}) });
+  const definition = c.behavior("changed binding", {
+    input: c.variants("kind", { go: c.object({ key: c.string() }) }), result: c.int(), effects: c.variants("kind", {}),
+    dependencies: { lookup: c.dependency(c.string(), declared) },
+  });
+  const impl = c.implement(definition, { cases: { go: c.model("go", (input, deps) => ({
+    result: c.bind(bound, c.call(deps.lookup, input.key), () => 1), effects: [],
+  })) } });
+  const deps = { lookup: () => ({ kind: "a" as const }) };
+  expect((await c.perform(impl, { kind: "go", key: "a" }, deps)).result).toBe(1);
+  Reflect.set(bound, "variantTags", ["b"]);
+  await expect(c.perform(impl, { kind: "go", key: "a" }, deps)).rejects.toThrow("Model binds the answer of lookup under a schema taking none of the cases it declares");
+});
+
+it("still refuses a model whose declaration was moved after a run that passed", async () => {
+  const dependencies = { enabled: c.dependency(c.boolean()) };
+  const definition = c.behavior("declaration moved between runs", {
+    input: c.variants("kind", { request: c.object({}) }),
+    result: c.int().min(0).max(1), effects: c.variants("kind", {}), dependencies,
+  });
+  const impl = c.implement(definition, { cases: { request: c.model("choose", (_, deps) => ({
+    result: c.choose(deps.enabled.$eq(true), 1, 0), effects: [],
+  })) } });
+  expect((await c.perform(impl, { kind: "request" }, { enabled: true })).result).toBe(1);
+  expect((await c.perform(impl, { kind: "request" }, { enabled: false })).result).toBe(0);
+  Object.setPrototypeOf(dependencies, { enabled: dependencies.enabled });
+  Reflect.deleteProperty(dependencies, "enabled");
+  await expect(c.perform(impl, { kind: "request" }, { enabled: false })).rejects.toThrow("Model requires a declared value dependency enabled");
+});
+
+it("refuses a decision run under a behavior that does not declare what it reads, after it ran under one that does", () => {
+  const shape = { input: c.variants("kind", { request: c.object({}) }), result: c.int().min(0).max(1), effects: c.variants("kind", {}) };
+  const declaring = c.behavior("declares enabled", { ...shape, dependencies: { enabled: c.dependency(c.boolean()) } });
+  const impl = c.implement(declaring, { cases: { request: c.model("choose", (_, deps) => ({
+    result: c.choose(deps.enabled.$eq(true), 1, 0), effects: [],
+  })) } });
+  expect(c.performSync(impl, { kind: "request" }, { enabled: true }).result).toBe(1);
+  const other = c.behavior("declares another", { ...shape, dependencies: { disabled: c.dependency(c.boolean()) } });
+  const moved = { ...impl, behavior: other } as unknown as typeof impl;
+  expect(() => c.performSync(moved, { kind: "request" }, { enabled: true })).toThrow("Model requires a declared value dependency enabled");
+});

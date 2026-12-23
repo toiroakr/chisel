@@ -61,8 +61,10 @@ export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js"
 export { is, oneOf } from "./is.js";
 export type { Facts, Is, Not, OneOf, Pattern } from "./is.js";
 export { fields, at } from "./fields.js";
-export { compareWith } from "./compare.js";
-export type { CompareOptions, ComparisonReport, Mismatch } from "./compare.js";
+export { compareWith, compareWithAsync, inputsOf } from "./compare.js";
+export type { CompareOptions, CompareAsyncOptions, ComparisonReport, InputsOptions, Mismatch } from "./compare.js";
+export { valuesOf } from "./domain.js";
+export type { ValuesOptions } from "./domain.js";
 export type { LooseTerm } from "./fields.js";
 export type { Truth } from "./combinators.js";
 
@@ -195,11 +197,11 @@ export type { ReportSource, Weakening } from "./report-json.js";
 export { compose, isComposition } from "./composition.js";
 
 export { explore, invariant, transition, world } from "./world.js";
-export type { Draw, ExploredStep, ExploreReport, Invariant, LawNotes, Operation, Transition, World } from "./world.js";
+export type { Draw, ExploredStep, ExploreReport, ExploreReportFields, Invariant, LawNotes, Operation, Transition, World } from "./world.js";
 export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
 export { mutant, mutationSite, site } from "./mutation-site.js";
 export type { Site } from "./mutation-site.js";
-export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
+export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect, WrittenUpdate } from "./machine.js";
 export type { Composition } from "./composition.js";
 
 export { decode, encode } from "./codec.js";
@@ -213,7 +215,7 @@ export type { StepValue } from "./model.js";
 export { OutOfRoom } from "./exact.js";
 export type { Rounding } from "./exact.js";
 export type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
-export type { Expression, Template } from "./model.js";
+export type { Chosen, Expression, Template } from "./model.js";
 
 export { verify } from "./proof.js";
 export { checkProtocol } from "./conformance.js";

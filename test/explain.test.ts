@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { explainMachine, gapSentence, renderExplanation } from "../src/explain.js";
+import { lintOverclaims } from "../src/explain-lint.js";
 import { orderMachine } from "../examples/order-machine.js";
 import { orderSpecification } from "../examples/order-machine.spec.js";
 
@@ -26,6 +27,19 @@ describe("explainMachine", () => {
       { kind: "transition", name: "received never drops", text: "every step the search reached satisfies $.after.received >= $.before.received", evidence: "exhausted" },
       { kind: "precondition", name: "allocate", text: "allocate changes the state exactly when $.state.phase == \"approved\"", evidence: "exhausted" },
     ]);
+  });
+
+  it("preserves excluded steps and faults in a held explanation", () => {
+    const spec = withLaws();
+    const report = v.checkMachine(spec, { faults: false, where: ({ command }) => command.type !== "allocate" });
+    expect(report.status).toBe("held");
+    expect(report.leftOut).toBeGreaterThan(0);
+    const result = explainMachine(spec, report);
+    expect(result.claims.map(claim => claim.evidence)).toStrictEqual(["restricted", "restricted", "restricted"]);
+    expect(result.scope.join("\n")).toContain("effect failures and process deaths were excluded");
+    expect(result.scope.join("\n")).toContain("steps were left out by where");
+    expect(result.claims.find(claim => claim.name === "allocate")?.text).toContain("on the steps searched");
+    expect(lintOverclaims("allocate always changes the state.", result)).toHaveLength(1);
   });
 
   it("reports a goal no run reached as vacuity, apart from one it reached", () => {

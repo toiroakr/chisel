@@ -77,7 +77,7 @@ describe("driveMachine", () => {
 
   it("hands perform copies, so changing them reaches neither the machine's state nor its recorded steps", async () => {
     const result = await c.driveMachine(order, { step: "start", name: "" }, { type: "place", name: "A-100" }, {
-      perform: effect => { effect.before.name = "TAMPERED"; effect.after.name = "TAMPERED"; },
+      perform: effect => { (effect.before as { name: string }).name = "TAMPERED"; (effect.after as { name: string }).name = "TAMPERED"; },
     });
     expect(result.state).toStrictEqual({ step: "shipped", name: "A-100" });
     expect(result.steps.map(step => step.after.name)).toStrictEqual(["A-100", "A-100"]);

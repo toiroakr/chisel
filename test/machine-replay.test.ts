@@ -90,6 +90,36 @@ function subjectOf(rules: ConstructorParameters<typeof OrderService>[1] = {}) {
 }
 
 describe("replaying a machine against the production code", () => {
+  it("replays a command containing negative zero", async () => {
+    const machine = c.machine("signed zero command", {
+      state: c.literal(false),
+      command: c.int().min(0).max(0),
+      initial: [false],
+      update: state => ({ state }),
+    });
+    const issued: number[] = [];
+    expect(await v.replayMachine(machine, {
+      reset: () => undefined,
+      run: command => { issued.push(command); },
+      read: () => false as const,
+    }, { faults: false })).toMatchObject({ status: "passed" });
+    expect(issued.some(command => Object.is(command, -0))).toBe(true);
+  });
+
+  it("retains an initialFrom schema containing only negative zero", async () => {
+    const schema = c.literal(-0);
+    const machine = c.machine("signed zero start", {
+      state: schema, initialFrom: { schema }, command: c.literal("noop"),
+      update: state => ({ state }),
+    });
+    const seen: number[] = [];
+    let state: 0 = 0;
+    expect(await v.replayMachine(machine, {
+      reset: start => { state = start; seen.push(start); }, run: () => {}, read: () => state,
+    })).toMatchObject({ status: "passed", states: 1 });
+    expect(seen.some(start => Object.is(start, -0))).toBe(true);
+  });
+
   it("passes when the service agrees with the machine after every command in every state", async () => {
     const { subject, log } = subjectOf();
     const report = await v.replayMachine(flow, subject, { faults: false });
@@ -328,7 +358,7 @@ describe("replaying a machine against the production code", () => {
     const subject = { reset: (start: number) => { current = start; }, run: () => {}, read: () => current };
     const checked = v.checkMachine(v.specifyMachine(threeStarts, {}), { domainLimit: 2 });
     expect(checked.status).toBe("undetermined");
-    expect(await v.replayMachine(threeStarts, subject, { domainLimit: 3 })).toStrictEqual({ status: "passed", replayed: 3, states: 3 });
+    expect(await v.replayMachine(threeStarts, subject, { domainLimit: 4 })).toStrictEqual({ status: "passed", replayed: 4, states: 4 });
     const replayed = await v.replayMachine(threeStarts, subject, { domainLimit: 2 });
     expect(replayed).toStrictEqual({ status: "undetermined", replayed: 0, states: 0, reason: checked.reason });
     expect(replayed.reason).toContain("more than domainLimit (2)");
@@ -494,6 +524,41 @@ describe("reporting which reach goals the real implementation entered", () => {
   };
   const toPaid = trace([created, paid], ["pay"]);
   const toShipped = trace([created, paid, shipped], ["pay", "ship"]);
+
+  it("uses the state depth and checks answers for individual commands with effects", async () => {
+    const { subject, log } = subjectOf();
+    const report = await v.replayMachine(goals, {
+      ...subject,
+      run: async (command, faults) => {
+        try { await subject.run(command, faults); }
+        catch { return faults[0]?.kind ?? "refused"; }
+        return "ok";
+      },
+    }, {
+      resetTo: "state",
+      where: ({ state, command }) => command.type !== "pay" || state.status === "created",
+      answers: ({ state, command, faults }) => faults[0]?.kind ?? (command.type === "ship" && state.status !== "paid" ? "refused" : "ok"),
+    });
+    expect(report.status, report.failure?.reason).toBe("passed");
+    expect(report.reached).toStrictEqual([{ name: "shipped", status: "reached", step: 2 }, { name: "charged but created", status: "reached", step: 1 }]);
+    expect(log.sequences.every(sequence => sequence.length === 1)).toBe(true);
+    expect(log.runs.some(({ faults }) => faults.some(fault => fault.kind === "fails"))).toBe(true);
+  });
+
+  it("can explicitly reset to the start of a trace", async () => {
+    const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toShipped], resetTo: "start" });
+    expect(report).toMatchObject({ status: "passed", reached: [{ name: "shipped", step: 2 }, { status: "unreached" }] });
+  });
+
+  it("asks mayThrow even when requires already permits a refusal", async () => {
+    const { subject } = subjectOf();
+    await expect(v.replayMachine(goals, subject, {
+      resetTo: "state",
+      faults: false,
+      where: ({ command }) => command.type === "ship",
+      mayThrow: () => undefined as never,
+    })).rejects.toThrow("mayThrow must answer a boolean");
+  });
 
   it("names the trace and step where a goal first held, and leaves the other unreached when the replay ran to its end", async () => {
     const report = await v.replayMachine(goals, subjectOf().subject, { traces: [toPaid, toShipped] });

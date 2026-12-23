@@ -11,6 +11,7 @@ import type { MachineSpecification } from "./machine-check.js";
 import { tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
 import { checks, copyOf } from "./world.js";
+import type { Carrying } from "./carrying.js";
 
 // What the machine did to a command that the code is asked to do the same to: an effect that failed
 // (`index` is its place in the command's effects) or the process dying after `after` effects. `step`
@@ -21,10 +22,11 @@ export type ReplayFault<Command> =
   | { readonly kind: "dies"; readonly after: number; readonly command: Command; readonly step: number };
 
 export interface MachineSubject<State, Command> {
-  // Puts the code, with its external parts faked, in `state`: every sequence is replayed from a start of the machine.
+  // Puts the code, with its external parts faked, in `state`: a start of the machine, the first state of a trace, a state `calibrate` changed,
+  // or, with `resetTo: "state"`, any state the machine reaches.
   readonly reset: (state: State) => void | Promise<void>;
-  // Applies one command, injecting the faults listed. It may throw.
-  readonly run: (command: Command, faults: readonly ReplayFault<Command>[]) => void | Promise<void>;
+  // Applies one command, injecting the faults listed. It may throw. What it answers is read only with `answers`.
+  readonly run: (command: Command, faults: readonly ReplayFault<Command>[]) => unknown;
   // The state the code is in, read back after every command.
   readonly read: () => State | Promise<State>;
 }
@@ -35,10 +37,15 @@ export interface ReplayStep<State, Command> {
   readonly expected: State;
   // Absent when what the code answered is no state of the machine.
   readonly actual?: State;
+  // What the code answered as its state, where it is no state of the machine.
+  readonly read?: unknown;
   readonly threw?: string;
+  // Only with `answers`, where `run` did not throw: what `answers` says the command answers, and what `run` answered.
+  readonly answer?: { readonly expected: unknown; readonly actual: unknown };
 }
 
-export interface MachineReplayReport<State, Command> {
+export type MachineReplayReport<State, Command> = Carrying<MachineReplayReportFields<State, Command>, "failed", "failure">;
+export interface MachineReplayReportFields<State, Command> {
   readonly status: "passed" | "failed" | "undetermined";
   // How many sequences were replayed, each from a reset.
   readonly replayed: number;
@@ -49,7 +56,37 @@ export interface MachineReplayReport<State, Command> {
   readonly calibration?: ReplayCalibration<State>;
   // Present only where the machine declares `reaches`: whether the states the subject was read back to entered each goal. Never changes `status`.
   readonly reached?: readonly ReplayReach[];
-  readonly failure?: { readonly trace?: number; readonly start: State; readonly steps: readonly ReplayStep<State, Command>[]; readonly reason: string };
+  readonly failure?: ReplayFailure<State, Command>;
+  // Only with `maxFailures`, once the replay failed: every disagreement found, `failure` first. Each ends at another step of the machine
+  // (a state, a command and its faults), or in another trace.
+  readonly failures?: readonly ReplayFailure<State, Command>[];
+  // Only with `maxFailures`, once the replay failed: the states found that only a step the code disagreed at leads to. Nothing was replayed
+  // from them, and what lies behind them was not explored.
+  readonly unreplayed?: number;
+  // Present for direct resets: commands ran from modeled predecessor states, not the preceding command sequence.
+  readonly resetTo?: "state";
+  // Only with `where`: how many steps (a command after a sequence replayed) it left out.
+  readonly leftOut?: number;
+}
+
+// A sequence after which the code and the machine disagree: its last step is where.
+export interface ReplayFailure<State, Command> {
+  readonly trace?: number;
+  readonly start: State;
+  readonly steps: readonly ReplayStep<State, Command>[];
+  readonly reason: string;
+}
+
+// A step the machine takes: the state before the command, and the command.
+export interface ReplayedStep<State, Command> {
+  readonly state: State;
+  readonly command: Command;
+}
+
+// A command the machine has run: the state it reached and the faults injected, beside the step.
+export interface AnsweredStep<State, Command> extends ReplayedStep<State, Command> {
+  readonly next: State;
+  readonly faults: readonly ReplayFault<Command>[];
 }
 
 // A state of a trace the subject was reset to with one value changed, and read back equal to the state the trace holds,
@@ -127,9 +164,48 @@ interface Node<State, Command> {
   readonly command?: Command;
   readonly faults: readonly ReplayFault<Command>[];
   readonly mayThrow: boolean;
+  // The commands of the run that change the state although their `requires` is false there, as a reason words them.
+  readonly breaks: readonly string[];
+  // How many commands lead to it.
+  readonly depth: number;
 }
 
-const show = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
+const show = (value: unknown) => Object.is(value, -0) ? "-0" :
+  JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` :
+    Object.is(item, -0) ? "-0" : typeof item === "number" && !Number.isFinite(item) ? String(item) :
+      typeof item === "symbol" ? String(item) : typeof item === "function" ? Function.prototype.toString.call(item) :
+        item instanceof Map ? `Map(${item.size}) ${show([...item])}` : item instanceof Set ? `Set(${item.size}) ${show([...item])}` : item) ?? "undefined";
+// What the code answers may be anything, a value JSON cannot write among them.
+const shown = (value: unknown) => {
+  try {
+    if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "number" && !Number.isFinite(value)) return String(value);
+    if (typeof value === "symbol") return String(value);
+    if (typeof value === "function") return Function.prototype.toString.call(value);
+    if (value instanceof Map) return `Map(${value.size}) ${show([...value])}`;
+    if (value instanceof Set) return `Set(${value.size}) ${show([...value])}`;
+    return show(value);
+  }
+  catch {
+    try { return String(value); }
+    catch {
+      try { return Object.prototype.toString.call(value); }
+      catch { return "[unprintable value]"; }
+    }
+  }
+};
+// A copy where the value is data; one that holds itself is kept as it is.
+const kept = (value: unknown) => {
+  try { return copyOf(value); }
+  catch { return value; }
+};
+const COMMAND_SHOWN = 120;
+const ANSWER_SHOWN = 1000;
+const cut = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  const prefix = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix}…`;
+};
 
 // A key that does not depend on the order fields were written in, since two states `deepEqual` takes as one may differ in it.
 const bucketOf = (value: unknown) => JSON.stringify(value, (_key, item) => {
@@ -148,7 +224,8 @@ function faultsOf<State, Command>(steps: readonly MachineStep<State, Command>[])
 
 // Every command is replayed after the shortest sequence to each state the machine reaches, so every
 // transition the model was explored through is run against the code, and the first disagreement
-// found is on a shortest sequence.
+// found is on a shortest sequence. With `depth`, every sequence of that many commands is replayed
+// first, whether or not two of them reach one state.
 export async function replayMachine<State, Command>(target: Machine<State, Command> | MachineSpecification<State, Command>,
   subject: MachineSubject<NoInfer<State>, NoInfer<Command>>, options: {
     readonly faults?: boolean;
@@ -160,6 +237,21 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     readonly traces?: readonly { readonly states: readonly Record<string, unknown>[] }[];
     // With `traces`: check that the comparison can tell each value of each state apart (see `ReplayCalibration`).
     readonly calibrate?: boolean;
+    // Go on after a disagreement until this many are found (`failures`). Nothing is replayed through a step the code disagreed at,
+    // so a state is replayed from only where another way leads to it. Without it the replay ends at the first.
+    readonly maxFailures?: number;
+    // The steps to replay: one it answers false for is left out, and so is every state only it leads to. Not with `traces`.
+    readonly where?: (step: ReplayedStep<NoInfer<State>, NoInfer<Command>>) => boolean;
+    // Replay every sequence of at most this many commands (each outcome of each), not only one shortest way to each state. Not with `traces`.
+    readonly depth?: number;
+    // Where `run` may throw although the machine runs the command: asked of each command a run executes, with the state before it.
+    readonly mayThrow?: (step: ReplayedStep<NoInfer<State>, NoInfer<Command>>) => boolean;
+    // "state": each command is run from a reset straight to the state before it, in place of the sequence of commands from a start that
+    // leads there, so `run` is called once a replay. What the code keeps that its state does not show is then never built up. Not with
+    // `traces` or `depth`.
+    readonly resetTo?: "start" | "state";
+    // What `run` answers for a command the machine has run: compared with what `run` returned, wherever it did not throw.
+    readonly answers?: (step: AnsweredStep<NoInfer<State>, NoInfer<Command>>) => unknown;
   } = {}): Promise<MachineReplayReport<State, Command>> {
   if (!isMachine(target) && !isMachineSpecification(target)) throw new SpecificationError("replayMachine takes a machine or its specification");
   const specification = (isMachineSpecification(target) ? target : specifyMachine(target as Machine<State, Command>)) as MachineSpecification<State, Command>;
@@ -170,13 +262,31 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
   if (options.calibrate !== undefined && typeof options.calibrate !== "boolean") throw new SpecificationError("calibrate must be a boolean");
   if (options.calibrate === true && options.traces === undefined) throw new SpecificationError("calibrate needs traces to change a value of");
+  for (const name of ["where", "mayThrow"] as const) {
+    if (options[name] !== undefined && typeof options[name] !== "function") throw new SpecificationError(`${name} must be a function of a step ({ state, command }) that answers a boolean`);
+  }
+  if (options.answers !== undefined && typeof options.answers !== "function") throw new SpecificationError("answers must be a function of a step ({ state, command, next, faults }) that gives what run answers");
+  for (const name of ["where", "depth"] as const) {
+    if (options[name] !== undefined && options.traces !== undefined) throw new SpecificationError(`${name} is not used with traces, which say themselves what is replayed`);
+  }
+  if (options.resetTo !== undefined && options.resetTo !== "start" && options.resetTo !== "state") throw new SpecificationError('resetTo must be "start" or "state"');
+  const direct = options.resetTo === "state";
+  if (direct && options.traces !== undefined) throw new SpecificationError('resetTo: "state" is not used with traces, which say themselves what is replayed');
+  if (direct && options.depth !== undefined) throw new SpecificationError('depth replays sequences of commands, which resetTo: "state" does not run: give one of the two');
+  const asked = (name: "where" | "mayThrow", step: ReplayedStep<State, Command>): boolean => {
+    const answer: unknown = options[name]!({ state: copyOf(step.state), command: copyOf(step.command) });
+    if (typeof answer !== "boolean") throw new SpecificationError(`${name} must answer a boolean, but answered ${shown(answer)} for ${show(step.command)} in ${show(step.state)}`);
+    return answer;
+  };
+  const maxFailures = positiveLimit(options.maxFailures, 1, "maxFailures");
+  const everyTo = options.depth === undefined ? 0 : positiveLimit(options.depth, 1, "depth");
   const injectFaults = options.faults ?? options.traces === undefined;
   const maxReplays = positiveLimit(options.maxReplays, 10000, "maxReplays");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const commands = domainOf(machine.command as AnySchema, domainLimit);
+  const commands = domainOf(machine.command as AnySchema, domainLimit, [], { signedZero: true });
 
   const nodes: Node<State, Command>[] = [];
   const known = new Map<string, State[]>();
@@ -184,6 +294,8 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   const remember = (state: State) => known.set(bucketOf(state), [...known.get(bucketOf(state)) ?? [], state]);
   let incomplete: string | undefined;
   let replayed = 0;
+  let leftOut = 0;
+  const failures: ReplayFailure<State, Command>[] = [];
   const goals = specification.reaches.map(goal => ({ goal, found: undefined as { trace?: number; step: number } | undefined, unread: false }));
   let inTrace: number | undefined;
   const observe = (state: State, step: number) => {
@@ -196,11 +308,21 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       }
     }
   };
-  const withReach = (report: MachineReplayReport<State, Command>): MachineReplayReport<State, Command> => goals.length === 0 ? report : { ...report,
-    reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
-      ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread ? "unreached" as const : "undetermined" as const } })) };
+  const withReach = (report: MachineReplayReport<State, Command>): MachineReplayReport<State, Command> => {
+    const scoped = direct ? { ...report, resetTo: "state" as const } : report;
+    return goals.length === 0 ? scoped : { ...scoped,
+      reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
+        ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread && leftOut === 0 ? "unreached" as const : "undetermined" as const } })) };
+  };
 
-  const labelOf = (command: Command) => tagOf(machine.command as never, command) ?? (typeof command === "string" ? command : show(command));
+  const caseOf = (command: Command) => tagOf(machine.command as never, command);
+  // A command as it was issued, its case and then its fields, so that two commands of one case read apart.
+  const labelOf = (command: Command) => {
+    const tag = caseOf(command);
+    if (tag === undefined) return cut(typeof command === "string" ? command : show(command), COMMAND_SHOWN);
+    const fields = Object.entries(command as object).filter(([key]) => key !== (machine.command as { discriminant?: unknown }).discriminant);
+    return cut(fields.length === 0 ? tag : `${tag} ${show(Object.fromEntries(fields))}`, COMMAND_SHOWN);
+  };
   const chainTo = (index: number | undefined, last?: Node<State, Command>): Node<State, Command>[] => {
     const chain: Node<State, Command>[] = last === undefined ? [] : [last];
     for (let current = index; current !== undefined; current = nodes[current]!.parent) {
@@ -213,19 +335,33 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     await subject.reset(copyOf(start));
     const steps: ReplayStep<State, Command>[] = [];
     const fail = (reason: string) => ({ start, steps, reason });
-    const sequence = () => steps.map(step => labelOf(step.command)).join(", ");
+    const from = direct ? `From ${show(start)}, ` : "";
+    const after = () => `${direct ? `${from}after` : "After"} ${steps.map(step => labelOf(step.command)).join(", ")}`;
+    let before = start;
     for (const item of chain) {
       let threw: string | undefined;
-      try { await subject.run(item.command!, item.faults); }
+      let returned: unknown;
+      try { returned = await subject.run(copyOf(item.command!), copyOf(item.faults)); }
       catch (error) { threw = error instanceof Error ? error.message : String(error); }
-      const read = machine.state.parse(await subject.read());
+      const actualAnswer = options.answers === undefined ? undefined : kept(returned);
+      const answered: unknown = await subject.read();
+      const read = machine.state.parse(answered);
+      const answer = options.answers === undefined || threw !== undefined ? undefined
+        : { expected: kept(await options.answers({ state: copyOf(before), command: copyOf(item.command!), next: copyOf(item.state), faults: copyOf(item.faults) })), actual: actualAnswer };
       const step: ReplayStep<State, Command> = { command: item.command!, faults: item.faults, expected: item.state,
-        ...(read.success ? { actual: read.value } : {}), ...(threw === undefined ? {} : { threw }) };
+        ...(read.success ? { actual: read.value } : { read: kept(answered) }), ...(threw === undefined ? {} : { threw }), ...(answer === undefined ? {} : { answer }) };
       steps.push(step);
-      if (read.success) observe(read.value, steps.length);
-      if (threw !== undefined && !item.mayThrow) return fail(`${labelOf(item.command!)} threw ${show(threw)} although the machine runs it`);
-      if (!read.success) return fail(`After ${sequence()} the subject reads a state the machine does not allow: ${read.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
-      if (!deepEqual(item.state, read.value)) return fail(`After ${sequence()} the machine reaches ${show(item.state)} but the subject reads ${show(read.value)}`);
+      if (read.success) observe(read.value, direct ? item.depth : steps.length);
+      if (threw !== undefined && !item.mayThrow) return fail(`${from}${labelOf(item.command!)} threw ${show(threw)} although the machine runs it`);
+      if (!read.success) return fail(`${after()} the subject reads a state the machine does not allow, ${cut(shown(answered), ANSWER_SHOWN)}: ${read.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+      if (!deepEqual(item.state, read.value)) {
+        return fail(`${after()} the machine reaches ${show(item.state)} but the subject reads ${show(read.value)}${item.breaks.length === 0 ? ""
+          : `; the machine changes state despite an unmet requires precondition (${[...new Set(item.breaks)].join(", ")})`}`);
+      }
+      if (answer !== undefined && !deepEqual(answer.expected, answer.actual)) {
+        return fail(`${after()} run answers ${cut(shown(answer.actual), ANSWER_SHOWN)} but answers gives ${cut(shown(answer.expected), ANSWER_SHOWN)}`);
+      }
+      before = item.state;
     }
     return undefined;
   };
@@ -236,10 +372,18 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     catch (error) { return [{ error }]; }
   };
 
-  const refusedIn = (steps: readonly MachineStep<State, Command>[]) => steps.some(step => {
-    const precondition = specification.requires[tagOf(machine.command as never, step.command) as string];
-    return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
-  });
+  // Whether the code may throw in a run (a `requires` is false in the state before a command, or `mayThrow` allows one), and the commands
+  // with a false `requires` that the machine changes the state on all the same.
+  const refusedIn = (steps: readonly MachineStep<State, Command>[]): Pick<Node<State, Command>, "mayThrow" | "breaks"> => {
+    const unmet = steps.filter(step => {
+      const precondition = specification.requires[caseOf(step.command) as string];
+      return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
+    });
+    const permitted = options.mayThrow === undefined ? []
+      : steps.map(step => asked("mayThrow", { state: step.before, command: step.command }));
+    return { breaks: unmet.filter(step => !deepEqual(step.before, step.after)).map(step => labelOf(step.command)),
+      mayThrow: unmet.length > 0 || permitted.includes(true) };
+  };
 
   // Puts the subject in each state of a trace with one value changed and requires the state it reads back to differ from the
   // trace's: a change it reads back equal is a value the comparison cannot tell, so a wrong observation of it would pass.
@@ -297,7 +441,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           const { result, error } = outcomesOf(ch.at(-1)?.state ?? start, cmd.value)[0]!;
           if (result === undefined) { own = `${at}: ${error}`; why ??= own; break; }
           if (!deepEqual(result.state, next.value)) { bad = `the machine does not reach ${show(next.value)}`; break; }
-          ch.push({ state: next.value, start, faults: [], command: cmd.value, mayThrow: refusedIn(result.steps) });
+          ch.push({ state: next.value, start, faults: [], command: cmd.value, ...refusedIn(result.steps), depth: ch.length + 1 });
         }
       } catch (e) {
         if (!(e instanceof EvaluationLimit)) throw e;
@@ -307,11 +451,14 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       inTrace = number;
       const failure = await replay(start, ch);
       if (failure !== undefined || bad !== undefined) {
-        return { status: "failed", replayed: number + 1, states: total, failure: { ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number } };
+        failures.push({ ...(failure ?? { start, steps: [], reason: `${at}: ${bad}` }), trace: number });
+        if (failures.length === maxFailures) return { status: "failed", replayed: number + 1, states: total, failure: failures[0]!, ...options.maxFailures === undefined ? {} : { failures } };
+        continue;
       }
       if (ch.length === states.length - 1 && own === undefined) calibratable.push({ number, states: [start, ...ch.map(node => node.state)] });
       else unreadable.push({ trace: number, reason: own ?? "the replay stopped before the end of the trace" });
     }
+    if (failures.length > 0) return { status: "failed", replayed: traces.length, states: total, failure: failures[0]!, failures, ...(why === undefined ? {} : { reason: why }) };
     const status = why === undefined ? "passed" : "undetermined";
     const calibration = options.calibrate === true ? await calibrateAll(calibratable, unreadable) : undefined;
     return { status, replayed: traces.length, states: total, ...(why === undefined ? {} : { reason: why }), ...(calibration === undefined ? {} : { calibration }) };
@@ -321,17 +468,31 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return withReach(await replayAll(options.traces));
   }
 
-  const starts = startsOf(machine, domainLimit);
+  const starts = startsOf(machine, domainLimit, { signedZero: true });
   if (starts.status === "too many") return withReach({ status: "undetermined", replayed: 0, states: 0, reason: starts.reason });
+  let states = 0;
+  // The states only a step the code disagreed at has led to so far.
+  const behind: State[] = [];
+  const ended = (reason: string | undefined): MachineReplayReport<State, Command> => {
+    const counted = { replayed, states, ...(options.where === undefined ? {} : { leftOut }) };
+    if (failures.length > 0) {
+      const unreplayed = behind.filter((state, index) => !contains(state) && behind.findIndex(other => deepEqual(other, state)) === index).length;
+      return withReach({ status: "failed", ...counted, failure: failures[0]!,
+        ...(options.maxFailures === undefined ? {} : { failures, unreplayed }), ...(options.maxFailures === undefined || reason === undefined ? {} : { reason }) });
+    }
+    return withReach(reason === undefined ? { status: "passed", ...counted } : { status: "undetermined", ...counted, reason });
+  };
   for (const start of starts.states) {
     if (contains(start)) continue;
-    if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`; continue; }
+    if (states === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`; continue; }
     remember(start);
-    nodes.push({ state: start, start, faults: [], mayThrow: false });
+    states++;
+    nodes.push({ state: start, start, faults: [], mayThrow: false, breaks: [], depth: 0 });
   }
   for (let index = 0; index < nodes.length; index++) {
     const path = nodes[index]!;
     for (const command of commands.values as Command[]) {
+      if (options.where !== undefined && !asked("where", { state: path.state, command })) { leftOut++; continue; }
       for (const outcome of outcomesOf(path.state, command)) {
         if (outcome.result === undefined) {
           incomplete ??= outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
@@ -339,29 +500,35 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         }
         const faults = faultsOf(outcome.result.steps);
         if (faults.length > 0 && !injectFaults) continue;
-        let refused: boolean;
+        let refused: Pick<Node<State, Command>, "mayThrow" | "breaks">;
         try { refused = refusedIn(outcome.result.steps); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
           continue;
         }
-        if (replayed === maxReplays) {
-          return withReach({ status: "undetermined", replayed, states: nodes.length, reason: `Reached maxReplays (${maxReplays}) before replaying every sequence` });
-        }
+        if (replayed === maxReplays) return ended(`Reached maxReplays (${maxReplays}) before replaying every sequence`);
         replayed++;
-        const next: Node<State, Command> = { state: outcome.result.state, start: path.start, parent: index, command, faults, mayThrow: faults.length > 0 || refused };
-        const failure = await replay(path.start, chainTo(index, next));
-        if (failure !== undefined) return withReach({ status: "failed", replayed, states: nodes.length, failure });
-        if (contains(next.state)) continue;
-        if (nodes.length === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every reachable state`; continue; }
-        remember(next.state);
+        const next: Node<State, Command> = { state: outcome.result.state, start: path.start, parent: index, command, faults, breaks: refused.breaks, mayThrow: faults.length > 0 || refused.mayThrow, depth: path.depth + 1 };
+        const failure = direct ? await replay(path.state, [next]) : await replay(path.start, chainTo(index, next));
+        if (failure !== undefined) {
+          failures.push(failure);
+          if (!direct) behind.push(next.state);
+          if (failures.length === maxFailures) return ended(undefined);
+          // Reset straight to a state, the code is where the model is whatever it did on the way there, so the replay goes on from the state the model reaches.
+          if (!direct) continue;
+        }
+        const known = contains(next.state);
+        if (known && next.depth >= everyTo) continue;
+        if (!known) {
+          if (states === maxStates) { incomplete ??= `Reached maxStates (${maxStates}) before exploring every reachable state`; continue; }
+          remember(next.state);
+          states++;
+        }
         nodes.push(next);
       }
     }
   }
   if (!commands.exhaustive) incomplete ??= `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
-  return withReach(incomplete === undefined
-    ? { status: "passed", replayed, states: nodes.length }
-    : { status: "undetermined", replayed, states: nodes.length, reason: incomplete });
+  return ended(incomplete);
 }

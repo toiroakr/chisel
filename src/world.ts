@@ -21,6 +21,7 @@ export { copyOf };
 import { object } from "./schema.js";
 import { externalsIn, positiveLimit } from "./specification.js";
 import { taggedFields } from "./single-input.js";
+import type { Carrying } from "./carrying.js";
 import type {
   AnySchema,
   AnyVariantsSchema,
@@ -213,7 +214,8 @@ export interface ExploredStep {
   readonly after?: unknown;
 }
 
-export interface ExploreReport {
+export type ExploreReport = Carrying<ExploreReportFields, "broken", "counterexample">;
+export interface ExploreReportFields {
   readonly world: string;
   // `undetermined` when nothing broke but an operation never ran (it had
   // nothing to act on, or no input of it took the state), or was reached

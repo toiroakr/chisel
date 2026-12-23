@@ -268,8 +268,8 @@ function proposition(rule: Rule, scope: Scope): string {
       const [a, b] = left.kind === right.kind ? [left, right] : [asRat(left), asRat(right)];
       return `(${a.text} ${OPERATORS[rule.operator]} ${b.text})`;
     }
-    case "and": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∧ ")})`;
-    case "or": return `(${rule.rules.map(item => proposition(item, scope)).join(" ∨ ")})`;
+    case "and": return rule.rules.length === 0 ? "True" : `(${rule.rules.map(item => proposition(item, scope)).join(" ∧ ")})`;
+    case "or": return rule.rules.length === 0 ? "False" : `(${rule.rules.map(item => proposition(item, scope)).join(" ∨ ")})`;
     case "not": return `(¬ ${proposition(rule.rule, scope)})`;
     case "all": case "any": {
       const list = place(termData(rule.of).kind === "position" ? (termData(rule.of) as { path: readonly string[] }).path : refuse("a quantifier over an expression"), "value", scope);

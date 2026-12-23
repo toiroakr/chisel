@@ -4,6 +4,7 @@ import {
   boolean,
   date,
   datetime,
+  enum as enumOf,
   instant,
   int,
   isVariantsSchema,
@@ -17,6 +18,10 @@ import {
   tagOf,
 } from "../src/index.js";
 import type { Infer, Tags, VariantOf } from "../src/index.js";
+
+it("explains which values an enum declaration takes", () => {
+  expect(() => enumOf([true] as never)).toThrow("enum takes strings, but received boolean");
+});
 
 describe("array", () => {
   it("accepts a list whose every item matches the element schema", () => {

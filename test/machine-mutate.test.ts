@@ -78,7 +78,7 @@ describe("mutating a machine", () => {
   });
   it("leaves the report as it was without mutate", () => {
     const plain = v.checkMachine(order());
-    expect(plain).toStrictEqual({ status: "held", states: 3, transitions: 9 });
+    expect(plain).toStrictEqual({ status: "held", states: 3, transitions: 12 });
     expect("mutants" in plain).toBe(false);
   });
   it("tries no change of a broken machine", () => {

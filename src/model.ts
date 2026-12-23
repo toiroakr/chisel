@@ -4,8 +4,8 @@ import type { Decimal } from "decimal.js";
 import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom, roundedAt } from "./exact.js";
 import type { Rounding } from "./exact.js";
 import type { AnyBehavior, ModelAnswer, ModelBody, Branch } from "./behavior.js";
-import type { Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
-import { DEPS, compare, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
+import type { Comparable, Condition, Operator, Replacement, Rule, Term, TermOf, ComparisonObserver } from "./rule.js";
+import { DEPS, OPERATORS, compare, conditionGiven, expressionHooks, pathsOf, depsTerm, describeTerm, holds, rebaseRule, rebaseTerm, pathsRead as pathsReadOfRule, isDecimal, isTerm, linearCombination, positionData, readOperand, selfTerm, substitutedOperand, substitutedRule, termData, rootTerm, positionTerm, withLocal } from "./rule.js";
 import { array, isVariantsSchema } from "./schema.js";
 import { IS } from "./is-key.js";
 import type { Is } from "./is.js";
@@ -20,13 +20,44 @@ import type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
 import { countBetween, moveTemporal } from "./temporal.js";
 
 const EXPRESSION = Symbol.for("chisel.expression");
-export interface Expression<T> {
+// What a builder of a model answers. The package root's builders answer this and no more: its expressions carry no operator.
+export interface Built<T> {
   readonly [EXPRESSION]: Node;
   readonly output?: T;
 }
-export type Template<T> = Term<T> | Expression<T> | (T extends readonly (infer E)[]
+interface Equalities<Other> {
+  $eq(other: Other): Rule & Condition;
+  $ne(other: Other): Rule & Condition;
+}
+interface Orderings<Other> {
+  $lt(other: Other): Rule & Condition;
+  $lte(other: Other): Rule & Condition;
+  $gt(other: Other): Rule & Condition;
+  $gte(other: Other): Rule & Condition;
+}
+// A value the model computes is bound (`bind`) before it is compared, so its operators take nothing. They are declared all the same, as methods, whose
+// parameters are compared both ways: an expression and a chosen value are then assignable to each other, and a variable, a list or an accumulator whose
+// type was inferred from a choice still takes a computed value. One compared through such a variable is refused when the model is built.
+export interface Expression<T> extends Built<T>, Equalities<never>, Orderings<never> {}
+// What `choose` and `cond` answer where they choose on a condition: it is compared as a place is, since the comparison of a chosen value is the choice
+// between the comparisons of its branches.
+// As an operand a chosen value is told from a computed one by `$eq` read as a property, whose parameter is compared one way only: an operator that
+// takes nothing does not take a place.
+export interface ChosenOperand<T> extends Built<T> {
+  readonly $eq: (other: Term<never>) => unknown;
+}
+type Comparand<T> = Term<T> | ChosenOperand<T> | T;
+type Equated<T> = 0 extends 1 & T ? any : [Extract<T, Rule>] extends [never] ? Comparand<T> : never;
+type Ordered<T> = [T] extends [Comparable] ? Equated<T> : never;
+export interface Chosen<T> extends Built<T>, Equalities<Equated<T>>, Orderings<Ordered<T>> {}
+export type Template<T> = Term<T> | Built<T> | (T extends readonly (infer E)[]
   ? readonly Template<E>[]
   : T extends object ? { readonly [K in keyof T]: Template<T[K]> } : T);
+// `choose`, `cond` and `bind` are typed by what they are written for where that is known, so a branch holding a place of the input is read as a template of that type.
+// It is not known where nothing expects a type, nor where the caller's own types are still being inferred, which asks for a type no value has (a field of `never`):
+// the overload then takes one argument more than a call can give, so the call is read by the next one, whatever the types of its arguments, `any` included.
+type FieldsOfNever<T> = T extends readonly unknown[] ? never : T extends object ? { [K in keyof T]-?: [T[K]] extends [never] ? K : never }[keyof T] : never;
+export type WrittenFor<T> = unknown extends T ? [nothingExpectsAType: never] : [T] extends [never] ? [nothingExpectsAType: never] : [FieldsOfNever<T>] extends [never] ? [] : [nothingExpectsAType: never];
 export type Node =
   | { readonly kind: "bind"; readonly name: string; readonly schema: Schema<unknown>; readonly value: unknown; readonly body: unknown }
   | { readonly kind: "map"; readonly name: string; readonly element: Schema<unknown>; readonly output: Schema<unknown>; readonly values: unknown; readonly body: unknown }
@@ -37,8 +68,14 @@ export type Node =
   | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
   | { readonly kind: "temporal"; readonly operator: "plus" | "minus" | "between"; readonly left: unknown; readonly right: unknown; readonly unit: string; readonly overflow: Overflow };
 
+// Not enumerable, as a rule's `$and` is not, so an expression is still read, copied and compared as the node it holds.
+const COMPARING: PropertyDescriptorMap = Object.fromEntries(Object.entries(OPERATORS).map(([name, operator]) =>
+  [`$${name}`, { value(this: unknown, other: unknown) {
+    if (nodeOf(this) === undefined) throw new Error(`Call $${name} on the expression it compares`);
+    return compared(operator, this, other);
+  } }]));
 function expression<T>(node: Node): Expression<T> {
-  return Object.freeze({ [EXPRESSION]: Object.freeze(node) });
+  return Object.freeze(Object.defineProperties({ [EXPRESSION]: Object.freeze(node) }, COMPARING)) as Expression<T>;
 }
 export const expressionOf = expression;
 const LOCAL = "#local:";
@@ -72,7 +109,9 @@ export function describeOperand(value: unknown): string {
   if (node !== undefined) return "…";
   return typeof value === "string" ? JSON.stringify(value) : atom(value) ? String(value) : "…";
 }
-export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
+export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Expression<Result>;
+export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result>;
+export function bind<Value, Result>(schema: Schema<Value>, value: Template<Value>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
   const name = localName(value);
   return expression({ kind: "bind", name, schema: schema as Schema<unknown>, value, body: build(rootTerm<Value>(name)) });
 }
@@ -156,13 +195,19 @@ export function localRoots(value: unknown): readonly string[] {
   }
   return childrenOf(value).flatMap(localRoots);
 }
-export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Chosen<Yes | No>;
+export function choose<Yes, No = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Chosen<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Template<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
-export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Expression<Yes | No>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Chosen<Yes | No>;
 export function choose(given: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
   const condition = typeof given === "object" && given !== null && IS in given ? (given as Is)[IS](selfTerm()) : given;
-  const settled = isTerm(condition) ? compare("==", condition, true) : nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
-  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: settled, yes, no });
+  const wasChoice = nodeOf(condition) !== undefined;
+  const settled = isTerm(condition) ? compare("==", condition, true) : wasChoice ? choiceAsCondition(condition) : condition as boolean | Rule;
+  // A choice is typed as comparison-capable even where its two condition branches settle alike. Keep that interface instead of returning a primitive branch.
+  return typeof settled === "boolean"
+    ? wasChoice ? expression({ kind: "choose", condition: settled ? { kind: "and", rules: [] } : { kind: "or", rules: [] }, yes, no }) : settled ? yes : no
+    : expression({ kind: "choose", condition: conditionGiven("choose", settled), yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
 // left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here,
@@ -180,7 +225,7 @@ function sizeOf(value: unknown): number {
   if (known !== undefined) return known;
   const node = nodeOf(value);
   const kind = (value as { kind?: unknown }).kind;
-  const size = node?.kind === "choose" ? 2 * sizeOf(node.condition) + sizeOf(node.yes) + sizeOf(node.no) + 1
+  const size = node?.kind === "choose" ? 2 * Math.max(1, sizeOf(node.condition)) + sizeOf(node.yes) + sizeOf(node.no)
     : node !== undefined ? 1
     : kind === "and" || kind === "or" ? (value as { rules: readonly unknown[] }).rules.reduce<number>((sum, part) => sum + sizeOf(part), 0)
     : kind === "not" ? sizeOf((value as { rule: unknown }).rule)
@@ -202,6 +247,31 @@ export function choiceAsCondition(value: unknown): boolean | Rule {
   if (node === undefined && !isTerm(value) && typeof (value as { kind?: unknown } | null)?.kind === "string") return value as Rule;
   throw new Error(`A choose used as a condition must choose between conditions or booleans, but one of its branches is ${node !== undefined ? `a ${node.kind} expression` : isTerm(value) ? "a place of the input (write `.$eq(true)`)" : "neither"}`);
 }
+// A chosen value compared is the choice between the comparisons of its branches, read as the condition that choice is (`choiceAsCondition`). A branch
+// is a place or a value written there, which settles its comparison with a written value at once; a value the model computes has no place to compare,
+// so it is refused where the comparison is written rather than held as a rule that reads the node itself and never holds.
+const FLIPPED: Readonly<Record<string, Operator>> = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" };
+const bound = "bind it and compare what is bound, c.bind(schema, value, bound => … bound.$eq(…) …)";
+const holdsPlaces = (value: unknown): boolean => isTerm(value) || (!atom(value) && (nodeOf(value) !== undefined || Object.values(value as object).some(holdsPlaces)));
+function comparison(operator: Operator, left: unknown, right: unknown): unknown {
+  for (const [side, against] of [[left, (branch: unknown) => comparison(operator, branch, right)], [right, (branch: unknown) => comparison(operator, left, branch)]] as const) {
+    const node = nodeOf(side);
+    if (node?.kind === "choose") return expression({ ...node, yes: against(node.yes), no: against(node.no) });
+    if (node) throw new Error(`What ${"operator" in node ? node.operator : node.kind} answers is a value the model computes, not a place, so it is not compared as it stands: ${bound}`);
+  }
+  if (!isTerm(left) && holdsPlaces(left) || !isTerm(right) && holdsPlaces(right)) throw new Error("A chosen value is compared where each of its branches is a place or a value written there, not a condition, an object or a list holding places");
+  if (isTerm(left)) return compare(operator, left, right);
+  if (isTerm(right)) return compare(FLIPPED[operator] ?? operator, right, left);
+  return holds(compare(operator, left, right), undefined);
+}
+function compared(operator: Operator, left: unknown, right: unknown): Rule & Condition {
+  const size = Math.max(1, sizeOf(left)) * Math.max(1, sizeOf(right));
+  if (size > CHOICE_LIMIT) throw new Error(`A chosen value is compared branch by branch, which here would hold ${size} comparisons (at most ${CHOICE_LIMIT}): ${bound}`);
+  const settled = choiceAsCondition(comparison(operator, left, right));
+  if (typeof settled === "boolean") return compare("==", settled, true);
+  return typeof (settled as Partial<Condition>).$and === "function" ? settled as Rule & Condition : conditionOf({ ...settled });
+}
+expressionHooks.compared = compared;
 export function construct<T>(schema: Schema<T>, value: NoInfer<Template<T extends object ? Pick<T, Extract<keyof T, string | number>> : T>>): Expression<T> {
   return expression({ kind: "construct", schema: schema as Schema<unknown>, value });
 }
@@ -391,8 +461,8 @@ const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 // A rule built by the term operators always has a term where data would have a plain value: a comparison reads a term on one side, a quantifier
 // ranges over a term (`of`), a relation has a term as its `subject`, and a connective holds rules. Without that a value of this shape is state data.
 const isRuleCopy = (value: object): boolean => {
-  const kind = (value as { kind?: string }).kind ?? "";
-  const fields = RULE_FIELDS[kind];
+  const { kind } = value as { kind?: unknown };
+  const fields = typeof kind === "string" && Object.hasOwn(RULE_FIELDS, kind) ? RULE_FIELDS[kind] : undefined;
   const part = value as Record<string, unknown>;
   const shaped = fields !== undefined && Object.keys(value).every(key => key === "kind" || key === "name" || fields.includes(key)) && fields.every(key => Object.hasOwn(value, key));
   if (!shaped) return false;
@@ -894,8 +964,8 @@ export function inlineInputBindings(template: unknown, schemaAt: (path: readonly
     const exact = decimal && typeof combined === "number" ? decimalOf(fractionOf(combined)) : combined;
     return rest => (rest.length === 0 ? { with: exact } : undefined);
   };
-  // A local is bound once, so a condition or a node written in two places is
-  // rewritten alike in both, and stands for one rewritten object.
+  // A local is bound once, so a condition, a part of one or a node written in
+  // two places is rewritten alike in both, and stands for one rewritten object.
   const rewrittenRules = new Map<Rule, Rule>();
   const rewrittenNodes = new Map<object, unknown>();
   const visit = (value: unknown, aliases: ReadonlyMap<string, Alias>): unknown => {
@@ -937,8 +1007,7 @@ export function inlineInputBindings(template: unknown, schemaAt: (path: readonly
         return expression({ ...node, value: bound, body: visit(node.body, alias === undefined ? aliases : new Map([...aliases, [node.name, alias]])) });
       }
       case "choose": {
-        if (!rewrittenRules.has(node.condition)) rewrittenRules.set(node.condition, aliases.size === 0 ? node.condition : substitutedRule(node.condition, replace) ?? node.condition);
-        const condition = rewrittenRules.get(node.condition)!;
+        const condition = aliases.size === 0 ? node.condition : substitutedRule(node.condition, replace, rewrittenRules);
         return expression({ ...node, condition, yes: visit(node.yes, aliases), no: visit(node.no, aliases) });
       }
       case "map":

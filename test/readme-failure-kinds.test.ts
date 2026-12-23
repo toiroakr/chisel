@@ -4,7 +4,7 @@ import { checkMachine, invariant, replayMachine, specifyMachine } from "../src/v
 import { interpret, model } from "../src/model.js";
 
 const State = c.object({ status: c.enum(["new", "paid", "shipped"] as const), paid: c.boolean() });
-type OrderState = { status: string; paid: boolean };
+type OrderState = c.Infer<typeof State>;
 const Command = c.variants("type", { pay: c.object({}), ship: c.object({}) });
 const flow = c.machine("order", {
   state: State, command: Command, initial: [{ status: "new", paid: false }],

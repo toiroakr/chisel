@@ -3,7 +3,7 @@ import { Rational, isRational, INT64_MIN, INT64_MAX, decimalOf, fractionOf, isOu
 import { Decimal } from "./decimal-js.js";
 import { digitsOf } from "./tla-decimal.js";
 import { deepEqual } from "./equal.js";
-import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, DecimalSchema } from "./schema.js";
+import type { AnySchema, AnyVariantsSchema, ArraySchema, Schema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, DecimalSchema } from "./schema.js";
 import { bordersOf } from "./border.js";
 import { carrierOf } from "./partition.js";
 import type { Measure, Rule } from "./rule.js";
@@ -14,12 +14,17 @@ export interface Domain {
   readonly exhaustive: boolean;
 }
 
+const hasNegativeZero = (value: unknown): boolean => Object.is(value, -0) ||
+  (Array.isArray(value) ? value.some(hasNegativeZero) :
+    typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).some(hasNegativeZero));
+
 // What the rules write as values, read by the domain and the placeholders.
 export { constantsOf } from "./rule.js";
 import { constantsOf } from "./rule.js";
 import { taggedFields } from "./single-input.js";
+import { SpecificationError } from "./errors.js";
 
-export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean } = {}): Domain {
+export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean; wholeLimit?: number } = {}): Domain {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Domain limit must be a positive safe integer");
   return read(schema, new Set());
 
@@ -27,20 +32,28 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     if (ancestors.has(current)) return { values: [], exhaustive: false };
     const parents = new Set([...ancestors, current]);
     const nested = (child: AnySchema) => read(child, parents);
-    const finish = (values: readonly unknown[], exhaustive: boolean): Domain => {
+    // A whole listing has separate work and storage limits. Nested domains may
+    // retain a bounded margin for an enclosing refinement; exhausting it is
+    // conservative (the listing is refused, never claimed exhaustive).
+    const retained = options.wholeLimit === undefined ? limit : ancestors.size === 0
+      ? options.wholeLimit : Math.max(options.wholeLimit, Math.min(limit, 16_384));
+    const finish = (values: Iterable<unknown>, exhaustive: boolean | (() => boolean)): Domain => {
       const unique: unknown[] = [];
       const buckets = new Map<string, unknown[]>();
-      for (const value of values.slice(0, limit)) {
+      let tried = 0;
+      for (const value of values) {
+        if (tried++ === limit) return { values: unique, exhaustive: false };
         const parsed = current.parse(value);
-        if (!parsed.success) continue;
+        if (!parsed.success || (options.signedZero === false && hasNegativeZero(parsed.value))) continue;
         const key = JSON.stringify(parsed.value, (_, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
         const bucket = buckets.get(key) ?? [];
         if (bucket.some(other => deepEqual(other, parsed.value))) continue;
+        if (unique.length === retained) return { values: unique, exhaustive: false };
         bucket.push(parsed.value);
         buckets.set(key, bucket);
         unique.push(parsed.value);
       }
-      return { values: unique, exhaustive: exhaustive && values.length <= limit };
+      return { values: unique, exhaustive: typeof exhaustive === "function" ? exhaustive() : exhaustive };
     };
     switch (current.kind) {
       case "boolean": return finish([false, true], true);
@@ -52,44 +65,52 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       }
       case "object": {
         const fields = Object.entries((current as ObjectSchema<ObjectShape>).shape);
-        const product = productOf(fields.map(([, field]) => nested(field)), limit);
-        return finish(product.values.map(values => Object.fromEntries(fields.flatMap(([key], index) => values[index] === undefined ? [] : [[key, values[index]]]))), product.exhaustive);
+        const domains = fields.map(([, field]) => nested(field));
+        const candidates = function* () {
+          for (const values of productOf(domains)) yield Object.fromEntries(fields.flatMap(([key], index) => values[index] === undefined ? [] : [[key, values[index]]]));
+        };
+        return finish(candidates(), domains.every(domain => domain.exhaustive));
       }
       case "variants": {
         const sum = current as AnyVariantsSchema;
-        const values: unknown[] = [];
         let exhaustive = true;
-        for (const tag of sum.variantTags) {
-          const child = nested(sum.variants[tag]!);
-          exhaustive &&= child.exhaustive;
-          values.push(...child.values.map(value => taggedFields(sum.discriminant, tag, value as object)));
-          if (values.length > limit) { exhaustive = false; break; }
-        }
-        return finish(values, exhaustive);
+        const candidates = function* () {
+          for (const tag of sum.variantTags) {
+            const child = nested(sum.variants[tag]!);
+            exhaustive &&= child.exhaustive;
+            for (const value of child.values) yield taggedFields(sum.discriminant, tag, value as object);
+          }
+        };
+        return finish(candidates(), () => exhaustive);
       }
       case "array": {
-        const child = nested((current as ArraySchema<unknown>).element);
         const bounds = integralBounds(current, "length");
+        // An array held to length zero has one value regardless of whether its
+        // element schema itself can be listed.
+        if (bounds.upper === 0) return finish([[]], true);
+        const child = nested((current as ArraySchema<unknown>).element);
+        if (child.values.length === 0) return finish(bounds.lower === 0 ? [[]] : [], child.exhaustive);
         const lengths = [...new Set([bounds.lower, 0, 1, 2, ...constants.filter((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0), ...(bounds.upper === undefined ? [] : [bounds.upper])])].filter(length => length >= 0 && length <= limit);
-        const values: unknown[] = [];
-        let exhaustive = child.exhaustive && bounds.upper !== undefined && bounds.upper <= limit;
-        const sizes = exhaustive ? Array.from({ length: Math.max(0, bounds.upper! - bounds.lower + 1) }, (_, index) => bounds.lower + index) : lengths;
-        for (const size of sizes) {
-          const product = productOf(Array.from({ length: size }, () => child), Math.max(1, limit - values.length));
-          values.push(...product.values);
-          exhaustive &&= product.exhaustive;
-          if (values.length >= limit) { exhaustive = false; break; }
-        }
-        return finish(values, exhaustive);
+        const exhaustive = child.exhaustive && bounds.upper !== undefined && bounds.upper <= limit;
+        const sizes = function* () {
+          if (exhaustive) {
+            for (let size = bounds.lower; size <= bounds.upper!; size++) yield size;
+          } else yield* lengths;
+        };
+        const candidates = function* () {
+          for (const size of sizes()) yield* productOf(Array.from({ length: size }, () => child));
+        };
+        return finish(candidates(), exhaustive);
       }
       case "record": {
+        const bounds = integralBounds(current, "length");
+        // A record held to no entry is the empty record alone, however many keys were written.
+        if (bounds.upper === 0) return finish([{}], true);
+        if (options.wholeLimit !== undefined) return { values: [], exhaustive: false };
         const child = nested((current as RecordSchema<unknown>).value);
         // The keys the rules write ($hasKey) are tried as keys, as `key` is.
         const keys = [...new Set(["key", ...[...constants, ...constantsOf(current.invariants)].filter((value): value is string => typeof value === "string")])];
         const first = child.values[0];
-        const bounds = integralBounds(current, "length");
-        // A record held to no entry is the empty record alone, however many keys were written.
-        if (bounds.upper === 0) return finish([{}], true);
         // A record held to at least n and at most m entries needs as many keys as the longer of them asks, which the rules may not write.
         for (let index = 2; keys.length < Math.min(Math.max(bounds.lower, bounds.upper ?? 0), limit); index++) if (!keys.includes(`key${index}`)) keys.push(`key${index}`);
         const values: unknown[] = [{}];
@@ -111,14 +132,17 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     const local = [...constants, ...constantsOf(current.invariants)];
     const values: unknown[] = [];
     try { values.push(placeholderOf(current)); } catch {}
+    const prefix = values.length;
+    let finite: Iterable<unknown> = [];
     let exhaustive = false;
     if (current.kind === "integer") {
       const bounds = integralBounds(current, "value");
       if (bounds.upper !== undefined && bounds.lower > -Infinity && bounds.upper - bounds.lower < limit) {
-        values.push(...Array.from({ length: Math.max(0, bounds.upper - bounds.lower + 1) }, (_, index) => bounds.lower + index));
-        // The interleaving explorer observes Object.is when inferring writes.
-        // Include both signs before refinements and products, even in nested inputs.
-        if (options.signedZero && bounds.lower <= 0 && bounds.upper >= 0) values.push(-0);
+        finite = (function* () {
+          for (let index = 0; index < bounds.upper! - bounds.lower + 1; index++) yield bounds.lower + index;
+          // Checking consumers observe Object.is when comparing writes.
+          if (options.signedZero && bounds.lower <= 0 && bounds.upper! >= 0) yield -0;
+        })();
         exhaustive = true;
       }
     }
@@ -133,7 +157,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
         if (["<=", "<", "=="].includes(rule.operator)) { const next = bound - (rule.operator === "<" ? 1n : 0n); if (next < upper) upper = next; }
       }
       if (upper - lower < BigInt(limit)) {
-        for (let value = lower; value <= upper; value++) values.push(value);
+        finite = (function* () { for (let value = lower; value <= upper; value++) yield value; })();
         exhaustive = true;
       }
       values.push(-2n, -1n, 0n, 1n, 2n);
@@ -143,6 +167,9 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       for (const value of local) if (isRational(value)) values.push(value, value.plus(new Rational(1n)), value.minus(new Rational(1n)));
     } else if (current.kind === "integer" || current.kind === "number") {
       values.push(-2, -1, 0, 1, 2);
+      // Checking consumers distinguish the two IEEE zeroes. Add the negative
+      // representative before refinements and products so nested numbers keep it too.
+      if (options.signedZero) values.push(-0);
       for (const value of local) if (typeof value === "number" && Number.isFinite(value)) values.push(value, value - 1, value + 1, value / 2);
     } else if (current.kind === "jsDate") {
       // Two dates read by one rule (a value read twice, a time against a deadline) need every order they can stand in, so each point comes with its neighbours a millisecond and a day either side; the product over the fields then holds before, equal and after.
@@ -158,7 +185,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       const { scale } = current as DecimalSchema;
       // A decimal of a scale between two bounds is a finite grid: every point of it, when there are few enough.
       const grid = scale === undefined ? undefined : decimalGrid(current, scale, limit);
-      if (grid !== undefined) { values.push(...grid); exhaustive = true; }
+      if (grid !== undefined) { finite = grid; exhaustive = true; }
       values.push(new Decimal(0), new Decimal(1), new Decimal(-1));
       // Neighbours worked out exactly, as decimal.js rounds a sum to 20 digits.
       for (const value of local) if ((Decimal.isDecimal(value) && value.isFinite()) || (typeof value === "number" && Number.isFinite(value))) {
@@ -178,12 +205,16 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
         values.push(counts(border.measure) && current.kind === "string" && typeof point.witness === "number" && point.witness >= 0 && point.witness <= limit ? "_".repeat(point.witness) : point.witness);
       }
     }
-    return finish(values, exhaustive);
+    return finish((function* () {
+      yield* values.slice(0, prefix);
+      yield* finite;
+      yield* values.slice(prefix);
+    })(), exhaustive);
   }
 }
 
 // The values of `decimal(scale)` that its bounds leave, counted in units of 10^-scale, when the bounds close it and there are fewer than `limit`.
-function decimalGrid(schema: AnySchema, scale: number, limit: number): Decimal[] | undefined {
+function decimalGrid(schema: AnySchema, scale: number, limit: number): Iterable<Decimal> | undefined {
   let lower: bigint | undefined, upper: bigint | undefined;
   const floorDiv = (a: bigint, b: bigint): bigint => a / b - (a % b !== 0n && (a < 0n) !== (b < 0n) ? 1n : 0n);
   for (const rule of schema.invariants.flatMap(conjuncts)) {
@@ -203,27 +234,23 @@ function decimalGrid(schema: AnySchema, scale: number, limit: number): Decimal[]
   }
   if (lower === undefined || upper === undefined) return undefined;
   if (upper - lower >= BigInt(limit)) return undefined;
-  const points: Decimal[] = [];
-  for (let units = lower; units <= upper; units++) points.push(new Decimal(`${units}e-${scale}`));
-  return points;
+  return (function* () {
+    for (let units = lower!; units <= upper!; units++) yield new Decimal(`${units}e-${scale}`);
+  })();
 }
 
-// Walks the indexes of the domains like an odometer (the last domain fastest), so that only the tuples kept are built:
-// building each domain's partial tuples copied every prefix again, a cost that grew with the cube of an array's length.
-function productOf(domains: readonly Domain[], limit: number): { values: unknown[][]; exhaustive: boolean } {
-  let exhaustive = domains.every(domain => domain.exhaustive);
-  const values: unknown[][] = [];
-  if (domains.some(domain => domain.values.length === 0)) return { values, exhaustive };
+// Walk the indexes like an odometer (last domain fastest). Only one
+// candidate tuple is built at a time; the caller bounds work and retained values.
+function* productOf(domains: readonly Domain[]): Generator<unknown[]> {
+  if (domains.some(domain => domain.values.length === 0)) return;
   const at = domains.map(() => 0);
   for (;;) {
-    if (values.length >= limit) { exhaustive = false; break; }
-    values.push(domains.map((domain, index) => domain.values[at[index]!]));
+    yield domains.map((domain, index) => domain.values[at[index]!]);
     let place = domains.length - 1;
     while (place >= 0 && at[place]! + 1 === domains[place]!.values.length) at[place--] = 0;
-    if (place < 0) break;
+    if (place < 0) return;
     at[place]!++;
   }
-  return { values, exhaustive };
 }
 
 export function integralBounds(schema: AnySchema, measure: Measure): { lower: number; upper: number | undefined } {
@@ -242,3 +269,50 @@ export function integralBounds(schema: AnySchema, measure: Measure): { lower: nu
   }
   return { lower, upper: Number.isFinite(upper) ? upper : undefined };
 }
+
+// Every value the schema holds, or undefined where it cannot be listed whole or holds more than `limit`.
+export function wholeDomain(schema: AnySchema, limit: number, options: { signedZero?: boolean } = {}): readonly unknown[] | undefined {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError(`limit must be a positive integer, but was ${limit}`);
+  // Refined finite products can require many more candidates than retained
+  // values. Bound candidate work separately while streaming composite candidates
+  // and stopping as soon as more than the requested distinct values are found.
+  const candidateLimit = Math.min(Number.MAX_SAFE_INTEGER, Math.max(limit + 1024, Math.min(10_000_000, limit * 64 + 1024)));
+  const domain = domainOf(schema, candidateLimit, [], { ...options, wholeLimit: limit });
+  return domain.exhaustive && domain.values.length <= limit ? domain.values : undefined;
+}
+
+export interface ValuesOptions<Value> {
+  // The values to keep. It is applied after the schema is listed, so `limit` counts the values before it.
+  readonly where?: (value: Value) => boolean;
+  // How many values the schema may hold before it is too many to list; 100000 when left out.
+  readonly limit?: number;
+  // Lists -0 beside 0 where a number takes it, as `compareWith` tries it.
+  readonly negativeZero?: boolean;
+}
+
+// Every value a finite schema holds, in the order the checks list a machine's commands and starts. A schema that cannot be listed whole is refused, never sampled.
+export function valuesOf<Value>(schema: Schema<Value>, options: ValuesOptions<Value> = {}): Value[] {
+  if (typeof (schema as { parse?: unknown } | null | undefined)?.parse !== "function") {
+    throw new SpecificationError("valuesOf takes a schema, such as machine.command or behavior.input: inputsOf lists the inputs of a behavior");
+  }
+  const limit = options.limit ?? 100_000;
+  const values = wholeDomain(schema as AnySchema, limit, { signedZero: options.negativeZero === true }) as readonly Value[] | undefined;
+  if (values === undefined) {
+    throw new SpecificationError(`valuesOf cannot enumerate the schema whole (it holds a string, a number without bounds, a record, or more than ${limit} values): narrow the schema, or raise limit`);
+  }
+  const { where } = options;
+  return where === undefined ? [...values] : values.filter(value => kept(where(value), value));
+}
+
+// What a `where` answered for one value, as a boolean: a promise would hold for every value, so it is refused.
+export function kept(answer: unknown, value: unknown): boolean {
+  if (typeof (answer as { then?: unknown } | null | undefined)?.then === "function") {
+    Promise.resolve(answer).catch(() => undefined);
+    throw new SpecificationError(`where answered a promise for ${writtenValue(value)}: it answers true or false for each value as it is listed`);
+  }
+  if (typeof answer !== "boolean") throw new SpecificationError(`where must answer a boolean, but answered ${writtenValue(answer)} for ${writtenValue(value)}`);
+  return answer;
+}
+
+// The value written as the schema holds it, which JSON.stringify cannot do for a bigint.
+export const writtenValue = (value: unknown): string => JSON.stringify(value, (_, part) => typeof part === "bigint" ? `${part}n` : part);

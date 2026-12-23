@@ -43,6 +43,32 @@ describe("checkMachine with sampleStarts, where the starts are too many to list"
     expect(v.simulateMachine(specification, { ...limits, seed: 1, runs: 100, steps: 20 }).status).toBe("undetermined");
   });
 
+  it("collects witnesses across distinct sampled starts in one queue", () => {
+    const both = v.specifyMachine(ordered, { invariants: [
+      c.invariant<S>("armed excluded", s => s.armed.$eq(false)),
+      c.invariant<S>("unarmed excluded", s => s.armed.$eq(true)),
+    ] });
+    const result = v.checkMachine(both, { ...limits, sampleStarts: 32, seed: 1, counterexamples: "each law" });
+    expect(result.status).toBe("broken");
+    expect(result.counterexamples?.map(trace => trace.reason)).toEqual(expect.arrayContaining([
+      "Initial state violates armed excluded", "Initial state violates unarmed excluded",
+    ]));
+    expect(v.checkMachine(both, { ...limits, sampleStarts: 32, seed: 1, counterexamples: "each law", maxCounterexamples: 1 }).counterexamples).toHaveLength(1);
+  });
+
+  it.each(["each law", "each state"] as const)("does not mark missing goals unreached with sampled %s collection", counterexamples => {
+    const spec = v.specifyMachine(ordered, { reaches: [
+      v.reach<S>("start", s => s.seq.$eq(0)),
+      v.reach<S>("not observed", s => s.k.$eq(99)),
+    ] });
+    const report = v.checkMachine(spec, { ...limits, sampleStarts: 3, seed: 7, counterexamples });
+    expect(report.status).toBe("undetermined");
+    expect(report.reached).toMatchObject([
+      { name: "start", status: "reached" },
+      { name: "not observed", status: "undetermined" },
+    ]);
+  });
+
   it("answers undetermined, naming the sample and the seed and never held, when no start breaks anything", () => {
     const calm = v.specifyMachine(ordered, { invariants: [c.invariant<S>("below nine", s => s.seq.$lt(9))] });
     const report = v.checkMachine(calm, { ...limits, sampleStarts: 3, seed: 7 });
@@ -101,4 +127,27 @@ describe("model-check --sample-starts", () => {
     expect((await run("--sample-starts", "2", "--mutate")).exitCode).toBe(1);
     expect((await run("--sample-starts", "2", "--engine", "tla")).exitCode).toBe(1);
   });
+});
+
+it("validates fairness before returning an initially broken Always law", () => {
+  const machine = c.machine("invalid fairness", {
+    state: c.boolean(), command: c.variants("type", { go: c.object({}) }), initial: [false],
+    update: state => ({ state }),
+  });
+  const specification = v.specifyMachine(machine, {
+    liveness: [v.always<boolean>("never false", state => state.$eq(true))],
+    fair: ["go"],
+  });
+  // A deserialized or manually constructed specification can bypass declaration-time validation.
+  expect(() => v.checkMachine({ ...specification, fair: ["missing"] })).toThrow("Machine invalid fairness declares no command missing");
+});
+
+it("collects an initially broken Always law before a longer successor witness", () => {
+  const machine = c.machine("initial always", {
+    state: c.boolean(), command: c.boolean(), initial: [false],
+    update: state => ({ state }),
+  });
+  const report = v.checkMachine(v.specifyMachine(machine, { liveness: [v.always<boolean>("never false", state => state.$eq(true))] }),
+    { counterexamples: "each law" });
+  expect(report.counterexamples).toMatchObject([{ reason: "Always never false broken: it does not hold after these commands, which is a finite run, so there is no loop", commands: [] }]);
 });

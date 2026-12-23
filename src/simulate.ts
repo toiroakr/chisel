@@ -10,8 +10,10 @@ import { deepEqual } from "./equal.js";
 import type { AnySchema } from "./schema.js";
 import { checks, mulberry32 } from "./world.js";
 import { drawStart } from "./initial.js";
+import type { Carrying } from "./carrying.js";
 
-export interface SimulationReport<State, Command> {
+export type SimulationReport<State, Command> = Carrying<SimulationReportFields<State, Command>, "broken", "counterexample">;
+export interface SimulationReportFields<State, Command> {
   // Sampling proves nothing, so there is no `held`: a run that found nothing is `undetermined`.
   readonly status: "broken" | "undetermined";
   readonly runs: number;

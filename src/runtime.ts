@@ -10,12 +10,12 @@ export type {
 } from "./behavior.js";
 export { dependency } from "./dependency.js";
 export { decode, encode } from "./codec.js";
-export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect } from "./machine.js";
+export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect, WrittenUpdate } from "./machine.js";
 export { array, boolean, date, decimal, datetime, instant, int, int64, jsDate, enumOf as enum, literal, number, object, rational, record, rawString, string, time, variants, tagOf } from "./schema.js";
 export { Rational } from "./exact.js";
 export type { Infer, Schema, SchemaTerms } from "./schema.js";
 export { model, arithmetic, bind, call, choose, concat, append, construct, fold, map, matchValue, quotient, round, divide, plus, minus, between, step } from "./model.js";
-export type { Expression, Template } from "./model.js";
+export type { Chosen, Expression, Template } from "./model.js";
 export type { Condition, Term, TermOf } from "./rule.js";
 export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js";
 export { is, oneOf } from "./is.js";

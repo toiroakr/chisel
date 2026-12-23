@@ -13,13 +13,15 @@ describe("verification evidence", () => {
     const evidence = verificationEvidence({
       cache: { kind: "external", implementation: c.external(lookup, "tested by the adapter") },
       order: { kind: "machine", symmetry: [{ names: ["a", "b"] }], report: { status: "held", states: 3, transitions: 6,
-        symmetry: { permutations: 2 }, mutants: [{ status: "gap", description: "allow ties", accepted: "ties are interchangeable" }] } },
-      live: { kind: "replay", report: { status: "failed", replayed: 1, states: 2 } },
+        faults: false, leftOut: 4, symmetry: { permutations: 2 }, mutants: [{ status: "gap", description: "allow ties", accepted: "ties are interchangeable" }] } },
+      live: { kind: "replay", report: { status: "failed", replayed: 1, states: 2, leftOut: 2, failure: { start: {}, steps: [], reason: "replay mismatch" } } },
       calls: { kind: "protocol", report: { status: "passed", checked: 3, exhaustive: false, failures: [] } },
       proof: { kind: "lean", report: { status: "proved", scope: "integers", engine: "lean",
         source: "", signedZero: "not told apart", assumptions: ["x: invariant"], hypotheses: ["x ≥ 0"], axioms: ["propext"] } },
     });
     expect(evidence.checks.map(c => c.status)).toStrictEqual(["assumed", "held", "failed", "passed", "proved"]);
+    expect(evidence.checks.find(c => c.subject === "order")?.scope).toContain("effect failures and process deaths excluded, 4 steps left out");
+    expect(evidence.checks.find(c => c.subject === "live")?.scope).toContain("2 steps left out");
     expect(evidence.assumptions.map(a => a.kind)).toStrictEqual([
       "external lookup", "symmetry", "accepted gap allow ties", "Lean axiom", "Lean hypothesis", "signed zero",
     ]);
@@ -32,6 +34,15 @@ describe("verification evidence", () => {
     expect(compareTrust({ ...evidence, assumptions: [...evidence.assumptions, evidence.assumptions[0]!] }, evidence).added).toHaveLength(1);
     expect(() => compareTrust(evidence, {})).toThrow(/baseline/);
     expect(() => verificationEvidence({ clock: { kind: "assumption", reason: " " } })).toThrow(/reason/);
+  });
+
+  it("distinguishes direct-reset replay evidence from command sequences", () => {
+    const evidence = verificationEvidence({
+      direct: { kind: "replay", report: { status: "passed", replayed: 3, states: 2, resetTo: "state" } },
+      sequence: { kind: "replay", report: { status: "passed", replayed: 3, states: 2 } },
+    });
+    expect(evidence.checks[0]?.scope).toContain("individual commands from modeled states (preceding command sequences not replayed)");
+    expect(evidence.checks[1]?.scope).toContain("3 sequences");
   });
 
   it("checks the exported report against a reviewed baseline", async () => {

@@ -131,6 +131,11 @@ describe("the groups searched in parallel", () => {
   it("refuses a number of jobs that is not a positive safe integer", async () => {
     await expect(drive({ jobs: 0 }, () => async () => undefined, law)).rejects.toThrow("jobs must be a positive safe integer");
   });
+  it("refuses a non-boolean faults option before dispatching a group or worker", async () => {
+    const spec = counters("kept", set, law);
+    expect(() => v.checkMachineGroup(spec, 0, { faults: "none" as never })).toThrow("faults must be a boolean");
+    await expect(v.checkMachineParallel(spec, { jobs: 2, faults: "none" as never }, async () => undefined)).rejects.toThrow("faults must be a boolean");
+  });
 });
 
 describe("chisel model-check --jobs", () => {

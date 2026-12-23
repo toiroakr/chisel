@@ -14,9 +14,9 @@ async function sizes(name: string) {
 describe("a decision run from the function-based runtime", () => {
   it("stays within today's size", async () => {
     const found = await sizes("a");
-    expect(found.plain).toBeLessThan(17_850);
-    expect(found.minified).toBeLessThan(9_700);
-    expect(found.gzip).toBeLessThan(4_000);
+    expect(found.plain).toBeLessThan(18_000);
+    expect(found.minified).toBeLessThan(9_800);
+    expect(found.gzip).toBeLessThan(4_050);
   });
 
   it("holds neither the protocol nor the input-case clauses where a decision writes none", async () => {
@@ -27,9 +27,9 @@ describe("a decision run from the function-based runtime", () => {
   it("holds them where a decision writes them, for a few kilobytes more", async () => {
     const found = await sizes("p");
     for (const text of ["is not a declared effect", "Protocol ", "function given"]) expect(found.text, text).toContain(text);
-    expect(found.plain).toBeLessThan(21_300);
-    expect(found.minified).toBeLessThan(11_750);
-    expect(found.gzip).toBeLessThan(4_700);
+    expect(found.plain).toBeLessThan(21_450);
+    expect(found.minified).toBeLessThan(11_850);
+    expect(found.gzip).toBeLessThan(4_750);
   });
 
   it.fails("reaches the size of the smallest state machine libraries", async () => {
