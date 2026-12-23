@@ -44,6 +44,20 @@ describe("managed native Z3", () => {
     expect(() => extractZ3(archive, { ...target, binaryHash: "0".repeat(64) })).toThrow("executable checksum");
     expect(() => extractZ3(archive, { ...target, member: "other" })).toThrow("Missing Z3");
   });
+  it("verifies and caches raw pinned executables without interpreting them as ZIP", async () => {
+    const binary = Buffer.from("raw test executable");
+    const target: Z3Target = { url: "https://example.invalid/z3.exe", archiveSize: binary.length, archiveHash: hash(binary),
+      binarySize: binary.length, binaryHash: hash(binary), executable: "z3.exe" };
+    expect(extractZ3(binary, target)).toStrictEqual(binary);
+    expect(() => extractZ3(binary, { ...target, binaryHash: "0".repeat(64) })).toThrow("executable checksum");
+    expect(() => extractZ3(binary, { ...target, archiveHash: "0".repeat(64) })).toThrow("archive checksum");
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-raw-"));
+    try {
+      const fetcher: typeof fetch = async () => new Response(new Uint8Array(binary));
+      const path = (await prepareZ3({ target, cache, key: "fixture", fetcher }))!;
+      expect(await readFile(path)).toStrictEqual(binary);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
   it("caches verified bytes, does not fetch twice, and rejects a modified cache", async () => {
     const { archive, target, binary } = fixture();
     const cache = await mkdtemp(join(tmpdir(), "chisel-z3-fixture-"));
