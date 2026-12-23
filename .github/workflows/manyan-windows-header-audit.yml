@@ -7,6 +7,8 @@ on:
       - "scripts/build-manyan-windows.py"
       - "scripts/manyan_header_audit.py"
       - "scripts/test_manyan_header_audit.py"
+      - "scripts/observe-manyan-stdarg.py"
+      - "scripts/test_manyan_stdarg_observation.py"
       - "docs/audit/windows-manyan-observed-header-comments.txt"
       - "scripts/zig-requirements.txt"
       - "src/manyan-windows.json"
@@ -84,3 +86,39 @@ jobs:
           name: manyan-header-reviewed-arm64
           path: evidence
       - run: python scripts/manyan_header_audit.py --evidence-dir evidence --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA"
+
+  stdarg:
+    name: Compare clean Manyan stdarg variants (${{ matrix.arch }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install disposable hash-locked toolchain
+        run: |
+          mkdir "$RUNNER_TEMP/manyan-stdarg"
+          python -m venv "$RUNNER_TEMP/manyan-stdarg/venv"
+          "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
+      - name: Test manifest and mutation gates
+        run: python -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
+      - name: Compare clean baseline and LLVM-header build
+        env:
+          ARCH: ${{ matrix.arch }}
+          CHISEL_MANYAN_STDARG_EXPERIMENT: disposable-candidate-only
+        run: |
+          "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" scripts/observe-manyan-stdarg.py --arch "$ARCH" --work-dir "$RUNNER_TEMP/manyan-stdarg" --out-dir stdarg-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: manyan-stdarg-observation-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: stdarg-evidence/
+          if-no-files-found: error
+          retention-days: 30

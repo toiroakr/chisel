@@ -173,3 +173,20 @@ before native execution and signing. The index is audit evidence,
 not a replacement for source files, applicable full license texts, or the
 separate redistribution review; it is not an additional historical release
 asset and does not change the downloader pins.
+
+
+### Candidate-only stdarg counterfactual
+
+The PR/manual-only header audit also compares independent, clean, full
+baseline and single-header replacement builds on both Windows target
+architectures. The production pinned wheel and builder remain unchanged.
+A disposable Linux x64 Zig 0.17.1 venv replaces the exact reviewed Windows
+`stdarg.h` with the already bundled LLVM `stdarg.h` only between the
+two builds, validates the whole library file inventory and restores the
+original bytes. The strict binary-cache parser binds evidence to the
+reviewed cache source and exact Windows header path, size, digest and
+observed manifest count. Raw manifests and logs, not the variant EXEs,
+are retained as advisory Actions artifacts. The experiment fails if
+either build is not the historical exact executable. Identical output
+does not establish a license exception, complete attribution, or
+permission to distribute; the #543 release gate remains in force.
