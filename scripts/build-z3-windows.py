@@ -16,6 +16,11 @@ SOURCE_SHA256 = "ae601820dab340a831df42f7d2f74ff13a523a2616dcec98002b0fb66db2c83
 SOURCE_URL = f"https://github.com/Z3Prover/z3/releases/download/z3-{VERSION}/z3-{VERSION}-source.tar.gz"
 SOURCE_SIZE = 13981498
 TARGETS = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
+# Independent clean-build gate: https://github.com/toiroakr/chisel/actions/runs/51228794100
+PINNED = {
+    "x64": (34695680, "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0"),
+    "arm64": (32656896, "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0"),
+}
 SYSTEM_DLLS = {"kernel32.dll", "ntdll.dll", "dbghelp.dll", "advapi32.dll", "bcrypt.dll",
                "user32.dll", "ws2_32.dll", "shell32.dll", "ucrtbase.dll", "msvcrt.dll"}
 
@@ -75,7 +80,10 @@ def verify(path, arch):
                    not name.startswith(("api-ms-win-crt-", "api-ms-win-core-")))
     if not imports or extra:
         raise RuntimeError(f"Non-system or missing PE DLL imports: {extra or sorted(imports)}")
-    print(f"{path}: {len(data)} bytes SHA-256 {hashlib.sha256(data).hexdigest()}")
+    digest = hashlib.sha256(data).hexdigest()
+    if (len(data), digest) != PINNED[arch]:
+        raise RuntimeError(f"Z3 {arch} binary differs from the independently verified build: {len(data)} bytes SHA-256 {digest}")
+    print(f"{path}: {len(data)} bytes SHA-256 {digest}")
     print("System DLL imports:", ", ".join(sorted(imports)))
 
 
