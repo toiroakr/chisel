@@ -9,3 +9,12 @@ it("lists negative zero only when requested", () => {
   expect(ordinary).toContain(0);
   expect(valuesOf(schema, { negativeZero: true }).some(value => Object.is(value, -0))).toBe(true);
 });
+
+it("omits negative zero recursively from finite structured values", () => {
+  const schema = c.object({
+    direct: c.int().min(-0).max(1),
+    nested: c.array(c.int().min(-0).max(0)).min(1).max(1),
+  });
+  expect(valuesOf(schema).some(value => Object.is(value.direct, -0) || Object.is(value.nested[0], -0))).toBe(false);
+  expect(valuesOf(schema, { negativeZero: true }).some(value => Object.is(value.direct, -0) || Object.is(value.nested[0], -0))).toBe(true);
+});
