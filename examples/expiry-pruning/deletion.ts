@@ -3,6 +3,7 @@ import * as c from "../../src/index.js";
 import { protocol } from "../../src/lean/index.js";
 import { decideExpiry } from "./decision.js";
 import { decodeLabel } from "./expiry.js";
+import { withReadDeadline } from "./read-deadline.js";
 
 const Candidate = c.object({
   requestedId: c.string(), observedId: c.string(), revision: c.string(),
@@ -68,13 +69,13 @@ export async function pruneOne(port: WorkspacePort, request: Request, now: Date)
   request = { ...request };
   now = new Date(now.getTime());
   async function read(): Promise<Snapshot | undefined> {
-    try { return { ...await port.read(request.id) }; }
+    try { return { ...await withReadDeadline(() => port.read(request.id), "workspace read") }; }
     catch { return undefined; }
   }
   const canonical = (value: string) => value.length > 0 && value.isWellFormed() && value === value.normalize("NFC");
   if (request.dryRun || !request.confirmed || !canonical(request.id) || !canonical(request.requestKey)) return "blocked";
   const operation = { id: request.id, requestKey: request.requestKey };
-  const previous = await port.operationStatus(operation);
+  const previous = await withReadDeadline(() => port.operationStatus(operation), "operation lookup");
   if (previous === "completed") return "duplicate";
   if (previous === "conflict") return "conflict";
   const first = await read();

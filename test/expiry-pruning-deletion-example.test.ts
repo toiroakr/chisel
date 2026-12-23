@@ -141,3 +141,36 @@ it("fails closed before workspace reads when operation lookup fails", async () =
   expect(port.read).not.toHaveBeenCalled();
   expect(port.deleteIfRevision).not.toHaveBeenCalled();
 });
+
+it("bounds stalled read-only lookups and never acts on a late read", async () => {
+  vi.useFakeTimers();
+  try {
+    for (const secondRead of [false, true]) {
+      const port = mockPort(expired, expired);
+      let deliver!: (snapshot: Snapshot) => void;
+      const pending = new Promise<Snapshot>(resolve => { deliver = resolve; });
+      const read = vi.fn<WorkspacePort["read"]>(() => pending);
+      if (secondRead) read.mockResolvedValueOnce(expired);
+      port.read = read;
+      const result = pruneOne(port, request, now);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(secondRead ? 2 : 1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await result).toBe("kept");
+      deliver(expired);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(port.deleteIfRevision).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    const unavailable = mockPort(expired, expired);
+    unavailable.operationStatus = vi.fn(() => new Promise<"unseen">(() => {}));
+    const lookup = expect(pruneOne(unavailable, request, now)).rejects.toThrow("operation lookup timed out");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await lookup;
+    expect(unavailable.read).not.toHaveBeenCalled();
+    expect(unavailable.deleteIfRevision).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
