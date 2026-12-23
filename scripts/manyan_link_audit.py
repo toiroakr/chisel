@@ -73,22 +73,45 @@ def relink_arguments(driver_log, original, replay_output, map_path):
 
 
 
-def runtime_map_symbols(text):
-    """Collect names in the actual map, including aliases; not a byte attribution."""
-    symbols = {name: [] for name in ("crt2.obj", "zigc:zigc_zcu.obj", "compiler_rt:compiler_rt_zcu.obj")}
+RUNTIME_OBJECTS = ("crt2.obj", "zigc:zigc_zcu.obj", "compiler_rt:compiler_rt_zcu.obj")
+
+
+def runtime_map_records(text):
+    """Parse all runtime map records, including aliases and addresses."""
+    records = {name: [] for name in RUNTIME_OBJECTS}
     for line in text.splitlines():
         parts = line.split()
-        if parts and parts[-1] in symbols:
-            if len(parts) != 4 or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{8}", parts[0]):
+        if parts and parts[-1] in records:
+            if (len(parts) != 4 or
+                    not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{8}", parts[0]) or
+                    not re.fullmatch(r"[0-9a-fA-F]{16}", parts[2])):
                 raise RuntimeError("Unrecognized runtime map record")
-            symbols[parts[-1]].append(parts[1])
-    return {name: sorted(values) for name, values in symbols.items()}
+            records[parts[-1]].append(parts[:3])
+    return records
+
+
+def runtime_map_symbols(text):
+    """Retain the raw names for diagnostic evidence, not a byte attribution."""
+    return {name: sorted(row[1] for row in rows)
+            for name, rows in runtime_map_records(text).items()}
 
 
 def runtime_map_fingerprint(text):
-    symbols = runtime_map_symbols(text)
-    canonical = json.dumps(symbols, sort_keys=True, separators=(",", ":")).encode()
-    return {"counts": {name: len(values) for name, values in symbols.items()},
+    records = runtime_map_records(text)
+    for row in records["compiler_rt:compiler_rt_zcu.obj"]:
+        # Independent exact-byte CI maps differ only in the high 4 bits of
+        # decimal __anon_N identifiers (observed offset 2**28). Preserve the
+        # lower 28 bits, both addresses, object identity, and multiplicity.
+        # No other object or symbol name is normalized.
+        match = re.fullmatch(r"__anon_([0-9]+)", row[1])
+        if match:
+            value = int(match.group(1))
+            if not 0 <= value < 2**32 or str(value) != match.group(1):
+                raise RuntimeError("Unexpected anonymous runtime symbol identifier")
+            row[1] = "__anon_" + str(value % 2**28)
+    canonical = json.dumps({name: sorted(rows) for name, rows in records.items()},
+                           sort_keys=True, separators=(",", ":")).encode()
+    return {"counts": {name: len(rows) for name, rows in records.items()},
             "sha256": hashlib.sha256(canonical).hexdigest()}
 
 
@@ -133,12 +156,16 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
     directory.mkdir(parents=True, exist_ok=False)
     map_path = directory / "link.map"
     replay = "audit-relink.exe"
-    args = relink_arguments(driver_log, original, replay, map_path)
-    result = subprocess.run([sys.executable, "-m", "ziglang", "lld-link", *args],
-                            cwd=work, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    trace = result.stdout.decode("utf-8")
     (directory / "driver.log").write_text(driver_log)
-    (directory / "link.trace").write_text(trace)
+    args = relink_arguments(driver_log, original, replay, map_path)
+    try:
+        result = subprocess.run([sys.executable, "-m", "ziglang", "lld-link", *args],
+                                cwd=work, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        (directory / "link.trace").write_bytes(error.stdout or b"")
+        raise
+    trace = result.stdout.decode("utf-8")
+    (directory / "link.trace").write_bytes(result.stdout)
     verify(work / replay, target)
     if (work / original).read_bytes() != (work / replay).read_bytes():
         raise RuntimeError("Audited relink differs from original build")

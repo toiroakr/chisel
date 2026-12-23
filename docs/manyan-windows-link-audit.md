@@ -55,8 +55,17 @@ satisfy those conditions.
 The second fresh hash-pinned build/relink observed the same exact binary
 digests. The linker map includes 30 direct CRT entries on each architecture,
 11/15 Zig c entries, and 264/73 compiler_rt entries (x64/ARM64). The audit
-now pins the complete sorted symbol names (including aliases) independently
-of addresses. Examples include crt2 mainCRTStartup and compiler_rt sqrt,
+pins the complete sorted map records (including aliases, section offsets,
+virtual addresses, and object identity). Two independent replicas from CI
+run 51366304315 and two diagnostic replicas from run 51380026866 showed
+different compiler_rt anonymous names on otherwise identical map records:
+11 x64 and 7 ARM64 anonymous IDs differed by exactly 2**28. The low 28 bits
+and both addresses matched; every other runtime record matched. The
+fingerprint normalizes only the high four bits of the decimal 32-bit
+`__anon_N` identifiers in compiler_rt, preserving the full low bits,
+addresses, and multiplicity. Raw names and map files remain in the audit
+artifact. Other changes fail closed; exact EXE digests, selected archive
+members, and pinned source hashes remain mandatory. Examples include crt2 mainCRTStartup and compiler_rt sqrt,
 sin, cos, log and exp on both architectures. The compiler_rt sources
 explicitly identify musl ports; the full version-specific wheel
 `lib/libc/musl/COPYRIGHT` is retained unchanged. Source digests also pin

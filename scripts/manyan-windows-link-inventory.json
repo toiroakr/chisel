@@ -7,7 +7,7 @@
           "crt2.obj": 30,
           "zigc:zigc_zcu.obj": 15
         },
-        "sha256": "8b6050ac0467b9152698d0dd9d94bef7034aa57313bb06f444ef29222a687868"
+        "sha256": "81d865f68876570bdc7ef35ed81016e27f067946a379e7cd8aaf7511e68c4808"
       },
       "x64": {
         "counts": {
@@ -15,7 +15,7 @@
           "crt2.obj": 30,
           "zigc:zigc_zcu.obj": 11
         },
-        "sha256": "87e1a2d45cb0336710ce8458a95f8312a28e18fbb8ed3fa9ce8f10bd2d9f67bb"
+        "sha256": "da579cc591e77c1fe8ebafd398edef739101835927d5cb180f0550b9288c8b99"
       }
     },
     "sourceSha256": {

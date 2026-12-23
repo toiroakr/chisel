@@ -4,11 +4,46 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  native-plan:
+    name: Plan native coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.plan.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26.15.0"
+      - run: node --test .github/scripts/test-native-plan.mjs
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # A PR cannot reduce its coverage by changing the classifier in that
+          # same PR. Bootstrap and any unavailable base policy use full coverage.
+          if [ "$EVENT" = pull_request ]; then
+            if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git show "$BASE:.github/scripts/native-plan.mjs" > "$RUNNER_TEMP/native-plan.mjs"; then
+              node "$RUNNER_TEMP/native-plan.mjs" | tee -a "$GITHUB_OUTPUT"
+            else
+              echo "native=true" | tee -a "$GITHUB_OUTPUT"
+              echo "Base policy unavailable; running full native matrix"
+            fi
+          else
+            node .github/scripts/native-plan.mjs | tee -a "$GITHUB_OUTPUT"
+          fi
+
   test:
     timeout-minutes: 30
     runs-on: ubuntu-latest
@@ -42,6 +77,8 @@ jobs:
       - run: npm run check
 
   manyan-windows-build:
+    needs: native-plan
+    if: needs.native-plan.outputs.native == 'true'
     name: Reproduce Windows Manyan (${{ matrix.replica }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -82,15 +119,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  native-platforms:
-    needs: manyan-windows-build
-    name: Native Manyan (${{ matrix.os }})
+  native-windows:
+    needs: [native-plan, manyan-windows-build]
+    if: needs.native-plan.outputs.native == 'true'
+    name: Native Manyan and Z3 lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+        os: [windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -100,12 +138,10 @@ jobs:
           node-version: "26.15.0"
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: runner.os == 'Windows'
         with:
           name: manyan-windows-verified
           path: dist-manyan
       - name: Verify the exact release-host executable on Windows
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
@@ -115,7 +151,6 @@ jobs:
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
       - name: Exercise native Windows solver cancellation and timeout
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
@@ -130,10 +165,12 @@ jobs:
           npx vitest run test/windows-z3-process.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  smt:
-    name: Native Z3 induction (${{ matrix.os }})
+  native-unix:
+    needs: native-plan
+    if: needs.native-plan.outputs.native == 'true'
+    name: Native Manyan and Z3 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -146,6 +183,8 @@ jobs:
         with:
           node-version: "26.15.0"
       - run: npm ci
+      - run: npm run prepare:manyan
+      - run: npx vitest run test/native-manyan.test.ts
       - name: Download and verify managed native Z3
         run: |
           export CHISEL_Z3_CACHE="$RUNNER_TEMP/chisel-z3"
@@ -186,15 +225,30 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [test, manyan-windows-build, native-platforms, smt, changeset, lean]
+    needs: [native-plan, test, manyan-windows-build, native-windows, native-unix, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
+          PLAN: ${{ needs.native-plan.result }}
+          NATIVE_REQUIRED: ${{ needs.native-plan.outputs.native }}
           TEST: ${{ needs.test.result }}
           MANYAN_BUILD: ${{ needs.manyan-windows-build.result }}
-          NATIVE: ${{ needs.native-platforms.result }}
-          SMT: ${{ needs.smt.result }}
+          WINDOWS: ${{ needs.native-windows.result }}
+          UNIX: ${{ needs.native-unix.result }}
           CHANGESET: ${{ needs.changeset.result }}
           LEAN: ${{ needs.lean.result }}
-        run: test "$TEST" = "success" && test "$MANYAN_BUILD" = "success" && test "$NATIVE" = "success" && test "$SMT" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
+        run: |
+          set -euo pipefail
+          test "$PLAN" = success
+          test "$TEST" = success
+          test "$CHANGESET" = success
+          test "$LEAN" = success
+          case "$NATIVE_REQUIRED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) echo "Missing or invalid native plan"; exit 1 ;;
+          esac
+          test "$MANYAN_BUILD" = "$expected"
+          test "$WINDOWS" = "$expected"
+          test "$UNIX" = "$expected"

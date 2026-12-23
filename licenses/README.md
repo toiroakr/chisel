@@ -12,7 +12,7 @@ canonical release build host: two independent Linux builds must match the
 pinned digests, and native Windows CI executes those exact artifacts.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
-- Hash-pinned Zig 0.17.1 wheel distribution: https://pypi.org/project/ziglang/0.17.1/ (the wheel contains the inspected sources and license; a matching upstream Git commit has not been independently established).
+- Zig 0.17.1 wheel distribution (hash-pinned by [the requirements file](../scripts/zig-requirements.txt)): https://pypi.org/project/ziglang/0.17.1/ (the wheel contains the inspected sources and license; a matching upstream Git commit has not been independently established).
 - MinGW-w64 sources and per-file notices shipped in that wheel: `lib/libc/mingw`.
 
 ### Supplemental audit notices (Zig 0.17.1)

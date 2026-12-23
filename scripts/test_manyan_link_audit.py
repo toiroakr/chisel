@@ -2,6 +2,7 @@ import hashlib
 import json
 import pathlib
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -122,9 +123,9 @@ class LinkAuditTests(unittest.TestCase):
                          "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
         self.assertEqual(runtime["mapSymbols"], {
             "x64": {"counts": {"crt2.obj": 30, "zigc:zigc_zcu.obj": 11, "compiler_rt:compiler_rt_zcu.obj": 264},
-                    "sha256": "87e1a2d45cb0336710ce8458a95f8312a28e18fbb8ed3fa9ce8f10bd2d9f67bb"},
+                    "sha256": "da579cc591e77c1fe8ebafd398edef739101835927d5cb180f0550b9288c8b99"},
             "arm64": {"counts": {"crt2.obj": 30, "zigc:zigc_zcu.obj": 15, "compiler_rt:compiler_rt_zcu.obj": 73},
-                      "sha256": "8b6050ac0467b9152698d0dd9d94bef7034aa57313bb06f444ef29222a687868"},
+                      "sha256": "81d865f68876570bdc7ef35ed81016e27f067946a379e7cd8aaf7511e68c4808"},
         })
 
     def test_runtime_maps_and_notices_fail_closed(self):
@@ -145,10 +146,12 @@ class LinkAuditTests(unittest.TestCase):
             "libc/musl/COPYRIGHT": b"musl notice\n",
         }
         content = b"Zig license"
+        arm_map = map_text.replace("sqrt", "sqrt_arm")
+        maps = {"x64": map_text, "arm64": arm_map}
         inventory = {"runtime": {
             "sourceSha256": {name: hashlib.sha256(blob).hexdigest() for name, blob in source_blobs.items()},
             "zigLicenseSha256": hashlib.sha256(content).hexdigest(),
-            "mapSymbols": {"x64": audit.runtime_map_fingerprint(map_text)},
+            "mapSymbols": {arch: audit.runtime_map_fingerprint(value) for arch, value in maps.items()},
         }}
         with tempfile.TemporaryDirectory() as tmp, patch.object(audit, "INVENTORY", inventory):
             root = pathlib.Path(tmp) / "lib"
@@ -163,20 +166,65 @@ class LinkAuditTests(unittest.TestCase):
             musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
             header = notices / "zig-0.17.1-manyan-crt-stdarg.txt"
             header.write_text(audit.runtime_header_notice(root))
-            self.assertEqual(audit.check_runtime_evidence(root, "x64", map_text, notices),
-                             inventory["runtime"]["mapSymbols"]["x64"])
+            for arch, value in maps.items():
+                with self.subTest(arch=arch):
+                    self.assertEqual(audit.check_runtime_evidence(root, arch, value, notices),
+                                     inventory["runtime"]["mapSymbols"][arch])
+                    with self.assertRaisesRegex(RuntimeError, "map symbols changed"):
+                        audit.check_runtime_evidence(root, arch, value.replace("sqrt", "other"), notices)
+                    (root.parent / "LICENSE").write_bytes(b"wrong")
+                    with self.assertRaisesRegex(RuntimeError, "Pinned Zig license changed"):
+                        audit.check_runtime_evidence(root, arch, value, notices)
+                    (root.parent / "LICENSE").write_bytes(content)
+                    musl.write_bytes(b"wrong")
+                    with self.assertRaisesRegex(RuntimeError, "musl copyright"):
+                        audit.check_runtime_evidence(root, arch, value, notices)
+                    musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
+                    header.write_bytes(b"wrong")
+                    with self.assertRaisesRegex(RuntimeError, "CRT/header"):
+                        audit.check_runtime_evidence(root, arch, value, notices)
+                    header.write_text(audit.runtime_header_notice(root))
+                    crt = root / "libc/mingw/crt/crtexe.c"
+                    crt.write_bytes(b"changed")
+                    with self.assertRaisesRegex(RuntimeError, "runtime source changed"):
+                        audit.check_runtime_evidence(root, arch, value, notices)
+                    crt.write_bytes(source_blobs["libc/mingw/crt/crtexe.c"])
             with self.assertRaisesRegex(RuntimeError, "map symbols changed"):
-                audit.check_runtime_evidence(root, "x64", map_text.replace("sqrt", "other"), notices)
-            musl.write_bytes(b"wrong")
-            with self.assertRaisesRegex(RuntimeError, "musl copyright"):
-                audit.check_runtime_evidence(root, "x64", map_text, notices)
-            musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
-            header.write_bytes(b"wrong")
-            with self.assertRaisesRegex(RuntimeError, "CRT/header"):
-                audit.check_runtime_evidence(root, "x64", map_text, notices)
-            (root / "libc/mingw/crt/crtexe.c").write_bytes(b"changed")
-            with self.assertRaisesRegex(RuntimeError, "runtime source changed"):
-                audit.check_runtime_evidence(root, "x64", map_text, notices)
+                audit.check_runtime_evidence(root, "arm64", map_text, notices)
+
+    def test_replay_failure_preserves_driver_and_linker_output(self):
+        driver = 'lld-link -BREPRO -OUT:manyan.exe cache/manyan.obj cache/manyan-std.obj cache/crt2.obj libmingw32.lib'
+        error = subprocess.CalledProcessError(1, ["lld-link"], output=b"real replay error")
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(audit.subprocess, "check_output", return_value=audit.INVENTORY["zigVersion"]), \
+                patch.object(audit.subprocess, "run", side_effect=error):
+            root = pathlib.Path(tmp)
+            with self.assertRaises(subprocess.CalledProcessError):
+                audit.audit_link(driver, root, "manyan.exe", {"arch": "x86_64"}, root / "out", None)
+            evidence = root / "out/x64"
+            self.assertEqual((evidence / "driver.log").read_text(), driver)
+            self.assertEqual((evidence / "link.trace").read_bytes(), b"real replay error")
+
+    def test_only_observed_anonymous_namespace_bits_are_normalized(self):
+        one = "0002:0002cc70 __anon_268439768 000000014018dc70 compiler_rt:compiler_rt_zcu.obj"
+        two = one.replace("268439768", "536875224")
+        self.assertEqual(audit.runtime_map_fingerprint(one), audit.runtime_map_fingerprint(two))
+        self.assertNotEqual(audit.runtime_map_symbols(one), audit.runtime_map_symbols(two))
+        for wrong in [
+            two.replace("536875224", "536875225"),
+            two.replace("0002cc70", "0002cc71"),
+            two.replace("000000014018dc70", "000000014018dc71"),
+            two.replace("compiler_rt:compiler_rt_zcu.obj", "crt2.obj"),
+            two + "\n" + two,
+            two.replace("__anon_536875224", "other_536875224"),
+        ]:
+            self.assertNotEqual(audit.runtime_map_fingerprint(one), audit.runtime_map_fingerprint(wrong), wrong)
+        for obj in ("crt2.obj", "zigc:zigc_zcu.obj"):
+            left = one.replace("compiler_rt:compiler_rt_zcu.obj", obj)
+            right = two.replace("compiler_rt:compiler_rt_zcu.obj", obj)
+            self.assertNotEqual(audit.runtime_map_fingerprint(left), audit.runtime_map_fingerprint(right))
+        with self.assertRaises(RuntimeError):
+            audit.runtime_map_fingerprint(one.replace("268439768", str(2**32)))
 
     def test_distinguishes_imports_and_static_members(self):
         trace = "\n".join([
