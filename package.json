@@ -51,6 +51,7 @@
   },
   "files": [
     "dist",
+    "!dist/manyan-native/**",
     "lean/ChiselTla/Core.lean",
     "lean/ChiselTla/Equal.lean",
     "lean/ChiselTla/Agree.lean",
@@ -69,10 +70,11 @@
     "lean/ChiselTla/FaultTrace.lean",
     "lean/ChiselTla/EffectTrace.lean",
     "skills",
-    "schema"
+    "schema",
+    "licenses"
   ],
   "scripts": {
-    "build": "node scripts/vendor-manyan.mjs --all && tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
+    "build": "tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
     "bench:machine": "tsx bench/model-check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -89,9 +91,8 @@
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "release": "changeset publish",
     "check:render": "node scripts/check-render.mjs",
-    "prepare:manyan": "node scripts/vendor-manyan.mjs",
-    "pretest": "npm run prepare:manyan",
-    "prepack": "node scripts/vendor-manyan.mjs --all"
+    "prepare:manyan": "node --import tsx scripts/prepare-manyan.ts",
+    "pretest": "npm run prepare:manyan"
   },
   "engines": {
     "node": "^22.22.0 || ^24.15.0 || >=26.0.0"

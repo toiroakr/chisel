@@ -52,3 +52,4 @@ jobs:
           github-token: ${{ steps.app-token.outputs.token }}
         env:
           NPM_CONFIG_PROVENANCE: "true"
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}

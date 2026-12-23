@@ -1,7 +1,7 @@
-import { access, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { nativeCache, nativeTarget, prepareNativeManyan } from "./manyan-download.js";
 import { execFile } from "node:child_process";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
@@ -9,15 +9,22 @@ export type NativeResult = { status: number; output: string; bytes: Uint8Array |
 export type NativeRequest = { kind: "manyan-native"; id: number; name: string; source: string; config: string; binary: string };
 type NativeResponse = { kind: "manyan-native-result"; id: number; result?: NativeResult; error?: string };
 
+const prepared = new Map<string, Promise<string | undefined>>();
 export async function manyanBinary(): Promise<string | undefined> {
   const override = process.env.CHISEL_MANYAN;
   if (override === "wasm") return undefined;
   if (override !== undefined) return override;
-  const target = `${process.platform}-${process.arch}`;
-  if (!["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].includes(target)) return undefined;
-  const binary = fileURLToPath(new URL(`../dist/manyan-native/${target}/manyan`, import.meta.url));
-  try { await access(binary); return binary; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+  if (nativeTarget() === undefined) return undefined;
+  const cache = nativeCache();
+  let pending = prepared.get(cache);
+  if (!pending) {
+    pending = prepareNativeManyan({ cache }).catch(error => {
+      process.emitWarning(`Native Manyan unavailable; using WASM: ${error instanceof Error ? error.message : String(error)}`, { code: "CHISEL_MANYAN_FALLBACK" });
+      return undefined;
+    });
+    prepared.set(cache, pending);
+  }
+  return pending;
 }
 
 // The isolation controller runs the child itself. Terminating a worker does

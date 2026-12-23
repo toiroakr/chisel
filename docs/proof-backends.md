@@ -4,7 +4,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 
 | Task | Engine | Additional installation |
 | --- | --- | --- |
-| TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | None with bundled native executable or WASM fallback; optionally `CHISEL_MANYAN` |
+| TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | Automatic cached native download or WASM fallback; optionally `CHISEL_MANYAN` |
 | Small finite inductive domains | Manyan | Same |
 | Other supported universal induction | Lean 4 | A Lean toolchain (`CHISEL_LEAN` or `--lean`) |
 
@@ -17,7 +17,9 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 
 ## Trust and limitations
 
-- Manyan supports exact signed 64-bit arithmetic without a JVM. The published npm package bundles pinned Linux/macOS x64/arm64 executables, selected automatically, plus WASM for other platforms. Windows upstream builds require a Cygwin DLL and are not bundled. `CHISEL_MANYAN=wasm` forces WASM; a compatible absolute executable path overrides selection. Native Manyan is written in C, not Go or Rust. No network downloads occur when installing or running the package. From a source checkout run `npm run prepare:manyan` to prepare the host binary.
+- Manyan supports exact signed 64-bit arithmetic without a JVM. On the first check, Chisel fetches only the pinned release asset matching `process.platform` and `process.arch`, verifies its SHA-256 and each required archive member, and caches it for subsequent checks. No npm install hook or build-time hardware downloads. Linux and macOS support x64/arm64; Windows uses Chisel-built, native x64 and arm64 executables requiring only Windows system DLLs. Native Manyan is written in C, not Go or Rust.
+- The cache defaults to `$XDG_CACHE_HOME/chisel/manyan` (or `~/.cache/chisel/manyan`), `~/Library/Caches/chisel/manyan` on macOS, and `%LOCALAPPDATA%/chisel/manyan` on Windows. Set `CHISEL_MANYAN_CACHE` to change it. `CHISEL_MANYAN=wasm` prevents native downloads; an absolute executable path overrides selection. An unavailable or unverified archive/cache falls back to WASM with a warning. A source checkout can prewarm its host cache using `npm run prepare:manyan`. The npm package contains no native binary; Windows release assets are published separately before the npm release.
+- Upstream tests a Cygwin-free MinGW-w64 build but does not currently publish it. Chisel cross-compiles the pinned upstream source with a pinned Zig compiler, verifies exact executable hashes and PE architecture/imports, and tests the result in Windows CI. The Windows build supports one worker only, has no fork-based parallel checking, and uses in-memory metadata. Windows 10/11 system libraries (Universal CRT) are required; no extra DLL, Cygwin, compiler or JVM installation is needed. Until the matching assets are published, Windows falls back to WASM.
 - Open-domain proofs that previously needed no additional installation may now require Lean. This is an intentional migration limitation; when Lean is unavailable the proof is undetermined, never falsely successful.
 - The generated Lean source translation is not proved correct against the entire TypeScript runtime. The Lean development of the TLA translation concerns a different semantic model. Regression tests and independent finite translation validation complement it.
 - The default Lean fallback conservatively refuses explicit number operations whose intermediate safe-integer bounds cannot be established from the schema, and integer division whose exactness is not established. The existing explicit Lean backend retains its own mathematical interpretation.

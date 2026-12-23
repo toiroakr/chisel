@@ -1,24 +1,83 @@
 import { expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile, access } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manyanBinary } from "../src/native-manyan.js";
+import { nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
 import { check } from "../src/manyan-check.js";
 import { runIsolated } from "../src/isolated.js";
 
-const supported = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].includes(`${process.platform}-${process.arch}`);
+const target = nativeTarget();
+const supported = target !== undefined;
 it("selects the native executable prepared for this platform, while allowing an explicit WASM override", async () => {
   vi.stubEnv("CHISEL_MANYAN", undefined);
   try {
     const binary = await manyanBinary();
-    if (supported) expect(binary).toMatch(/manyan-native[/\\].*[/\\]manyan$/);
-    else expect(binary).toBeUndefined();
+    if (supported && (binary !== undefined || process.env.CI)) {
+      expect(binary).toBeDefined();
+      expect(basename(binary!)).toBe(target.executable);
+      if (process.platform === "win32") expect(await readdir(dirname(binary!))).toEqual(["manyan.exe"]);
+      const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+      expect(await prepareNativeManyan({ fetcher })).toBe(binary);
+      expect(fetcher).not.toHaveBeenCalled();
+    } else expect(binary).toBeUndefined();
     vi.stubEnv("CHISEL_MANYAN", "wasm");
     expect(await manyanBinary()).toBeUndefined();
     vi.stubEnv("CHISEL_MANYAN", "/explicit/manyan");
     expect(await manyanBinary()).toBe("/explicit/manyan");
   } finally { vi.unstubAllEnvs(); }
+});
+
+it("selects distinct, DLL-free Windows executables for x64 and arm64", () => {
+  expect(nativeTarget("win32", "arm64")).not.toBe(nativeTarget("win32", "x64"));
+  expect(nativeTarget("win32", "arm64")).toMatchObject({ format: "exe", name: "manyan-0.33.2-windows-arm64.exe", executable: "manyan.exe" });
+  expect(nativeTarget("win32", "x64")).toMatchObject({ format: "exe", name: "manyan-0.33.2-windows-x86_64.exe", executable: "manyan.exe", files: { "manyan.exe": expect.any(String) } });
+  expect(nativeTarget("darwin", "arm64")?.suffix).toBe("macos-arm64");
+  expect(nativeTarget("linux", "x64")?.suffix).toBe("linux-x86_64");
+  expect(nativeTarget("win32", "ia32")).toBeUndefined();
+});
+
+it("installs only the verified Windows executable and reuses it offline", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-exe-"));
+  try {
+    const bytes = Buffer.from("test exe bytes");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const target = { ...nativeTarget("win32", "arm64")!, archiveHash: digest, size: bytes.length, files: { "manyan.exe": digest } };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes));
+    const binary = (await prepareNativeManyan({ target, cache, fetcher }))!;
+    expect(await readFile(binary)).toEqual(bytes);
+    expect(await readdir(dirname(binary))).toEqual(["manyan.exe"]);
+    expect(await prepareNativeManyan({ target, cache, fetcher })).toBe(binary);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
+it("rejects a mismatched release without installing any file", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-invalid-manyan-"));
+  try {
+    const windows = nativeTarget("win32", "x64")!;
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array(windows.size)));
+    await expect(prepareNativeManyan({ target: windows, cache, fetcher })).rejects.toThrow("checksum mismatch");
+    expect(fetcher).toHaveBeenCalledWith("https://github.com/toiroakr/chisel/releases/download/manyan-v0.33.2-zig.1/manyan-0.33.2-windows-x86_64.exe", expect.anything());
+    await expect(access(join(cache, "0.33.2"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
+it.skipIf(!supported)("falls back offline without downloading again in the same process", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-offline-manyan-"));
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+  vi.stubEnv("CHISEL_MANYAN_CACHE", cache);
+  vi.stubEnv("CHISEL_MANYAN", undefined);
+  vi.stubGlobal("fetch", fetcher);
+  const warning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  try {
+    expect(await manyanBinary()).toBeUndefined();
+    expect(await manyanBinary()).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalled();
+  } finally { warning.mockRestore(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); await rm(cache, { recursive: true, force: true }); }
 });
 
 it("gives the same exact 64-bit counterexample with native and WASM", async () => {

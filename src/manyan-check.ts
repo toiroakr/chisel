@@ -45,7 +45,7 @@ export async function check(options: { source: string; config: string; onPrint?:
   const counts = { distinctStates: count(raw?.distinct), generatedStates: count(raw?.generated) };
   // The only PrintT observer Chisel emits is a graph edge, not arbitrary
   // user-provided stdout. Other diagnostics must not count as edges.
-  if (options.onPrint) for (const line of result.output.split("\n"))
+  if (options.onPrint) for (const line of result.output.split(/\r?\n/))
     if (/^<<-?\d+, <<-?\d+, "[A-Za-z]+">>, -?\d+>>$/.test(line)) options.onPrint(line);
   if (result.status === 0 && raw && raw.left === 0 && typeof raw.distinct === "number" && typeof raw.generated === "number")
     return { status: "success", ...counts };
