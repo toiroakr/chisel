@@ -12,6 +12,27 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 
+state_spec = importlib.util.spec_from_file_location("package_state", pathlib.Path(__file__).with_name("package-release-state.py"))
+state = importlib.util.module_from_spec(state_spec)
+state_spec.loader.exec_module(state)
+
+
+class PackageReleaseStateTests(unittest.TestCase):
+    def test_valid_absence_and_invalid_data_are_distinct(self):
+        self.assertEqual(state.classify([[]], "v1"), 10)
+        self.assertEqual(state.classify([[{"tag_name": "v1", "draft": True}]], "v1"), 10)
+        for bad in ({}, [], [None], [[{}]], [[{"tag_name": "v1", "draft": "false"}]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                state.classify(bad, "v1")
+
+    def test_immutable_and_unsafe_states(self):
+        good = {"tag_name": "v1", "draft": False, "immutable": True}
+        self.assertEqual(state.classify([[good]], "v1"), 0)
+        self.assertEqual(state.classify([[good], [good]], "v1"), 2)
+        self.assertEqual(state.classify([[{**good, "immutable": False}]], "v1"), 2)
+        self.assertEqual(state.classify([[{"tag_name": "v1", "draft": False}]], "v1"), 2)
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

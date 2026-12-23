@@ -57,15 +57,13 @@ jobs:
         run: |
           tag="v$(node -p "require('./package.json').version")"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
-          python - "$tag" "$RUNNER_TEMP/package-releases.json" <<'PYTHON'
-          import json, os, sys
-          tag, path = sys.argv[1:]
-          releases = [r for page in json.load(open(path)) for r in page if r["tag_name"] == tag and not r["draft"]]
-          if len(releases) > 1 or (releases and releases[0].get("immutable") is not True):
-              raise RuntimeError("Package release is not uniquely immutable")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print("present=" + str(bool(releases)).lower(), file=output)
-          PYTHON
+          if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" -ne 10 ]; then exit "$status"; fi
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -105,16 +103,7 @@ jobs:
           tag="v$(node -p "require('./package.json').version")"
           for lookup in {1..12}; do
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
-            if python - "$tag" "$RUNNER_TEMP/package-releases.json" <<'PYTHON'
-          import json, sys
-          tag, path = sys.argv[1:]
-          releases = [r for page in json.load(open(path)) for r in page if r["tag_name"] == tag and not r["draft"]]
-          if not releases:
-              sys.exit(1)
-          if len(releases) != 1 or releases[0].get("immutable") is not True:
-              sys.exit(2)
-          PYTHON
-            then
+            if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
               for attempt in {1..12}; do
                 if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
                 sleep 10
@@ -122,7 +111,7 @@ jobs:
               exit 1
             else
               status=$?
-              if [ "$status" -ne 1 ]; then exit "$status"; fi
+              if [ "$status" -ne 10 ]; then exit "$status"; fi
               if [ "$PACKAGE_PUBLISHED" != true ]; then
                 echo "No package release for $tag yet"
                 exit 0
