@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { domainOf } from "../src/domain.js";
 import { valuesOf } from "../src/verification.js";
 
 it("lists negative zero only when requested", () => {
@@ -21,4 +22,13 @@ it("omits negative zero recursively from finite structured values", () => {
   const signed = valuesOf(schema, { negativeZero: true });
   expect(signed.some(value => Object.is(value.direct, -0))).toBe(true);
   expect(signed.some(value => Object.is(value.nested[0], -0))).toBe(true);
+});
+
+it("keeps negative zero recursively for checking domains of non-integer numbers", () => {
+  const schema = c.object({ direct: c.number(), nested: c.array(c.number()).min(1).max(1) });
+  const ordinary = domainOf(schema, 100);
+  expect(ordinary.values.some((value: any) => Object.is(value.direct, -0) || Object.is(value.nested[0], -0))).toBe(false);
+  const signed = domainOf(schema, 100, [], { signedZero: true });
+  expect(signed.values.some((value: any) => Object.is(value.direct, -0))).toBe(true);
+  expect(signed.values.some((value: any) => Object.is(value.nested[0], -0))).toBe(true);
 });

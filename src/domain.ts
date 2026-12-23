@@ -148,6 +148,9 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       for (const value of local) if (isRational(value)) values.push(value, value.plus(new Rational(1n)), value.minus(new Rational(1n)));
     } else if (current.kind === "integer" || current.kind === "number") {
       values.push(-2, -1, 0, 1, 2);
+      // Checking consumers distinguish the two IEEE zeroes. Add the negative
+      // representative before refinements and products so nested numbers keep it too.
+      if (options.signedZero) values.push(-0);
       for (const value of local) if (typeof value === "number" && Number.isFinite(value)) values.push(value, value - 1, value + 1, value / 2);
     } else if (current.kind === "jsDate") {
       // Two dates read by one rule (a value read twice, a time against a deadline) need every order they can stand in, so each point comes with its neighbours a millisecond and a day either side; the product over the fields then holds before, equal and after.
