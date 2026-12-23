@@ -74,5 +74,8 @@ compatible cache; a cache miss cannot fetch upstream files offline. Manyan
 can fall back to WASM, and Z3 can use an explicitly configured CHISEL_Z3 or PATH
 executable. Recheck signatures,
 attestations, and digests using the correct published manifest before staging a
-cache from another host. SBOMs will have their own exact-artifact attestations;
-an inventory of sources alone is not proof of a complete linked SBOM.
+cache from another host. Exact-artifact SBOM attestations are a separate
+follow-up requirement, not a control provided by this workflow. Until those
+attestations are implemented and verified for a particular artifact, do not
+treat an SBOM signature as available evidence. An inventory of sources alone
+is not proof of a complete linked SBOM.
