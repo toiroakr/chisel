@@ -112,7 +112,7 @@ def check_runtime_evidence(root, arch, map_text, notices):
     runtime = INVENTORY["runtime"]
     fingerprint = runtime_map_fingerprint(map_text)
     if fingerprint != runtime["mapSymbols"][arch]:
-        raise RuntimeError("Direct CRT or Zig runtime map symbols changed")
+        raise RuntimeError(f"Direct CRT or Zig runtime map symbols changed: expected={runtime['mapSymbols'][arch]}, actual={fingerprint}")
     for source, expected in runtime["sourceSha256"].items():
         if hashlib.sha256((root / source).read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"Audited runtime source changed: {source}")
@@ -137,6 +137,8 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
     result = subprocess.run([sys.executable, "-m", "ziglang", "lld-link", *args],
                             cwd=work, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     trace = result.stdout.decode("utf-8")
+    (directory / "driver.log").write_text(driver_log)
+    (directory / "link.trace").write_text(trace)
     verify(work / replay, target)
     if (work / original).read_bytes() != (work / replay).read_bytes():
         raise RuntimeError("Audited relink differs from original build")
@@ -150,9 +152,9 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
         raise RuntimeError("Selected-source notice file does not match pinned source blocks")
     if not map_path.is_file() or not map_path.stat().st_size:
         raise RuntimeError("Missing link map evidence")
-    runtime_symbols = check_runtime_evidence(root, arch, map_path.read_text(), notice_path.parent)
-    (directory / "driver.log").write_text(driver_log)
-    (directory / "link.trace").write_text(trace)
+    map_text = map_path.read_text()
+    (directory / "runtime-symbols.json").write_text(json.dumps(runtime_map_symbols(map_text), sort_keys=True, indent=2) + "\n")
+    runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
     evidence = {
         "binarySha256": target["sha256"],
         "mapSha256": hashlib.sha256(map_path.read_bytes()).hexdigest(),

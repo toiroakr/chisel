@@ -65,6 +65,15 @@ jobs:
           if-no-files-found: error
           overwrite: true # Actions artifacts only, not GitHub release assets
           retention-days: 7
+      # Preserve audit diagnostics without treating failed evidence as verified.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: manyan-link-audit-failure-${{ matrix.replica }}
+          path: ${{ runner.temp }}/manyan-link-audit
+          if-no-files-found: warn
+          overwrite: true # Actions artifacts only
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.replica == 'a'
         with:
