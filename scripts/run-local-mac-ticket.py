@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Execute an approved queue ticket only inside a disposable, credential-free Mac VM."""
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+import pathlib
+import platform
+import signal
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+spec = importlib.util.spec_from_file_location("queue", pathlib.Path(__file__).with_name("local-mac-worker.py"))
+queue = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(queue)
+NODE_VERSION = "v26.15.0"
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def public_api(path):
+    url = f"https://api.github.com/repos/{queue.REPO}/{path}"
+    req = urllib.request.Request(url, headers={"User-Agent": "chisel-local-mac-ticket", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        return json.loads(response.read(10 * 1024 * 1024))
+
+
+def revalidate(ticket, api=public_api):
+    comment = api(f"issues/comments/{ticket['request_id']}")
+    if comment.get("issue_url") != f"https://api.github.com/repos/{queue.REPO}/issues/{queue.ISSUE}":
+        raise ValueError("Wrong queue issue")
+    if queue.parse_request(comment, {ticket["request_id"]}) != ticket:
+        raise ValueError("Request no longer equals approved ticket")
+    for page in range(1, 101):
+        batch = api(f"issues/{queue.ISSUE}/comments?per_page=100&page={page}")
+        if not isinstance(batch, list) or any(queue.superseded(c, ticket["request_id"]) for c in batch):
+            raise ValueError("Malformed queue or superseded request")
+        if len(batch) < 100:
+            break
+    else:
+        raise ValueError("Issue queue pagination limit")
+    queue.validate_remote(ticket, api(f"pulls/{ticket['pr']}"),
+                          api("git/ref/heads/main"), api(f"git/commits/{ticket['merge']}"))
+
+
+def sandbox_env(home, toolchain):
+    """Not a sandbox by itself: the operator must supply a separate disposable VM."""
+    return {
+        "PATH": str(toolchain) + ":/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(home), "TMPDIR": str(home), "CI": "true",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/usr/bin/false",
+        "GIT_SSH_COMMAND": "/usr/bin/false", "NPM_CONFIG_USERCONFIG": "/dev/null",
+        "NPM_CONFIG_GLOBALCONFIG": "/dev/null", "NPM_CONFIG_CACHE": str(home / "npm-cache"),
+        "CHISEL_MANYAN_CACHE": str(home / "manyan-cache"),
+        "CHISEL_Z3_CACHE": str(home / "z3-cache"),
+    }
+
+
+def run_step(command, cwd, env, logs, entries, label, timeout=1200):
+    path = logs / f"{label}.log"
+    started = now()
+    timed_out = False
+    with path.open("xb") as stream:
+        proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            status = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(proc.pid, signal.SIGKILL)
+            status = proc.wait()
+    entries.append({"step": label, "started": started, "finished": now(),
+                    "exit": status, "timed_out": timed_out,
+                    "log_sha256": queue.digest(path.read_bytes())})
+    if status != 0 or timed_out:
+        raise RuntimeError(f"Step failed: {label}")
+    return path.read_text(errors="replace").strip()
+
+
+def execute(ticket, toolchain, results):
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise ValueError("Exact ARM64 Mac VM required; no Rosetta or Linux substitution")
+    revalidate(ticket)
+    # An existing result directory is never overwritten or reused.
+    results.mkdir(mode=0o700, parents=False, exist_ok=False)
+    entries = []
+    report = {"ticket": ticket, "started": now(), "platform": platform.platform(),
+              "architecture": platform.machine(), "steps": entries, "status": "failed",
+              "isolation": "operator-confirmed disposable credential-free VM; not independently attested"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="chisel-mac-ticket-") as tmp:
+            root = pathlib.Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            env = sandbox_env(home, toolchain)
+            git = "/usr/bin/git"
+            node = str(toolchain / "node")
+            npm = str(toolchain / "npm")
+            step = lambda cmd, label, timeout=1200: run_step(cmd, checkout, env, results, entries, label, timeout)
+            if step([node, "-v"], "node", 30) != NODE_VERSION:
+                raise ValueError("Wrong Node version")
+            report["node"] = NODE_VERSION
+            report["npm"] = step([npm, "-v"], "npm", 30)
+            step([git, "init"], "git-init", 30)
+            step([git, "config", "core.hooksPath", "/dev/null"], "git-no-hooks", 30)
+            step([git, "fetch", "--no-tags", "--depth=2", f"https://github.com/{queue.REPO}.git",
+                  f"refs/pull/{ticket['pr']}/merge"], "git-fetch", 180)
+            if step([git, "rev-parse", "FETCH_HEAD"], "git-head", 30) != ticket["merge"]:
+                raise ValueError("Fetched merge is not approved SHA")
+            if step([git, "show", "-s", "--format=%P", "FETCH_HEAD"], "git-parents", 30).split() != [ticket["base"], ticket["head"]]:
+                raise ValueError("Merge parents differ")
+            step([git, "checkout", "--detach", ticket["merge"]], "git-checkout", 120)
+            report["tree"] = step([git, "rev-parse", "HEAD^{tree}"], "git-tree", 30)
+            revalidate(ticket)
+            step([npm, "ci"], "npm-ci")
+            step([npm, "run", "prepare:manyan"], "prepare-manyan")
+            vitest = [node, "node_modules/vitest/vitest.mjs", "run"]
+            step(vitest + ["test/native-manyan.test.ts"], "native-manyan")
+            if ticket["suite"] == "native-manyan-z3-macos-arm64":
+                binary = pathlib.Path(step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3"))
+                if not binary.is_absolute() or not binary.resolve().is_relative_to(home / "z3-cache"):
+                    raise ValueError("Unexpected managed Z3 path")
+                report["z3_sha256"] = queue.digest(binary.read_bytes())
+                step([str(binary), "-version"], "z3-version")
+                env["CHISEL_TEST_Z3"] = str(binary)
+                step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
+                empty_path = home / "no-local-z3"
+                empty_path.mkdir()
+                env["PATH"] = str(empty_path)
+                step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
+                      "examples/open-machine.spec.ts", "--backend", "smt"], "managed-z3-smoke")
+            revalidate(ticket)
+            report["status"] = "passed"
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        report["error"] = str(error)
+    finally:
+        report["finished"] = now()
+        (results / "result.json").write_bytes(queue.canonical(report))
+    return report["status"] == "passed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ticket", type=pathlib.Path, required=True)
+    parser.add_argument("--approved-ticket-sha256", required=True)
+    parser.add_argument("--toolchain-dir", type=pathlib.Path, required=True)
+    parser.add_argument("--results", type=pathlib.Path, required=True)
+    parser.add_argument("--confirm-disposable-mac-vm", action="store_true")
+    args = parser.parse_args()
+    if not args.confirm_disposable_mac_vm:
+        parser.error("Execution requires explicit disposable credential-free Mac VM confirmation")
+    raw = args.ticket.read_bytes()
+    if queue.digest(raw) != args.approved_ticket_sha256:
+        parser.error("Ticket digest does not match independent approval")
+    ticket = json.loads(raw)
+    queue.validate_ticket(ticket)
+    if raw != queue.canonical(ticket):
+        parser.error("Ticket is not canonical")
+    return 0 if execute(ticket, args.toolchain_dir.resolve(), args.results.resolve()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
