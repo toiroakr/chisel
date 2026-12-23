@@ -925,9 +925,9 @@ const proveMachineCommand = defineCommand({
     name: arg(z.string().optional(), { description: "The machine to prove" }),
     json: arg(z.boolean().default(false), { description: "Print the proof obligations as JSON" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for the proof" }),
-    backend: arg(z.enum(["auto", "tla", "lean", "smt"]).default("auto"), { description: "Proof backend (auto: finite Manyan, then Lean; smt: native Z3; tla is an alias for auto)" }),
+    backend: arg(z.enum(["auto", "tla", "lean", "smt"]).default("auto"), { description: "Proof backend (auto: finite Manyan, configured Z3, then Lean; smt: native Z3; tla is an alias for auto)" }),
     lean: arg(z.string().optional(), { description: "The lean executable for universal proofs (default: $CHISEL_LEAN, else lean on the path)" }),
-    z3: arg(z.string().optional(), { description: "The Z3 executable for SMT proofs (default: $CHISEL_Z3, else z3 on the path)" }),
+    z3: arg(z.string().optional(), { description: "The Z3 executable for SMT proofs (default: $CHISEL_Z3, PATH, or managed download on Linux/macOS)" }),
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);

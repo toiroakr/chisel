@@ -1,0 +1,139 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import manifest from "./z3-assets.json" with { type: "json" };
+
+export const z3Version = manifest.version;
+export interface Z3Target {
+  readonly url: string;
+  readonly archiveSize: number;
+  readonly archiveHash: string;
+  readonly binarySize: number;
+  readonly binaryHash: string;
+  readonly member: string;
+  readonly executable: string;
+}
+export function z3Target(platform = process.platform, arch = process.arch): Z3Target | undefined {
+  return (manifest.targets as Readonly<Record<string, Z3Target>>)[`${platform}-${arch}`];
+}
+export function z3Cache(): string {
+  if (process.env.CHISEL_Z3_CACHE !== undefined) return resolve(process.env.CHISEL_Z3_CACHE);
+  const base = process.platform === "win32" ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
+    : process.platform === "darwin" ? join(homedir(), "Library", "Caches")
+    : process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return resolve(base, "chisel", "z3");
+}
+const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+// Read exactly one member of the pinned, digest-verified wheel. Never extract
+// archive paths or other contents (in particular, no Python code).
+export function extractZ3(archive: Buffer, target: Z3Target): Buffer {
+  if (archive.length !== target.archiveSize || sha(archive) !== target.archiveHash) throw new Error("Z3 archive checksum mismatch");
+  // The pinned wheels use the ordinary ZIP format with no archive comment.
+  const end = archive.length - 22;
+  if (end < 0 || archive.readUInt32LE(end) !== 0x06054b50 ||
+      archive.readUInt16LE(end + 4) !== 0 || archive.readUInt16LE(end + 6) !== 0 ||
+      archive.readUInt16LE(end + 8) !== archive.readUInt16LE(end + 10) ||
+      archive.readUInt16LE(end + 20) !== 0) throw new Error("Invalid Z3 ZIP directory");
+  const start = archive.readUInt32LE(end + 16);
+  if (start + archive.readUInt32LE(end + 12) !== end) throw new Error("Invalid Z3 ZIP directory size");
+  let answer: Buffer | undefined;
+  let at = start;
+  for (let i = 0; i < archive.readUInt16LE(end + 10); i++) {
+    if (at + 46 > end || archive.readUInt32LE(at) !== 0x02014b50) throw new Error("Invalid Z3 ZIP entry");
+    const nameLength = archive.readUInt16LE(at + 28);
+    const next = at + 46 + nameLength + archive.readUInt16LE(at + 30) + archive.readUInt16LE(at + 32);
+    if (next > end) throw new Error("Invalid Z3 ZIP entry size");
+    const name = archive.toString("utf8", at + 46, at + 46 + nameLength);
+    if (name === target.member) {
+      const method = archive.readUInt16LE(at + 10);
+      const compressed = archive.readUInt32LE(at + 20);
+      const size = archive.readUInt32LE(at + 24);
+      const offset = archive.readUInt32LE(at + 42);
+      if (answer !== undefined || archive.readUInt16LE(at + 8) & 1 || size !== target.binarySize ||
+          offset + 30 > start || archive.readUInt32LE(offset) !== 0x04034b50 ||
+          archive.readUInt16LE(offset + 8) !== method) throw new Error("Invalid Z3 binary entry");
+      const localName = archive.readUInt16LE(offset + 26);
+      const data = offset + 30 + localName + archive.readUInt16LE(offset + 28);
+      if (data + compressed > start || archive.toString("utf8", offset + 30, offset + 30 + localName) !== name) throw new Error("Invalid Z3 ZIP data");
+      const bytes = archive.subarray(data, data + compressed);
+      answer = method === 0 ? bytes : method === 8 ? inflateRawSync(bytes, { maxOutputLength: target.binarySize }) : undefined;
+      if (answer === undefined || answer.length !== target.binarySize || sha(answer) !== target.binaryHash) throw new Error("Z3 executable checksum mismatch");
+    }
+    at = next;
+  }
+  if (at !== end || answer === undefined) throw new Error("Missing Z3 executable");
+  return answer;
+}
+
+function binaryPath(target: Z3Target, cache: string, key: string): string {
+  return join(cache, z3Version, key, target.executable);
+}
+async function verified(path: string, target: Z3Target): Promise<boolean> {
+  try {
+    const contents = await readFile(path);
+    return contents.length === target.binarySize && sha(contents) === target.binaryHash;
+  } catch { return false; }
+}
+export async function prepareZ3(options: {
+  target?: Z3Target; key?: string; cache?: string; fetcher?: typeof fetch; signal?: AbortSignal;
+} = {}): Promise<string | undefined> {
+  const target = options.target ?? z3Target();
+  if (!target) return undefined;
+  const cache = options.cache ?? z3Cache();
+  const key = options.key ?? `${process.platform}-${process.arch}`;
+  const binary = binaryPath(target, cache, key);
+  const root = join(cache, z3Version);
+  const directory = join(root, key);
+  options.signal?.throwIfAborted();
+  if (await verified(binary, target)) { await chmod(binary, 0o755); return binary; }
+  const response = await (options.fetcher ?? fetch)(target.url, { signal: options.signal ?? AbortSignal.timeout(30000) });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Z3 download: HTTP ${response.status}`);
+  }
+  const archive = Buffer.alloc(target.archiveSize);
+  const reader = response.body.getReader();
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.length > archive.length) { await reader.cancel(); throw new Error("Z3 archive exceeds pinned size"); }
+      archive.set(value, length);
+      length += value.length;
+    }
+  } finally { reader.releaseLock(); }
+  if (length !== archive.length) throw new Error("Incomplete Z3 archive download");
+  const bytes = extractZ3(archive, target);
+  options.signal?.throwIfAborted();
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const stage = await mkdtemp(join(root, ".stage-"));
+  try {
+    await writeFile(join(stage, target.executable), bytes, { mode: 0o755 });
+    options.signal?.throwIfAborted();
+    try { await rename(stage, directory); }
+    catch (error) {
+      if (!await verified(binary, target)) throw new Error(`Invalid Z3 cache at ${directory}; remove it and retry`, { cause: error });
+    }
+    if (!await verified(binary, target)) throw new Error("Z3 cache failed verification");
+    return binary;
+  } finally { await rm(stage, { recursive: true, force: true }); }
+}
+
+export async function localZ3(): Promise<string | undefined> {
+  if (process.env.CHISEL_Z3 !== undefined) return process.env.CHISEL_Z3;
+  for (const directory of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    const candidate = resolve(directory, process.platform === "win32" ? "z3.exe" : "z3");
+    try { await access(candidate, constants.X_OK); return candidate; } catch { /* try next */ }
+  }
+  const target = z3Target();
+  if (target) {
+    const binary = binaryPath(target, z3Cache(), `${process.platform}-${process.arch}`);
+    if (await verified(binary, target)) { await chmod(binary, 0o755); return binary; }
+  }
+  return undefined;
+}

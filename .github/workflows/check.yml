@@ -60,9 +60,13 @@ jobs:
       - run: npx vitest run test/native-manyan.test.ts
 
   smt:
-    name: Native Z3 induction
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: Native Z3 induction (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -71,13 +75,16 @@ jobs:
         with:
           node-version: "26.15.0"
       - run: npm ci
-      - name: Install pinned native Z3
+      - name: Download and verify managed native Z3
         run: |
-          python -m venv "$RUNNER_TEMP/z3"
-          "$RUNNER_TEMP/z3/bin/python" -m pip install --require-hashes -r scripts/z3-requirements.txt
-          "$RUNNER_TEMP/z3/bin/z3" -version
-          echo "CHISEL_TEST_Z3=$RUNNER_TEMP/z3/bin/z3" >> "$GITHUB_ENV"
-      - run: npx vitest run test/prove-smt.test.ts
+          export CHISEL_Z3_CACHE="$RUNNER_TEMP/chisel-z3"
+          binary=$(node --import tsx scripts/prepare-z3.ts)
+          "$binary" -version
+          echo "CHISEL_Z3_CACHE=$CHISEL_Z3_CACHE" >> "$GITHUB_ENV"
+          echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
+      - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
+      - name: Prove using the managed executable without configuring its path
+        run: node --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
 
   changeset:
     name: Changeset validity

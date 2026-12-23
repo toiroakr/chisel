@@ -9,11 +9,12 @@ import { INT64_MIN, INT64_MAX } from "./exact.js";
 import { execFile } from "node:child_process";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
+import { localZ3, prepareZ3 } from "./z3-download.js";
 
 type Schema = { readonly kind: string; readonly [key: string]: any };
 type Kind = "integer" | "int64" | "boolean" | "text" | "null";
 type Scalar = { readonly kind: Kind; readonly text: string };
-type Value = Scalar | { readonly kind: "object"; readonly fields: ReadonlyMap<string, Value> };
+type Value = Scalar | { readonly kind: "object"; readonly fields: ReadonlyMap<string, Value> } | { readonly kind: "array"; readonly length: string; readonly elements: readonly Value[] };
 type Plan = { readonly name: string; readonly query: string };
 type Result = { readonly status: "proved" | "undetermined"; readonly reason?: string };
 class Refusal extends Error {}
@@ -30,14 +31,44 @@ const integer = (value: number | bigint): string => {
 const range = (text: string, low: number | bigint, high: number | bigint) => and([call("<=", integer(low), text), call("<=", text, integer(high))]);
 const safe = (text: string) => range(text, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 const scalar = (kind: Kind, text: string): Scalar => ({ kind, text });
-const asScalar = (value: Value): Scalar => value.kind === "object" ? refuse() : value;
+const asScalar = (value: Value): Scalar => value.kind === "object" || value.kind === "array" ? refuse() : value;
 const numeric = (value: Scalar) => value.kind === "integer" || value.kind === "int64";
-const shape = (schema: Schema): Readonly<Record<string, Schema>> => schema.shape;
+const shape = (schema: Schema): Readonly<Record<string, Schema>> => {
+  if (Object.hasOwn(schema.shape, "__proto__")) return refuse();
+  return schema.shape;
+};
+function arrayBound(schema: Schema): number {
+  const bounds: number[] = [];
+  for (const rule of schema.invariants as readonly Rule[] ?? []) {
+    if (rule.kind !== "compare" || (rule.operator !== "<=" && rule.operator !== "==") ||
+        !isTerm(rule.left) || typeof rule.right !== "number" || !Number.isSafeInteger(rule.right) || rule.right < 0) continue;
+    const term = termData(rule.left);
+    if (term.kind === "position" && term.path.length === 0 && term.measure === "length") bounds.push(rule.right);
+  }
+  const bound = Math.min(...bounds);
+  // Keep expansion bounded; unbounded arrays require a different encoding.
+  return bound <= 16 ? bound : refuse();
+}
+function variantsOf(schema: Schema): readonly [string, Schema][] {
+  const variants = Object.entries(schema.variants as Record<string, Schema>);
+  if (["#input", "__proto__"].includes(schema.discriminant) || variants.length === 0 ||
+      variants.some(([tag, payload]) => tag !== tag.normalize("NFC") || payload.kind !== "object" || Object.hasOwn(shape(payload), schema.discriminant))) return refuse();
+  // A shared layout must represent every alternative, not merely the first.
+  // Variable-capacity fields and nested variants have different layouts.
+  const scalarLayout = (schema: Schema): boolean => schema.kind === "object"
+    ? Object.values(shape(schema)).every(scalarLayout)
+    : ["integer", "int64", "boolean", "enum", "literal"].includes(schema.kind);
+  if (variants.some(([, payload]) => !scalarLayout(payload))) return refuse();
+  const keys = Object.keys(shape(variants[0]![1]));
+  if (variants.some(([, payload]) => Object.keys(shape(payload)).length !== keys.length || keys.some(key => !Object.hasOwn(shape(payload), key)))) return refuse();
+  return variants;
+}
 
 class Lowering {
   readonly declarations: string[] = [];
   readonly strings = new Map<string, number>();
   private next = 0;
+  private variantTags = false;
   // These are runtime arithmetic safety conditions, not assumptions about the
   // output. A guarded branch contributes its own conditions to the theorem.
   safety: string[] = [];
@@ -50,6 +81,7 @@ class Lowering {
       // Text is used only for enum/literal equality, never ordering or raw
       // strings. NFC equality of the known constants is exact.
       const key = value.normalize("NFC");
+      if (this.variantTags && key !== value) return refuse(); // variant tags use exact equality during parsing
       if (!this.strings.has(key)) this.strings.set(key, this.strings.size);
       return scalar("text", String(this.strings.get(key)));
     }
@@ -58,22 +90,35 @@ class Lowering {
   }
 
   fresh(schema: Schema): Value {
+    if (schema.kind === "array") {
+      const bound = arrayBound(schema);
+      const len = asScalar(this.fresh({ kind: "integer" })).text;
+      return { kind: "array", length: len, elements: Array.from({ length: bound }, () => this.fresh(schema.element)) };
+    }
+    if (schema.kind === "variants") {
+      this.variantTags = true;
+      const variants = variantsOf(schema);
+      const payload = this.fresh(variants[0]![1]);
+      if (payload.kind !== "object") return refuse();
+      return { kind: "object", fields: new Map([[schema.discriminant, this.fresh({ kind: "enum" })], ...payload.fields]) };
+    }
     if (schema.kind === "object") return { kind: "object", fields: new Map(Object.entries(shape(schema)).map(([key, child]) => [key, this.fresh(child)])) };
     const kind: Kind = schema.kind === "literal" ? this.literal(schema.value).kind
       : schema.kind === "enum" ? "text"
       : schema.kind === "integer" || schema.kind === "int64" || schema.kind === "boolean" ? schema.kind : refuse();
+    if (this.next >= 2048) return refuse();
     const text = `v${this.next++}`;
     this.declarations.push(`(declare-const ${text} ${kind === "boolean" ? "Bool" : "Int"})`);
     return scalar(kind, text);
   }
 
   place(scope: Value, path: readonly string[], measure: string): Value {
-    if (measure !== "value") return refuse();
     for (const key of path) {
       if (scope.kind !== "object") return refuse();
       scope = scope.fields.get(key) ?? refuse();
     }
-    return scope;
+    if (measure === "length" && scope.kind === "array") return scalar("integer", scope.length);
+    return measure === "value" ? scope : refuse();
   }
 
   expression(value: unknown, scope: Value): Value {
@@ -113,6 +158,10 @@ class Lowering {
       return this.choose(guard, yes, no);
     }
     if (node !== undefined) return refuse();
+    if (Array.isArray(value)) {
+      if (value.length > 16) return refuse();
+      return { kind: "array", length: integer(value.length), elements: Array.from(value, entry => this.expression(entry, scope)) };
+    }
     if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
       return { kind: "object", fields: new Map(Object.entries(value).map(([key, entry]) => [key, this.expression(entry, scope)])) };
     }
@@ -120,6 +169,12 @@ class Lowering {
   }
 
   choose(guard: string, yes: Value, no: Value): Value {
+    if (yes.kind === "array") {
+      if (no.kind !== "array") return refuse();
+      return { kind: "array", length: call("ite", guard, yes.length, no.length),
+        elements: Array.from({ length: Math.max(yes.elements.length, no.elements.length) }, (_, i) =>
+          yes.elements[i] === undefined ? no.elements[i]! : no.elements[i] === undefined ? yes.elements[i]! : this.choose(guard, yes.elements[i]!, no.elements[i]!)) };
+    }
     if (yes.kind === "object") {
       if (no.kind !== "object" || no.fields.size !== yes.fields.size) return refuse();
       return { kind: "object", fields: new Map([...yes.fields].map(([key, item]) => [key, this.choose(guard, item, no.fields.get(key) ?? refuse())])) };
@@ -147,6 +202,25 @@ class Lowering {
         }
         return rule.kind === "and" ? and(parts) : or(parts);
       }
+      case "all": case "any": {
+        if (!isTerm(rule.of)) return refuse();
+        const array = this.expression(rule.of, scope);
+        if (array.kind !== "array") return refuse();
+        const parts: string[] = [];
+        for (const [i, element] of array.elements.entries()) {
+          const outer = this.safety;
+          this.safety = [];
+          const inner = { kind: "object" as const, fields: new Map([...(scope.kind === "object" ? scope.fields : []), [rule.element, element]]) };
+          const term = this.rule(rule.each, inner);
+          const guarded = this.safety;
+          this.safety = outer;
+          const present = call("<", integer(i), array.length);
+          const path = rule.kind === "all" ? and(parts) : not(or(parts));
+          this.safety.push(implies(and([present, path]), and(guarded)));
+          parts.push(rule.kind === "all" ? implies(present, term) : and([present, term]));
+        }
+        return rule.kind === "all" ? and(parts) : or(parts);
+      }
       case "not": return not(this.rule(rule.rule, scope));
       case "compare": {
         // Rule operands are read as terms or literal values, not interpreted model expressions.
@@ -164,6 +238,40 @@ class Lowering {
 
   promise(schema: Schema, value: Value): string {
     const rules = (schema.invariants as readonly Rule[] | undefined ?? []).map(rule => this.rule(rule, value));
+    if (schema.kind === "array") {
+      if (value.kind !== "array") return refuse();
+      arrayBound(schema);
+      const elements = value.elements.map((element, i) => {
+        const outer = this.safety;
+        this.safety = [];
+        const contract = this.promise(schema.element, element);
+        const guarded = this.safety;
+        this.safety = outer;
+        const present = call("<", integer(i), value.length);
+        this.safety.push(implies(present, and(guarded)));
+        return implies(present, contract);
+      });
+      return and([...rules, range(value.length, 0, value.elements.length), ...elements]);
+    }
+    if (schema.kind === "variants") {
+      if (value.kind !== "object") return refuse();
+      const tag = asScalar(value.fields.get(schema.discriminant) ?? refuse());
+      if (tag.kind !== "text") return refuse();
+      const fields = new Map(value.fields);
+      fields.delete(schema.discriminant);
+      const payload = { kind: "object" as const, fields };
+      const cases = variantsOf(schema).map(([name, variant]) => {
+        const selected = call("=", tag.text, this.literal(name).text);
+        const outer = this.safety;
+        this.safety = [];
+        const contract = this.promise(variant, payload);
+        const guarded = this.safety;
+        this.safety = outer;
+        this.safety.push(implies(selected, and(guarded)));
+        return and([selected, contract]);
+      });
+      return and([...rules, or(cases)]);
+    }
     if (schema.kind === "object") {
       if (value.kind !== "object" || value.fields.size !== Object.keys(shape(schema)).length) return refuse();
       return and([...rules, ...Object.entries(shape(schema)).map(([key, child]) => this.promise(child, value.fields.get(key) ?? refuse()))]);
@@ -245,7 +353,7 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
   }));
 }
 
-export type Z3Request = { readonly kind: "z3-native"; readonly id: number; readonly query: string; readonly binary: string; readonly timeout: number };
+export type Z3Request = { readonly kind: "z3-native"; readonly id: number; readonly query: string; readonly binary?: string; readonly timeout: number };
 type Z3Response = { readonly kind: "z3-native-result"; readonly id: number; readonly result?: string; readonly error?: string };
 
 // The timeout is enforced by both Z3 and the parent OS process. Bounded
@@ -253,10 +361,17 @@ type Z3Response = { readonly kind: "z3-native-result"; readonly id: number; read
 // from being mistaken for an UNSAT proof.
 export async function executeZ3(request: Omit<Z3Request, "kind" | "id">, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
+  const deadline = performance.now() + request.timeout;
+  const downloadSignal = AbortSignal.timeout(request.timeout);
+  const combined = signal ? AbortSignal.any([signal, downloadSignal]) : downloadSignal;
+  const binary = request.binary ?? await localZ3() ?? await prepareZ3({ signal: combined });
+  if (binary === undefined) throw new Error("No managed Z3 binary for this platform; set CHISEL_Z3 or install z3 on PATH");
+  combined.throwIfAborted();
+  const timeout = Math.max(1, Math.floor(deadline - performance.now()));
   let closed = Promise.resolve();
   const result = new Promise<string>((resolve, reject) => {
-    const child = execFile(request.binary, ["-in", "-smt2"], {
-      signal, timeout: request.timeout, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+    const child = execFile(binary, ["-in", "-smt2"], {
+      signal: combined, timeout, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (error) { reject(error); return; }
       const answer = stdout.trim();
@@ -265,14 +380,14 @@ export async function executeZ3(request: Omit<Z3Request, "kind" | "id">, signal?
     });
     closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     child.stdin?.on("error", () => {});
-    child.stdin?.end(`(set-option :timeout ${request.timeout})\n${request.query}\n(check-sat)\n`);
+    child.stdin?.end(`(set-option :timeout ${timeout})\n${request.query}\n(check-sat)\n`);
   });
   return result.finally(() => closed);
 }
 
 let sequence = 0;
-async function native(query: string, binary: string, timeout: number): Promise<string> {
-  const request = { query, binary, timeout };
+async function native(query: string, binary: string | undefined, timeout: number): Promise<string> {
+  const request = { query, ...(binary === undefined ? {} : { binary }), timeout };
   if (isMainThread || workerData?.manyanNativeBroker !== true || !parentPort) return executeZ3(request);
   const port = parentPort;
   const id = sequence++;
@@ -288,18 +403,18 @@ async function native(query: string, binary: string, timeout: number): Promise<s
   });
 }
 
-// Explicitly selected native backend. No npm dependency, installation hook,
-// download, or change to the default Manyan/Lean proof selection.
-export async function proveMachineSmt<State, Command>(specification: MachineSpecification<State, Command>, timeoutMs = 30000, binary = process.env.CHISEL_Z3 ?? "z3"): Promise<Result | undefined> {
+// The explicit SMT backend can provision Z3 lazily; no installation hook or npm dependency.
+export async function proveMachineSmt<State, Command>(specification: MachineSpecification<State, Command>, timeoutMs = 30000, binary?: string): Promise<Result | undefined> {
   let plans: Plan[];
   try { plans = plansFor(specification); } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
   const timeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 2_147_483_647) : 30000;
   const deadline = performance.now() + timeout;
   try {
+    const chosen = binary ?? await localZ3();
     for (const plan of plans) {
       const remaining = Math.floor(deadline - performance.now());
       if (remaining < 1) return { status: "undetermined", reason: "Z3 proof timed out" };
-      const verdict = await native(plan.query, binary, remaining);
+      const verdict = await native(plan.query, chosen, remaining);
       if (verdict !== "unsat") return { status: "undetermined", reason: `${plan.name}: Z3 returned ${verdict === "sat" ? "sat (a possible counterexample)" : "unknown"}` };
     }
     return { status: "proved" };

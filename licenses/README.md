@@ -7,3 +7,9 @@ accompany the executable and are included in the npm package.
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
 - Zig source and license: https://github.com/ziglang/zig/tree/0.15.2
 - MinGW-w64 sources and per-file notices shipped in Zig: https://github.com/ziglang/zig/tree/0.15.2/lib/libc/mingw
+
+## Z3 native executable
+
+The managed Z3 5.5.0 CLI is extracted from official platform wheels. See
+[Z3 source](https://github.com/Z3Prover/z3/tree/z3-5.5.0) and
+[z3.txt](z3.txt) for its MIT license. Only the native CLI is extracted.
