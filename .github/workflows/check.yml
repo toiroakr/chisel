@@ -58,6 +58,17 @@ jobs:
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
+      - name: Exercise native Windows solver cancellation and timeout
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CHISEL_TEST_Z3_FIXTURE = $fixture
+          npx vitest run test/windows-z3-process.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   smt:
     name: Native Z3 induction (${{ matrix.os }})
