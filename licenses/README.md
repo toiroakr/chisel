@@ -3,12 +3,15 @@
 ## Windows Manyan executable
 
 Chisel builds the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
-using the Zig 0.15.2 C compiler and its MinGW-w64 runtime. These notices
-accompany the executable and are included in the npm package.
+using the Zig 0.17.1 C compiler and its MinGW-w64 runtime. These notices
+accompany the executable and are included in the npm package. The original
+source is checksum-verified before applying the single non-SEH setjmp compatibility
+change recorded in `scripts/build-manyan-windows.py` and `src/manyan-windows.json`.
+The `zig.2` release does not replace any `zig.1` asset.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
-- Zig source and license: https://github.com/ziglang/zig/tree/0.15.2
-- MinGW-w64 sources and per-file notices shipped in Zig: https://github.com/ziglang/zig/tree/0.15.2/lib/libc/mingw
+- Zig source and license: https://github.com/ziglang/zig/tree/0.17.1
+- MinGW-w64 sources and per-file notices shipped in Zig: https://github.com/ziglang/zig/tree/0.17.1/lib/libc/mingw
 
 ## Z3 native executable
 
