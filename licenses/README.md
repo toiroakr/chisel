@@ -1,4 +1,6 @@
-# Notices for the downloaded Windows Manyan executable
+# Notices for downloaded native executables
+
+## Windows Manyan executable
 
 Chisel builds the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
 using the Zig 0.15.2 C compiler and its MinGW-w64 runtime. These notices

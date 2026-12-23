@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -120,15 +120,20 @@ export async function prepareZ3(options: {
       if (!await verified(binary, target)) throw new Error(`Invalid Z3 cache at ${directory}; remove it and retry`, { cause: error });
     }
     if (!await verified(binary, target)) throw new Error("Z3 cache failed verification");
+    await chmod(binary, 0o755);
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
 
 export async function localZ3(): Promise<string | undefined> {
   if (process.env.CHISEL_Z3 !== undefined) return process.env.CHISEL_Z3;
-  for (const directory of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    const candidate = resolve(directory, process.platform === "win32" ? "z3.exe" : "z3");
-    try { await access(candidate, constants.X_OK); return candidate; } catch { /* try next */ }
+  for (const directory of process.env.PATH === undefined ? [] : process.env.PATH.split(delimiter)) {
+    const candidate = resolve(directory || ".", process.platform === "win32" ? "z3.exe" : "z3");
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch { /* try next */ }
   }
   const target = z3Target();
   if (target) {

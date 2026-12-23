@@ -33,7 +33,7 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
   it("auto does not override a configured SMT counterexample with another engine", async () => {
     const machine = c.machine("wide auto unsafe", { state: c.int64(), command: c.boolean(), initial: [0n],
       update: state => ({ state: c.arithmetic("add", state, 1n) }) });
-    expect(await v.proveMachine(v.specifyMachine(machine), { backend: "auto", z3: z3!, ...noLean })).toMatchObject({ status: "undetermined" });
+    expect(await v.proveMachine(v.specifyMachine(machine), { backend: "auto", z3: z3!, ...noLean })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
   }, 30_000);
 
   it("does not prove an unguarded increment across the upper boundary, even if the initial value is small", async () => {
