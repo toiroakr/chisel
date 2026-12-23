@@ -22,9 +22,12 @@ The native scan does not infer an upstream compiler's version from the Python
 wrapper's package identity. For Zig versions without a confirmed upstream
 commit in the audit, only the pinned ziglang distribution is queried. Inlined
 runtime code and headers require separate source/notice/advisory review. Adding
-or updating a pinned native artifact also requires the independent builds,
-native execution, release digest and attestation checks described in the
-notices. The scan is not release authorization.
+or updating a Chisel-published Windows native artifact also requires the independent
+builds, native execution, release digest and attestation checks described in the
+notices. For upstream Unix downloads, check the pinned upstream release identity,
+archive and extracted binary digests, applicable notices and native execution;
+do not imply that Chisel produced an upstream attestation. The scan is not release
+authorization.
 
 ## Consumers
 
@@ -44,8 +47,10 @@ created those upstream signatures. Windows Z3 remains gated until the exact
 distribution is verified and its manifest is updated.
 
 The downloader checks the pinned archive/binary digests, including cache reuse.
-An offline environment must have a previously verified compatible cache; a
-cache miss cannot fetch upstream files offline. Recheck signatures,
+Offline use of a managed native executable requires a previously verified
+compatible cache; a cache miss cannot fetch upstream files offline. Manyan
+can fall back to WASM, and Z3 can use an explicitly configured CHISEL_Z3 or PATH
+executable. Recheck signatures,
 attestations, and digests using the correct published manifest before staging a
 cache from another host. SBOMs will have their own exact-artifact attestations;
 an inventory of sources alone is not proof of a complete linked SBOM.

@@ -11,13 +11,40 @@ from urllib.parse import urlsplit
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OSV = "https://api.osv.dev/v1/query"
 COMMIT = re.compile(r"[a-f0-9]{40}")
-PIN = re.compile(r"([a-zA-Z0-9_-]+)==([0-9]+(?:\.[0-9]+)+)(?:\s|$)")
+PIN = re.compile(r"([a-zA-Z0-9_-]+)==([0-9]+(?:\.[0-9]+)+)((?:\s+--hash=sha256:[a-f0-9]{64})+)")
+NPM_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+PYPI_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # Source tags resolved to commits independently of the advisory service.
 # Do not guess an upstream source commit for a new compiler/package release.
 SOURCE_COMMITS = {
     ("z3", "5.5.0"): "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c",
     ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
 }
+
+
+def pinned_requirements(path):
+    """Parse just the fully pinned, hashed syntax used by both input files."""
+    pending = ""
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            if pending:
+                raise ValueError(f"Interrupted build tool continuation: {path.name}")
+            continue
+        if line.endswith("\\"):
+            pending += line[:-1].rstrip() + " "
+            continue
+        logical = pending + line
+        pending = ""
+        match = PIN.fullmatch(logical)
+        if not match:
+            raise ValueError(f"Invalid hashed build tool pin: {path.name}")
+        hashes = match[3].split()
+        if len(hashes) != len(set(hashes)):
+            raise ValueError(f"Duplicate build tool hash: {path.name}")
+        yield match[1], match[2]
+    if pending:
+        raise ValueError(f"Unterminated build tool continuation: {path.name}")
 
 
 def identities(root):
@@ -27,8 +54,9 @@ def identities(root):
         if item not in results:
             results.append(item)
     def package(scope, ecosystem, name, version):
-        if not isinstance(version, str) or not version:
-            raise ValueError(f"Missing version: {name}")
+        pattern = NPM_VERSION if ecosystem == "npm" else PYPI_VERSION
+        if not isinstance(version, str) or not pattern.fullmatch(version):
+            raise ValueError(f"Missing or invalid version: {name}")
         add(scope, name, {"package": {"ecosystem": ecosystem, "name": name}, "version": version})
     def commit(scope, name, digest):
         if not isinstance(digest, str) or not COMMIT.fullmatch(digest):
@@ -64,14 +92,7 @@ def identities(root):
         raise ValueError("Windows Z3 builder version differs from the scanned Z3 pin")
     for requirements in ("zig-requirements.txt", "z3-windows-build-requirements.txt"):
         seen = set()
-        for line in (root / "scripts" / requirements).read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith(("#", "--hash=")):
-                continue
-            match = PIN.match(line)
-            if not match:
-                raise ValueError(f"Unexpected build tool pin in {requirements}")
-            name, version = match.groups()
+        for name, version in pinned_requirements(root / "scripts" / requirements):
             if name in seen:
                 raise ValueError(f"Duplicate build tool pin: {name}")
             seen.add(name)
@@ -136,7 +157,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=pathlib.Path, required=True)
     args = parser.parse_args()
-    report = scan(ROOT)
+    try:
+        report = scan(ROOT)
+    except (KeyError, TypeError, ValueError, OSError, SyntaxError) as exc:
+        report = [{"scope": "input", "name": "native pinned inputs", "query": {}, "error": str(exc)}]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({
         "service": OSV, "queries": report,
