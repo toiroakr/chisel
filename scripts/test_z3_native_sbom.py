@@ -41,22 +41,30 @@ class NativeSBOM(unittest.TestCase):
                 sbom.verify_notice_assets({}, {"licenses/notice.txt": expected})
 
     def test_scope_dependencies_binary_and_requirements_pin(self):
-        binary = b"fixture"
-        digest = hashlib.sha256(binary).hexdigest()
-        with patch.dict(sbom.BUILD.PINNED, {"x64": (len(binary), digest)}):
-            args = (binary, "x64", ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", sbom.REQUIREMENTS_SHA)
-            result = sbom.document(*args)
-            self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
-            self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")["versionInfo"], "0.15.2")
-            self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-CMake")["versionInfo"], "4.5.1")
-            self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Ninja")["versionInfo"], "1.13.2")
-            self.assertTrue(all(p["licenseConcluded"] == "NOASSERTION" for p in result["packages"]))
-            with self.assertRaisesRegex(ValueError, "build requirements"):
-                sbom.document(*args[:-1], "0"*64)
-            with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
-                sbom.document(b"changed", *args[1:])
-            with self.assertRaisesRegex(ValueError, "unexpected system DLL"):
-                sbom.document(binary, "x64", ["private.dll"], *args[3:])
+        self.assertEqual(sbom.BUILD.PINNED["x64"], (34695680, "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0"))
+        self.assertEqual(sbom.BUILD.PINNED["arm64"], (32656896, "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0"))
+        for arch, binary, digest in (
+            ("x64", b'fixture-x64', "d9185110e1e3e76d1397534f8af0e63b10e064d7bb2a121a56929ea2de3140f5"),
+            ("arm64", b'fixture-arm64', "554a93c77f0a4d50fabbdc3ed7bd01638f092ce082f2d54d866d659d662bfd77"),
+        ):
+            with self.subTest(arch=arch):
+                with patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}):
+                    args = (binary, arch, ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", sbom.REQUIREMENTS_SHA)
+                    result = sbom.document(*args)
+                    self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
+                    self.assertEqual(result["files"][0]["fileName"], "./z3-5.5.0-windows-"+arch+".exe")
+                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")["versionInfo"], "0.15.2")
+                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-CMake")["versionInfo"], "4.5.1")
+                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Ninja")["versionInfo"], "1.13.2")
+                    self.assertTrue(all(p["licenseConcluded"] == "NOASSERTION" for p in result["packages"]))
+                    with self.assertRaisesRegex(ValueError, "build requirements"):
+                        sbom.document(*args[:-1], "0"*64)
+                    with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
+                        sbom.document(b"changed", *args[1:])
+                    with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
+                        sbom.document(binary, "arm64" if arch == "x64" else "x64", *args[2:])
+                    with self.assertRaisesRegex(ValueError, "unexpected system DLL"):
+                        sbom.document(binary, arch, ["private.dll"], *args[3:])
 
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}

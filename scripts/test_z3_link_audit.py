@@ -36,6 +36,8 @@ class AuditTests(unittest.TestCase):
         paths = sorted(f"src/lib/object-{n}.cpp.obj" for n in range(904))
         fingerprint = hashlib.sha256(json.dumps(paths, separators=(",", ":")).encode()).hexdigest()
         self.addCleanup(patch.stopall)
+        self.assertEqual(audit.EXPECTED_SOURCE_OBJECTS_SHA256,
+                         "91439b592b0c3b96e2170216360fab8f34bd07ecd8d9fe9c30611aebb25610d6")
         patch.object(audit, "EXPECTED_SOURCE_OBJECTS_SHA256", fingerprint).start()
 
     def test_replay_only_changes_outputs_and_diagnostics(self):
