@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from manyan_header_audit import TARGET, check_reviewed_observation, dependency_paths, inventory
+from manyan_header_audit import TARGET, check_reviewed_observation, dependency_paths, inventory, render_observed_notices, verify_observed_notices
 
 
 class HeaderAuditTests(unittest.TestCase):
@@ -78,6 +78,57 @@ class HeaderAuditTests(unittest.TestCase):
                     v["toolchain"], altered["manyan-std.c"]["toolchain"] = altered["manyan-std.c"]["toolchain"], v["toolchain"]
                 with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError, "inventory changed"):
                     check_reviewed_observation("x64", altered)
+
+
+    def test_observed_comment_index_preserves_paths_and_rejects_changed_evidence(self):
+        units = {
+            "manyan.c": {"toolchain": {"a.h": {}}, "noticeObservations": [
+                {"paths": ["a.h"], "comment": "/* Copyright A */"}]},
+            "manyan-std.c": {"toolchain": {"b.h": {}}, "noticeObservations": [
+                {"paths": ["b.h"], "comment": "/* Copyright A */"}]},
+        }
+        digest = hashlib.sha256(json.dumps(units, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        observations = {
+            arch: {"arch": arch, "zigVersion": "0.17.1", "sourceCommit": "a" * 40,
+                   "binarySha256": subject,
+                   "compileFlags": ["-D__USE_MINGW_SETJMP_NON_SEH", "-target", target,
+                                    "-O2", "-std=c11", "-static", "-g0"],
+                   "translationUnits": copy.deepcopy(units)}
+            for arch, subject, target in (("x64", "b" * 64, "x86_64-windows-gnu"),
+                                         ("arm64", "c" * 64, "aarch64-windows-gnu"))
+        }
+        with patch("manyan_header_audit.REVIEWED_TRANSLATION_UNITS", {"x64": digest, "arm64": digest}), \
+             patch("manyan_header_audit.REVIEWED_SUBJECTS", {"x64": "b" * 64, "arm64": "c" * 64}):
+            result = render_observed_notices(observations)
+            self.assertEqual(result.count(b"/* Copyright A */"), 1)
+            self.assertIn(b"a.h [arm64/manyan.c, x64/manyan.c]", result)
+            self.assertIn(b"b.h [arm64/manyan-std.c, x64/manyan-std.c]", result)
+            with tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                for arch, evidence in observations.items():
+                    (directory / arch).mkdir()
+                    (directory / arch / "observed-headers.json").write_text(json.dumps(evidence))
+                index = directory / "index.txt"
+                index.write_bytes(result)
+                verify_observed_notices(directory, index, "a" * 40)
+                with self.assertRaisesRegex(RuntimeError, "expected workflow commit"):
+                    verify_observed_notices(directory, index, "f" * 40)
+                index.write_bytes(result + b"changed")
+                with self.assertRaisesRegex(RuntimeError, "index differs"):
+                    verify_observed_notices(directory, index)
+            for field, value in (("binarySha256", "d" * 64), ("zigVersion", "0.15.2"),
+                                 ("compileFlags", []), ("sourceCommit", "f" * 40),
+                                 ("arch", "arm64")):
+                altered = copy.deepcopy(observations)
+                altered["x64"][field] = value
+                with self.subTest(field=field), self.assertRaises(RuntimeError):
+                    render_observed_notices(altered)
+            with self.assertRaisesRegex(RuntimeError, "Both reviewed architectures"):
+                render_observed_notices({"x64": observations["x64"]})
+            altered = copy.deepcopy(observations)
+            altered["x64"]["translationUnits"]["manyan.c"]["noticeObservations"][0]["comment"] += "!"
+            with self.assertRaisesRegex(RuntimeError, "inventory changed"):
+                render_observed_notices(altered)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,2184 @@
+Windows Manyan / Zig 0.17.1: observed header comment blocks
+
+Candidate audit evidence, not a distribution notice bundle or legal conclusion.
+Extracted by a separate preprocessor dependency pass using original compile flags.
+Keyword-selected full comment blocks are deduplicated by exact text; paths are
+relative to the pinned Zig wheel lib directory. No retention or completeness claim.
+Do not use this index to replace the original files, licenses, or release assets.
+
+arm64 executable SHA-256: 1352fc909db8f6ea8b033b6abd3c06dd73136200603d6d4d0e1b0c49cd5ad5e1
+arm64 translation-unit fingerprint: 696ce72d2f19538c1993a3bc3fe96520639f4c7a53cb6ca566a14b2d7ed4ed50
+x64 executable SHA-256: 6886ad7067e68249eb80eafc53c2e907fa679c1ab80105264f68c26ed3a170ee
+x64 translation-unit fingerprint: f3d78c649b5803f1b39cd73bc1af6e52c579e9f866d9d15882310461b4daeb14
+
+Distinct observed comment blocks: 160
+
+========================================================================
+libc/include/any-windows-any/strings.h [arm64/manyan.c, x64/manyan.c]
+
+/*
+    File: strings.h
+    Copyright: Public Domain
+
+    This file is provided because non ANSI fuctions are described in string.h 
+    that belong in strings.h.  These functions are provided for in the OLDNAME
+    libraries.
+*/
+
+========================================================================
+libc/include/any-windows-any/pthread_compat.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/pthread_time.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/pthread_unistd.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*
+   Copyright (c) 2011-2016  mingw-w64 project
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+*/
+
+========================================================================
+libc/include/any-windows-any/pthread_signal.h [arm64/manyan.c, x64/manyan.c]
+
+/*
+   Copyright (c) 2013-2016  mingw-w64 project
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+*/
+
+========================================================================
+libc/include/any-windows-any/driverspecs.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*
+ * PROJECT:         ReactOS DDK
+ * COPYRIGHT:       This file is in the Public Domain.
+ * FILE:            driverspecs.h
+ * ABSTRACT:        This header stubs out Driver Verifier annotations to
+ *                  allow drivers using them to compile with our header set.
+ */
+
+========================================================================
+libc/include/any-windows-any/pthread_compat.h [arm64/manyan.c, x64/manyan.c]
+
+/*
+ * Parts of this library are derived by:
+ *
+ * Posix Threads library for Microsoft Windows
+ *
+ * Use at own risk, there is no implied warranty to this code.
+ * It uses undocumented features of Microsoft Windows that can change
+ * at any time in the future.
+ *
+ * (C) 2010 Lockless Inc.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without modification,
+ * are permitted provided that the following conditions are met:
+ *
+ *
+ *  * Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *  * Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *  * Neither the name of Lockless Inc. nor the names of its contributors may be
+ *    used to endorse or promote products derived from this software without
+ *    specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AN
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+ * INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+ * OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ * OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+========================================================================
+include/ia32intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/* ===-------- ia32intrin.h ---------------------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/vadefs.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/* ===-------- vadefs.h ---------------------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+libc/include/any-windows-any/stdarg.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/* As a special exception, if you include this header file into source
+   files compiled by GCC, this header file does not by itself cause
+   the resulting executable to be covered by the GNU General Public
+   License.  This exception does not however invalidate any other
+   reasons why the executable file might be covered by the GNU General
+   Public License.  */
+
+========================================================================
+libc/include/any-windows-any/stdarg.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/* Copyright (C) 1989, 1997, 1998, 1999, 2000 Free Software Foundation, Inc.
+
+This file is part of GCC.
+
+GCC is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2, or (at your option)
+any later version.
+
+GCC is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING.  If not, write to
+the Free Software Foundation, 51 Franklin Street, Fifth Floor,
+Boston, MA 02110-1301, USA.  */
+
+========================================================================
+libc/include/any-windows-any/stdint.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/* ISO C9x  7.18  Integer types <stdint.h>
+ * Based on ISO/IEC SC22/WG14 9899 Committee draft (SC22 N2794)
+ *
+ *  THIS SOFTWARE IS NOT COPYRIGHTED
+ *
+ *  Contributor: Danny Smith <danny_r_smith_2001@yahoo.co.nz>
+ *
+ *  This source code is offered for use in the public domain. You may
+ *  use, modify or distribute it freely.
+ *
+ *  This code is distributed in the hope that it will be useful but
+ *  WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
+ *  DISCLAIMED. This includes but is not limited to warranties of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ *  Date: 2000-12-02
+ */
+
+========================================================================
+libc/include/any-windows-any/getopt.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/**
+ * DISCLAIMER
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ *
+ * The mingw-w64 runtime package and its code is distributed in the hope that it 
+ * will be useful but WITHOUT ANY WARRANTY.  ALL WARRANTIES, EXPRESSED OR 
+ * IMPLIED ARE HEREBY DISCLAIMED.  This includes but is not limited to 
+ * warranties of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ */
+
+========================================================================
+libc/include/any-windows-any/corecrt_stdio_config.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the Wine project.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ */
+
+========================================================================
+libc/include/any-windows-any/_mingw.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/_mingw_mac.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/_mingw_secapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/_mingw_unicode.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/_timeval.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/concurrencysal.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/consoleapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/consoleapi2.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/consoleapi3.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/corecrt.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/corecrt_memory.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/corecrt_startup.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/corecrt_wctype.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/corecrt_wstdlib.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/crtdefs.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/ctype.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/direct.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/errno.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/excpt.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/fcntl.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/imm.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/inttypes.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/io.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/limits.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/malloc.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/math.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/mcx.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/poppack.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/process.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/psapi.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/psdk_inc/intrin-impl.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/pshpack1.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/pshpack2.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/pshpack4.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/pshpack8.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/reason.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sal.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sec_api/stdio_s.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sec_api/stdlib_s.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sec_api/stralign_s.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sec_api/string_s.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sec_api/sys/timeb_s.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/setjmp.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/signal.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/specstrings.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stddef.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stdint.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stdio.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stdlib.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stralign.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/string.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/strings.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/swprintf.inl [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sys/stat.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sys/timeb.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/sys/types.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/time.h [arm64/manyan.c, x64/manyan.c]
+libc/include/any-windows-any/tvout.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/unistd.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/vadefs.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/virtdisk.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/wincon.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/wincontypes.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/windows.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winerror.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/wingdi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winreg.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winsvc.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winver.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ */
+
+========================================================================
+libc/include/any-windows-any/apiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/apisetcconv.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/basetsd.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/bemapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/datetimeapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/debugapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/errhandlingapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/fibersapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/fileapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/fltwinerror.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/guiddef.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/handleapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/heapapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/interlockedapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/ioapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/jobapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/ktmtypes.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/libloaderapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/memoryapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/namedpipeapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/namespaceapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/processenv.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/processthreadsapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/processtopologyapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/profileapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/realtimeapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/securityappcontainer.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/securitybaseapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/stringapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/synchapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/sysinfoapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/systemtopologyapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/threadpoolapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/threadpoollegacyapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/timezoneapi.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/utilapiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winapifamily.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winbase.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/windef.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winnetwk.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winnls.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winnt.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/winuser.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/wnnc.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+libc/include/any-windows-any/wow64apiset.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/**
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER within this package.
+ */
+
+========================================================================
+libc/include/any-windows-any/sdkddkver.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/**
+ * sdkddkver.h: Version definitions for SDK and DDK. Originally
+ * from ReactOS PSDK/DDK, this file is in the public domain:
+ *
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ */
+
+========================================================================
+include/__stdarg___gnuc_va_list.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg___gnuc_va_list.h - Definition of __gnuc_va_list ---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stdarg___va_copy.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg___va_copy.h - Definition of __va_copy -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stdarg_header_macro.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg_header_macro.h ------------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stdarg_va_arg.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg_va_arg.h - Definitions of va_start, va_arg, va_end-------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stdarg_va_copy.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg_va_copy.h - Definition of va_copy------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stdarg_va_list.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stdarg_va_list.h - Definition of va_list -----------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_header_macro.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_header_macro.h ------------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_max_align_t.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_max_align_t.h - Definition of max_align_t ---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_null.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_null.h - Definition of NULL -----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_offsetof.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_offsetof.h - Definition of offsetof ---------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_ptrdiff_t.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_ptrdiff_t.h - Definition of ptrdiff_t -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_size_t.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_size_t.h - Definition of size_t -------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_wchar_t.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_wchar.h - Definition of wchar_t -------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__stddef_wint_t.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __stddef_wint.h - Definition of wint_t ---------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__wmmintrin_aes.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __wmmintrin_aes.h - AES intrinsics -------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/__wmmintrin_pclmul.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- __wmmintrin_pclmul.h - PCMUL intrinsics ---------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/adcintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- adcintrin.h - ADC intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/adxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- adxintrin.h - ADX intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/ammintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- ammintrin.h - SSE4a intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512minmaxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx10_2_512minmaxintrin.h - AVX10_2_512MINMAX intrinsics ---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512niintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx10_2_512niintrin.h - AVX10.2-512 new instruction intrinsics ---===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2copyintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx10_2copyintrin.h - AVX10.2 Copy intrinsics -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2niintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx10_2niintrin.h - AVX10.2 new instruction intrinsics -----------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx2intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx2intrin.h - AVX2 intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512dqintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512dqintrin.h - AVX512DQ intrinsics ---------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512fintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512fintrin.h - AVX512F intrinsics -----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlbitalgintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vlbitalgintrin.h - BITALG intrinsics -----------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlbwintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vlbwintrin.h - AVX512VL and AVX512BW intrinsics ------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlcdintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vlcdintrin.h - AVX512VL and AVX512CD intrinsics ------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vldqintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vldqintrin.h - AVX512VL and AVX512DQ intrinsics ------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vlintrin.h - AVX512VL intrinsics ---------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vpopcntdqvlintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avx512vpopcntdqintrin.h - AVX512VPOPCNTDQ intrinsics -------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- avxintrin.h - AVX intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/bmi2intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- bmi2intrin.h - BMI2 intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/bmiintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- bmiintrin.h - BMI intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/cetintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- cetintrin.h - CET intrinsic --------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/cldemoteintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- cldemoteintrin.h - CLDEMOTE intrinsic ----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/clflushoptintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- clflushoptintrin.h - CLFLUSHOPT intrinsic ------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/clwbintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- clwbintrin.h - CLWB intrinsic ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/crc32intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- crc32intrin.h - SSE4.2 Accumulate CRC32 intrinsics ---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/emmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- emmintrin.h - SSE2 intrinsics ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/f16cintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- f16cintrin.h - F16C intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/fma4intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- fma4intrin.h - FMA4 intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/fmaintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- fmaintrin.h - FMA intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/fxsrintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- fxsrintrin.h - FXSR intrinsic ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/immintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- immintrin.h - Intel intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/inttypes.h [arm64/manyan.c, x64/manyan.c]
+
+/*===---- inttypes.h - Standard header for integer printf macros ----------===*\
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+\*===----------------------------------------------------------------------===*/
+
+========================================================================
+include/limits.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- limits.h - Standard header for integer sizes --------------------===*\
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+\*===----------------------------------------------------------------------===*/
+
+========================================================================
+include/lwpintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- lwpintrin.h - LWP intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/lzcntintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- lzcntintrin.h - LZCNT intrinsics ---------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/mm_malloc.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- mm_malloc.h - Allocating and Freeing Aligned Memory Blocks -------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/mmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- mmintrin.h - MMX intrinsics --------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/mwaitxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- mwaitxintrin.h - MONITORX/MWAITX intrinsics ----------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/pconfigintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- pconfigintrin.h - X86 platform configuration ---------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/pkuintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- pkuintrin.h - PKU intrinsics -------------------------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/pmmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- pmmintrin.h - SSE3 intrinsics ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/popcntintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- popcntintrin.h - POPCNT intrinsics -------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/prfchiintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- prfchiintrin.h - PREFETCHI intrinsic -----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/prfchwintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- prfchwintrin.h - PREFETCHW intrinsic -----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/rdpruintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- rdpruintrin.h - RDPRU intrinsics ---------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/rdseedintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- rdseedintrin.h - RDSEED intrinsics -------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/rtmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- rtmintrin.h - RTM intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/sgxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- sgxintrin.h - X86 SGX intrinsics configuration -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/shaintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- shaintrin.h - SHA intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/smmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- smmintrin.h - SSE4 intrinsics ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/stdarg.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- stdarg.h - Variable argument handling ----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/stdatomic.h [arm64/manyan.c, x64/manyan.c]
+
+/*===---- stdatomic.h - Standard header for atomic types and operations -----===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/stddef.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- stddef.h - Basic type definitions --------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/stdint.h [arm64/manyan-std.c, arm64/manyan.c, x64/manyan-std.c, x64/manyan.c]
+
+/*===---- stdint.h - Standard header for sized integer types --------------===*\
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+\*===----------------------------------------------------------------------===*/
+
+========================================================================
+include/tbmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- tbmintrin.h - TBM intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/tmmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- tmmintrin.h - SSSE3 intrinsics -----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/wmmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- wmmintrin.h - AES intrinsics ------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/x86intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- x86intrin.h - X86 intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xmmintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xmmintrin.h - SSE intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xopintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xopintrin.h - XOP intrinsics -------------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xsavecintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xsavecintrin.h - XSAVEC intrinsic --------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xsaveintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xsaveintrin.h - XSAVE intrinsic ----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xsaveoptintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xsaveoptintrin.h - XSAVEOPT intrinsic ----------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xsavesintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xsavesintrin.h - XSAVES intrinsic --------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/xtestintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---- xtestintrin.h - XTEST intrinsic ----------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512satcvtdsintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----- avx10_2_512satcvtdsintrin.h - AVX10_2_512SATCVTDS intrinsics ----===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vpopcntdqintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----- avx512vpopcntdqintrin.h - AVX512VPOPCNTDQ intrinsics-------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/movrs_avx10_2_512intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----- movrs_avx10_2_512intrin.h - AVX10.2-512-MOVRS intrinsics --------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512satcvtintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------ avx10_2_512satcvtintrin.h - AVX10_2_512SATCVT intrinsics -------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlvp2intersectintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------ avx512vlvp2intersectintrin.h - VL VP2INTERSECT intrinsics ------===
+ *
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vp2intersectintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------- avx512vpintersectintrin.h - VP2INTERSECT intrinsics ------------===
+ *
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxmovrsintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------- amxmovrsintrin.h - AMX MOVRS intrinsics -*- C++ -*---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ * ===-------------------------------------------------------------------=== */
+
+========================================================================
+include/avx10_2minmaxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------- avx10_2minmaxintrin.h - AVX10_2MINMAX intrinsics -------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avxvnniint8intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------- avxvnniint8intrin.h - AVXVNNIINT8 intrinsics -----------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxcomplexintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------- amxcomplexintrin.h - AMXCOMPLEX intrinsics -*- C++ -*---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512convertintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------- avx10_2_512convertintrin.h - AVX10_2_512CONVERT -------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlbf16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------- avx512vlbf16intrin.h - AVX512_BF16 intrinsics ---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/movrs_avx10_2intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------- movrs_avx10_2intrin.h - AVX10.2-MOVRS intrinsics ------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlfp16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---------- avx512vlfp16intrin.h - AVX512-FP16 intrinsics --------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2_512bf16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------- avx10_2_512bf16intrin.h - AVX10-BF16 intrinsics ---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2satcvtdsintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------- avx10_2satcvtdsintrin.h - AVX512SATCVTDS intrinsics --------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2satcvtintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------- avx10_2satcvtintrin.h - AVX10_2SATCVT intrinsics ----------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512fp16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------- avx512fp16intrin.h - AVX512-FP16 intrinsics ---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avxvnniint16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------- avxvnniint16intrin.h - AVXVNNIINT16 intrinsics-------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512bf16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------ avx512bf16intrin.h - AVX512_BF16 intrinsics --------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/ptwriteintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------ ptwriteintrin.h - PTWRITE intrinsic --------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/vpclmulqdqintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------ vpclmulqdqintrin.h - VPCLMULQDQ intrinsics ---------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxfp16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- amxfp16intrin.h - AMX_FP16 intrinsics -*- C++ -*---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxfp8intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- amxfp8intrin.h - AMX intrinsics -*- C++ -*----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxtf32intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- amxtf32intrin.h - AMX_TF32 intrinsics -*- C++ -*---------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512bitalgintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512bitalgintrin.h - BITALG intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512bwintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512bwintrin.h - AVX512BW intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512cdintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512cdintrin.h - AVX512CD intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512ifmaintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512ifmaintrin.h - IFMA intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512ifmavlintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512ifmavlintrin.h - IFMA intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vbmi2intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vbmi2intrin.h - VBMI2 intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vbmiintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vbmiintrin.h - VBMI intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vbmivlintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vbmivlintrin.h - VBMI intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlvbmi2intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vlvbmi2intrin.h - VBMI2 intrinsics -----------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vlvnniintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vlvnniintrin.h - VNNI intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx512vnniintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- avx512vnniintrin.h - VNNI intrinsics ------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/invpcidintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- invpcidintrin.h - INVPCID intrinsic ---------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/tsxldtrkintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------- tsxldtrkintrin.h - tsxldtrk intrinsics ------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2bf16intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------------- avx10_2bf16intrin.h - AVX10-BF16 intrinsics ------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avxneconvertintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------------- avxneconvertintrin.h - AVXNECONVERT --------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/wbnoinvdintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------------- wbnoinvdintrin.h - wbnoinvd intrinsic-------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- amxintrin.h - AMX intrinsics -*- C/C++ -*---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avx10_2convertintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- avx10_2convertintrin.h - AVX10_2CONVERT ---------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/avxvnniintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- avxvnniintrin.h - VNNI intrinsics --------------------===
+ *
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/cmpccxaddintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- cmpccxaddintrin.h - CMPCCXADD intrinsics--------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/serializeintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- serializeintrin.h - serialize intrinsics --------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/sha512intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- sha512intrin.h - SHA512 intrinsics -----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/sm4evexintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- sm4evexintrin.h - SM4 EVEX intrinsics -----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/sm4intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- sm4intrin.h - SM4 intrinsics -----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/usermsrintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- usermsrintrin.h - USERMSR intrinsics -----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/x86gprintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------- x86gprintrin.h - X86 GPR intrinsics ------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/hresetintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---------------- hresetintrin.h - HRESET intrinsics -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/movrsintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===---------------- movrsintrin.h - MOVRS intrinsics ----------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===----------------------------------------------------------------------===*/
+
+========================================================================
+include/avxifmaintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------- avxifmaintrin.h - IFMA intrinsics -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/gfniintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------- gfniintrin.h - GFNI intrinsics ----------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/keylockerintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------- keylockerintrin.h - KL Intrinsics -------------------===
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/enqcmdintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------------ enqcmdintrin.h - enqcmd intrinsics -----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/uintrintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------------ uintrintrin.h - UINTR intrinsics -------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/vaesintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------------ vaesintrin.h - VAES intrinsics ---------------------===
+ *
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/sm3intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===-------------------- sm3intrin.h - SM3 intrinsics ---------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/amxavx512intrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===--------------------- amxavx512intrin.h - AMXAVX512 --------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===------------------------------------------------------------------------===
+ */
+
+========================================================================
+include/clzerointrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------------- clzerointrin.h - CLZERO ----------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/raointintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------------- raointintrin.h - RAOINT ------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/waitpkgintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===----------------------- waitpkgintrin.h - WAITPKG --------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+========================================================================
+include/movdirintrin.h [x64/manyan-std.c, x64/manyan.c]
+
+/*===------------------------- movdirintrin.h ------------------------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+

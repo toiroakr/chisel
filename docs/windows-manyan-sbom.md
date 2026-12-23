@@ -163,3 +163,13 @@ Those require separate notice/retention review even though the link trace
 did not select a winpthreads archive member. Do not treat an observed header
 as proof that the whole file was linked, or an absent archive member as proof
 that no header content was retained. The header fingerprint is not legal clearance.
+
+The checked-in [observed comment index](audit/windows-manyan-observed-header-comments.txt)
+retains the exact matched comment blocks and every architecture, translation-unit
+and toolchain-relative path association from the reviewed observations. The
+read-only PR comparison checks the index against both architectures. The
+publication comparison checks it against both matching independent replicas
+before native execution and signing. The index is audit evidence,
+not a replacement for source files, applicable full license texts, or the
+separate redistribution review; it is not an additional historical release
+asset and does not change the downloader pins.
