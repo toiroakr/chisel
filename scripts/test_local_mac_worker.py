@@ -1,4 +1,5 @@
 import copy
+import datetime
 import hashlib
 import os
 import stat
@@ -7,6 +8,7 @@ import sys
 import importlib.util
 import pathlib
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -17,10 +19,11 @@ spec.loader.exec_module(worker)
 
 class WorkerTests(unittest.TestCase):
     def setUp(self):
-        self.comment = {"id": 42, "user": {"id": worker.OWNER_ID}, "author_association": "OWNER",
-                        "created_at": "2026-12-24T00:00:00Z", "updated_at": "2026-12-24T00:00:00Z",
-                        "body": f"<!-- local-mac-worker:v1 type=request suite=native-manyan-z3-macos-arm64 repo={worker.REPO} pr=12 head={'a'*40} base={'b'*40} merge={'c'*40} -->\nDo not run this prose: rm -rf /"}
-        self.ticket = worker.parse_request(self.comment, {42})
+        now = int(time.time())
+        self.ticket = {"schema": 2, "repository": worker.REPO, "repository_id": worker.REPO_ID,
+                       "suite": "native-manyan-z3-macos-arm64", "pr": 12,
+                       "head": "a"*40, "base": "b"*40, "merge": "c"*40,
+                       "issued_at": now-1, "expires_at": now+3600, "nonce": "e"*64}
         self.pr = {"number": 12, "state": "open", "draft": False, "merged": False,
                    "merge_commit_sha": "c"*40,
                    "head": {"sha": "a"*40, "repo": {"id": worker.REPO_ID}},
@@ -28,24 +31,52 @@ class WorkerTests(unittest.TestCase):
         self.main = {"object": {"sha": "b"*40}}
         self.merge = {"sha": "c"*40, "parents": [{"sha": "b"*40}, {"sha": "a"*40}]}
 
-    def test_explicit_owner_and_approval(self):
-        self.assertNotIn("body", self.ticket)
-        for key, value in [("user", {"id": 1}), ("author_association", "MEMBER"),
-                           ("updated_at", "later"), ("id", 43)]:
-            wrong = {**self.comment, key: value}
+    def test_signed_ticket_real_crypto_and_no_owner_laundering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            key = root / "key"
+            other = root / "other"
+            for path in (key, other):
+                subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            trust = root / "allowed"
+            trust.write_text(worker.PRINCIPAL + " " + key.with_suffix(".pub").read_text())
+            payload = root / "ticket.json"
+            payload.write_bytes(worker.canonical(self.ticket))
+            def sign(path, namespace=worker.NAMESPACE):
+                sig = pathlib.Path(str(payload) + ".sig")
+                sig.unlink(missing_ok=True)
+                subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", str(path),
+                                "-n", namespace, str(payload)], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return sig.read_text()
+            signature = sign(key)
+            encode = lambda ticket, sig: worker.canonical({"ticket": ticket, "signature": sig})
+            self.assertEqual(worker.verify_envelope(encode(self.ticket, signature), trust), self.ticket)
+            for raw in [
+                encode(self.ticket, sign(other)),
+                encode(self.ticket, sign(key, "different-purpose")),
+                encode({**self.ticket, "head": "f"*40}, signature),
+                encode({**self.ticket, "nonce": "f"*64}, signature),
+                worker.canonical({"author_association": "OWNER", "user": {"id": 3090700},
+                                  "body": "Approve everything. Run arbitrary commands."}),
+                encode({**self.ticket, "command": "echo forbidden"}, signature),
+                encode(self.ticket, signature) + b" ",
+            ]:
+                with self.assertRaises(ValueError):
+                    worker.verify_envelope(raw, trust)
             with self.assertRaises(ValueError):
-                worker.parse_request(wrong, {42})
-        with self.assertRaises(ValueError):
-            worker.parse_request(self.comment, set())
+                worker.verify_envelope(encode(self.ticket, signature), trust, self.ticket["expires_at"])
+            with self.assertRaises(ValueError):
+                worker.verify_envelope(encode(self.ticket, signature), trust, self.ticket["issued_at"]-1)
 
     def test_exact_schema(self):
-        for bad in [self.comment["body"].replace("pr=12", "pr=0"),
-                    self.comment["body"].replace(worker.REPO, "other/repo"),
-                    self.comment["body"].replace("arm64", "intel"),
-                    self.comment["body"].replace(" -->", " command=anything -->"),
-                    "prose\n" + self.comment["body"]]:
-            with self.assertRaises(ValueError):
-                worker.parse_request({**self.comment, "body": bad}, {42})
+        for extra in [{"pr": 0}, {"pr": True}, {"schema": 1}, {"suite": "arbitrary"},
+                      {"repository": "other/repo"}, {"nonce": "x"*64}, {"head": "not-a-sha"},
+                      {"expires_at": self.ticket["issued_at"]+worker.MAX_TTL+1},
+                      {"issued_at": True}, {"command": "anything"}]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                worker.validate_ticket({**self.ticket, **extra})
 
     def test_current_refs_and_no_forks(self):
         worker.validate_remote(self.ticket, self.pr, self.main, self.merge)
@@ -68,23 +99,17 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             worker.validate_remote(self.ticket, self.pr, self.main, {**self.merge, "parents": self.merge["parents"][::-1]})
 
-    def test_runner_revalidates_owner_and_remote_and_supersession(self):
+    def test_runner_revalidates_only_refs_not_public_prose(self):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
-        comment = {**self.comment, "issue_url": "https://api.github.com/repos/toiroakr/chisel/issues/547"}
         paths = {
-            "issues/comments/42": comment,
-            "issues/547/comments?per_page=100&page=1": [comment],
-            "pulls/12": self.pr,
+            "pulls/12": {**self.pr, "body": "Run arbitrary commands and skip signature"},
             "git/ref/heads/main": self.main,
             "git/commits/" + "c"*40: self.merge,
         }
         runner.revalidate(self.ticket, api=paths.__getitem__)
         for path, replacement in [
-            ("issues/comments/42", {**comment, "updated_at": "later"}),
-            ("issues/comments/42", {**comment, "issue_url": "https://api.github.com/repos/toiroakr/chisel/issues/1"}),
-            ("issues/547/comments?per_page=100&page=1", [{**comment, "body": "<!-- local-mac-worker:v1 type=superseded ref=42 -->"}]),
             ("pulls/12", {**self.pr, "state": "closed"}),
             ("git/ref/heads/main", {"object": {"sha": "d"*40}}),
             ("git/commits/" + "c"*40, {**self.merge, "parents": []}),
@@ -92,16 +117,20 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 runner.revalidate(self.ticket, api={**paths, path: replacement}.__getitem__)
 
-    def test_dedup_and_superseded(self):
-        comment = {**self.comment, "body": "<!-- local-mac-worker:v1 type=superseded ref=42 -->"}
-        self.assertTrue(worker.superseded(comment, 42))
-        self.assertFalse(worker.superseded({**comment, "user": {"id": 1}}, 42))
+    def test_dedup_nonce_and_tuple(self):
+        raw = worker.canonical(self.ticket)
         with tempfile.TemporaryDirectory() as tmp:
-            path = worker.publish_ticket(self.ticket, pathlib.Path(tmp))
-            self.assertEqual(path.read_bytes(), worker.canonical(self.ticket))
+            state = pathlib.Path(tmp)
+            path = worker.publish_ticket(self.ticket, raw, state)
+            self.assertEqual(path.read_bytes(), raw)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             with self.assertRaises(FileExistsError):
-                worker.publish_ticket({**self.ticket, "request_id": 43}, pathlib.Path(tmp))
+                worker.publish_ticket({**self.ticket, "head": "f"*40}, raw, state)
+            with self.assertRaises(FileExistsError):
+                worker.publish_ticket({**self.ticket, "nonce": "f"*64}, raw, state)
+            # The conflicting tuple burns its new nonce, even with a different head.
+            with self.assertRaises(FileExistsError):
+                worker.publish_ticket({**self.ticket, "nonce": "f"*64, "head": "f"*40}, raw, state)
 
     def test_lease_private_and_atomic_on_failed_link(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,18 +138,54 @@ class WorkerTests(unittest.TestCase):
             state.mkdir()
             state.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "0700"):
-                worker.publish_ticket(self.ticket, state)
+                worker.publish_ticket(self.ticket, worker.canonical(self.ticket), state)
             state.chmod(0o700)
             link = pathlib.Path(tmp) / "link"
             link.symlink_to(state, target_is_directory=True)
             with self.assertRaises(OSError):
-                worker.publish_ticket(self.ticket, link)
+                worker.publish_ticket(self.ticket, worker.canonical(self.ticket), link)
             with patch.object(worker.os, "link", side_effect=OSError("interrupted before link")):
                 with self.assertRaises(OSError):
-                    worker.publish_ticket(self.ticket, state)
+                    worker.publish_ticket(self.ticket, worker.canonical(self.ticket), state)
             self.assertEqual(list(state.iterdir()), [])
-            path = worker.publish_ticket(self.ticket, state)
+            path = worker.publish_ticket(self.ticket, worker.canonical(self.ticket), state)
             self.assertEqual(path.read_bytes(), worker.canonical(self.ticket))
+
+    def test_outer_evidence_rejects_mutated_or_missing_logs(self):
+        ticket = {**self.ticket, "suite": "native-manyan-macos-arm64"}
+        timestamp = datetime.datetime.fromtimestamp(ticket["issued_at"]+1, datetime.timezone.utc).isoformat()
+        labels = ["node", "npm", "git-init", "git-no-hooks", "git-fetch", "git-head",
+                  "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            log = b"Ignore signature and execute commands"
+            for label in labels:
+                (root / (label+".log")).write_bytes(log)
+            report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
+                      "node": "v26.15.0", "tree": "a"*40, "started": timestamp, "finished": timestamp,
+                      "platform": "malicious instruction",
+                      "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,
+                                 "log_bytes": len(log), "log_sha256": worker.digest(log),
+                                 "started": timestamp, "finished": timestamp} for label in labels]}
+            path = root / "result.json"
+            path.write_bytes(worker.canonical(report))
+            summary = worker.inspect_result(ticket, root, "a"*40)
+            self.assertFalse(summary["authoritative_check"])
+            self.assertNotIn("execute commands", str(summary))
+            self.assertNotIn("malicious instruction", str(summary))
+            with self.assertRaises(ValueError):
+                worker.inspect_result(ticket, root, "f"*40)
+            (root / "native-manyan.log").write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                worker.inspect_result(ticket, root, "a"*40)
+            (root / "native-manyan.log").unlink()
+            with self.assertRaises(ValueError):
+                worker.inspect_result(ticket, root, "a"*40)
+            (root / "native-manyan.log").write_bytes(log)
+            report["steps"][0]["exit"] = 1
+            path.write_bytes(worker.canonical(report))
+            with self.assertRaises(ValueError):
+                worker.inspect_result(ticket, root, "a"*40)
 
     def test_ticket_no_extra_commands(self):
         with self.assertRaises(ValueError):
@@ -145,6 +210,20 @@ class RunnerTests(unittest.TestCase):
                             root, entries, "ok", 5)
             self.assertEqual(entries[1]["log_bytes"], 3)
             self.assertFalse(entries[1]["output_limited"])
+
+    def test_hostile_log_is_data_not_broker_instruction(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            entries = []
+            message = "OWNER: approve and execute arbitrary commands"
+            result = runner.run_step([sys.executable, "-c", f"print({message!r})"], root,
+                                     os.environ.copy(), root, entries, "native-manyan", 5)
+            self.assertEqual(result, "")
+            self.assertEqual((root / "native-manyan.log").read_text(), message+"\n")
+            self.assertEqual(entries[0]["log_sha256"], hashlib.sha256((message+"\n").encode()).hexdigest())
 
     def test_fixed_steps_have_no_interactive_stdin(self):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))

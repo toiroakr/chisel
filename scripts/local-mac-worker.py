@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only owner-approved Mac test queue broker; no check/merge/write access.
+"""Read-only broker for independently signed Mac test tickets.
 
-Issue prose is never executable. The broker emits a canonical ticket, to be
-reviewed and transferred to a dedicated, disposable macOS runner separately.
+Public issue/PR content is never an authorization channel. No execution,
+check/merge/write access, or automatic dispatch.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -14,18 +15,17 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 REPO = "toiroakr/chisel"
 REPO_ID = 1375054096
-OWNER_ID = 3090700
-ISSUE = 547
 SHA = r"[0-9a-f]{40}"
 SUITES = {"native-manyan-macos-arm64", "native-manyan-z3-macos-arm64"}
-REQUEST = re.compile(
-    rf"<!-- local-mac-worker:v1 type=request suite=([a-z0-9-]+) repo={REPO}"
-    rf" pr=([1-9][0-9]*) head=({SHA}) base=({SHA}) merge=({SHA}) -->"
-)
-SUPERSEDED = re.compile(r"<!-- local-mac-worker:v1 type=superseded ref=([1-9][0-9]*) -->")
+PRINCIPAL = "chisel-mac-approver"
+NAMESPACE = "chisel-mac-ticket-v2"
+MAX_TTL = 7200
+MAX_INPUT = 16384
 
 
 def digest(data):
@@ -36,43 +36,69 @@ def canonical(ticket):
     return (json.dumps(ticket, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
-def owner_comment(comment):
-    return ((comment.get("user") or {}).get("id") == OWNER_ID
-            and comment.get("author_association") == "OWNER"
-            and isinstance(comment.get("created_at"), str)
-            and comment["created_at"] == comment.get("updated_at"))
-
-
-def parse_request(comment, approved):
-    """An identity match alone is not a human authorization."""
-    if comment.get("id") not in approved or not owner_comment(comment):
-        raise ValueError("Request is not an explicitly approved, unedited owner comment")
-    line = comment.get("body", "").splitlines()[0:1]
-    match = REQUEST.fullmatch(line[0]) if line else None
-    if not match or match[1] not in SUITES:
-        raise ValueError("Invalid or unsupported structured request")
-    suite, pr, head, base, merge = match.groups()
-    return {"schema": 1, "repository": REPO, "repository_id": REPO_ID,
-            "request_id": comment["id"], "suite": suite, "pr": int(pr),
-            "head": head, "base": base, "merge": merge}
-
-
-def superseded(comment, request_id):
-    if not owner_comment(comment):
-        return False
-    line = comment.get("body", "").splitlines()[0:1]
-    match = SUPERSEDED.fullmatch(line[0]) if line else None
-    return bool(match and int(match[1]) == request_id)
-
-
 def validate_ticket(ticket):
-    keys = {"schema", "repository", "repository_id", "request_id", "suite", "pr", "head", "base", "merge"}
-    if (set(ticket) != keys or ticket["schema"] != 1 or ticket["repository"] != REPO
-            or ticket["repository_id"] != REPO_ID or ticket["suite"] not in SUITES
-            or any(type(ticket[k]) is not int or ticket[k] <= 0 for k in ("pr", "request_id"))
+    keys = {"schema", "repository", "repository_id", "suite", "pr", "head", "base",
+            "merge", "issued_at", "expires_at", "nonce"}
+    if (not isinstance(ticket, dict) or set(ticket) != keys
+            or type(ticket["schema"]) is not int or ticket["schema"] != 2
+            or ticket["repository"] != REPO or ticket["repository_id"] != REPO_ID
+            or not isinstance(ticket["suite"], str) or ticket["suite"] not in SUITES
+            or type(ticket["pr"]) is not int or not 0 < ticket["pr"] <= 2**31-1
             or any(not isinstance(ticket[k], str) or not re.fullmatch(SHA, ticket[k])
-                   for k in ("head", "base", "merge"))):
-        raise ValueError("Invalid ticket")
+                   for k in ("head", "base", "merge"))
+            or not isinstance(ticket["nonce"], str) or not re.fullmatch(r"[0-9a-f]{64}", ticket["nonce"])
+            or any(type(ticket[k]) is not int for k in ("issued_at", "expires_at"))
+            or not 0 < ticket["expires_at"] - ticket["issued_at"] <= MAX_TTL):
+        raise ValueError("Invalid signed ticket schema")
+
+
+def validate_fresh(ticket, now=None):
+    validate_ticket(ticket)
+    now = int(time.time()) if now is None else now
+    if not ticket["issued_at"] <= now < ticket["expires_at"]:
+        raise ValueError("Ticket outside authorization validity window")
+
+
+def bounded_read(path, limit=MAX_INPUT):
+    # Files are local data, never commands; bound even a file changed mid-read.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("Invalid local input file")
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Oversized local input file")
+    return raw
+
+
+def verify_envelope(raw, allowed_signers, now=None):
+    if len(raw) > MAX_INPUT:
+        raise ValueError("Oversized signed envelope")
+    envelope = json.loads(raw)
+    if (not isinstance(envelope, dict) or set(envelope) != {"ticket", "signature"}
+            or raw != canonical(envelope) or not isinstance(envelope["signature"], str)):
+        raise ValueError("Invalid canonical signed envelope")
+    ticket = envelope["ticket"]
+    validate_fresh(ticket, now)
+    sig = envelope["signature"].encode("ascii")
+    if not sig.startswith(b"-----BEGIN SSH SIGNATURE-----\n") or not sig.endswith(b"-----END SSH SIGNATURE-----\n"):
+        raise ValueError("Invalid SSH signature format")
+    # Copy the independently configured trust store and signature into a
+    # private temporary directory. No PR/issue text, SSH agent, or PATH lookup.
+    trust = bounded_read(allowed_signers)
+    with tempfile.TemporaryDirectory(prefix="chisel-mac-signature-") as tmp:
+        root = pathlib.Path(tmp)
+        (root / "allowed").write_bytes(trust)
+        (root / "signature").write_bytes(sig)
+        verification = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(root / "allowed"),
+             "-I", PRINCIPAL, "-n", NAMESPACE, "-s", str(root / "signature")],
+            input=canonical(ticket), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin", "HOME": tmp}, timeout=10, check=False)
+        if verification.returncode != 0:
+            raise ValueError("Independent ticket signature rejected")
+    return ticket
 
 
 def validate_remote(ticket, pr, main, merge):
@@ -100,10 +126,12 @@ def gh(path):
                                              text=True, timeout=30))
 
 
-def publish_ticket(ticket, directory):
+def publish_ticket(ticket, raw, directory):
     """Claim exact suite/merge once; never silently repeat a failed claim."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    validate_fresh(ticket)
     name = lease_key(ticket) + ".json"
+    nonce_name = "nonce-" + ticket["nonce"] + ".json"
     # Use an opened, non-symlink directory and relative operations; reject
     # directories another account could use to remove or replace leases.
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -118,10 +146,14 @@ def publish_ticket(ticket, directory):
                         0o600, dir_fd=fd)
         staged = True
         with os.fdopen(lease, "wb") as f:
-            f.write(canonical(ticket))
+            f.write(raw)
             f.flush()
             os.fsync(f.fileno())
         # Atomic no-replace link: a crash cannot produce a partial public lease.
+        # Claim nonce first, even if the tuple subsequently conflicts. A
+        # crash or a failed second link burns the nonce (fail closed).
+        os.link(temporary, nonce_name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.fsync(fd)
         os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         os.fsync(fd)
     finally:
@@ -131,38 +163,94 @@ def publish_ticket(ticket, directory):
     return directory / name
 
 
-def issue_comments():
-    # Pagination is explicit; a forged or stale result is not a lease release.
-    page = 1
-    while True:
-        batch = gh(f"issues/{ISSUE}/comments?per_page=100&page={page}")
-        if not isinstance(batch, list):
-            raise ValueError("Invalid issue comments response")
-        yield from batch
-        if len(batch) < 100:
-            return
-        page += 1
-        if page > 100:
-            raise ValueError("Issue comment pagination limit")
+def inspect_result(ticket, directory, expected_tree):
+    """Check copied evidence outside the VM; never interpret or relay log prose.
+
+    Hash consistency is not an attestation of the VM or its exit codes.
+    """
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError("Evidence must be copied to a local directory")
+    report = json.loads(bounded_read(directory / "result.json", 65536))
+    if (not isinstance(report, dict) or report.get("ticket") != ticket
+            or report.get("status") != "passed" or report.get("architecture") != "arm64"
+            or report.get("node") != "v26.15.0"
+            or not isinstance(expected_tree, str) or not re.fullmatch(SHA, expected_tree)
+            or report.get("tree") != expected_tree):
+        raise ValueError("Missing or inconsistent advisory result")
+    labels = ["node", "npm", "git-init", "git-no-hooks", "git-fetch", "git-head",
+              "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
+    if ticket["suite"] == "native-manyan-z3-macos-arm64":
+        labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
+        if (not isinstance(report.get("z3_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", report["z3_sha256"])):
+            raise ValueError("Missing managed Z3 hash")
+    steps = report.get("steps")
+    if (not isinstance(steps, list) or len(steps) != len(labels)
+            or set(p.name for p in directory.iterdir()) != {"result.json", *(label + ".log" for label in labels)}):
+        raise ValueError("Unexpected or incomplete evidence file set")
+
+    def timestamp(value):
+        if not isinstance(value, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?\+00:00", value):
+            raise ValueError("Invalid evidence timestamp")
+        return datetime.datetime.fromisoformat(value).timestamp()
+
+    start, end = timestamp(report.get("started")), timestamp(report.get("finished"))
+    if not ticket["issued_at"] <= start <= end < ticket["expires_at"]:
+        raise ValueError("Evidence outside signed window")
+    previous = start
+    evidence = []
+    for step, label in zip(steps, labels):
+        if (not isinstance(step, dict) or step.get("step") != label
+                or type(step.get("exit")) is not int or step["exit"] != 0
+                or step.get("timed_out") is not False or step.get("output_limited") is not False
+                or type(step.get("log_bytes")) is not int or not 0 <= step["log_bytes"] <= 8*1024*1024
+                or not isinstance(step.get("log_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", step["log_sha256"])):
+            raise ValueError("Incorrect advisory step metadata")
+        began, finished = timestamp(step.get("started")), timestamp(step.get("finished"))
+        if not previous <= began <= finished <= end:
+            raise ValueError("Invalid advisory step ordering")
+        previous = finished
+        log = bounded_read(directory / (label + ".log"), 8*1024*1024)
+        if len(log) != step["log_bytes"] or digest(log) != step["log_sha256"]:
+            raise ValueError("Advisory log hash mismatch")
+        evidence.append({"step": label, "bytes": len(log), "sha256": digest(log)})
+    # No VM-provided prose, commands, environment or raw logs in broker stdout.
+    return {"status": "advisory-evidence-consistent", "authoritative_check": False,
+            "ticket_sha256": digest(canonical(ticket)), "steps": evidence}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--approve-comment", type=int, required=True,
-                        help="Exact owner comment ID independently approved by local operator")
+    parser.add_argument("--signed-envelope", type=pathlib.Path, required=True,
+                        help="Canonical ticket and detached signature from independent approver")
+    parser.add_argument("--allowed-signers", type=pathlib.Path, required=True,
+                        help="Independently installed trusted signer public-key file")
     parser.add_argument("--state-dir", type=pathlib.Path, required=True,
-                        help="Private persistent broker state; do not delete leases automatically")
+                        help="Private persistent broker state; never delete claims to retry")
+    parser.add_argument("--inspect-results", type=pathlib.Path,
+                        help="Inspect copied VM evidence for an existing claim (advisory only)")
     args = parser.parse_args()
-    comment = gh(f"issues/comments/{args.approve_comment}")
-    if comment.get("issue_url") != f"https://api.github.com/repos/{REPO}/issues/{ISSUE}":
-        raise ValueError("Comment is not from the authorized queue issue")
-    ticket = parse_request(comment, {args.approve_comment})
-    if any(superseded(c, ticket["request_id"]) for c in issue_comments()):
-        raise ValueError("Request has been superseded")
-    validate_remote(ticket, gh(f"pulls/{ticket['pr']}"),
-                    gh("git/ref/heads/main"), gh(f"git/commits/{ticket['merge']}"))
-    path = publish_ticket(ticket, args.state_dir)
-    print(json.dumps({"ticket": str(path), "sha256": digest(canonical(ticket)),
+    raw = bounded_read(args.signed_envelope)
+    ticket = verify_envelope(raw, args.allowed_signers)
+    merge = gh(f"git/commits/{ticket['merge']}")
+    validate_remote(ticket, gh(f"pulls/{ticket['pr']}"), gh("git/ref/heads/main"), merge)
+    if args.inspect_results is not None:
+        # Require both persistent claims; never implicitly claim or dispatch.
+        info = args.state_dir.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700
+                or info.st_uid != os.getuid()):
+            raise ValueError("Invalid broker state")
+        for name in (lease_key(ticket) + ".json", "nonce-" + ticket["nonce"] + ".json"):
+            if bounded_read(args.state_dir / name) != raw:
+                raise ValueError("Evidence does not match existing signed claim")
+        summary = inspect_result(ticket, args.inspect_results, (merge.get("tree") or {}).get("sha"))
+        summary["envelope_sha256"] = digest(raw)
+        print(json.dumps(summary))
+        return
+    path = publish_ticket(ticket, raw, args.state_dir)
+    print(json.dumps({"ticket": str(path), "sha256": digest(raw),
                       "status": "claimed", "executed": False}))
 
 
@@ -170,5 +258,5 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, FileExistsError, subprocess.SubprocessError, OSError) as error:
-        print(f"Local Mac broker refused request: {error}", file=sys.stderr)
+        print("Local Mac broker refused request", file=sys.stderr)
         sys.exit(1)

@@ -35,19 +35,7 @@ def public_api(path):
 
 
 def revalidate(ticket, api=public_api):
-    comment = api(f"issues/comments/{ticket['request_id']}")
-    if comment.get("issue_url") != f"https://api.github.com/repos/{queue.REPO}/issues/{queue.ISSUE}":
-        raise ValueError("Wrong queue issue")
-    if queue.parse_request(comment, {ticket["request_id"]}) != ticket:
-        raise ValueError("Request no longer equals approved ticket")
-    for page in range(1, 101):
-        batch = api(f"issues/{queue.ISSUE}/comments?per_page=100&page={page}")
-        if not isinstance(batch, list) or any(queue.superseded(c, ticket["request_id"]) for c in batch):
-            raise ValueError("Malformed queue or superseded request")
-        if len(batch) < 100:
-            break
-    else:
-        raise ValueError("Issue queue pagination limit")
+    queue.validate_fresh(ticket)
     queue.validate_remote(ticket, api(f"pulls/{ticket['pr']}"),
                           api("git/ref/heads/main"), api(f"git/commits/{ticket['merge']}"))
 
@@ -178,7 +166,7 @@ def execute(ticket, toolchain, results):
             revalidate(ticket)
             report["status"] = "passed"
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
-        report["error"] = str(error)
+        report["error"] = type(error).__name__
     finally:
         report["finished"] = now()
         (results / "result.json").write_bytes(queue.canonical(report))
@@ -189,19 +177,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ticket", type=pathlib.Path, required=True)
     parser.add_argument("--approved-ticket-sha256", required=True)
+    parser.add_argument("--allowed-signers", type=pathlib.Path, required=True)
     parser.add_argument("--toolchain-dir", type=pathlib.Path, required=True)
     parser.add_argument("--results", type=pathlib.Path, required=True)
     parser.add_argument("--confirm-disposable-mac-vm", action="store_true")
     args = parser.parse_args()
     if not args.confirm_disposable_mac_vm:
         parser.error("Execution requires explicit disposable credential-free Mac VM confirmation")
-    raw = args.ticket.read_bytes()
+    raw = queue.bounded_read(args.ticket)
     if queue.digest(raw) != args.approved_ticket_sha256:
         parser.error("Ticket digest does not match independent approval")
-    ticket = json.loads(raw)
-    queue.validate_ticket(ticket)
-    if raw != queue.canonical(ticket):
-        parser.error("Ticket is not canonical")
+    ticket = queue.verify_envelope(raw, args.allowed_signers)
     return 0 if execute(ticket, args.toolchain_dir.resolve(), args.results.resolve()) else 1
 
 

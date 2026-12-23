@@ -25,7 +25,9 @@ jobs:
     needs: manyan
     name: Release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The two bounded verification helpers can take 2 * (12 * 50s + 11 * 10s).
+    # Keep room for release discovery, installation, and Changesets as well.
+    timeout-minutes: 40
     environment: release
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
@@ -56,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
           if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -64,6 +67,14 @@ jobs:
             if [ "$status" -ne 10 ]; then exit "$status"; fi
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
+      # Changesets may leave the checkout on the next version's PR branch.
+      # Verify the already-published main version before that can happen.
+      - name: Verify the existing immutable package release before versioning
+        if: steps.package-release.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.package-release.outputs.tag }}
+        run: bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -105,11 +116,7 @@ jobs:
           for lookup in {1..12}; do
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
             if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
-              for _ in {1..12}; do
-                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
-                sleep 10
-              done
-              exit 1
+              exec bash scripts/verify-immutable-package-release.sh "$tag"
             else
               status=$?
               if [ "$status" -ne 10 ]; then exit "$status"; fi
