@@ -12,8 +12,22 @@ canonical release build host: two independent Linux builds must match the
 pinned digests, and native Windows CI executes those exact artifacts.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
-- Zig source and license: https://github.com/ziglang/zig/tree/0.17.1
-- MinGW-w64 sources and per-file notices shipped in Zig: https://github.com/ziglang/zig/tree/0.17.1/lib/libc/mingw
+- Hash-pinned Zig 0.17.1 wheel distribution: https://pypi.org/project/ziglang/0.17.1/ (the wheel contains the inspected sources and license; a matching upstream Git commit has not been independently established).
+- MinGW-w64 sources and per-file notices shipped in that wheel: `lib/libc/mingw`.
+
+### Supplemental audit notices (Zig 0.17.1)
+
+Later byte-identical audited rebuilds of the immutable Manyan release
+identified selected MinGW archive members, direct CRT and musl-derived
+compiler runtime math functions. Preserve the exact version-specific
+[selected-source notices](zig-0.17.1-manyan-mingw-selected.txt),
+[musl copyright](zig-0.17.1-manyan-musl.txt), and
+[direct CRT / GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt).
+See the [link audit](../docs/manyan-windows-link-audit.md) for the observed
+map symbols and outstanding header review. The extra notices are repository
+and future package evidence; the existing immutable assets are not changed.
+Do not treat these supplemental notices as proof that the entire linked/header
+license audit or authorization for a new release is complete.
 
 ## Z3 native executable
 

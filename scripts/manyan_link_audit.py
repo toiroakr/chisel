@@ -72,6 +72,58 @@ def relink_arguments(driver_log, original, replay_output, map_path):
     ]]
 
 
+
+def runtime_map_symbols(text):
+    """Collect names in the actual map, including aliases; not a byte attribution."""
+    symbols = {name: [] for name in ("crt2.obj", "zigc:zigc_zcu.obj", "compiler_rt:compiler_rt_zcu.obj")}
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[-1] in symbols:
+            if len(parts) != 4 or not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{8}", parts[0]):
+                raise RuntimeError("Unrecognized runtime map record")
+            symbols[parts[-1]].append(parts[1])
+    return {name: sorted(values) for name, values in symbols.items()}
+
+
+def runtime_map_fingerprint(text):
+    symbols = runtime_map_symbols(text)
+    canonical = json.dumps(symbols, sort_keys=True, separators=(",", ":")).encode()
+    return {"counts": {name: len(values) for name, values in symbols.items()},
+            "sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def runtime_header_notice(root):
+    crt = (root / "libc/mingw/crt/crtexe.c").read_text()
+    stdarg = (root / "libc/include/any-windows-any/stdarg.h").read_text()
+    crt_notice = re.match(r"/\*.*?\*/", crt, re.S)
+    stdarg_notice = re.match(r"/\*.*?\*/\s*/\*.*?\*/", stdarg, re.S)
+    if not crt_notice or not stdarg_notice:
+        raise RuntimeError("Expected exact runtime source notice blocks")
+    return ("Observed direct CRT and GCC-derived header notices from pinned Zig 0.17.1\n"
+            "These are the exact source notices, not a legal conclusion. The header exception\n"
+            "explicitly refers to GCC; the observed driver is Clang. Cache membership does\n"
+            "not establish whether copyrightable header code survives in an executable.\n\n"
+            "lib/libc/mingw/crt/crtexe.c\n" + crt_notice[0] + "\n\n"
+            "lib/libc/include/any-windows-any/stdarg.h\n" + stdarg_notice[0] + "\n")
+
+
+def check_runtime_evidence(root, arch, map_text, notices):
+    """Check exact observed names and pinned runtime sources; preserve notices."""
+    runtime = INVENTORY["runtime"]
+    fingerprint = runtime_map_fingerprint(map_text)
+    if fingerprint != runtime["mapSymbols"][arch]:
+        raise RuntimeError("Direct CRT or Zig runtime map symbols changed")
+    for source, expected in runtime["sourceSha256"].items():
+        if hashlib.sha256((root / source).read_bytes()).hexdigest() != expected:
+            raise RuntimeError(f"Audited runtime source changed: {source}")
+    if hashlib.sha256((root.parent / "LICENSE").read_bytes()).hexdigest() != runtime["zigLicenseSha256"]:
+        raise RuntimeError("Pinned Zig license changed")
+    if (notices / "zig-0.17.1-manyan-musl.txt").read_bytes() != (root / "libc/musl/COPYRIGHT").read_bytes():
+        raise RuntimeError("Pinned musl copyright notice changed")
+    if (notices / "zig-0.17.1-manyan-crt-stdarg.txt").read_bytes() != runtime_header_notice(root).encode():
+        raise RuntimeError("Pinned direct CRT/header notices changed")
+    return fingerprint
+
 def audit_link(driver_log, work, original, target, output_dir, verify):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     version = subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip()
@@ -98,6 +150,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
         raise RuntimeError("Selected-source notice file does not match pinned source blocks")
     if not map_path.is_file() or not map_path.stat().st_size:
         raise RuntimeError("Missing link map evidence")
+    runtime_symbols = check_runtime_evidence(root, arch, map_path.read_text(), notice_path.parent)
     (directory / "driver.log").write_text(driver_log)
     (directory / "link.trace").write_text(trace)
     evidence = {
@@ -105,6 +158,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
         "mapSha256": hashlib.sha256(map_path.read_bytes()).hexdigest(),
         "traceSha256": hashlib.sha256(result.stdout).hexdigest(),
         "selectedStaticMembers": actual,
+        "runtimeMapSymbols": runtime_symbols,
     }
     (directory / "selected.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
     print(f"{arch}: audited {len(actual)} selected static archive members; exact executable and source pins verified")

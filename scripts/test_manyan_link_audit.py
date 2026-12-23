@@ -103,6 +103,81 @@ class LinkAuditTests(unittest.TestCase):
                 }[arch])
 
 
+    def test_runtime_production_pins(self):
+        runtime = audit.INVENTORY["runtime"]
+        actual = runtime["sourceSha256"]
+        expected = {
+            "c.zig", "c/math.zig", "c/string.zig", "c/wchar.zig", "compiler_rt.zig",
+            "libc/mingw/crt/crtexe.c", "libc/include/any-windows-any/stdarg.h",
+            "libc/musl/COPYRIGHT", "libc/mingw/COPYING",
+        } | {f"compiler_rt/{name}.zig" for name in (
+            "cos", "exp", "exp2", "floor_ceil", "fma", "log", "log10", "log2", "rem_pio2",
+            "rem_pio2_large", "rem_pio2f", "rem_pio2l", "round", "sin", "sqrt", "tan", "trig", "trunc",
+        )}
+        self.assertEqual(set(actual), expected)
+        canonical = json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         "9fcf03d8f30dc50c8576b0b2244da20e02d0577114f1a73b2e04c98d41475a4f")
+        self.assertEqual(runtime["zigLicenseSha256"],
+                         "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
+        self.assertEqual(runtime["mapSymbols"], {
+            "x64": {"counts": {"crt2.obj": 30, "zigc:zigc_zcu.obj": 11, "compiler_rt:compiler_rt_zcu.obj": 264},
+                    "sha256": "87e1a2d45cb0336710ce8458a95f8312a28e18fbb8ed3fa9ce8f10bd2d9f67bb"},
+            "arm64": {"counts": {"crt2.obj": 30, "zigc:zigc_zcu.obj": 15, "compiler_rt:compiler_rt_zcu.obj": 73},
+                      "sha256": "8b6050ac0467b9152698d0dd9d94bef7034aa57313bb06f444ef29222a687868"},
+        })
+
+    def test_runtime_maps_and_notices_fail_closed(self):
+        map_text = "\n".join([
+            "0001:00000001 mainCRTStartup 0000000000000001 crt2.obj",
+            "0001:00000002 strnlen 0000000000000002 zigc:zigc_zcu.obj",
+            "0001:00000003 sqrt 0000000000000003 compiler_rt:compiler_rt_zcu.obj",
+        ])
+        self.assertEqual(audit.runtime_map_symbols(map_text), {
+            "crt2.obj": ["mainCRTStartup"], "zigc:zigc_zcu.obj": ["strnlen"],
+            "compiler_rt:compiler_rt_zcu.obj": ["sqrt"],
+        })
+        with self.assertRaises(RuntimeError):
+            audit.runtime_map_symbols("malformed crt2.obj")
+        source_blobs = {
+            "libc/mingw/crt/crtexe.c": b"/* PD notice */\nint x;",
+            "libc/include/any-windows-any/stdarg.h": b"/* copyright */\n/* exception */\n#define m 1",
+            "libc/musl/COPYRIGHT": b"musl notice\n",
+        }
+        content = b"Zig license"
+        inventory = {"runtime": {
+            "sourceSha256": {name: hashlib.sha256(blob).hexdigest() for name, blob in source_blobs.items()},
+            "zigLicenseSha256": hashlib.sha256(content).hexdigest(),
+            "mapSymbols": {"x64": audit.runtime_map_fingerprint(map_text)},
+        }}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(audit, "INVENTORY", inventory):
+            root = pathlib.Path(tmp) / "lib"
+            notices = pathlib.Path(tmp) / "notices"
+            notices.mkdir()
+            for name, blob in source_blobs.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(blob)
+            (root.parent / "LICENSE").write_bytes(content)
+            musl = notices / "zig-0.17.1-manyan-musl.txt"
+            musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
+            header = notices / "zig-0.17.1-manyan-crt-stdarg.txt"
+            header.write_text(audit.runtime_header_notice(root))
+            self.assertEqual(audit.check_runtime_evidence(root, "x64", map_text, notices),
+                             inventory["runtime"]["mapSymbols"]["x64"])
+            with self.assertRaisesRegex(RuntimeError, "map symbols changed"):
+                audit.check_runtime_evidence(root, "x64", map_text.replace("sqrt", "other"), notices)
+            musl.write_bytes(b"wrong")
+            with self.assertRaisesRegex(RuntimeError, "musl copyright"):
+                audit.check_runtime_evidence(root, "x64", map_text, notices)
+            musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
+            header.write_bytes(b"wrong")
+            with self.assertRaisesRegex(RuntimeError, "CRT/header"):
+                audit.check_runtime_evidence(root, "x64", map_text, notices)
+            (root / "libc/mingw/crt/crtexe.c").write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "runtime source changed"):
+                audit.check_runtime_evidence(root, "x64", map_text, notices)
+
     def test_distinguishes_imports_and_static_members(self):
         trace = "\n".join([
             "lld-link: Loaded libmingw32.lib(misc.obj) for __Balloc_D2A",

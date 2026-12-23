@@ -48,3 +48,26 @@ remain separate audit obligations. A release must preserve every applicable
 notice and pass the license, reproducibility, native execution, immutable
 release and provenance gates; this optional evidence generator alone does not
 satisfy those conditions.
+
+
+## Direct CRT and Zig runtime evidence
+
+The second fresh hash-pinned build/relink observed the same exact binary
+digests. The linker map includes 30 direct CRT entries on each architecture,
+11/15 Zig c entries, and 264/73 compiler_rt entries (x64/ARM64). The audit
+now pins the complete sorted symbol names (including aliases) independently
+of addresses. Examples include crt2 mainCRTStartup and compiler_rt sqrt,
+sin, cos, log and exp on both architectures. The compiler_rt sources
+explicitly identify musl ports; the full version-specific wheel
+`lib/libc/musl/COPYRIGHT` is retained unchanged. Source digests also pin
+the observed direct CRT source, Zig c and compiler_rt entry points and
+conservative set of 18 musl port sources, without claiming every one is
+linked or all inlined dependencies are identified.
+
+The GCC-derived stdarg header appears in the Zig cache. It contains a
+special exception referring specifically to GCC; the actual driver
+reported Clang 22.1.8. Its exact notice and the direct CRT public-domain
+comment are preserved, but no legal inference that the exception applies
+to every output is made. Header use/retention and all other applicable
+per-file notices remain under review. Existing immutable assets must not
+be modified; any corrected release requires the full publication gate.
