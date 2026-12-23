@@ -14,6 +14,10 @@ export interface Domain {
   readonly exhaustive: boolean;
 }
 
+const hasNegativeZero = (value: unknown): boolean => Object.is(value, -0) ||
+  (Array.isArray(value) ? value.some(hasNegativeZero) :
+    typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).some(hasNegativeZero));
+
 // What the rules write as values, read by the domain and the placeholders.
 export { constantsOf } from "./rule.js";
 import { constantsOf } from "./rule.js";
@@ -33,7 +37,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       const buckets = new Map<string, unknown[]>();
       for (const value of values.slice(0, limit)) {
         const parsed = current.parse(value);
-        if (!parsed.success) continue;
+        if (!parsed.success || (!options.signedZero && hasNegativeZero(parsed.value))) continue;
         const key = JSON.stringify(parsed.value, (_, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
         const bucket = buckets.get(key) ?? [];
         if (bucket.some(other => deepEqual(other, parsed.value))) continue;
@@ -274,9 +278,8 @@ export function valuesOf<Value>(schema: Schema<Value>, options: ValuesOptions<Va
   if (values === undefined) {
     throw new SpecificationError(`valuesOf cannot enumerate the schema whole (it holds a string, a number without bounds, a record, or more than ${limit} values): narrow the schema, or raise limit`);
   }
-  const listed = options.negativeZero === true ? values : values.filter(value => !Object.is(value, -0));
   const { where } = options;
-  return where === undefined ? [...listed] : listed.filter(value => kept(where(value), value));
+  return where === undefined ? [...values] : values.filter(value => kept(where(value), value));
 }
 
 // What a `where` answered for one value, as a boolean: a promise would hold for every value, so it is refused.
