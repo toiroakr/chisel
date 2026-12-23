@@ -1,0 +1,184 @@
+name: Publish Windows Z3
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-z3-windows
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  Z3_RELEASE_TAG: z3-v5.5.0-zig.1
+
+jobs:
+  reproduce:
+    name: Reproduce Windows Z3 (${{ matrix.replica }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both architectures from pinned inputs
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-zig"
+          "$RUNNER_TEMP/z3-zig/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+          "$RUNNER_TEMP/z3-zig/bin/python" scripts/verify-z3-windows-notices.py
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-cache" \
+            ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-local" \
+            "$RUNNER_TEMP/z3-zig/bin/python" scripts/build-z3-windows.py --out-dir dist-z3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z3-windows-${{ matrix.replica }}
+          path: dist-z3/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    name: Compare independent builds
+    needs: reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: z3-windows-*
+          path: replicas
+      - name: Compare and assemble the release candidate
+        run: |
+          cmp replicas/z3-windows-a/z3-5.5.0-windows-x64.exe replicas/z3-windows-b/z3-5.5.0-windows-x64.exe
+          cmp replicas/z3-windows-a/z3-5.5.0-windows-arm64.exe replicas/z3-windows-b/z3-5.5.0-windows-arm64.exe
+          mkdir release
+          cp replicas/z3-windows-a/*.exe release/
+          cp licenses/README.md release/README-licenses.md
+          cp licenses/z3.txt release/LICENSE-z3.txt
+          cp licenses/zig.txt release/LICENSE-zig.txt
+          cp licenses/mingw-w64.txt release/LICENSE-mingw-w64.txt
+          cp licenses/zig-libcxx.txt release/LICENSE-zig-libcxx.txt
+          cp licenses/zig-libcxxabi.txt release/LICENSE-zig-libcxxabi.txt
+          cp licenses/zig-libunwind.txt release/LICENSE-zig-libunwind.txt
+          cp licenses/zig-mingw-pthread.txt release/LICENSE-zig-mingw-pthread.txt
+          cp licenses/zig-mingw-stdarg.txt release/LICENSE-zig-mingw-stdarg.txt
+          cp licenses/zig-libcxx-unicode.txt release/LICENSE-zig-libcxx-unicode.txt
+          cp licenses/zig-libcxx-ryu.txt release/LICENSE-zig-libcxx-ryu.txt
+          (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+          (cd release && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  native:
+    name: Execute exact candidate (${{ matrix.os }})
+    needs: compare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release
+      - name: Verify and execute the exact release candidate
+        shell: pwsh
+        run: |
+          $arch = if ("${{ runner.arch }}" -eq "ARM64") { "arm64" } else { "x64" }
+          python scripts/build-z3-windows.py --verify-only --arch $arch --out-dir release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binary = Resolve-Path "release/z3-5.5.0-windows-$arch.exe"
+          $version = & $binary -version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Z3 version 5\.5\.0') { throw "Unexpected Z3 version: $version" }
+          $answer = "(check-sat)" | & $binary -in
+          if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "sat") { throw "Z3 native smoke test failed: $answer" }
+
+  publish:
+    name: Attest and publish immutable release
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
+          permission-contents: write
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release
+      - name: Require immutable releases before creating a draft
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          enabled=$(gh api --header 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/immutable-releases" --jq .enabled)
+          test "$enabled" = true
+          if gh release view "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $Z3_RELEASE_TAG already exists; never replace or append to a published asset"
+            exit 1
+          fi
+      - name: Generate build provenance attestations
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
+      - name: Create draft and attach every asset
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh release create "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "Z3 5.5.0 Windows static binaries" \
+            --notes "Pinned Zig 0.15.2 x64 and ARM64 builds. Two independent Linux builds matched, and Windows runners executed these exact files. SHA256SUMS and all identified notices are attached."
+          gh release upload "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release/*
+      - name: Re-download and compare the draft assets
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          mkdir downloaded
+          gh release download "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded
+          diff -qr release downloaded
+          (cd downloaded && sha256sum --check SHA256SUMS)
+      - name: Publish, then verify immutability and both attestations
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh release edit "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release verify "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+          for path in downloaded/*; do
+            gh release verify-asset "$Z3_RELEASE_TAG" "$path" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "$path" --repo "$GITHUB_REPOSITORY"
+          done
+          (cd downloaded && sha256sum --check SHA256SUMS)

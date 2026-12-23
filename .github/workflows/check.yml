@@ -97,6 +97,8 @@ jobs:
           $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig\Scripts\python.exe"
           & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python scripts/verify-z3-windows-notices.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
           $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
           & $python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"

@@ -38,9 +38,29 @@ Also retain the original LLVM runtime notices distributed with this Zig version:
 - [libc++abi](zig-libcxxabi.txt) ([source](https://github.com/ziglang/zig/tree/0.15.2/lib/libcxxabi))
 - [libunwind](zig-libunwind.txt) ([source](https://github.com/ziglang/zig/tree/0.15.2/lib/libunwind))
 
+The exact-build dependency and Zig cache inventories also identified per-file
+notices not represented by those top-level files. They are preserved here
+conservatively for the Windows Z3 binary distribution:
+
+- [MinGW-w64 winpthreads headers](zig-mingw-pthread.txt), including the
+  Lockless Inc. binary-redistribution conditions;
+- [GCC-derived `stdarg.h`](zig-mingw-stdarg.txt), including its special
+  inclusion exception;
+- [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
+- [libc++ Ryu sources](zig-libcxx-ryu.txt), including the Boost Software
+  License's machine-executable object-code exception.
+
 Zig's compiler runtime and MinGW-w64 sources are available at the pinned
 [Zig source tag](https://github.com/ziglang/zig/tree/0.15.2).
 The CMake and Ninja tools are build-time tools, not shipped runtime
-components. These files preserve the upstream top-level notices; the
-applicable per-file MinGW-w64/runtime notices must also be audited
-before the Windows Z3 binaries are published.
+components. These files preserve the identified upstream top-level and
+per-file notices. Publication still requires two independently reproduced
+builds to match, and Windows x64 and ARM64 runners must execute those exact
+candidates. The release workflow must then create a draft, attach every
+candidate and notice, generate build-provenance attestations, and publish only
+when immutable releases are already enabled. It re-downloads the assets and
+verifies the release attestation, each asset against the immutable release,
+each build-provenance attestation, and every SHA-256 digest. Only after that
+workflow succeeds may a separate reviewed change add the immutable asset URLs
+and digests to the production manifest; no experimental executable is covered
+by that manifest.
