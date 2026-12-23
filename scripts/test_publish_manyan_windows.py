@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import shutil
 import pathlib
 import tempfile
 import unittest
@@ -53,7 +54,8 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             gh = directory / "gh"
             gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TRACE"\nexit "$GH_EXIT"\n')
             sleep = directory / "sleep"
-            sleep.write_text('#!/bin/sh\nexit 0\n')
+            sleep_trace = directory / "sleep-trace"
+            sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SLEEP_TRACE"\n')
             timeout_trace = directory / "timeout-trace"
             timeout = directory / "timeout"
             timeout.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TIMEOUT_TRACE"\nshift 2\nexec "$@"\n')
@@ -61,10 +63,11 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             sleep.chmod(0o755)
             timeout.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", TRACE=str(trace),
-                       TIMEOUT_TRACE=str(timeout_trace), GITHUB_REPOSITORY="owner/repo")
+                       TIMEOUT_TRACE=str(timeout_trace), SLEEP_TRACE=str(sleep_trace), GITHUB_REPOSITORY="owner/repo")
             for code, expected, attempts in [("0", 0, 1), ("1", 1, 12), ("124", 1, 12)]:
                 trace.unlink(missing_ok=True)
                 timeout_trace.unlink(missing_ok=True)
+                sleep_trace.unlink(missing_ok=True)
                 result = subprocess.run(["bash", str(script), "v0.9.0"],
                                         env=dict(env, GH_EXIT=code), check=False)
                 self.assertEqual(result.returncode, expected)
@@ -72,6 +75,38 @@ class PackageReleaseVerificationTests(unittest.TestCase):
                                  ["release verify v0.9.0 --repo owner/repo"] * attempts)
                 self.assertEqual(timeout_trace.read_text().splitlines(),
                                  ["--kill-after=5s 45s gh release verify v0.9.0 --repo owner/repo"] * attempts)
+
+                self.assertEqual(sleep_trace.read_text().splitlines() if sleep_trace.exists() else [],
+                                 ["10"] * (attempts - 1))
+
+    @unittest.skipUnless(shutil.which("timeout"), "requires actual GNU timeout")
+    def test_real_timeout_terminates_blocked_verifier_and_exhausts_retries(self):
+        script = pathlib.Path(__file__).with_name("verify-immutable-package-release.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            trace = directory / "trace"
+            gh = directory / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TRACE"\n'
+                          'trap "" TERM\nexec /bin/sleep 60\n')
+            sleep = directory / "sleep"
+            sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$SLEEP_TRACE"\n')
+            sleep_trace = directory / "sleep-trace"
+            timeout = directory / "timeout"
+            # Verify the real production deadline arguments, then shorten only
+            # the test clock and use GNU timeout to kill a TERM-ignoring child.
+            timeout.write_text('#!/bin/sh\n[ "$1" = --kill-after=5s ] && [ "$2" = 45s ] || exit 97\n'
+                               'shift 2\nexec "$REAL_TIMEOUT" --kill-after=0.1s 0.3s "$@"\n')
+            for path in (gh, sleep, timeout):
+                path.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}",
+                       TRACE=str(trace), SLEEP_TRACE=str(sleep_trace),
+                       REAL_TIMEOUT=shutil.which("timeout"), GITHUB_REPOSITORY="owner/repo")
+            result = subprocess.run(["bash", str(script), "v0.9.0"], env=env,
+                                    capture_output=True, timeout=20, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(trace.read_text().splitlines(),
+                             ["release verify v0.9.0 --repo owner/repo"] * 12)
+            self.assertEqual(sleep_trace.read_text().splitlines(), ["10"] * 11)
 
 
 class PackageReleaseStateTests(unittest.TestCase):
