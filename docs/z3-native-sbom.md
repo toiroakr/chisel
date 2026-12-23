@@ -21,3 +21,9 @@ SBOM is not authorization. Do not retry an old failed publication job or add
 a production manifest pin before actual immutable publication and downloaded
 asset/provenance verification. Zig 0.17.1 experiment bytes are not supported
 by this generator.
+
+## Exact link audit (unpublished candidate)
+
+The earlier Zig 0.15.2 inventory run [51248454566](https://github.com/toiroakr/chisel/actions/runs/51248454566) produced exact-hash verbose relinks. Re-downloading its two evidence artifacts verified the ZIP digests. Both driver logs enumerate 904 Z3 source objects, one direct CRT object and 32 archive inputs; 1,200 x64 and 1,068 ARM64 toolchain-header paths were inventoried. Link inputs alone do not establish which archive members were selected.
+
+The separate **Windows Z3 link audit (candidate evidence only)** PR workflow uses the same pinned build requirements, preserves the original executable, replays the exact verbose driver link with map/trace diagnostics and verifies the replay against the independently established binary hashes. Its evidence includes archive selection, full header file hashes, conservatively extracted header notice comments, raw map/trace and compiler-cache manifests. The added source-object-path fingerprint and archive-name constraints derive from both historical logs. The audit has read-only repository permission and no release or signing steps. Failed evidence is diagnostic, not a verified candidate; a successful replay still requires per-file attribution and review of the selected runtime/archive members and header exceptions. Do not use this workflow as a publication authorization or substitute the Zig 0.17.1 experiment for the pinned 0.15.2 candidate.

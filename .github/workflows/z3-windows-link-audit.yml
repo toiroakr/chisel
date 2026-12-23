@@ -1,0 +1,53 @@
+name: Windows Z3 link audit (candidate evidence only)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/z3-windows-link-audit.yml"
+      - "scripts/z3_link_audit.py"
+      - "scripts/test_z3_link_audit.py"
+      - "scripts/build-z3-windows.py"
+      - "scripts/z3-windows-build-requirements.txt"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit exact Zig 0.15.2 Z3 (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Z3 build tools
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-tools"
+          "$RUNNER_TEMP/z3-tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Test audit evidence parser
+        run: python -m unittest discover -s scripts -p test_z3_link_audit.py
+      - name: Build and replay exact candidate without publishing
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+        run: |
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-cache"
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-cache"
+          "$RUNNER_TEMP/z3-tools/bin/python" scripts/z3_link_audit.py             --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/z3-audit" --out-dir evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: z3-0152-link-audit-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
