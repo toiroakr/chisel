@@ -356,6 +356,19 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
 export type Z3Request = { readonly kind: "z3-native"; readonly id: number; readonly query: string; readonly binary?: string; readonly timeout: number };
 type Z3Response = { readonly kind: "z3-native-result"; readonly id: number; readonly result?: string; readonly error?: string };
 
+// Cache filesystem operations cannot all be cancelled. Stop waiting on them
+// at the proof deadline; the detached operation cannot launch a solver.
+async function abortable<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+  try { return await Promise.race([task, cancelled]); }
+  finally { signal.removeEventListener("abort", abort); }
+}
+
 // The timeout is enforced by both Z3 and the parent OS process. Bounded
 // output and a strict response parser prevent any partial/error result
 // from being mistaken for an UNSAT proof.
@@ -364,7 +377,11 @@ export async function executeZ3(request: Omit<Z3Request, "kind" | "id">, signal?
   const deadline = performance.now() + request.timeout;
   const downloadSignal = AbortSignal.timeout(request.timeout);
   const combined = signal ? AbortSignal.any([signal, downloadSignal]) : downloadSignal;
-  const binary = request.binary ?? await localZ3() ?? await prepareZ3({ signal: combined });
+  const binary = request.binary ?? await abortable((async () => {
+    const local = await localZ3();
+    combined.throwIfAborted();
+    return local ?? await prepareZ3({ signal: combined });
+  })(), combined);
   if (binary === undefined) throw new Error("No managed Z3 binary for this platform; set CHISEL_Z3 or install z3 on PATH");
   combined.throwIfAborted();
   const timeout = Math.max(1, Math.floor(deadline - performance.now()));
@@ -410,7 +427,7 @@ export async function proveMachineSmt<State, Command>(specification: MachineSpec
   const timeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 2_147_483_647) : 30000;
   const deadline = performance.now() + timeout;
   try {
-    const chosen = binary ?? await localZ3();
+    const chosen = binary ?? await abortable(localZ3(), AbortSignal.timeout(timeout));
     for (const plan of plans) {
       const remaining = Math.floor(deadline - performance.now());
       if (remaining < 1) return { status: "undetermined", reason: "Z3 proof timed out" };
