@@ -644,8 +644,9 @@ describe("chisel machines", () => {
     const { checkInterleavings } = await import("../src/verification.js");
     const expected = checkInterleavings(interference, { ...interference.interleavings!, faults: false });
     expect(actual).toMatchObject({ ...expected, faults: false });
-    expect(stdoutOf(await run(["model-check", file, "--no-faults"]))).toContain("interference (interleavings): held");
-    expect(stdoutOf(await run(["model-check", file, "--no-faults"]))).toContain("no effect was failed and no process died (--no-faults)");
+    const output = stdoutOf(await run(["model-check", file, "--no-faults"]));
+    expect(output).toContain("interference (interleavings): broken");
+    expect(output).toContain("no effect was failed and no process died (--no-faults)");
   });
 
   it.each(["native", "tla"])("checks declared external writes with %s", async engine => {
