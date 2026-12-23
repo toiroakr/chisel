@@ -93,7 +93,8 @@ class PublishTests(unittest.TestCase):
         self.ref = []
         self.tag_objects = {}
         self.starters = {}
-        self.immutable = True
+        self.immutable_setting = True
+        self.release_immutable = True
         self.calls = []
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(self.subject, "api", side_effect=self.api).start()
@@ -102,14 +103,14 @@ class PublishTests(unittest.TestCase):
 
     def api(self, path, *args):
         if path == "immutable-releases":
-            return {"enabled": self.immutable}
+            return {"enabled": self.immutable_setting}
         if path.startswith("git/matching-refs/"):
             return self.ref
         if path.startswith("git/tags/"):
             return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
         if path.startswith("releases?"):
             release = {"tag_name": self.tag, "draft": self.state == "draft", "target_commitish": self.target,
-                       "id": 42, "immutable": self.immutable, "assets": [{"name": name, "state": "uploaded"} for name in self.remote] + list(self.starters.values())}
+                       "id": 42, "immutable": self.release_immutable, "assets": [{"name": name, "state": "uploaded"} for name in self.remote] + list(self.starters.values())}
             return [[release]] if self.state != "absent" else [[]]
         self.fail(path)
 
@@ -118,6 +119,9 @@ class PublishTests(unittest.TestCase):
         self.calls.append((command, *args))
         if command == "create":
             self.assertEqual(self.state, "absent")
+            self.assertEqual(args[args.index("--target") + 1], self.commit)
+            self.assertIn("--draft", args)
+            self.target = args[args.index("--target") + 1]
             self.state = "draft"
         elif command == "upload":
             self.assertEqual(self.state, "draft")
@@ -145,6 +149,10 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(set(self.remote), publisher.ASSETS)
         self.assertLess(self.actions().index("provenance"), self.actions().index("create"))
         self.assertLess(self.actions().index("download"), self.actions().index("edit"))
+        edit = self.actions().index("edit")
+        last_download = max(i for i, action in enumerate(self.actions()[:edit]) if action == "download")
+        proven = [call[1] for call in self.calls[last_download + 1:edit] if call[0] == "provenance"]
+        self.assertCountEqual(proven, publisher.ASSETS)
         self.calls.clear()
         self.subject.verify()
         self.assertEqual(self.actions().count("verify-asset"), len(publisher.ASSETS))
@@ -201,10 +209,10 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
 
     def test_disabled_immutability_or_failed_provenance_prevents_publication(self):
-        self.immutable = False
+        self.immutable_setting = False
         with self.assertRaisesRegex(RuntimeError, "Immutable releases"):
             self.subject.publish()
-        self.immutable = True
+        self.immutable_setting = True
         self.subject.provenance.side_effect = RuntimeError("unverified provenance")
         with self.assertRaisesRegex(RuntimeError, "unverified provenance"):
             self.subject.publish()
@@ -212,13 +220,21 @@ class PublishTests(unittest.TestCase):
 
     def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
         release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
-            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old", "download_count": 0}
+            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old",
+             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "download_count": 0}
         ]}
         before = self.subject.release_snapshot(release)
-        release["assets"][0]["download_count"] = 1
+        asset = release["assets"][0]
+        asset["download_count"] = 1
         self.assertEqual(before, self.subject.release_snapshot(release))
-        release["assets"][0]["digest"] = "sha256:new"
-        self.assertNotEqual(before, self.subject.release_snapshot(release))
+        for field, changed in (("digest", "sha256:new"), ("created_at", "2026-01-02T00:00:00Z"),
+                               ("updated_at", "2026-01-02T00:00:00Z")):
+            with self.subTest(field=field):
+                original = asset[field]
+                asset[field] = changed
+                self.assertNotEqual(before, self.subject.release_snapshot(release))
+                asset[field] = original
+                self.assertEqual(before, self.subject.release_snapshot(release))
 
     def test_checksum_requires_all_assets_and_exact_bytes(self):
         (self.candidate / "z3.txt").write_text("tampered")
@@ -229,7 +245,8 @@ class PublishTests(unittest.TestCase):
     def test_published_nonimmutable_release_is_not_accepted(self):
         self.state = "published"
         self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
-        self.immutable = False
+        self.assertTrue(self.immutable_setting)
+        self.release_immutable = False
         with self.assertRaisesRegex(RuntimeError, "published immutable"):
             self.subject.verify()
         self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
@@ -237,15 +254,27 @@ class PublishTests(unittest.TestCase):
 
 class NoticeTests(unittest.TestCase):
     def test_complete_notice_digests_reject_any_change(self):
+        # Independent inventory: a removed pin must fail this test rather than
+        # silently disappearing from the fixture and mutation loop.
+        expected = {
+            "licenses/z3-windows-source.txt", "licenses/z3.txt", "licenses/zig.txt",
+            "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt",
+            "licenses/zig-libunwind.txt", "licenses/zig-mingw-pthread.txt", "licenses/zig-mingw-stdarg.txt",
+            "licenses/zig-libcxx-unicode.txt", "licenses/zig-libcxx-ryu.txt", "licenses/zig-windows-runtime.txt",
+        }
+        self.assertEqual(set(notices.NOTICES), expected)
+        self.assertEqual(publisher.ASSETS, {pathlib.Path(path).name for path in expected} | {
+            "z3-5.5.0-windows-x64.exe", "z3-5.5.0-windows-arm64.exe", "README-licenses.md", "SHA256SUMS",
+        })
         repository = pathlib.Path(__file__).resolve().parent.parent
         notices.verify_notices(repository)
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / "licenses").mkdir()
-            for relative in notices.NOTICES:
+            for relative in expected:
                 shutil.copyfile(repository / relative, root / relative)
             notices.verify_notices(root)
-            for relative in notices.NOTICES:
+            for relative in expected:
                 path = root / relative
                 original = path.read_bytes()
                 path.write_bytes(original + b"\n")
