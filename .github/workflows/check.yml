@@ -59,6 +59,26 @@ jobs:
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
 
+  smt:
+    name: Native Z3 induction
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.0"
+      - run: npm ci
+      - name: Install pinned native Z3
+        run: |
+          python -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/python" -m pip install --require-hashes -r scripts/z3-requirements.txt
+          "$RUNNER_TEMP/z3/bin/z3" -version
+          echo "CHISEL_TEST_Z3=$RUNNER_TEMP/z3/bin/z3" >> "$GITHUB_ENV"
+      - run: npx vitest run test/prove-smt.test.ts
+
   changeset:
     name: Changeset validity
     runs-on: ubuntu-latest
@@ -85,13 +105,14 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [test, native-platforms, changeset, lean]
+    needs: [test, native-platforms, smt, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           TEST: ${{ needs.test.result }}
           NATIVE: ${{ needs.native-platforms.result }}
+          SMT: ${{ needs.smt.result }}
           CHANGESET: ${{ needs.changeset.result }}
           LEAN: ${{ needs.lean.result }}
-        run: test "$TEST" = "success" && test "$NATIVE" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
+        run: test "$TEST" = "success" && test "$NATIVE" = "success" && test "$SMT" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
