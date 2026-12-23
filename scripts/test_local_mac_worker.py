@@ -2,6 +2,7 @@ import copy
 import hashlib
 import os
 import stat
+import subprocess
 import sys
 import importlib.util
 import pathlib
@@ -144,6 +145,19 @@ class RunnerTests(unittest.TestCase):
                             root, entries, "ok", 5)
             self.assertEqual(entries[1]["log_bytes"], 3)
             self.assertFalse(entries[1]["output_limited"])
+
+    def test_fixed_steps_have_no_interactive_stdin(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner.subprocess, "Popen", wraps=subprocess.Popen) as popen:
+            root = pathlib.Path(tmp)
+            entries = []
+            runner.run_step([sys.executable, "-c", "import sys; assert sys.stdin.read() == ''; print('EOF')"],
+                                     root, os.environ.copy(), root, entries, "stdin", 5)
+            self.assertEqual(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual((root / "stdin.log").read_text(), "EOF\n")
+            self.assertEqual(entries[0]["exit"], 0)
 
     def test_environment_allowlist_and_platform_guard(self):
         from unittest.mock import patch

@@ -75,8 +75,10 @@ No repository command is taken from a comment. The fixed commands still execute
 PR code and dependency lifecycle scripts: they are not safe on a personal
 machine. VM-produced reports are not independent proof against malicious PR
 code. They are advisory only, and must not become required checks in this form.
-Changes to the tested refs,
-missing evidence or a failed command cannot yield a passed result.
+A ref change detected by revalidation, missing evidence, or a failed command
+cannot yield a passed result. A ref can change immediately after the final
+check; the result consumer must reacquire current head, base and merge state
+before using the advisory evidence.
 
 Review and sanitise the evidence outside the disposable VM before posting it
 as a normal issue comment. The runner does not receive the token for posting.
