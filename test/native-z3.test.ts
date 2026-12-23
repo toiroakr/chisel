@@ -1,0 +1,88 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { deflateRawSync } from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
+import { extractZ3, localZ3, prepareZ3, z3Target, type Z3Target } from "../src/z3-download.js";
+
+const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+function fixture(): { archive: Buffer; target: Z3Target; binary: Buffer } {
+  const binary = Buffer.from("test executable");
+  const name = Buffer.from("archive/bin/z3");
+  const compressed = deflateRawSync(binary);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50); local.writeUInt16LE(8, 8); local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50); central.writeUInt16LE(8, 10); central.writeUInt32LE(compressed.length, 20);
+  central.writeUInt32LE(binary.length, 24); central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(local.length + name.length + compressed.length, 16);
+  const archive = Buffer.concat([local, name, compressed, central, name, end]);
+  return { archive, binary, target: { url: "https://example.invalid/z3", archiveHash: hash(archive), archiveSize: archive.length,
+    binaryHash: hash(binary), binarySize: binary.length, member: name.toString(), executable: "z3" } };
+}
+describe("managed native Z3", () => {
+  it("pins four Unix architectures without treating Windows CRT-dependent releases as standalone", () => {
+    const pins = [
+      ["linux", "x64", "https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl", "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060", "da6ff4e0768c4deb4fff02b9feb77d7f0a300fcef85dccb96dff896330e874fa"],
+      ["linux", "arm64", "https://files.pythonhosted.org/packages/d0/a2/e73af2bcc8d59f9b6b459e381fb3002d5df83342ceefc26ec24329cd8d90/z3_solver-5.5.0.0-py3-none-manylinux_2_38_aarch64.whl", "c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4", "61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a"],
+      ["darwin", "arm64", "https://files.pythonhosted.org/packages/18/76/018e4426dde0cceb3b88bccd553aed4c5e8bf594e44d8cb37dfaebc39a79/z3_solver-5.5.0.0-py3-none-macosx_13_0_arm64.whl", "e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89", "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"],
+      ["darwin", "x64", "https://files.pythonhosted.org/packages/b3/f0/2995c99438e948678e293c97dfecc86680384e51e1d31af1fe6b34dc5d55/z3_solver-5.5.0.0-py3-none-macosx_13_0_x86_64.whl", "a48f023c77cbd15a9b1a91289e72a4cf186670478a06434e1bc77c98c76b2374", "925b53d178c6bcc9f6c91ab4a47d6295a991cba710b92328a9ce5aaab35e04cc"],
+    ] as const;
+    for (const [os, arch, url, archiveHash, binaryHash] of pins) {
+      expect(z3Target(os, arch)).toMatchObject({ url, archiveHash, binaryHash });
+    }
+    expect(z3Target("win32", "x64")).toBeUndefined();
+    expect(z3Target("linux", "ia32")).toBeUndefined();
+  });
+  it("extracts only the pinned executable, refusing wrong archive or binary digests", () => {
+    const { archive, target, binary } = fixture();
+    expect(extractZ3(archive, target)).toStrictEqual(binary);
+    expect(() => extractZ3(archive, { ...target, archiveHash: "0".repeat(64) })).toThrow("archive checksum");
+    expect(() => extractZ3(archive, { ...target, binaryHash: "0".repeat(64) })).toThrow("executable checksum");
+    expect(() => extractZ3(archive, { ...target, member: "other" })).toThrow("Missing Z3");
+  });
+  it("caches verified bytes, does not fetch twice, and rejects a modified cache", async () => {
+    const { archive, target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-fixture-"));
+    let downloads = 0;
+    const fetcher: typeof fetch = async () => { downloads++; return new Response(new Uint8Array(archive)); };
+    try {
+      const options = { target, cache, key: "fixture", fetcher };
+      const path = (await prepareZ3(options))!;
+      expect(await readFile(path)).toStrictEqual(binary);
+      if (process.platform !== "win32") expect((await stat(path)).mode & 0o111).toBe(0o111);
+      expect(await prepareZ3(options)).toBe(path);
+      expect(downloads).toBe(1);
+      await writeFile(path, "modified");
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it("skips a directory masquerading as a PATH executable", async () => {
+    const root = await mkdtemp(join(tmpdir(), "chisel-z3-path-"));
+    const first = join(root, "first"), second = join(root, "second");
+    const name = process.platform === "win32" ? "z3.exe" : "z3";
+    try {
+      await mkdir(join(first, name), { recursive: true });
+      await mkdir(second);
+      const binary = join(second, name);
+      await writeFile(binary, "test", { mode: 0o755 });
+      vi.stubEnv("CHISEL_Z3", undefined);
+      vi.stubEnv("PATH", first + delimiter + second);
+      expect(await localZ3()).toBe(binary);
+    } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
+  });
+  it("rejects an incomplete or oversized response before installing", async () => {
+    const { archive, target } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-fixture-"));
+    try {
+      for (const bytes of [archive.subarray(0, 12), Buffer.concat([archive, archive])]) {
+        const fetcher: typeof fetch = async () => new Response(new Uint8Array(bytes));
+        await expect(prepareZ3({ target, cache, key: "fixture", fetcher })).rejects.toThrow(/Incomplete|exceeds/);
+        expect(await readdir(cache)).toStrictEqual([]);
+      }
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+});
