@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as world from "../src/world.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { EvaluationLimit } from "../src/exact.js";
@@ -318,12 +319,20 @@ describe("checkMachine past the first violation", () => {
     expect("reason" in report).toBe(false);
   });
 
-  it("keeps violations found before a later law exceeds its evaluation limit", () => {
-    const tooExpensive = { ...bNeedsA, name: "too expensive",
-      holds: Object.defineProperty({}, "kind", { get() { throw new EvaluationLimit("Later invariant exceeded its evaluation limit"); } }) };
-    const report = v.checkMachine(v.specifyMachine(flags, { invariants: [bNeedsA, tooExpensive] }), { counterexamples: "each law" });
-    expect(report).toMatchObject({ status: "broken", reason: "Later invariant exceeded its evaluation limit",
-      counterexamples: [{ reason: "Invariant b needs a failed" }] });
+  it.each(["each law", "each state"] as const)("preserves earlier violations when a later law exhausts evaluation (%s)", counterexamples => {
+    const expensive = v.invariant<FlagState>("expensive", state => state.c.$eq(false));
+    const checks = world.checks;
+    const spy = vi.spyOn(world, "checks").mockImplementation((condition, scope) => {
+      if (condition === expensive.holds && (scope as FlagState).b) throw new EvaluationLimit("test evaluation budget exceeded");
+      return checks(condition, scope);
+    });
+    try {
+      const report = v.checkMachine(v.specifyMachine(flags, { invariants: [bNeedsA, expensive] }), { counterexamples });
+      expect(report).toMatchObject({ status: "broken", reason: "test evaluation budget exceeded",
+        counterexamples: expect.arrayContaining([expect.objectContaining({ reason: "Invariant b needs a failed", commands: [{ type: "setB" }] })]) });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("lists the shortest run to each state that breaks a law", () => {
