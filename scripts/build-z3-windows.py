@@ -93,6 +93,7 @@ def source_archive(path):
             data = response.read(SOURCE_SIZE+1)
         if len(data) != SOURCE_SIZE or hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
             raise RuntimeError("Invalid Z3 source archive")
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     data = path.read_bytes()
     if len(data) != SOURCE_SIZE or hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
@@ -112,7 +113,8 @@ def build(args, arch):
                        f" -m ziglang c++ -target {processor}-windows-gnu \"$@\"\n")
     wrapper.chmod(0o755)
     builddir = work / "build"
-    flags = f"-O3 -DNDEBUG -g0 -ffile-prefix-map={source}=/z3-source -ffile-prefix-map={builddir}=/z3-build"
+    flags = shlex.join(["-O3", "-DNDEBUG", "-g0", f"-ffile-prefix-map={source}=/z3-source",
+                        f"-ffile-prefix-map={builddir}=/z3-build"])
     subprocess.run(["cmake", "-S", str(source), "-B", str(builddir), "-G", "Ninja",
                     "-DCMAKE_SYSTEM_NAME=Windows", f"-DCMAKE_SYSTEM_PROCESSOR={processor}",
                     f"-DCMAKE_CXX_COMPILER={wrapper}", "-DCMAKE_BUILD_TYPE=Release",

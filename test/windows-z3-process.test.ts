@@ -44,12 +44,18 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
   }
 
+  async function waitForFixture(marker: string) {
+    await vi.waitFor(async () => expect(Number(await readFile(marker, "utf8"))).toBeGreaterThan(0), { timeout: 5000 });
+  }
+
   it("terminates the solver at the proof deadline", async () => {
     await withHangingSolver(async marker => {
-      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 2000 })).rejects.toThrow();
+      const result = executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 10000 });
+      const rejected = expect(result).rejects.toThrow();
+      try { await waitForFixture(marker); } finally { await rejected; }
       await assertExited(marker);
     });
-  }, 10000);
+  }, 20000);
 
   it("terminates the solver on explicit abort", async () => {
     await withHangingSolver(async marker => {
@@ -57,7 +63,7 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
       const result = executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 30000 }, abort.signal);
       const rejected = expect(result).rejects.toThrow();
       try {
-        await vi.waitFor(async () => expect(Number(await readFile(marker, "utf8"))).toBeGreaterThan(0), { timeout: 5000 });
+        await waitForFixture(marker);
       } finally { abort.abort(); await rejected; }
       await assertExited(marker);
     });
@@ -66,9 +72,9 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
   it("terminates the solver when the isolated CLI times out", async () => {
     await withHangingSolver(async marker => {
       const path = fileURLToPath(new URL("../examples/open-machine.spec.ts", import.meta.url));
-      const result = await runIsolated(["prove-machine", path, "--backend", "smt", "--z3", fixtureBinary(), "--timeout", "30000"], 8000);
-      expect(result.error).toContain("worker was terminated");
+      const result = runIsolated(["prove-machine", path, "--backend", "smt", "--z3", fixtureBinary(), "--timeout", "30000"], 15000);
+      try { await waitForFixture(marker); } finally { expect((await result).error).toContain("worker was terminated"); }
       await assertExited(marker);
     });
-  }, 20000);
+  }, 30000);
 });
