@@ -131,6 +131,26 @@ class TestPackageSbom(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inventory(lock=missing)
 
+    def test_collapsed_duplicate_lock_paths_fail_closed(self):
+        duplicate = copy.deepcopy(self.lock)
+        duplicate["packages"]["node_modules/optional/node_modules/dep"] = copy.deepcopy(
+            duplicate["packages"]["node_modules/dep"])
+        with self.assertRaisesRegex(ValueError, "npm SPDX may collapse identical name/version paths"):
+            self.inventory(lock=duplicate)
+        full = copy.deepcopy(self.full)
+        distinct = copy.deepcopy(full["packages"][1])
+        distinct.update(SPDXID="SPDXRef-nested-dep", packageFileName="node_modules/optional/node_modules/dep")
+        full["packages"].append(distinct)
+        full["relationships"].append({"spdxElementId": "SPDXRef-nested-dep",
+                                      "relationshipType": "DEPENDENCY_OF",
+                                      "relatedSpdxElement": "SPDXRef-optional"})
+        result = self.inventory(full=full, lock=duplicate)
+        self.assertIn("node_modules/optional/node_modules/dep",
+                      [p["packageFileName"] for p in result["packages"]])
+        distinct["SPDXID"] = "SPDXRef-dep"
+        with self.assertRaisesRegex(ValueError, "Ambiguous runtime SPDX IDs"):
+            self.inventory(full=full, lock=duplicate)
+
     def test_tar_member_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "package.tgz"

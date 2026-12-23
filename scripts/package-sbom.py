@@ -155,7 +155,8 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
         p.setdefault("copyrightText", "NOASSERTION")
         packages[path] = p
     if packages.keys() != selected.keys():
-        raise ValueError(f"Missing runtime lock entries: {sorted(selected.keys() - packages.keys())}")
+        raise ValueError(f"Missing runtime lock entries: {sorted(selected.keys() - packages.keys())}; "
+                         "npm SPDX may collapse identical name/version paths; exact path coverage is required")
     ids = {p["SPDXID"] for p in packages.values()}
     if len(ids) != len(packages):
         raise ValueError("Ambiguous runtime SPDX IDs")

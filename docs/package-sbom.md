@@ -33,5 +33,9 @@ optional platform packages) of the immutable source tag's lockfile. The lock
 entries are **not** a claim that all these dependencies are physically bundled,
 installed on every platform, or resolved identically by consumers. File-level
 license conclusions are deliberately NOASSERTION where no file-by-file license
-determination was made. Separate native tools downloaded by Chisel need their
+determination was made. If npm collapses two distinct non-dev lock paths with the same name and version
+into a single SPDX package, the workflow deliberately fails closed and reports
+the missing paths instead of attesting incomplete coverage. Upgrade or replace
+the inventory generator to preserve those paths before retrying; a matching
+name and version alone is not sufficient. Separate native tools downloaded by Chisel need their
 own artifact-specific SBOM, license and attestation evidence.
