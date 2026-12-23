@@ -9,6 +9,16 @@ policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 
+# Independent expected audit entry points; do not derive this fixture from POLICY.
+EXPECTED_POLICY = (
+    ".github/workflows/security-audit.yml",
+    "scripts/audit-native-advisories.py",
+    "scripts/test_audit_native_advisories.py",
+    "scripts/security-audit-policy.py",
+    "scripts/test_security_audit_policy.py",
+)
+
+
 class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -17,7 +27,7 @@ class PolicyTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Policy Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
-        for path in policy.POLICY:
+        for path in EXPECTED_POLICY:
             p = self.root / path
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("initial policy\n")
@@ -30,6 +40,19 @@ class PolicyTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
+
+    def test_every_expected_policy_path_is_reported(self):
+        self.assertEqual(set(policy.POLICY), set(EXPECTED_POLICY))
+        self.assertEqual(len(policy.POLICY), len(EXPECTED_POLICY))
+        previous = self.base
+        for path in EXPECTED_POLICY:
+            with self.subTest(path=path):
+                (self.root / path).write_text("changed\\n")
+                head = self.commit()
+                result = policy.report(self.root, "pull_request", "refs/pull/1/merge", head, previous)
+                self.assertEqual(result["changedPolicyPaths"], [path])
+                self.assertEqual(result["scope"], "pr-candidate-policy-changed")
+                previous = head
 
     def test_pr_policy_comparison(self):
         (self.root / "package-lock.json").write_text("{}")
@@ -50,7 +73,10 @@ class PolicyTests(unittest.TestCase):
                 policy.report(self.root, "push", "refs/heads/main", wrong)
         with self.assertRaises(ValueError):
             policy.report(self.root, "pull_request", "refs/pull/1/merge", self.base, "main")
-        self.assertEqual(policy.report(self.root, "push", "refs/heads/main", self.base)["scope"], "main-policy-scan")
+        for event in ("push", "schedule", "workflow_dispatch"):
+            result = policy.report(self.root, event, "refs/heads/main", self.base)
+            self.assertEqual(result["scope"], "main-policy-scan")
+            self.assertIsNone(result["baseCommit"])
         self.assertEqual(policy.report(self.root, "workflow_dispatch", "refs/heads/other", self.base)["scope"], "non-main-advisory")
 
     def test_bootstrap_policy_is_not_trusted(self):

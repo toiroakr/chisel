@@ -21,7 +21,9 @@ not that the software or its native transitive runtime is vulnerability-free.
 A pull-request run is a candidate observation, not an independent security
 authorization: GitHub runs PR-selected workflow code. Both scan artifacts
 include policy identity metadata (`policy.json`): the exact tested checkout,
-the exact event base commit, and changed workflow/audit entry-point paths.
+the exact event base commit for pull requests, and changed workflow/audit
+entry-point paths. On main push, schedule, and dispatch runs `baseCommit` is
+`null`, because there is no pull-request event base.
 A bootstrap or policy-changing PR is explicitly marked
 `pr-candidate-policy-changed`; a matching policy is
 `pr-policy-matches-base`. An adversarial PR could change its own reporting,
