@@ -143,6 +143,10 @@ describe("replayMachine with steps left out", () => {
       .rejects.toThrow('where must answer a boolean, but answered undefined for {"type":"setA"} in {"a":false,"b":false,"c":false}');
     await expect(v.replayMachine(flags, wrongTwice().subject, { mayThrow: (() => "setC") as never }))
       .rejects.toThrow('mayThrow must answer a boolean, but answered "setC" for {"type":"setA"} in {"a":false,"b":false,"c":false}');
+    const circular: { self?: unknown } = {};
+    circular.self = circular;
+    await expect(v.replayMachine(flags, wrongTwice().subject, { where: (() => circular) as never }))
+      .rejects.toThrow('where must answer a boolean, but answered [object Object] for {"type":"setA"} in {"a":false,"b":false,"c":false}');
   });
 
   it("hands the callback copies, so changing them changes nothing replayed", async () => {

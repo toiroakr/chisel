@@ -273,7 +273,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   if (direct && options.depth !== undefined) throw new SpecificationError('depth replays sequences of commands, which resetTo: "state" does not run: give one of the two');
   const asked = (name: "where" | "mayThrow", step: ReplayedStep<State, Command>): boolean => {
     const answer: unknown = options[name]!({ state: copyOf(step.state), command: copyOf(step.command) });
-    if (typeof answer !== "boolean") throw new SpecificationError(`${name} must answer a boolean, but answered ${show(answer)} for ${show(step.command)} in ${show(step.state)}`);
+    if (typeof answer !== "boolean") throw new SpecificationError(`${name} must answer a boolean, but answered ${shown(answer)} for ${show(step.command)} in ${show(step.state)}`);
     return answer;
   };
   const maxFailures = positiveLimit(options.maxFailures, 1, "maxFailures");

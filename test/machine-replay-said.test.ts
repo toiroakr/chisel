@@ -230,10 +230,12 @@ describe("what a command answers, said beside the machine", () => {
   it("is handed copies of the state before, the command and the state the machine reaches, and the faults", async () => {
     const seen: v.AnsweredStep<ProfileState, EditCommand>[] = [];
     const report = await v.replayMachine(profiles, cli(), { answers: step => {
-      seen.push({ ...step, state: { ...step.state }, next: { ...step.next } });
+      seen.push({ ...step, state: { ...step.state }, command: { ...step.command }, next: { ...step.next }, faults: [...step.faults] });
       const answer = answers(step);
       (step.state as { dev: boolean }).dev = true;
       (step.next as { dev: boolean }).dev = true;
+      (step.command as { name: string }).name = "changed";
+      (step.faults as unknown[]).push({ kind: "changed" });
       return answer;
     } });
     expect(report.status).toBe("passed");
