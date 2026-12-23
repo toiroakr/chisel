@@ -116,7 +116,9 @@ async function valid(target: Target, directory: string): Promise<boolean> {
 export async function prepareNativeManyan(options: { target?: Target; cache?: string; fetcher?: typeof fetch; timeout?: number } = {}): Promise<string | undefined> {
   const target = options.target ?? nativeTarget();
   if (target === undefined) return undefined;
-  const root = resolve(options.cache ?? nativeCache(), manyanVersion);
+  // Windows compiler rebuilds change the bytes without changing the upstream version.
+  // Keep old verified installations usable by the older Chisel package.
+  const root = resolve(options.cache ?? nativeCache(), target.format === "exe" ? windowsManifest.releaseTag : manyanVersion);
   const directory = join(root, target.suffix);
   const binary = join(directory, target.executable);
   if (await valid(target, directory)) { await chmod(binary, 0o755); return binary; }
