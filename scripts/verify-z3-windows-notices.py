@@ -19,7 +19,7 @@ SOURCES = {
 }
 
 NOTICES = {
-    "licenses/z3.txt": "cb070dd81b491334c5df7558731fe5cc8158ffcc757336e579ae4c155cc882fe",
+    "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
     "licenses/zig.txt": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177",
     "licenses/mingw-w64.txt": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
     "licenses/zig-libcxx.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
