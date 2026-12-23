@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import pathlib
 import shutil
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -21,6 +22,26 @@ guid_spec.loader.exec_module(guid)
 
 
 class GuidExclusionTests(unittest.TestCase):
+    def test_zero_raw_size_requires_empty_section_definition(self):
+        # Two sections: one 16-byte GUID and an empty BSS.
+        header_size = 20 + 2 * 40
+        symptr = header_size + 16
+        header = struct.pack("<HHIIIHH", 0x8664, 2, 0, symptr, 4, 0, 0)
+        def section(name, size, ptr, flags):
+            return struct.pack("<8sIIIIIIHHI", name, 0, 0, size, ptr, 0, 0, 0, 0, flags)
+        def symbol(name, number, length):
+            return (struct.pack("<8sIhHBB", name, 0, number, 0, 3, 1)
+                    + struct.pack("<I", length) + bytes(14))
+        value = bytes(range(1, 17))
+        def obj(bss_length):
+            return (header + section(b".rdata$g", 16, header_size, 0x40)
+                    + section(b".bss", 0, 0, 0x80) + value
+                    + symbol(b".rdata$g", 1, 16) + symbol(b".bss", 2, bss_length)
+                    + struct.pack("<I", 4))
+        self.assertEqual(guid.coff_constants(obj(0), 0x8664), {value})
+        with self.assertRaisesRegex(RuntimeError, "uninitialized"):
+            guid.coff_constants(obj(8), 0x8664)
+
     def test_no_match(self):
         guid.verify_excluded(b"\0" * 128, {bytes(range(1, 17)), bytes(range(1, 21))})
 
@@ -49,11 +70,14 @@ class PublishTests(unittest.TestCase):
         self.state = "absent"
         self.target = self.commit
         self.ref = []
+        self.tag_objects = {}
+        self.starters = {}
         self.immutable = True
         self.calls = []
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(self.subject, "api", side_effect=self.api).start()
         mock.patch.object(self.subject, "release", side_effect=self.release).start()
+        mock.patch.object(self.subject, "delete_empty_starter", side_effect=self.delete_starter).start()
         mock.patch.object(self.subject, "provenance", side_effect=lambda path: self.calls.append(("provenance", path.name))).start()
 
     def api(self, path, *args):
@@ -61,11 +85,19 @@ class PublishTests(unittest.TestCase):
             return {"enabled": self.immutable}
         if path.startswith("git/matching-refs/"):
             return self.ref
+        if path.startswith("git/tags/"):
+            return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
         if path.startswith("releases?"):
             release = {"tag_name": self.tag, "draft": self.state == "draft", "target_commitish": self.target,
-                       "immutable": self.immutable, "assets": [{"name": name} for name in self.remote]}
+                       "id": 42, "immutable": self.immutable, "assets": [{"name": name} for name in self.remote] + list(self.starters.values())}
             return [[release]] if self.state != "absent" else [[]]
         self.fail(path)
+
+    def delete_starter(self, asset_id):
+        self.assertEqual(self.state, "draft")
+        name = next(name for name, asset in self.starters.items() if asset["id"] == asset_id)
+        del self.starters[name]
+        self.calls.append(("delete-starter", name))
 
     def release(self, command, tag, *args):
         self.assertEqual(tag, self.tag)
@@ -124,6 +156,29 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.subject.publish()
             self.assertFalse(set(self.actions()) & {"upload", "edit"})
+
+    def test_annotated_tag_is_peeled(self):
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "tag", "sha": "b" * 40}}]
+        self.tag_objects = {"b" * 40: {"type": "tag", "sha": "c" * 40},
+                            "c" * 40: {"type": "commit", "sha": self.commit}}
+        self.assertEqual(self.subject.inspect()[0], "absent")
+        for obj in ({"type": "commit", "sha": "d" * 40}, {"type": "tree", "sha": "d" * 40},
+                    {"type": "tag", "sha": "b" * 40}):
+            self.tag_objects["c" * 40] = obj
+            with self.assertRaises(RuntimeError):
+                self.subject.inspect()
+
+    def test_only_empty_draft_starter_can_be_deleted(self):
+        self.state = "draft"
+        self.starters["z3.txt"] = {"name": "z3.txt", "state": "starter", "size": 1, "id": 123}
+        with self.assertRaisesRegex(RuntimeError, "not empty"):
+            self.subject.publish()
+        self.assertNotIn("delete-starter", self.actions())
+        self.starters["z3.txt"]["size"] = 0
+        self.subject.publish()
+        self.assertIn("delete-starter", self.actions())
+        self.assertEqual(self.state, "published")
+        self.assertFalse(self.starters)
 
     def test_wrong_tag_or_draft_commit_is_rejected(self):
         self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": "b" * 40}}]

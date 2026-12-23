@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import time
@@ -58,9 +59,9 @@ class Publisher:
         # error is never treated as evidence that a release/tag is absent.
         refs = self.api(f"git/matching-refs/tags/{self.tag}")
         exact = [ref for ref in refs if ref["ref"] == f"refs/tags/{self.tag}"]
-        if exact and (len(exact) != 1 or exact[0]["object"]["type"] != "commit"
-                      or exact[0]["object"]["sha"] != self.commit):
-            raise RuntimeError("Existing release tag does not identify the workflow commit")
+        if exact:
+            if len(exact) != 1 or self.peel_tag(exact[0]["object"]) != self.commit:
+                raise RuntimeError("Existing release tag does not identify the workflow commit")
         pages = self.api("releases?per_page=100", "--paginate", "--slurp")
         matches = [release for page in pages for release in page if release["tag_name"] == self.tag]
         if len(matches) > 1:
@@ -75,6 +76,42 @@ class Publisher:
         if not exact:
             raise RuntimeError("Published release is missing its pinned tag")
         return "published", release
+
+    def peel_tag(self, obj):
+        seen = set()
+        for _ in range(16):
+            sha = obj["sha"]
+            if not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in seen:
+                raise RuntimeError("Invalid or cyclic release tag object")
+            if obj["type"] == "commit":
+                return sha
+            if obj["type"] != "tag":
+                break
+            seen.add(sha)
+            obj = self.api(f"git/tags/{sha}")["object"]
+        raise RuntimeError("Release tag does not resolve to a commit")
+
+    def remove_empty_starters(self, release):
+        # GitHub may leave a zero-byte starter after an upload 502. Only this
+        # incomplete draft placeholder (never a completed asset) may be removed.
+        files = self.candidate_files()
+        assets = release["assets"]
+        if len({a["name"] for a in assets}) != len(assets):
+            raise RuntimeError("Duplicate draft assets")
+        for asset in assets:
+            if asset["name"] not in files:
+                raise RuntimeError("Unexpected draft asset")
+            if asset.get("state") == "starter":
+                state, current = self.inspect()
+                if (state != "draft" or current["id"] != release["id"]
+                        or asset.get("size") != 0 or not isinstance(asset.get("id"), int)
+                        or not any(a == asset for a in current["assets"])):
+                    raise RuntimeError("Draft starter changed or is not empty")
+                self.delete_empty_starter(asset["id"])
+        return self.inspect()
+
+    def delete_empty_starter(self, asset_id):
+        gh("api", "--method", "DELETE", f"repos/{self.repo}/releases/assets/{asset_id}")
 
     def provenance(self, path):
         gh("attestation", "verify", str(path), "--repo", self.repo,
@@ -114,7 +151,11 @@ class Publisher:
         if state != "draft":
             raise RuntimeError("Expected an unpublished draft")
         # Resume only a draft for the same commit, and only if all of its
-        # existing assets match. Never delete or use --clobber.
+        # existing completed assets match. Never delete a completed asset
+        # or use --clobber; only empty starter placeholders may be removed.
+        state, release = self.remove_empty_starters(release)
+        if state != "draft":
+            raise RuntimeError("Draft changed before upload")
         with tempfile.TemporaryDirectory() as tmp:
             missing = self.compare_assets(release, pathlib.Path(tmp), allow_missing=True)
         if missing:
@@ -129,7 +170,11 @@ class Publisher:
             for path in directory.iterdir():
                 self.provenance(path)
         self.require_immutable_setting()
-        if self.inspect()[0] != "draft":
+        # Repository writers must not edit draft assets during publication.
+        # This metadata comparison narrows the race but GitHub has no atomic
+        # compare-and-publish API; post-publication verification remains required.
+        state, current = self.inspect()
+        if state != "draft" or current != release:
             raise RuntimeError("Release changed before publication")
         self.release("edit", self.tag, "--draft=false", "--prerelease", "--latest=false")
 

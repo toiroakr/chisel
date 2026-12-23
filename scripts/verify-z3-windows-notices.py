@@ -225,7 +225,7 @@ NOTICES = {
     "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
     "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
     "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-    "licenses/zig-windows-runtime.txt": "557c6a9b57c089e01b8cc6b9d6e34ce5f9d80dafb2becb84bf966cf3ca29eda3",
+    "licenses/zig-windows-runtime.txt": "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff",
 }
 
 

@@ -13,9 +13,16 @@ env:
   Z3_RELEASE_TAG: z3-v5.5.0-zig.1
 
 jobs:
+  validate-ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+
   reproduce:
     name: Reproduce Windows Z3 (${{ matrix.replica }})
-    if: github.ref == 'refs/heads/main'
+    needs: validate-ref
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

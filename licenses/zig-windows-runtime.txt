@@ -1247,7 +1247,12 @@ negated the permissions granted in the license. In the spirit of
 permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 
+The audited companion lib/std/math/log2.zig has no separate upstream attribution in its pinned source; it is covered by the accompanying Zig license.
+
 Conservatively retained notice for Zig standard-library ports (go)
+Source files:
+ - lib/std/crypto/ff.zig
+ - lib/std/math/pow.zig
 Upstream license: https://github.com/golang/go/blob/go1.24.0/LICENSE
 
 Copyright 2009 The Go Authors.
@@ -1279,6 +1284,8 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Conservatively retained notice for Zig standard-library ports (rust)
+Source files:
+ - lib/std/math/log10.zig
 Upstream license: https://github.com/rust-lang/rust/blob/1.89.0/LICENSE-MIT
 
 Copyright (c) The Rust Project Contributors
@@ -1308,6 +1315,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 Conservatively retained notice for Zig standard-library ports (wikisort)
+Source files:
+ - lib/std/sort/block.zig
 Upstream license: https://github.com/BonzaiThePenguin/WikiSort/blob/master/LICENSE
 
 This is free and unencumbered software released into the public domain.

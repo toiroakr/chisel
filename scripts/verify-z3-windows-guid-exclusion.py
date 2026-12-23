@@ -24,6 +24,26 @@ def coff_constants(data, machine):
     if actual_machine != machine or opt_size != 0 or not count:
         raise RuntimeError("Unexpected GUID object format")
     strings = symptr + nsym * 18
+    if symptr < 20 + count * 40 or strings + 4 > len(data):
+        raise RuntimeError("Missing or truncated COFF symbol table")
+    # A zero-sized raw section is not inherently empty: inspect its section
+    # definition auxiliary record (logical size) and reject common storage.
+    section_lengths = {}
+    index = 0
+    while index < nsym:
+        offset = symptr + index * 18
+        value, section, kind, storage, aux = struct.unpack_from("<IhHBB", data, offset + 8)
+        if index + aux >= nsym:
+            raise RuntimeError("Truncated COFF auxiliary symbol")
+        if storage == 2 and section == 0 and value:
+            raise RuntimeError("Unexpected COFF common storage")
+        if storage == 3 and kind == 0 and value == 0 and 1 <= section <= count and aux == 1:
+            if section in section_lengths:
+                raise RuntimeError("Duplicate COFF section definition")
+            section_lengths[section] = struct.unpack_from("<I", data, offset + 18)[0]
+        index += aux + 1
+    if len(section_lengths) != count:
+        raise RuntimeError("Missing COFF section definitions")
     result = set()
     for index in range(count):
         offset = 20 + index * 40
@@ -32,8 +52,20 @@ def coff_constants(data, machine):
             start = strings + int(name[1:])
             name = data[start:data.index(b"\0", start)]
         size, ptr, _, _, relocations, _, flags = struct.unpack_from("<IIIIHHI", data, offset + 16)
-        if not size:
+        virtual_size = struct.unpack_from("<I", data, offset + 8)[0]
+        logical_size = section_lengths[index + 1]
+        if flags & 0x80:
+            # LLVM emits an empty .bss in these objects; only that verified
+            # zero-length section is harmless. Reject all actual BSS data.
+            if size or virtual_size or logical_size or relocations or name != b".bss":
+                raise RuntimeError(f"Unexpected uninitialized GUID section: {name!r}")
             continue
+        if not size:
+            if logical_size or virtual_size or relocations:
+                raise RuntimeError(f"Unexpected nonempty GUID section: {name!r}")
+            continue
+        if logical_size != size or virtual_size not in (0, size):
+            raise RuntimeError(f"Inconsistent GUID section size: {name!r}")
         if not ptr or ptr + size > len(data):
             raise RuntimeError(f"Unbacked nonempty GUID section: {name!r}")
         if not name.startswith(b".rdata$") or size not in (16, 20) or relocations or not flags & 0x40 or flags & 0x20:
