@@ -9,8 +9,9 @@ test("only reviewed non-runtime changes omit the native matrix", () => {
   assert.equal(classifyNative(["README.md", ".changeset/a.md", "licenses/zig-z3.txt"]).native, false);
   for (const path of [".github/workflows/release.yml", ".github/workflows/publish-manyan-windows.yml",
     ".github/workflows/publish-z3-windows.yml", ".github/workflows/actions.lock", "scripts/publish-ci.sh",
+    "scripts/publish-manyan-windows.sh", "scripts/publish-manyan-windows.py",
     "scripts/prepare-manyan-attestation.sh", "scripts/publish-z3-windows.py", "scripts/package-release-state.py",
-    "scripts/test_manyan_publication.py", "scripts/test_publish_z3_windows.py", "docs/souther-comparison.html"])
+    "scripts/test_manyan_publication.py", "scripts/test_publish_manyan_windows.py", "scripts/test_publish_z3_windows.py", "docs/souther-comparison.html"])
     assert.equal(classifyNative([path]).native, true, path);
   for (const path of ["src/z3-download.ts", "src/manyan-windows.json", "src/rule.ts", "test/native-z3.test.ts", "test/support/x.ts", "scripts/zig-requirements.txt", "scripts/build-manyan-windows.py", "scripts/verify-z3-windows-guid-exclusion.py", "tsconfig.json", ".github/workflows/check.yml", ".github/scripts/native-plan.mjs", "docs/new.ts", "unknown"]) {
     assert.equal(classifyNative(["README.md", path]).native, true, path);
