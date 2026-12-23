@@ -13,10 +13,17 @@ function fixtureBinary(): string {
 }
 
 describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver process lifecycle", () => {
-  it.each(["extra", "stderr", "exit"])("rejects malformed/error response: %s", async mode => {
+  it.each(["extra", "stderr"])("rejects an unexpected response: %s", async mode => {
     vi.stubEnv("CHISEL_TEST_Z3_FIXTURE_MODE", mode);
     try {
-      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 5000 })).rejects.toThrow();
+      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 5000 })).rejects.toThrow("Unexpected Z3 response");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("reports the fixture's nonzero exit", async () => {
+    vi.stubEnv("CHISEL_TEST_Z3_FIXTURE_MODE", "exit");
+    try {
+      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 5000 })).rejects.toMatchObject({ code: 1 });
     } finally { vi.unstubAllEnvs(); }
   });
 
