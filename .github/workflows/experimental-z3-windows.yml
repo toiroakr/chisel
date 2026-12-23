@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
+        replica: [a, b]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,13 +29,50 @@ jobs:
       - name: Cross-build and verify PE imports
         run: |
           source .z3-tools/bin/activate
-          python scripts/build-z3-windows.py --arch "${{ matrix.arch }}" --out-dir dist-z3 --jobs 4
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-${{ matrix.replica }}"
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-${{ matrix.replica }}"
+          python scripts/build-z3-windows.py --arch "${{ matrix.arch }}" --work-dir ".z3-windows-build-${{ matrix.replica }}" --out-dir dist-z3 --jobs 4
+          {
+            printf 'image=%s\nimage_version=%s\n' "$ImageOS" "$ImageVersion"
+            uname -m
+            python --version
+            python -m ziglang version
+            cmake --version
+            ninja --version
+            sha256sum ".z3-windows-build-${{ matrix.replica }}/source.tar.gz" | cut -d ' ' -f 1
+          } > dist-z3/build-environment.txt
+          cat dist-z3/build-environment.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: z3-windows-${{ matrix.arch }}
-          path: dist-z3/*.exe
+          name: z3-windows-${{ matrix.arch }}-${{ matrix.replica }}
+          path: dist-z3/
           if-no-files-found: error
           retention-days: 7
+  reproducibility:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: z3-windows-${{ matrix.arch }}-a
+          path: replica-a
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: z3-windows-${{ matrix.arch }}-b
+          path: replica-b
+      - name: Compare independently built binaries
+        run: |
+          diff -u replica-a/build-environment.txt replica-b/build-environment.txt
+          binary="z3-5.5.0-windows-${{ matrix.arch }}.exe"
+          sha256sum "replica-a/$binary" "replica-b/$binary"
+          cmp "replica-a/$binary" "replica-b/$binary"
+          echo "Independent builds are byte-identical."
+
   native:
     needs: build
     runs-on: ${{ matrix.os }}
@@ -56,7 +94,7 @@ jobs:
           node-version: "26.15.0"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
-          name: z3-windows-${{ matrix.arch }}
+          name: z3-windows-${{ matrix.arch }}-a
           path: dist-z3
       - name: Verify native Z3 and exercise SMT induction
         shell: pwsh
