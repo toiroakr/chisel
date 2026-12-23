@@ -7,7 +7,7 @@ on:
       - "scripts/package-sbom.py"
       - "scripts/test_package_sbom.py"
       - ".github/workflows/actions.lock"
-  workflow_call:
+  workflow_call: {}
   workflow_dispatch:
 
 permissions: {}

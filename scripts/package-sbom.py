@@ -19,8 +19,6 @@ PROVENANCE = "https://slsa.dev/provenance/v1"
 PUBLISH = "https://github.com/npm/attestation/tree/main/specs/publish/v0.1"
 MAX_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
-METADATA_FIELDS = ("name", "version", "license", "dependencies", "optionalDependencies",
-                   "peerDependencies", "peerDependenciesMeta")
 
 
 def sha(data, algorithm):
@@ -28,7 +26,10 @@ def sha(data, algorithm):
 
 
 def matches_metadata(expected, actual):
-    if any(expected.get(k) != actual.get(k) for k in METADATA_FIELDS):
+    # At v0.9.0 the source and tarball manifests are byte-independent but
+    # structurally identical. Fail closed on any changed or added field
+    # (including bin/exports/type/scripts); review future npm normalization.
+    if not isinstance(expected, dict) or not isinstance(actual, dict) or expected != actual:
         raise ValueError("Published package metadata differs from the verified source tag")
 
 

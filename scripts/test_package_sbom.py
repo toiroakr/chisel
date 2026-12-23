@@ -47,16 +47,22 @@ class TestPackageSbom(unittest.TestCase):
         self.pkg = {"name": sbom.NAME, "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
         self.lock = {"packages": {"": self.pkg, "node_modules/dep": {
             "version": "1.0.0", "license": "MIT", "integrity": integrity(b"dependency")},
+            "node_modules/optional": {"version": "2.0.0", "license": "MIT", "optional": True,
+                                      "integrity": integrity(b"platform optional")},
             "node_modules/dev": {"version": "1.0.0", "dev": True}}}
         self.full = {"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT",
                      "documentDescribes": ["SPDXRef-root"], "packages": [
             {"SPDXID": "SPDXRef-root", "packageFileName": "", "name": sbom.NAME, "versionInfo": VERSION},
             {"SPDXID": "SPDXRef-dep", "packageFileName": "node_modules/dep", "name": "dep", "versionInfo": "1.0.0",
              "licenseDeclared": "MIT", "checksums": [{"algorithm": "SHA512", "checksumValue": sbom.sha(b"dependency", "sha512")}]},
+            {"SPDXID": "SPDXRef-optional", "packageFileName": "node_modules/optional", "name": "optional",
+             "versionInfo": "2.0.0", "licenseDeclared": "MIT",
+             "checksums": [{"algorithm": "SHA512", "checksumValue": sbom.sha(b"platform optional", "sha512")}]},
             {"SPDXID": "SPDXRef-dev", "packageFileName": "node_modules/dev", "name": "dev", "versionInfo": "1.0.0"},
         ], "relationships": [
             {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-root"},
             {"spdxElementId": "SPDXRef-dep", "relationshipType": "DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
+            {"spdxElementId": "SPDXRef-optional", "relationshipType": "OPTIONAL_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-dep"},
             {"spdxElementId": "SPDXRef-dev", "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
         ]}
         self.files = {"package/package.json": (sbom.sha(b"file", "sha1"), sbom.sha(b"file", "sha256"))}
@@ -91,9 +97,18 @@ class TestPackageSbom(unittest.TestCase):
         with self.assertRaises(ValueError):
             sbom.verify_report(failed, VERSION, COMMIT, data)
 
+    def test_exact_published_manifest(self):
+        sbom.matches_metadata(self.pkg, copy.deepcopy(self.pkg))
+        for key, value in (("license", "ISC"), ("dependencies", {}), ("bin", {"chisel": "changed.js"}),
+                           ("exports", "./other.js"), ("type", "commonjs"), ("scripts", {"postinstall": "unexpected"})):
+            changed = copy.deepcopy(self.pkg)
+            changed[key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                sbom.matches_metadata(self.pkg, changed)
+
     def test_runtime_lock_coverage(self):
         result = self.inventory()
-        self.assertEqual([p["name"] for p in result["packages"]], [sbom.NAME, "dep"])
+        self.assertEqual([p["name"] for p in result["packages"]], [sbom.NAME, "dep", "optional"])
         self.assertEqual(result["files"][0]["fileName"], "./package/package.json")
         self.assertEqual(result["packages"][0]["checksums"][0]["checksumValue"], sbom.sha(b"tarball", "sha256"))
         for field, value in [("name", "wrong"), ("versionInfo", "2.0.0"),
@@ -102,10 +117,11 @@ class TestPackageSbom(unittest.TestCase):
             changed["packages"][1][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.inventory(full=changed)
-        missing = copy.deepcopy(self.full)
-        missing["packages"].pop(1)
-        with self.assertRaises(ValueError):
-            self.inventory(full=missing)
+        for i in (1, 2):
+            missing = copy.deepcopy(self.full)
+            missing["packages"].pop(i)
+            with self.assertRaises(ValueError):
+                self.inventory(full=missing)
         missing = copy.deepcopy(self.lock)
         del missing["packages"]["node_modules/dep"]["integrity"]
         with self.assertRaises(ValueError):

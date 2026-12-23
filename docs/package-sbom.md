@@ -11,11 +11,13 @@ npm-publish permission and does not change immutable release assets.
 After a successful run for your version, download and verify the artifact:
 
 ```sh
-npm pack --ignore-scripts @toiroakr/chisel@0.9.0
+npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @toiroakr/chisel@0.9.0
+# Replace with the reviewed workflow run commit (not necessarily the release tag).
+SBOM_COMMIT=REVIEWED_WORKFLOW_COMMIT_SHA
 gh attestation verify toiroakr-chisel-0.9.0.tgz \
   --repo toiroakr/chisel \
   --predicate-type https://spdx.dev/Document \
-  --source-ref refs/heads/main \
+  --source-ref refs/heads/main --source-digest "$SBOM_COMMIT" \
   --signer-workflow toiroakr/chisel/.github/workflows/attest-package-sbom.yml \
   --deny-self-hosted-runners
 ```
