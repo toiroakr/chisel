@@ -32,14 +32,14 @@ describe("expiry pruning: explicit and compact consumers", () => {
 
   it("preserves exact keep reasons and the equality boundary", () => {
     reasons.forEach((read, index) => {
-      expect(decideExpiry(read, now)).toEqual(expected[index]);
-      expect(baselineDecide(read, now)).toEqual(expected[index]);
+      expect(decideExpiry(read, now)).toStrictEqual(expected[index]);
+      expect(baselineDecide(read, now)).toStrictEqual(expected[index]);
     });
     for (const delta of [-1, 0, 1]) {
       const read = { expiry: { state: "recorded" as const, expiresAt: new Date(+now + delta) } };
       const verdict = delta <= 0 ? { verdict: "candidate" } : expected[3];
-      expect(decideExpiry(read, now)).toEqual(verdict);
-      expect(baselineDecide(read, now)).toEqual(verdict);
+      expect(decideExpiry(read, now)).toStrictEqual(verdict);
+      expect(baselineDecide(read, now)).toStrictEqual(verdict);
     }
   });
 
@@ -48,8 +48,8 @@ describe("expiry pruning: explicit and compact consumers", () => {
     fc.assert(fc.property(date, date, (expiry, reference) => {
       const read = { expiry: { state: "recorded" as const, expiresAt: new Date(expiry) } };
       const expected = expiry <= reference ? { verdict: "candidate" } : { verdict: "keep", reason: "notExpired" };
-      expect(decideExpiry(read, new Date(reference))).toEqual(expected);
-      expect(baselineDecide(read, new Date(reference))).toEqual(expected);
+      expect(decideExpiry(read, new Date(reference))).toStrictEqual(expected);
+      expect(baselineDecide(read, new Date(reference))).toStrictEqual(expected);
     }), { seed, numRuns: 300 });
   });
 
@@ -73,12 +73,12 @@ describe("expiry pruning: explicit and compact consumers", () => {
   });
 
   it("only decodes full labels and preserves malformed text exactly", () => {
-    expect(decodeLabel(undefined)).toEqual({ state: "unset" });
-    expect(decodeLabel("")).toEqual({ state: "unset" });
-    expect(decodeLabel("s-0000001")).toEqual({ state: "recorded", expiresAt: new Date(1000) });
+    expect(decodeLabel(undefined)).toStrictEqual({ state: "unset" });
+    expect(decodeLabel("")).toStrictEqual({ state: "unset" });
+    expect(decodeLabel("s-0000001")).toStrictEqual({ state: "recorded", expiresAt: new Date(1000) });
     for (const value of ["s--1", "s-1.2", "s-1\n", "s-８", "s-8640000000001", "s-0000000000000000", "☃", "\ud800"]) {
-      expect(decodeLabel(value)).toEqual({ state: "invalid", value });
-      expect(decideExpiry({ expiry: decodeLabel(value) }, now)).toEqual(expected[2]);
+      expect(decodeLabel(value)).toStrictEqual({ state: "invalid", value });
+      expect(decideExpiry({ expiry: decodeLabel(value) }, now)).toStrictEqual(expected[2]);
     }
     expect(() => encodeLabel(new Date(-1))).toThrow(RangeError);
     expect(() => encodeLabel(new Date(NaN))).toThrow(RangeError);
@@ -90,7 +90,7 @@ describe("expiry pruning: explicit and compact consumers", () => {
       expect(encoded.success).toBe(true);
       if (!encoded.success) throw Error("codec failed");
       const decoded = c.decode(Expiry, JSON.parse(JSON.stringify(encoded.value)));
-      expect(decoded).toEqual({ success: true, value: expiry });
+      expect(decoded).toStrictEqual({ success: true, value: expiry });
     }
     const malformed = { state: "recorded", expiresAt: "not a date", now: now.toISOString() };
     const rejected = c.decode(Read, malformed);
@@ -104,10 +104,10 @@ describe("expiry pruning: explicit and compact consumers", () => {
     fc.assert(fc.property(fc.integer({ min: 0, max: 8_640_000_000_000_000 }), milliseconds => {
       const expected = Number(BigInt(milliseconds) / 1000n * 1000n);
       const label = encodeLabel(new Date(milliseconds));
-      expect(decodeLabel(label)).toEqual({ state: "recorded", expiresAt: new Date(expected) });
+      expect(decodeLabel(label)).toStrictEqual({ state: "recorded", expiresAt: new Date(expected) });
     }), { seed, numRuns: 300 });
     for (const ms of [0, 999, 1000, 8_640_000_000_000_000]) {
-      expect(decodeLabel(encodeLabel(new Date(ms)))).toEqual({ state: "recorded", expiresAt: new Date(Math.floor(ms / 1000) * 1000) });
+      expect(decodeLabel(encodeLabel(new Date(ms)))).toStrictEqual({ state: "recorded", expiresAt: new Date(Math.floor(ms / 1000) * 1000) });
     }
   });
 });

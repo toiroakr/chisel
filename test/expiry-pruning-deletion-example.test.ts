@@ -7,7 +7,8 @@ const now = new Date(2000);
 const expired: Snapshot = { id: request.id, revision: "r1", label: "s-1" };
 const candidate = { verdict: "candidate" as const, requestedId: request.id, observedId: request.id, revision: "r1", requestKey: request.requestKey, dryRun: false, confirmed: true };
 const mockPort = (...snapshots: Snapshot[]): WorkspacePort => ({
-  read: vi.fn(async () => {
+  read: vi.fn(async (id: string) => {
+    expect(id).toBe(request.id);
     const value = snapshots.shift();
     if (!value) throw Error("read failed");
     return value;
@@ -69,11 +70,14 @@ it("blocks reads that fail or do not confirm the same expired workspace", async 
   for (const snapshots of variants) {
     const port = mockPort(...snapshots);
     expect(await pruneOne(port, request, now)).toBe("kept");
+    expect(port.read).toHaveBeenCalledWith(request.id);
+    expect(vi.mocked(port.read).mock.calls.every(([id]) => id === request.id)).toBe(true);
     expect(port.deleteIfRevision).not.toHaveBeenCalled();
   }
   for (const requestVariant of [{ ...request, dryRun: true }, { ...request, confirmed: false }, { ...request, requestKey: "e\u0301" }]) {
     const port = mockPort(expired, expired);
     expect(await pruneOne(port, requestVariant, now)).toBe("blocked");
+    expect(port.read).not.toHaveBeenCalled();
     expect(port.deleteIfRevision).not.toHaveBeenCalled();
   }
 });
@@ -81,6 +85,9 @@ it("blocks reads that fail or do not confirm the same expired workspace", async 
 it("sends only a target/revision/key-bound intention and propagates ambiguous delete errors", async () => {
   const port = mockPort(expired, expired);
   expect(await pruneOne(port, request, now)).toBe("deleted");
+  expect(port.read).toHaveBeenCalledTimes(2);
+  expect(port.read).toHaveBeenNthCalledWith(1, request.id);
+  expect(port.read).toHaveBeenNthCalledWith(2, request.id);
   expect(port.deleteIfRevision).toHaveBeenCalledExactlyOnceWith({ id: request.id, revision: expired.revision, requestKey: request.requestKey });
   const unavailable = mockPort(expired, expired);
   unavailable.deleteIfRevision = vi.fn(async () => { throw new Error("connection lost"); });
@@ -94,7 +101,7 @@ it("uses the conditional port's atomic revision comparison and cross-request ded
   let deleted = 0;
   const seen = new Set<string>();
   const port: WorkspacePort = {
-    async read() { if (!current) throw Error("missing"); return { ...current }; },
+    async read(id) { expect(id).toBe(request.id); if (!current) throw Error("missing"); return { ...current }; },
     async deleteIfRevision(intent) {
       if (seen.has(intent.requestKey)) return "duplicate";
       if (!current || current.id !== intent.id || current.revision !== intent.revision) return "conflict";

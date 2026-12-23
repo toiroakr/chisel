@@ -69,7 +69,7 @@ export async function pruneOne(port: WorkspacePort, request: Request, now: Date)
     catch { return undefined; }
   }
   const canonical = (value: string) => value.length > 0 && value.isWellFormed() && value === value.normalize("NFC");
-  if (!canonical(request.id) || !canonical(request.requestKey)) return "blocked";
+  if (request.dryRun || !request.confirmed || !canonical(request.id) || !canonical(request.requestKey)) return "blocked";
   const first = await read();
   if (!first || first.id !== request.id || !canonical(first.revision) || decideExpiry({ expiry: decodeLabel(first.label) }, now).verdict !== "candidate") return "kept";
   const fresh = await read();

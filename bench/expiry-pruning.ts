@@ -13,15 +13,24 @@ const measurements = [
 ] as const;
 const lines = (path: string) => readFileSync(new URL(`../examples/expiry-pruning/${path}`, import.meta.url), "utf8")
   .split("\n").filter(line => line.trim() && !line.trim().startsWith("//")).length;
-for (const [name, implementation, path] of measurements) {
-  c.verify(implementation); // warmup
-  const times = [];
-  let report: ReturnType<typeof c.verify> | undefined;
-  for (let i = 0; i < 30; i++) {
+// Prewarm every implementation equally, then rotate execution order so
+// each has the same number of measurements in each position.
+for (const [, implementation] of measurements) {
+  for (let i = 0; i < 5; i++) c.verify(implementation);
+}
+const samples = measurements.map(() => ({ times: [] as number[], report: undefined as ReturnType<typeof c.verify> | undefined }));
+for (let round = 0; round < 30; round++) {
+  for (let offset = 0; offset < measurements.length; offset++) {
+    const index = (round + offset) % measurements.length;
+    const implementation = measurements[index]![1];
+    const sample = samples[index]!;
     const start = performance.now();
-    report = c.verify(implementation);
-    times.push(performance.now() - start);
+    sample.report = c.verify(implementation);
+    sample.times.push(performance.now() - start);
   }
+}
+for (const [index, [name, , path]] of measurements.entries()) {
+  const { times, report } = samples[index]!;
   times.sort((a, b) => a - b);
   console.log(JSON.stringify({
     name, codeLines: lines(path), sharedCodecLines: lines("expiry.ts"),
