@@ -116,6 +116,10 @@ class Publisher:
         return {name: self.raw(path, ref) for name, path in NOTICE_PATHS.items()}
 
     def provenance(self, path):
+        # The workflow always freshly rebuilds and attests these exact bytes
+        # at self.commit, including when the immutable release has an older
+        # tag. The release attestation and compare() verify the historical tag's
+        # assets separately; never require a build attestation from that tag.
         gh("attestation", "verify", str(path), "--repo", self.repo,
            "--source-digest", self.commit, "--source-ref", "refs/heads/main",
            "--signer-workflow", f"{self.repo}/.github/workflows/publish-manyan-windows.yml",

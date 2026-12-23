@@ -52,7 +52,8 @@ class Tests(unittest.TestCase):
         self.target = self.commit
         self.ref = None
         self.tag_objects = {}
-        self.immutable = True
+        self.immutable_setting = True
+        self.release_immutable = True
         self.remote = {}
         self.starters = {}
         self.calls = []
@@ -64,14 +65,14 @@ class Tests(unittest.TestCase):
 
     def api(self, path, *args):
         if path == "immutable-releases":
-            return {"enabled": self.immutable}
+            return {"enabled": self.immutable_setting}
         if path.startswith("git/matching-refs/"):
             return [{"ref": f"refs/tags/{self.tag}", "object": self.ref}] if self.ref else []
         if path.startswith("git/tags/"):
             return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
         if path.startswith("releases?"):
             assets = [{"name": name, "state": "uploaded", "size": len(data)} for name, data in self.remote.items()]
-            return [[{"id": 123, "tag_name": self.tag, "draft": self.state == "draft", "immutable": self.immutable,
+            return [[{"id": 123, "tag_name": self.tag, "draft": self.state == "draft", "immutable": self.release_immutable,
                       "target_commitish": self.target, "assets": assets + list(self.starters.values())}]] if self.state != "absent" else [[]]
         self.fail(path)
 
@@ -196,6 +197,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.actions().count("verify-asset"), 6)
         self.assertEqual(self.actions().count("provenance"), 2)
 
+    def test_existing_release_verifies_fresh_workflow_provenance_not_old_tag(self):
+        self.fill_published()
+        self.assertNotEqual(self.old, self.commit)
+        self.publisher.provenance.side_effect = lambda path: m.Publisher.provenance(self.publisher, path)
+        with mock.patch.object(m, "gh") as fake_gh:
+            self.publisher.verify()
+            self.assertEqual(fake_gh.call_count, 2)
+            for call in fake_gh.call_args_list:
+                self.assertEqual(call.args[:2], ("attestation", "verify"))
+                self.assertEqual(call.args[call.args.index("--source-digest") + 1], self.commit)
+                self.assertNotIn(self.old, call.args)
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+
     def test_published_mismatched_binary_notice_or_manifest_rejected(self):
         self.fill_published()
         for name in self.publisher.names:
@@ -210,10 +224,10 @@ class Tests(unittest.TestCase):
             self.publisher.preflight()
 
     def test_disabled_immutability_and_failed_provenance_do_not_publish(self):
-        self.immutable = False
+        self.immutable_setting = False
         with self.assertRaisesRegex(RuntimeError, "Immutable"):
             self.publisher.publish()
-        self.immutable = True
+        self.immutable_setting = True
         self.publisher.provenance.side_effect = RuntimeError("bad provenance")
         with self.assertRaisesRegex(RuntimeError, "bad provenance"):
             self.publisher.publish()
@@ -254,10 +268,11 @@ class Tests(unittest.TestCase):
 
     def test_verify_rejects_nonimmutable_missing_and_extra_assets(self):
         self.fill_published()
-        self.immutable = False
+        self.assertTrue(self.immutable_setting)
+        self.release_immutable = False
         with self.assertRaisesRegex(RuntimeError, "immutable"):
             self.publisher.verify()
-        self.immutable = True
+        self.release_immutable = True
         name = next(iter(self.remote))
         del self.remote[name]
         with self.assertRaisesRegex(RuntimeError, "Missing"):
