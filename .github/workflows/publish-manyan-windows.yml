@@ -44,13 +44,21 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/manyan-zig"
           "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manyan-publication-${{ matrix.replica }}
           path: dist-manyan/*.exe
           if-no-files-found: error
           overwrite: true # Actions artifacts only, not GitHub release assets
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-link-evidence-${{ matrix.replica }}
+          path: ${{ runner.temp }}/manyan-link-audit
+          if-no-files-found: error
+          overwrite: true # per-run Actions artifacts only
           retention-days: 90
 
   compare:
@@ -132,6 +140,14 @@ jobs:
         with:
           name: manyan-publication-candidate
           path: release-manyan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-link-evidence-a
+          path: link-evidence-a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-link-evidence-b
+          path: link-evidence-b
       - name: Verify rebuilt bytes against existing immutable assets if published
         id: preflight
         env:
@@ -141,6 +157,49 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-manyan/*.exe
+      - name: Create per-architecture SPDX from both exact link audits
+        id: sbom
+        run: |
+          python scripts/manyan-native-sbom.py --candidate release-manyan --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --out native-sbom
+          python - <<'PYTHON'
+          import json, os, pathlib, re
+          manifest = json.loads(pathlib.Path("src/manyan-windows.json").read_text())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for arch in ("x64", "arm64"):
+                  name = manifest["targets"][arch]["name"]
+                  if not re.fullmatch(r"manyan-[A-Za-z0-9._-]+\.exe", name):
+                      raise ValueError("Unexpected native filename")
+                  print(f"{arch}={name}", file=out)
+          PYTHON
+      - name: Attest x64 SPDX for exact reproduced bytes
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-manyan/${{ steps.sbom.outputs.x64 }}
+          sbom-path: native-sbom/${{ steps.sbom.outputs.x64 }}.spdx.json
+      - name: Attest ARM64 SPDX for exact reproduced bytes
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-manyan/${{ steps.sbom.outputs.arm64 }}
+          sbom-path: native-sbom/${{ steps.sbom.outputs.arm64 }}.spdx.json
+      - name: Verify both signed SPDX predicates before any publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for candidate in release-manyan/*.exe; do
+            gh attestation verify "$candidate" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-manyan-windows.yml" --deny-self-hosted-runners
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-native-sbom
+          path: native-sbom/*.spdx.json
+          if-no-files-found: error
+          overwrite: true # per-run evidence only; immutable release assets untouched
+          retention-days: 90
+      - name: Keep new Manyan publication blocked pending complete notice review
+        if: steps.preflight.outputs.state != 'published'
+        run: |
+          echo "::error::A new Manyan release requires the #543 notice audit and reviewed release notice set; existing immutable assets cannot be changed."
+          exit 1
       - name: Generate release token only for unpublished tag
         if: steps.preflight.outputs.state != 'published'
         id: app-token
@@ -161,3 +220,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/publish-manyan-windows.py verify --candidate release-manyan
+
