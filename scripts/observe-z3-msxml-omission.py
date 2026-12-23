@@ -131,8 +131,8 @@ def main():
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     mapped = set(pins["architectures"][args.arch]["mappedArchiveSources"].values())
     required = mapped | set(pins["runtimeSourceCandidates"])
-    header.write_bytes(REPLACEMENT)
     try:
+        header.write_bytes(REPLACEMENT)
         check_changed(before, file_inventory(root))
         with (out / "build.log").open("wb") as stream:
             result = subprocess.run([sys.executable, str(builder_path), "--arch", args.arch,

@@ -12,9 +12,21 @@ from unittest.mock import patch
 import z3_link_audit as audit
 
 
+# Independently observed in both exact candidate archives from run 51437937201.
+REVIEWED_LIBRARIES = set("""
+advapi32.lib api-ms-win-crt-conio-l1-1-0.lib api-ms-win-crt-convert-l1-1-0.lib api-ms-win-crt-environment-l1-1-0.lib
+api-ms-win-crt-filesystem-l1-1-0.lib api-ms-win-crt-heap-l1-1-0.lib api-ms-win-crt-locale-l1-1-0.lib
+api-ms-win-crt-math-l1-1-0.lib api-ms-win-crt-multibyte-l1-1-0.lib api-ms-win-crt-private-l1-1-0.lib
+api-ms-win-crt-process-l1-1-0.lib api-ms-win-crt-runtime-l1-1-0.lib api-ms-win-crt-stdio-l1-1-0.lib
+api-ms-win-crt-string-l1-1-0.lib api-ms-win-crt-time-l1-1-0.lib api-ms-win-crt-utility-l1-1-0.lib
+c++.lib c++abi.lib comdlg32.lib compiler_rt.lib dbghelp.lib gdi32.lib kernel32.lib libmingw32.lib
+ntdll.lib ole32.lib oleaut32.lib shell32.lib unwind.lib user32.lib winspool.lib zigc.lib
+""".split())
+
+
 def driver():
     objects = [f"src/lib/object-{n}.cpp.obj" for n in range(904)] + ["/cache/crt2.obj"]
-    libs = sorted(audit.EXPECTED_LIBRARIES)
+    libs = sorted(REVIEWED_LIBRARIES)
     return "lld-link -MACHINE:X64 -OUT:z3.exe -IMPLIB:libz3.dll.a " + " ".join(objects + libs)
 
 
@@ -31,6 +43,8 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(args[:5], ["/verbose", "/map:/tmp/link.map", "-MACHINE:X64",
                                     "-OUT:audit-relink.exe", "-IMPLIB:audit-relink.lib"])
         self.assertEqual(len(objects), 905)
+        self.assertEqual(set(libs), REVIEWED_LIBRARIES)
+        self.assertEqual(audit.EXPECTED_LIBRARIES, REVIEWED_LIBRARIES)
         self.assertEqual(len(libs), 32)
         self.assertEqual(args[5:], objects + libs)
 
@@ -71,6 +85,31 @@ class AuditTests(unittest.TestCase):
                               len(expected["mappedArchiveSources"])), (count, headers, mapped))
             self.assertEqual(expected["mappedArchiveSources"]["libmingw32.lib/misc.obj"],
                              "libc/mingw/gdtoa/misc.c")
+        # Canonical fingerprints are literals from independently downloaded
+        # x64/ARM64 evidence, not calculated from the pins under test.
+        def fingerprint(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        self.assertEqual(fingerprint(pins["sources"]), "6a3d51c01366d442357b6b62f72c30cb2fb6b6909972c715671cc275f8ed97c7")
+        self.assertEqual(fingerprint(pins["runtimeSourceCandidates"]), "025e4cdb27047bbc679068eda7c0f220ddd15aeccd0a9f323731226401b22809")
+        self.assertEqual(fingerprint(pins["zeroSizeCompilerRtTestPlaceholders"]), "d90e659e8b89aa96714eb733d8c304427fe0b3addf9abdf2a7c8ab367e2e10d1")
+        self.assertEqual(fingerprint(pins["headersWithoutMatchedComments"]), "45796dc0fc9985643784abc65c049c0240dfda76d31b0d4dcbf8cc8d334a1efb")
+        self.assertEqual(set(pins["architectures"]), {"x64", "arm64"})
+        self.assertEqual(pins["headerNoticeObservedRun"], 51425583504)
+        expected_digests = {
+            "x64": ("eef519980fed4ccff1d3b65d6298bb48eca50283d4ccb13a0052b73e7076168a",
+                     "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0",
+                     "3a80ca00fe81a328bc93f2954564d67c6fe338b2c9828c93089a59a5976bd9da",
+                     "fb2e0bb38e7ad383911f6d3462180d4bf258420f122abce23ee2ec60f9ac6cce"),
+            "arm64": ("e58b81deeb81b03bd8957d8df6adfef31cb92be42e0cb578eb89438945c34bbd",
+                       "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d",
+                       "92b8b2813f8e7746a7c22aeecd6d15711046da62fcfe16df2f3936248be3d1ac",
+                       "dc91ba705e5d9069b798f1d4ac9aecbc1849d036d05a1db83a0c202847fca6b6"),
+        }
+        for arch, digests in expected_digests.items():
+            row = pins["architectures"][arch]
+            self.assertEqual((fingerprint(row["mappedArchiveSources"]), row["selectedMembersSha256"],
+                              row["headersSha256"], row["headerNoticesSha256"]), digests)
         self.assertIn("compiler_rt/stack_probe.zig", pins["runtimeSourceCandidates"])
         self.assertIn("libc/mingw/crt/crtexe.c", pins["runtimeSourceCandidates"])
 

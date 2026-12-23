@@ -101,8 +101,10 @@ pinned build script on a freshly extracted source tree. This covers the
 complete build (not just the three direct Z3 translation units); the
 ordinary exact audit matrix is unchanged and remains the control.
 
-The variant retains raw logs, cache manifests and Ninja dependency evidence,
-plus its actual exit code and a narrowly classified result: exact pinned
+The variant retains raw build logs and cache manifests when available; Ninja
+dependency evidence requires a generated build.ninja. Infrastructure or
+verification failures may abort before classification. A completed observation
+records the builder exit code and a narrowly classified result: exact pinned
 executable bytes, a completed PE that passed the original structural/import
 checks but differed at the original hash gate, or a failed build/verification.
 It records the replacement header size and observed reviewed source paths
@@ -110,3 +112,10 @@ that co-occur with it in cache manifests. A failure is not a successful
 build, and a matching hash is not legal clearance. No resulting executable
 is uploaded, signed or published. The production wheel, pins, release assets
 and manifest remain unchanged. The publication blocker remains in place.
+
+The unchanged exact audit also runs on relevant pushes to main, recording the
+event, ref, workflow run and actual checkout commit. Only successful evidence
+from a push to refs/heads/main with the exact reviewed merged commit can serve
+as canonical post-merge audit evidence. PR and manual evidence is advisory;
+the omission experiment does not run on main pushes. Neither successful job
+authorizes publication or removes the separate audit/owner gates.
