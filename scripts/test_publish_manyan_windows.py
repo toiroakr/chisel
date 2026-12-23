@@ -33,6 +33,24 @@ class PackageReleaseStateTests(unittest.TestCase):
         self.assertEqual(state.classify([[{"tag_name": "v1", "draft": False}]], "v1"), 2)
 
 
+# Keep the expected notice inventory independent of the production mapping.
+# Distinct fixture bytes distinguish both the path and the revision.
+EXPECTED_NOTICE_PATHS = {
+    "manyan.txt": "licenses/manyan.txt",
+    "mingw-w64.txt": "licenses/mingw-w64.txt",
+    "zig.txt": "licenses/zig.txt",
+    "README.md": "licenses/README.md",
+}
+NOTICE_CONTENTS = {
+    "licenses/manyan.txt": b"Manyan MIT notice",
+    "licenses/mingw-w64.txt": b"MinGW-w64 notice",
+    "licenses/zig.txt": b"Zig notice",
+    "licenses/README.md": b"License inventory README",
+}
+EXPECTED_BINARIES = {"manyan-x64.exe", "manyan-arm64.exe"}
+EXPECTED_ASSETS = EXPECTED_BINARIES | EXPECTED_NOTICE_PATHS.keys()
+
+
 class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -79,7 +97,8 @@ class Tests(unittest.TestCase):
     def raw(self, path, ref):
         if path == "src/manyan-windows.json":
             return json.dumps(self.manifest).encode()
-        return f"{path}@{ref}".encode()
+        self.assertIn(path, NOTICE_CONTENTS)
+        return NOTICE_CONTENTS[path] + b"@" + ref.encode()
 
     def release(self, command, tag, *args):
         self.assertEqual(tag, self.tag)
@@ -97,7 +116,9 @@ class Tests(unittest.TestCase):
             path = pathlib.Path(args[args.index("--dir") + 1]) / name
             path.write_bytes(self.remote[name])
         elif command == "edit":
-            self.assertEqual(set(self.remote), self.publisher.names)
+            self.assertEqual(set(self.remote), EXPECTED_ASSETS)
+            for name, path in EXPECTED_NOTICE_PATHS.items():
+                self.assertEqual(self.remote[name], NOTICE_CONTENTS[path] + b"@" + self.commit.encode())
             self.assertEqual(self.state, "draft")
             self.state = "published"
             self.ref = {"type": "commit", "sha": self.commit}
@@ -110,8 +131,17 @@ class Tests(unittest.TestCase):
     def fill_published(self):
         self.state = "published"
         self.ref = {"type": "commit", "sha": self.old}
-        self.remote = {n: (self.candidate / n).read_bytes() for n in self.publisher.targets}
-        self.remote.update({n: self.raw(p, self.old) for n,p in m.NOTICE_PATHS.items()})
+        self.remote = {n: (self.candidate / n).read_bytes() for n in EXPECTED_BINARIES}
+        self.remote.update({n: NOTICE_CONTENTS[p] + b"@" + self.old.encode()
+                            for n, p in EXPECTED_NOTICE_PATHS.items()})
+
+    def test_required_notice_inventory_and_expected_bytes(self):
+        self.assertEqual(m.NOTICE_PATHS, EXPECTED_NOTICE_PATHS)
+        self.assertEqual(self.publisher.names, EXPECTED_ASSETS)
+        self.assertEqual(self.publisher.expected_notices(self.commit), {
+            name: NOTICE_CONTENTS[path] + b"@" + self.commit.encode()
+            for name, path in EXPECTED_NOTICE_PATHS.items()
+        })
 
     def test_provenance_passes_exact_policy_flags(self):
         with mock.patch.object(m, "gh") as fake_gh:
@@ -212,7 +242,7 @@ class Tests(unittest.TestCase):
 
     def test_published_mismatched_binary_notice_or_manifest_rejected(self):
         self.fill_published()
-        for name in self.publisher.names:
+        for name in EXPECTED_ASSETS:
             with self.subTest(name=name):
                 original = self.remote[name]
                 self.remote[name] = b"bad"
