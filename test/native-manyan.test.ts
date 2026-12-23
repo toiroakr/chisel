@@ -54,6 +54,17 @@ it("installs only the verified Windows executable and reuses it offline", async 
   } finally { await rm(cache, { recursive: true, force: true }); }
 });
 
+it("cancels unsuccessful HTTP response bodies", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-http-"));
+  try {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 503 }));
+    await expect(prepareNativeManyan({ cache, target: nativeTarget("win32", "x64")!, fetcher })).rejects.toThrow("HTTP 503");
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
 it("rejects a mismatched release without installing any file", async () => {
   const cache = await mkdtemp(join(tmpdir(), "chisel-invalid-manyan-"));
   try {

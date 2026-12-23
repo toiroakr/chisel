@@ -84,7 +84,10 @@ async function extract(target: Target, bytes: Uint8Array): Promise<Map<string, U
 
 async function download(target: Target, fetcher: typeof fetch, timeout: number): Promise<Uint8Array> {
   const response = await fetcher(assetURL(target), { signal: AbortSignal.timeout(timeout) });
-  if (!response.ok || response.body === null) throw new Error(`Manyan download: HTTP ${response.status}`);
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Manyan download: HTTP ${response.status}`);
+  }
   const reader = response.body.getReader();
   const bytes = new Uint8Array(target.size);
   let length = 0;
