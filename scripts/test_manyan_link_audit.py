@@ -7,7 +7,84 @@ from unittest.mock import patch
 import manyan_link_audit as audit
 
 
+# Expected selected sources reviewed against the x64 and ARM64 link evidence.
+# Keep this literal independent of the JSON under test; these paths also
+# disambiguate gdtoa/misc.c from the winpthreads source with the same basename.
+SHARED_MINGW_SOURCES = """crt/_newmode.c
+crt/cinitexe.c
+crt/crt_handler.c
+crt/dllargv.c
+crt/gccmain.c
+crt/merr.c
+crt/mingw_helpers.c
+crt/natstart.c
+crt/pesect.c
+crt/pseudo-reloc-list.c
+crt/pseudo-reloc.c
+crt/tlsmcrt.c
+crt/tlssup.c
+crt/tlsthrd.c
+crt/usermatherr.c
+crt/wildcard.c
+crt/xncommod.c
+crt/xthdloc.c
+crt/xtxtmode.c
+gdtoa/dmisc.c
+gdtoa/gdtoa.c
+gdtoa/gethex.c
+gdtoa/gmisc.c
+gdtoa/hd_init.c
+gdtoa/hexnan.c
+gdtoa/misc.c
+gdtoa/smisc.c
+gdtoa/strtodg.c
+gdtoa/strtodnrp.c
+gdtoa/strtof.c
+gdtoa/sum.c
+math/fpclassify.c
+math/lgamma.c
+math/signgam.c
+misc/__initenv.c
+misc/__p___initenv.c
+misc/mingw-access.c
+misc/mingw_matherr.c
+misc/ucrt-access.c
+misc/ucrt__getmainargs.c
+misc/ucrt_amsg_exit.c
+stdio/mingw_fprintf.c
+stdio/mingw_fscanf.c
+stdio/mingw_pformat.c
+stdio/mingw_printf.c
+stdio/mingw_sformat.c
+stdio/mingw_snprintf.c
+stdio/mingw_sprintf.c
+stdio/mingw_vfscanf.c
+stdio/mingw_vprintf.c
+stdio/mingw_vsnprintf.c
+stdio/truncate.c
+stdio/ucrt___local_stdio_printf_options.c
+stdio/ucrt_fprintf.c
+stdio/ucrt_vfprintf.c""".splitlines()
+ARCH_MINGW_SOURCES = {
+    "x64": ["crt/CRT_fp10.c", "math/fmal.c", "gdtoa/g__fmt.c", "gdtoa/strtopx.c"],
+    "arm64": ["misc/mingw_longjmp.S"],
+}
+RUNTIME_MEMBERS = {"compiler_rt.lib(compiler_rt_zcu.obj)": None, "zigc.lib(zigc_zcu.obj)": None}
+
+
 class LinkAuditTests(unittest.TestCase):
+    def test_production_inventory_preserves_both_reviewed_source_sets(self):
+        self.assertEqual(set(audit.INVENTORY["targets"]), {"x64", "arm64"})
+        for arch, arch_sources in ARCH_MINGW_SOURCES.items():
+            with self.subTest(arch=arch):
+                expected = {f"libmingw32.lib({pathlib.PurePosixPath(src).stem}.obj)": f"libc/mingw/{src}"
+                            for src in SHARED_MINGW_SOURCES + arch_sources}
+                expected.update(RUNTIME_MEMBERS)
+                self.assertEqual(len(expected), {"x64": 61, "arm64": 58}[arch])
+                actual = audit.INVENTORY["targets"][arch]
+                self.assertEqual({key: item.get("source") for key, item in actual.items()}, expected)
+                self.assertEqual(actual["libmingw32.lib(misc.obj)"]["trigger"], "__Balloc_D2A")
+
     def test_distinguishes_imports_and_static_members(self):
         trace = "\n".join([
             "lld-link: Loaded libmingw32.lib(misc.obj) for __Balloc_D2A",

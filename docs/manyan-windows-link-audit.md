@@ -16,11 +16,11 @@ ZIG_GLOBAL_CACHE_DIR=/tmp/manyan-audit-cache ZIG_LOCAL_CACHE_DIR=/tmp/manyan-aud
   --out-dir /tmp/manyan-audit-candidates --audit-dir /tmp/manyan-audit-evidence
 ```
 
-The compiler uses its usual exact pinned source archive inputs and patch. The
+The compiler uses its usual exact pinned individually hash-pinned source files and patch. The
 audit captures the actual linker arguments from the verbose driver, then
 replays that command in the same build directory with a new filename, a map
-and the linker's verbose member-selection output. Both EXEs must match the
-original manifest and each other byte-for-byte. The parser requires the exact
+and the linker's verbose member-selection output. For each architecture the original and replayed EXEs must match each other
+byte-for-byte and match the manifest. The parser requires the exact
 observed static archive-member set and resolving symbols, checks the source
 pins for selected MinGW units, and reproduces the supplemental notice file.
 Unknown/duplicate members, changed source/notice bytes and missing evidence
