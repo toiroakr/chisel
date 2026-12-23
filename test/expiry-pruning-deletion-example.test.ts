@@ -75,7 +75,7 @@ it("blocks reads that fail or do not confirm the same expired workspace", async 
     expect(vi.mocked(port.read).mock.calls.every(([id]) => id === request.id)).toBe(true);
     expect(port.deleteIfRevision).not.toHaveBeenCalled();
   }
-  for (const requestVariant of [{ ...request, dryRun: true }, { ...request, confirmed: false }, { ...request, requestKey: "e\u0301" }]) {
+  for (const requestVariant of [{ ...request, dryRun: true }, { ...request, confirmed: false }, { ...request, id: "e\u0301" }, { ...request, requestKey: "e\u0301" }]) {
     const port = mockPort(expired, expired);
     expect(await pruneOne(port, requestVariant, now)).toBe("blocked");
     expect(port.operationStatus).not.toHaveBeenCalled();
