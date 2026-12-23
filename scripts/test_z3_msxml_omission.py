@@ -64,18 +64,27 @@ class MsxmlOmissionTests(unittest.TestCase):
                              ["windowsStdargRecordedSizes"], [2497, 4456])
 
     def test_completed_variant_must_observe_the_exact_replacement_size(self):
-        for outcome in ("exact-byte-match", "different-verified-PE"):
-            report = {"outcome": outcome, "cacheObservation": {
-                "manifestsWithWindowsStdarg": 1, "windowsStdargRecordedSizes": [2497]}}
-            omission.check_variant_evidence(report, "stdarg-llvm", 2497)
-            for sizes in ([], [4456], [2497, 4456]):
-                report["cacheObservation"]["windowsStdargRecordedSizes"] = sizes
-                with self.assertRaises(RuntimeError):
-                    omission.check_variant_evidence(report, "stdarg-llvm", 2497)
-            report["cacheObservation"].update(manifestsWithWindowsStdarg=0,
-                                              windowsStdargRecordedSizes=[2497])
-            with self.assertRaises(RuntimeError):
-                omission.check_variant_evidence(report, "stdarg-llvm", 2497)
+        # Independent literals for both evidence schemas and the reviewed sizes.
+        for variant, count_key, size_key, replacement, original in (
+                ("msxml", "manifestsWithMsxml", "msxmlRecordedSizes", 72, 436210),
+                ("stdarg-llvm", "manifestsWithWindowsStdarg", "windowsStdargRecordedSizes", 2497, 4456)):
+            for outcome in ("exact-byte-match", "different-verified-PE"):
+                with self.subTest(variant=variant, outcome=outcome):
+                    report = {"outcome": outcome, "cacheObservation": {
+                        count_key: 1, size_key: [replacement]}}
+                    omission.check_variant_evidence(report, variant, replacement)
+                    for sizes in ([], [original], [replacement, original]):
+                        report["cacheObservation"][size_key] = sizes
+                        with self.assertRaises(RuntimeError):
+                            omission.check_variant_evidence(report, variant, replacement)
+                    report["cacheObservation"].update({count_key: 0, size_key: [replacement]})
+                    with self.assertRaises(RuntimeError):
+                        omission.check_variant_evidence(report, variant, replacement)
+            # Even correct observed header bytes cannot authorize a failed build.
+            report = {"outcome": "build-or-verification-failed", "cacheObservation": {
+                count_key: 1, size_key: [replacement]}}
+            with self.assertRaisesRegex(RuntimeError, "did not establish a completed PE"):
+                omission.check_variant_evidence(report, variant, replacement)
 
     def test_stdarg_replacement_fails_closed_on_unreviewed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
