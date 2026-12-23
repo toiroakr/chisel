@@ -419,33 +419,38 @@ interface Violation {
 const NO_VIOLATION: readonly Violation[] = [];
 
 // The laws the steps break, in the order `violationOf` reads them: the first only, or every one.
-function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean): readonly Violation[] {
+function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void): readonly Violation[] {
   let found: Violation[] | undefined;
-  for (const step of steps) {
-    const failed = step.performed?.find(item => item.outcome === "failed");
-    const stopped = failed !== undefined || step.died !== undefined;
-    const tag = tagOf(specification.machine.command as never, step.command);
-    const cause = failed !== undefined ? `${failed.name} failed` : step.died === undefined ? undefined
-      : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
-    const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
-    for (const invariant of specification.invariants) {
-      if (checks(invariant.holds, step.after)) continue;
-      (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
-      if (!every) return found;
+  try {
+    for (const step of steps) {
+      const failed = step.performed?.find(item => item.outcome === "failed");
+      const stopped = failed !== undefined || step.died !== undefined;
+      const tag = tagOf(specification.machine.command as never, step.command);
+      const cause = failed !== undefined ? `${failed.name} failed` : step.died === undefined ? undefined
+        : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
+      const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
+      for (const invariant of specification.invariants) {
+        if (checks(invariant.holds, step.after)) continue;
+        (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
+        if (!every) return found;
+      }
+      for (const transition of specification.transitions) {
+        const reason = refusedBy(transition, specification.name, step.before, step.after);
+        if (reason === undefined) continue;
+        (found ??= []).push({ reason: after(reason), law: transition, broke: `transition ${transition.name}`, at: [step.before, step.after] });
+        if (!every) return found;
+      }
+      const precondition = tag === undefined ? undefined : specification.requires[tag];
+      if (precondition !== undefined) {
+        const failure = preconditionFailure(precondition, step.before, step.command, step.after, stopped);
+        if (failure === "forbidden") (found ??= []).push({ reason: after(`${tag} changed the state although its precondition was false`), broke: `requires ${tag} forbidden`, at: [step.before, step.command, step.after] });
+        if (failure === "required") (found ??= []).push({ reason: `${tag} left the state unchanged although its precondition held`, broke: `requires ${tag} required`, at: [step.before, step.command] });
+        if (failure !== undefined && !every) return found!;
+      }
     }
-    for (const transition of specification.transitions) {
-      const reason = refusedBy(transition, specification.name, step.before, step.after);
-      if (reason === undefined) continue;
-      (found ??= []).push({ reason: after(reason), law: transition, broke: `transition ${transition.name}`, at: [step.before, step.after] });
-      if (!every) return found;
-    }
-    const precondition = tag === undefined ? undefined : specification.requires[tag];
-    if (precondition !== undefined) {
-      const failure = preconditionFailure(precondition, step.before, step.command, step.after, stopped);
-      if (failure === "forbidden") (found ??= []).push({ reason: after(`${tag} changed the state although its precondition was false`), broke: `requires ${tag} forbidden`, at: [step.before, step.command, step.after] });
-      if (failure === "required") (found ??= []).push({ reason: `${tag} left the state unchanged although its precondition held`, broke: `requires ${tag} required`, at: [step.before, step.command] });
-      if (failure !== undefined && !every) return found!;
-    }
+  } catch (error) {
+    if (!every || limited === undefined || !(error instanceof EvaluationLimit)) throw error;
+    limited(error.message);
   }
   return found ?? NO_VIOLATION;
 }
@@ -870,7 +875,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
           (failure instanceof MachineFailure || failure instanceof MachineLimitError ? failure.steps as MachineStep<State, Command>[] : []);
         let violations: readonly Violation[];
-        try { violations = violationsOf(specification, steps, collecting); }
+        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;

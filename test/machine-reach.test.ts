@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import { EvaluationLimit } from "../src/exact.js";
 
 const Flags = c.object({ a: c.boolean(), b: c.boolean(), c: c.boolean() });
 const Set = c.variants("type", { setA: c.object({}), setB: c.object({}), setC: c.object({}) });
@@ -286,7 +287,9 @@ describe("the outcomes of one command", () => {
       [{ charged: false, paid: false }, ["charge failed"]],
       [{ charged: true, paid: false }, ["charge succeeded", "mark failed"]],
     ]);
-    expect(v.runMachineOutcomes(pays, { charged: false, paid: false }, { type: "pay" }, { crashes: true })).toHaveLength(6);
+    const withCrashes = v.runMachineOutcomes(pays, { charged: false, paid: false }, { type: "pay" }, { crashes: true });
+    expect(withCrashes).toHaveLength(6);
+    expect(withCrashes.flatMap(outcome => outcome.result?.steps.flatMap(step => step.died === undefined ? [] : [step.died.after]) ?? [])).toStrictEqual([0, 1, 2]);
   });
 });
 
@@ -313,6 +316,14 @@ describe("checkMachine past the first violation", () => {
     // the search went on through the states that broke a law, to the end
     expect(report).toMatchObject({ states: 8, transitions: 24 });
     expect("reason" in report).toBe(false);
+  });
+
+  it("keeps violations found before a later law exceeds its evaluation limit", () => {
+    const tooExpensive = { ...bNeedsA, name: "too expensive",
+      holds: Object.defineProperty({}, "kind", { get() { throw new EvaluationLimit("Later invariant exceeded its evaluation limit"); } }) };
+    const report = v.checkMachine(v.specifyMachine(flags, { invariants: [bNeedsA, tooExpensive] }), { counterexamples: "each law" });
+    expect(report).toMatchObject({ status: "broken", reason: "Later invariant exceeded its evaluation limit",
+      counterexamples: [{ reason: "Invariant b needs a failed" }] });
   });
 
   it("lists the shortest run to each state that breaks a law", () => {

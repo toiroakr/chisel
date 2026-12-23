@@ -15,7 +15,9 @@ it("omits negative zero recursively from finite structured values", () => {
     direct: c.int().min(-0).max(1),
     nested: c.array(c.int().min(-0).max(0)).min(1).max(1),
   });
-  expect(valuesOf(schema).some(value => Object.is(value.direct, -0) || Object.is(value.nested[0], -0))).toBe(false);
+  const ordinary = valuesOf(schema);
+  expect(ordinary).toContainEqual({ direct: 0, nested: [0] });
+  expect(ordinary.some(value => Object.is(value.direct, -0) || Object.is(value.nested[0], -0))).toBe(false);
   const signed = valuesOf(schema, { negativeZero: true });
   expect(signed.some(value => Object.is(value.direct, -0))).toBe(true);
   expect(signed.some(value => Object.is(value.nested[0], -0))).toBe(true);

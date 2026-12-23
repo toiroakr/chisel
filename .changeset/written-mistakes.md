@@ -2,7 +2,7 @@
 "@toiroakr/chisel": patch
 ---
 
-fix: refuse where it is written what used to answer wrongly or crash elsewhere
+fix: reject invalid expressions where they are written instead of evaluating them incorrectly or failing later
 
 - `rule.$and(field)` and `rule.$or(field)` with a `boolean` field, and `list.$all(item => item.done)`, were held as rules that never hold, so a model silently took the other branch and an invariant read `broken`. They are now read as `field == true`, as `c.and`, `c.or` and `c.choose` read a boolean field, and typed so (`Rule | Term<boolean>`). Values that are not conditions (including malformed rules) are refused at construction; the method APIs require conditions or boolean fields, while `c.and`, `c.or` and `c.not` also accept booleans and choices between conditions, and a value that is no condition throws when held instead of reading as false. In the package root a place given as a condition throws `$.ok is a place, not a condition: write eq(place, true)` instead of `Cannot convert object to primitive value`.
 - `c.machine` with a state field named `kind` whose next value is a term no longer throws `A list is indexed by a term with $at(index), not with the index operator`.
