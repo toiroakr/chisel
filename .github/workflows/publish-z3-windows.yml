@@ -178,6 +178,47 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/publish-z3-windows.py inspect
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release
+      - name: Generate per-executable candidate SPDX
+        run: python scripts/z3-native-sbom.py create --candidate release --commit "$GITHUB_SHA" --out z3-sbom
+      - name: Attest the exact x64 candidate SPDX
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/z3-5.5.0-windows-x64.exe
+          sbom-path: z3-sbom/z3-5.5.0-windows-x64.exe.spdx.json
+      - name: Attest the exact ARM64 candidate SPDX
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/z3-5.5.0-windows-arm64.exe
+          sbom-path: z3-sbom/z3-5.5.0-windows-arm64.exe.spdx.json
+      - name: Verify signed SPDX predicates for both exact candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for arch in x64 arm64; do
+            name="z3-5.5.0-windows-$arch.exe"
+            gh attestation verify "release/$name" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document \
+              --source-digest "$GITHUB_SHA" --source-ref refs/heads/main \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-z3-windows.yml" \
+              --deny-self-hosted-runners --format json > "z3-sbom/$name.verification.json"
+            python scripts/z3-native-sbom.py verify-predicate --binary "release/$name" \
+              --spdx "z3-sbom/$name.spdx.json" --verification "z3-sbom/$name.verification.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z3-windows-candidate-sbom
+          path: z3-sbom/*.json
+          if-no-files-found: error
+          overwrite: true # candidate evidence only; never release assets
+          retention-days: 90
+      - name: Block new publication pending completed notice audit and owner approval
+        if: steps.inspection.outputs.state != 'published'
+        run: |
+          echo "::error::Windows Z3 publication remains blocked by the #543 notice audit and owner approval of release App permissions. Candidate SBOM evidence is not publication authorization."
+          exit 1
       - name: Generate GitHub App token only for an unpublished tag
         if: steps.inspection.outputs.state != 'published'
         id: app-token
@@ -188,10 +229,6 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-administration: read
           permission-contents: write
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: z3-windows-release-candidate
-          path: release
       - name: Validate immutable setting, release state and tag
         if: steps.inspection.outputs.state != 'published'
         id: preflight
