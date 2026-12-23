@@ -174,7 +174,7 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
   readonly requires: Readonly<Record<string, unknown>>;
   readonly tagOf: (command: Command) => string | undefined;
   readonly limits: { readonly maxCommands: number; readonly maxOutcomes: number; readonly crashes: boolean };
-  readonly faults: boolean;
+  readonly faults?: boolean;
 }, state: State, commands: readonly Command[]): string | undefined {
   try {
     const found = compared(symmetries, machine, laws, state, commands);
@@ -190,7 +190,7 @@ const INCOMPLETE = "\u0001";
 
 function compared<State, Command>(symmetries: Symmetries, machine: Machine<State, Command>, laws: Parameters<typeof updateGap<State, Command>>[2], state: State, commands: readonly Command[]): string | undefined {
   const outcomes = (at: State, command: Command) => {
-    if (laws.faults) return runMachineOutcomes(machine, at, command, laws.limits);
+    if (laws.faults !== false) return runMachineOutcomes(machine, at, command, laws.limits);
     try { return [{ result: runMachine(machine, at, command, { maxCommands: laws.limits.maxCommands }) }]; }
     catch (error) { return [{ error }]; }
   };
