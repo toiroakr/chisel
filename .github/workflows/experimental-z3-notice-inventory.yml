@@ -1,0 +1,78 @@
+name: Experimental Windows Z3 notice inventory (Zig 0.15.2)
+on:
+  push:
+    branches: [experiment/windows-z3-license-audit-0152]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install independently pinned production tools
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-tools"
+          "$RUNNER_TEMP/z3-tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Build and inventory exact pinned executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/z3-tools/bin:$PATH"
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-cache"
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-cache"
+          arch="${{ matrix.arch }}"
+          work="$RUNNER_TEMP/z3-audit"
+          mkdir -p evidence
+          python scripts/build-z3-windows.py --arch "$arch" --work-dir "$work" --out-dir candidate | tee evidence/build.log
+          build="$work/$arch/build"
+          ninja -C "$build" -t deps > evidence/ninja-deps.txt
+          ninja -C "$build" -t commands shell | tail -n 1 > evidence/link-command.txt
+          python -m ziglang env > evidence/zig-env.txt
+          python -m pip freeze > evidence/toolchain.txt
+          sha256sum candidate/*.exe > evidence/binary.sha256
+          # Re-link with verbose driver diagnostics, and verify the hash again.
+          python - "$work/$arch/cxx" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          assert s.endswith(' "$@"\n'), s
+          p.write_text(s[:-6] + ' -v "$@"\n')
+          PY
+          rm "$build/z3.exe"
+          cmake --build "$build" --target shell --parallel 4 --verbose 2>&1 | tee evidence/relink.log
+          cp "$build/z3.exe" candidate/z3-5.5.0-windows-"$arch".exe
+          python scripts/build-z3-windows.py --verify-only --arch "$arch" --out-dir candidate | tee evidence/relink-verification.txt
+          # Cache manifests include runtime compiler inputs not listed by Ninja.
+          find "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR" -type f -path '*/h/*.txt' -print0 | tar --null -T - -czf evidence/zig-cache-manifests.tar.gz
+          # Enumerate the exact header paths that Ninja reported, not every header in the toolchain.
+          python - <<'PY'
+          import pathlib
+          import ziglang
+          root = pathlib.Path(ziglang.__file__).parent / "lib"
+          marker = str(root) + "/"
+          paths = set()
+          for line in pathlib.Path("evidence/ninja-deps.txt").open():
+              if marker in line:
+                  paths.add(line.strip().split(marker, 1)[1])
+          assert paths, "No toolchain dependency paths found"
+          with pathlib.Path("evidence/toolchain-header-inventory.txt").open("w") as out:
+              for name in sorted(paths):
+                  p = root / name
+                  print(f"\n=== {name} ===", file=out)
+                  if p.is_file():
+                      print("\n".join(p.read_text(errors="replace").splitlines()[:50]), file=out)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: z3-0152-notice-evidence-${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
