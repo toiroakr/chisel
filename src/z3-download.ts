@@ -52,7 +52,7 @@ async function hasSourceNotice(path: string): Promise<boolean> {
   try { info = await lstat(path); }
   catch (error) { if (missing(error)) return false; throw error; }
   if (!info.isFile() || sha(await readFile(path)) !== sourceNoticeHash) {
-    throw new Error(`Invalid Z3 source notice at ${path}; remove the cache directory and retry`);
+    throw new Error(`Invalid Z3 source notice at ${path}; stop Chisel and replace only this notice with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}); keep the verified executable`);
   }
   return true;
 }
@@ -66,15 +66,19 @@ async function ensureSourceNotice(directory: string, signal?: AbortSignal): Prom
   if (!(await lstat(directory)).isDirectory()) throw new Error("Invalid Z3 cache directory");
   const bytes = await sourceNotice();
   signal?.throwIfAborted();
-  const stage = await mkdtemp(join(directory, ".notice-"));
+  let stage: string | undefined;
   try {
+    stage = await mkdtemp(join(directory, ".notice-"));
     const temporary = join(stage, sourceNoticeName);
     await writeFile(temporary, bytes, { mode: 0o644, signal });
     signal?.throwIfAborted();
     try { await link(temporary, path); }
     catch (error) { if (!await hasSourceNotice(path)) throw error; }
     if (!await hasSourceNotice(path)) throw new Error("Z3 source notice failed verification");
-  } finally { await rm(stage, { recursive: true, force: true }); }
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error(`Cannot migrate verified Z3 cache at ${directory}; a writable directory and hard-link support are required for automatic migration. Stop Chisel and prepopulate ${sourceNoticeName} with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}), or prepare on a writable hard-link-capable filesystem. Keep the verified executable.`, { cause: error });
+  } finally { if (stage !== undefined) await rm(stage, { recursive: true, force: true }); }
 }
 
 

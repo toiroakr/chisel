@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, stat } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -94,8 +94,38 @@ describe("managed native Z3", () => {
       await writeFile(notice, "corrupt");
       await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
       expect(await readFile(notice, "utf8")).toBe("corrupt");
+      await rm(notice);
+      await writeFile(notice, await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url)));
+      expect(await prepareZ3(options)).toBe(path);
+      expect(await readFile(path)).toStrictEqual(binary);
       expect(fetcher).not.toHaveBeenCalled();
     } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)("fails closed on a read-only legacy cache and permits notice-only offline recovery", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-readonly-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const path = join(directory, target.executable);
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("unexpected download"); });
+    const options = { target, cache, key: "fixture", fetcher };
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, binary);
+      await chmod(directory, 0o500);
+      await expect(prepareZ3(options)).rejects.toThrow(/Cannot migrate verified Z3 cache.*prepopulate/);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(await readdir(directory)).toStrictEqual([target.executable]);
+      await chmod(directory, 0o700);
+      await writeFile(notice, await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url)));
+      await chmod(directory, 0o500);
+      expect(await prepareZ3(options)).toBe(path);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      await chmod(directory, 0o700).catch(() => {});
+      await rm(cache, { recursive: true, force: true });
+    }
   });
   it.runIf(process.platform !== "win32")("rejects symlinked cache notices without touching the target", async () => {
     const { target, binary } = fixture();
