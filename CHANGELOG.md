@@ -1,5 +1,85 @@
 # @toiroakr/chisel
 
+## 0.9.0
+
+### Minor Changes
+
+- 29fcc5a: feat: compare a model with code that answers a promise, list the inputs and values of a schema, and name the sides of a mismatch
+  
+  - `compareWithAsync(implementation, { reference, project?, where?, deps?, limit? })` is `compareWith` for code that answers a promise: `reference` and `project` may answer one, `deps` are taken as `perform` takes them, and the inputs are run one at a time, in order. `compareWith` still refuses a promise, and now names `compareWithAsync` (its message said to await in the callback, which answers a promise again).
+  - `inputsOf(implementation | behavior, { where?, limit? })` lists the inputs `compareWith` runs, in its order, and `valuesOf(schema, { where?, limit?, negativeZero? })` (also from `@toiroakr/chisel/verification`) lists every value of a finite schema, such as the commands of a machine as `checkMachine` and `replayMachine` list them. Both throw where the schema cannot be listed whole. The README named an internal `domainOf` for this; it names `valuesOf` now.
+  - A mismatch of `compareWith` names what each side answered as `model` and `reference`, since either may be the one held to be right. `expected` (the reference's answer) and `actual` (the model's) are kept.
+  - `compareWith` no longer ends in `RangeError: Maximum call stack size exceeded` over a schema of more than about 100000 inputs: it compares them when `limit` allows, and otherwise throws the error naming `limit`. A `limit` that is no positive integer is refused by name.
+  
+  - Finite-domain enumeration streams candidates through refinements, with separate bounds for candidate work and retained values; replay preserves signed-zero initial states and commands.
+- 18e84d8: Use Manyan for finite TLA+ model checks, translation validation, and replay. Signed 64-bit integer literals and bigint arithmetic can be checked without rounding counterexamples to JavaScript numbers. Download and cache only the matching native Manyan release by default (Linux/macOS x64/arm64, native Windows x64/arm64 without extra DLLs), use WASM if unavailable, or configure CHISEL_MANYAN explicitly. Remove tla-ts entirely. Induction now chooses a completely validated finite Manyan check or the existing Lean theorem backend for open domains. The old backend name tla is an alias for auto; a Lean installation may now be required for open-domain proofs that previously used tla-ts. Successful proof results identify the actual engine.
+- 29fcc5a: fix: type a machine's state and command by its schemas, and its reports by their status
+  
+  - `c.machine` took its `State` from the `initial` literal and from what `update` writes as well as from the `state` schema, so a field declared `c.enum(["new", "paid"])` became `string` in `Machine<State, Command>`: `replayMachine` then refused a subject typed by the schema, and `runMachine` answered a `string`. `State` and `Command` now come from the schemas alone. `{ ...state, status: "paid" }`, a `c.choose` or `c.cond` between such values, a function of `initialFrom.derive` and an emitted `commands: ["finish"]` are read as values of the schema with no `as const`.
+  - **Breaking, in types only.** A start or an update writing a value the schema does not declare no longer compiles (it failed when the machine was built or run before). That includes a start kept in a variable whose type has widened, `const start = { status: "new" }` for an enum field: write `as const`, or type it `c.Infer<typeof State>`. Code that read the widened state (a `perform` that assigns to `effect.before`, a subject typed `{ status: string }`) now sees the schema's type, whose fields are `readonly`. An `update` that names no parameter is read by TypeScript before the schemas and can still widen the state; name the parameter (`_state => …`).
+  - The reports of `checkMachine`, `simulateMachine`, `checkInterleavings` and `explore` hold their `counterexample` once `report.status === "broken"`, that of `checkRefinement` its `failure`, and that of `replayMachine` its `failure` once `report.status === "failed"`, with no `!` and no second check. Reading the fields as optional keeps working. **Breaking, in types only:** `MachineReport`, `SimulationReport`, `InterleavingReport`, `RefinementReport`, `MachineReplayReport` and `ExploreReport` are unions now, so `interface Mine extends MachineReport<S, C>` extends `MachineReportFields<S, C>` instead (each report has a `…Fields` interface), and an object written as a `broken` or `failed` report must hold what was found.
+
+### Patch Changes
+
+- 29fcc5a: Allow wider choices in comparisons and reject detached comparison methods and unsupported expression operands. Linear numeric terms work with the runtime entry without registering decimals, and invalid enum values report a declaration error.
+  
+  Replay reports reach steps at their model depth when resetting directly to states, accepts an explicit start reset with recorded traces, and gives clearer disagreement messages.
+- 29fcc5a: feat: compare a value chosen with `choose` or `cond`
+  
+  - What `c.choose` and `c.cond` answer takes `$eq` and `$ne`, and `$lt`, `$lte`, `$gt` and `$gte` where its type is ordered: `c.choose(state.lock.$ne("none"), state.lock, state.config).$ne("none")` is the choice between the comparisons of its branches, a rule like any other. It threw a bare `TypeError: ….$ne is not a function` from inside the update.
+  - A place takes a chosen value on its other side (`state.limit.$gte(chosen)`), which was held as a comparison with the node itself and never held.
+  - A value the model computes (`c.arithmetic`, `c.concat`, a `c.bind`) compared as it stands, or as a branch of a chosen value, is refused where it is written, naming what computes it and `c.bind`.
+  - `Chosen<T>`, the type of such a choice, is exported from the full entry and `/runtime`.
+- a61e8c2: Check pure behavior contracts against examples, find contradictions or ambiguous answers, mutate clauses and report changes to allowed answers with `contract` and `diff`.
+- 2750339: Provision native Z3 5.5.0 on demand on Linux/macOS x64 and arm64, verifying the pinned archive and executable without a Python runtime or bundled binary. Extend symbolic induction to small bounded arrays, all/any rules, and tagged variants with shared scalar/object layouts. Try an explicitly configured Z3 after finite Manyan in automatic proof selection, without implicit downloads or silently overriding a SAT result. Windows managed distribution still requires a separately verified static-runtime build.
+- b9574e3: Add an opt-in native Z3 backend for symbolic induction with `proveMachine(spec, { backend: "smt" })` and `chisel prove-machine --backend smt`. Prove the supported scalar and nested-object fragment over the full signed-64-bit and safe-integer domains, including state contracts, invariant preservation and emitted commands. Configure the executable with `z3`, `--z3`, or `CHISEL_Z3`. Unsupported constructs, missing solvers, timeout, SAT and unknown return undetermined. Default Manyan/Lean selection and package dependencies are unchanged.
+- 29fcc5a: feat: go on past the first disagreement in `replayMachine` and the first violation in `checkMachine`
+  
+  - `replayMachine` takes `maxFailures`: it goes on after a disagreement and lists up to that many in `report.failures` (`report.failure` is the first). Nothing is replayed through a step the code disagreed at, and `report.unreplayed` counts the states no agreeing step led to. Without the option the replay ends at the first disagreement and the report is as before.
+  - `replayMachine` takes `where: ({ state, command }) => boolean`, which leaves out the steps it answers `false` for (a command, or one known disagreement) and the states only they lead to; `report.leftOut` counts them.
+  - `replayMachine` takes `mayThrow: ({ state, command }) => boolean`, which says where the code may refuse a command the machine runs. A `requires` written only for that made the same specification `broken` for `checkMachine`, which also holds the command to change the state wherever the precondition holds.
+  - `replayMachine` takes `depth: n`, which replays every sequence of at most `n` commands instead of one shortest way to each state, so code that answers differently after another way to the same state of the model is found.
+  - `checkMachine` takes `counterexamples: "each law"` or `"each state"` (`chisel model-check --counterexamples each-law|each-state`): the search goes on through the states that broke a law and `report.counterexamples` lists the shortest run that breaks each law, or that reaches each state breaking one, up to `maxCounterexamples` (default 100, `--max-counterexamples`).
+  - `checkMachine` takes `where: ({ state, command }) => boolean` too: the steps it answers `false` for are left out of the search, `report.leftOut` counts them, and a stuck state is one no command left in changes, so "is this state ever left by `deploy` alone" needs no second machine over fewer commands.
+  - `checkMachine` takes `faults: false` (`chisel model-check --no-faults`), as `replayMachine` does: each command is run only with every effect succeeding and the process alive, and the report says `faults: false`.
+  - `runMachineOutcomes` (every way one command can end, each effect succeeding or failing) and its `MachineOutcome` type are exported from `@toiroakr/chisel/verification`, with `ReplayFailure`, `ReplayedStep` and `SearchedStep`.
+  
+  - `explainMachine` discloses excluded steps and fault outcomes. Held claims limited by these exclusions carry `restricted` evidence, not `exhausted`.
+- 23662c8: Enforce root protocols on full behaviors. Reject empty protocol checks and optionally count inputs that exercise each rule. Use `model-check --mutate --strict` in CI to require a complete mutation run.
+- e0a50c8: Declare pure decisions with `decision`, read typed results with `decide` and distinguish rejected inputs with `InvalidInputError`. Use `always` for constant cases and inspect first-match table coverage with `verify`.
+- 89c172d: fix(deps): update dependency tla-ts to ^0.0.21
+- 70793e9: fix(deps): update dependency @politty/zod to ^0.10.0
+- b43f5ae: fix(deps): update dependency tsx to ^4.23.16
+- 29fcc5a: feat: `replayMachine` says what was issued and what was read, compares what a command answers, and can reset straight to each state
+  
+  - Failure reasons now show each command as issued—its case followed by its fields (`After create, find {"name":""} the machine reaches …`), truncated to 120 characters. Previously, they showed only the case, so a failure of `find ""` read like one of `find "dev"`.
+  - Where the code answers a state the machine's schema refuses, the step holds it as `read` and the reason writes it before the schema's issues. It was dropped.
+  - Where the `requires` precondition of a command is false and the machine's update changes the state all the same, a disagreement on the state says so. The update always runs and its resulting state is compared; a throw is additionally permitted where `requires` is false.
+  - `answers: ({ state, command, next, faults }) => answer` says what a command answers, compared with what the subject's `run` returned, so an exit code or an error code needs no field in the machine's state. `run` may now return a value (`AnsweredStep` is exported from `/verification`).
+  - `resetTo: "state"` runs each command from a reset straight to the state before it, so `run` is called once for each replay. It never builds up what the code keeps outside its state, which the default replay does; with `maxFailures` it lists disagreements up to the configured limit.
+  
+  - Reports from direct resets carry `resetTo: "state"`, and verification evidence distinguishes the individual commands from replayed command sequences.
+- 29fcc5a: fix: type `choose`, `cond` and `bind` by what they are written for
+  
+  `c.choose`, `c.cond` and `c.bind` inferred their type from their branches alone, so a branch that was an object or a list holding a place of the input matched nothing and needed a cast or a type argument. Where a type is expected they now read their branches as templates of it:
+  
+  - a model's result, or the answer of a `model:` function, may be `c.choose(input.total.$gt(input.limit), { shown: input.limit, truncated: true }, { shown: input.total, truncated: false })`, and a `c.cond` likewise;
+  - a machine's whole update may choose between `{ state }` and `{ effects: [c.effect(…)] }`, or between two states holding terms, through `c.choose` or `c.cond`;
+  - `c.bind(schema, value, bound => …)` as a machine's next state or update takes the type of the state.
+  
+  A branch of another type is still refused. Where nothing expects a type (the choice is kept in a `const` first) the type comes from the branches as before, and a branch that is an object holding a place still needs it named: `c.choose<Shown>(…)`.
+- 439e121: Collect machine, proof and implementation checks with their assumptions. Use `chisel trust` to detect new or changed assumptions relative to a reviewed baseline.
+- 29fcc5a: fix: reject invalid expressions where they are written instead of evaluating them incorrectly or failing later
+  
+  - `rule.$and(field)` and `rule.$or(field)` with a `boolean` field, and `list.$all(item => item.done)`, were held as rules that never hold, so a model silently took the other branch and an invariant read `broken`. They are now read as `field == true`, as `c.and`, `c.or` and `c.choose` read a boolean field, and typed so (`Rule | Term<boolean>`). Values that are not conditions (including malformed rules) are refused at construction; the method APIs require conditions or boolean fields, while `c.and`, `c.or` and `c.not` also accept booleans and choices between conditions, and a value that is no condition throws when held instead of reading as false. In the package root a place given as a condition throws `$.ok is a place, not a condition: write eq(place, true)` instead of `Cannot convert object to primitive value`.
+  - `c.machine` with a state field named `kind` whose next value is a term no longer throws `A list is indexed by a term with $at(index), not with the index operator`.
+  - `{ ...state.inner }` in a machine update brings the fields the nested object declares, as `{ ...state }` does, and so does a command that is an object. A spread of a record, a list, a sum, an optional value or a value that is no object is refused by `c.machine` (`Machine deploy spreads state.byName, but it is a record, whose keys are not fixed: …`) where it used to bring nothing and fail later as `Command 1 next state: $.inner.x: Expected a boolean`.
+  - `verify`, `check`, `generate`, `test`, `evaluate`, `perform` and `performSync` handed another of Chisel's values than the one they take throw a `SpecificationError` saying so (`verify takes an implementation (what implement returns; of a specification, its implementation), not a specification`) instead of a `TypeError` from inside.
+- 29fcc5a: feat: export `WrittenUpdate`, the type a machine's `update` answers
+  
+  A helper that writes one branch of an update (`{ state }` in one, `{ effects }` in another, chosen between with `c.choose`) had no name for what it returns. `WrittenUpdate<State, Command>` is exported from the full entry and `/runtime`, beside `MachineCommand`.
+- e8c7bed: Rebuild the Windows Manyan executables with Zig 0.17.1, preserving non-SEH error handling and independently verifying both architectures. Use a separate release and cache namespace so existing binaries remain unchanged.
+
 ## 0.8.5
 
 ### Patch Changes
