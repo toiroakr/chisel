@@ -553,7 +553,7 @@ export interface InductiveProof {
   readonly status: "proved" | "undetermined";
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
-  readonly engine?: "manyan" | "lean";
+  readonly engine?: "manyan" | "lean" | "smt";
   readonly reason?: string;
   readonly induction?: InductionCounterexample;
 }
@@ -561,13 +561,24 @@ export interface InductiveProof {
 // Finite induction runs the independent checker from *every* schema state
 // satisfying the invariants, not just the reachable states. Open domains go to Lean. The old "tla" spelling remains an
 // alias for the default to avoid breaking callers.
-export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" };
+export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt"; readonly z3?: string };
 
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" | "smt"; readonly z3?: string } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
+  if (options.backend === "smt") {
+    // The typed SMT lowering is independent of TLA text generation and of
+    // finite counterexample search. It accepts only explicit initial states.
+    const names = obligationNames(specification);
+    const result = specification.machine.initialFrom === undefined
+      ? await (await import("./smt-machine.js")).proveMachineSmt(specification, options.timeoutMs, options.z3)
+      : undefined;
+    if (result?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })) };
+    const reason = result?.reason ?? "The specification is outside the typed SMT fragment";
+    return { status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), reason };
+  }
   const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const listed = withStarts(specification, limit);
   if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };

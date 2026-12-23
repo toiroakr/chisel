@@ -7,8 +7,36 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 | TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | Automatic cached native download or WASM fallback; optionally `CHISEL_MANYAN` |
 | Small finite inductive domains | Manyan | Same |
 | Other supported universal induction | Lean 4 | A Lean toolchain (`CHISEL_LEAN` or `--lean`) |
+| Explicit symbolic induction (`backend: "smt"`) | Z3 (native CLI) | Installed `z3`, or an executable path |
 
 `proveMachine(spec)`, `proveMachine(spec, { backend: "auto" })`, and the legacy `{ backend: "tla" }` use the same dispatcher. `{ backend: "lean" }` keeps the existing detailed theorem/axiom/trace report. The CLI has the same names. Successful default reports include `engine`; `source` is the diagnostic TLA module, not a Lean proof certificate.
+
+## Opt-in native SMT backend
+
+`proveMachine(spec, { backend: "smt", z3: "/path/to/z3" })` and
+`chisel prove-machine model.spec.ts --backend smt --z3 /path/to/z3`
+use Z3's native SMT-LIB CLI. The path is optional (defaults to
+`CHISEL_Z3`, then `z3` on PATH). Z3 is not downloaded or installed by
+Chisel and is not an npm dependency. The default Manyan/Lean dispatcher
+is unchanged. Successful SMT results identify `engine: "smt"`.
+
+The initial supported fragment is explicitly listed starts, safe integers,
+signed 64-bit bigint values, booleans, enum and literal equality, nested
+fixed-shape objects, guarded choices, and integer addition, subtraction
+and multiplication. The lowering proves initial-state validity, state and
+emitted-command contracts, and invariant preservation over all admissible
+states and commands. Int64 bounds are explicit; bigint intermediates
+remain mathematical integers, and safe-number intermediate operations
+are checked. Short-circuited branches do not constrain the hypotheses.
+
+Arrays, dynamic records, optional fields, tagged variants, effects,
+transition predicates, command preconditions, initialFrom, temporal and
+decimal operations are outside this fragment and return undetermined.
+The caller can use the default or explicitly select Lean for other
+constructs. SMT results rely on Z3 and the typed lowering, not a Lean
+proof certificate. SAT, unknown, malformed solver output, missing
+executable or timeout cannot count as a proof. The configured timeout
+covers all solver obligations of one specification.
 
 ## What constitutes a proof?
 
