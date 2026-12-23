@@ -606,7 +606,9 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
   // explicitly configured. Default checks never trigger a large download.
   const z3 = options.z3 ?? process.env.CHISEL_Z3;
   if (z3 !== undefined) {
-    const smt = await (await import("./smt-machine.js")).proveMachineSmt(specification, Math.min(options.timeoutMs ?? 30000, 5000), z3);
+    const requested = options.timeoutMs ?? 30000;
+    const bounded = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 5000) : 5000;
+    const smt = await (await import("./smt-machine.js")).proveMachineSmt(specification, bounded, z3);
     if (smt?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
     if (smt?.reason?.includes("Z3 returned sat")) return unknown(smt.reason);
   }
