@@ -129,3 +129,12 @@ jobs:
             fi
           done
           exit 1
+
+
+  package-sbom:
+    needs: release
+    uses: ./.github/workflows/attest-package-sbom.yml
+    permissions:
+      contents: read
+      attestations: write # issue the SPDX predicate
+      id-token: write # sign using GitHub Actions OIDC identity

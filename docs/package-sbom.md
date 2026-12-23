@@ -1,7 +1,7 @@
 # Published npm package SBOM
 
-The Package SBOM workflow runs after a successful main-branch Release run or
-on a manually requested main-branch run. It verifies an immutable GitHub source
+The Package SBOM workflow is called after the successful main-branch Release
+publishing job or on a manually requested main-branch run. It verifies an immutable GitHub source
 tag and the actual npm registry tarball's integrity, publish attestation and
 SLSA provenance before issuing an SPDX attestation for those exact bytes.
 It checks the issued SBOM attestation before reporting success. Attestations

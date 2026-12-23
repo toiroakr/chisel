@@ -7,10 +7,7 @@ on:
       - "scripts/package-sbom.py"
       - "scripts/test_package_sbom.py"
       - ".github/workflows/actions.lock"
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}
@@ -29,22 +26,15 @@ jobs:
 
   attest:
     needs: tests
-    # Only trust successful release runs from this repository's own main branch.
-    # Never use uploaded artifacts or code from the triggering run.
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository))
+    # The Release caller waits for the publishing job; a manual run is also
+    # allowed on main. PR runs only execute the read-only regression tests.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      attestations: write
-      id-token: write
+      attestations: write # publish and verify the SPDX predicate
+      id-token: write # Sigstore OIDC identity for the attestation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,18 +48,17 @@ jobs:
       - name: Identify exact published package and immutable source tag
         id: source
         env:
-          RELEASE_HEAD: ${{ github.event.workflow_run.head_sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$RELEASE_HEAD" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$RELEASE_HEAD" "$GITHUB_SHA"
-          version="$(git show "$RELEASE_HEAD:package.json" | jq -er '.version')"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version="$(git show "$GITHUB_SHA:package.json" | jq -er '.version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | jq -e --arg tag "$tag" '.tag_name == $tag and .immutable == true and .draft == false and .prerelease == false'
           gh release verify "$tag" --repo "$GITHUB_REPOSITORY"
           commit="$(git rev-parse "refs/tags/$tag^{commit}")"
-          git merge-base --is-ancestor "$commit" "$RELEASE_HEAD"
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
           mkdir -p "$RUNNER_TEMP/package-source" "$RUNNER_TEMP/package-sbom"
           git show "$commit:package.json" > "$RUNNER_TEMP/package-source/package.json"
           git show "$commit:package-lock.json" > "$RUNNER_TEMP/package-source/package-lock.json"
