@@ -241,6 +241,23 @@ class LinkAuditTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             audit.runtime_map_fingerprint(one.replace("268439768", str(2**32)))
 
+    def test_uniform_namespace_relabeling_preserves_pinned_records(self):
+        # Two distinct observed x64 records. All low ordinals, addresses and
+        # multiplicity are independent of the high namespace.
+        def map_for(first, second):
+            return "\n".join([
+                f"0002:0002cc70 __anon_{first} 000000014018dc70 compiler_rt:compiler_rt_zcu.obj",
+                f"0002:0002d100 __anon_{second} 000000014018e100 compiler_rt:compiler_rt_zcu.obj",
+            ])
+
+        baseline = map_for(268439768, 268441156)
+        for variant in (map_for(536875224, 536876612), map_for(469766360, 469767748)):
+            self.assertEqual(audit.runtime_map_fingerprint(baseline), audit.runtime_map_fingerprint(variant))
+        with self.assertRaisesRegex(RuntimeError, "Nonuniform"):
+            audit.runtime_map_fingerprint(map_for(469766360, 268441156))
+        self.assertNotEqual(audit.runtime_map_fingerprint(baseline),
+                            audit.runtime_map_fingerprint(map_for(469766361, 469767748)))
+
     def test_distinguishes_imports_and_static_members(self):
         trace = "\n".join([
             "lld-link: Loaded libmingw32.lib(misc.obj) for __Balloc_D2A",

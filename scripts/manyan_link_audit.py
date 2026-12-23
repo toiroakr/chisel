@@ -98,17 +98,22 @@ def runtime_map_symbols(text):
 
 def runtime_map_fingerprint(text):
     records = runtime_map_records(text)
+    namespaces = set()
     for row in records["compiler_rt:compiler_rt_zcu.obj"]:
-        # Independent exact-byte CI maps differ only in the high 4 bits of
-        # decimal __anon_N identifiers (observed offset 2**28). Preserve the
-        # lower 28 bits, both addresses, object identity, and multiplicity.
-        # No other object or symbol name is normalized.
+        # Exact-byte CI and independent local maps observed a uniform namespace
+        # shift of 2**28 or 3 * 2**26 across every anonymous runtime identifier.
+        # Preserve the low 26 bits and reject nonuniform namespace changes.
+        # Both addresses, object identity, multiplicity and other names remain exact.
         match = re.fullmatch(r"__anon_([0-9]+)", row[1])
         if match:
             value = int(match.group(1))
             if not 0 <= value < 2**32 or str(value) != match.group(1):
                 raise RuntimeError("Unexpected anonymous runtime symbol identifier")
-            row[1] = "__anon_" + str(value % 2**28)
+            namespace, ordinal = divmod(value, 2**26)
+            namespaces.add(namespace)
+            row[1] = "__anon_" + str(ordinal)
+    if len(namespaces) > 1:
+        raise RuntimeError("Nonuniform anonymous runtime symbol namespace")
     canonical = json.dumps({name: sorted(rows) for name, rows in records.items()},
                            sort_keys=True, separators=(",", ":")).encode()
     return {"counts": {name: len(rows) for name, rows in records.items()},
