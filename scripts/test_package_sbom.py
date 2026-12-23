@@ -45,7 +45,7 @@ def report(data):
 class TestPackageSbom(unittest.TestCase):
     def setUp(self):
         self.pkg = {"name": sbom.NAME, "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
-        self.lock = {"packages": {"": self.pkg, "node_modules/dep": {
+        self.lock = {"packages": {"": copy.deepcopy(self.pkg), "node_modules/dep": {
             "version": "1.0.0", "license": "MIT", "integrity": integrity(b"dependency")},
             "node_modules/optional": {"version": "2.0.0", "license": "MIT", "optional": True,
                                       "integrity": integrity(b"platform optional")},
@@ -122,6 +122,10 @@ class TestPackageSbom(unittest.TestCase):
             missing["packages"].pop(i)
             with self.assertRaises(ValueError):
                 self.inventory(full=missing)
+        mismatch = copy.deepcopy(self.lock)
+        mismatch["packages"][""]["dependencies"] = {"dep": "^2.0.0"}
+        with self.assertRaisesRegex(ValueError, "Source lock dependencies"):
+            self.inventory(lock=mismatch)
         missing = copy.deepcopy(self.lock)
         del missing["packages"]["node_modules/dep"]["integrity"]
         with self.assertRaises(ValueError):
