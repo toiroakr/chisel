@@ -762,20 +762,29 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   };
   const stuck = `Stuck in a state that is not terminal: no command ${left === undefined ? "" : "that where leaves in "}changes it`;
   for (const start of specification.machine.initial) {
-    let broken: Invariant | undefined;
-    try {
-      broken = specification.invariants.find(invariant => !checks(invariant.holds, start));
-      if (collecting) for (const invariant of specification.invariants) {
-        if (!checks(invariant.holds, start)) collect(`invariant ${invariant.name}`, [start], () => ({ start, commands: [], steps: [], reason: `Initial state violates ${invariant.name}`, ...notesOfLaw(invariant) }));
+    if (over) break;
+    if (collecting) {
+      for (const invariant of specification.invariants) {
+        try {
+          if (!checks(invariant.holds, start)) collect(`invariant ${invariant.name}`, [start], () => ({ start, commands: [], steps: [], reason: `Initial state violates ${invariant.name}`, ...notesOfLaw(invariant) }));
+        } catch (error) {
+          if (!(error instanceof EvaluationLimit)) throw error;
+          incomplete ??= error.message;
+        }
+        if (over) break;
       }
+      if (over) break;
+    } else {
+      let broken: Invariant | undefined;
+      try { broken = specification.invariants.find(invariant => !checks(invariant.holds, start)); }
+      catch (error) {
+        if (!(error instanceof EvaluationLimit)) throw error;
+        incomplete ??= error.message;
+        continue;
+      }
+      if (broken) return ranked({ status: "broken", states: 0, transitions: 0,
+        counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) }, -1, start);
     }
-    catch (error) {
-      if (!(error instanceof EvaluationLimit)) throw error;
-      incomplete ??= error.message;
-      continue;
-    }
-    if (broken && !collecting) return ranked({ status: "broken", states: 0, transitions: 0,
-      counterexample: { start, commands: [], steps: [], reason: `Initial state violates ${broken.name}`, ...notesOfLaw(broken) }, ...reachedOf(false) }, -1, start);
     if (contains(start)) continue;
     if (stateCount === maxStates) {
       incomplete ??= `Reached maxStates (${maxStates}) before exploring every initial state`;
@@ -825,18 +834,20 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   };
   let stopped = false;
   const symmetricLaws = [...specification.invariants, ...specification.reaches, ...specification.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: specification.terminal }]];
-  if (liveness) {
-    const initiallyBad = alwaysFormulas.flatMap(formula => Array.from({ length: queue.length }, (_, node) => node).flatMap(node =>
-      queue.parent(node) === undefined && knownAt(formula.holds, node) === false ? [{ name: formula.name, node }] : []));
-    if (collecting) {
-      for (const bad of initiallyBad) collect(`always ${bad.name}`, [stateAt(bad.node)], () => ({ start: startOf(bad.node), ...pathTo(bad.node), reason: alwaysBroken(bad.name) }));
-    } else if (initiallyBad[0] !== undefined) {
-      const bad = initiallyBad[0];
-      return { status: "broken", states: stateCount, transitions,
-        counterexample: { start: startOf(bad.node), ...pathTo(bad.node), reason: alwaysBroken(bad.name) }, ...reachedOf(false) };
+  if (liveness && !over) {
+    for (const formula of alwaysFormulas) {
+      for (let node = 0; node < queue.length; node++) {
+        if (queue.parent(node) !== undefined || knownAt(formula.holds, node) !== false) continue;
+        if (collecting) {
+          collect(`always ${formula.name}`, [stateAt(node)], () => ({ start: startOf(node), ...pathTo(node), reason: alwaysBroken(formula.name) }));
+          if (over) break;
+        } else return { status: "broken", states: stateCount, transitions,
+          counterexample: { start: startOf(node), ...pathTo(node), reason: alwaysBroken(formula.name) }, ...reachedOf(false) };
+      }
+      if (over) break;
     }
   }
-  for (let index = 0; index < queue.length; index++) {
+  for (let index = 0; !over && index < queue.length; index++) {
     if (index % 256 === 0) {
       const over = memoryStop(index);
       if (over !== undefined) {
@@ -886,7 +897,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         if (collecting) {
           for (const item of violations) collect(item.broke, item.at, () => ({ start, ...trace(index, command, steps), reason: item.reason, ...notesOfLaw(item.law) }));
           if (failure && !(failure instanceof MachineLimitError)) {
-            collect(`failure ${nameOf(command) ?? ""}`, [current, command], () => ({ start, ...trace(index, command, steps), reason: failure instanceof Error ? failure.message : String(failure) }));
+            collect(`failure ${commandIndex}`, [current, command], () => ({ start, ...trace(index, command, steps), reason: failure instanceof Error ? failure.message : String(failure) }));
             moves = undefined;
             if (!over) continue;
           }
@@ -925,7 +936,9 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
               if (!(error instanceof EvaluationLimit)) throw error;
               incomplete ??= error.message;
             }
+            if (over) break;
           }
+          if (over) { stopped = true; omitted = true; break; }
         }
         const edge = (to: number) => { if (liveness) edges.push({ from: index, to, command: nameOf(command), taking: clean && !unchanged, unchanged, payload: { command, steps } }); };
         // Every state a command passes through counts, as an invariant is held to each, so a goal an earlier effect met and a later one overwrote is reached.
@@ -972,7 +985,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         counterexample: { start: start, ...pathTo(index), reason: stuck }, ...reachedOf(false) }, queue.depth(index), start);
     }
   }
-  if (liveness) {
+  if (liveness && !over) {
     // A state breaking `always` is a finite run. Initial states were collected before successors so their zero-command witnesses stay shortest.
     if (!collecting && brokenAlways) return { status: "broken", states: stateCount, transitions,
       counterexample: { ...brokenAlways.found, reason: alwaysBroken(brokenAlways.name) }, ...reachedOf(false) };
@@ -1007,6 +1020,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
           (stalled ? `; they leave the state as it is, as when a command is never run or its effect keeps failing${removing === "" && fair.length === 0 ? " (declare the command in fair to require that it runs)" : ""}` : "") + removing };
       if (!collecting) return { status: "broken", states: stateCount, transitions, counterexample: looping, ...reachedOf(false) };
       collect(`liveness ${property.name}`, [], () => looping);
+      if (over) break;
     }
   }
   if (over) incomplete ??= `Reached maxCounterexamples (${maxCounterexamples}); the search stopped there`;

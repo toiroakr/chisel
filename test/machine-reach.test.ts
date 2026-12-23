@@ -355,6 +355,55 @@ describe("checkMachine past the first violation", () => {
     expect("reason" in whole).toBe(false);
   });
 
+  it("stops before expanding initial states when the collection overflows", () => {
+    const invariants = [
+      v.invariant<FlagState>("a initially true", state => state.a.$eq(true)),
+      v.invariant<FlagState>("b initially true", state => state.b.$eq(true)),
+    ];
+    const report = v.checkMachine(v.specifyMachine(flags, { invariants }), { counterexamples: "each law", maxCounterexamples: 1 });
+    expect(report).toMatchObject({ status: "broken", transitions: 0, reason: "Reached maxCounterexamples (1); the search stopped there" });
+    expect(report.counterexamples).toHaveLength(1);
+  });
+
+  it("stops before BFS when initial always witnesses overflow the cap", () => {
+    const liveness = [
+      v.always<FlagState>("a is true", state => state.a.$eq(true)),
+      v.always<FlagState>("b is true", state => state.b.$eq(true)),
+      v.eventually<FlagState>("c is true", state => state.c.$eq(true)),
+    ];
+    const report = v.checkMachine(v.specifyMachine(flags, { liveness }), { counterexamples: "each law", maxCounterexamples: 1 });
+    expect(report).toMatchObject({ status: "broken", transitions: 0, reason: "Reached maxCounterexamples (1); the search stopped there" });
+    expect(report.counterexamples).toHaveLength(1);
+  });
+
+  it("evaluates initial laws once and explores even if one is unreadable", () => {
+    const expensive = v.invariant<FlagState>("expensive", state => state.a.$eq(true));
+    const checks = world.checks;
+    let reads = 0;
+    const spy = vi.spyOn(world, "checks").mockImplementation((condition, scope) => {
+      if (condition === expensive.holds && !(scope as FlagState).a && !(scope as FlagState).b && !(scope as FlagState).c) {
+        reads++;
+        if (reads === 1) throw new EvaluationLimit("initial law unreadable");
+      }
+      return checks(condition, scope);
+    });
+    try {
+      const report = v.checkMachine(v.specifyMachine(flags, { invariants: [expensive, bNeedsA] }), { counterexamples: "each law" });
+      expect(report).toMatchObject({ status: "broken", reason: "initial law unreadable", states: 8,
+        counterexamples: expect.arrayContaining([expect.objectContaining({ reason: "Invariant b needs a failed" })]) });
+      expect(reads).toBe(1);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("lists failures of distinct payloads of the same command variant", () => {
+    const Level = c.object({ n: c.int().min(0).max(1) });
+    const Move = c.variants("type", { up: c.object({ by: c.int().min(1).max(2) }) });
+    const levels = c.machine("payloads", { state: Level, command: Move, initial: [{ n: 1 }],
+      update: (state, command) => c.matchValue(Move, command, { up: input => ({ state: { n: state.n.$plus(input.by) } }) }) });
+    const report = v.checkMachine(v.specifyMachine(levels, {}), { counterexamples: "each law" });
+    expect(report.counterexamples!.map(trace => trace.commands)).toStrictEqual([[{ type: "up", by: 1 }], [{ type: "up", by: 2 }]]);
+  });
+
   it("reports a machine that holds as it did", () => {
     const held = v.specifyMachine(flags, { invariants: [v.invariant<FlagState>("never mind", state => state.a.$eq(true).$or(state.a.$eq(false)))] });
     expect(v.checkMachine(held, { counterexamples: "each law" })).toStrictEqual(v.checkMachine(held));
