@@ -13,6 +13,7 @@ const mockPort = (...snapshots: Snapshot[]): WorkspacePort => ({
     if (!value) throw Error("read failed");
     return value;
   }),
+  operationStatus: vi.fn(async () => "unseen" as const),
   deleteIfRevision: vi.fn(async () => "deleted" as const),
 });
 
@@ -77,6 +78,7 @@ it("blocks reads that fail or do not confirm the same expired workspace", async 
   for (const requestVariant of [{ ...request, dryRun: true }, { ...request, confirmed: false }, { ...request, requestKey: "e\u0301" }]) {
     const port = mockPort(expired, expired);
     expect(await pruneOne(port, requestVariant, now)).toBe("blocked");
+    expect(port.operationStatus).not.toHaveBeenCalled();
     expect(port.read).not.toHaveBeenCalled();
     expect(port.deleteIfRevision).not.toHaveBeenCalled();
   }
@@ -99,13 +101,17 @@ it("uses the conditional port's atomic revision comparison and cross-request ded
   // In-memory integration port: no claim about the actual downstream service.
   let current: Snapshot | undefined = expired;
   let deleted = 0;
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   const port: WorkspacePort = {
+    async operationStatus({ id, requestKey }) {
+      const target = seen.get(requestKey);
+      return target === undefined ? "unseen" : target === id ? "completed" : "conflict";
+    },
     async read(id) { expect(id).toBe(request.id); if (!current) throw Error("missing"); return { ...current }; },
     async deleteIfRevision(intent) {
-      if (seen.has(intent.requestKey)) return "duplicate";
+      if (seen.has(intent.requestKey)) return seen.get(intent.requestKey) === intent.id ? "duplicate" : "conflict";
       if (!current || current.id !== intent.id || current.revision !== intent.revision) return "conflict";
-      seen.add(intent.requestKey);
+      seen.set(intent.requestKey, intent.id);
       current = undefined;
       deleted++;
       return "deleted";
@@ -123,4 +129,15 @@ it("uses the conditional port's atomic revision comparison and cross-request ded
   const results = await Promise.all([pruneOne(port, request, now), pruneOne(port, request, now)]);
   expect(results.toSorted()).toEqual(["deleted", "duplicate"]);
   expect(deleted).toBe(1);
+  expect(await pruneOne(port, request, now)).toBe("duplicate");
+  expect(await pruneOne(port, { ...request, id: "other" }, now)).toBe("conflict");
+  expect(deleted).toBe(1);
+});
+
+it("fails closed before workspace reads when operation lookup fails", async () => {
+  const port = mockPort(expired, expired);
+  port.operationStatus = vi.fn(async () => { throw new Error("operation ledger unavailable"); });
+  await expect(pruneOne(port, request, now)).rejects.toThrow("operation ledger unavailable");
+  expect(port.read).not.toHaveBeenCalled();
+  expect(port.deleteIfRevision).not.toHaveBeenCalled();
 });

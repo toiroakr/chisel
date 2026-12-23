@@ -54,6 +54,9 @@ export type Snapshot = { id: string; revision: string; label?: string };
 type ConditionalDelete = c.Infer<typeof Permit>;
 export type DeleteOutcome = "deleted" | "conflict" | "duplicate";
 export interface WorkspacePort {
+  // Persistent operation lookup must bind the key to the original target.
+  // A completed operation remains discoverable after the workspace disappears.
+  operationStatus(operation: { id: string; requestKey: string }): Promise<"unseen" | "completed" | "conflict">;
   read(id: string): Promise<Snapshot>;
   // Must atomically compare the revision, delete only this ID, and deduplicate
   // the request key across retries. A separate read then unconditional delete
@@ -70,6 +73,10 @@ export async function pruneOne(port: WorkspacePort, request: Request, now: Date)
   }
   const canonical = (value: string) => value.length > 0 && value.isWellFormed() && value === value.normalize("NFC");
   if (request.dryRun || !request.confirmed || !canonical(request.id) || !canonical(request.requestKey)) return "blocked";
+  const operation = { id: request.id, requestKey: request.requestKey };
+  const previous = await port.operationStatus(operation);
+  if (previous === "completed") return "duplicate";
+  if (previous === "conflict") return "conflict";
   const first = await read();
   if (!first || first.id !== request.id || !canonical(first.revision) || decideExpiry({ expiry: decodeLabel(first.label) }, now).verdict !== "candidate") return "kept";
   const fresh = await read();
