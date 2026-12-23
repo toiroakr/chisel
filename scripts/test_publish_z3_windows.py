@@ -161,6 +161,20 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Already published"):
             self.subject.publish()
 
+    def test_read_only_inspection_does_not_require_administration(self):
+        with mock.patch.object(self.subject, "require_immutable_setting", side_effect=PermissionError("admin unavailable")) as settings:
+            self.assertEqual(self.subject.preflight(read_only=True), "absent")
+            self.state = "draft"
+            self.assertEqual(self.subject.preflight(read_only=True), "draft")
+            settings.assert_not_called()
+            with self.assertRaises(PermissionError):
+                self.subject.preflight()
+            self.state = "published"
+            self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+            self.assertEqual(self.subject.preflight(read_only=True), "published")
+            self.assertEqual(self.subject.preflight(), "published")
+            self.assertEqual(settings.call_count, 1)
+
     def test_resume_matching_draft_without_replacing_assets(self):
         self.state = "draft"
         name = "z3.txt"

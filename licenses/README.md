@@ -78,7 +78,10 @@ each build-provenance attestation, and every SHA-256 digest. The workflow
 checks the provenance before publication as well. An interrupted run can
 resume a matching draft without replacing assets; rerun the original workflow
 at the same commit to verify an already published release without modifying it.
-The tag has one supported writer, the serialized main publication workflow.
+The initial merge of the publication workflow (or a later main push changing
+that workflow) starts all gates automatically; manual dispatch can also run
+them. No release is published unless every gate succeeds. The tag has one
+supported writer, the serialized main publication workflow.
 Do not manipulate its draft through the UI, CLI or another workflow while a
 run is active. GitHub does not provide a conditional draft-to-publication
 operation; repository writers must coordinate any manual recovery only after

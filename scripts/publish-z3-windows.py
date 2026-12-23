@@ -77,6 +77,13 @@ class Publisher:
             raise RuntimeError("Published release is missing its pinned tag")
         return "published", release
 
+    def preflight(self, *, read_only=False):
+        """With the read token classify the release; only a writer may check the repository setting."""
+        state, _ = self.inspect()
+        if not read_only and state != "published":
+            self.require_immutable_setting()
+        return state
+
     def peel_tag(self, obj):
         seen = set()
         for _ in range(16):
@@ -202,15 +209,13 @@ def require_publication_workflow(env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("preflight", "publish", "verify"))
+    parser.add_argument("phase", choices=("inspect", "preflight", "publish", "verify"))
     parser.add_argument("--candidate", default="release")
     args = parser.parse_args()
     publisher = Publisher(os.environ["GITHUB_REPOSITORY"], os.environ["Z3_RELEASE_TAG"],
                           os.environ["GITHUB_SHA"], args.candidate)
-    if args.phase == "preflight":
-        state, _ = publisher.inspect()
-        if state != "published":
-            publisher.require_immutable_setting()
+    if args.phase in ("inspect", "preflight"):
+        state = publisher.preflight(read_only=args.phase == "inspect")
         print(f"Release state: {state}")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"state={state}\n")

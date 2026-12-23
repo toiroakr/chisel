@@ -173,7 +173,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Generate GitHub App token
+      - name: Inspect release using the read-only token
+        id: inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py inspect
+      - name: Generate GitHub App token only for an unpublished tag
+        if: steps.inspection.outputs.state != 'published'
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -187,17 +193,18 @@ jobs:
           name: z3-windows-release-candidate
           path: release
       - name: Validate immutable setting, release state and tag
+        if: steps.inspection.outputs.state != 'published'
         id: preflight
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: python scripts/publish-z3-windows.py preflight
       - name: Generate build provenance attestations
-        if: steps.preflight.outputs.state != 'published'
+        if: steps.inspection.outputs.state != 'published' && steps.preflight.outputs.state != 'published'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/*
       - name: Create or resume verified draft and publish
-        if: steps.preflight.outputs.state != 'published'
+        if: steps.inspection.outputs.state != 'published' && steps.preflight.outputs.state != 'published'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
