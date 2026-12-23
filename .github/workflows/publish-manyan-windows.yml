@@ -1,0 +1,153 @@
+name: Publish or attest Windows Manyan
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-manyan-windows
+  cancel-in-progress: false
+
+jobs:
+  validate-ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  reproduce:
+    needs: validate-ref
+    name: Reproduce Windows Manyan (${{ matrix.replica }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both pinned architectures
+        run: |
+          python -m venv "$RUNNER_TEMP/manyan-zig"
+          "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-publication-${{ matrix.replica }}
+          path: dist-manyan/*.exe
+          if-no-files-found: error
+          retention-days: 90
+
+  compare:
+    needs: reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: manyan-publication-*
+          path: replicas
+      - name: Verify both replicas and compare exact bytes
+        run: |
+          python scripts/build-manyan-windows.py --verify-only --out-dir replicas/manyan-publication-a
+          python scripts/build-manyan-windows.py --verify-only --out-dir replicas/manyan-publication-b
+          diff -qr replicas/manyan-publication-a replicas/manyan-publication-b
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-publication-candidate
+          path: replicas/manyan-publication-a/*.exe
+          if-no-files-found: error
+          retention-days: 90
+
+  native:
+    needs: compare
+    name: Execute exact Manyan candidate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-publication-candidate
+          path: dist-manyan
+      - name: Verify and configure exact candidate
+        shell: pwsh
+        run: |
+          python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
+          "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-publication-cache" >> $env:GITHUB_ENV
+      - run: npm run prepare:manyan
+      - run: npx vitest run test/native-manyan.test.ts
+
+  attest:
+    needs: native
+    name: Attest and verify exact Manyan release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-publication-candidate
+          path: release-manyan
+      - name: Verify rebuilt bytes against existing immutable assets if published
+        id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-manyan-windows.py preflight --candidate release-manyan
+      - name: Generate build provenance for freshly reproduced executables
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-manyan/*.exe
+      - name: Generate release token only for unpublished tag
+        if: steps.preflight.outputs.state != 'published'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
+          permission-contents: write
+      - name: Publish verified immutable release (never modify published assets)
+        if: steps.preflight.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ATTESTATION_TOKEN: ${{ github.token }}
+        run: python scripts/publish-manyan-windows.py publish --candidate release-manyan
+      - name: Verify release attestation, every asset, and both build attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-manyan-windows.py verify --candidate release-manyan

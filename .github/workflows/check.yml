@@ -30,7 +30,7 @@ jobs:
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_publication.py
+      - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
       - run: npm run check
 
   manyan-windows-build:
@@ -174,3 +174,4 @@ jobs:
           CHANGESET: ${{ needs.changeset.result }}
           LEAN: ${{ needs.lean.result }}
         run: test "$TEST" = "success" && test "$MANYAN_BUILD" = "success" && test "$NATIVE" = "success" && test "$SMT" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
+
