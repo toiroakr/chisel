@@ -13,7 +13,8 @@ export interface Z3Target {
   readonly archiveHash: string;
   readonly binarySize: number;
   readonly binaryHash: string;
-  readonly member: string;
+  /** ZIP member for a wheel; omit for a pinned raw executable. */
+  readonly member?: string;
   readonly executable: string;
 }
 export function z3Target(platform = process.platform, arch = process.arch): Z3Target | undefined {
@@ -28,10 +29,14 @@ export function z3Cache(): string {
 }
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-// Read exactly one member of the pinned, digest-verified wheel. Never extract
-// archive paths or other contents (in particular, no Python code).
+// Read a pinned raw executable or exactly one member of a digest-verified wheel.
+// Never extract archive paths or other contents (in particular, no Python code).
 export function extractZ3(archive: Buffer, target: Z3Target): Buffer {
   if (archive.length !== target.archiveSize || sha(archive) !== target.archiveHash) throw new Error("Z3 archive checksum mismatch");
+  if (target.member === undefined) {
+    if (archive.length !== target.binarySize || sha(archive) !== target.binaryHash) throw new Error("Z3 executable checksum mismatch");
+    return archive;
+  }
   // The pinned wheels use the ordinary ZIP format with no archive comment.
   const end = archive.length - 22;
   if (end < 0 || archive.readUInt32LE(end) !== 0x06054b50 ||
