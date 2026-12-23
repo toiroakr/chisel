@@ -172,13 +172,20 @@ jobs:
           diff -qr release downloaded
           (cd downloaded && sha256sum --check SHA256SUMS)
       - name: Publish, then verify immutability and both attestations
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          gh release edit "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          gh release verify "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
-          for path in downloaded/*; do
+          GH_TOKEN='${{ steps.app-token.outputs.token }}' gh release edit "$Z3_RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          export GH_TOKEN='${{ github.token }}'
+          for attempt in {1..12}; do
+            if gh release verify "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY"; then break; fi
+            if [ "$attempt" = 12 ]; then exit 1; fi
+            sleep 10
+          done
+          mkdir published
+          gh release download "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          diff -qr release published
+          for path in published/*; do
             gh release verify-asset "$Z3_RELEASE_TAG" "$path" --repo "$GITHUB_REPOSITORY"
             gh attestation verify "$path" --repo "$GITHUB_REPOSITORY"
           done
-          (cd downloaded && sha256sum --check SHA256SUMS)
+          (cd published && sha256sum --check SHA256SUMS)
