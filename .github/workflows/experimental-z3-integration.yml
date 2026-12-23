@@ -1,0 +1,60 @@
+name: Windows Z3 integration
+on:
+  push:
+    branches: [experiment/windows-z3-integration]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    name: Native Z3 integration (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-windows-gnu
+            os: windows-latest
+            hash: fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0
+          - arch: arm64
+            target: aarch64-windows-gnu
+            os: windows-11-arm
+            hash: c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.0"
+          architecture: ${{ matrix.arch }}
+      - name: Fetch exact independently reproduced executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51228794100 --repo "${{ github.repository }}" --name "z3-windows-${{ matrix.arch }}-a" --dir dist-z3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binary = (Resolve-Path "dist-z3/z3-5.5.0-windows-${{ matrix.arch }}.exe").Path
+          if ((Get-FileHash -Algorithm SHA256 $binary).Hash.ToLowerInvariant() -ne "${{ matrix.hash }}") { throw "Z3 hash mismatch" }
+          if ((node -p process.arch) -ne "${{ matrix.arch }}") { throw "Wrong native Node architecture" }
+          & $binary -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $answer = "(set-logic QF_LIA)`n(assert (> 1 2))`n(check-sat)" | & $binary -in -smt2
+          if ($LASTEXITCODE -ne 0 -or "$answer".Trim() -ne "unsat") { throw "Solver smoke test failed: $answer" }
+          "CHISEL_TEST_Z3=$binary" >> $env:GITHUB_ENV
+      - name: Build native process lifecycle fixture
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          python -m ziglang cc -target "${{ matrix.target }}" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_TEST_Z3_FIXTURE=$fixture" >> $env:GITHUB_ENV
+      - run: npm ci
+      - run: npx vitest run test/prove-smt.test.ts test/native-z3.test.ts test/windows-z3-process.test.ts
