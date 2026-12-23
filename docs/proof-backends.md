@@ -20,7 +20,7 @@ use Z3's native SMT-LIB CLI. The path is optional (defaults to
 Chisel and is not an npm dependency. The default Manyan/Lean dispatcher
 is unchanged. Successful SMT results identify `engine: "smt"`.
 
-The initial supported fragment is explicitly listed starts, safe integers,
+This backend requires explicit initial states and supports safe integers,
 signed 64-bit bigint values, booleans, enum and literal equality, nested
 fixed-shape objects, guarded choices, and integer addition, subtraction
 and multiplication. The lowering proves initial-state validity, state and
