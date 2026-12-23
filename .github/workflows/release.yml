@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
+    outputs:
+      verified_package_tag: ${{ steps.preverified-tag.outputs.tag || steps.postverified-tag.outputs.tag }}
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
       pull-requests: write # changesets/action opens/updates the release PR
@@ -56,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
           if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -64,6 +67,15 @@ jobs:
             if [ "$status" -ne 10 ]; then exit "$status"; fi
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Verify the current main package before Changesets can switch checkout
+        if: steps.package-release.outputs.present == 'true'
+        id: preverified-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_TAG: ${{ steps.package-release.outputs.tag }}
+        run: |
+          gh release verify "$MAIN_TAG" --repo "$GITHUB_REPOSITORY"
+          echo "tag=$MAIN_TAG" >> "$GITHUB_OUTPUT"
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -96,8 +108,10 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
       - name: Verify the immutable package release if present
+        id: postverified-tag
         env:
           GH_TOKEN: ${{ github.token }}
+          MAIN_TAG: ${{ steps.package-release.outputs.tag }}
           PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
@@ -106,7 +120,11 @@ jobs:
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
             if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
               for _ in {1..12}; do
-                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
+                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then
+                  # Only a verified tag for the original main checkout can authorize its SBOM.
+                  if [ "$tag" = "$MAIN_TAG" ]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi
+                  exit 0
+                fi
                 sleep 10
               done
               exit 1
@@ -133,6 +151,7 @@ jobs:
 
   package-sbom:
     needs: release
+    if: needs.release.outputs.verified_package_tag != ''
     uses: ./.github/workflows/attest-package-sbom.yml
     permissions:
       contents: read
