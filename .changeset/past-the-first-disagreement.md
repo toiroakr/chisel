@@ -12,3 +12,5 @@ feat: go on past the first disagreement in `replayMachine` and the first violati
 - `checkMachine` takes `where: ({ state, command }) => boolean` too: the steps it answers `false` for are left out of the search, `report.leftOut` counts them, and a stuck state is one no command left in changes, so "is this state ever left by `deploy` alone" needs no second machine over fewer commands.
 - `checkMachine` takes `faults: false` (`chisel model-check --no-faults`), as `replayMachine` does: each command is run only with every effect succeeding and the process alive, and the report says `faults: false`.
 - `runMachineOutcomes` (every way one command can end, each effect succeeding or failing) and its `MachineOutcome` type are exported from `@toiroakr/chisel/verification`, with `ReplayFailure`, `ReplayedStep` and `SearchedStep`.
+
+- `explainMachine` discloses excluded steps and fault outcomes. Held claims limited by these exclusions carry `restricted` evidence, not `exhausted`.

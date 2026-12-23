@@ -5,7 +5,7 @@ import type { ExampleOptions, LawExample } from "./explain-examples.js";
 import { violationOf } from "./machine-check.js";
 import type { MachineReport, MachineSpecification } from "./machine-check.js";
 
-export type Evidence = "exhausted" | "sampled" | "assumed" | "refuted" | "unestablished";
+export type Evidence = "exhausted" | "restricted" | "sampled" | "assumed" | "refuted" | "unestablished";
 
 export interface Claim {
   readonly kind: "invariant" | "transition" | "precondition";
@@ -58,15 +58,20 @@ export const textOf = (holds: unknown): string => {
   try { return describeRule(holds as Rule); } catch { return "a model expression"; }
 };
 
+const restricted = (report: MachineReport<unknown, unknown>): boolean => report.faults === false || (report.leftOut ?? 0) > 0;
+
 function evidenceOf(report: MachineReport<unknown, unknown>): Exclude<Evidence, "refuted"> {
   if (report.status !== "held") return report.status === "undetermined" && report.sample !== undefined ? "sampled" : "unestablished";
   if (report.symmetry !== undefined || report.assumes?.some(item => item.status !== "held")) return "assumed";
-  return report.sample === undefined ? "exhausted" : "sampled";
+  if (report.sample !== undefined) return "sampled";
+  return restricted(report) ? "restricted" : "exhausted";
 }
 
 function scopeOf(report: MachineReport<unknown, unknown>): string[] {
   const lines = [`${report.states} states and ${report.transitions} transitions were reached`];
   if (report.reason !== undefined) lines.push(report.reason);
+  if (report.faults === false) lines.push("effect failures and process deaths were excluded from the search");
+  if (report.leftOut !== undefined) lines.push(`${report.leftOut} steps were left out by where`);
   if (report.fingerprint !== undefined) lines.push(`states were kept as ${report.fingerprint.bits}-bit hashes: the chance that a state was skipped by a collision is at most ${report.fingerprint.collisionBound}`);
   if (report.groups !== undefined) lines.push(`the starts fell into ${report.groups.count} groups, each searched on its own (the largest reached ${report.groups.largest} states)`);
   if (report.symmetry !== undefined) lines.push(`states stand for their orbit under the declared symmetry (${report.symmetry.permutations} permutations tried on each state); the declaration was sampled, not proved, so the result holds if it is true of the machine`);
@@ -114,6 +119,7 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
     switch (state) {
       case "exhausted": return `every ${kind} the search reached satisfies ${rule}`;
       case "assumed": return `every ${kind} the search reached satisfies ${rule}, if the declared assumption holds`;
+      case "restricted": return `no ${subject} searched broke ${rule}; excluded steps or outcomes were not checked`;
       case "sampled": return `no ${subject} reached from the sampled starts broke ${rule}; the other starts were not searched`;
       case "refuted": return `does not hold: a ${subject} the search reached breaks ${rule}`;
       case "unestablished": return `no ${subject} searched so far broke ${rule}, but the search did not finish`;
@@ -133,7 +139,7 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
   const plain: Claim[] = [
     ...specification.invariants.map(law => ({ kind: "invariant" as const, name: law.name, text: wording("reachable state", evidenceOfInvariant(law), textOf(law.holds)), evidence: evidenceOfInvariant(law), ...notes(law) })),
     ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law), ...notes(law) })),
-    ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
+    ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: restricted(report as MachineReport<unknown, unknown>) ? `on the steps searched, ${tag} changes the state exactly when ${textOf(holds)}; excluded steps or outcomes were not checked` : `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
   ];
   // Each killed change goes to the law its counterexample breaks first, found by identity, or to the precondition whose refusal it names.
   const noticedBy = new Map<unknown, string[]>();

@@ -9,3 +9,5 @@ feat: `replayMachine` says what was issued and what was read, compares what a co
 - Where the `requires` precondition of a command is false and the machine's update changes the state all the same, a disagreement on the state says so. The README now says that a false `requires` only accepts a throw: the update runs and its state is compared.
 - `answers: ({ state, command, next, faults }) => answer` says what a command answers, compared with what the subject's `run` returned, so an exit code or an error code needs no field in the machine's state. `run` may now return a value (`AnsweredStep` is exported from `/verification`).
 - `resetTo: "state"` runs each command from a reset straight to the state before it, so `run` is called once for each replay. It never builds up what the code keeps outside its state, which the default replay does; with `maxFailures` it lists disagreements up to the configured limit.
+
+- Reports from direct resets carry `resetTo: "state"`, and verification evidence distinguishes the individual commands from replayed command sequences.

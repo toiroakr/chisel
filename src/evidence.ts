@@ -88,7 +88,7 @@ export function verificationEvidence(sources: Readonly<Record<string, Verificati
       }
       case "replay": {
         const r = source.report;
-        record(r.status, r.replayed + " sequences, calibration " + (r.calibration?.status ?? "not run") +
+        record(r.status, r.replayed + (r.resetTo === "state" ? " individual commands from modeled states (preceding command sequences not replayed), calibration " : " sequences, calibration ") + (r.calibration?.status ?? "not run") +
           (r.leftOut === undefined ? "" : ", " + r.leftOut + " steps left out"));
         break;
       }

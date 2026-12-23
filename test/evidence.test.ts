@@ -36,6 +36,15 @@ describe("verification evidence", () => {
     expect(() => verificationEvidence({ clock: { kind: "assumption", reason: " " } })).toThrow(/reason/);
   });
 
+  it("distinguishes direct-reset replay evidence from command sequences", () => {
+    const evidence = verificationEvidence({
+      direct: { kind: "replay", report: { status: "passed", replayed: 3, states: 2, resetTo: "state" } },
+      sequence: { kind: "replay", report: { status: "passed", replayed: 3, states: 2 } },
+    });
+    expect(evidence.checks[0]?.scope).toContain("individual commands from modeled states (preceding command sequences not replayed)");
+    expect(evidence.checks[1]?.scope).toContain("3 sequences");
+  });
+
   it("checks the exported report against a reviewed baseline", async () => {
     const folder = mkdtempSync(join(tmpdir(), "chisel-trust-"));
     try {

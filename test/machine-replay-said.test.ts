@@ -288,7 +288,7 @@ describe("replayMachine reset straight to each state", () => {
   it("runs each command once, from a reset to the state before it", async () => {
     const walked = code(), direct = code();
     expect(await v.replayMachine(flags, walked.subject)).toStrictEqual({ status: "passed", replayed: 12, states: 4 });
-    expect(await v.replayMachine(flags, direct.subject, { resetTo: "state" })).toStrictEqual({ status: "passed", replayed: 12, states: 4 });
+    expect(await v.replayMachine(flags, direct.subject, { resetTo: "state" })).toStrictEqual({ status: "passed", replayed: 12, states: 4, resetTo: "state" });
     expect([walked.log.runs, direct.log.runs]).toStrictEqual([24, 12]);
     expect(walked.log.resets.every(state => !state.a && !state.b)).toBe(true);
     expect(direct.log.resets.filter(state => state.a && state.b)).toHaveLength(3);
@@ -296,7 +296,7 @@ describe("replayMachine reset straight to each state", () => {
 
   it("finds a disagreement the state shows, and says the state the code was reset to", async () => {
     const report = await v.replayMachine(flags, code({ losesB: true }).subject, { resetTo: "state" });
-    expect(report.status).toBe("failed");
+    expect(report).toMatchObject({ status: "failed", resetTo: "state" });
     if (report.status !== "failed") return;
     expect(report.failure).toStrictEqual({ start: { a: true, b: false }, reason: 'From {"a":true,"b":false}, after setB the machine reaches {"a":true,"b":true} but the subject reads {"a":true,"b":false}',
       steps: [{ command: { type: "setB" }, faults: [], expected: { a: true, b: true }, actual: { a: true, b: false } }] });

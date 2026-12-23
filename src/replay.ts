@@ -63,6 +63,8 @@ export interface MachineReplayReportFields<State, Command> {
   // Only with `maxFailures`, once the replay failed: the states found that only a step the code disagreed at leads to. Nothing was replayed
   // from them, and what lies behind them was not explored.
   readonly unreplayed?: number;
+  // Present for direct resets: commands ran from modeled predecessor states, not the preceding command sequence.
+  readonly resetTo?: "state";
   // Only with `where`: how many steps (a command after a sequence replayed) it left out.
   readonly leftOut?: number;
 }
@@ -301,9 +303,12 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       }
     }
   };
-  const withReach = (report: MachineReplayReport<State, Command>): MachineReplayReport<State, Command> => goals.length === 0 ? report : { ...report,
-    reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
-      ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread && leftOut === 0 ? "unreached" as const : "undetermined" as const } })) };
+  const withReach = (report: MachineReplayReport<State, Command>): MachineReplayReport<State, Command> => {
+    const scoped = direct ? { ...report, resetTo: "state" as const } : report;
+    return goals.length === 0 ? scoped : { ...scoped,
+      reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
+        ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread && leftOut === 0 ? "unreached" as const : "undetermined" as const } })) };
+  };
 
   const caseOf = (command: Command) => tagOf(machine.command as never, command);
   // A command as it was issued, its case and then its fields, so that two commands of one case read apart.
