@@ -1,4 +1,8 @@
 import copy
+import hashlib
+import os
+import stat
+import sys
 import importlib.util
 import pathlib
 import tempfile
@@ -51,6 +55,7 @@ class WorkerTests(unittest.TestCase):
             lambda p: p["head"].update(sha="d"*40),
             lambda p: p["head"]["repo"].update(id=1),
             lambda p: p["head"].update(repo=None),
+            lambda p: p["base"]["repo"].update(id=1),
             lambda p: p["base"].update(ref="other"),
         ]:
             p = copy.deepcopy(self.pr)
@@ -77,6 +82,7 @@ class WorkerTests(unittest.TestCase):
         runner.revalidate(self.ticket, api=paths.__getitem__)
         for path, replacement in [
             ("issues/comments/42", {**comment, "updated_at": "later"}),
+            ("issues/comments/42", {**comment, "issue_url": "https://api.github.com/repos/toiroakr/chisel/issues/1"}),
             ("issues/547/comments?per_page=100&page=1", [{**comment, "body": "<!-- local-mac-worker:v1 type=superseded ref=42 -->"}]),
             ("pulls/12", {**self.pr, "state": "closed"}),
             ("git/ref/heads/main", {"object": {"sha": "d"*40}}),
@@ -92,14 +98,52 @@ class WorkerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = worker.publish_ticket(self.ticket, pathlib.Path(tmp))
             self.assertEqual(path.read_bytes(), worker.canonical(self.ticket))
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             with self.assertRaises(FileExistsError):
                 worker.publish_ticket({**self.ticket, "request_id": 43}, pathlib.Path(tmp))
+
+    def test_lease_private_and_atomic_on_failed_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = pathlib.Path(tmp) / "state"
+            state.mkdir(mode=0o755)
+            with self.assertRaisesRegex(ValueError, "0700"):
+                worker.publish_ticket(self.ticket, state)
+            state.chmod(0o700)
+            link = pathlib.Path(tmp) / "link"
+            link.symlink_to(state, target_is_directory=True)
+            with self.assertRaises(OSError):
+                worker.publish_ticket(self.ticket, link)
+            with patch.object(worker.os, "link", side_effect=OSError("interrupted before link")):
+                with self.assertRaises(OSError):
+                    worker.publish_ticket(self.ticket, state)
+            self.assertEqual(list(state.iterdir()), [])
+            path = worker.publish_ticket(self.ticket, state)
+            self.assertEqual(path.read_bytes(), worker.canonical(self.ticket))
 
     def test_ticket_no_extra_commands(self):
         with self.assertRaises(ValueError):
             worker.validate_ticket({**self.ticket, "command": "rm -rf /"})
 
 class RunnerTests(unittest.TestCase):
+    def test_step_logs_are_bounded_and_hashed(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(runner, "MAX_LOG_BYTES", 16):
+            root = pathlib.Path(tmp)
+            entries = []
+            with self.assertRaisesRegex(RuntimeError, "Step failed"):
+                runner.run_step([sys.executable, "-c", "print('x'*1000)"], root, os.environ.copy(),
+                                root, entries, "overflow", 5)
+            log = (root / "overflow.log").read_bytes()
+            self.assertEqual(log, b"x"*16)
+            self.assertEqual(entries[0]["log_sha256"], hashlib.sha256(log).hexdigest())
+            self.assertTrue(entries[0]["output_limited"])
+            runner.run_step([sys.executable, "-c", "print('ok')"], root, os.environ.copy(),
+                            root, entries, "ok", 5)
+            self.assertEqual(entries[1]["log_bytes"], 3)
+            self.assertFalse(entries[1]["output_limited"])
+
     def test_environment_allowlist_and_platform_guard(self):
         from unittest.mock import patch
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))

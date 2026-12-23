@@ -7,8 +7,11 @@ reviewed and transferred to a dedicated, disposable macOS runner separately.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
+import secrets
+import stat
 import subprocess
 import sys
 
@@ -100,10 +103,32 @@ def gh(path):
 def publish_ticket(ticket, directory):
     """Claim exact suite/merge once; never silently repeat a failed claim."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = directory / (lease_key(ticket) + ".json")
-    with path.open("xb") as f:
-        f.write(canonical(ticket))
-    return path
+    name = lease_key(ticket) + ".json"
+    # Use an opened, non-symlink directory and relative operations; reject
+    # directories another account could use to remove or replace leases.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(directory, flags)
+    temporary = ".pending-" + secrets.token_hex(16)
+    staged = False
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("Broker state directory must be owned by this user and mode 0700")
+        lease = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600, dir_fd=fd)
+        staged = True
+        with os.fdopen(lease, "wb") as f:
+            f.write(canonical(ticket))
+            f.flush()
+            os.fsync(f.fileno())
+        # Atomic no-replace link: a crash cannot produce a partial public lease.
+        os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.fsync(fd)
+    finally:
+        if staged:
+            os.unlink(temporary, dir_fd=fd)
+        os.close(fd)
+    return directory / name
 
 
 def issue_comments():

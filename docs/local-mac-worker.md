@@ -9,12 +9,13 @@ releases, or replace GitHub-hosted checks.
 Use a dedicated disposable ARM64 macOS VM without personal accounts, keychain,
 SSH agent, mounted home directory, GitHub or npm credentials, or write access to
 the broker state. Do not connect an ordinary personal Mac directly as an
-untrusted public repository runner. Destroy the VM after execution. The sanitised
+untrusted public repository runner. Export the result directory and logs safely
+for out-of-VM review before destroying the VM after execution. The sanitised
 child environment supplements this boundary; it is not a VM isolation mechanism.
 The scripts cannot independently establish that the VM is isolated.
 
 On a separate trusted machine, run the broker from a reviewed checkout with
-`gh` configured only for read access. In herdr, keep a separate broker workspace
+`gh` configured only for read access. Keep a separate broker workspace
 and poll the issue for owner requests. Inspect the exact structured request and
 explicitly approve its comment ID; the owner API identity alone does not prove
 human approval. An approved request may still be superseded or stale.
@@ -41,7 +42,15 @@ The broker verifies the queue issue, unedited owner comment, same-repository PR,
 open state, base main, exact head/merge SHA and merge parents. It refuses a
 superseded request and atomically claims a suite/head/base/merge tuple once.
 It prints a canonical ticket path and SHA-256, **not an execution result**.
-Keep the private state directory; do not remove a lease to force retries.
+Keep the private state directory (owner-only mode 0700, tickets 0600); do not
+remove a lease to force retries. A staged dot-file left by abrupt interruption
+before the atomic link is not a claim; after ensuring the broker is stopped,
+the operator may remove only that abandoned temporary file. If a final ticket
+exists but the broker did not print it before interruption, it contains the
+complete fsynced ticket: compare it against the original approved request and
+revalidate remote state, and only transfer it after independently confirming
+it was never previously transferred/executed. Never delete a final lease to
+reissue the same tuple.
 A new request for changed source/base requires renewed approval. The broker
 only understands the structured first line and ignores all prose.
 
@@ -60,7 +69,8 @@ This runs fixed suite commands only (npm ci, Manyan native tests; optionally
 Z3 exact managed download, native proof tests and the managed/no-PATH smoke
 test). It validates public GitHub state before and after execution, fetches only
 the exact PR merge ref, checks both parents, uses bounded subprocess timeouts,
-and records actual exit codes, UTC timestamps, log hashes and tree SHA.
+and records actual exit codes, UTC timestamps, bounded log bytes/hashes and tree SHA.
+Each step is killed and fails if combined stdout/stderr exceeds 8 MiB.
 No repository command is taken from a comment. The fixed commands still execute
 PR code and dependency lifecycle scripts: they are not safe on a personal
 machine. VM-produced reports are not independent proof against malicious PR

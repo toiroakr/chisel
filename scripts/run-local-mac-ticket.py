@@ -2,21 +2,25 @@
 """Execute an approved queue ticket only inside a disposable, credential-free Mac VM."""
 import argparse
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
 import pathlib
 import platform
 import signal
+import selectors
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 spec = importlib.util.spec_from_file_location("queue", pathlib.Path(__file__).with_name("local-mac-worker.py"))
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
 NODE_VERSION = "v26.15.0"
+MAX_LOG_BYTES = 8 * 1024 * 1024
 
 
 def now():
@@ -66,21 +70,55 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
     path = logs / f"{label}.log"
     started = now()
     timed_out = False
+    output_limited = False
+    hash_log = hashlib.sha256()
+    written = 0
+    deadline = time.monotonic() + timeout
     with path.open("xb") as stream:
-        proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream,
+        proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            status = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            os.killpg(proc.pid, signal.SIGKILL)
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        timed_out = True
+                        break
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    allowed = chunk[:MAX_LOG_BYTES-written]
+                    stream.write(allowed)
+                    hash_log.update(allowed)
+                    written += len(allowed)
+                    if len(allowed) < len(chunk):
+                        output_limited = True
+                        break
+            if not timed_out and not output_limited:
+                try:
+                    status = proc.wait(timeout=max(0.001, deadline-time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+        finally:
+            # Also terminate descendants that may have closed stdout or outlived
+            # the leader; this is cleanup, not the VM security boundary.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             status = proc.wait()
+            proc.stdout.close()
     entries.append({"step": label, "started": started, "finished": now(),
-                    "exit": status, "timed_out": timed_out,
-                    "log_sha256": queue.digest(path.read_bytes())})
-    if status != 0 or timed_out:
+                    "exit": status, "timed_out": timed_out, "output_limited": output_limited,
+                    "log_bytes": written, "log_sha256": hash_log.hexdigest()})
+    if status != 0 or timed_out or output_limited:
         raise RuntimeError(f"Step failed: {label}")
-    return path.read_text(errors="replace").strip()
+    if label in {"node", "npm", "git-head", "git-parents", "git-tree", "prepare-z3"}:
+        if written > 4096:
+            raise RuntimeError(f"Unexpected large metadata output: {label}")
+        return path.read_text(errors="replace").strip()
+    return ""
 
 
 def execute(ticket, toolchain, results):
