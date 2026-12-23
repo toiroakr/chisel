@@ -509,16 +509,20 @@ interface MachineCheckOptions<State = any, Command = any> {
   // With `counterexamples`, how many to list before the search stops (default 100).
   readonly maxCounterexamples?: number;
   // The steps to search: one it answers false for is left out, and so is every state only such steps lead to, as `replayMachine` reads its `where`. The laws are then held
-  // over the steps left in (`MachineReport.leftOut` counts the others), a stuck state is one no command left in changes, and a goal not reached is `undetermined`.
+  // over the steps left in (`MachineReport.leftOut` counts the others), a stuck state is one no command left in changes, and an unfound goal is `undetermined` if any steps were left out.
   // Searches the starts in one queue (no start groups). Not with `mutate`, `mutants`, `slice` or a declared symmetry.
   readonly where?: (step: SearchedStep<State, Command>) => boolean;
 }
 
 const collects = (options: MachineCheckOptions) => options.counterexamples !== undefined && options.counterexamples !== "first";
 
+function validateFaults(options: Pick<MachineCheckOptions, "faults">): void {
+  if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
+}
+
 // Breadth-first search gives the shortest command sequence to a failure.
 export function checkMachine<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions<NoInfer<State>, NoInfer<Command>> = {}): MachineReport<State, Command> {
-  if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("faults must be a boolean");
+  validateFaults(options);
   if (options.where !== undefined) {
     if (typeof options.where !== "function") throw new SpecificationError("where must be a function of a step ({ state, command }) that answers a boolean");
     const other = options.mutate ? "mutate" : options.mutants !== undefined ? "mutants" : options.accepted !== undefined ? "accepted" : options.slice ? "slice" : undefined;
@@ -1122,6 +1126,7 @@ function mergedParts<State, Command>(specification: MachineSpecification<State, 
 
 // One group's search, for a worker that was handed the specification and the index: `undefined` where this machine has no groups (or the group's states left the constants), and the caller searches it whole.
 export function checkMachineGroup<State, Command>(specification: MachineSpecification<State, Command>, index: number, options: MachineCheckOptions = {}): GroupSummary | undefined {
+  validateFaults(options);
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return undefined;
   const grouped = groupStarts(listed.specification.machine);
@@ -1134,6 +1139,7 @@ export function checkMachineGroup<State, Command>(specification: MachineSpecific
 // winning violation and the goals' traces are then rebuilt here by searching only the groups they come from, so the report is the same whatever `jobs` is.
 export async function checkMachineParallel<State, Command>(specification: MachineSpecification<State, Command>,
   options: MachineCheckOptions & { readonly jobs: number }, run: (index: number) => Promise<GroupSummary | undefined>): Promise<MachineReport<State, Command>> {
+  validateFaults(options);
   const { jobs, ...rest } = options;
   positiveLimit(jobs, 1, "jobs");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
