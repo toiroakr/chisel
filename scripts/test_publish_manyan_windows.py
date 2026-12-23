@@ -1,0 +1,338 @@
+"""Test the Manyan release gates without writing to GitHub."""
+import hashlib
+import importlib.util
+import json
+import pathlib
+import tempfile
+import unittest
+import urllib.error
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-manyan-windows.py"))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+state_spec = importlib.util.spec_from_file_location("package_state", pathlib.Path(__file__).with_name("package-release-state.py"))
+state = importlib.util.module_from_spec(state_spec)
+state_spec.loader.exec_module(state)
+
+
+class PackageReleaseStateTests(unittest.TestCase):
+    def test_valid_absence_and_invalid_data_are_distinct(self):
+        self.assertEqual(state.classify([[]], "v1"), 10)
+        self.assertEqual(state.classify([[{"tag_name": "v1", "draft": True}]], "v1"), 10)
+        for bad in ({}, [], [None], [[{}]], [[{"tag_name": "v1", "draft": "false"}]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                state.classify(bad, "v1")
+
+    def test_immutable_and_unsafe_states(self):
+        good = {"tag_name": "v1", "draft": False, "immutable": True}
+        self.assertEqual(state.classify([[good]], "v1"), 0)
+        self.assertEqual(state.classify([[good], [good]], "v1"), 2)
+        self.assertEqual(state.classify([[{**good, "immutable": False}]], "v1"), 2)
+        self.assertEqual(state.classify([[{"tag_name": "v1", "draft": False}]], "v1"), 2)
+
+    def test_npm_version_presence_requires_valid_registry_metadata(self):
+        package = {"name": "@owner/package", "version": "2.0.0"}
+        old = {"name": package["name"], "version": "1.0.0"}
+        valid = {"name": package["name"], "versions": {"1.0.0": old}}
+        fetch = mock.Mock(return_value=valid)
+        self.assertEqual(state.npm_version_status(package, fetch), 10)
+        fetch.assert_called_once_with(package["name"])
+        self.assertEqual(state.npm_version_status(package, lambda _: {
+            **valid, "versions": {**valid["versions"], "2.0.0": package}
+        }), 0)
+        for bad in ({}, {**valid, "name": "other"}, {**valid, "versions": {}},
+                    {**valid, "versions": {"1.0.0": None}},
+                    {**valid, "versions": {"2.0.0": old}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                state.npm_version_status(package, lambda _: bad)
+        for error in (TimeoutError(), urllib.error.HTTPError(
+                "https://registry.npmjs.org/package", 404, "Not found", {}, None),
+                urllib.error.HTTPError("https://registry.npmjs.org/package", 503, "Unavailable", {}, None)):
+            with self.subTest(error=error), self.assertRaises(OSError):
+                state.npm_version_status(package, mock.Mock(side_effect=error))
+
+
+# Keep the expected notice inventory independent of the production mapping.
+# Distinct fixture bytes distinguish both the path and the revision.
+EXPECTED_NOTICE_PATHS = {
+    "manyan.txt": "licenses/manyan.txt",
+    "mingw-w64.txt": "licenses/mingw-w64.txt",
+    "zig.txt": "licenses/zig.txt",
+    "README.md": "licenses/README.md",
+}
+NOTICE_CONTENTS = {
+    "licenses/manyan.txt": b"Manyan MIT notice",
+    "licenses/mingw-w64.txt": b"MinGW-w64 notice",
+    "licenses/zig.txt": b"Zig notice",
+    "licenses/README.md": b"License inventory README",
+}
+EXPECTED_BINARIES = {"manyan-x64.exe", "manyan-arm64.exe"}
+EXPECTED_ASSETS = EXPECTED_BINARIES | EXPECTED_NOTICE_PATHS.keys()
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.candidate = pathlib.Path(self.tmp.name)
+        self.commit = "a" * 40
+        self.old = "b" * 40
+        self.tag = "manyan-test"
+        self.manifest = {"releaseTag": self.tag, "version": "1", "targets": {}}
+        for arch in ("x64", "arm64"):
+            name = f"manyan-{arch}.exe"
+            data = arch.encode()
+            (self.candidate / name).write_bytes(data)
+            self.manifest["targets"][arch] = {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        self.publisher = m.Publisher("owner/repo", self.commit, self.manifest, self.candidate)
+        self.state = "absent"
+        self.target = self.commit
+        self.ref = None
+        self.tag_objects = {}
+        self.immutable_setting = True
+        self.release_immutable = True
+        self.remote = {}
+        self.starters = {}
+        self.calls = []
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(self.publisher, "api", side_effect=self.api).start()
+        mock.patch.object(self.publisher, "raw", side_effect=self.raw).start()
+        mock.patch.object(self.publisher, "release", side_effect=self.release).start()
+        mock.patch.object(self.publisher, "provenance", side_effect=lambda path: self.calls.append(("provenance", path.name))).start()
+
+    def api(self, path, *args):
+        if path == "immutable-releases":
+            return {"enabled": self.immutable_setting}
+        if path.startswith("git/matching-refs/"):
+            return [{"ref": f"refs/tags/{self.tag}", "object": self.ref}] if self.ref else []
+        if path.startswith("git/tags/"):
+            return {"object": self.tag_objects[path.rsplit("/", 1)[1]]}
+        if path.startswith("releases?"):
+            assets = [{"name": name, "state": "uploaded", "size": len(data)} for name, data in self.remote.items()]
+            return [[{"id": 123, "tag_name": self.tag, "draft": self.state == "draft", "immutable": self.release_immutable,
+                      "target_commitish": self.target, "assets": assets + list(self.starters.values())}]] if self.state != "absent" else [[]]
+        self.fail(path)
+
+    def raw(self, path, ref):
+        if path == "src/manyan-windows.json":
+            return json.dumps(self.manifest).encode()
+        self.assertIn(path, NOTICE_CONTENTS)
+        return NOTICE_CONTENTS[path] + b"@" + ref.encode()
+
+    def release(self, command, tag, *args):
+        self.assertEqual(tag, self.tag)
+        self.calls.append((command, *args))
+        if command == "create":
+            self.assertEqual(self.state, "absent")
+            self.state = "draft"
+        elif command == "upload":
+            self.assertEqual(self.state, "draft")
+            path = pathlib.Path(args[0])
+            self.assertNotIn(path.name, self.remote)
+            self.remote[path.name] = path.read_bytes()
+        elif command == "download":
+            name = args[args.index("--pattern") + 1]
+            path = pathlib.Path(args[args.index("--dir") + 1]) / name
+            path.write_bytes(self.remote[name])
+        elif command == "edit":
+            self.assertEqual(set(self.remote), EXPECTED_ASSETS)
+            for name, path in EXPECTED_NOTICE_PATHS.items():
+                self.assertEqual(self.remote[name], NOTICE_CONTENTS[path] + b"@" + self.commit.encode())
+            self.assertEqual(self.state, "draft")
+            self.state = "published"
+            self.ref = {"type": "commit", "sha": self.commit}
+        elif command not in ("verify", "verify-asset"):
+            self.fail(command)
+
+    def actions(self):
+        return [c[0] for c in self.calls]
+
+    def fill_published(self):
+        self.state = "published"
+        self.ref = {"type": "commit", "sha": self.old}
+        self.remote = {n: (self.candidate / n).read_bytes() for n in EXPECTED_BINARIES}
+        self.remote.update({n: NOTICE_CONTENTS[p] + b"@" + self.old.encode()
+                            for n, p in EXPECTED_NOTICE_PATHS.items()})
+
+    def test_required_notice_inventory_and_expected_bytes(self):
+        self.assertEqual(m.NOTICE_PATHS, EXPECTED_NOTICE_PATHS)
+        self.assertEqual(self.publisher.names, EXPECTED_ASSETS)
+        self.assertEqual(self.publisher.expected_notices(self.commit), {
+            name: NOTICE_CONTENTS[path] + b"@" + self.commit.encode()
+            for name, path in EXPECTED_NOTICE_PATHS.items()
+        })
+
+    def test_provenance_passes_exact_policy_flags(self):
+        with mock.patch.object(m, "gh") as fake_gh:
+            m.Publisher.provenance(self.publisher, self.candidate / next(iter(self.publisher.targets)))
+            args = fake_gh.call_args.args
+            self.assertEqual(args[args.index("--source-digest") + 1], self.commit)
+            self.assertEqual(args[args.index("--source-ref") + 1], "refs/heads/main")
+            self.assertEqual(args[args.index("--signer-workflow") + 1],
+                             "owner/repo/.github/workflows/publish-manyan-windows.yml")
+            self.assertIn("--deny-self-hosted-runners", args)
+
+    def test_publication_workflow_guard_accepts_main_caller_and_dispatch(self):
+        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_ACTIONS": "true",
+               "GITHUB_REF": "refs/heads/main"}
+        for name in ("release.yml", "publish-manyan-windows.yml"):
+            context = {**env, "GITHUB_WORKFLOW_REF": f"owner/repo/.github/workflows/{name}@refs/heads/main"}
+            m.require_publication_workflow(context)
+            for key in context:
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    m.require_publication_workflow({**context, key: ""})
+
+    def test_verification_uses_attestation_token_only_for_verification(self):
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "app", "ATTESTATION_TOKEN": "actions"}):
+            with mock.patch.object(m, "gh") as fake_gh:
+                for command in ("verify", "verify-asset", "upload", "edit"):
+                    m.Publisher.release(self.publisher, command, self.tag)
+                    self.assertEqual(fake_gh.call_args.kwargs["token"],
+                                     "actions" if command in ("verify", "verify-asset") else None)
+
+    def assert_post_upload_attestation(self):
+        actions = self.actions()
+        edit = actions.index("edit")
+        last_download = max(i for i, action in enumerate(actions[:edit]) if action == "download")
+        self.assertEqual(actions[last_download + 1:edit].count("provenance"), 2)
+        self.assertEqual({call[1] for call in self.calls[last_download + 1:edit] if call[0] == "provenance"},
+                         set(self.publisher.targets))
+
+    def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
+        release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
+            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old",
+             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "download_count": 0}
+        ]}
+        before = self.publisher.release_snapshot(release)
+        asset = release["assets"][0]
+        asset["download_count"] = 1
+        self.assertEqual(before, self.publisher.release_snapshot(release))
+        for field, changed in (("digest", "sha256:new"), ("created_at", "2026-01-02T00:00:00Z"),
+                               ("updated_at", "2026-01-02T00:00:00Z")):
+            with self.subTest(field=field):
+                original = asset[field]
+                asset[field] = changed
+                self.assertNotEqual(before, self.publisher.release_snapshot(release))
+                asset[field] = original
+                self.assertEqual(before, self.publisher.release_snapshot(release))
+
+    def test_rejects_duplicate_names_even_with_two_distinct_names_remaining(self):
+        targets = self.manifest["targets"]
+        for invalid in (
+            {"x64": targets["x64"], "arm64": targets["x64"]},
+            {**targets, "other": targets["x64"]},
+            {**targets, "other": {**targets["x64"], "name": "third.exe"}},
+        ):
+            with self.subTest(targets=invalid), self.assertRaisesRegex(RuntimeError, "two distinct binary names"):
+                m.Publisher("owner/repo", self.commit, {**self.manifest, "targets": invalid}, self.candidate)
+
+    def test_new_release_is_verified_before_published(self):
+        self.assertEqual(self.publisher.preflight(), "absent")
+        self.publisher.publish()
+        self.assertLess(self.actions().index("provenance"), self.actions().index("create"))
+        self.assertLess(self.actions().index("download"), self.actions().index("edit"))
+        self.assert_post_upload_attestation()
+        self.assertEqual(self.state, "published")
+        self.publisher.verify()
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+
+    def test_existing_release_uses_its_own_notices_and_no_writes(self):
+        self.fill_published()
+        self.assertEqual(self.publisher.preflight(), "published")
+        self.publisher.verify()
+        with self.assertRaisesRegex(RuntimeError, "cannot be modified"):
+            self.publisher.publish()
+        self.assertFalse(set(self.actions()) & {"create","upload","edit","delete"})
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+        self.assertEqual(self.actions().count("provenance"), 2)
+
+    def test_existing_release_verifies_fresh_workflow_provenance_not_old_tag(self):
+        self.fill_published()
+        self.assertNotEqual(self.old, self.commit)
+        self.publisher.provenance.side_effect = lambda path: m.Publisher.provenance(self.publisher, path)
+        with mock.patch.object(m, "gh") as fake_gh:
+            self.publisher.verify()
+            self.assertEqual(fake_gh.call_count, 2)
+            for call in fake_gh.call_args_list:
+                self.assertEqual(call.args[:2], ("attestation", "verify"))
+                self.assertEqual(call.args[call.args.index("--source-digest") + 1], self.commit)
+                self.assertNotIn(self.old, call.args)
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+
+    def test_published_mismatched_binary_notice_or_manifest_rejected(self):
+        self.fill_published()
+        for name in EXPECTED_ASSETS:
+            with self.subTest(name=name):
+                original = self.remote[name]
+                self.remote[name] = b"bad"
+                with self.assertRaises(RuntimeError):
+                    self.publisher.preflight()
+                self.remote[name] = original
+        self.publisher.raw.side_effect = lambda path, ref: b"{}"
+        with self.assertRaisesRegex(RuntimeError, "manifest differs"):
+            self.publisher.preflight()
+
+    def test_disabled_immutability_and_failed_provenance_do_not_publish(self):
+        self.immutable_setting = False
+        with self.assertRaisesRegex(RuntimeError, "Immutable"):
+            self.publisher.publish()
+        self.immutable_setting = True
+        self.publisher.provenance.side_effect = RuntimeError("bad provenance")
+        with self.assertRaisesRegex(RuntimeError, "bad provenance"):
+            self.publisher.publish()
+        self.assertNotIn("create", self.actions())
+
+    def test_resume_draft_only_uploads_missing(self):
+        self.state = "draft"
+        name = next(iter(self.publisher.targets))
+        self.remote[name] = (self.candidate / name).read_bytes()
+        self.publisher.publish()
+        self.assertNotIn("create", self.actions())
+        self.assert_post_upload_attestation()
+        self.assertFalse(any(c[0] == "upload" and pathlib.Path(c[1]).name == name for c in self.calls))
+        self.publisher.verify()
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+
+    def test_starter_requires_coordinated_manual_recovery(self):
+        self.state = "draft"
+        name = next(iter(self.publisher.targets))
+        for size in (0, 1):
+            self.starters[name] = {"name": name, "state": "starter", "size": size, "id": 5}
+            with self.assertRaisesRegex(RuntimeError, "Incomplete asset"):
+                self.publisher.publish()
+            self.assertFalse(set(self.actions()) & {"upload", "edit", "delete"})
+
+    def test_wrong_draft_target_or_tag_rejected(self):
+        self.state = "draft"
+        self.target = self.old
+        with self.assertRaisesRegex(RuntimeError, "another commit"):
+            self.publisher.publish()
+        self.target = self.commit
+        self.ref = {"type": "tag", "sha": "c" * 40}
+        self.tag_objects = {"c" * 40: {"type": "commit", "sha": self.old}}
+        with self.assertRaisesRegex(RuntimeError, "another commit"):
+            self.publisher.publish()
+        self.tag_objects["c" * 40] = {"type": "commit", "sha": self.commit}
+        self.assertEqual(self.publisher.inspect()[0], "draft")
+
+    def test_verify_rejects_nonimmutable_missing_and_extra_assets(self):
+        self.fill_published()
+        self.assertTrue(self.immutable_setting)
+        self.release_immutable = False
+        with self.assertRaisesRegex(RuntimeError, "immutable"):
+            self.publisher.verify()
+        self.release_immutable = True
+        name = next(iter(self.remote))
+        del self.remote[name]
+        with self.assertRaisesRegex(RuntimeError, "Missing"):
+            self.publisher.verify()
+        self.remote["unknown"] = b"unknown"
+        with self.assertRaisesRegex(RuntimeError, "Unexpected"):
+            self.publisher.verify()
+
+
+if __name__ == "__main__":
+    unittest.main()
