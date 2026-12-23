@@ -90,3 +90,23 @@ and the previously identified stdarg exception before any publication.
 See [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8008768533)
 for source hashes, counts, candidate and map evidence. No release asset or
 manifest is changed and the publication blocker remains in force.
+
+### Whole-build omission counterfactual (candidate evidence only)
+
+The audit workflow also runs a separate matrix with a disposable, newly
+hash-installed Zig 0.15.2 venv and empty private global/local compiler caches.
+It checks the entire library file inventory, replaces only the reviewed
+generated MSXML header with a comment-only file, and invokes the unchanged
+pinned build script on a freshly extracted source tree. This covers the
+complete build (not just the three direct Z3 translation units); the
+ordinary exact audit matrix is unchanged and remains the control.
+
+The variant retains raw logs, cache manifests and Ninja dependency evidence,
+plus its actual exit code and a narrowly classified result: exact pinned
+executable bytes, a completed PE that passed the original structural/import
+checks but differed at the original hash gate, or a failed build/verification.
+It records the replacement header size and observed reviewed source paths
+that co-occur with it in cache manifests. A failure is not a successful
+build, and a matching hash is not legal clearance. No resulting executable
+is uploaded, signed or published. The production wheel, pins, release assets
+and manifest remain unchanged. The publication blocker remains in place.

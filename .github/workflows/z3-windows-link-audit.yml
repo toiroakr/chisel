@@ -7,6 +7,8 @@ on:
       - "scripts/z3_link_audit.py"
       - "scripts/z3-link-audit-pins.json"
       - "scripts/test_z3_link_audit.py"
+      - "scripts/observe-z3-msxml-omission.py"
+      - "scripts/test_z3_msxml_omission.py"
       - "scripts/build-z3-windows.py"
       - "scripts/z3-windows-build-requirements.txt"
   workflow_dispatch:
@@ -50,5 +52,40 @@ jobs:
         with:
           name: z3-0152-link-audit-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
           path: evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  omit-msxml:
+    name: Candidate-only MSXML omission (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test omission evidence boundaries
+        run: python -m unittest discover -s scripts -p test_z3_msxml_omission.py
+      - name: Install separate hash-locked disposable toolchain
+        run: |
+          python -m venv "$RUNNER_TEMP/msxml-experiment/tools"
+          "$RUNNER_TEMP/msxml-experiment/tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Observe complete clean build with generated header omitted
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+          CHISEL_Z3_MSXML_EXPERIMENT: disposable-candidate-only
+        run: |
+          "$RUNNER_TEMP/msxml-experiment/tools/bin/python" scripts/observe-z3-msxml-omission.py \
+            --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/msxml-experiment" --out-dir experiment-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: z3-msxml-omission-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: experiment-evidence/
           if-no-files-found: error
           retention-days: 30
