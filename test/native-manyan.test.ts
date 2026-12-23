@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { mkdtemp, readFile, readdir, rm, writeFile, access } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -54,6 +54,25 @@ it("installs only the verified Windows executable and reuses it offline", async 
   } finally { await rm(cache, { recursive: true, force: true }); }
 });
 
+it("keeps the prior compiler build separate from a new Windows release", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-upgrade-"));
+  try {
+    const old = join(cache, "0.33.2", "windows-arm64", "manyan.exe");
+    await mkdir(dirname(old), { recursive: true });
+    await writeFile(old, "old binary");
+    const bytes = Buffer.from("new binary");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const target = { ...nativeTarget("win32", "arm64")!, archiveHash: digest, size: bytes.length, files: { "manyan.exe": digest } };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes));
+    const binary = (await prepareNativeManyan({ target, cache, fetcher }))!;
+    expect(binary).not.toBe(old);
+    expect(await readFile(binary)).toEqual(bytes);
+    expect(await readFile(old, "utf8")).toBe("old binary");
+    expect(await prepareNativeManyan({ target, cache, fetcher })).toBe(binary);
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
 it("cancels unsuccessful HTTP response bodies", async () => {
   const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-http-"));
   try {
@@ -71,8 +90,8 @@ it("rejects a mismatched release without installing any file", async () => {
     const windows = nativeTarget("win32", "x64")!;
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array(windows.size)));
     await expect(prepareNativeManyan({ target: windows, cache, fetcher })).rejects.toThrow("checksum mismatch");
-    expect(fetcher).toHaveBeenCalledWith("https://github.com/toiroakr/chisel/releases/download/manyan-v0.33.2-zig.1/manyan-0.33.2-windows-x86_64.exe", expect.anything());
-    await expect(access(join(cache, "0.33.2"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(fetcher).toHaveBeenCalledWith("https://github.com/toiroakr/chisel/releases/download/manyan-v0.33.2-zig.2/manyan-0.33.2-windows-x86_64.exe", expect.anything());
+    await expect(access(join(cache, "manyan-v0.33.2-zig.2"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await rm(cache, { recursive: true, force: true }); }
 });
 
@@ -101,6 +120,18 @@ it("gives the same exact 64-bit counterexample with native and WASM", async () =
     const wasm = await check({ source, config });
     expect(native).toEqual(wasm);
     expect(native).toMatchObject({ status: "invariant-violation", violation: { trace: [{ state: { x: 9223372036854775807n } }] } });
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("reports a native parser error without crashing", async () => {
+  vi.stubEnv("CHISEL_MANYAN", undefined);
+  try {
+    const result = await check({
+      source: "---- MODULE Broken ----\nVARIABLE x\nInit == x =\nNext == UNCHANGED x\n====",
+      config: "INIT Init\nNEXT Next\n",
+    });
+    expect(result.status).toBe("error");
+    expect(result.failure?.message).toMatch(/Parse Error/);
   } finally { vi.unstubAllEnvs(); }
 });
 

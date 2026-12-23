@@ -1434,6 +1434,7 @@ export class Compiler {
       throw new SpecificationError(`TLA+ translation does not read ${rule.relation}: strings are no sequences there`);
     }
     if (rule.kind === "not") return `~(${this.rule(rule.rule, names, self)})`;
+    if ((rule.kind === "and" || rule.kind === "or") && rule.rules.length === 0) return rule.kind === "and" ? "TRUE" : "FALSE";
     if (rule.kind === "and" || rule.kind === "or") return `(${rule.rules.map(child => this.rule(child, names, self)).join(rule.kind === "and" ? " /\\ " : " \\/ ")})`;
     const variable = `element${this.next++}`;
     const bound = this.value(rule.of, new Map([...names, ["", self]]));

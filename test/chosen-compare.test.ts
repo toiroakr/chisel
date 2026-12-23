@@ -1,4 +1,5 @@
 import { Decimal } from "decimal.js";
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
@@ -58,6 +59,22 @@ describe("a value chosen with choose, compared", () => {
     const rule = value.$eq(2);
     expect([holds(rule, { on: false }), holds(rule, { on: true })]).toStrictEqual([true, true]);
   });
+
+  it.each([true, false])("translates a settled %s choice in TLA+ and Lean", async settled => {
+    const machine = c.machine("settled choice", {
+      state: c.int().min(0).max(1), command: c.boolean(), initial: [1],
+      update: (_state, command) => ({
+        state: c.choose(c.choose(command.$eq(true), settled, settled), settled ? 1 : 0, settled ? 0 : 1),
+      }),
+    });
+    const spec = v.specifyMachine(machine, { invariants: [c.invariant<number>("one", state => state.$eq(1))] });
+    expect(v.checkMachine(spec).status).toBe("held");
+    expect(await v.checkMachineTla(spec)).toMatchObject({ status: "held" });
+    const lean = process.env.CHISEL_LEAN ?? "lean";
+    if (spawnSync(lean, ["--version"]).status === 0) {
+      expect(await v.proveMachine(spec, { backend: "lean", lean, search: false })).toMatchObject({ status: "proved", backend: "lean" });
+    }
+  }, 60_000);
 
   it("is still a rule where every branch is a value written there", () => {
     const term = selfTerm<{ on: boolean }>();

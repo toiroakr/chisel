@@ -136,9 +136,10 @@ it("validates fairness before returning an initially broken Always law", () => {
   });
   const specification = v.specifyMachine(machine, {
     liveness: [v.always<boolean>("never false", state => state.$eq(true))],
-    fair: ["missing"],
+    fair: ["go"],
   });
-  expect(() => v.checkMachine(specification)).toThrow("Machine invalid fairness declares no command missing");
+  // A deserialized or manually constructed specification can bypass declaration-time validation.
+  expect(() => v.checkMachine({ ...specification, fair: ["missing"] })).toThrow("Machine invalid fairness declares no command missing");
 });
 
 it("collects an initially broken Always law before a longer successor witness", () => {
