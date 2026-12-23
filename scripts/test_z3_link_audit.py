@@ -6,6 +6,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 
 import z3_link_audit as audit
@@ -152,6 +153,38 @@ class AuditTests(unittest.TestCase):
             deps.write_text(f"  {root / 'link.h'}\n")
             with self.assertRaises(RuntimeError):
                 audit.header_inventory(deps, root)
+
+    def test_notice_comment_paths_and_unmatched_paths_are_pinned(self):
+        headers = {"example.h": {}, "unknown.h": {}}
+        notices = [{"comment": "/* Copyright X */", "paths": ["example.h"]}]
+        pins = {"architectures": {"x64": {"headerNoticeCount": 1,
+                  "headerNoticesSha256": audit.canonical_sha256(notices)}},
+                "headersWithoutMatchedComments": ["unknown.h"]}
+        audit.verify_header_notices("x64", headers, notices, pins)
+        for changed in ([], [{"comment": "changed", "paths": ["example.h"]}],
+                        [{"comment": "/* Copyright X */", "paths": ["unknown.h"]}]):
+            with self.subTest(changed=changed), self.assertRaisesRegex(RuntimeError, "comment blocks"):
+                audit.verify_header_notices("x64", headers, changed, pins)
+        with self.assertRaisesRegex(RuntimeError, "without matched"):
+            audit.verify_header_notices("x64", {**headers, "extra.h": {}}, notices, pins)
+        with self.assertRaisesRegex(RuntimeError, "outside"):
+            audit.verify_header_notices("x64", {"unknown.h": {}}, notices, pins)
+
+    def test_msxml_pattern_scan_detects_full_guid_and_named_map_matches(self):
+        value = "12345678-1234-abcd-ab00-123456789abc"
+        guid = uuid.UUID(value)
+        with patch.object(audit, "msxml_patterns", return_value=([value], ["WrapperName"])):
+            negative = audit.msxml_observation(b"header", b"other bytes", b"map")
+            self.assertEqual(negative["guidMatches"], [])
+            self.assertEqual(negative["mapWrapperSubstringMatches"], [])
+            for pattern in (guid.bytes, guid.bytes_le, str(guid).upper().encode()):
+                observed = audit.msxml_observation(b"header", b"prefix" + pattern + b"suffix",
+                                                   b"mangled_WrapperName_suffix")
+                self.assertEqual(observed["guidMatches"], [value])
+                self.assertEqual(observed["mapWrapperSubstringMatches"], ["WrapperName"])
+        with self.assertRaisesRegex(RuntimeError, "header changed"):
+            audit.msxml_patterns(b"wrong header")
+
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
   "architectures": {
     "arm64": {
       "headerCount": 1068,
+      "headerNoticeCount": 45,
+      "headerNoticesSha256": "dc91ba705e5d9069b798f1d4ac9aecbc1849d036d05a1db83a0c202847fca6b6",
       "headersSha256": "92b8b2813f8e7746a7c22aeecd6d15711046da62fcfe16df2f3936248be3d1ac",
       "mappedArchiveSources": {
         "c++.lib/algorithm.obj": "libcxx/src/algorithm.cpp",
@@ -114,6 +116,8 @@
     },
     "x64": {
       "headerCount": 1200,
+      "headerNoticeCount": 177,
+      "headerNoticesSha256": "fb2e0bb38e7ad383911f6d3462180d4bf258420f122abce23ee2ec60f9ac6cce",
       "headersSha256": "3a80ca00fe81a328bc93f2954564d67c6fe338b2c9828c93089a59a5976bd9da",
       "mappedArchiveSources": {
         "c++.lib/algorithm.obj": "libcxx/src/algorithm.cpp",
@@ -228,6 +232,15 @@
       "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0"
     }
   },
+  "headerNoticeObservedRun": 51425583504,
+  "headersWithoutMatchedComments": [
+    "libc/include/any-windows-any/_mingw_off_t.h",
+    "libc/include/any-windows-any/_mingw_stat64.h",
+    "libc/include/any-windows-any/minwinbase.h",
+    "libc/include/any-windows-any/minwindef.h",
+    "libc/include/any-windows-any/msxml.h",
+    "libc/include/any-windows-any/sdks/_mingw_ddk.h"
+  ],
   "observedRun": 51413914248,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",

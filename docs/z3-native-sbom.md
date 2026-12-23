@@ -57,3 +57,36 @@ claim those test bodies were read or linked. All nonzero compiler_rt source
 paths, sizes and upstream bytes were independently checked. This is not a
 complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
+
+## Header comment inventory and generated-source review
+
+The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)
+observed 177 matched comment blocks on x64 and 45 on ARM64. Their exact
+canonical records, including path assignments, are now pinned; unmatched
+paths are also pinned. In each architecture there were six headers without
+a keyword-matched block. Independently retrieving all six at the pinned
+Zig source commit confirms their exact full-file hashes and sizes.
+A missing comment is not evidence of an absence of copyright or obligations.
+
+One of the six, `libc/include/any-windows-any/msxml.h`, is a WIDL-generated
+header (436210 bytes, SHA-256
+`de47b809f1239080b4d57ed9a1686d77f4cb91e0e6d5025c51f90ce363e4d0eb`).
+The three corresponding source IDLs (`msxml.idl`, `xmldom.idl`, `xmldso.idl`)
+from the [MinGW-w64 v12.0.0 source commit](https://github.com/mingw-w64/mingw-w64/tree/819a6ec2ea87c19814b287e21d65e0dc7f05abba/mingw-w64-headers/include)
+have copyright and LGPL-2.1-or-later statements. The independently obtained
+v11.0.0 and v13.0.0 IDL bytes also match those three files. Their combined
+35 distinct GUIDs exactly match the generated header. This is a source
+lineage observation, not proof of the exact generation commit or a
+determination of which terms apply to the resulting executable.
+
+The old exact candidate ZIP and both real maps were checked: none of the
+35 complete GUID byte patterns (little/big endian) or ASCII GUID strings,
+nor the 898 static-inline wrapper-name substrings in the maps, was found.
+The read-only audit now checks those fixed observations against the actual
+pinned header and candidate and retains diagnostic JSON before rejecting
+a change. These limited searches do not establish that arbitrary optimized
+or inlined expressions are absent. Review the generated IDL attribution
+and the previously identified stdarg exception before any publication.
+See [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8008768533)
+for source hashes, counts, candidate and map evidence. No release asset or
+manifest is changed and the publication blocker remains in force.
