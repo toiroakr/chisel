@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, stat } from "node:fs/promises";
+import { chmod, link, mkdtemp, mkdir, open, readFile, readdir, rm, symlink, truncate, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { extractZ3, localZ3, prepareZ3, z3Target, type Z3Target } from "../src/z3-download.js";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, link: vi.fn(actual.link), open: vi.fn(actual.open) };
+});
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function fixture(): { archive: Buffer; target: Z3Target; binary: Buffer } {
@@ -67,11 +72,146 @@ describe("managed native Z3", () => {
       const options = { target, cache, key: "fixture", fetcher };
       const path = (await prepareZ3(options))!;
       expect(await readFile(path)).toStrictEqual(binary);
+      expect(hash(await readFile(join(dirname(path), "Z3-SOURCE-NOTICES.txt")))).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
       if (process.platform !== "win32") expect((await stat(path)).mode & 0o111).toBe(0o111);
       expect(await prepareZ3(options)).toBe(path);
       expect(downloads).toBe(1);
       await writeFile(path, "modified");
       await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it("migrates a verified legacy cache concurrently without download or clobber", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notices-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const path = join(directory, target.executable);
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, binary);
+      const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("unexpected download"); });
+      const options = { target, cache, key: "fixture", fetcher };
+      expect(await Promise.all([prepareZ3(options), prepareZ3(options)])).toStrictEqual([path, path]);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(hash(await readFile(notice))).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect((await readdir(directory)).sort()).toStrictEqual(["Z3-SOURCE-NOTICES.txt", target.executable].sort());
+      await writeFile(notice, "corrupt");
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
+      expect(await readFile(notice, "utf8")).toBe("corrupt");
+      await rm(notice);
+      await writeFile(notice, await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url)));
+      expect(await prepareZ3(options)).toBe(path);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it("never clobbers a competing notice at the publication boundary", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notice-compete-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const path = join(directory, target.executable);
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("unexpected download"); });
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, binary);
+      const competitor = Buffer.from("competing notice must remain byte-for-byte");
+      vi.mocked(link).mockImplementationOnce(async (source, destination) => {
+        expect(destination).toBe(notice);
+        // The completed staging file contains the exact notice, but the
+        // competing writer wins BEFORE the exclusive hard link.
+        expect(hash(await readFile(source))).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
+        await writeFile(destination, competitor, { flag: "wx" });
+        await actual.link(source, destination);
+      });
+      await expect(prepareZ3({ target, cache, key: "fixture", fetcher })).rejects.toThrow("Cannot migrate verified Z3 cache");
+      expect(await readFile(notice)).toStrictEqual(competitor);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect((await readdir(directory)).sort()).toStrictEqual([target.executable, "Z3-SOURCE-NOTICES.txt"].sort());
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it("rejects an oversized sparse notice without opening it", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notice-size-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, target.executable), binary);
+      await writeFile(notice, "");
+      await truncate(notice, 64 * 1024 * 1024);
+      vi.mocked(open).mockClear();
+      await expect(prepareZ3({ target, cache, key: "fixture" })).rejects.toThrow("Invalid Z3 source notice");
+      expect(vi.mocked(open).mock.calls.some(([path]) => path === notice)).toBe(false);
+      expect((await stat(notice)).size).toBe(64 * 1024 * 1024);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it.runIf(process.platform !== "win32")("refuses a symlink substituted between lstat and open", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notice-race-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    const sentinel = join(cache, "sentinel");
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, target.executable), binary);
+      const validNotice = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
+      await writeFile(notice, validNotice);
+      await writeFile(sentinel, validNotice);
+      vi.mocked(open).mockImplementationOnce(async (path, flags, mode) => {
+        expect(path).toBe(notice);
+        await rm(notice);
+        await symlink(sentinel, notice);
+        return actual.open(path, flags, mode);
+      });
+      await expect(prepareZ3({ target, cache, key: "fixture" })).rejects.toThrow("Invalid Z3 source notice");
+      expect(await readFile(sentinel)).toStrictEqual(validNotice);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)("fails closed on a read-only legacy cache and permits notice-only offline recovery", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-readonly-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const path = join(directory, target.executable);
+    const notice = join(directory, "Z3-SOURCE-NOTICES.txt");
+    const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("unexpected download"); });
+    const options = { target, cache, key: "fixture", fetcher };
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, binary);
+      await chmod(directory, 0o500);
+      await expect(prepareZ3(options)).rejects.toThrow(/Cannot migrate verified Z3 cache.*prepopulate/);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(await readdir(directory)).toStrictEqual([target.executable]);
+      await chmod(directory, 0o700);
+      await writeFile(notice, await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url)));
+      await chmod(directory, 0o500);
+      expect(await prepareZ3(options)).toBe(path);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      await chmod(directory, 0o700).catch(() => {});
+      await rm(cache, { recursive: true, force: true });
+    }
+  });
+  it.runIf(process.platform !== "win32")("rejects symlinked cache notices without touching the target", async () => {
+    const { target, binary } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notice-link-"));
+    const directory = join(cache, "5.5.0", "fixture");
+    const sentinel = join(cache, "sentinel");
+    try {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, target.executable), binary);
+      const validNotice = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
+      expect(hash(validNotice)).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
+      await writeFile(sentinel, validNotice);
+      await symlink(sentinel, join(directory, "Z3-SOURCE-NOTICES.txt"));
+      await expect(prepareZ3({ target, cache, key: "fixture" })).rejects.toThrow("Invalid Z3 source notice");
+      expect(await readFile(sentinel)).toStrictEqual(validNotice);
     } finally { await rm(cache, { recursive: true, force: true }); }
   });
   it("skips a directory masquerading as a PATH executable", async () => {
