@@ -281,7 +281,8 @@ const symmetriesOf = (specification: { readonly name: string; readonly symmetry?
 function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, declared: readonly Symmetry[],
   laws: readonly { readonly kind: string; readonly name: string; readonly holds: unknown }[]) {
   const symmetries = compileSymmetry(machine.name, declared);
-  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE), commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE);
+  const stateDomain = domainOf(machine.state as AnySchema, SYMMETRY_SAMPLE, [], { signedZero: true });
+  const commandDomain = domainOf(machine.command as AnySchema, SYMMETRY_SAMPLE, [], { signedZero: true });
   const states = [...machine.initial, ...stateDomain.values as State[]];
   const commands = commandDomain.values;
   const nowhere = unreached(declared, states, commands, { states: stateDomain.exhaustive || !containsVariants(machine.state), commands: commandDomain.exhaustive || !containsVariants(machine.command) });
@@ -421,8 +422,16 @@ const NO_VIOLATION: readonly Violation[] = [];
 // The laws the steps break, in the order `violationOf` reads them: the first only, or every one.
 function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void): readonly Violation[] {
   let found: Violation[] | undefined;
-  try {
-    for (const step of steps) {
+  const unread = Symbol("unread law");
+  const read = <T>(law: () => T): T | typeof unread => {
+    try { return law(); }
+    catch (error) {
+      if (!every || limited === undefined || !(error instanceof EvaluationLimit)) throw error;
+      limited(error.message);
+      return unread;
+    }
+  };
+  for (const step of steps) {
       const failed = step.performed?.find(item => item.outcome === "failed");
       const stopped = failed !== undefined || step.died !== undefined;
       const tag = tagOf(specification.machine.command as never, step.command);
@@ -430,27 +439,25 @@ function violationsOf<State, Command>(specification: MachineSpecification<State,
         : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
       const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
       for (const invariant of specification.invariants) {
-        if (checks(invariant.holds, step.after)) continue;
+        const held = read(() => checks(invariant.holds, step.after));
+        if (held === unread || held) continue;
         (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
         if (!every) return found;
       }
       for (const transition of specification.transitions) {
-        const reason = refusedBy(transition, specification.name, step.before, step.after);
-        if (reason === undefined) continue;
+        const reason = read(() => refusedBy(transition, specification.name, step.before, step.after));
+        if (reason === unread || reason === undefined) continue;
         (found ??= []).push({ reason: after(reason), law: transition, broke: `transition ${transition.name}`, at: [step.before, step.after] });
         if (!every) return found;
       }
       const precondition = tag === undefined ? undefined : specification.requires[tag];
       if (precondition !== undefined) {
-        const failure = preconditionFailure(precondition, step.before, step.command, step.after, stopped);
+        const failure = read(() => preconditionFailure(precondition, step.before, step.command, step.after, stopped));
+        if (failure === unread) continue;
         if (failure === "forbidden") (found ??= []).push({ reason: after(`${tag} changed the state although its precondition was false`), broke: `requires ${tag} forbidden`, at: [step.before, step.command, step.after] });
         if (failure === "required") (found ??= []).push({ reason: `${tag} left the state unchanged although its precondition held`, broke: `requires ${tag} required`, at: [step.before, step.command] });
         if (failure !== undefined && !every) return found!;
       }
-    }
-  } catch (error) {
-    if (!every || limited === undefined || !(error instanceof EvaluationLimit)) throw error;
-    limited(error.message);
   }
   return found ?? NO_VIOLATION;
 }
@@ -664,11 +671,11 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const heapUsed = () => (globalThis as { process?: { memoryUsage?: () => { heapUsed: number } } }).process?.memoryUsage?.().heapUsed;
   if (maxMemory !== undefined && heapUsed() === undefined) throw new SpecificationError("maxMemory needs process.memoryUsage, which this runtime does not have");
   if (options.fingerprint && specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which cannot be checked with fingerprint: its graph needs the states themselves`);
-  const plain = domainOf(specification.machine.command as AnySchema, domainLimit);
+  const plain = domainOf(specification.machine.command as AnySchema, domainLimit, [], { signedZero: true });
   // Numbers the laws name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
   const commands = plain.exhaustive ? plain : domainOf(specification.machine.command as AnySchema, domainLimit,
     commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
-      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)));
+      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)), { signedZero: true });
   const commandList = commands.values as Command[];
   // A state is kept as its key and the way back to it (parent, command, and which of the command's outcomes), not its history: a state of plain data
   // is only a key in `exactSeen` (its index); any other is kept whole in `looseSeen` to tell two with one JSON text apart by `deepEqual`, as before.
@@ -867,7 +874,11 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
       const unsymmetric = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined);
       const gap = unsymmetric !== undefined ? `The declared symmetry does not hold: ${unsymmetric}` :
         updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits, faults }, current, commandList);
-      if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
+      if (gap !== undefined) {
+        if (collected.length > 0) return { status: "broken", states: stateCount, transitions, counterexample: collected[0]!, counterexamples: collected,
+          reason: gap, ...matrix(), ...reachedOf(false) };
+        return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
+      }
     }
     if (!liveness) queue.release(index);
     // Whether some command, run with every effect succeeding, changes the state; undefined once a run could not be read to the end.
@@ -1164,7 +1175,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
-  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"), [], { signedZero: true });
   if (!commands.exhaustive) return { status: "undetermined", reason: "Command schema could not be exhaustively enumerated" };
   const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
   const seen = new Map<string, State[]>();

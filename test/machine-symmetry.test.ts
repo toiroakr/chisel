@@ -126,6 +126,15 @@ describe("a declared symmetry", () => {
     });
     const specification = v.specifyMachine(machine, { symmetry: [{ names, keys: ["done"], commands: ["table"] }] });
     expect(v.checkMachine(specification, { faults: false, maxOutcomes: 1 })).toMatchObject({ status: "held", faults: false });
+    const broken = v.specifyMachine(machine, {
+      invariants: [c.invariant("some table is done", (state: any) => state.done.A.$eq(true).$or(state.done.B.$eq(true)))],
+      symmetry: [{ names, keys: ["done"], commands: ["table"] }],
+    });
+    expect(v.checkMachine(broken, { counterexamples: "each law", maxOutcomes: 1 })).toMatchObject({
+      status: "broken",
+      reason: expect.stringContaining("maxOutcomes"),
+      counterexamples: [{ commands: [], reason: "Initial state violates some table is done" }],
+    });
   });
 });
 

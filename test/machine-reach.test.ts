@@ -321,15 +321,19 @@ describe("checkMachine past the first violation", () => {
 
   it.each(["each law", "each state"] as const)("preserves earlier violations when a later law exhausts evaluation (%s)", counterexamples => {
     const expensive = v.invariant<FlagState>("expensive", state => state.c.$eq(false));
+    const bNeedsC = v.invariant<FlagState>("b needs c", state => state.b.$eq(false).$or(state.c));
     const checks = world.checks;
     const spy = vi.spyOn(world, "checks").mockImplementation((condition, scope) => {
       if (condition === expensive.holds && (scope as FlagState).b) throw new EvaluationLimit("test evaluation budget exceeded");
       return checks(condition, scope);
     });
     try {
-      const report = v.checkMachine(v.specifyMachine(flags, { invariants: [bNeedsA, expensive] }), { counterexamples });
+      const report = v.checkMachine(v.specifyMachine(flags, { invariants: [bNeedsA, expensive, bNeedsC] }), { counterexamples });
       expect(report).toMatchObject({ status: "broken", reason: "test evaluation budget exceeded",
-        counterexamples: expect.arrayContaining([expect.objectContaining({ reason: "Invariant b needs a failed", commands: [{ type: "setB" }] })]) });
+        counterexamples: expect.arrayContaining([
+          expect.objectContaining({ reason: "Invariant b needs a failed", commands: [{ type: "setB" }] }),
+          expect.objectContaining({ reason: "Invariant b needs c failed", commands: [{ type: "setB" }] }),
+        ]) });
     } finally {
       spy.mockRestore();
     }
@@ -502,6 +506,19 @@ describe("checkMachine with no effect failing", () => {
     const never = v.specifyMachine(pays, { invariants: [v.invariant<PaidState>("never paid", state => state.paid.$eq(false))] });
     expect(v.checkMachine(never, { faults: false })).toMatchObject({ status: "broken", faults: false,
       counterexample: { commands: [{ type: "pay" }], steps: [{ performed: [{ name: "charge", outcome: "succeeded" }, { name: "mark", outcome: "succeeded" }] }] } });
+  });
+});
+
+describe("checkMachine command enumeration", () => {
+  it("keeps a required negative-zero command while valuesOf omits it by default", () => {
+    const State = c.int().min(0).max(1);
+    const Command = c.variants("type", { go: c.object({ zero: c.literal(-0) }) });
+    const machine = c.machine("signed zero command", { state: State, command: Command, initial: [0], update: () => ({ state: 1 }) });
+    const specification = v.specifyMachine(machine, { invariants: [v.invariant<number>("stays zero", state => state.$eq(0))] });
+    const report = v.checkMachine(specification);
+    expect(report).toMatchObject({ status: "broken", counterexample: { reason: "Invariant stays zero failed" } });
+    expect(report.counterexample?.commands).toHaveLength(1);
+    expect(Object.is((report.counterexample!.commands[0] as { zero: number }).zero, -0)).toBe(true);
   });
 });
 
