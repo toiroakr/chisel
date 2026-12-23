@@ -8,15 +8,7 @@ const metadataOnly = new Set([
   "README.md", "CHANGELOG.md",
   "docs/agent-entry.md", "docs/array-index.md", "docs/lean-benchmark.md",
   "docs/lean-core.md", "docs/lean-unbounded.md", "docs/proof-backends.md",
-  "docs/verification-audit.md", "docs/souther-comparison.html",
-  ".github/workflows/release.yml",
-  ".github/workflows/publish-manyan-windows.yml",
-  ".github/workflows/publish-z3-windows.yml",
-  ".github/workflows/actions.lock",
-  "scripts/publish-ci.sh", "scripts/publish-manyan-windows.sh",
-  "scripts/prepare-manyan-attestation.sh", "scripts/publish-z3-windows.py",
-  "scripts/package-release-state.py", "scripts/test_manyan_publication.py",
-  "scripts/test_publish_z3_windows.py",
+  "docs/verification-audit.md",
 ]);
 const packageFiles = new Set(["package.json", "package-lock.json"]);
 
@@ -59,7 +51,7 @@ export function classifyNative(paths, packagePair) {
         /^licenses\/[^/]+\.txt$/.test(path) || path === "licenses/README.md") continue;
     return { native: true, reason: "runtime, test, build, CI policy, or unclassified path" };
   }
-  return { native: false, reason: "only reviewed metadata, notice, or publication paths changed" };
+  return { native: false, reason: "only reviewed document, notice, or version metadata paths changed" };
 }
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 export function planNative({ event, base, head = "HEAD" }, run = git) {
@@ -67,10 +59,27 @@ export function planNative({ event, base, head = "HEAD" }, run = git) {
   if (!/^[a-f0-9]{40}$/.test(base ?? "")) return { native: true, reason: "missing base SHA" };
   try {
     run("merge-base", "--is-ancestor", base, head);
-    // Disable rename detection so a move from runtime to docs cannot hide a deletion.
-    const output = run("diff", "--name-only", "--no-renames", "-z", base, head, "--");
+    // Inspect modes as well as paths; a metadata-looking executable, symlink,
+    // submodule or a newly created fixed allowlist path is not reviewed data.
+    // Disable rename detection so a move from runtime to docs exposes deletion.
+    const output = run("diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head, "--");
     if (output && !output.endsWith("\0")) return { native: true, reason: "invalid diff" };
-    const paths = output.split("\0").filter(Boolean);
+    const entries = output ? output.slice(0, -1).split("\0") : [];
+    if (entries.length % 2) return { native: true, reason: "invalid diff" };
+    const paths = [];
+    for (let i = 0; i < entries.length; i += 2) {
+      const record = /^:(100644|000000) (100644|000000) [0-9a-f]{40} [0-9a-f]{40} ([AMD])$/.exec(entries[i]);
+      const path = entries[i + 1];
+      if (!record || !path) return { native: true, reason: "non-regular file or invalid diff" };
+      const [, before, after, status] = record;
+      if ((status === "M" && (before !== "100644" || after !== "100644")) ||
+          (status === "A" && (before !== "000000" || after !== "100644")) ||
+          (status === "D" && (before !== "100644" || after !== "000000")))
+        return { native: true, reason: "invalid file mode transition" };
+      if (status !== "M" && (metadataOnly.has(path) || packageFiles.has(path) || path === "licenses/README.md"))
+        return { native: true, reason: "fixed reviewed path added or removed" };
+      paths.push(path);
+    }
     let packagePair;
     if (paths.some(p => packageFiles.has(p))) {
       const read = ref => ({
