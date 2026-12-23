@@ -43,6 +43,19 @@ describe("checkMachine with sampleStarts, where the starts are too many to list"
     expect(v.simulateMachine(specification, { ...limits, seed: 1, runs: 100, steps: 20 }).status).toBe("undetermined");
   });
 
+  it("collects witnesses across distinct sampled starts in one queue", () => {
+    const both = v.specifyMachine(ordered, { invariants: [
+      c.invariant<S>("armed excluded", s => s.armed.$eq(false)),
+      c.invariant<S>("unarmed excluded", s => s.armed.$eq(true)),
+    ] });
+    const result = v.checkMachine(both, { ...limits, sampleStarts: 32, seed: 1, counterexamples: "each law" });
+    expect(result.status).toBe("broken");
+    expect(result.counterexamples?.map(trace => trace.reason)).toEqual(expect.arrayContaining([
+      "Initial state violates armed excluded", "Initial state violates unarmed excluded",
+    ]));
+    expect(v.checkMachine(both, { ...limits, sampleStarts: 32, seed: 1, counterexamples: "each law", maxCounterexamples: 1 }).counterexamples).toHaveLength(1);
+  });
+
   it("answers undetermined, naming the sample and the seed and never held, when no start breaks anything", () => {
     const calm = v.specifyMachine(ordered, { invariants: [c.invariant<S>("below nine", s => s.seq.$lt(9))] });
     const report = v.checkMachine(calm, { ...limits, sampleStarts: 3, seed: 7 });

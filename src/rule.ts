@@ -317,12 +317,24 @@ function quantified(
   }
 }
 
-const RULE_KINDS: ReadonlySet<unknown> = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
+function validRule(value: unknown, ancestors: object[] = []): value is Rule {
+  if (!value || typeof value !== "object" || ancestors.includes(value)) return false;
+  const r = value as Record<string, unknown>;
+  const nested = (part: unknown) => validRule(part, [...ancestors, value]);
+  switch (r.kind) {
+    case "compare": return Object.values(OPERATORS).includes(r.operator as Operator) && "left" in r && "right" in r;
+    case "relation": return ["startsWith", "endsWith", "contains", "hasKey", "includes"].includes(r.relation as string) && isTerm(r.subject) && "other" in r;
+    case "and": case "or": return Array.isArray(r.rules) && r.rules.every(nested);
+    case "not": return nested(r.rule);
+    case "all": case "any": return isTerm(r.of) && typeof r.element === "string" && nested(r.each);
+    default: return false;
+  }
+}
 
 // A boolean field as it stands is the condition that it is true. Anything else that is no rule is refused where it is written: held as a rule, it never holds.
 export function conditionGiven(to: string, value: unknown): Rule {
   if (isTerm(value)) return compare("==", value, true);
-  if (typeof value === "object" && value !== null && RULE_KINDS.has((value as { kind?: unknown }).kind)) return value as Rule;
+  if (validRule(value)) return value;
   const object = (typeof value === "object" && value !== null) || typeof value === "function";
   const given = object ? `a ${typeof value === "function" ? "function" : "value that is no condition"}` : typeof value === "string" ? JSON.stringify(value) : String(value);
   const also = typeof value === "boolean" || object ? ": c.and, c.or and c.not also take a boolean and a choose between conditions" : "";

@@ -5,7 +5,7 @@ import { declarationChecks } from "./hooks.js";
 import { factsOf, leftOutReadIn, leftOutReadInModel } from "./absence.js";
 import { scopesOf } from "./ensures.js";
 import { guardScope, offGridEqualityIn } from "./guard-scope.js";
-import { checkedTemplate, childrenOf, guardsOf, independentParts, inlineInputBindings, declaredFor, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
+import { checkedTemplate, childrenOf, guardsOf, independentParts, inlineInputBindings, modelDependencyIssue, nodeOf, translationOf } from "./model.js";
 import { offGridEquality } from "./off-grid.js";
 import { selfTerm, conjuncts, constantsOf, decimalStep, describeTerm, holds, isDecimal, isTerm, positionOf, rootsRead, satisfy } from "./rule.js";
 import { deepEqual } from "./equal.js";
@@ -165,18 +165,10 @@ declarationChecks.refine = (rule, schema) =>
   offGridEquality(rule, keys => fieldOf(schema, keys), "$") ?? leftOutReadIn(rule, { scope: schema });
 declarationChecks.ensures = ensuresIssue;
 declarationChecks.implementation = implementationIssues;
-// A template the checks froze reads the same on every run, so that it was found sound is kept for what the check reads of the behavior and the case.
-const sound = new WeakMap<object, Set<string>>();
+// The run may reference mutable schemas, so validate the current binding contracts.
 declarationChecks.run = (decision, definition, tag) => {
   const rules = decision as ImplementationCases<AnyBehavior>[string];
-  if (rules.kind !== "model" || rules.runs === undefined) return undefined;
-  const runs: unknown = rules.runs;
-  if (typeof runs !== "object" || runs === null || isTerm(runs) || !Object.isFrozen(runs)) return modelDependencyIssue(runs, definition, [tag]);
-  const declared = declaredFor(definition, tag);
-  if (sound.get(runs)?.has(declared)) return undefined;
-  const issue = modelDependencyIssue(runs, definition, [tag]);
-  if (issue === undefined) sound.set(runs, (sound.get(runs) ?? new Set<string>()).add(declared));
-  return issue;
+  return rules.kind === "model" && rules.runs !== undefined ? modelDependencyIssue(rules.runs, definition, [tag]) : undefined;
 };
 
 function satisfiedPlaceholder(schema: AnySchema, base: (name?: string) => unknown, invariants: readonly Rule[], name?: string): unknown {

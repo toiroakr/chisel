@@ -325,6 +325,22 @@ it("refuses a binding of a dependency's answer under a sum that takes none of th
   })) } })).toThrow("Model binds the answer of lookup under a schema taking none of the cases it declares (a), so every run fails");
 });
 
+it("rechecks a bound sum when its variant tags are changed after a valid run", async () => {
+  const declared = c.variants("kind", { a: c.object({}) });
+  const bound = c.variants("kind", { a: c.object({}) });
+  const definition = c.behavior("changed binding", {
+    input: c.variants("kind", { go: c.object({ key: c.string() }) }), result: c.int(), effects: c.variants("kind", {}),
+    dependencies: { lookup: c.dependency(c.string(), declared) },
+  });
+  const impl = c.implement(definition, { cases: { go: c.model("go", (input, deps) => ({
+    result: c.bind(bound, c.call(deps.lookup, input.key), () => 1), effects: [],
+  })) } });
+  const deps = { lookup: () => ({ kind: "a" as const }) };
+  expect((await c.perform(impl, { kind: "go", key: "a" }, deps)).result).toBe(1);
+  Reflect.set(bound, "variantTags", ["b"]);
+  await expect(c.perform(impl, { kind: "go", key: "a" }, deps)).rejects.toThrow("Model binds the answer of lookup under a schema taking none of the cases it declares");
+});
+
 it("still refuses a model whose declaration was moved after a run that passed", async () => {
   const dependencies = { enabled: c.dependency(c.boolean()) };
   const definition = c.behavior("declaration moved between runs", {

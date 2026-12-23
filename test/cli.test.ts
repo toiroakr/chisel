@@ -630,6 +630,22 @@ describe("chisel machines", () => {
     expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
   });
 
+  it("rejects multi-counterexample collection for interleaving specifications", async () => {
+    const result = await run(["model-check", fixture("test/fixtures/interleave-shop.spec.ts"), "--counterexamples", "each-law"]);
+    expect(result.exitCode).toBe(1);
+    expect(String(result.error)).toContain("not supported for specifications declaring interleavings");
+  });
+
+  it("propagates --no-faults to the separate interleaving check", async () => {
+    const file = fixture("test/fixtures/interleave-external.spec.ts");
+    const result = await run(["model-check", file, "--no-faults", "--json"]);
+    const [, actual] = JSON.parse(stdoutOf(result));
+    const { interference } = await import("./fixtures/interleave-external.spec.js");
+    const { checkInterleavings } = await import("../src/verification.js");
+    const expected = checkInterleavings(interference, { ...interference.interleavings!, faults: false });
+    expect(actual).toMatchObject(expected);
+  });
+
   it.each(["native", "tla"])("checks declared external writes with %s", async engine => {
     const file = fixture("test/fixtures/interleave-external.spec.ts");
     const args = engine === "native" ? [] : ["--engine", engine];

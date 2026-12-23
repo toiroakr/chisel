@@ -38,8 +38,11 @@ const lastOf = (failure: v.ReplayFailure<FlagState, SetCommand>) => failure.step
 
 describe("replayMachine past the first disagreement", () => {
   it("ends at the first disagreement unless told to go on", async () => {
-    const report = await v.replayMachine(flags, wrongTwice().subject);
+    const { subject, sequences } = wrongTwice();
+    const report = await v.replayMachine(flags, subject);
     expect(report.status).toBe("failed");
+    expect(report.replayed).toBe(3);
+    expect(sequences).toStrictEqual([["setA"], ["setB"], ["setC"]]);
     expect(Object.keys(report).sort()).toStrictEqual(["failure", "replayed", "states", "status"]);
     expect(report.failure!.reason).toBe('setC threw "setC is not written yet" although the machine runs it');
   });

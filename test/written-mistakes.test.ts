@@ -100,6 +100,15 @@ describe("a value that is no condition, written where one is taken", () => {
     const Checked = Flags.refine(self => self.a as never);
     expect(Checked.parse({ a: true, n: 0 }).success).toBe(true);
     expect(Checked.parse({ a: false, n: 0 })).toMatchObject({ success: false, issues: [{ message: "Invariant violated: $.a == true" }] });
+    const shape = { input: Flags, result: Flags };
+    expect(() => c.behavior("answered", { ...shape,
+      ensures: clause => [clause.always("both", (input, value) => input.a.$eq(true).$and(value.a))],
+    })).not.toThrow();
+    expect(() => c.behavior("answered", { ...shape,
+      ensures: clause => [clause.always("only answer", (_input, value) => value.a as never)],
+    })).toThrow("must relate the input to the answer");
+    expect(() => Flags.refine(() => ({ kind: "and" } as never))).toThrow("refine takes a condition");
+    expect(() => Flags.refine(() => ({ kind: "not", rule: { kind: "compare" } } as never))).toThrow("refine takes a condition");
   });
 
   it("is refused when it is held, should it be put into a rule by hand", () => {

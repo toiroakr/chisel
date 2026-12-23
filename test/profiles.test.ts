@@ -15,14 +15,17 @@ async function bundled(name: string) {
 const analyses = ["src/guard-scope.ts", "src/absence.ts"];
 
 describe("how large each usage profile bundles", () => {
+  // Re-measured after integrating main and validating malformed rule trees.
+  // A/B/C measured 73,435 / 138,208 / 77,999 bytes (unminified); retain a narrow
+  // budget rather than disabling profile checks. D/E keep their existing caps.
   it("A: a model run with performSync", async () => {
-    expect((await bundled("a")).size).toBeLessThan(72_630);
+    expect((await bundled("a")).size).toBeLessThan(73_550);
   });
   it("B: A with decimals", async () => {
-    expect((await bundled("b")).size).toBeLessThan(137_390);
+    expect((await bundled("b")).size).toBeLessThan(138_320);
   });
   it("C: A with temporal schemas and arithmetic", async () => {
-    expect((await bundled("c")).size).toBeLessThan(77_200);
+    expect((await bundled("c")).size).toBeLessThan(78_120);
   });
   it("D: A with the declaration checks", async () => {
     expect((await bundled("d")).size).toBeLessThan(147_420);

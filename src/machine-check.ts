@@ -596,6 +596,12 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   const { initialFrom: _from, ...machine } = specification.machine;
   const starts = sampledStarts(specification.machine, count, seed);
   const sample = { starts: starts.length, candidates, seed };
+  // A shared BFS queue finds shortest witnesses across sampled starts and applies one global cap.
+  if (collects(options)) {
+    const report = search({ ...specification, machine: { ...machine, initial: starts } }, rest);
+    const reason = `${report.reason ?? report.status}; ${starts.length} sampled starts of ${candidates} candidates (seed ${seed}); other starts were not searched`;
+    return report.status === "broken" ? { ...report, sample, reason } : { ...report, status: "undetermined", sample, reason };
+  }
   let states = 0, transitions = 0, leftOut = 0;
   const left = () => options.where === undefined ? {} : { leftOut };
   const cut: string[] = [];

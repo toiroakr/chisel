@@ -116,7 +116,7 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
     if (current.kind === "integer") {
       const bounds = integralBounds(current, "value");
       if (bounds.upper !== undefined && bounds.lower > -Infinity && bounds.upper - bounds.lower < limit) {
-        for (let value = bounds.lower; value <= bounds.upper; value++) values.push(value);
+        for (let index = 0; index < bounds.upper - bounds.lower + 1; index++) values.push(bounds.lower + index);
         // The interleaving explorer observes Object.is when inferring writes.
         // Include both signs before refinements and products, even in nested inputs.
         if (options.signedZero && bounds.lower <= 0 && bounds.upper >= 0) values.push(-0);
@@ -251,7 +251,7 @@ const LISTING_CEILING = 10_000_000;
 // Every value the schema holds, or undefined where it cannot be listed whole or holds more than `limit`.
 export function wholeDomain(schema: AnySchema, limit: number, options: { signedZero?: boolean } = {}): readonly unknown[] | undefined {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError(`limit must be a positive integer, but was ${limit}`);
-  const domain = domainOf(schema, Math.max(limit + 1024, Math.min(LISTING_CEILING, limit * 64 + 1024)), [], options);
+  const domain = domainOf(schema, Math.min(Number.MAX_SAFE_INTEGER, Math.max(limit + 1024, Math.min(LISTING_CEILING, limit * 64 + 1024))), [], options);
   return domain.exhaustive && domain.values.length <= limit ? domain.values : undefined;
 }
 
@@ -284,7 +284,8 @@ export function kept(answer: unknown, value: unknown): boolean {
     Promise.resolve(answer).catch(() => undefined);
     throw new SpecificationError(`where answered a promise for ${writtenValue(value)}: it answers true or false for each value as it is listed`);
   }
-  return Boolean(answer);
+  if (typeof answer !== "boolean") throw new SpecificationError(`where must answer a boolean, but answered ${writtenValue(answer)} for ${writtenValue(value)}`);
+  return answer;
 }
 
 // The value written as the schema holds it, which JSON.stringify cannot do for a bigint.

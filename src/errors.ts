@@ -5,7 +5,7 @@ export class SpecificationError extends Error {
   }
 }
 
-// A function handed another of Chisel's values than the one it takes says which, where it would otherwise fail inside on a field that value lacks.
+// Report a clear argument error when a function receives a different kind of Chisel value.
 export function taking(name: string, kinds: readonly string[], expected: string, value: unknown): void {
   const kind = (value as { readonly kind?: unknown } | null | undefined)?.kind;
   if (typeof kind === "string" && kinds.includes(kind)) return;

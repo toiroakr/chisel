@@ -185,6 +185,14 @@ describe("valuesOf", () => {
     expect(valuesOf(N, { negativeZero: true }).map(n => Object.is(n, -0))).toStrictEqual([false, false, true]);
   });
 
+  it("handles large finite bounds and limits without incrementing the value indefinitely", () => {
+    const n = Number.MAX_SAFE_INTEGER + 1;
+    expect(valuesOf(int().min(n).max(n))).toStrictEqual([]);
+    expect(valuesOf(boolean(), { limit: Number.MAX_SAFE_INTEGER })).toStrictEqual([false, true]);
+    expect(() => valuesOf(boolean(), { where: (() => 1) as never })).toThrow("where must answer a boolean");
+    expect(() => inputsOf(B, { where: (() => null) as never })).toThrow("where must answer a boolean");
+  });
+
   it("refuses a schema that cannot be listed whole instead of sampling it, and what is no schema", () => {
     expect(() => valuesOf(object({ name: string() }))).toThrow("valuesOf cannot enumerate the schema whole");
     expect(() => valuesOf(int())).toThrow(SpecificationError);

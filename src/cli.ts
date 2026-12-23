@@ -686,6 +686,7 @@ const modelCheckCommand = defineCommand({
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
+    if (collecting && machines.some(declaration => declaration.interleavings !== undefined)) throw new Error("--counterexamples each-law and each-state are not supported for specifications declaring interleavings");
     if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
     if (live && (simulating || args.engine === "tla")) throw new Error(`${simulating ? "--simulate" : "--engine tla"} does not check the liveness of ${live.name}; use model-check with --engine chisel`);
@@ -763,7 +764,7 @@ const modelCheckCommand = defineCommand({
         }
         return [{ name: declaration.name, ...checked },
           ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
-            ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
+            ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.noFaults ? { faults: false } : {}), ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
               ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) }) }])];
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
