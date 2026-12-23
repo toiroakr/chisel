@@ -1,12 +1,20 @@
-Supplemental notices from Zig 0.15.2's MinGW-w64 winpthreads headers
+Supplemental notices from Zig 0.15.2's MinGW-w64 winpthreads sources and headers
 
 Source files:
 - lib/libc/include/any-windows-any/pthread_compat.h
 - lib/libc/include/any-windows-any/pthread_signal.h
 - lib/libc/include/any-windows-any/pthread_time.h
+- lib/libc/include/any-windows-any/pthread.h
+- lib/libc/include/any-windows-any/semaphore.h
+- lib/libc/include/any-windows-any/sched.h
+- lib/libc/mingw/winpthreads/{barrier,cond,misc,rwlock,sem,thread}.{c,h}
+- lib/libc/mingw/winpthreads/{clock,mutex,nanosleep,sched,spinlock}.c
 
 Copyright (c) 2011-2016 mingw-w64 project
 Copyright (c) 2013-2016 mingw-w64 project
+Copyright (c) 2011, 2014 mingw-w64 project
+Copyright (c) 2013 mingw-w64 project
+Copyright (c) 2015 Intel Corporation
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the "Software"),
@@ -26,7 +34,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Parts of pthread_compat.h are derived from the Posix Threads library for
+Parts of pthread.h and pthread_compat.h are derived from the Posix Threads library for
 Microsoft Windows:
 
 Use at own risk; there is no implied warranty to this code. It uses
@@ -58,3 +66,17 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
 OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The files clock.c and nanosleep.c carry the following notice:
+
+This file has no copyright assigned and is placed in the Public Domain.
+This file is part of the w64 mingw-runtime package.
+No warranty is given; refer to the file DISCLAIMER.PD within this package.
+
+The cond.c source additionally attributes its implementation as follows:
+
+Posix Condition Variables for Microsoft Windows.
+22-9-2010 Partly based on the ACE framework implementation.
+
+ACE copyright and licensing information (including its binary-executable
+distribution provision): https://www.dre.vanderbilt.edu/~schmidt/TAO-copying.html

@@ -42,8 +42,9 @@ The exact-build dependency and Zig cache inventories also identified per-file
 notices not represented by those top-level files. They are preserved here
 conservatively for the Windows Z3 binary distribution:
 
-- [MinGW-w64 winpthreads headers](zig-mingw-pthread.txt), including the
-  Lockless Inc. binary-redistribution conditions;
+- [MinGW-w64 winpthreads sources and headers](zig-mingw-pthread.txt), including
+  the Lockless Inc. binary-redistribution conditions, Intel Corporation's MIT
+  notice in mutex and spinlock sources, and the ACE attribution in `cond.c`;
 - [GCC-derived `stdarg.h`](zig-mingw-stdarg.txt), including its special
   inclusion exception;
 - [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
