@@ -29,6 +29,7 @@ jobs:
       # finite proofs are also tested with a deliberately missing Lean.
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
+      - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
       - run: npm run check
 
   manyan-windows-build:

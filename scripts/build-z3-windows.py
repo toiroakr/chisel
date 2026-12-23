@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 VERSION = "5.5.0"
@@ -94,18 +95,52 @@ def source_archive(path):
         if len(data) != SOURCE_SIZE or hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
             raise RuntimeError("Invalid Z3 source archive")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', delete=False) as output:
+            temporary = pathlib.Path(output.name)
+        try:
+            temporary.write_bytes(data)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
     data = path.read_bytes()
     if len(data) != SOURCE_SIZE or hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
         raise RuntimeError("Invalid Z3 source archive")
 
 
-def build(args, arch):
-    processor, _ = TARGETS[arch]
-    source = args.work_dir / f"z3-z3-{VERSION}"
+def prepare_source(work_dir, archive_path):
+    source = work_dir / f"z3-z3-{VERSION}"
+    marker = ".chisel-source-sha256"
     if not source.exists():
-        with tarfile.open(args.source_archive) as archive:
-            archive.extractall(args.work_dir, filter="data")
+        # Only expose a complete extraction. An interruption leaves at most
+        # a temporary sibling, never a partially populated source cache.
+        with tempfile.TemporaryDirectory(dir=work_dir, prefix="z3-source-") as temporary:
+            with tarfile.open(archive_path) as archive:
+                archive.extractall(temporary, filter="data")
+            extracted = pathlib.Path(temporary) / source.name
+            (extracted / marker).write_text(SOURCE_SHA256 + "\n")
+            extracted.rename(source)
+    if source.is_symlink() or not (source / marker).is_file() or (source / marker).read_text().strip() != SOURCE_SHA256:
+        raise RuntimeError(f"Invalid extracted source cache: remove {source} and retry")
+    return source
+
+
+def build_tools():
+    # Do not resolve sys.executable: in a venv it can be a symlink to the
+    # system interpreter, but the pinned console scripts live beside it.
+    root = pathlib.Path(sys.executable).parent
+    cmake, ninja = root / "cmake", root / "ninja"
+    if not cmake.is_file() or not ninja.is_file():
+        raise RuntimeError("Install the pinned CMake and Ninja wheels into the Python environment")
+    if not subprocess.check_output([str(cmake), "--version"], text=True).startswith("cmake version 4.5.1\n"):
+        raise RuntimeError("Expected CMake 4.5.1")
+    if subprocess.check_output([str(ninja), "--version"], text=True).strip() != "1.13.2.git.kitware.jobserver-pipe-1":
+        raise RuntimeError("Expected pinned PyPI Ninja 1.13.2 (Kitware jobserver build)")
+    return str(cmake), str(ninja)
+
+
+def build(args, arch, cmake, ninja):
+    processor, _ = TARGETS[arch]
+    source = prepare_source(args.work_dir, args.source_archive)
     work = args.work_dir / arch
     work.mkdir(exist_ok=True)
     wrapper = work / "cxx"
@@ -115,14 +150,15 @@ def build(args, arch):
     builddir = work / "build"
     flags = shlex.join(["-O3", "-DNDEBUG", "-g0", f"-ffile-prefix-map={source}=/z3-source",
                         f"-ffile-prefix-map={builddir}=/z3-build"])
-    subprocess.run(["cmake", "-S", str(source), "-B", str(builddir), "-G", "Ninja",
+    subprocess.run([cmake, "-S", str(source), "-B", str(builddir), "-G", "Ninja",
+                    f"-DCMAKE_MAKE_PROGRAM={ninja}",
                     "-DCMAKE_SYSTEM_NAME=Windows", f"-DCMAKE_SYSTEM_PROCESSOR={processor}",
                     f"-DCMAKE_CXX_COMPILER={wrapper}", "-DCMAKE_BUILD_TYPE=Release",
                     f"-DCMAKE_CXX_FLAGS_RELEASE={flags}",
                     "-DBUILD_SHARED_LIBS=OFF", "-DZ3_BUILD_TEST_EXECUTABLES=OFF",
                     "-DZ3_USE_LIB_GMP=OFF", "-DZ3_INCLUDE_GIT_HASH=OFF", "-DZ3_INCLUDE_GIT_DESCRIBE=OFF",
                     "-DCMAKE_EXE_LINKER_FLAGS=-static -g0 -s -Wl,--stack,8388608"], check=True)
-    subprocess.run(["cmake", "--build", str(builddir), "--target", "shell", "--parallel", str(args.jobs)], check=True)
+    subprocess.run([cmake, "--build", str(builddir), "--target", "shell", "--parallel", str(args.jobs)], check=True)
     result = builddir / "z3.exe"
     verify(result, arch)
     shutil.copyfile(result, args.out_dir / f"z3-{VERSION}-windows-{arch}.exe")
@@ -149,15 +185,12 @@ def main():
         raise RuntimeError("This experimental cross-build is pinned for Linux")
     if subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip() != "0.15.2":
         raise RuntimeError("Expected Zig 0.15.2")
-    if not subprocess.check_output(["cmake", "--version"], text=True).startswith("cmake version 4.5.1\n"):
-        raise RuntimeError("Expected CMake 4.5.1")
-    if subprocess.check_output(["ninja", "--version"], text=True).strip() != "1.13.2.git.kitware.jobserver-pipe-1":
-        raise RuntimeError("Expected pinned PyPI Ninja 1.13.2 (Kitware jobserver build)")
+    cmake, ninja = build_tools()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     args.source_archive = (args.source_archive or args.work_dir / "source.tar.gz").resolve()
     source_archive(args.source_archive)
     for arch in archs:
-        build(args, arch)
+        build(args, arch, cmake, ninja)
 
 
 if __name__ == "__main__":
