@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 
-describe("an invariant that is not inductive, proved with the default tla backend", () => {
+describe("an invariant that is not inductive, proved with the default backend", () => {
   // From 0 in steps of 2 the state is never 3, but 1 (which satisfies "never three") steps to 3.
   const evens = () => c.machine("evens", { state: c.int().min(0).max(10), command: c.boolean(), initial: [0],
     update: state => ({ state: c.choose(state.$lte(8), state.$plus(2), state) }) });
@@ -34,7 +34,7 @@ describe("an invariant that is not inductive, proved with the default tla backen
       update: state => ({ state: state.$plus(1) }) });
     const proof = await v.proveMachine(v.specifyMachine(increment, { invariants: [c.invariant<number>("nonnegative", state => state.$gte(0))] }));
     expect(proof.status).toBe("undetermined");
-    expect(proof.reason).toMatch(/some obligation is probably not provable/);
+    expect(proof.reason).toMatch(/state contract or emitted command violation/);
     expect(JSON.stringify(proof)).not.toContain("Invalid string length");
   }, 120_000);
 });

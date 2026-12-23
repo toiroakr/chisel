@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
-import { check as checkTla } from "tla-ts";
+import { check as checkTla } from "../src/manyan-check.js";
 import { interleavingsToTla } from "../src/tla.js";
 import { signed } from "./fixtures/interleave-signed-zero.spec.js";
 import { validateTranslation } from "../src/tla-validate.js";

@@ -51,6 +51,7 @@
   },
   "files": [
     "dist",
+    "!dist/manyan-native/**",
     "lean/ChiselTla/Core.lean",
     "lean/ChiselTla/Equal.lean",
     "lean/ChiselTla/Agree.lean",
@@ -69,7 +70,8 @@
     "lean/ChiselTla/FaultTrace.lean",
     "lean/ChiselTla/EffectTrace.lean",
     "skills",
-    "schema"
+    "schema",
+    "licenses"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node dist/cli.js verify examples/verified.spec.ts",
@@ -88,7 +90,9 @@
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "release": "changeset publish",
-    "check:render": "node scripts/check-render.mjs"
+    "check:render": "node scripts/check-render.mjs",
+    "prepare:manyan": "node --import tsx scripts/prepare-manyan.ts",
+    "pretest": "npm run prepare:manyan"
   },
   "engines": {
     "node": "^22.22.0 || ^24.15.0 || >=26.0.0"
@@ -96,9 +100,9 @@
   "license": "MIT",
   "dependencies": {
     "@politty/zod": "^0.10.0",
+    "@soasme/manyan": "0.33.2",
     "decimal.js": "^10.6.0",
     "temporal-spec": "^1.0.1",
-    "tla-ts": "^0.0.21",
     "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },

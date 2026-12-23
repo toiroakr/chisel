@@ -925,16 +925,16 @@ const proveMachineCommand = defineCommand({
     name: arg(z.string().optional(), { description: "The machine to prove" }),
     json: arg(z.boolean().default(false), { description: "Print the proof obligations as JSON" }),
     timeout: arg(z.coerce.number().int().positive().default(30000), { description: "Time limit in milliseconds for the proof" }),
-    backend: arg(z.enum(["tla", "lean"]).default("tla"), { description: "The proof backend (lean proves for every value, checked by Lean)" }),
-    lean: arg(z.string().optional(), { description: "The lean executable of --backend lean (default: $CHISEL_LEAN, else lean on the path)" }),
+    backend: arg(z.enum(["auto", "tla", "lean"]).default("auto"), { description: "Proof backend (auto: finite Manyan, then Lean; tla is an alias for auto)" }),
+    lean: arg(z.string().optional(), { description: "The lean executable for universal proofs (default: $CHISEL_LEAN, else lean on the path)" }),
   }),
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
     // Lean runs one declaration at a time, so the backend's own limit on parallel `lean` processes holds for the whole file.
     const prove = async (declaration: (typeof declarations)[number]) => ({
-      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration)),
+      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration, { backend: args.backend, timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) })),
     });
-    const reports = args.backend === "lean" ? await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([])) : await Promise.all(declarations.map(prove));
+    const reports = await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([]));
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status}`);

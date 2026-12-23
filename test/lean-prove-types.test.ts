@@ -87,6 +87,13 @@ describe("proveEquivalent over fields of every kind", () => {
     expect(await proved(one, other, flags)).toMatchObject({ status: "proved", engine: "lean" });
   });
 
+  it("refuses to equate an optional raw string copy with NFC construction", () => {
+    const raw = c.object({ x: c.rawString().optional() }) as never;
+    const constructed = model("constructed", i => c.construct(c.string().optional() as never, i.x));
+    const unchanged = model("unchanged", i => i.x);
+    expect(() => equivalenceSource(constructed, unchanged, raw)).toThrow(/optional copy/);
+  });
+
   const sums = c.object({
     shape: c.variants("kind", {
       bag: c.object({ items: c.array(c.int().min(0)) }),

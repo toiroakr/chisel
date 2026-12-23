@@ -3,7 +3,7 @@
 //   npx tsx lean/conformance/generate.ts lean/conformance/vectors.json
 import { interleavingVectors, mixedVectors } from "./interleavings.js";
 import { writeFileSync } from "node:fs";
-import { check } from "tla-ts";
+import { Model } from "@soasme/manyan";
 import * as c from "../../src/index.js"; // registers what the rules read decimals with
 import * as v from "../../src/verification.js";
 import Decimal from "decimal.js";
@@ -12,7 +12,7 @@ import { digitsOf, lowerDecimals } from "../../src/tla-decimal.js";
 import type { Rule } from "../../src/rule.js";
 import { interpret, nodeOf } from "../../src/model.js";
 import { Rational, roundedAt, type Rounding } from "../../src/exact.js";
-import { Compiler, interleavingsToTla, proveMachine, toTla } from "../../src/tla.js";
+import { Compiler, interleavingsToTla, inductionToTla, toTla } from "../../src/tla.js";
 import { domainOf, integralBounds } from "../../src/domain.js";
 import { checks } from "../../src/world.js";
 import { isEffectRecord, MachineFailure, MachineLimitError, runMachineOutcomes } from "../../src/machine.js";
@@ -167,18 +167,48 @@ const literalExprs: unknown[] = [
   c.choose(odd.flag.$eq(true), [{ "a b": 1 }, { c: 2 }] as never, [{ "d e": 3 }] as never),
 ];
 
-// The value of a TLA+ formula by tla-ts, on a module that holds the formula in a variable and an invariant that says it is TRUE:
-// true is held, false is an invariant violation, and anything else (TLC refuses the formula) has no value.
+// Reuse a Manyan model to evaluate independent Boolean formulas. An evaluation
+// error does not invalidate the rest of the model; loading errors are bisected.
 const tlaErrors: string[] = [];
-const tlaValue = async (formula: string, stateText: string, commandText: string, table: string[] = []): Promise<boolean | null> => {
-  const rank = table.length === 0 ? [] : [`Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`];
-  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", ...rank, "VARIABLE ok", `S == ${stateText}`, `C == ${commandText}`, `F == ${formula}`,
-    "Init == ok = F", "Next == ok' = ok", "Inv == ok = TRUE", "===="].join("\n");
-  try {
-    const result = await check({ source, config: "CONSTANT Null = Null INIT Init NEXT Next INVARIANT Inv CHECK_DEADLOCK FALSE" });
-    return result.status === "success" ? true : result.status === "invariant-violation" ? false : null;
-  } catch (error) { tlaErrors.push(String(error)); return null; }
+type OracleRow = { formula: string; accept(value: boolean | null): void };
+const oracleRows: OracleRow[] = [];
+const tlaValue = (formula: string, stateText: string, commandText: string, table: string[], accept: OracleRow["accept"]) => {
+  const rank = table.length === 0 ? "" : ` Rank == <<${table.map(item => JSON.stringify(item)).join(", ")}>>`;
+  oracleRows.push({ formula: `(LET S == ${stateText} C == ${commandText}${rank} IN ${formula})`, accept });
 };
+async function evaluateRows(rows: readonly OracleRow[]): Promise<void> {
+  const source = ["---- MODULE V ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE ok",
+    ...rows.map((row, index) => `F${index} == ${row.formula}`),
+    "Init == ok = TRUE", "Next == ok' = ok", "===="].join("\n");
+  let model: Model | undefined;
+  try {
+    // Only Boolean values cross the JS boundary here, never wide integers.
+    model = await Model.load(["-strict", "V.tla"], { files: { "V.tla": source, "V.cfg": "CONSTANT Null = Null INIT Init NEXT Next CHECK_DEADLOCK FALSE" } });
+    const [state] = await model.initial();
+    if (state === undefined) throw new Error("Manyan did not initialize the oracle");
+    for (const [index, row] of rows.entries()) {
+      try {
+        const value = await model.eval(state, `F${index}`);
+        if (typeof value !== "boolean") throw new Error("Manyan returned a non-Boolean value");
+        row.accept(value);
+      } catch (error) {
+        tlaErrors.push(String(error));
+        row.accept(null);
+      }
+    }
+    return;
+  } catch (error) {
+    if (rows.length === 1) {
+      tlaErrors.push(String(error));
+      rows[0]!.accept(null);
+      return;
+    }
+  } finally { model?.close(); }
+  // Isolate a formula that prevents the complete module from loading.
+  const mid = Math.floor(rows.length / 2);
+  await evaluateRows(rows.slice(0, mid));
+  await evaluateRows(rows.slice(mid));
+}
 
 // The strings a vector holds, in code point order: what an ordering of text reads its place in.
 const tagsOf = (json: Json, found: Set<string>): void => {
@@ -208,9 +238,10 @@ for (const rule of rules) {
     const table = [...found].sort(byCodePoint);
     const vector: { [key: string]: Json } = { rule: ast, state: valAst(s), command: valAst(cm), table, expected: holds(rule, { state: s, command: cm }) };
     if (formula !== undefined) {
-      const value = await tlaValue(formula, compiler.value(s, new Map()), compiler.value(cm, new Map()), table);
-      vector.tla = value;
-      if (value === null) undefinedInTla++;
+      tlaValue(formula, compiler.value(s, new Map()), compiler.value(cm, new Map()), table, value => {
+        vector.tla = value;
+        if (value === null) undefinedInTla++;
+      });
     }
     vectors.push(vector);
   }
@@ -333,14 +364,21 @@ for (const template of exprs) {
       exprPastTlc++;
     }
     if (formula !== undefined && expectedText !== undefined) {
-      const value = await tlaValue(`(${formula}) = ${expectedText}`, compiler.value(s, new Map()), compiler.value(cm, new Map()));
-      vector.tla = value;
-      if (value === null) exprUndefined++;
+      tlaValue(`(${formula}) = ${expectedText}`, compiler.value(s, new Map()), compiler.value(cm, new Map()), [], value => {
+        vector.tla = value;
+        if (value === null) exprUndefined++;
+      });
     }
     exprVectors.push(vector);
   }
 }
 vectors.push(...exprVectors);
+for (let start = 0; start < oracleRows.length; start += 512) {
+  await evaluateRows(oracleRows.slice(start, start + 512));
+  if (start % 4096 === 0) console.log(`Manyan oracle: ${Math.min(start + 512, oracleRows.length)}/${oracleRows.length}`);
+}
+console.log(`Manyan evaluated ${oracleRows.length} conformance rows (${tlaErrors.length} undefined)`);
+if (tlaErrors.length === oracleRows.length) throw new Error("Manyan oracle evaluated no conformance rows");
 
 // The text the real translator writes for each rule and expression, with the tree it was written from, for `lake exe validate`: that program
 // writes the text from the tree itself and compares the two. A new Compiler per pair, so that the counter of the names it binds starts at 0.
@@ -950,11 +988,10 @@ let inductionsOutside = 0;
 for (const [label, specification] of inductionSpecifications) {
   const machine = specification.machine;
   try {
-    const proved = await proveMachine(specification);
-    if (proved.source === undefined) throw new Error(`proveMachine wrote no module: ${proved.reason}`);
+    const source = inductionToTla(specification);
     const dispatch = (machine.command as { discriminant?: string }).discriminant;
     const ast = {
-      effectful: proved.source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
+      effectful: source.includes("\nOutcomes(s, c) =="), crashes: specification.crashes === true,
       disc: dispatch === undefined ? null : dispatch,
       step: stepM(machine.update, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"), undefined, true),
       state: schemaM(machine, machine.state as Schema, [], "state", true),
@@ -968,7 +1005,7 @@ for (const [label, specification] of inductionSpecifications) {
       requires: Object.entries(specification.requires).map(([tag, holds]) => [tag, ruleM(holds as Rule, scoped(machine, [["state", "state", "state"], ["command", "command", "command"]], "state", "state"))]),
       initial: machine.initial.map((value: unknown) => valAst(lowerDecimals(machine.state, value), machine.state)),
     };
-    pairs.push({ kind: "induction", label, names: { state: "s", command: "c" }, next: null, ast, text: proved.source });
+    pairs.push({ kind: "induction", label, names: { state: "s", command: "c" }, next: null, ast, text: source });
   } catch (error) { inductionsOutside++; console.log(`induction ${label} outside: ${String(error).slice(0, 140)}`); }
 }
 console.log(`${inductionSpecifications.length - inductionsOutside} of ${inductionSpecifications.length} induction modules written, ${inductionsOutside} outside the fragment`);
@@ -1111,6 +1148,6 @@ const VECTOR_VERSION = 7;
 // Count the complete explorations independently of the serialized vector list.
 const scheduleCounts = { schedule: schedules.length, mixed: mixed.length };
 writeFileSync(process.argv[2] ?? "lean/conformance/vectors.json", JSON.stringify({ version: VECTOR_VERSION, scheduleCounts, vectors }));
-console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0, ${exprAbsent} left out for holding an absent value), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} tla-ts errors)`);
+console.log(`${vectors.length} vectors from ${rules.length} rules (${skipped} without a form, ${refused} refused by the translator, ${undefinedInTla} undefined in TLA+, ${vectors.filter(vector => ["outcomes", "run"].includes((vector as { kind?: string }).kind ?? "")).length} of them runMachineOutcomes vectors, ${exprVectors.length} of them expressions (${exprRefusedByTla} refused by the translator, ${exprUndefined} undefined in TLA+, ${exprPastTlc} past TLC's integers, ${exprNegativeZero} left out for holding -0, ${exprAbsent} left out for holding an absent value), ${refusedByApi} combinations refused by the term API, ${tlaErrors.length} Manyan errors)`);
 console.log(`${pairs.length} pairs written`);
-if (tlaErrors.length > 0) console.log(`first tla-ts error: ${tlaErrors[0]}`);
+if (tlaErrors.length > 0) console.log(`first Manyan error: ${tlaErrors[0]}`);

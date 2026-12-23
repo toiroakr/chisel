@@ -1,0 +1,29 @@
+{
+  "version": "0.33.2",
+  "sourceCommit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f",
+  "zigVersion": "0.15.2",
+  "releaseTag": "manyan-v0.33.2-zig.1",
+  "sources": {
+    "manyan.c": "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b",
+    "manyan-std.c": "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff",
+    "manyan.h": "b1a980e6714224e0e03f8bde7cb66416ea7e9ed139d24c0259af60b1cdaa2596",
+    "manyan-std.h": "f8c6dad6ccb8c16ea46104a8eb6b65eb8c16ad7d53924bbfd2d936b372e66cc9",
+    "LICENSE": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"
+  },
+  "targets": {
+    "x64": {
+      "arch": "x86_64",
+      "name": "manyan-0.33.2-windows-x86_64.exe",
+      "size": 1671680,
+      "sha256": "d723f76f407a45a3631783cdab0795ae448913c4e87744d97b845e33b9f5c3db",
+      "machine": 34404
+    },
+    "arm64": {
+      "arch": "aarch64",
+      "name": "manyan-0.33.2-windows-arm64.exe",
+      "size": 1523200,
+      "sha256": "d26063ea93fb7c65b857336a17357936dc046ba8dcdbd7de2313cf842d57bb46",
+      "machine": 43620
+    }
+  }
+}

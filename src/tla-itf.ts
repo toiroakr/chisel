@@ -2,7 +2,7 @@
 // and each step is compared with what TLC printed; a step the replay does not reproduce is a translator fault and nothing is written.
 import { SpecificationError } from "./behavior.js";
 import { listedStarts } from "./initial.js";
-import { check, formatValue } from "tla-ts";
+import { check, formatValue } from "./manyan-check.js";
 import { domainOf } from "./domain.js";
 import { evaluateCommand } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
@@ -46,10 +46,10 @@ async function printed(values: readonly string[]): Promise<string[] | string> {
     const result = await check({ source: ["---- MODULE Replay ----", "EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE out",
       `Init == out = <<${values.join(", ")}>>`, "Next == out' = out", "Never == out # out", "===="].join("\n"),
     config: "CONSTANT Null = Null INIT Init NEXT Next INVARIANT Never CHECK_DEADLOCK FALSE" });
-    if (result.status !== "invariant-violation" || result.violation === undefined) return `tla-ts did not print the replayed values: ${result.status}`;
+    if (result.status !== "invariant-violation" || result.violation === undefined) return `Manyan did not print the replayed values: ${result.status}`;
     const items = itemsOf(formatValue(result.violation.trace[0]!.state.out!));
-    return items.length === values.length ? items : "tla-ts printed the replayed values in a form that could not be split";
-  } catch (error) { return `tla-ts could not print the replayed values: ${error instanceof Error ? error.message : String(error)}`; }
+    return items.length === values.length ? items : "Manyan printed the replayed values in a form that could not be split";
+  } catch (error) { return `Manyan could not print the replayed values: ${error instanceof Error ? error.message : String(error)}`; }
 }
 
 const refused = (reason: string) => ({ status: "refused" as const, reason });

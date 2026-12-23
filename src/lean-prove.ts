@@ -221,8 +221,37 @@ function proposition(rule: Rule, scope: Scope): string {
     case "compare": {
       // A plain number a decimal is compared with is the exact decimal it is written as (`0.5`), which is no integer.
       const plain = (value: unknown, other: Operand): Operand => typeof value === "number" && other.kind === "decimal" && Number.isFinite(value) ? { text: fraction(value, scope), kind: "decimal" } : operand(value, scope);
+      // A literal record with integer/Boolean fields and optional omissions has
+      // an exact product/Option representation. Do not coerce other literal
+      // shapes or normalize values as that would change deep equality. Zero
+      // is refused here: Lean Int does not distinguish 0 from -0.
+      const record = (value: unknown, other: unknown): Operand | undefined => {
+        if (value === null || typeof value !== "object" || isTerm(value) || nodeOf(value) !== undefined || Object.getPrototypeOf(value) !== Object.prototype || !isTerm(other)) return undefined;
+        const data = termData(other);
+        if (data.kind !== "position" || data.measure !== "value") return undefined;
+        const schema = place(data.path, data.measure, scope).schema;
+        if (schema.kind !== "object") return undefined;
+        const fields = fieldsOf(schema)!;
+        const values = value as Record<string, unknown>;
+        if (Reflect.ownKeys(values).some(key => typeof key !== "string" || !Object.prototype.propertyIsEnumerable.call(values, key) || !fields.some(field => field.name === key))) return undefined;
+        for (const field of fields) {
+          const optional = field.schema.kind === "optional";
+          const child = optional ? field.schema.schema as AnySchema : field.schema;
+          if (child.kind !== "integer" && child.kind !== "boolean") return undefined;
+          if (!Object.hasOwn(values, field.name)) {
+            if (!optional) return undefined;
+            continue;
+          }
+          const item = values[field.name];
+          if (child.kind === "integer" ? typeof item !== "number" || !Number.isSafeInteger(item) || item === 0 : typeof item !== "boolean") return undefined;
+        }
+        return { text: constructed(schema, value, scope), kind: "other" };
+      };
+      const leftRecord = record(rule.left, rule.right), rightRecord = record(rule.right, rule.left);
       let left: Operand, right: Operand;
-      if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
+      if (leftRecord !== undefined) { left = leftRecord; right = operand(rule.right, scope); }
+      else if (rightRecord !== undefined) { left = operand(rule.left, scope); right = rightRecord; }
+      else if (typeof rule.left === "number" && typeof rule.right !== "number") { right = operand(rule.right, scope); left = plain(rule.left, right); }
       else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
       else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
       for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
@@ -319,27 +348,66 @@ function foldParts(node: FoldNode, scope: Scope): { step: string; initial: strin
   return { step: `(fun ${accumulator} ${element} => ${body})`, initial, list };
 }
 
+// Product encodings are positional. A term copied into a different record
+// shape is not a valid construction merely because Lean sees the same type.
+function sameConstructionShape(source: AnySchema, target: AnySchema, copied = false): boolean {
+  if (source.kind === "object" && target.kind === "object") {
+    const a = fieldsOf(source)!, b = fieldsOf(target)!;
+    return a.length === b.length && a.every((field, index) => field.name === b[index]!.name && sameConstructionShape(field.schema, b[index]!.schema, copied));
+  }
+  if (source.kind === "variants" && target.kind === "variants") {
+    return source.discriminant === target.discriminant && source.variantTags.length === target.variantTags.length &&
+      source.variantTags.every((tag: string, i: number) => tag === target.variantTags[i] && sameConstructionShape(source.variants[tag], target.variants[tag], copied));
+  }
+  if (source.kind === "array" && target.kind === "array") return sameConstructionShape(source.element, target.element, copied);
+  if (source.kind === "record" && target.kind === "record") return sameConstructionShape(source.value, target.value, copied);
+  if (source.kind === "optional" && target.kind === "optional") return sameConstructionShape(source.schema, target.schema, copied);
+  // Optional and nested copies bypass parsing; a raw source is not NFC.
+  if (copied && source.kind === "rawString" && target.kind !== "rawString") return false;
+  if (source.kind === "int64" || target.kind === "int64") return source.kind === target.kind;
+  return kindOf(source) !== "other" && kindOf(source) === kindOf(target);
+}
+
 function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
-  if (schema.kind === "optional") return value === undefined ? "none" : `(some ${constructed(schema.schema, value, scope)})`;
+  if (schema.kind === "optional") {
+    if (isTerm(value)) {
+      const data = termData(value);
+      if (data.kind === "position" && data.measure === "value") {
+        const source = bindingAt(data.path, scope).schema;
+        if (source.kind === "optional") return sameConstructionShape(source, schema, true) ? expression(value, scope) : refuse("an optional copy whose schema shape differs from its destination");
+      }
+    }
+    return value === undefined ? `(none : ${tyText(schema)})` : `(some ${constructed(schema.schema, value, scope)})`;
+  }
   // A choice between values written out (a record, an object) is a choice of their Lean values; `expression` reads only numbers and places.
   const chosen = nodeOf(value);
-  const written = (branch: unknown) => typeof branch === "object" && branch !== null && !isTerm(branch) && nodeOf(branch) === undefined;
-  if (chosen?.kind === "choose" && (written(chosen.yes) || written(chosen.no))) {
+  if (chosen?.kind === "choose") {
     return `(if ${proposition(chosen.condition, scope)} then ${constructed(schema, chosen.yes, scope)} else ${constructed(schema, chosen.no, scope)})`;
   }
-  if (isTerm(value) || nodeOf(value) !== undefined) return parsed(schema, expression(value, scope), scope);
+  if (isTerm(value)) {
+    const data = termData(value);
+    if (data.kind === "position" && data.measure === "value" && !sameConstructionShape(bindingAt(data.path, scope).schema, schema)) return refuse("a copied value whose schema shape differs from its destination");
+    return parsed(schema, expression(value, scope), scope);
+  }
+  if (nodeOf(value) !== undefined) return parsed(schema, expression(value, scope), scope);
   switch (schema.kind) {
     case "object": case "variants": {
       if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("a constructed value that is not a record");
       const fields = fieldsOf(schema)!;
-      if (fields.length === 0) return "()";
       const record = value as Record<string, unknown>;
       const tag = schema.kind === "variants" ? record[schema.discriminant] : undefined;
-      const among = schema.kind === "variants" ? schema.variants[tag as string]?.shape : undefined;
+      const among = schema.kind === "variants" ? schema.variants[tag as string]?.shape : schema.shape;
       if (schema.kind === "variants" && (typeof tag !== "string" || among === undefined)) return refuse("a constructed sum whose case is not written out");
+      // A product must not silently discard keys the runtime rejects. This
+      // includes fields of another case of a sum, and an empty object.
+      for (const key of Object.keys(record)) {
+        if (schema.kind === "variants" && key === schema.discriminant) continue;
+        if (!Object.hasOwn(among, key)) return refuse(`a constructed record with unexpected key ${key}`);
+      }
+      if (fields.length === 0) return "()";
       const parts = fields.map(field => {
         if (schema.kind === "variants" && field.name === schema.discriminant) return text(tag as string);
-        if (among !== undefined && !(field.name in among)) return "default";
+        if (schema.kind === "variants" && !Object.hasOwn(among, field.name)) return `(default : ${tyText(field.schema)})`;
         return constructed(among?.[field.name] ?? field.schema, record[field.name], scope);
       });
       return parts.length === 1 ? parts[0]! : `(${parts.join(", ")})`;
@@ -355,13 +423,18 @@ function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
     case "string": return typeof value === "string" ? text(value.normalize("NFC")) : refuse("a constructed text that is not a string");
     case "rawString": return typeof value === "string" ? text(value) : refuse("a constructed text that is not a string");
     case "enum": return typeof value === "string" ? text(value) : refuse("a constructed enum that is not a string");
-    case "integer": case "int64": return typeof value === "number" || typeof value === "bigint" ? integer(value) : refuse("a constructed integer that is not a number");
+    case "integer": return typeof value === "number" ? integer(value) : refuse("a constructed integer that is not a number");
+    case "int64": return typeof value === "bigint" ? integer(value) : refuse("a constructed int64 that is not a bigint");
     case "boolean": return typeof value === "boolean" ? String(value) : refuse("a constructed boolean that is not a boolean");
     case "instant": case "time": case "jsDate": { const units = carriedUnits(value); return units?.kind === schema.kind ? integer(units.units) : refuse(`a constructed ${schema.kind} that is not one`); }
     case "date": case "datetime": return refuse(refusedCalendar(schema.kind));
     case "decimal": return isDecimal(value) || (typeof value === "number" && Number.isFinite(value)) ? fraction(value, scope) : refuse("a constructed decimal that is not a decimal");
     case "rational": return isRational(value) ? fraction(value, scope) : refuse("a constructed rational that is not a rational");
-    case "literal": return value === null ? "()" : operand(value, scope).text;
+    case "literal": {
+      const actual = typeof value === "string" ? value.normalize("NFC") : value;
+      if (!Object.is(actual, schema.value) || Object.is(actual, -0)) return refuse("a constructed value that does not match its literal");
+      return actual === null ? "()" : operand(actual, scope).text;
+    }
     default: return refuse(`a constructed ${schema.kind}`);
   }
 }

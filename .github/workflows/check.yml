@@ -25,7 +25,39 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: sudo apt-get install --yes --no-install-recommends graphviz
       - run: npm ci
+      # Complex induction obligations fall back to Lean;
+      # finite proofs are also tested with a deliberately missing Lean.
+      - name: Install Lean for induction regression tests
+        run: bash scripts/setup-lean-ci.sh
       - run: npm run check
+
+  native-platforms:
+    name: Native Manyan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.0"
+      - run: npm ci
+      - name: Build pinned Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          python scripts/build-manyan-windows.py --arch "${{ runner.arch }}" --out-dir "$env:RUNNER_TEMP/manyan-build"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_MANYAN_BUILD=$env:RUNNER_TEMP/manyan-build" >> $env:GITHUB_ENV
+          "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
+      - run: npm run prepare:manyan
+      - run: npx vitest run test/native-manyan.test.ts
 
   changeset:
     name: Changeset validity
@@ -53,12 +85,13 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [test, changeset, lean]
+    needs: [test, native-platforms, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           TEST: ${{ needs.test.result }}
+          NATIVE: ${{ needs.native-platforms.result }}
           CHANGESET: ${{ needs.changeset.result }}
           LEAN: ${{ needs.lean.result }}
-        run: test "$TEST" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
+        run: test "$TEST" = "success" && test "$NATIVE" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"

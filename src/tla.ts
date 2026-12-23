@@ -1,4 +1,4 @@
-import { check as checkTla, formatValue, prove as proveTla } from "tla-ts";
+import { check as checkTla, formatValue } from "./manyan-check.js";
 import { withStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
@@ -7,7 +7,7 @@ import { childrenOf, nodeOf } from "./model.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
-import { validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
+import { validateFiniteInduction, validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import { checks } from "./world.js";
 import { EvaluationLimit } from "./exact.js";
@@ -43,7 +43,7 @@ export interface TlaModule {
 type Names = ReadonlyMap<string, string>;
 
 // Compiles the executable expression itself. No sampled transition table is
-// substituted for it: tla-ts evaluates Step and the invariant independently.
+// substituted for it: Manyan evaluates Step and the invariant independently.
 // What one command can do when each of its effects may fail: the state it ends in and the
 // commands it emits, for the run in which every effect succeeds and for the failure of each.
 // The outcomes of a command with effects: every effect succeeds, the failure of each effect, and with
@@ -91,7 +91,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     throw new SpecificationError("TLA+ translation requires finite, exhaustively enumerated state and command schemas");
   }
   if (commands.values.length === 0) throw new SpecificationError("TLA+ translation requires at least one command");
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   const name = moduleName("", machine.name);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const properties = machine.invariants.map((invariant, index) => ({
@@ -162,7 +162,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   return { name, source, config, states: states.values.length, commands: commands.values.length, ...goals };
 }
 
-// What tla-ts says when TLC stops on a value it cannot take, in the terms of the machine.
+// What the checker says when it stops on a value it cannot take, in the terms of the machine.
 function explained(message: string): string {
   if (/can't handle a number this big/.test(message)) return "a number past what TLC reads (integers from -2147483648 to 2147483647); narrow the range of the field, or check the machine with checkMachine";
   if (/Invalid escape in string/.test(message)) return "a string holding a character TLA+ has no escape for (a control character other than tab, newline, form feed and carriage return); use a visible character";
@@ -215,7 +215,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const trusted = report.status !== "mismatch" && module !== undefined && goals !== undefined && report.validation !== undefined;
   const run = async (config: string) => {
     try { return await checkTla({ source: module!.source, config }); }
-    catch (error) { return `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
+    catch (error) { return `Manyan could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`; }
   };
   const effectful = hasEffect(machine.machine.update);
   const reached = await Promise.all(machine.reaches.map(async (goal, index) => {
@@ -245,7 +245,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
     return { name: goal.name, ...notes, status: "undetermined" as const, reason: result.status === "success"
       ? "The goal may hold between the effects of a command, which TLA+ does not step through; check the machine with checkMachine"
       : result.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
-        : `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}` };
+        : `Manyan could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}` };
   }));
   let result: TlaReport = reached.length === 0 ? report : { ...report, reached };
   if (machine.terminal !== undefined && report.status === "held") {
@@ -265,7 +265,7 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
         if (typeof quiet !== "string" && quiet.status !== "success") result = { ...result, status: "undetermined", reason: "terminal is not read for a command that emits commands: whether the state changes is only known once they have run; check the machine with checkMachine" };
         else if (typeof quiet === "string") result = { ...result, status: "undetermined", reason: quiet };
       } else result = { ...result, status: "undetermined", reason: found.violation?.name === "Budget" ? `TLA+ exploration exceeded maxCommands (${options.maxCommands ?? 1000})`
-        : `tla-ts could not complete the check: ${explained(`${found.status}${found.failure ? `: ${found.failure.message}` : ""}`)}` };
+        : `Manyan could not complete the check: ${explained(`${found.status}${found.failure ? `: ${found.failure.message}` : ""}`)}` };
     }
   }
   return result;
@@ -299,7 +299,7 @@ function mismatchReason(mismatches: readonly TranslationMismatch[]): string {
       : `the ${item.what} the translation lists is not the one TypeScript enumerates`).join("; ")}`;
 }
 
-async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>): Promise<TlaReport> {
+async function checkInvariantsTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command>, singleStep = false): Promise<TlaReport> {
   let module: TlaModule;
   try { module = toTla(machine, options); }
   catch (error) {
@@ -312,9 +312,14 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
   if (validated.kind === "mismatch") return { status: "mismatch", states: 0, generatedStates: 0, validation: validated.validation, mismatches: validated.mismatches, module,
     reason: mismatchReason(validated.mismatches) };
   let result: Awaited<ReturnType<typeof checkTla>>;
-  try { result = await checkTla({ source: module.source, config: module.config }); }
+  // Finite induction starts from every admissible state, so only the first
+  // transition matters. Following its emitted commands could hit the queue
+  // budget even when every individual transition is inductive.
+  const source = singleStep ? module.source.replace(/====$/, "InductionNext == depth = 0 /\\ Next\n====") : module.source;
+  const config = singleStep ? module.config.replace("NEXT Next ", "NEXT InductionNext ") : module.config;
+  try { result = await checkTla({ source, config }); }
   catch (error) { return { status: "undetermined", states: 0, generatedStates: 0,
-    reason: `tla-ts could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
+    reason: `Manyan could not complete the check: ${explained(error instanceof Error ? error.message : String(error))}`, module }; }
   const validation = validated.validation;
   if (result.status === "success") return { status: "held", states: result.distinctStates, generatedStates: result.generatedStates, validation, module };
   if (result.status === "invariant-violation" && result.violation?.name === "Budget") return {
@@ -333,7 +338,7 @@ async function checkInvariantsTla<State, Command>(machine: MachineSpecification<
         : result.violation?.name ?? "An invariant was violated",
     ...traceOf(result.violation), module };
   return { status: "undetermined", states: result.distinctStates, generatedStates: result.generatedStates, validation,
-    reason: `tla-ts could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
+    reason: `Manyan could not complete the check: ${explained(`${result.status}${result.failure ? `: ${result.failure.message}` : ""}`)}`, module };
 }
 
 // Copies of the machine as processes sharing one state (see `checkInterleavings`). Each copy keeps the
@@ -387,7 +392,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   let result: Awaited<ReturnType<typeof checkTla>>;
   try { result = await checkTla({ source: module.source, config: module.config }); }
   catch (error) { return { status: "undetermined", states: 0, module, ...seen,
-    reason: `tla-ts could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
+    reason: `Manyan could not complete the check: ${error instanceof Error ? error.message : String(error)}` }; }
   if (result.status === "success" && validated.validation.interleaving?.complete === false) {
     return { status: "undetermined", states: result.distinctStates, module, ...seen,
       reason: "The native interleaving graph could not be compared completely within the validation bounds" };
@@ -407,7 +412,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
     reason: /^Inv\d+$/.test(violated) ? specification.invariants[Number(violated.slice(3))]?.name ?? violated
       : /^Trans\d+$/.test(violated) ? `${specification.name} moved the state in a way ${specification.transitions[Number(violated.slice(5))]?.name} does not allow` : violated };
   return { status: "undetermined", states: result.distinctStates, module, ...seen,
-    reason: `tla-ts could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
+    reason: `Manyan could not complete the check: ${result.status}${result.failure ? `: ${result.failure.message}` : ""}` };
 }
 
 // The pairs the translation is compared on are drawn from the states reachable from the machine's initial states, which are the starts where the check runs from them.
@@ -425,7 +430,7 @@ function domainLines<State, Command>(specification: MachineSpecification<State, 
   const commands = domainOf(machine.command as never, limit);
   const states = domainOf(machine.state as never, limit);
   if (!commands.exhaustive || !states.exhaustive || commands.values.length === 0) return [];
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   return [`StateDomain == ${set(states.values.map(value => compiler.stateValue(value)))}`, `CommandDomain == ${set(commands.values.map(value => compiler.commandValue(value)))}`];
 }
 
@@ -446,7 +451,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   const machine = specification.machine;
   if (machine.state.kind !== "object") throw new SpecificationError("TLA+ translation of interleavings needs a state that is an object");
   if (options.copies.length === 0) throw new SpecificationError(`Machine ${machine.name} has no copy to run`);
-  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   const name = moduleName("Interleave", machine.name);
   const copies = options.copies.length;
@@ -548,104 +553,160 @@ export interface InductiveProof {
   readonly status: "proved" | "undetermined";
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
+  readonly engine?: "manyan" | "lean";
   readonly reason?: string;
   readonly induction?: InductionCounterexample;
 }
 
-// This is a universal inductive proof, not finite-state model checking. A
-// theorem is reported proved only when tla-ts discharges its obligation.
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: { readonly backend?: "tla"; readonly domainLimit?: number }): Promise<InductiveProof>;
-// `backend: "lean"` states the same obligations as Lean theorems over every value of the schemas (`src/lean-machine.ts`, loaded only then).
+// Finite induction runs the independent checker from *every* schema state
+// satisfying the invariants, not just the reachable states. Open domains go to Lean. The old "tla" spelling remains an
+// alias for the default to avoid breaking callers.
+export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" };
+
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: (LeanMachineOptions & { readonly backend?: "tla" | "lean"; readonly domainLimit?: number }) = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
-  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  const listed = withStarts(specification, limit);
   if ("reason" in listed) return { status: "undetermined", obligations: [], reason: listed.reason };
   specification = listed.specification;
   const early = await inductionFirst(specification, options.domainLimit);
   if (early !== undefined) return early;
-  const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
-  let source: string;
-  const requiredTags = Object.keys(specification.requires);
   const names = obligationNames(specification);
+  // The TLA module is diagnostic for Lean, not its input. Preserve legacy
+  // translation refusals, including unvalidated local constructions.
+  let source: string | undefined;
+  let renderError: string | undefined;
+  try { source = inductionToTla(specification); }
+  catch (error) {
+    if (!(error instanceof SpecificationError)) throw error;
+    renderError = error.message;
+  }
+  const diagnostic = source === undefined ? {} : { source };
+  const unknown = (reason: string): InductiveProof => ({ status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), ...diagnostic, reason });
+  if (source !== undefined) {
+    const finite = await finiteInduction(specification, Math.min(limit, 1000));
+    if (finite === true) return { status: "proved", engine: "manyan", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
+    if (typeof finite === "string") return unknown(finite);
+  }
+  if (renderError !== undefined) return { status: "undetermined", obligations: [], reason: renderError };
+  // The existing Lean translation models mathematical integers. It does not
+  // check the JavaScript safe-number range at every intermediate operation.
+  // Refuse such a proof unless the independent renderer can establish that
+  // explicit number arithmetic is safe, even if the final value fits.
+  try { inductionToTla(specification, true); }
+  catch (error) {
+    if (!(error instanceof SpecificationError)) throw error;
+    return unknown(error.message);
+  }
+  const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
+  const result = await (await import("./lean-machine.js")).proveMachineWithLean({ ...inductive, reaches: [], liveness: [], fair: [], strongFair: [] }, { ...options, search: options.search ?? true });
+  if (result.status !== "proved") return unknown(result.reason);
+  // Lean may introduce extra obligations (e.g. distinct keys for a paired
+  // transition). We require all of them to close, not just the public names.
+  if (!names.every(name => result.obligations.some(item => item.name === name && item.status === "proved"))) return unknown("Lean did not report every induction obligation");
+  return { status: "proved", engine: "lean", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
+}
+
+// Only a completely enumerated and completely validated domain can establish
+// a proof. The finite checker validates every pair reached from the
+// inductive hypotheses, including every state satisfying the invariants.
+// Any checker/translation limit falls back to universal proof, not success.
+async function finiteInduction<State, Command>(specification: MachineSpecification<State, Command>, limit: number): Promise<true | string | undefined> {
+  // Restrict the eager finite proof to small, uncomplicated schemas and
+  // cap the cross product; the symbolic engines handle larger domains.
+  const small = (schema: AnySchema): boolean => schema.kind === "object"
+    ? Object.values((schema as ObjectSchema<ObjectShape>).shape).every(child => small(child as AnySchema))
+    : schema.kind === "variants" ? Object.values((schema as AnyVariantsSchema).variants).every(child => small(child as AnySchema))
+    : schema.kind === "array" ? small((schema as ArraySchema<unknown>).element as AnySchema)
+    : schema.kind === "optional" ? small((schema as OptionalSchema<unknown>).schema as AnySchema)
+      : ["boolean", "enum", "literal", "integer", "int64"].includes(schema.kind);
+  if (!small(specification.machine.state as AnySchema) || !small(specification.machine.command as AnySchema)) return undefined;
+  const states = domainOf(specification.machine.state as never, limit);
+  const commands = domainOf(specification.machine.command as never, limit);
+  if (!states.exhaustive || !commands.exhaustive || commands.values.length === 0 ||
+      states.values.length * commands.values.length > 2000) return undefined;
   try {
-    const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true);
-    const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
-    const stateOK = compiler.schema(machine.state as AnySchema, "s");
-    const commandOK = compiler.schema(machine.command as AnySchema, "c");
-    const invariants = machine.invariants.map((item, index) => ({ name: `Inv${index}`,
-      formula: compiler.atTheState(() => compiler.condition(item.holds, new Map(), "s")) }));
-    const assumption = ["StateOK(s)", "CommandOK(c)", ...invariants.map(item => `${item.name}(s)`)].join(" /\\ ");
-    const effectful = hasEffect(machine.update);
-    const defs = ["Step", ...(effectful ? ["Outcomes"] : []), "StateOK", "CommandOK", ...invariants.map(item => item.name)].join(", ");
-    const output = effectful ? "r" : "Step(s, c)";
-    const over = (body: string) => `\\A s, c: (${assumption}) => ${effectful ? `\\A r \\in Outcomes(s, c): ${body}` : body}`;
-    const transitions = machine.transitions.map(item => item.each
-      ? compiler.paired(item.holds, item.each, schemaAtPath(machine.state as never, item.each.path)?.kind, "s", `${output}.state`)
-      : compiler.condition(item.holds, new Map([["before", "s"], ["after", `${output}.state`]]), "s"));
-    const formulae = [
-      `\\A s: InitState(s) => (StateOK(s)${invariants.map(item => ` /\\ ${item.name}(s)`).join("")})`,
-      over(`StateOK(${output}.state)`),
-      over(`\\A i \\in 1..Len(${output}.commands): CommandOK(${output}.commands[i])`),
-      ...invariants.map(item => over(`${item.name}(${output}.state)`)),
-      ...transitions.map(formula => over(`(s = ${output}.state \\/ (${formula}))`)),
-      ...requiredTags.flatMap(tag => {
-        const pre = compiler.condition(specification.requires[tag], new Map([["state", "s"], ["command", "c"]]), "s");
-        const isTag = `c${access((machine.command as unknown as AnyVariantsSchema).discriminant)} = ${JSON.stringify(tag)}`;
-        const unchanged = unchangedFormula(machine.state as AnySchema, "s", `${output}.state`);
-        return [over(`(${isTag} => (${unchanged} \\/ (${pre})))`),
-          over(`(${isTag} => (${effectful ? `${output}.stopped \\/ ` : ""}~(${pre}) \\/ ~(${unchanged})))`)];
-      }),
-    ];
-    source = [
-      "---- MODULE ChiselInduction ----",
-      "EXTENDS Naturals, Integers, Sequences",
-      `Step(s, c) == ${step}`,
-      ...(effectful ? outcomesDefinition(specification.crashes) : []),
-      `StateOK(s) == ${stateOK}`,
-      `CommandOK(c) == ${commandOK}`,
-      `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.stateValue(value)))}`,
-      ...invariants.map(item => `${item.name}(s) == ${item.formula}`),
-      ...formulae.map((formula, index) => `THEOREM ${formula} PROOF BY DEF ${index === 0 ? `InitState, StateOK${invariants.map(item => `, ${item.name}`).join("")}` : defs}`),
-      "====",
-    ].join("\n");
+    const signedStates = domainOf(specification.machine.state as never, limit, [], { signedZero: true });
+    const signedCommands = domainOf(specification.machine.command as never, limit, [], { signedZero: true });
+    if (!signedStates.exhaustive || !signedCommands.exhaustive || signedStates.values.length * signedCommands.values.length > VALIDATION_PAIR_LIMIT)
+      return "Finite induction: the signed-zero-aware domain exceeds the exhaustive validation budget";
+    const nativeViolation = validateFiniteInduction(specification, signedStates.values as State[], signedCommands.values as Command[]);
+    if (nativeViolation !== undefined) return `Finite induction: ${nativeViolation}`;
+    const candidates = states.values.filter(state => specification.invariants.every(item => checks(item.holds, state)));
+    const initial = [...specification.machine.initial, ...candidates as State[]];
+    const { terminal: _terminal, symmetry: _symmetry, interleavings: _interleavings, ...inductive } = specification;
+    const report = await checkInvariantsTla({
+      ...inductive, reaches: [], liveness: [], fair: [], strongFair: [],
+      machine: { ...specification.machine, initial },
+    }, { domainLimit: limit, validationLimit: VALIDATION_PAIR_LIMIT, maxCommands: 2 }, true);
+    if (report.status === "held" && report.validation?.status === "validated") return true;
+    if (report.status === "broken" || report.status === "mismatch") {
+      const reason = report.reason === "TypeOK" || report.reason === "Plans" ? "state contract or emitted command violation" : report.reason ?? "violation";
+      return `Finite induction: ${reason}`;
+    }
+    return undefined;
   } catch (error) {
-    if (error instanceof SpecificationError) return { status: "undetermined", obligations: [], reason: error.message };
+    if (error instanceof SpecificationError || error instanceof EvaluationLimit) return undefined;
     throw error;
   }
-  let result: Awaited<ReturnType<typeof proveTla>>;
-  try { result = await proveTla({ source }); }
-  catch (error) {
-    const reason = error instanceof RangeError && error.message === "Invalid string length"
-      ? "tla-ts could not write the range of an integer (±9007199254740991) into the proof it falls back to when its first backend does not discharge an obligation, so some obligation is probably not provable"
-      : error instanceof Error ? error.message : String(error);
-    return { status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), source, reason };
-  }
-  const theoremLines = source.split("\n").flatMap((line, index) => line.startsWith("THEOREM ") ? [index + 1] : []);
-  const grouped = names.map(() => [] as typeof result.obligations);
-  let unmatched = false;
-  for (const obligation of result.obligations) {
-    const line = Number(obligation.location.split(":")[0]);
-    const index = theoremLines.indexOf(line);
-    if (index < 0 || index >= grouped.length) unmatched = true;
-    else grouped[index]!.push(obligation);
-  }
-  const obligations = grouped.map((items, index) => {
-    const failed = items.find(item => item.status === "failed" || item.status === "unsupported");
-    return { name: names[index]!,
-      status: items.length > 0 && items.every(item => item.status === "proved" || item.status === "trivial") ? "proved" as const : "undetermined" as const,
-      ...(failed && "reason" in failed ? { reason: failed.reason } : {}),
-    };
-  });
-  return { status: !unmatched && theoremLines.length === names.length && result.missingProofCount === 0 && result.omittedProofCount === 0 && obligations.every(item => item.status === "proved") ? "proved" : "undetermined",
-    obligations, source };
+}
+
+// Rendering an induction module is independent of running a prover. Lean's
+// renderer conformance can check this text even for a non-inductive machine.
+export function inductionToTla<State, Command>(specification: MachineSpecification<State, Command>, requireSafeArithmetic = false): string {
+  refuseAssumed(specification, "inductionToTla");
+  const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
+  const requiredTags = Object.keys(specification.requires);
+  const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true, false, requireSafeArithmetic);
+  const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
+  const stateOK = compiler.schema(machine.state as AnySchema, "s");
+  const commandOK = compiler.schema(machine.command as AnySchema, "c");
+  const invariants = machine.invariants.map((item, index) => ({ name: `Inv${index}`,
+    formula: compiler.atTheState(() => compiler.condition(item.holds, new Map(), "s")) }));
+  const assumption = ["StateOK(s)", "CommandOK(c)", ...invariants.map(item => `${item.name}(s)`)].join(" /\\ ");
+  const effectful = hasEffect(machine.update);
+  const defs = ["Step", ...(effectful ? ["Outcomes"] : []), "StateOK", "CommandOK", ...invariants.map(item => item.name)].join(", ");
+  const output = effectful ? "r" : "Step(s, c)";
+  const over = (body: string) => `\\A s, c: (${assumption}) => ${effectful ? `\\A r \\in Outcomes(s, c): ${body}` : body}`;
+  const transitions = machine.transitions.map(item => item.each
+    ? compiler.paired(item.holds, item.each, schemaAtPath(machine.state as never, item.each.path)?.kind, "s", `${output}.state`)
+    : compiler.condition(item.holds, new Map([["before", "s"], ["after", `${output}.state`]]), "s"));
+  const formulae = [
+    `\\A s: InitState(s) => (StateOK(s)${invariants.map(item => ` /\\ ${item.name}(s)`).join("")})`,
+    over(`StateOK(${output}.state)`),
+    over(`\\A i \\in 1..Len(${output}.commands): CommandOK(${output}.commands[i])`),
+    ...invariants.map(item => over(`${item.name}(${output}.state)`)),
+    ...transitions.map(formula => over(`(s = ${output}.state \\/ (${formula}))`)),
+    ...requiredTags.flatMap(tag => {
+      const pre = compiler.condition(specification.requires[tag], new Map([["state", "s"], ["command", "c"]]), "s");
+      const isTag = `c${access((machine.command as unknown as AnyVariantsSchema).discriminant)} = ${JSON.stringify(tag)}`;
+      const unchanged = unchangedFormula(machine.state as AnySchema, "s", `${output}.state`);
+      return [over(`(${isTag} => (${unchanged} \\/ (${pre})))`),
+        over(`(${isTag} => (${effectful ? `${output}.stopped \\/ ` : ""}~(${pre}) \\/ ~(${unchanged})))`)];
+    }),
+  ];
+  return [
+    "---- MODULE ChiselInduction ----",
+    "EXTENDS Naturals, Integers, Sequences",
+    `Step(s, c) == ${step}`,
+    ...(effectful ? outcomesDefinition(specification.crashes) : []),
+    `StateOK(s) == ${stateOK}`,
+    `CommandOK(c) == ${commandOK}`,
+    `InitState(s) == s \\in ${set(machine.initial.map(value => compiler.stateValue(value)))}`,
+    ...invariants.map(item => `${item.name}(s) == ${item.formula}`),
+    ...formulae.map((formula, index) => `THEOREM ${formula} PROOF BY DEF ${index === 0 ? `InitState, StateOK${invariants.map(item => `, ${item.name}`).join("")}` : defs}`),
+    "====",
+  ].join("\n");
 }
 
 // The machine can look for a state that keeps the invariants and a command that breaks one over its finite domains; asking the prover first would spend minutes
 // on an obligation that has no proof, and it answers only "unknown" there.
 async function inductionFirst<State, Command>(specification: MachineSpecification<State, Command>, domainLimit: number | undefined): Promise<InductiveProof | undefined> {
   const limit = domainLimit ?? 300;
+  if (specification.invariants.length === 0) return undefined;
   let induction: InductionCounterexample | undefined;
   try {
     const found = checkMachine(specification, { domainLimit: limit, maxStates: limit });
@@ -683,7 +744,7 @@ function set(values: readonly string[]): string {
   return `{${values.join(", ")}}`;
 }
 
-// What the proof engine reads (tla-ts, which holds integers of any size) of a carried temporal count, past the 32 bits `tlaInteger` keeps for TLC.
+// Unbounded integer literals in the diagnostic induction module.
 const wide = (value: bigint): string => value < 0n ? `(${value})` : `${value}`;
 const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
@@ -692,8 +753,12 @@ export class Compiler {
   private readonly strings = new Set<string>();
   private ranked = false;
   // `proving` is the proof engine's reading: it takes no model value, so null stays the empty set there and is refused beside a sequence or a record.
-  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false) {
+  constructor(private readonly stateSchema: AnySchema, private readonly commandSchema: AnySchema, private readonly proving = false, private readonly checkedArithmetic = false, private readonly requireSafeArithmetic = false) {
     this.decimals = holdsDecimal(stateSchema) || holdsDecimal(commandSchema);
+  }
+
+  private integer(value: number | bigint): string {
+    return tlaInteger(value);
   }
 
   // A state or a command as the module lists it: a decimal is the integer count of units of its scale (`lowerDecimals`).
@@ -730,7 +795,7 @@ export class Compiler {
         // TypeScript keeps a result of more places than the field only when its trailing digits are zero, and refuses it otherwise. The same count
         // is kept when the units divide, and where they do not TLC meets an empty CHOOSE, an evaluation error that leaves the check undetermined
         // rather than carrying on with a value TypeScript would not have.
-        const units = exact.text(exact.scale), step = tlaInteger(10n ** BigInt(exact.scale - stored));
+        const units = exact.text(exact.scale), step = this.integer(10n ** BigInt(exact.scale - stored));
         return `(IF (${units} % ${step}) = 0 THEN (${units} \\div ${step}) ELSE (CHOOSE refused \\in {} : TRUE))`;
       }
     }
@@ -780,12 +845,37 @@ export class Compiler {
       const initial = this.value(node.initial, names, false, node.output as AnySchema);
       const operator = `local${this.next++}`, accumulator = `local${this.next++}`, index = `index${this.next++}`;
       const inner = new Map([...names, [node.name, `${sequence}[${index}]`], [node.accumulator, accumulator]]);
+      const initialBound = this.numberMagnitude(node.initial, names);
+      const magnitudes = [node.name, node.accumulator].map(name => [name, this.localMagnitudes.get(name)] as const);
+      for (const [name] of magnitudes) this.localMagnitudes.delete(name);
       const outers = [node.name, node.accumulator].map(name => [name, this.locals.get(name)] as const);
       this.locals.set(node.name, node.element as AnySchema);
       this.locals.set(node.accumulator, node.output as AnySchema);
       try {
         if (!this.foldKind(node.initial, kind as "integer" | "boolean", names) || !this.foldKind(node.body, kind as "integer" | "boolean", inner)) {
           throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
+        }
+        // A simple additive fold over a bounded array has a bounded accumulator,
+        // even when its accumulator schema is an unbounded integer. Establish
+        // this before rendering the step, so needless overflow guards do not
+        // change the already-certified small-integer renderer.
+        const operation = nodeOf(node.body);
+        if (kind === "integer" && operation?.kind === "operation" && ["add", "subtract"].includes(operation.operator)) {
+          const isAccumulator = (value: unknown) => isTerm(value) && (() => {
+            const term = termData(value);
+            return term.kind === "position" && term.measure === "value" && term.path.length === 1 && term.path[0] === node.accumulator;
+          })();
+          const isElement = (value: unknown) => isTerm(value) && (() => {
+            const term = termData(value);
+            return term.kind === "position" && term.path.length === 1 && term.path[0] === node.name && term.measure === "value";
+          })();
+          const item = isAccumulator(operation.left) && isElement(operation.right) ? operation.right
+            : isAccumulator(operation.right) && isElement(operation.left) ? operation.left : undefined;
+          const bound = integralBounds(array as AnySchema, "length").upper;
+          if (item !== undefined && bound !== undefined && Number.isSafeInteger(bound) && bound >= 0) {
+            const itemBound = this.numberMagnitude(item, inner);
+            this.localMagnitudes.set(node.accumulator, initialBound + BigInt(bound) * itemBound);
+          }
         }
         const body = this.value(node.body, inner, false, node.output as AnySchema);
         const outerSelf = this.selfSchema;
@@ -797,6 +887,7 @@ export class Compiler {
         const guarded = (rest: string) => checks.length === 0 ? rest : `IF (${checks.join(" /\\ ")}) THEN ${rest} ELSE (CHOOSE refused \\in {} : TRUE)`;
         return `(LET RECURSIVE ${operator}(_, _) ${operator}(${accumulator}, ${index}) == ${guarded(`IF (${index} > Len(${sequence})) THEN ${accumulator} ELSE ${operator}(${body}, (${index} + 1))`)} IN ${operator}(${initial}, 1))`;
       } finally {
+        for (const [name, magnitude] of magnitudes) if (magnitude === undefined) this.localMagnitudes.delete(name); else this.localMagnitudes.set(name, magnitude);
         for (const [name, outer] of outers) if (outer === undefined) this.locals.delete(name); else this.locals.set(name, outer);
       }
     }
@@ -817,13 +908,22 @@ export class Compiler {
         return `Append(${this.value(node.left, names)}, ${this.value(node.right, names, false, array.element as AnySchema)})`;
       }
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
-      // so that TLA+ computes only what TypeScript computes: TLC reads 32 bits, inside the 53 a number holds exactly.
+      // so that TLA+ computes only what TypeScript computes; guard unsafe number intermediates.
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
-      if (symbol !== undefined && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+      const numbers = this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
+      const bigints = this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
+      if (symbol !== undefined && (numbers || bigints)) {
         // A negative literal is written in parentheses: TLA+ gives a prefix minus and `*` no order (`x * -2` is a precedence conflict).
-        return `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
+        const expression = `(${signed(this.value(node.left, names))} ${symbol} ${signed(this.value(node.right, names))})`;
+        if (numbers && (this.checkedArithmetic || this.requireSafeArithmetic) && this.operationMagnitude(node.operator, node.left, node.right, names) > 9007199254740991n) {
+          if (this.requireSafeArithmetic) throw new SpecificationError("Inductive proof cannot establish that every intermediate number operation stays within JavaScript's safe integer range");
+          const result = `arithmetic${this.next++}`;
+          return `(LET ${result} == ${expression} IN IF ${result} >= -9007199254740991 /\\ ${result} <= 9007199254740991 THEN ${result} ELSE (CHOOSE refused \\in {} : TRUE))`;
+        }
+        return expression;
       }
-      if (node.operator === "divide" && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names)) {
+      if (node.operator === "divide" && (numbers || bigints)) {
+        if (this.requireSafeArithmetic) throw new SpecificationError("Inductive proof cannot establish that integer division is exact and nonzero");
         // JavaScript divides to a fraction (7 / 2 is 3.5), which no integer holds, so only an exact quotient is written and TLC meets the rest as an
         // empty CHOOSE. `\div` floors and takes a negative divisor; a zero divisor is an evaluation error in TLC as `Division by zero` is a throw in TypeScript.
         const left = signed(this.value(node.left, names)), right = signed(this.value(node.right, names));
@@ -845,14 +945,14 @@ export class Compiler {
       return tlaString(folded);
     }
     if (typeof value === "boolean") return String(value).toUpperCase();
-    if (typeof value === "bigint") return tlaInteger(value);
+    if (typeof value === "bigint") return this.integer(value);
     // -0 and 0 are one integer to TLA+: a rule compares them as equal, so as an operand of a comparison it is written as 0 (not as the constant of `hasKey` or `includes`, which compare exactly). `deepEqual` tells them apart in an array or a record
     // and where a state is compared with the one before, so there a translation could not keep both.
     if (typeof value === "number" && Object.is(value, -0)) {
       if (this.nested > 0 || this.reading === 0) throw new SpecificationError("TLA+ translation cannot write negative zero except as an operand of a comparison: TLA+ has one zero, and TypeScript tells -0 from 0 inside an array or a record and when it compares a state with the one before");
       return "0";
     }
-    if (typeof value === "number" && Number.isSafeInteger(value)) return tlaInteger(value);
+    if (typeof value === "number" && Number.isSafeInteger(value)) return this.integer(value);
     if (Array.isArray(value)) {
       const element = result ? undefined : elementTarget(target);
       return `<<${value.map(item => this.value(item, names, false, element)).join(", ")}>>`;
@@ -918,7 +1018,7 @@ export class Compiler {
   private decimalValue(operand: unknown, names: Names): { scale: number; text: (at: number) => string } | undefined {
     if (isDecimal(operand)) {
       const digits = digitsOf(operand);
-      return digits === undefined ? undefined : { scale: digits.places, text: at => tlaInteger(unitsAt(digits, at)!) };
+      return digits === undefined ? undefined : { scale: digits.places, text: at => this.integer(unitsAt(digits, at)!) };
     }
     const node = nodeOf(operand);
     if (node?.kind === "operation" && node.operator === "round") return this.roundedValue(node, names);
@@ -930,7 +1030,7 @@ export class Compiler {
         const scale = left.scale + right.scale;
         return { scale, text: at => {
           const product = `(${signed(left.text(left.scale))} * ${signed(right.text(right.scale))})`;
-          return at === scale ? product : `(${tlaInteger(10n ** BigInt(at - scale))} * ${product})`;
+          return at === scale ? product : `(${this.integer(10n ** BigInt(at - scale))} * ${product})`;
         } };
       }
       const symbol = node.operator === "add" ? "+" : "-";
@@ -954,15 +1054,15 @@ export class Compiler {
   // other in `%`, and TypeScript's Rational keeps its denominator positive). A zero divisor, as a Rational refuses it, is an evaluation error in TLC.
   private roundedValue(node: { readonly left: unknown; readonly right: unknown; readonly mode?: string }, names: Names): { scale: number; text: (at: number) => string } {
     const scale = node.right as number, mode = node.mode ?? "half-even";
-    // 10^10 is past TLC's 32 bits, so a larger scale is refused here, before a power of ten is built that a very large scale would make a RangeError.
-    if (scale >= 10) throw new SpecificationError(`TLA+ translation cannot round to ${scale} places: 10^${scale} is past the integers TLC reads (32 bits)`);
+    // Bound powers of ten before exponentiation to avoid huge allocations.
+    if (scale >= (this.proving ? 10 : 19)) throw new SpecificationError(`TLA+ translation cannot round to ${scale} places: 10^${scale} is outside the signed 64-bit literal range`);
     const exact = (operand: unknown): { scale: number; text: string } => {
       const decimal = this.decimalValue(operand, names);
       if (decimal !== undefined) return { scale: decimal.scale, text: decimal.text(decimal.scale) };
       if (this.wholeNumber(operand, names)) return { scale: 0, text: this.value(operand, names) };
       throw new SpecificationError("TLA+ translation cannot preserve round of anything but a whole number or a decimal of a known scale, or the quotient of two such");
     };
-    const times = (text: string, places: number) => places === 0 ? signed(text) : `(${tlaInteger(10n ** BigInt(places))} * ${signed(text)})`;
+    const times = (text: string, places: number) => places === 0 ? signed(text) : `(${this.integer(10n ** BigInt(places))} * ${signed(text)})`;
     const inner = nodeOf(node.left);
     let numerator: string, denominator: string;
     if (inner?.kind === "operation" && inner.operator === "quotient") {
@@ -972,7 +1072,7 @@ export class Compiler {
     } else {
       const value = exact(node.left);
       numerator = times(value.text, scale);
-      denominator = tlaInteger(10n ** BigInt(value.scale));
+      denominator = this.integer(10n ** BigInt(value.scale));
     }
     const [n, d, a, b, q, r] = ["n", "d", "a", "b", "q", "r"].map(name => `${name}${this.next++}`);
     const up = `(IF ${a} >= 0 THEN (${q} + 1) ELSE ${q})`, down = `(IF ${a} >= 0 THEN ${q} ELSE (${q} + 1))`;
@@ -981,7 +1081,7 @@ export class Compiler {
       : `(IF (2 * ${r}) < ${b} THEN ${q} ELSE (IF (2 * ${r}) > ${b} THEN (${q} + 1) ELSE ${tie}))`;
     const text = `(LET ${n} == ${numerator} IN LET ${d} == ${denominator} IN LET ${a} == (IF ${d} < 0 THEN (0 - ${n}) ELSE ${n}) IN LET ${b} == (IF ${d} < 0 THEN (0 - ${d}) ELSE ${d}) IN `
       + `LET ${q} == (${a} \\div ${b}) IN LET ${r} == (${a} % ${b}) IN (IF ${r} = 0 THEN ${q} ELSE ${chosen}))`;
-    return { scale, text: at => at === scale ? text : `(${tlaInteger(10n ** BigInt(at - scale))} * ${text})` };
+    return { scale, text: at => at === scale ? text : `(${this.integer(10n ** BigInt(at - scale))} * ${text})` };
   }
 
   // Whether an operand is a whole number of the kind `number` holds: an integer field or constant, a length, a linear term of
@@ -997,6 +1097,68 @@ export class Compiler {
     const node = nodeOf(operand);
     if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply" || node.operator === "divide") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
+    return false;
+  }
+
+  // Keep the existing renderer's text for arithmetic that cannot exceed the
+  // safe number range. Otherwise guard every intermediate operation, even if
+  // its final result would return to the range (e.g. x*x - x*x).
+  private readonly localMagnitudes = new Map<string, bigint>();
+
+  private numberMagnitude(value: unknown, names: Names): bigint {
+    const unknown = 9007199254740992n;
+    const abs = (n: bigint) => n < 0n ? -n : n;
+    if (typeof value === "number" && Number.isSafeInteger(value)) return abs(BigInt(value));
+    if (isTerm(value)) {
+      const data = termData(value);
+      if (data.kind !== "position") return unknown;
+      if (data.path.length === 1 && data.measure === "value" && names.has(data.path[0]!)) {
+        const magnitude = this.localMagnitudes.get(data.path[0]!);
+        if (magnitude !== undefined) return magnitude;
+      }
+      const schema = this.schemaRead(data.path, names);
+      if (!schema) return unknown;
+      if (schema.kind === "literal") {
+        const literal = (schema as unknown as { value: unknown }).value;
+        return typeof literal === "number" && Number.isSafeInteger(literal) ? abs(BigInt(literal)) : unknown;
+      }
+      if (data.measure !== "length" && schema.kind !== "integer") return unknown;
+      const { lower, upper } = integralBounds(schema, data.measure);
+      if (!Number.isSafeInteger(lower) || upper === undefined || !Number.isSafeInteger(upper)) return unknown;
+      return BigInt(Math.max(Math.abs(lower), Math.abs(upper)));
+    }
+    const node = nodeOf(value);
+    if (node?.kind === "operation") return this.operationMagnitude(node.operator, node.left, node.right, names);
+    if (node?.kind === "choose") {
+      const yes = this.numberMagnitude(node.yes, names), no = this.numberMagnitude(node.no, names);
+      return yes > no ? yes : no;
+    }
+    return unknown;
+  }
+
+  private operationMagnitude(operator: string, left: unknown, right: unknown, names: Names): bigint {
+    const a = this.numberMagnitude(left, names), b = this.numberMagnitude(right, names);
+    if (operator === "add" || operator === "subtract") return a + b;
+    if (operator === "multiply") return a * b;
+    if (operator === "divide") return a; // only exact division by a nonzero integer
+    return 9007199254740992n;
+  }
+
+  // BigInt arithmetic must never be silently mixed with numbers. Unlike
+  // number arithmetic its intermediate values need not fit the safe range.
+  private wholeBigInt(operand: unknown, names: Names): boolean {
+    if (typeof operand === "bigint") return true;
+    const bigintSchema = (schema: AnySchema | undefined) =>
+      schema?.kind === "int64" || schema?.kind === "literal" && typeof (schema as unknown as { value: unknown }).value === "bigint";
+    if (isTerm(operand)) {
+      const data = termData(operand);
+      if (data.kind === "linear") return false;
+      if (data.kind === "at") return !partsOfMeasureLength(data.measure) && bigintSchema(this.atLeaf(data, names));
+      return data.measure === "value" && bigintSchema(this.schemaRead(data.path, names));
+    }
+    const node = nodeOf(operand);
+    if (node?.kind === "operation") return ["add", "subtract", "multiply", "divide"].includes(node.operator) && this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
+    if (node?.kind === "choose") return this.wholeBigInt(node.yes, names) && this.wholeBigInt(node.no, names);
     return false;
   }
 
@@ -1276,19 +1438,19 @@ export class Compiler {
 
   // An operand counted in units: its scale, whether it is a decimal (or a number with places), and how it is written at a finer scale.
   private unitsOf(operand: unknown, names: Names): { scale: number; decimal: boolean; text: (scale: number) => string } | undefined {
-    const scaled = (text: string, scale: number) => (at: number) => at === scale ? text : `(${tlaInteger(10 ** (at - scale))} * ${text})`;
+    const scaled = (text: string, scale: number) => (at: number) => at === scale ? text : `(${this.integer(10n ** BigInt(at - scale))} * ${text})`;
     const constant = digitsOf(operand);
     if (constant !== undefined && !isTerm(operand)) {
-      return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, text: at => tlaInteger(unitsAt(constant, at)!) };
+      return { scale: constant.places, decimal: isDecimal(operand) || constant.places > 0, text: at => this.integer(unitsAt(constant, at)!) };
     }
     if (!isTerm(operand)) return undefined;
     const data = termData(operand);
-    if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names)) ? { scale: 0, decimal: false, text: scale => `(${tlaInteger(10 ** scale)} * ${this.atParts(data, names).text})` } : undefined;
+    if (data.kind === "at") return partsOfMeasureLength(data.measure) || this.wholeSchema(this.atLeaf(data, names)) ? { scale: 0, decimal: false, text: scale => `(${this.integer(10n ** BigInt(scale))} * ${this.atParts(data, names).text})` } : undefined;
     const positionScale = (path: readonly string[], measure: string): { scale: number; decimal: boolean } | undefined => {
       if (measure === "length") return { scale: 0, decimal: false };
       const schema = this.schemaRead(path, names);
       if (schema === undefined && this.decimals) throw new SpecificationError(`TLA+ translation cannot tell the scale of ${["$", ...path].join(".")}, and the machine holds decimals: a decimal there would be compared in the wrong units`);
-      if (schema?.kind === "integer" || schema?.kind === "int64") return { scale: 0, decimal: false };
+      if (schema?.kind === "integer") return { scale: 0, decimal: false };
       if (schema?.kind === "decimal") {
         const scale = (schema as unknown as { scale: number | undefined }).scale;
         return scale === undefined ? undefined : { scale, decimal: true };
@@ -1309,8 +1471,8 @@ export class Compiler {
       text: at => `(${[...parts.map(({ part, found }) => {
         const weight = BigInt(part.coefficient as number) * 10n ** BigInt(at - found!.scale);
         const value = this.position(part.path, part.measure, names);
-        return weight === 1n ? value : `(${tlaInteger(weight)} * ${value})`;
-      }), tlaInteger(unitsAt(offset, at)!)].join(" + ")})`,
+        return weight === 1n ? value : `(${this.integer(weight)} * ${value})`;
+      }), this.integer(unitsAt(offset, at)!)].join(" + ")})`,
     };
   }
 
@@ -1341,6 +1503,8 @@ export class Compiler {
       if (kinds.some(kind => kind !== first || !(first === "integer" || (!this.proving && (first === "text" || first === "boolean"))))) {
         throw new SpecificationError(`TLA+ translation cannot order ${left ?? "a value"} with ${right ?? "a value"} by ${rule.operator}: it orders integers, strings, enums and booleans of one kind. Compare with == or !=`);
       }
+      if (first === "boolean" && (left === undefined || right === undefined))
+        throw new SpecificationError("TLA+ translation cannot order a Boolean with an operand whose field kind is unknown or absent");
       if (first === "text" || first === "boolean") order = first;
     }
     const sequenceOrRecord = (kind: string | undefined) => kind === "array" || kind === "object" || kind === "variants";
@@ -1411,11 +1575,11 @@ export class Compiler {
     if (data.kind === "at") return this.atParts(data, names).text;
     if (data.kind === "linear") {
       if (!Number.isSafeInteger(data.constant)) throw new SpecificationError("TLA+ translation requires integer arithmetic");
-      const constant = tlaInteger(data.constant as number);
+      const constant = this.integer(data.constant as number);
       const parts = data.parts.map(part => {
         if (!Number.isSafeInteger(part.coefficient)) throw new SpecificationError("TLA+ translation requires integer coefficients");
         const value = this.position(part.path, part.measure, names);
-        return part.coefficient === 1 ? value : `(${tlaInteger(part.coefficient as number)} * ${value})`;
+        return part.coefficient === 1 ? value : `(${this.integer(part.coefficient as number)} * ${value})`;
       });
       return `(${[...parts, constant].join(" + ")})`;
     }
@@ -1521,9 +1685,9 @@ function fieldTarget(schema: AnySchema | undefined, key: string, literal: Record
   return undefined;
 }
 
-// TLC reads integers of 32 bits only.
+// Signed 64-bit literals; the checker uses wider intermediate arithmetic.
 function tlaInteger(value: number | bigint): string {
-  if (value >= 2147483648 || value <= -2147483649) throw new SpecificationError(`TLA+ translation cannot represent the integer ${value}: TLC reads integers from -2147483648 to 2147483647. Narrow the range of the field, or check the machine with checkMachine`);
+  if (BigInt(value) > 9223372036854775807n || BigInt(value) < -9223372036854775808n) throw new SpecificationError(`TLA+ translation cannot represent the integer ${value}: the supported range is -9223372036854775808 to 9223372036854775807. Narrow the range of the field, or check the machine with checkMachine`);
   return String(value);
 }
 

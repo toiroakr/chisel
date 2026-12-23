@@ -30,11 +30,11 @@ partial def valEq : Val → Val → Bool
   | .obj fs, .obj gs => fs.length == gs.length && fs.all fun (k, v) => match lookup gs k with | some w => valEq v w | none => false
   | _, _ => false
 
-/-- What the model says of a vector, and what chisel and (where the translator wrote the rule) tla-ts say. -/
+/-- What the model says of a vector, and what chisel and (where the translator wrote the rule) Manyan say. -/
 structure Verdict where
   model : Bool
   chisel : Bool
-  /-- The model of TLA+ on the translated rule, and tla-ts on the text the translator wrote (`none` where TLC refuses). -/
+  /-- The model of TLA+ on the translated rule, and Manyan on the text the translator wrote (`none` where Manyan cannot evaluate). -/
   tla : Option (Option Bool × Option Bool)
 
 /-- A vector of an expression: chisel's `interpret` gave a value or threw (`failed`), and the model gives `some` value or `none`. -/
@@ -577,11 +577,11 @@ def main (args : List String) : IO UInt32 := do
           IO.println s!"vector {i}: the model says {verdict.model}, chisel says {verdict.chisel}: {v.compress}"
       match verdict.tla with
       | none => pure ()
-      | some (modelTla, tlaTs) =>
+      | some (modelTla, manyan) =>
         compared := compared + 1
-        -- Where the model defines the formula, tla-ts must answer it alike. Where the model leaves it undefined (TLC refuses to
-        -- compare values of two kinds), tla-ts may refuse or be lenient, but an answer it gives must be what chisel computes.
-        let agrees := match modelTla, tlaTs with
+        -- Where the model defines the formula, Manyan must answer it alike. Where the model leaves it undefined (TLC refuses to
+        -- compare values of two kinds), Manyan may refuse or be lenient, but an answer it gives must be what chisel computes.
+        let agrees := match modelTla, manyan with
           | some a, some b => a == b
           | some _, none => false
           | none, some b => b == verdict.chisel
@@ -589,10 +589,10 @@ def main (args : List String) : IO UInt32 := do
         if !agrees then
           badTla := badTla + 1
           if badTla ≤ 10 then
-            IO.println s!"vector {i}: the model of TLA+ says {modelTla}, tla-ts says {tlaTs}: {v.compress}"
-        if agrees && modelTla.isNone && tlaTs.isSome then lenient := lenient + 1
+            IO.println s!"vector {i}: the model of TLA+ says {modelTla}, Manyan says {manyan}: {v.compress}"
+        if agrees && modelTla.isNone && manyan.isSome then lenient := lenient + 1
     | .error e =>
       undecodable := undecodable + 1
       if undecodable ≤ 5 then IO.println s!"vector {i} cannot be read: {e}"
-  IO.println s!"{vectors.size} vectors, {bad} differ from chisel; {compared} translated, {badTla} differ from tla-ts ({lenient} where the model leaves the formula undefined and tla-ts answers what chisel does); {undecodable} cannot be read"
+  IO.println s!"{vectors.size} vectors, {bad} differ from chisel; {compared} translated, {badTla} differ from Manyan ({lenient} where the model leaves the formula undefined and Manyan answers what chisel does); {undecodable} cannot be read"
   pure (if bad == 0 && badTla == 0 && undecodable == 0 && vectors.size > 0 then 0 else 1)

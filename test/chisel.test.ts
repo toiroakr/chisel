@@ -159,11 +159,11 @@ describe("chisel", () => {
 
 describe("effects as the only vocabulary of side effects", () => {
   it("does not accept a dependsOn list on a behavior", () => {
-    // @ts-expect-error effects already name every effect a behavior may emit
     behavior("publish", {
       input: Input,
       result: Result,
       effects: Effect,
+      // @ts-expect-error effects already name every effect a behavior may emit
       dependsOn: ["notify"],
     });
   });

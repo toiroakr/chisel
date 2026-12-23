@@ -30,7 +30,7 @@ export type { Claim, Evidence, Explanation, Goal, LawExample, ExampleOptions, Se
 export { scenario, ScenarioFailure } from "./scenario.js";
 export type { Scenario } from "./scenario.js";
 export { toTla, checkMachineTla, checkInterleavingsTla, proveMachine } from "./tla.js";
-export type { TlaModule, InductiveProof } from "./tla.js";
+export type { TlaModule, InductiveProof, InductiveOptions } from "./tla.js";
 export type { InductionCounterexample, LeanMachineOptions, LeanMachineProof, LeanObligation } from "./lean-machine.js";
 export { proveEquivalent, proveProperty } from "./lean-prove.js";
 export type { LeanOptions, LeanProofResult, Property, PropertyResult } from "./lean-prove.js";
