@@ -128,3 +128,13 @@ describe("model-check --sample-starts", () => {
     expect((await run("--sample-starts", "2", "--engine", "tla")).exitCode).toBe(1);
   });
 });
+
+it("collects an initially broken Always law before a longer successor witness", () => {
+  const machine = c.machine("initial always", {
+    state: c.boolean(), command: c.boolean(), initial: [false],
+    update: state => ({ state }),
+  });
+  const report = v.checkMachine(v.specifyMachine(machine, { liveness: [v.always<boolean>("never false", state => state.$eq(true))] }),
+    { counterexamples: "each law" });
+  expect(report.counterexamples).toMatchObject([{ reason: "Always never false broken: it does not hold after these commands, which is a finite run, so there is no loop", commands: [] }]);
+});

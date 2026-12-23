@@ -643,7 +643,9 @@ describe("chisel machines", () => {
     const { interference } = await import("./fixtures/interleave-external.spec.js");
     const { checkInterleavings } = await import("../src/verification.js");
     const expected = checkInterleavings(interference, { ...interference.interleavings!, faults: false });
-    expect(actual).toMatchObject(expected);
+    expect(actual).toMatchObject({ ...expected, faults: false });
+    expect(stdoutOf(await run(["model-check", file, "--no-faults"]))).toContain("interference (interleavings): held");
+    expect(stdoutOf(await run(["model-check", file, "--no-faults"]))).toContain("no effect was failed and no process died (--no-faults)");
   });
 
   it.each(["native", "tla"])("checks declared external writes with %s", async engine => {

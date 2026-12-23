@@ -202,8 +202,12 @@ export function choose<Yes, No = Yes>(condition: boolean | Rule | Is | Term<bool
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Term<boolean> | Expression<Rule | boolean>, yes: Yes, no: No): Chosen<Yes | No>;
 export function choose(given: boolean | Rule | Is | Term<boolean> | Expression<Rule | boolean>, yes: unknown, no: unknown): unknown {
   const condition = typeof given === "object" && given !== null && IS in given ? (given as Is)[IS](selfTerm()) : given;
-  const settled = isTerm(condition) ? compare("==", condition, true) : nodeOf(condition) === undefined ? condition as boolean | Rule : choiceAsCondition(condition);
-  return typeof settled === "boolean" ? settled ? yes : no : expression({ kind: "choose", condition: conditionGiven("choose", settled), yes, no });
+  const wasChoice = nodeOf(condition) !== undefined;
+  const settled = isTerm(condition) ? compare("==", condition, true) : wasChoice ? choiceAsCondition(condition) : condition as boolean | Rule;
+  // A choice is typed as comparison-capable even where its two condition branches settle alike. Keep that interface instead of returning a primitive branch.
+  return typeof settled === "boolean"
+    ? wasChoice ? expression({ kind: "choose", condition: { kind: "compare", left: settled, operator: "==", right: true }, yes, no }) : settled ? yes : no
+    : expression({ kind: "choose", condition: conditionGiven("choose", settled), yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
 // left as the node it is, no rule would hold of it and every run would take the `no` branch without a word. Anything else a condition cannot be refuses here,

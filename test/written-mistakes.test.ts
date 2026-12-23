@@ -283,3 +283,13 @@ describe("a value of another kind handed to an entry point", () => {
     expect((await c.check(specification)).verdict).toBeTypeOf("string");
   });
 });
+
+it("validates a shared rule graph once per object while still rejecting cycles", () => {
+  const flag = v.selfTerm<boolean>().$eq(true);
+  let shared: c.Rule = flag;
+  for (let depth = 0; depth < 30; depth++) shared = { kind: "and", rules: [shared, shared] };
+  expect(() => c.and(shared)).not.toThrow();
+  const cyclic: { kind: "not"; rule?: c.Rule } = { kind: "not" };
+  cyclic.rule = cyclic as c.Rule;
+  expect(() => c.and(cyclic as c.Rule)).toThrow("and takes a condition");
+});

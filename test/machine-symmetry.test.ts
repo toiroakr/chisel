@@ -111,6 +111,22 @@ describe("a declared symmetry", () => {
     const names = ["A", "B", "C"];
     expect(v.checkMachine(deploy(names, { symmetry: symmetric(names) }), { fingerprint: true, maxStates: 100000 })).toMatchObject({ status: "held", states: 192 });
   });
+
+  it("checks symmetry with the selected successful-only fault mode", () => {
+    const names = ["A", "B"] as const;
+    const State = c.object({ done: c.object({ A: c.boolean(), B: c.boolean() }) });
+    type State = c.Infer<typeof State>;
+    const Command = c.object({ table: c.enum(names) });
+    const machine = c.machine("effectful symmetry", {
+      state: State, command: Command, initial: [{ done: { A: false, B: false } }],
+      update: (state, command) => ({ effects: [c.effect<State>("write", { done: {
+        A: c.choose(command.table.$eq("A"), true, state.done.A),
+        B: c.choose(command.table.$eq("B"), true, state.done.B),
+      } }, { failure: state })] }),
+    });
+    const specification = v.specifyMachine(machine, { symmetry: [{ names, keys: ["done"], commands: ["table"] }] });
+    expect(v.checkMachine(specification, { faults: false, maxOutcomes: 1 })).toMatchObject({ status: "held", faults: false });
+  });
 });
 
 const deepEqualJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);

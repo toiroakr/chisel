@@ -48,6 +48,15 @@ describe("a value chosen with choose, compared", () => {
     expect(scopes.map(scope => holds(status.$lte(5), scope))).toStrictEqual([false, true, false, true]);
   });
 
+  it("keeps the comparison interface when a chosen condition settles", () => {
+    const term = selfTerm<{ on: boolean }>();
+    const settled = c.choose(term.on.$eq(true), false, false);
+    const value = c.cond<number>([[settled, 1]], 2);
+    same<typeof value, Chosen<number>>(true);
+    const rule = value.$eq(2);
+    expect([holds(rule, { on: false }), holds(rule, { on: true })]).toStrictEqual([true, true]);
+  });
+
   it("is still a rule where every branch is a value written there", () => {
     const term = selfTerm<{ on: boolean }>();
     const never = c.choose(term.on, 1, 2).$gt(5);

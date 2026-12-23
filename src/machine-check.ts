@@ -720,6 +720,14 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     return { commands: [...path.commands, command], steps: [...path.steps, ...steps] };
   };
   let incomplete: string | undefined;
+  const knownAt = (rule: unknown, node: number): boolean | undefined => {
+    try { return checks(rule, stateAt(node)); }
+    catch (error) {
+      if (!(error instanceof EvaluationLimit)) throw error;
+      incomplete ??= error.message;
+      return undefined;
+    }
+  };
   // With `counterexamples`: the runs found, and what each was found for (a law, or a law and what broke it), so the same is not listed twice.
   const collected: MachineTrace<State, Command>[] = [];
   const told = new Map<string, (readonly unknown[])[]>();
@@ -813,6 +821,17 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   };
   let stopped = false;
   const symmetricLaws = [...specification.invariants, ...specification.reaches, ...specification.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: specification.terminal }]];
+  if (liveness) {
+    const initiallyBad = alwaysFormulas.flatMap(formula => Array.from({ length: queue.length }, (_, node) => node).flatMap(node =>
+      queue.parent(node) === undefined && knownAt(formula.holds, node) === false ? [{ name: formula.name, node }] : []));
+    if (collecting) {
+      for (const bad of initiallyBad) collect(`always ${bad.name}`, [stateAt(bad.node)], () => ({ start: startOf(bad.node), ...pathTo(bad.node), reason: alwaysBroken(bad.name) }));
+    } else if (initiallyBad[0] !== undefined) {
+      const bad = initiallyBad[0];
+      return { status: "broken", states: stateCount, transitions,
+        counterexample: { start: startOf(bad.node), ...pathTo(bad.node), reason: alwaysBroken(bad.name) }, ...reachedOf(false) };
+    }
+  }
   for (let index = 0; index < queue.length; index++) {
     if (index % 256 === 0) {
       const over = memoryStop(index);
@@ -828,7 +847,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
       const tagOfCommand = (command: Command) => tagOf(specification.machine.command as never, command);
       const unsymmetric = symmetries.tested.map(permutation => lawGap(symmetries, symmetricLaws, current, permutation)).find(found => found !== undefined);
       const gap = unsymmetric !== undefined ? `The declared symmetry does not hold: ${unsymmetric}` :
-        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits }, current, commandList);
+        updateGap(symmetries, specification.machine, { laws: symmetricLaws, transitions: specification.transitions, requires: specification.requires, tagOf: tagOfCommand, limits, faults }, current, commandList);
       if (gap !== undefined) return { status: "undetermined", states: stateCount, transitions, reason: gap, ...reachedOf(false) };
     }
     if (!liveness) queue.release(index);
@@ -950,35 +969,23 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     }
   }
   if (liveness) {
-    const known = (rule: unknown, node: number): boolean | undefined => {
-      try { return checks(rule, queue.state(node)); }
-      catch (error) {
-        if (!(error instanceof EvaluationLimit)) throw error;
-        incomplete ??= error.message;
-        return undefined;
-      }
-    };
     const fair = specification.fair ?? [];
     const strongFair = specification.strongFair ?? [];
     if (commands.exhaustive) {
       const unknown = [...fair, ...strongFair].find(tag => !commandList.some(command => nameOf(command) === tag));
       if (unknown !== undefined) throw new SpecificationError(`Machine ${specification.name} declares no command ${unknown}`);
     }
-    // A state breaking `always` is a finite run, found whether or not every command could be listed.
-    const initiallyBad = alwaysFormulas.flatMap(formula => Array.from({ length: queue.length }, (_, node) => node).flatMap(node => queue.parent(node) === undefined && known(formula.holds, node) === false ? [{ name: formula.name, node }] : []));
-    const initialBad = initiallyBad[0];
-    if (collecting) for (const bad of initiallyBad) collect(`always ${bad.name}`, [queue.state(bad.node)], () => ({ start: startOf(bad.node), ...pathTo(bad.node), reason: alwaysBroken(bad.name) }));
-    const early = collecting ? undefined : initialBad ? { name: initialBad.name, found: { start: startOf(initialBad.node), ...pathTo(initialBad.node) } } : brokenAlways;
-    if (early) return { status: "broken", states: stateCount, transitions,
-      counterexample: { ...early.found, reason: alwaysBroken(early.name) }, ...reachedOf(false) };
+    // A state breaking `always` is a finite run. Initial states were collected before successors so their zero-command witnesses stay shortest.
+    if (!collecting && brokenAlways) return { status: "broken", states: stateCount, transitions,
+      counterexample: { ...brokenAlways.found, reason: alwaysBroken(brokenAlways.name) }, ...reachedOf(false) };
     for (const property of specification.liveness) {
       if (property.kind === "always") continue;
       if (!commands.exhaustive) continue;
       const condition = property.kind === "leadsTo" ? property.conclusion : property.holds;
       const nodes = Array.from({ length: queue.length }, (_, node) => node);
       const initial = (node: number) => queue.parent(node) === undefined;
-      const premise = property.kind === "leadsTo" ? nodes.map(node => known(property.premise, node) === true) : nodes.map(initial);
-      const avoided = nodes.map(node => known(condition, node) === false);
+      const premise = property.kind === "leadsTo" ? nodes.map(node => knownAt(property.premise, node) === true) : nodes.map(initial);
+      const avoided = nodes.map(node => knownAt(condition, node) === false);
       const search = (fair: readonly string[], strong: readonly string[]) =>
         findLasso({ edges: graph, unread: unreadNodes, fair, strong, premise, avoided, anywhere: property.kind === "infinitelyOften" });
       const lasso = search(fair, strongFair);
@@ -1216,7 +1223,8 @@ function judged<State, Command>(original: MachineSpecification<State, Command>, 
   const reason = checked.status === "held" ? "The original was not searched to the end, so the two cannot be compared" : checked.reason ?? "The search was cut off";
   // Sampling does not read what a machine may rest in, which only the exhaustive search checks.
   const { terminal: _terminal, ...sampledSpecification } = mutant;
-  const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit } });
+  const sampled = simulateMachine(sampledSpecification, { ...options.maxCommands === undefined ? {} : { maxCommands: options.maxCommands }, ...options.domainLimit === undefined ? {} : { domainLimit: options.domainLimit },
+    ...options.faults === false ? { faultRate: 0 } : {} });
   if (sampled.status === "broken" && sampled.counterexample !== undefined) return { description, status: "killed", reason: sampled.counterexample.reason, counterexample: sampled.counterexample };
   return { description, status: "undetermined", reason: `${reason}; not killed in ${sampled.runs} runs`, runs: sampled.runs };
 }

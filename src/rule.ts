@@ -317,18 +317,28 @@ function quantified(
   }
 }
 
-function validRule(value: unknown, ancestors: object[] = []): value is Rule {
-  if (!value || typeof value !== "object" || ancestors.includes(value)) return false;
-  const r = value as Record<string, unknown>;
-  const nested = (part: unknown) => validRule(part, [...ancestors, value]);
-  switch (r.kind) {
-    case "compare": return Object.values(OPERATORS).includes(r.operator as Operator) && "left" in r && "right" in r;
-    case "relation": return ["startsWith", "endsWith", "contains", "hasKey", "includes"].includes(r.relation as string) && isTerm(r.subject) && "other" in r;
-    case "and": case "or": return Array.isArray(r.rules) && r.rules.every(nested);
-    case "not": return nested(r.rule);
-    case "all": case "any": return isTerm(r.of) && typeof r.element === "string" && nested(r.each);
-    default: return false;
-  }
+function validRule(value: unknown): value is Rule {
+  const active = new Set<object>();
+  const completed = new Set<object>();
+  const visit = (part: unknown): boolean => {
+    if (!part || typeof part !== "object" || active.has(part)) return false;
+    if (completed.has(part)) return true;
+    active.add(part);
+    const r = part as Record<string, unknown>;
+    let valid: boolean;
+    switch (r.kind) {
+      case "compare": valid = Object.values(OPERATORS).includes(r.operator as Operator) && "left" in r && "right" in r; break;
+      case "relation": valid = ["startsWith", "endsWith", "contains", "hasKey", "includes"].includes(r.relation as string) && isTerm(r.subject) && "other" in r; break;
+      case "and": case "or": valid = Array.isArray(r.rules) && r.rules.every(visit); break;
+      case "not": valid = visit(r.rule); break;
+      case "all": case "any": valid = isTerm(r.of) && typeof r.element === "string" && visit(r.each); break;
+      default: valid = false;
+    }
+    active.delete(part);
+    if (valid) completed.add(part);
+    return valid;
+  };
+  return visit(value);
 }
 
 // A boolean field as it stands is the condition that it is true. Anything else that is no rule is refused where it is written: held as a rule, it never holds.

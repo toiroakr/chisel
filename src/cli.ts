@@ -762,10 +762,14 @@ const modelCheckCommand = defineCommand({
             incomplete.push(`${declaration.name} (${checked.mutants?.length ?? 0} tried, ${unknown} undetermined, ${omitted} omitted)`);
           }
         }
+        const interleavingOptions = declaration.interleavings === undefined ? undefined : {
+          ...declaration.interleavings, ...(args.noFaults ? { faults: false as const } : {}),
+          ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
+          ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
+        };
         return [{ name: declaration.name, ...checked },
-          ...(declaration.interleavings === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
-            ...checkInterleavings(declaration, { ...declaration.interleavings, ...(args.noFaults ? { faults: false } : {}), ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
-              ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }) }) }])];
+          ...(interleavingOptions === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
+            ...checkInterleavings(declaration, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}) }])];
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
