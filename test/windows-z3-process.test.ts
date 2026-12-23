@@ -7,12 +7,16 @@ import { executeZ3 } from "../src/smt-machine.js";
 import { runIsolated } from "../src/isolated.js";
 
 const binary = process.env.CHISEL_TEST_Z3_FIXTURE;
+function fixtureBinary(): string {
+  if (!binary) throw new Error("CHISEL_TEST_Z3_FIXTURE must be set");
+  return binary;
+}
 
 describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver process lifecycle", () => {
   it.each(["extra", "stderr", "exit"])("rejects malformed/error response: %s", async mode => {
     vi.stubEnv("CHISEL_TEST_Z3_FIXTURE_MODE", mode);
     try {
-      await expect(executeZ3({ binary, query: "(assert true)", timeout: 5000 })).rejects.toThrow();
+      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 5000 })).rejects.toThrow();
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -42,7 +46,7 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
 
   it("terminates the solver at the proof deadline", async () => {
     await withHangingSolver(async marker => {
-      await expect(executeZ3({ binary, query: "(assert true)", timeout: 2000 })).rejects.toThrow();
+      await expect(executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 2000 })).rejects.toThrow();
       await assertExited(marker);
     });
   }, 10000);
@@ -50,7 +54,7 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
   it("terminates the solver on explicit abort", async () => {
     await withHangingSolver(async marker => {
       const abort = new AbortController();
-      const result = executeZ3({ binary, query: "(assert true)", timeout: 30000 }, abort.signal);
+      const result = executeZ3({ binary: fixtureBinary(), query: "(assert true)", timeout: 30000 }, abort.signal);
       const rejected = expect(result).rejects.toThrow();
       try {
         await vi.waitFor(async () => expect(Number(await readFile(marker, "utf8"))).toBeGreaterThan(0), { timeout: 5000 });
@@ -62,7 +66,7 @@ describe.skipIf(process.platform !== "win32" || !binary)("native Windows solver 
   it("terminates the solver when the isolated CLI times out", async () => {
     await withHangingSolver(async marker => {
       const path = fileURLToPath(new URL("../examples/open-machine.spec.ts", import.meta.url));
-      const result = await runIsolated(["prove-machine", path, "--backend", "smt", "--z3", binary!, "--timeout", "30000"], 8000);
+      const result = await runIsolated(["prove-machine", path, "--backend", "smt", "--z3", fixtureBinary(), "--timeout", "30000"], 8000);
       expect(result.error).toContain("worker was terminated");
       await assertExited(marker);
     });
