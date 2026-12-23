@@ -25,7 +25,9 @@ jobs:
     needs: manyan
     name: Release
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The two bounded verification helpers can take 2 * (12 * 50s + 11 * 10s).
+    # Keep room for release discovery, installation, and Changesets as well.
+    timeout-minutes: 40
     environment: release
     outputs:
       verified_package_tag: ${{ steps.preverified-tag.outputs.tag || steps.postverified-tag.outputs.tag }}
@@ -67,23 +69,19 @@ jobs:
             if [ "$status" -ne 10 ]; then exit "$status"; fi
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Verify the current main package before Changesets can switch checkout
+      # Changesets may leave the checkout on the next version's PR branch.
+      # Verify the already-published main version before that can happen.
+      - name: Verify the existing immutable package release before versioning
         if: steps.package-release.outputs.present == 'true'
         id: preverified-tag
         env:
           GH_TOKEN: ${{ github.token }}
-          MAIN_TAG: ${{ steps.package-release.outputs.tag }}
+          RELEASE_TAG: ${{ steps.package-release.outputs.tag }}
         run: |
-          for attempt in {1..12}; do
-            if gh release verify "$MAIN_TAG" --repo "$GITHUB_REPOSITORY"; then
-              if [[ "$MAIN_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                echo "tag=$MAIN_TAG" >> "$GITHUB_OUTPUT"
-              fi
-              exit 0
-            fi
-            if [ "$attempt" -lt 12 ]; then sleep 10; fi
-          done
-          exit 1
+          bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          fi
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -118,8 +116,8 @@ jobs:
       - name: Verify the immutable package release if present
         id: postverified-tag
         env:
-          GH_TOKEN: ${{ github.token }}
           MAIN_TAG: ${{ steps.package-release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
           PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
@@ -127,17 +125,11 @@ jobs:
           for lookup in {1..12}; do
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
             if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
-              for _ in {1..12}; do
-                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then
-                  # Only a verified tag for the original main checkout can authorize its SBOM.
-                  if [ "$tag" = "$MAIN_TAG" ] && [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                    echo "tag=$tag" >> "$GITHUB_OUTPUT"
-                  fi
-                  exit 0
-                fi
-                sleep 10
-              done
-              exit 1
+              bash scripts/verify-immutable-package-release.sh "$tag"
+              if [ "$tag" = "$MAIN_TAG" ] && [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              fi
+              exit 0
             else
               status=$?
               if [ "$status" -ne 10 ]; then exit "$status"; fi
@@ -157,7 +149,6 @@ jobs:
             fi
           done
           exit 1
-
 
   package-sbom:
     needs: release

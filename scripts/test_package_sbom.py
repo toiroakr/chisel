@@ -162,6 +162,29 @@ class TestPackageSbom(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Ambiguous runtime SPDX IDs"):
             self.inventory(full=full, lock=duplicate)
 
+    def test_signed_predicate_binding(self):
+        expected = self.inventory()
+        subject_sha = hashlib.sha256(b"tarball").hexdigest()
+        statement = {"predicateType": "https://spdx.dev/Document", "predicate": copy.deepcopy(expected),
+                     "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
+        result = [{"verificationResult": {"statement": statement}}]
+        sbom.verify_predicate(result, expected, subject_sha)
+        for mutation in ("predicate", "type", "digest", "unverified", "empty"):
+            actual = copy.deepcopy(result)
+            actual_statement = actual[0]["verificationResult"]["statement"]
+            if mutation == "predicate":
+                actual_statement["predicate"]["packages"][0]["name"] = "unexpected"
+            elif mutation == "type":
+                actual_statement["predicateType"] = "https://example.com"
+            elif mutation == "digest":
+                actual_statement["subject"][0]["digest"]["sha256"] = "f" * 64
+            elif mutation == "unverified":
+                actual = [{"statement": actual_statement}]
+            else:
+                actual = []
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                sbom.verify_predicate(actual, expected, subject_sha)
+
     def test_tar_member_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "package.tgz"

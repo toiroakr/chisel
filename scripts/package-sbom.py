@@ -12,6 +12,7 @@ import json
 import pathlib
 import re
 import tarfile
+import sys
 
 NAME = "@toiroakr/chisel"
 REPO = "https://github.com/toiroakr/chisel"
@@ -197,7 +198,41 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
     return document
 
 
+def verify_predicate(results, expected, subject_sha):
+    """Bind successful gh verification output to the exact local SPDX document."""
+    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
+        raise ValueError("Invalid verified attestation result")
+    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Invalid expected SPDX document")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    for result in results:
+        verified = result.get("verificationResult") if isinstance(result, dict) else None
+        statement = verified.get("statement") if isinstance(verified, dict) else None
+        if not isinstance(statement, dict):
+            continue
+        subjects = statement.get("subject")
+        if (statement.get("predicateType") == "https://spdx.dev/Document"
+                and canonical(statement.get("predicate")) == canonical(expected)
+                and isinstance(subjects, list)
+                and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)
+                        and item["digest"].get("sha256") == subject_sha for item in subjects)):
+            return
+    raise ValueError("No verified attestation contains the exact SPDX document and tarball SHA256")
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "verify-predicate":
+        verify = argparse.ArgumentParser()
+        verify.add_argument("--tarball", type=pathlib.Path, required=True)
+        verify.add_argument("--spdx", type=pathlib.Path, required=True)
+        verify.add_argument("--verification", type=pathlib.Path, required=True)
+        args = verify.parse_args(sys.argv[2:])
+        if args.tarball.stat().st_size > MAX_BYTES:
+            raise ValueError("Tarball exceeds inventory size limit")
+        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()),
+                         sha(args.tarball.read_bytes(), "sha256"))
+        print("Verified signed exact SPDX predicate and tarball SHA-256")
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-dir", type=pathlib.Path, required=True)
     parser.add_argument("--commit", required=True)
