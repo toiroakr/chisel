@@ -231,30 +231,236 @@
   "observedRun": 51413914248,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",
+    "compiler_rt/aarch64_outline_atomics.zig",
+    "compiler_rt/absv.zig",
+    "compiler_rt/absvdi2.zig",
+    "compiler_rt/absvsi2.zig",
+    "compiler_rt/absvti2.zig",
+    "compiler_rt/adddf3.zig",
+    "compiler_rt/addf3.zig",
+    "compiler_rt/addhf3.zig",
+    "compiler_rt/addo.zig",
+    "compiler_rt/addsf3.zig",
+    "compiler_rt/addtf3.zig",
+    "compiler_rt/addvsi3.zig",
+    "compiler_rt/addxf3.zig",
+    "compiler_rt/arm.zig",
+    "compiler_rt/atomics.zig",
+    "compiler_rt/aulldiv.zig",
+    "compiler_rt/aullrem.zig",
+    "compiler_rt/bcmp.zig",
+    "compiler_rt/bitreverse.zig",
+    "compiler_rt/bswap.zig",
     "compiler_rt/ceil.zig",
+    "compiler_rt/clear_cache.zig",
+    "compiler_rt/cmp.zig",
+    "compiler_rt/cmpdf2.zig",
+    "compiler_rt/cmphf2.zig",
+    "compiler_rt/cmpsf2.zig",
+    "compiler_rt/cmptf2.zig",
+    "compiler_rt/cmpxf2.zig",
+    "compiler_rt/common.zig",
+    "compiler_rt/comparef.zig",
     "compiler_rt/cos.zig",
+    "compiler_rt/count0bits.zig",
+    "compiler_rt/divc3.zig",
+    "compiler_rt/divdc3.zig",
+    "compiler_rt/divdf3.zig",
+    "compiler_rt/divhc3.zig",
+    "compiler_rt/divhf3.zig",
+    "compiler_rt/divmodei4.zig",
+    "compiler_rt/divsc3.zig",
+    "compiler_rt/divsf3.zig",
+    "compiler_rt/divtc3.zig",
+    "compiler_rt/divtf3.zig",
     "compiler_rt/divti3.zig",
+    "compiler_rt/divxc3.zig",
+    "compiler_rt/divxf3.zig",
+    "compiler_rt/emutls.zig",
     "compiler_rt/exp.zig",
     "compiler_rt/exp2.zig",
+    "compiler_rt/extenddftf2.zig",
+    "compiler_rt/extenddfxf2.zig",
+    "compiler_rt/extendf.zig",
+    "compiler_rt/extendhfdf2.zig",
+    "compiler_rt/extendhfsf2.zig",
+    "compiler_rt/extendhftf2.zig",
+    "compiler_rt/extendhfxf2.zig",
+    "compiler_rt/extendsfdf2.zig",
+    "compiler_rt/extendsftf2.zig",
+    "compiler_rt/extendsfxf2.zig",
+    "compiler_rt/extendxftf2.zig",
+    "compiler_rt/fabs.zig",
+    "compiler_rt/fixdfdi.zig",
+    "compiler_rt/fixdfei.zig",
+    "compiler_rt/fixdfsi.zig",
+    "compiler_rt/fixdfti.zig",
+    "compiler_rt/fixhfdi.zig",
+    "compiler_rt/fixhfei.zig",
+    "compiler_rt/fixhfsi.zig",
+    "compiler_rt/fixhfti.zig",
+    "compiler_rt/fixsfdi.zig",
+    "compiler_rt/fixsfei.zig",
+    "compiler_rt/fixsfsi.zig",
+    "compiler_rt/fixsfti.zig",
+    "compiler_rt/fixtfdi.zig",
+    "compiler_rt/fixtfei.zig",
+    "compiler_rt/fixtfsi.zig",
+    "compiler_rt/fixtfti.zig",
+    "compiler_rt/fixunsdfdi.zig",
+    "compiler_rt/fixunsdfei.zig",
+    "compiler_rt/fixunsdfsi.zig",
+    "compiler_rt/fixunsdfti.zig",
+    "compiler_rt/fixunshfdi.zig",
+    "compiler_rt/fixunshfei.zig",
+    "compiler_rt/fixunshfsi.zig",
+    "compiler_rt/fixunshfti.zig",
+    "compiler_rt/fixunssfdi.zig",
+    "compiler_rt/fixunssfei.zig",
+    "compiler_rt/fixunssfsi.zig",
+    "compiler_rt/fixunssfti.zig",
+    "compiler_rt/fixunstfdi.zig",
+    "compiler_rt/fixunstfei.zig",
+    "compiler_rt/fixunstfsi.zig",
+    "compiler_rt/fixunstfti.zig",
+    "compiler_rt/fixunsxfdi.zig",
+    "compiler_rt/fixunsxfei.zig",
+    "compiler_rt/fixunsxfsi.zig",
+    "compiler_rt/fixunsxfti.zig",
+    "compiler_rt/fixxfdi.zig",
+    "compiler_rt/fixxfei.zig",
+    "compiler_rt/fixxfsi.zig",
+    "compiler_rt/fixxfti.zig",
+    "compiler_rt/float_from_int.zig",
+    "compiler_rt/floatdidf.zig",
+    "compiler_rt/floatdihf.zig",
+    "compiler_rt/floatdisf.zig",
+    "compiler_rt/floatditf.zig",
+    "compiler_rt/floatdixf.zig",
+    "compiler_rt/floateidf.zig",
+    "compiler_rt/floateihf.zig",
+    "compiler_rt/floateisf.zig",
+    "compiler_rt/floateitf.zig",
+    "compiler_rt/floateixf.zig",
+    "compiler_rt/floatsidf.zig",
+    "compiler_rt/floatsihf.zig",
+    "compiler_rt/floatsisf.zig",
+    "compiler_rt/floatsitf.zig",
+    "compiler_rt/floatsixf.zig",
+    "compiler_rt/floattidf.zig",
+    "compiler_rt/floattihf.zig",
+    "compiler_rt/floattisf.zig",
+    "compiler_rt/floattitf.zig",
+    "compiler_rt/floattixf.zig",
+    "compiler_rt/floatundidf.zig",
+    "compiler_rt/floatundihf.zig",
+    "compiler_rt/floatundisf.zig",
+    "compiler_rt/floatunditf.zig",
+    "compiler_rt/floatundixf.zig",
+    "compiler_rt/floatuneidf.zig",
+    "compiler_rt/floatuneihf.zig",
+    "compiler_rt/floatuneisf.zig",
+    "compiler_rt/floatuneitf.zig",
+    "compiler_rt/floatuneixf.zig",
+    "compiler_rt/floatunsidf.zig",
+    "compiler_rt/floatunsihf.zig",
+    "compiler_rt/floatunsisf.zig",
+    "compiler_rt/floatunsitf.zig",
+    "compiler_rt/floatunsixf.zig",
+    "compiler_rt/floatuntidf.zig",
+    "compiler_rt/floatuntihf.zig",
+    "compiler_rt/floatuntisf.zig",
+    "compiler_rt/floatuntitf.zig",
+    "compiler_rt/floatuntixf.zig",
     "compiler_rt/floor.zig",
     "compiler_rt/fma.zig",
+    "compiler_rt/fmax.zig",
+    "compiler_rt/fmin.zig",
+    "compiler_rt/fmod.zig",
+    "compiler_rt/gedf2.zig",
+    "compiler_rt/gehf2.zig",
+    "compiler_rt/gesf2.zig",
+    "compiler_rt/getf2.zig",
+    "compiler_rt/gexf2.zig",
+    "compiler_rt/hexagon.zig",
+    "compiler_rt/int.zig",
+    "compiler_rt/int_from_float.zig",
     "compiler_rt/log.zig",
+    "compiler_rt/log10.zig",
     "compiler_rt/log2.zig",
     "compiler_rt/memcmp.zig",
     "compiler_rt/memcpy.zig",
     "compiler_rt/memmove.zig",
     "compiler_rt/memset.zig",
+    "compiler_rt/modti3.zig",
+    "compiler_rt/mulXi3.zig",
+    "compiler_rt/mulc3.zig",
+    "compiler_rt/muldc3.zig",
+    "compiler_rt/muldf3.zig",
+    "compiler_rt/mulf3.zig",
+    "compiler_rt/mulhc3.zig",
+    "compiler_rt/mulhf3.zig",
+    "compiler_rt/mulo.zig",
+    "compiler_rt/mulsc3.zig",
+    "compiler_rt/mulsf3.zig",
+    "compiler_rt/multc3.zig",
+    "compiler_rt/multf3.zig",
+    "compiler_rt/mulvsi3.zig",
+    "compiler_rt/mulxc3.zig",
+    "compiler_rt/mulxf3.zig",
+    "compiler_rt/negXi2.zig",
+    "compiler_rt/negdf2.zig",
+    "compiler_rt/neghf2.zig",
+    "compiler_rt/negsf2.zig",
+    "compiler_rt/negtf2.zig",
+    "compiler_rt/negv.zig",
+    "compiler_rt/negxf2.zig",
+    "compiler_rt/os_version_check.zig",
+    "compiler_rt/parity.zig",
+    "compiler_rt/popcount.zig",
+    "compiler_rt/powiXf2.zig",
     "compiler_rt/rem_pio2.zig",
     "compiler_rt/rem_pio2_large.zig",
     "compiler_rt/rem_pio2f.zig",
+    "compiler_rt/round.zig",
+    "compiler_rt/shift.zig",
     "compiler_rt/sin.zig",
+    "compiler_rt/sincos.zig",
     "compiler_rt/sqrt.zig",
+    "compiler_rt/ssp.zig",
     "compiler_rt/stack_probe.zig",
+    "compiler_rt/subdf3.zig",
+    "compiler_rt/subhf3.zig",
+    "compiler_rt/subo.zig",
+    "compiler_rt/subsf3.zig",
+    "compiler_rt/subtf3.zig",
+    "compiler_rt/subvdi3.zig",
+    "compiler_rt/subvsi3.zig",
+    "compiler_rt/subxf3.zig",
     "compiler_rt/tan.zig",
+    "compiler_rt/trig.zig",
+    "compiler_rt/trunc.zig",
+    "compiler_rt/truncdfhf2.zig",
+    "compiler_rt/truncdfsf2.zig",
+    "compiler_rt/truncf.zig",
+    "compiler_rt/truncsfhf2.zig",
+    "compiler_rt/trunctfdf2.zig",
+    "compiler_rt/trunctfhf2.zig",
+    "compiler_rt/trunctfsf2.zig",
+    "compiler_rt/trunctfxf2.zig",
+    "compiler_rt/truncxfdf2.zig",
+    "compiler_rt/truncxfhf2.zig",
+    "compiler_rt/truncxfsf2.zig",
     "compiler_rt/udivmod.zig",
+    "compiler_rt/udivmodei4.zig",
     "compiler_rt/udivmodti4.zig",
     "compiler_rt/udivti3.zig",
     "compiler_rt/umodti3.zig",
+    "compiler_rt/unorddf2.zig",
+    "compiler_rt/unordhf2.zig",
+    "compiler_rt/unordsf2.zig",
+    "compiler_rt/unordtf2.zig",
+    "compiler_rt/unordxf2.zig",
     "libc/mingw/crt/crtexe.c",
     "libc/mingw/crt/crtexewin.c",
     "std/math/ldexp.zig"
@@ -264,17 +470,189 @@
       "bytes": 11083,
       "sha256": "46a73ce725f26b104c4c167a6baaa6bb4a7e39ceae662e619f8d816e88eddee1"
     },
+    "compiler_rt/aarch64_outline_atomics.zig": {
+      "bytes": 79084,
+      "sha256": "d527a4ea91621b3b33e52ea7b3f121ba1a4521ad14cead23ec87266ebec47e33"
+    },
+    "compiler_rt/absv.zig": {
+      "bytes": 671,
+      "sha256": "32364c5a658e894772d817b2081c077e5c078c57db862a3d9f1862d1379187e7"
+    },
+    "compiler_rt/absvdi2.zig": {
+      "bytes": 311,
+      "sha256": "8a4cd398e2cc51c23016b4ad1f3d793fb40e97657656811768689bc9530d3828"
+    },
+    "compiler_rt/absvsi2.zig": {
+      "bytes": 311,
+      "sha256": "2b9a3ee90f997b88d755ebd6003105561a149c5b4c725bb3a1fb0c4567676d48"
+    },
+    "compiler_rt/absvti2.zig": {
+      "bytes": 314,
+      "sha256": "04e038e6817db4fdf36f65c46ab6c3e0e6ad4a7c36c5ef3d2f9ed2299365b173"
+    },
+    "compiler_rt/adddf3.zig": {
+      "bytes": 594,
+      "sha256": "5c4a756bc6d7012b4d771384a909e554dfb37b807949f77db818be4a9d4b2936"
+    },
+    "compiler_rt/addf3.zig": {
+      "bytes": 6348,
+      "sha256": "ff2630e662c53db332f4ff33a0a17ab9a80d2d25570c0b9b459e049e639f5fa7"
+    },
+    "compiler_rt/addhf3.zig": {
+      "bytes": 319,
+      "sha256": "89c07af85c6e64e885101a3a3dea0b6b93fef48c0939fc746a42d27b0b610573"
+    },
+    "compiler_rt/addo.zig": {
+      "bytes": 1752,
+      "sha256": "1aae8f532c0c60e947fba77d1c006f064dd62b738b31e0e8e8a5e2997c66619a"
+    },
+    "compiler_rt/addsf3.zig": {
+      "bytes": 594,
+      "sha256": "f69f4e97daf42c935b9d22c98b81057582d9b416f6ed8d67a4bf4c4d4858c04f"
+    },
+    "compiler_rt/addtf3.zig": {
+      "bytes": 725,
+      "sha256": "4c6931490fc795a6fa93ba8d4fc8fecc9e6210485ac1bb6c6d19c2df63a4a32c"
+    },
+    "compiler_rt/addvsi3.zig": {
+      "bytes": 874,
+      "sha256": "5710f2a80b18aedc148c15a6f98afd603dae5656ae55af612e3bcca40d54b023"
+    },
+    "compiler_rt/addxf3.zig": {
+      "bytes": 323,
+      "sha256": "00ccd8d3d7bd6a7b43d03f963f410aebb30c219a2fcd9b4e4baa7e002900e3ac"
+    },
+    "compiler_rt/arm.zig": {
+      "bytes": 11159,
+      "sha256": "bbb5b371dbb8dbc5b54cda6fa2293cc2ba2d0d685ae870924694b13d98198fb5"
+    },
+    "compiler_rt/atomics.zig": {
+      "bytes": 26388,
+      "sha256": "406d80814a97425a07ee87ec6f2f820ce4f1bda0979f54c1182ca8ebe100715f"
+    },
+    "compiler_rt/aulldiv.zig": {
+      "bytes": 2563,
+      "sha256": "8d457bdac1cef307f0ac4a575580648cbce4b015f3fedb62ddc6872578558f65"
+    },
+    "compiler_rt/aullrem.zig": {
+      "bytes": 2618,
+      "sha256": "7a488fa596374cb6e683494ba354179db12e8f32c0785c80f3dd96f5a7c6ebf7"
+    },
+    "compiler_rt/bcmp.zig": {
+      "bytes": 874,
+      "sha256": "36978ab36f29618c052daed5c544151f1071477414c683cff53533dcb8362cc7"
+    },
+    "compiler_rt/bitreverse.zig": {
+      "bytes": 2762,
+      "sha256": "6f87953125f0947b866e4e357ef123ea9e49a54678a7acf5c11b74e3c612f644"
+    },
+    "compiler_rt/bswap.zig": {
+      "bytes": 3260,
+      "sha256": "01d58a6ed89a09b9e9d437f270c1e7c7e60dc4687c3a1cb5e78b54066c9da137"
+    },
     "compiler_rt/ceil.zig": {
       "bytes": 5139,
       "sha256": "c0b94f955196844864638c527fa4a30dea10e6a3b66132fe61cab7830b5b3310"
+    },
+    "compiler_rt/clear_cache.zig": {
+      "bytes": 7746,
+      "sha256": "b2e171fb72e05c48d1a1dc8f7fcd940db4be5f4c616b02592f2bff5728dbff2f"
+    },
+    "compiler_rt/cmp.zig": {
+      "bytes": 1971,
+      "sha256": "f4c5b8446d82fb5d3e7ae923c5ebbcbe4c8ef289b7feb6277a3de3cc3f5bc0e9"
+    },
+    "compiler_rt/cmpdf2.zig": {
+      "bytes": 3161,
+      "sha256": "f015febc2a1fc858676b546c98a1b2f9e6eac5038bac18e5c070819ceaed04df"
+    },
+    "compiler_rt/cmphf2.zig": {
+      "bytes": 2267,
+      "sha256": "db02f8a6bfcfdd3e00b0b1fed696f9cdbc984dfaced2765b956b03396eee3a1f"
+    },
+    "compiler_rt/cmpsf2.zig": {
+      "bytes": 3161,
+      "sha256": "b31b176202ca43576893d2381cac51d386b503f6f69bf74ccc0b5d41a3e975c1"
+    },
+    "compiler_rt/cmptf2.zig": {
+      "bytes": 4739,
+      "sha256": "a4410c123c822074ffad44b7b00036667b5ba6d04fbb7ecb9ccdc6c1faf5e3d3"
+    },
+    "compiler_rt/cmpxf2.zig": {
+      "bytes": 2248,
+      "sha256": "0cafca634bd4cc424f9873132b60cc0b3f05a3cf3e3f7c6648eec1f42ce1d135"
+    },
+    "compiler_rt/common.zig": {
+      "bytes": 10957,
+      "sha256": "530232c1711ad74a4168bb6797a88fac2d047857dbb85f64a70dad78b0e8c592"
+    },
+    "compiler_rt/comparef.zig": {
+      "bytes": 4582,
+      "sha256": "aca6723ba9c93216cbe2d86dba53b2fac77be5333f8299ed8bd737eed45e1f37"
     },
     "compiler_rt/cos.zig": {
       "bytes": 5691,
       "sha256": "d9456a91b407355bd6d271da0e8bbef3bb81ffa7e038194dc9deddb908e14167"
     },
+    "compiler_rt/count0bits.zig": {
+      "bytes": 7394,
+      "sha256": "2560554289e1b21b33ee181b1cc0dd25dd52d5813ce090cf9b8ad61c7ea34725"
+    },
+    "compiler_rt/divc3.zig": {
+      "bytes": 2280,
+      "sha256": "89075c09155d1d10bb295c6b394e5b859cfaa66e462a797e3041ae03b75b489a"
+    },
+    "compiler_rt/divdc3.zig": {
+      "bytes": 434,
+      "sha256": "33b59b651553ed4ff6cf81f609994478df7f63177847b6157a87cea0c7f35660"
+    },
+    "compiler_rt/divdf3.zig": {
+      "bytes": 9366,
+      "sha256": "b0b7ccd2d1ecd49b83c365c9f953f741de195ff6783948b9958b7bcee3ac03dc"
+    },
+    "compiler_rt/divhc3.zig": {
+      "bytes": 434,
+      "sha256": "469a9dc6a9ab994d0e5c6e7a01fb959957d6732d21e11eb052a92abfff9fb37e"
+    },
+    "compiler_rt/divhf3.zig": {
+      "bytes": 344,
+      "sha256": "c9049e752d491845df4292f2c8c00935e8ea1d9e98bed0bba8bfee0e3e688425"
+    },
+    "compiler_rt/divmodei4.zig": {
+      "bytes": 2047,
+      "sha256": "4a96f841583c5ab480f959eea47c3bab7113ba738d5abf53a1a1711bb1e72457"
+    },
+    "compiler_rt/divsc3.zig": {
+      "bytes": 434,
+      "sha256": "1998f471a7f949bab53c278109cdf57125a869be42a6da1721851e89c206396e"
+    },
+    "compiler_rt/divsf3.zig": {
+      "bytes": 8574,
+      "sha256": "b7f48d5c91774014a9849cfe0f277bede977ddd6c193a3255a3ba130132221b8"
+    },
+    "compiler_rt/divtc3.zig": {
+      "bytes": 590,
+      "sha256": "e1c2104e6a97933b5624acec795865671311ec00f255b3af2d9c78e1a88a7d34"
+    },
+    "compiler_rt/divtf3.zig": {
+      "bytes": 9925,
+      "sha256": "f156089d69c7e49fda0478feb131ab00e461ab11037aecffe9b8a6f77ed84066"
+    },
     "compiler_rt/divti3.zig": {
       "bytes": 1113,
       "sha256": "c7fb99513127df63218591ec54f8dffccfd0456cb39c04f0c08d5e5058b414be"
+    },
+    "compiler_rt/divxc3.zig": {
+      "bytes": 434,
+      "sha256": "835477b93ac08c78c3360c2322ff307df5abb36e4fea162f338806e89f20e7e7"
+    },
+    "compiler_rt/divxf3.zig": {
+      "bytes": 8669,
+      "sha256": "af24bc90aa4be6286d87a584e8f4b30db920bca06136530bdef671dd05e78638"
+    },
+    "compiler_rt/emutls.zig": {
+      "bytes": 12571,
+      "sha256": "37fa53f9eeeb0b83bac136fa110475d74af3a1c1918cd3ef557c2cad62f1e7dc"
     },
     "compiler_rt/exp.zig": {
       "bytes": 11677,
@@ -284,6 +662,378 @@
       "bytes": 20924,
       "sha256": "97ec14c5f51690fcad9c8c2d82cee3a8ea1cdd682689a6340dd5438ea973dedc"
     },
+    "compiler_rt/extenddftf2.zig": {
+      "bytes": 781,
+      "sha256": "343c24a69419e37f1a3090275a951bbd9a7a0f1293a3544e61d88b2ee5e74175"
+    },
+    "compiler_rt/extenddfxf2.zig": {
+      "bytes": 364,
+      "sha256": "11942cd17763b5f4147bf258a1d9d2df7b501075ef3c72e1097486982d9a5c5d"
+    },
+    "compiler_rt/extendf.zig": {
+      "bytes": 6009,
+      "sha256": "abccca9903310df50fa05d6c6a1657529a3a3ce4eb5a21dfb2f5caaad81af5d7"
+    },
+    "compiler_rt/extendhfdf2.zig": {
+      "bytes": 373,
+      "sha256": "75e7b9b08ea0ed6849dbeb2f036ebd4baf23d9f63b351fcf56215245c47a70a4"
+    },
+    "compiler_rt/extendhfsf2.zig": {
+      "bytes": 920,
+      "sha256": "bc0ef214de8057519b243c4b0bf28fe1d05375ca44906ad82c472391d0f8cabf"
+    },
+    "compiler_rt/extendhftf2.zig": {
+      "bytes": 376,
+      "sha256": "32072c482af747e8cf7262ffc4bd46c3a1794af519c6f0ccac9fdc0b1c105200"
+    },
+    "compiler_rt/extendhfxf2.zig": {
+      "bytes": 373,
+      "sha256": "a011034f6d8f8b7069f9ecd5549a313117a33f8d1c8da3c83dbc9781bf1676d0"
+    },
+    "compiler_rt/extendsfdf2.zig": {
+      "bytes": 644,
+      "sha256": "93d386a5d78d1f875d9def2ea50880f1288962dd2a175b70bae7ef2b5e3ac20e"
+    },
+    "compiler_rt/extendsftf2.zig": {
+      "bytes": 781,
+      "sha256": "bb977579fa52c323a9ceb76e2162500654f812046a3ab8316a65b6bbf2424800"
+    },
+    "compiler_rt/extendsfxf2.zig": {
+      "bytes": 360,
+      "sha256": "73d8d97dce5a42ae8262f108864fdb2090f24511d937ef5c1c1ae6a9b51b5058"
+    },
+    "compiler_rt/extendxftf2.zig": {
+      "bytes": 1604,
+      "sha256": "b21ae417f989f3d4974329d2bec83695df4b8b61f7f7f92e22ad7fa82b9f9e4e"
+    },
+    "compiler_rt/fabs.zig": {
+      "bytes": 1913,
+      "sha256": "6eeb1df089342a992222488a52705aa2c39ad397dcd54356bf9d7de345166a47"
+    },
+    "compiler_rt/fixdfdi.zig": {
+      "bytes": 701,
+      "sha256": "2a8ce2ec1fbc916042269cfca9e46ea5887523ac4c734ae11aecb2bac254e07b"
+    },
+    "compiler_rt/fixdfei.zig": {
+      "bytes": 564,
+      "sha256": "85245b1cf9c93d72e4f3991c01751910ef2df766944e21db48c11b0d588e3ce7"
+    },
+    "compiler_rt/fixdfsi.zig": {
+      "bytes": 616,
+      "sha256": "90b0b835bbd02fe0c7cde072a06069e45134c3ee8302375f0de819c1ae99189e"
+    },
+    "compiler_rt/fixdfti.zig": {
+      "bytes": 713,
+      "sha256": "00d58fba931cb55356cd712eec852a5f2f7a554db0c6f65880a4672cda3c974d"
+    },
+    "compiler_rt/fixhfdi.zig": {
+      "bytes": 341,
+      "sha256": "01135bf9d9eb1924861b639762aba1e841891a5ffdd92cccda6faaa05446c839"
+    },
+    "compiler_rt/fixhfei.zig": {
+      "bytes": 564,
+      "sha256": "dbfdad4da7bf1bfe0a640e8032fd770f70cb48f5e7b6bd988ceeec0a19d2afb3"
+    },
+    "compiler_rt/fixhfsi.zig": {
+      "bytes": 341,
+      "sha256": "b8cc70de74a121ed093b6e5484a354be339af00a7f2040daba4ffa52e769b49e"
+    },
+    "compiler_rt/fixhfti.zig": {
+      "bytes": 713,
+      "sha256": "8ae56337d0e854df9cc00077cb6770b008850a3f7fa4f65db6da1d0e3b758257"
+    },
+    "compiler_rt/fixsfdi.zig": {
+      "bytes": 701,
+      "sha256": "1bc501b105b3643a781fb8be9e5f0f20820594fa031eeda53759c071fc027a39"
+    },
+    "compiler_rt/fixsfei.zig": {
+      "bytes": 564,
+      "sha256": "21ba0661f011dddda36a211923caa2a2481676cfb00aff3660fed89bb106dfcc"
+    },
+    "compiler_rt/fixsfsi.zig": {
+      "bytes": 616,
+      "sha256": "471123a675fee9aeae6c60d2feea5789129d8c6f9d19d44d554bc612868159d9"
+    },
+    "compiler_rt/fixsfti.zig": {
+      "bytes": 713,
+      "sha256": "af62b47f2b9e81e4bb510c0e42b9675a9d6ba315cc585ea542bc09bdf76ca90d"
+    },
+    "compiler_rt/fixtfdi.zig": {
+      "bytes": 736,
+      "sha256": "bee56736387be187b2e022205504c9ecdb71d6b669238497c42df6f977278313"
+    },
+    "compiler_rt/fixtfei.zig": {
+      "bytes": 565,
+      "sha256": "c992e5caef616675303a0d8b0d41320209754d8c572a587d871d46aafe8be255"
+    },
+    "compiler_rt/fixtfsi.zig": {
+      "bytes": 736,
+      "sha256": "44536accc65628f628b1531e88d3fcb91a82eac8b09ad7dfe5c38ddeba1b835e"
+    },
+    "compiler_rt/fixtfti.zig": {
+      "bytes": 867,
+      "sha256": "bf2e0e0afc5c955fee4072bca3df5da87fc1a21baf1f87bab0062f407e25ad60"
+    },
+    "compiler_rt/fixunsdfdi.zig": {
+      "bytes": 713,
+      "sha256": "98d41ac8de2f64e126fe9f07a8a457eb03f243b1aed7bbe961ba12c087647ad4"
+    },
+    "compiler_rt/fixunsdfei.zig": {
+      "bytes": 575,
+      "sha256": "f1cc74323685faaa3acdc14b3502c0752b89e99ee2a46a5b3fc3ec8282f25014"
+    },
+    "compiler_rt/fixunsdfsi.zig": {
+      "bytes": 628,
+      "sha256": "30f0ce883bfaeebfaf1e9d1493378eebb5e63010bd872b47cef23208a1dc9a0c"
+    },
+    "compiler_rt/fixunsdfti.zig": {
+      "bytes": 731,
+      "sha256": "9e401127d6478dbac044164da7fa2a889020931de9501ad192af13b1e5927fff"
+    },
+    "compiler_rt/fixunshfdi.zig": {
+      "bytes": 350,
+      "sha256": "6c10d75203d0a4c57628b08dd6da41e5e93d0991f3a51946c8208621efcfd205"
+    },
+    "compiler_rt/fixunshfei.zig": {
+      "bytes": 575,
+      "sha256": "299f9aa1f5931bc906887133cd017500c490d234c3188fcb75d83a0007889d2d"
+    },
+    "compiler_rt/fixunshfsi.zig": {
+      "bytes": 350,
+      "sha256": "ecd6315e4742b12c247af6dc3a4897e5655db549a6a080f5122448fc985906f4"
+    },
+    "compiler_rt/fixunshfti.zig": {
+      "bytes": 731,
+      "sha256": "7d4f676b7dbbf5681bb9dea3825398486e28bffb5f4443252f2031930b61dff2"
+    },
+    "compiler_rt/fixunssfdi.zig": {
+      "bytes": 713,
+      "sha256": "6355349a254e8496d5fe666e72f97ab2f0ff8d5c819225087ee49b7e6b7ca2c4"
+    },
+    "compiler_rt/fixunssfei.zig": {
+      "bytes": 575,
+      "sha256": "417c9df7118e1c47e518f3eebbaa838e5ea74eff33e9603b265cc6d0929ab0b0"
+    },
+    "compiler_rt/fixunssfsi.zig": {
+      "bytes": 628,
+      "sha256": "711bec91bf036234f45e20db7dd1b86b34aa3edb4048b09927c33ef91ed54c50"
+    },
+    "compiler_rt/fixunssfti.zig": {
+      "bytes": 731,
+      "sha256": "3b64b9d29c9fd50dc82b45fd271e47b7cf6171f64131593865e184955716363a"
+    },
+    "compiler_rt/fixunstfdi.zig": {
+      "bytes": 754,
+      "sha256": "064c430332c8feded406cfe035c69b6882a14bedbc6bfd7a80a2447554991f69"
+    },
+    "compiler_rt/fixunstfei.zig": {
+      "bytes": 576,
+      "sha256": "64a0971aa789d32287b2d2660b380f22e06dd0210d4e4850a68cb884846f5c13"
+    },
+    "compiler_rt/fixunstfsi.zig": {
+      "bytes": 754,
+      "sha256": "0f36cbd1513f17fabc584feedc4c4cc9e4394624cd39c72664b52c192d77198b"
+    },
+    "compiler_rt/fixunstfti.zig": {
+      "bytes": 891,
+      "sha256": "5e10266e9e41075ef741f7be910005b2615fe0dba6959efc2064140aee5df380"
+    },
+    "compiler_rt/fixunsxfdi.zig": {
+      "bytes": 350,
+      "sha256": "d9113de5ff93e7f9ecc4a5c0c504d4bd9473e2bd70da6fefb244145a216ac1d7"
+    },
+    "compiler_rt/fixunsxfei.zig": {
+      "bytes": 575,
+      "sha256": "957cc0373cdabc73b711a9caef7271b0d0f8e44f1545bc0fb3d2c59d1d1ba789"
+    },
+    "compiler_rt/fixunsxfsi.zig": {
+      "bytes": 350,
+      "sha256": "424f90f8c9aa07868552e5a90879b8c7c500ec0940b38fafa23e4cc14dd46e31"
+    },
+    "compiler_rt/fixunsxfti.zig": {
+      "bytes": 731,
+      "sha256": "f9ecdfc4fb0c891b4a916207728d0d318d2693c6545c0576ccc83389f26832bb"
+    },
+    "compiler_rt/fixxfdi.zig": {
+      "bytes": 341,
+      "sha256": "339eb7301f66856822bed3fc156e1baf4b1df13d5e7aa5a800e01f2812e064d5"
+    },
+    "compiler_rt/fixxfei.zig": {
+      "bytes": 564,
+      "sha256": "f6ec5742844e5161055cc070bd6d15d02bc0f959baa468dd2c66695f143a2ced"
+    },
+    "compiler_rt/fixxfsi.zig": {
+      "bytes": 341,
+      "sha256": "260d53924f0eb3b1d5b7fc50a03013a5127683077584857e2d7df89a9ad21879"
+    },
+    "compiler_rt/fixxfti.zig": {
+      "bytes": 713,
+      "sha256": "60b274ab0d823faf242c1a2384a13832a98c4b7c29f02c6a342b76d37c5614c8"
+    },
+    "compiler_rt/float_from_int.zig": {
+      "bytes": 4111,
+      "sha256": "68f69a7c11740b41eeae71d40f7715dec023ab6720b7e3e21baf3e17fc77b047"
+    },
+    "compiler_rt/floatdidf.zig": {
+      "bytes": 704,
+      "sha256": "022cba8823766ce2f5e93f863887302c4aa6838d47eabcb07c01b3113b8caf7e"
+    },
+    "compiler_rt/floatdihf.zig": {
+      "bytes": 347,
+      "sha256": "265c380f5131edd92ea7e088fd5f129f2f393f3c919021ebd6350dbd2c6b9ab8"
+    },
+    "compiler_rt/floatdisf.zig": {
+      "bytes": 704,
+      "sha256": "8d7024e1351a2e6c160a0786a2c9169a9a8614e5508e6212ea246f157b84f0fe"
+    },
+    "compiler_rt/floatditf.zig": {
+      "bytes": 748,
+      "sha256": "9cba7b4a97f9c676587ee55065f11baa66ce3cd8be69f8dd01bc4d5ec6497119"
+    },
+    "compiler_rt/floatdixf.zig": {
+      "bytes": 347,
+      "sha256": "2ae364193e8cb1bcdb5696ab62b85868052652c7a56d47b966d26f2a9868f189"
+    },
+    "compiler_rt/floateidf.zig": {
+      "bytes": 569,
+      "sha256": "197e1eeba944545778c07e05d777ad4cc9c0e67e5a2eccfc5423be80959ee553"
+    },
+    "compiler_rt/floateihf.zig": {
+      "bytes": 569,
+      "sha256": "5da83a5da9817c424ced5be4a241f2d365ded527e2c929cd9a8aa51213e17cbd"
+    },
+    "compiler_rt/floateisf.zig": {
+      "bytes": 569,
+      "sha256": "b63de8d4a28c486a168ec460c0186a60b6e8e47442c63576e5fc6f02addc71e3"
+    },
+    "compiler_rt/floateitf.zig": {
+      "bytes": 571,
+      "sha256": "7ab450726ba238929576e92e34ac1f0fa42c09f041062abbb2645cfd5c2688f9"
+    },
+    "compiler_rt/floateixf.zig": {
+      "bytes": 569,
+      "sha256": "01c178cafece0110839b3dc80ae89d7527d6cecfeafe2543d8a95e911455fe2c"
+    },
+    "compiler_rt/floatsidf.zig": {
+      "bytes": 619,
+      "sha256": "abfb98f9ca44cf479acd5c095a019349da5d08e90e51ab8eb29a3e6fb433d353"
+    },
+    "compiler_rt/floatsihf.zig": {
+      "bytes": 347,
+      "sha256": "314e6103bdfce66f9492440282a663d5bcdd93b89b081674d63afe197da8b184"
+    },
+    "compiler_rt/floatsisf.zig": {
+      "bytes": 619,
+      "sha256": "a575739b998acae63d9fbe1c530b5fb3c703a10962432886a01e8d8bff5d3a90"
+    },
+    "compiler_rt/floatsitf.zig": {
+      "bytes": 748,
+      "sha256": "56f9931c13390bad4bfee2b0982307f30579f744f3191783cef0e9179cfae32f"
+    },
+    "compiler_rt/floatsixf.zig": {
+      "bytes": 347,
+      "sha256": "a97fc655b4138f9c1254674cd9d18b125c154ae88baa6389005019fbc04301c3"
+    },
+    "compiler_rt/floattidf.zig": {
+      "bytes": 712,
+      "sha256": "9862a6f6093dc43734da88bd70b8951a6e395ecc8d83805dc11ad60e8e46c142"
+    },
+    "compiler_rt/floattihf.zig": {
+      "bytes": 712,
+      "sha256": "14a40890a62bb13ed51b250fa4ee2d26a1108819a96fef12baa884287c698dc3"
+    },
+    "compiler_rt/floattisf.zig": {
+      "bytes": 712,
+      "sha256": "9dd280d080e94726424d2c0687aa0963ea0118887934d8b5a0a2e72e7798eab3"
+    },
+    "compiler_rt/floattitf.zig": {
+      "bytes": 872,
+      "sha256": "392eaa3d9b3304e75f7df6172f9b36509d9cfbeedb5c9ffe6cc436f398748bdd"
+    },
+    "compiler_rt/floattixf.zig": {
+      "bytes": 712,
+      "sha256": "029b7f869555b831d8672d4c1b84a60a789ad1a0ace0ecd3113e6579f6c33d8e"
+    },
+    "compiler_rt/floatundidf.zig": {
+      "bytes": 713,
+      "sha256": "e1145526c20cbdf36df325641fed6b88e89a553715df1c74497ae2f08fe1353f"
+    },
+    "compiler_rt/floatundihf.zig": {
+      "bytes": 353,
+      "sha256": "63e47fdb5f531b4b1d4c0027a8bdb5fa2360e7eca261c778a87d19d9822f392b"
+    },
+    "compiler_rt/floatundisf.zig": {
+      "bytes": 713,
+      "sha256": "72fd8fb81b7a000d0f36a7cb6375723cc357a036cf24ab874462d1915010cbda"
+    },
+    "compiler_rt/floatunditf.zig": {
+      "bytes": 761,
+      "sha256": "307f0b11ef4ac9a4e15bae8398423b997630434ea45228c637bced0be01a1f82"
+    },
+    "compiler_rt/floatundixf.zig": {
+      "bytes": 353,
+      "sha256": "fce7350236cb9b3c7750db78084347b1b88d336f8680862d12353bf6eac35d3f"
+    },
+    "compiler_rt/floatuneidf.zig": {
+      "bytes": 577,
+      "sha256": "c8a63bf4925b7bbcd8d6411cb10970fe44d821069bb3a91b776de58fb4707985"
+    },
+    "compiler_rt/floatuneihf.zig": {
+      "bytes": 577,
+      "sha256": "3c1ff1842fb959db3f30b65e1a2636ad4539e5c3bd6a3a3df9e6ac194a4c5497"
+    },
+    "compiler_rt/floatuneisf.zig": {
+      "bytes": 577,
+      "sha256": "c10f7b3867025c2697b69df37eda12925137e9be16477095f1888fdad02c3a64"
+    },
+    "compiler_rt/floatuneitf.zig": {
+      "bytes": 579,
+      "sha256": "62ab13e15a672a85f0d657a228638f5099d480dd3f09c1732ed7647bc0faab93"
+    },
+    "compiler_rt/floatuneixf.zig": {
+      "bytes": 577,
+      "sha256": "a8cc6142011bcd2348d997f18b2e3f22c06dafa9d2ab0001a411cfb413b52bdc"
+    },
+    "compiler_rt/floatunsidf.zig": {
+      "bytes": 628,
+      "sha256": "ef8a1898d04f49aff17085c42528b244fb47c878d8f654e7f5597f158ba366e9"
+    },
+    "compiler_rt/floatunsihf.zig": {
+      "bytes": 357,
+      "sha256": "da0c5547b5dc7becea56f254e96f4486716ae07b8c6480655a5f367f142bf431"
+    },
+    "compiler_rt/floatunsisf.zig": {
+      "bytes": 628,
+      "sha256": "c312d1bf73a98a5110d23701441c4c3e64e79dd23292b85148e7827f5eb772ab"
+    },
+    "compiler_rt/floatunsitf.zig": {
+      "bytes": 761,
+      "sha256": "1a5ae7d38d92b450c5e70cbff234b22f8ca0874f90dde1bbc1581745d7b94ce5"
+    },
+    "compiler_rt/floatunsixf.zig": {
+      "bytes": 353,
+      "sha256": "4ed85787490274b4cd2f132bd242a82d4952472774f04af2bb1c54685a81905d"
+    },
+    "compiler_rt/floatuntidf.zig": {
+      "bytes": 724,
+      "sha256": "5d949d7f67f7415780cfeedfe61dc4b44befaaa5cb4a65fcbcc05c633044b46f"
+    },
+    "compiler_rt/floatuntihf.zig": {
+      "bytes": 724,
+      "sha256": "aa3a5548c001ef5449280edf0c44e55e02a4c2fee8731a77d0d46eb21398914c"
+    },
+    "compiler_rt/floatuntisf.zig": {
+      "bytes": 724,
+      "sha256": "51629243b8810df18d19a4a7ad2c338fb1a57a113f225a653ce0f2d103f613da"
+    },
+    "compiler_rt/floatuntitf.zig": {
+      "bytes": 888,
+      "sha256": "9e93e2e9cd2a3a30a531b8d61a102e8dcb3ca2fb2318d4f952581d4711c8765c"
+    },
+    "compiler_rt/floatuntixf.zig": {
+      "bytes": 724,
+      "sha256": "33e9a70c693512105a283bc02b8eb5a731e8da80f9caf3db1b41cb6b800ea9d3"
+    },
     "compiler_rt/floor.zig": {
       "bytes": 6290,
       "sha256": "7aa25d35a1d93393fe55b49c9db7420dfaafcc60d8e63078d6ca846285e3678e"
@@ -292,9 +1042,57 @@
       "bytes": 11575,
       "sha256": "f8d4321338ca607be9a80d6e11593f0f56bab4618c6efcbb27e1da824e700a39"
     },
+    "compiler_rt/fmax.zig": {
+      "bytes": 2867,
+      "sha256": "80804433c3edc85e394d55fbe037ce5fdee4540d79b2847e3293620587b4ad3d"
+    },
+    "compiler_rt/fmin.zig": {
+      "bytes": 2869,
+      "sha256": "eb0b3f4abd23deb11f27f38111acf281f2c52179acc12066451c4084077695fc"
+    },
+    "compiler_rt/fmod.zig": {
+      "bytes": 12218,
+      "sha256": "176aaad4202cc1938b8147b46dfb3475f878fe1c74b6bf2924b1772bb851a4a3"
+    },
+    "compiler_rt/gedf2.zig": {
+      "bytes": 1567,
+      "sha256": "6e894212203e9983f69bf2c38178e20fe67613309b81e94493ef2d17cc692090"
+    },
+    "compiler_rt/gehf2.zig": {
+      "bytes": 960,
+      "sha256": "ce31442790acf50eb8c0ffa00cf3561361ee9c02aed9a903c65af7288ee5499d"
+    },
+    "compiler_rt/gesf2.zig": {
+      "bytes": 1567,
+      "sha256": "a997a88b6afe173f24267c0db49064984d4e76fbbcd67d8f1e915c646c3d1e68"
+    },
+    "compiler_rt/getf2.zig": {
+      "bytes": 1375,
+      "sha256": "44c8e974ef9fea0bc76f7433c89a2a82bc157cfcd439fd00bac25ec826d6506a"
+    },
+    "compiler_rt/gexf2.zig": {
+      "bytes": 531,
+      "sha256": "65c606b2c22678e74b4fd9a9ed3deb9fd592de86ec1e588a5a9f9a45f6d99db2"
+    },
+    "compiler_rt/hexagon.zig": {
+      "bytes": 45809,
+      "sha256": "db5dd5e46454c1bc21b418a647e08ee15d9762931a2d3cc4d49881eb9610376e"
+    },
+    "compiler_rt/int.zig": {
+      "bytes": 27737,
+      "sha256": "f585dc04dc09e239b714df0b33d6cc700e97ce69ab8d91e33cd12304a4339885"
+    },
+    "compiler_rt/int_from_float.zig": {
+      "bytes": 4079,
+      "sha256": "e9a5538a61fc6d11af2875b12679740713f69b95ba0c1ab5116e81a2475a50d2"
+    },
     "compiler_rt/log.zig": {
       "bytes": 8304,
       "sha256": "57f6bdac99d1507aa7157da17ae935d8e65cf708d62ba463f1096ccdb955d1e5"
+    },
+    "compiler_rt/log10.zig": {
+      "bytes": 9499,
+      "sha256": "2df80603e051dd6d37dbbf9f35a2f827cec8930b5a6e3bb4de10954310203e17"
     },
     "compiler_rt/log2.zig": {
       "bytes": 8927,
@@ -316,6 +1114,114 @@
       "bytes": 876,
       "sha256": "7078e14052effa62ae0fd85ca8808cea327fa294a10eb0f7fd644c0e954ade38"
     },
+    "compiler_rt/modti3.zig": {
+      "bytes": 1380,
+      "sha256": "cfb039667be4642a66b3ce469f29576f1315caa6107ef8c2ddd07a1da3127e9e"
+    },
+    "compiler_rt/mulXi3.zig": {
+      "bytes": 3064,
+      "sha256": "6716e49b8e38613080ef985f1e0fe675fb0f16a356cddd61b6a3cea407c37c5b"
+    },
+    "compiler_rt/mulc3.zig": {
+      "bytes": 2275,
+      "sha256": "4a57409d41f25bfa917ab67fe268e513cfb0194f089f97986f624584663b0cef"
+    },
+    "compiler_rt/muldc3.zig": {
+      "bytes": 425,
+      "sha256": "a20273097b56abb6c42ea5cf0da29aeea90bd5fda2baaff6ecf6c5c834754d79"
+    },
+    "compiler_rt/muldf3.zig": {
+      "bytes": 598,
+      "sha256": "d996a8810d4b2a60aa413287283ddfccff5cc3301e0d4a5d8bc527ab487bb22d"
+    },
+    "compiler_rt/mulf3.zig": {
+      "bytes": 8398,
+      "sha256": "152c5370d5e54093c3c92dcfc2b456cec66d5de0cc6f15870d588bbf01d3d1cc"
+    },
+    "compiler_rt/mulhc3.zig": {
+      "bytes": 425,
+      "sha256": "e39c3a45912273221a7a4a71cb23078e20a54e5b3ca67687fd4388a0a64c9957"
+    },
+    "compiler_rt/mulhf3.zig": {
+      "bytes": 323,
+      "sha256": "b6ffeb4ddad281d73e7e95939fb272f08486d159d7a2c5c6c9582c6bcc98a477"
+    },
+    "compiler_rt/mulo.zig": {
+      "bytes": 2643,
+      "sha256": "b0855cdae5ac3fb6334f22554e3ce14b4b06b174df95cc5175d361d0ed40e539"
+    },
+    "compiler_rt/mulsc3.zig": {
+      "bytes": 425,
+      "sha256": "b54819c244b8ceb9b660a2c877d4e1512c0024b1a9d2181014092912a17c08ba"
+    },
+    "compiler_rt/mulsf3.zig": {
+      "bytes": 598,
+      "sha256": "09d1a39905c22b9747e86e29a328697ec869dfdbea0243969f3176c9d6ec3798"
+    },
+    "compiler_rt/multc3.zig": {
+      "bytes": 581,
+      "sha256": "2d4293697df0dda6e71f88c5e13fd9b439732422e453ce3c5c437632320d5928"
+    },
+    "compiler_rt/multf3.zig": {
+      "bytes": 737,
+      "sha256": "9d1f07f1ffd3d395220a79bd10409c18b6f1bb504d7436f9e0e56dab5558016e"
+    },
+    "compiler_rt/mulvsi3.zig": {
+      "bytes": 902,
+      "sha256": "63ab2e07496987e4d97e7e9bf53b3f9c6fbbba5448be1e323fc9a60936eb6bb3"
+    },
+    "compiler_rt/mulxc3.zig": {
+      "bytes": 425,
+      "sha256": "203a101f66a0a2640b936078975489f12191b0c8c38702166d0b0708841311e5"
+    },
+    "compiler_rt/mulxf3.zig": {
+      "bytes": 323,
+      "sha256": "bf3456557dd933a99b5027a357497d1907c27c6c13876418decfd17748d79aba"
+    },
+    "compiler_rt/negXi2.zig": {
+      "bytes": 1171,
+      "sha256": "0d03f772c07d546fe5ea6e992dd1df081624c5eb64b30dcac4820a2b16f49c1f"
+    },
+    "compiler_rt/negdf2.zig": {
+      "bytes": 530,
+      "sha256": "e37ab61f46ee6c6da8bf06d14e1b7bc68e329043beada584f4c0a4037e768682"
+    },
+    "compiler_rt/neghf2.zig": {
+      "bytes": 265,
+      "sha256": "0d82a223c4f8862cd5a0c481ad15bfaaaca97092f5c3b91e931264f018f44cf5"
+    },
+    "compiler_rt/negsf2.zig": {
+      "bytes": 530,
+      "sha256": "07b1ff17c7b0391a125e2607d1d266f22f60eb05e70ba6da510aa13eae324588"
+    },
+    "compiler_rt/negtf2.zig": {
+      "bytes": 409,
+      "sha256": "979b9f4c452feaa6ab3c79095123d2808a22a144bf59b73dc0250e7e6fd43d4c"
+    },
+    "compiler_rt/negv.zig": {
+      "bytes": 1303,
+      "sha256": "87624315a6065634e4d7bef4e8b432b4d94387b340fb5aad97d09f157e52bf16"
+    },
+    "compiler_rt/negxf2.zig": {
+      "bytes": 265,
+      "sha256": "cc09b19c339ee71a9fb2b1522e9595a85c73be9d2bb8f497d979df7e41a978ba"
+    },
+    "compiler_rt/os_version_check.zig": {
+      "bytes": 2988,
+      "sha256": "6b74df48e568906474e51a7da47575a620e19402fe6f45cf3e34822b6126d145"
+    },
+    "compiler_rt/parity.zig": {
+      "bytes": 1385,
+      "sha256": "a87ff798b17d81fe2897d1234028098a515128e4bf221371423017664a0d6752"
+    },
+    "compiler_rt/popcount.zig": {
+      "bytes": 1916,
+      "sha256": "865096ed33eea80b5aa0f38266fc53ae2d634119a19406883be6e45405954f3c"
+    },
+    "compiler_rt/powiXf2.zig": {
+      "bytes": 2072,
+      "sha256": "99fba8a25c1dbfdeebae0e61e89ebef6c72a958e10499caa50e60812f08f4d25"
+    },
     "compiler_rt/rem_pio2.zig": {
       "bytes": 6045,
       "sha256": "908c7ee93fc246ce3405fa3a4303b8dbbc9a6c527f5e792fd59d6ab3cff79f27"
@@ -328,25 +1234,129 @@
       "bytes": 2247,
       "sha256": "a41741ff67bf8def1d237d62ef07bb0ec7d5198459958eb1420028052727a17a"
     },
+    "compiler_rt/round.zig": {
+      "bytes": 5307,
+      "sha256": "81ba3ee7cf24f55010da8de1b2b19cc91971bf3ed36b56859020ef4a33be4b18"
+    },
+    "compiler_rt/shift.zig": {
+      "bytes": 4845,
+      "sha256": "f7c9e7244ca8cf3aee1e05560d8aa9a763975ee9273564a4b89d7bc9a73e1a45"
+    },
     "compiler_rt/sin.zig": {
       "bytes": 6783,
       "sha256": "91eb3f8e29e6c82b2a704ab0b47438e2b51e16bd3e1be622ccf264f061f290d5"
+    },
+    "compiler_rt/sincos.zig": {
+      "bytes": 8779,
+      "sha256": "21b13553bb15727cf4198add3fdf40feefde024497a4d1f19761009e43111729"
     },
     "compiler_rt/sqrt.zig": {
       "bytes": 8445,
       "sha256": "a52efd687f04d273623ba1ea47d2fe5eb34b3df161c355808ffb07de07a4a0eb"
     },
+    "compiler_rt/ssp.zig": {
+      "bytes": 4524,
+      "sha256": "87840e8a8c0eacff737dfd2238727862b9389c8afe4207e6cfda9b1bc2e23453"
+    },
     "compiler_rt/stack_probe.zig": {
       "bytes": 9539,
       "sha256": "968cff3a1f91e64c8e1fbc1d95298418569d8a462d593f04ed1df42ceffbe112"
+    },
+    "compiler_rt/subdf3.zig": {
+      "bytes": 735,
+      "sha256": "d93c47d736b0c8b0053a930cfffdb54000a3ca796d143c6a4bd057520193c8ef"
+    },
+    "compiler_rt/subhf3.zig": {
+      "bytes": 406,
+      "sha256": "262109cfa4f3a87bcb9ba97ff7f1125e97839fd5f9da6784ea8fc53d652b5c37"
+    },
+    "compiler_rt/subo.zig": {
+      "bytes": 1742,
+      "sha256": "531690f488c8c97072a612d8c7cd5820df68378bd825d51ddaf16044c351438c"
+    },
+    "compiler_rt/subsf3.zig": {
+      "bytes": 735,
+      "sha256": "2c297251b666f69bbdd0d5dee6a232276f23c923883563ddb67c6531b0c7a12d"
+    },
+    "compiler_rt/subtf3.zig": {
+      "bytes": 884,
+      "sha256": "82ab2d66042f6b459f8ee71fdf7c912503f778457e0f16898a370eea4277a02e"
+    },
+    "compiler_rt/subvdi3.zig": {
+      "bytes": 932,
+      "sha256": "0d0ab706794011b48723aa16c7e9776d91c33c4d312d93e576d762873ebfc0b7"
+    },
+    "compiler_rt/subvsi3.zig": {
+      "bytes": 860,
+      "sha256": "767060401967d4eac52a83f437fe6e559b6d35bac2805a40564e3020eab28fa4"
+    },
+    "compiler_rt/subxf3.zig": {
+      "bytes": 399,
+      "sha256": "581b128b4cc989a83c2e903bac717fe7b15d8be87a85aa4033b27b135aca347c"
     },
     "compiler_rt/tan.zig": {
       "bytes": 6175,
       "sha256": "828484649e0a61f634bd1bea179255ec24ee9c77b1511a99ccad2b874e0e1a6c"
     },
+    "compiler_rt/trig.zig": {
+      "bytes": 11743,
+      "sha256": "5375b04c419bf910fd4cfe1a667629eb2cf55b56e76c72ae8f9ab4c327092342"
+    },
+    "compiler_rt/trunc.zig": {
+      "bytes": 4509,
+      "sha256": "dcd2d0715b5ce3df820f383e531ea06726ddf6b22e51f4ab950392e1ce46e30a"
+    },
+    "compiler_rt/truncdfhf2.zig": {
+      "bytes": 616,
+      "sha256": "c8acea6e4502a3bdd870ea3f6e272b15ef5a6bf375572921fa201a96730524cb"
+    },
+    "compiler_rt/truncdfsf2.zig": {
+      "bytes": 600,
+      "sha256": "dee838b218ad750c9bd5859283fd6a422a5d6d6eb9dfdcc8891dc57bf00cf6f4"
+    },
+    "compiler_rt/truncf.zig": {
+      "bytes": 8121,
+      "sha256": "a3c2dc54f858c1ac45f67455d9a91148bcfe76e7e099892fc9b381b331a79f5d"
+    },
+    "compiler_rt/truncsfhf2.zig": {
+      "bytes": 881,
+      "sha256": "eef61719d5ce37c400bd3de8c61bf965146be008254254b7d31982ca1ee07c34"
+    },
+    "compiler_rt/trunctfdf2.zig": {
+      "bytes": 731,
+      "sha256": "174abb828257b4429861cc926bb474a18e26d623551a60b716f3b5e60005955e"
+    },
+    "compiler_rt/trunctfhf2.zig": {
+      "bytes": 359,
+      "sha256": "ef28f00753b8293332509ad89f313601a07c9911af57fed4cb8f62bf702af212"
+    },
+    "compiler_rt/trunctfsf2.zig": {
+      "bytes": 731,
+      "sha256": "911b6c259d2d5d1a6924602450b30208a98701697e54324e50c55f367e6b695e"
+    },
+    "compiler_rt/trunctfxf2.zig": {
+      "bytes": 2852,
+      "sha256": "036d473c5dda835cda3f916660df670ff987fdbf0515dc371eeabe2ec5ca60f5"
+    },
+    "compiler_rt/truncxfdf2.zig": {
+      "bytes": 333,
+      "sha256": "bc30e3b43171ffa3e7253cce3e55dd8c495db7a32046c9a1034c172cda05dcf3"
+    },
+    "compiler_rt/truncxfhf2.zig": {
+      "bytes": 356,
+      "sha256": "1bbb1e1dd6abb07895b199ec520565b7348f5bbd1ab3e147c32a7b100115bec0"
+    },
+    "compiler_rt/truncxfsf2.zig": {
+      "bytes": 333,
+      "sha256": "0c8acddd96dccb4396d91ad573eb8dfb64d98e2c737c24a8a3e15ecd8e54826b"
+    },
     "compiler_rt/udivmod.zig": {
       "bytes": 4285,
       "sha256": "dd03e2bd8065f565fb936a01f087f48d8c44e4fa392f638070b86e9bfa5edf0c"
+    },
+    "compiler_rt/udivmodei4.zig": {
+      "bytes": 5345,
+      "sha256": "f044505d528e460f966d3b8664f81f432dd926a68ce84467ca8f3c1fc51e80da"
     },
     "compiler_rt/udivmodti4.zig": {
       "bytes": 886,
@@ -359,6 +1369,26 @@
     "compiler_rt/umodti3.zig": {
       "bytes": 846,
       "sha256": "2759952e985dd271ce47af09bae053e01779b5a498f47a39a315b07d4067fe59"
+    },
+    "compiler_rt/unorddf2.zig": {
+      "bytes": 634,
+      "sha256": "f273dcab27a005f5a8394fc38b17fc96a740a901e73e7b2d11762295e2e70a20"
+    },
+    "compiler_rt/unordhf2.zig": {
+      "bytes": 341,
+      "sha256": "86a63b11fdbf9c3687540bb49c7c03c1267cae253258d5e0d8251b03d340307e"
+    },
+    "compiler_rt/unordsf2.zig": {
+      "bytes": 634,
+      "sha256": "3686a7fedf4f82d99d68d70da02ec0bdbcb33378d8c05786e615fefacb0399d5"
+    },
+    "compiler_rt/unordtf2.zig": {
+      "bytes": 656,
+      "sha256": "ba32f6ea504e841a7f67eb8b33539abd617499286e706e6c3b65fe21f9ae3ef1"
+    },
+    "compiler_rt/unordxf2.zig": {
+      "bytes": 341,
+      "sha256": "43b27ae3c7760837e5df3164e6bc5690650db5a560be77f52e26b6e123864293"
     },
     "libc/mingw/crt/CRT_fp10.c": {
       "bytes": 470,
@@ -801,5 +1831,73 @@
       "sha256": "2c3c54f8e10fb9ebaae5443832bbc4ad3d87ff35a50e109b71c0d8844feaeeaa"
     }
   },
+  "zeroSizeCompilerRtTestPlaceholders": [
+    "compiler_rt/absvdi2_test.zig",
+    "compiler_rt/absvsi2_test.zig",
+    "compiler_rt/absvti2_test.zig",
+    "compiler_rt/addf3_test.zig",
+    "compiler_rt/addodi4_test.zig",
+    "compiler_rt/addosi4_test.zig",
+    "compiler_rt/addoti4_test.zig",
+    "compiler_rt/bitreversedi2_test.zig",
+    "compiler_rt/bitreversesi2_test.zig",
+    "compiler_rt/bitreverseti2_test.zig",
+    "compiler_rt/bswapdi2_test.zig",
+    "compiler_rt/bswapsi2_test.zig",
+    "compiler_rt/bswapti2_test.zig",
+    "compiler_rt/clzdi2_test.zig",
+    "compiler_rt/clzsi2_test.zig",
+    "compiler_rt/clzti2_test.zig",
+    "compiler_rt/cmpdi2_test.zig",
+    "compiler_rt/cmpsi2_test.zig",
+    "compiler_rt/cmpti2_test.zig",
+    "compiler_rt/comparedf2_test.zig",
+    "compiler_rt/comparesf2_test.zig",
+    "compiler_rt/ctzdi2_test.zig",
+    "compiler_rt/ctzsi2_test.zig",
+    "compiler_rt/ctzti2_test.zig",
+    "compiler_rt/divdf3_test.zig",
+    "compiler_rt/divsf3_test.zig",
+    "compiler_rt/divtf3_test.zig",
+    "compiler_rt/divti3_test.zig",
+    "compiler_rt/divxf3_test.zig",
+    "compiler_rt/extendf_test.zig",
+    "compiler_rt/ffsdi2_test.zig",
+    "compiler_rt/ffssi2_test.zig",
+    "compiler_rt/ffsti2_test.zig",
+    "compiler_rt/float_from_int_test.zig",
+    "compiler_rt/fmodq_test.zig",
+    "compiler_rt/fmodx_test.zig",
+    "compiler_rt/int_from_float_test.zig",
+    "compiler_rt/modti3_test.zig",
+    "compiler_rt/mulXi3_test.zig",
+    "compiler_rt/mulf3_test.zig",
+    "compiler_rt/mulodi4_test.zig",
+    "compiler_rt/mulosi4_test.zig",
+    "compiler_rt/muloti4_test.zig",
+    "compiler_rt/negdi2_test.zig",
+    "compiler_rt/negsi2_test.zig",
+    "compiler_rt/negti2_test.zig",
+    "compiler_rt/negvdi2_test.zig",
+    "compiler_rt/negvsi2_test.zig",
+    "compiler_rt/negvti2_test.zig",
+    "compiler_rt/paritydi2_test.zig",
+    "compiler_rt/paritysi2_test.zig",
+    "compiler_rt/parityti2_test.zig",
+    "compiler_rt/popcountdi2_test.zig",
+    "compiler_rt/popcountsi2_test.zig",
+    "compiler_rt/popcountti2_test.zig",
+    "compiler_rt/powiXf2_test.zig",
+    "compiler_rt/shift_test.zig",
+    "compiler_rt/subodi4_test.zig",
+    "compiler_rt/subosi4_test.zig",
+    "compiler_rt/suboti4_test.zig",
+    "compiler_rt/truncf_test.zig",
+    "compiler_rt/ucmpdi2_test.zig",
+    "compiler_rt/ucmpsi2_test.zig",
+    "compiler_rt/ucmpti2_test.zig",
+    "compiler_rt/udivmoddi4_test.zig",
+    "compiler_rt/udivmodti4_test.zig"
+  ],
   "zigSourceCommit": "e4cbd752c8c05f131051f8c873cff7823177d7d3"
 }

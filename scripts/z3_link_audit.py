@@ -168,6 +168,15 @@ def verify_observed_inputs(arch, members, headers, root, manifests, pins):
         raise RuntimeError("Incomplete or inconsistent source inventory")
     required = set(mapped.values()) | set(runtime)
     observed = {}
+    compiler_paths = {}
+    zero_tests = pins["zeroSizeCompilerRtTestPlaceholders"]
+    expected_compiler_paths = {p: {pins["sources"][p]["bytes"]}
+                               for p in runtime if p == "compiler_rt.zig" or p.startswith("compiler_rt/")}
+    if (len(zero_tests) != len(set(zero_tests)) or
+            any(not p.startswith("compiler_rt/") or not p.endswith("_test.zig") or p in expected_compiler_paths
+                for p in zero_tests)):
+        raise RuntimeError("Invalid zero-size runtime test placeholders")
+    expected_compiler_paths.update({p: {0} for p in zero_tests})
     # Manifests describe observed compiler inputs, not a complete retained-code
     # or attribution inventory. Require the reviewed paths and their lengths.
     with tarfile.open(manifests, "r:gz") as archive:
@@ -177,8 +186,15 @@ def verify_observed_inputs(arch, members, headers, root, manifests, pins):
             with archive.extractfile(entry) as stream:
                 for line in stream:
                     fields = line.decode("utf-8", errors="replace").strip().split(maxsplit=5)
-                    if len(fields) == 6 and fields[5] in required and fields[0].isdigit():
-                        observed.setdefault(fields[5], set()).add(int(fields[0]))
+                    if len(fields) != 6 or not fields[0].isdigit():
+                        continue
+                    name, size = fields[5], int(fields[0])
+                    if name in required:
+                        observed.setdefault(name, set()).add(size)
+                    if name == "compiler_rt.zig" or name.startswith("compiler_rt/"):
+                        compiler_paths.setdefault(name, set()).add(size)
+    if compiler_paths != expected_compiler_paths:
+        raise RuntimeError("Compiler runtime cache inventory differs from reviewed inputs")
     if set(observed) != required:
         raise RuntimeError(f"Reviewed source absent from cache inputs: {sorted(required - set(observed))}")
     verified = {}
@@ -269,7 +285,9 @@ def main():
     write_json(out / "verified-reviewed-sources.json", {
         "zigSourceCommit": pins["zigSourceCommit"],
         "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
-        "runtimeSourceCandidates": pins["runtimeSourceCandidates"], "verified": verified,
+        "runtimeSourceCandidates": pins["runtimeSourceCandidates"],
+        "zeroSizeCompilerRtTestPlaceholders": pins["zeroSizeCompilerRtTestPlaceholders"],
+        "verified": verified,
         "scope": "reviewed observed sources; not an exhaustive retained-code attribution"})
     print(f"{args.arch}: verified {len(verified)} reviewed source files")
     print(f"{args.arch}: exact binary and audited replay verified; {len(members)} selected member records, {len(headers)} observed headers")

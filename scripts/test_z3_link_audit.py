@@ -59,8 +59,9 @@ class AuditTests(unittest.TestCase):
         pins = json.loads(pathlib.Path(audit.__file__).with_name("z3-link-audit-pins.json").read_text())
         self.assertEqual(pins["zigSourceCommit"], "e4cbd752c8c05f131051f8c873cff7823177d7d3")
         self.assertEqual(pins["observedRun"], 51413914248)
-        self.assertEqual(len(pins["sources"]), 135)
-        self.assertEqual(len(pins["runtimeSourceCandidates"]), 28)
+        self.assertEqual(len(pins["sources"]), 341)
+        self.assertEqual(len(pins["runtimeSourceCandidates"]), 234)
+        self.assertEqual(len(pins["zeroSizeCompilerRtTestPlaceholders"]), 66)
         self.assertEqual(len({p for a in pins["architectures"].values()
                               for p in a["mappedArchiveSources"].values()}), 107)
         for arch, count, headers, mapped in (("x64", 110, 1200, 106), ("arm64", 107, 1068, 103)):
@@ -85,11 +86,13 @@ class AuditTests(unittest.TestCase):
                 "headerCount": 1, "headersSha256": audit.canonical_sha256(headers),
                 "mappedArchiveSources": {"libmingw32.lib/member.obj": "member.c"}}},
                 "runtimeSourceCandidates": ["runtime.zig"],
+                "zeroSizeCompilerRtTestPlaceholders": ["compiler_rt/example_test.zig"],
                 "sources": {name: {"sha256": audit.digest(root / name), "bytes": (root / name).stat().st_size}
                             for name in ("member.c", "runtime.zig")}}
             manifests = root / "cache.tar.gz"
 
-            def manifest(data):
+            def manifest(data, placeholder=b"0 1 1 hash 1 compiler_rt/example_test.zig\n"):
+                data += placeholder
                 with tarfile.open(manifests, "w:gz") as archive:
                     entry = tarfile.TarInfo("cache/h/input.txt")
                     entry.size = len(data)
@@ -99,6 +102,15 @@ class AuditTests(unittest.TestCase):
             def check(m=members, h=headers, p=pins):
                 return audit.verify_observed_inputs("x64", m, h, root, manifests, p)
             self.assertEqual(set(check()), {"member.c", "runtime.zig"})
+            fixture = b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n"
+            manifest(fixture, b"7 1 1 hash 1 compiler_rt/example_test.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "runtime cache inventory"):
+                check()
+            manifest(fixture, b"0 1 1 hash 1 compiler_rt/example_test.zig\n"
+                              b"1 1 1 hash 1 compiler_rt/unexpected.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "runtime cache inventory"):
+                check()
+            manifest(fixture)
             with self.assertRaisesRegex(RuntimeError, "Selected member"):
                 check(m=[dict(members[0], trigger="different")])
             with self.assertRaisesRegex(RuntimeError, "header inventory"):

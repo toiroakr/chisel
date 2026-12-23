@@ -42,12 +42,18 @@ not merely the basename. The import-member observations are not the complete
 PE import table. Neither archive selection nor header presence proves all
 retained code.
 
-The 107 mapped files and 28 reviewed direct CRT/runtime source candidates are
+The 107 mapped files and 234 reviewed direct CRT/runtime source candidates are
 pinned from Zig commit `e4cbd752c8c05f131051f8c873cff7823177d7d3`. Their retrieved
 Git blob identities and historical cache input sizes were checked. The new
 audit verifies the reviewed paths in its own compiler-cache manifests and their
 exact SHA256 bytes in the installed hash-locked Zig wheel. It preserves the raw
 evidence before applying this gate and emits verified source metadata only
-after success. Runtime candidates are explicitly a reviewed subset, not the
-complete compiler runtime dependency closure. The publication blocker remains
+after success. Of the 234 candidates, 231 are all the nonzero-size compiler_rt source inputs
+observed in both historical cache manifests; the other three are the two
+direct CRT source candidates and a standard-library math helper. Both histories
+also contain exactly 66 zero-size `*_test.zig` entries (not file-content size
+observations); the audit pins that distinct path set separately and does not
+claim those test bodies were read or linked. All nonzero compiler_rt source
+paths, sizes and upstream bytes were independently checked. This is not a
+complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
