@@ -76,7 +76,9 @@ jobs:
         run: |
           for attempt in {1..12}; do
             if gh release verify "$MAIN_TAG" --repo "$GITHUB_REPOSITORY"; then
-              echo "tag=$MAIN_TAG" >> "$GITHUB_OUTPUT"
+              if [[ "$MAIN_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "tag=$MAIN_TAG" >> "$GITHUB_OUTPUT"
+              fi
               exit 0
             fi
             if [ "$attempt" -lt 12 ]; then sleep 10; fi
@@ -128,7 +130,9 @@ jobs:
               for _ in {1..12}; do
                 if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then
                   # Only a verified tag for the original main checkout can authorize its SBOM.
-                  if [ "$tag" = "$MAIN_TAG" ]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi
+                  if [ "$tag" = "$MAIN_TAG" ] && [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                    echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                  fi
                   exit 0
                 fi
                 sleep 10

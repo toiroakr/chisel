@@ -23,14 +23,14 @@ def integrity(data):
 
 
 def report(data):
-    subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{VERSION}", "digest": {"sha512": sbom.sha(data, "sha512")}}]
+    subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{VERSION}", "digest": {"sha512": hashlib.sha512(data).hexdigest()}}]
     predicates = {
-        sbom.PUBLISH: {"name": sbom.NAME, "version": VERSION, "registry": "https://registry.npmjs.org"},
-        sbom.PROVENANCE: {"buildDefinition": {
-            "externalParameters": {"workflow": {"ref": "refs/heads/main", "repository": sbom.REPO,
+        "https://github.com/npm/attestation/tree/main/specs/publish/v0.1": {"name": "@toiroakr/chisel", "version": VERSION, "registry": "https://registry.npmjs.org"},
+        "https://slsa.dev/provenance/v1": {"buildDefinition": {
+            "externalParameters": {"workflow": {"ref": "refs/heads/main", "repository": "https://github.com/toiroakr/chisel",
                                                  "path": ".github/workflows/release.yml"}},
             "internalParameters": {"github": {"event_name": "push"}},
-            "resolvedDependencies": [{"uri": f"git+{sbom.REPO}@refs/heads/main", "digest": {"gitCommit": COMMIT}}],
+            "resolvedDependencies": [{"uri": "git+https://github.com/toiroakr/chisel@refs/heads/main", "digest": {"gitCommit": COMMIT}}],
         }},
     }
     bundles = []
@@ -38,13 +38,13 @@ def report(data):
         statement = {"predicateType": kind, "subject": subject, "predicate": predicate}
         bundles.append({"predicateType": kind, "bundle": {"dsseEnvelope": {
             "payload": base64.b64encode(json.dumps(statement).encode()).decode()}}})
-    return {"invalid": [], "missing": [], "verified": [{"name": sbom.NAME, "version": VERSION,
+    return {"invalid": [], "missing": [], "verified": [{"name": "@toiroakr/chisel", "version": VERSION,
              "registry": "https://registry.npmjs.org/", "attestationBundles": bundles}]}
 
 
 class TestPackageSbom(unittest.TestCase):
     def setUp(self):
-        self.pkg = {"name": sbom.NAME, "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
+        self.pkg = {"name": "@toiroakr/chisel", "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
         self.lock = {"packages": {"": copy.deepcopy(self.pkg), "node_modules/dep": {
             "version": "1.0.0", "license": "MIT", "integrity": integrity(b"dependency")},
             "node_modules/optional": {"version": "2.0.0", "license": "MIT", "optional": True,
@@ -52,12 +52,12 @@ class TestPackageSbom(unittest.TestCase):
             "node_modules/dev": {"version": "1.0.0", "dev": True}}}
         self.full = {"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT",
                      "documentDescribes": ["SPDXRef-root"], "packages": [
-            {"SPDXID": "SPDXRef-root", "packageFileName": "", "name": sbom.NAME, "versionInfo": VERSION},
+            {"SPDXID": "SPDXRef-root", "packageFileName": "", "name": "@toiroakr/chisel", "versionInfo": VERSION},
             {"SPDXID": "SPDXRef-dep", "packageFileName": "node_modules/dep", "name": "dep", "versionInfo": "1.0.0",
-             "licenseDeclared": "MIT", "checksums": [{"algorithm": "SHA512", "checksumValue": sbom.sha(b"dependency", "sha512")}]},
+             "licenseDeclared": "MIT", "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(b"dependency").hexdigest()}]},
             {"SPDXID": "SPDXRef-optional", "packageFileName": "node_modules/optional", "name": "optional",
              "versionInfo": "2.0.0", "licenseDeclared": "MIT",
-             "checksums": [{"algorithm": "SHA512", "checksumValue": sbom.sha(b"platform optional", "sha512")}]},
+             "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(b"platform optional").hexdigest()}]},
             {"SPDXID": "SPDXRef-dev", "packageFileName": "node_modules/dev", "name": "dev", "versionInfo": "1.0.0"},
         ], "relationships": [
             {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-root"},
@@ -65,7 +65,7 @@ class TestPackageSbom(unittest.TestCase):
             {"spdxElementId": "SPDXRef-optional", "relationshipType": "OPTIONAL_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-dep"},
             {"spdxElementId": "SPDXRef-dev", "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
         ]}
-        self.files = {"package/package.json": (sbom.sha(b"file", "sha1"), sbom.sha(b"file", "sha256"))}
+        self.files = {"package/package.json": (hashlib.sha1(b"file").hexdigest(), hashlib.sha256(b"file").hexdigest())}
 
     def inventory(self, full=None, lock=None):
         return sbom.spdx_document(self.full if full is None else full,
@@ -73,7 +73,7 @@ class TestPackageSbom(unittest.TestCase):
                                   b"tarball", "chisel.tgz", URL, COMMIT)
 
     def test_exact_registry(self):
-        registry = {"name": sbom.NAME, "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
+        registry = {"name": "@toiroakr/chisel", "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
         self.assertEqual(sbom.verify_registry(registry, VERSION, b"bytes"), URL)
         with self.assertRaises(ValueError):
             sbom.verify_registry(registry, VERSION, b"changed")
@@ -92,6 +92,17 @@ class TestPackageSbom(unittest.TestCase):
             missing["verified"][0]["attestationBundles"].pop(i)
             with self.assertRaises(ValueError):
                 sbom.verify_report(missing, VERSION, COMMIT, data)
+        for key, value in [("name", "wrong"), ("version", "9.9.9")]:
+            wrong = report(data)
+            wrong["verified"][0][key] = value
+            with self.assertRaises(ValueError):
+                sbom.verify_report(wrong, VERSION, COMMIT, data)
+        for kind in ("https://example.com/publish", "https://example.com/provenance"):
+            wrong = report(data)
+            index = int(kind.endswith("provenance"))
+            wrong["verified"][0]["attestationBundles"][index]["predicateType"] = kind
+            with self.assertRaises(ValueError):
+                sbom.verify_report(wrong, VERSION, COMMIT, data)
         failed = report(data)
         failed["invalid"] = ["invalid"]
         with self.assertRaises(ValueError):
@@ -108,9 +119,9 @@ class TestPackageSbom(unittest.TestCase):
 
     def test_runtime_lock_coverage(self):
         result = self.inventory()
-        self.assertEqual([p["name"] for p in result["packages"]], [sbom.NAME, "dep", "optional"])
+        self.assertEqual([p["name"] for p in result["packages"]], ["@toiroakr/chisel", "dep", "optional"])
         self.assertEqual(result["files"][0]["fileName"], "./package/package.json")
-        self.assertEqual(result["packages"][0]["checksums"][0]["checksumValue"], sbom.sha(b"tarball", "sha256"))
+        self.assertEqual(result["packages"][0]["checksums"][0]["checksumValue"], hashlib.sha256(b"tarball").hexdigest())
         for field, value in [("name", "wrong"), ("versionInfo", "2.0.0"),
                              ("licenseDeclared", "ISC"), ("checksums", [])]:
             changed = copy.deepcopy(self.full)
