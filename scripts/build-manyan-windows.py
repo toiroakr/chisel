@@ -73,10 +73,10 @@ def build(target, directory, source_dir, audit_dir=None):
         if audit_dir is None:
             subprocess.run(command, cwd=work, check=True)
         else:
-            from manyan_link_audit import audit_link
-            completed = subprocess.run([*command, '-v'], cwd=work, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            from manyan_link_audit import audit_link, capture_original_driver
+            driver_log = capture_original_driver(command, work, target, audit_dir)
             verify(work / exe, target)
-            audit_link(completed.stdout.decode('utf-8'), work, exe, target, audit_dir, verify)
+            audit_link(driver_log, work, exe, target, audit_dir, verify)
         verify(work / exe, target)
         shutil.copyfile(work / exe, output)
     verify(output, target)

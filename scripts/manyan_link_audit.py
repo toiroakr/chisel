@@ -147,16 +147,34 @@ def check_runtime_evidence(root, arch, map_text, notices):
         raise RuntimeError("Pinned direct CRT/header notices changed")
     return fingerprint
 
+def evidence_directory(target, output_dir):
+    arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
+    return output_dir / arch
+
+
+def capture_original_driver(command, work, target, output_dir):
+    directory = evidence_directory(target, output_dir)
+    directory.mkdir(parents=True, exist_ok=False)
+    try:
+        result = subprocess.run([*command, "-v"], cwd=work, check=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        (directory / "driver.log").write_bytes(error.stdout or b"")
+        raise
+    (directory / "driver.log").write_bytes(result.stdout)
+    return result.stdout.decode("utf-8")
+
+
 def audit_link(driver_log, work, original, target, output_dir, verify):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     version = subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip()
     if version != INVENTORY["zigVersion"]:
         raise RuntimeError(f"Audit is pinned to Zig {INVENTORY['zigVersion']}, got {version}")
-    directory = output_dir / arch
-    directory.mkdir(parents=True, exist_ok=False)
+    directory = evidence_directory(target, output_dir)
+    if (directory / "driver.log").read_bytes() != driver_log.encode("utf-8"):
+        raise RuntimeError("Original driver evidence changed")
     map_path = directory / "link.map"
     replay = "audit-relink.exe"
-    (directory / "driver.log").write_text(driver_log)
     args = relink_arguments(driver_log, original, replay, map_path)
     try:
         result = subprocess.run([sys.executable, "-m", "ziglang", "lld-link", *args],

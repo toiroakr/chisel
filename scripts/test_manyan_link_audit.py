@@ -199,11 +199,26 @@ class LinkAuditTests(unittest.TestCase):
                 patch.object(audit.subprocess, "check_output", return_value=audit.INVENTORY["zigVersion"]), \
                 patch.object(audit.subprocess, "run", side_effect=error):
             root = pathlib.Path(tmp)
+            evidence = root / "out/x64"
+            evidence.mkdir(parents=True)
+            (evidence / "driver.log").write_bytes(driver.encode("utf-8"))
             with self.assertRaises(subprocess.CalledProcessError):
                 audit.audit_link(driver, root, "manyan.exe", {"arch": "x86_64"}, root / "out", None)
-            evidence = root / "out/x64"
             self.assertEqual((evidence / "driver.log").read_text(), driver)
             self.assertEqual((evidence / "link.trace").read_bytes(), b"real replay error")
+
+    def test_original_driver_failure_is_preserved_for_each_architecture(self):
+        failed = subprocess.CalledProcessError(1, ["zig"], output=b"original linker error")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for arch, subdir in [("x86_64", "x64"), ("aarch64", "arm64")]:
+                with patch.object(audit.subprocess, "run", side_effect=failed):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        audit.capture_original_driver(["zig", "cc"], root, {"arch": arch}, root / "audit")
+                self.assertEqual((root / "audit" / subdir / "driver.log").read_bytes(), failed.stdout)
+            with patch.object(audit.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"ok")):
+                self.assertEqual(audit.capture_original_driver(["zig"], root, {"arch": "x86_64"}, root / "success"), "ok")
+            self.assertEqual((root / "success/x64/driver.log").read_bytes(), b"ok")
 
     def test_only_observed_anonymous_namespace_bits_are_normalized(self):
         one = "0002:0002cc70 __anon_268439768 000000014018dc70 compiler_rt:compiler_rt_zcu.obj"
