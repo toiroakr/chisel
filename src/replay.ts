@@ -172,7 +172,9 @@ interface Node<State, Command> {
 
 const show = (value: unknown) => Object.is(value, -0) ? "-0" :
   JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` :
-    Object.is(item, -0) ? "-0" : typeof item === "number" && !Number.isFinite(item) ? String(item) : item) ?? "undefined";
+    Object.is(item, -0) ? "-0" : typeof item === "number" && !Number.isFinite(item) ? String(item) :
+      typeof item === "symbol" ? String(item) : typeof item === "function" ? Function.prototype.toString.call(item) :
+        item instanceof Map ? `Map(${item.size}) ${show([...item])}` : item instanceof Set ? `Set(${item.size}) ${show([...item])}` : item) ?? "undefined";
 // What the code answers may be anything, a value JSON cannot write among them.
 const shown = (value: unknown) => {
   try {

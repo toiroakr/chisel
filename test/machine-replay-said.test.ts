@@ -227,6 +227,16 @@ describe("what a command answers, said beside the machine", () => {
     expect(report.failure?.reason).toContain("run answers NaN but answers gives Infinity");
   });
 
+  it("distinguishes special values nested in answers", async () => {
+    const original = cli();
+    const subject: v.MachineSubject<ProfileState, EditCommand> = { ...original, run: async (command, faults) => {
+      await original.run(command, faults);
+      return { code: new Map([["x", 1]]) };
+    } };
+    const report = await v.replayMachine(profiles, subject, { answers: () => ({}) });
+    expect(report.failure?.reason).toContain('run answers {"code":"Map(1) [[\\"x\\",1]]"} but answers gives {}');
+  });
+
   it("is handed copies of the state before, the command and the state the machine reaches, and the faults", async () => {
     const seen: v.AnsweredStep<ProfileState, EditCommand>[] = [];
     const report = await v.replayMachine(profiles, cli(), { answers: step => {
