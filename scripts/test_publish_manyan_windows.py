@@ -31,7 +31,11 @@ class PackageReleaseVerificationTests(unittest.TestCase):
         step = workflow[verify:changesets]
         self.assertIn("steps.package-release.outputs.present == 'true'", step)
         self.assertIn("RELEASE_TAG: ${{ steps.package-release.outputs.tag }}", step)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", step)
         self.assertIn('bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"', step)
+        post = workflow[workflow.index("Verify the immutable package release if present", changesets):]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", post)
+        self.assertIn('exec bash scripts/verify-immutable-package-release.sh "$tag"', post)
 
     def test_exact_tag_and_repository_read_only_attempts_fail_closed(self):
         script = pathlib.Path(__file__).with_name("verify-immutable-package-release.sh")
