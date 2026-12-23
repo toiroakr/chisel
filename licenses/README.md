@@ -60,7 +60,11 @@ candidates. The release workflow must then create a draft, attach every
 candidate and notice, generate build-provenance attestations, and publish only
 when immutable releases are already enabled. It re-downloads the assets and
 verifies the release attestation, each asset against the immutable release,
-each build-provenance attestation, and every SHA-256 digest. Only after that
+each build-provenance attestation, and every SHA-256 digest. The workflow
+checks the provenance before publication as well. An interrupted run can
+resume a matching draft without replacing assets; rerun the original workflow
+at the same commit to verify an already published release without modifying it.
+Only after that
 workflow succeeds may a separate reviewed change add the immutable asset URLs
 and digests to the production manifest; no experimental executable is covered
 by that manifest.

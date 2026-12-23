@@ -30,6 +30,13 @@ jobs:
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
+      - name: Verify pinned Windows Z3 notices and release safeguards
+        if: matrix.node == '26.13.1'
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-audit"
+          "$RUNNER_TEMP/z3-audit/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+          "$RUNNER_TEMP/z3-audit/bin/python" scripts/verify-z3-windows-notices.py
+          python3 -m unittest discover -s scripts -p test_publish_z3_windows.py
       - run: npm run check
 
   manyan-windows-build:
@@ -96,8 +103,6 @@ jobs:
           python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
           $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig\Scripts\python.exe"
           & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $python scripts/verify-z3-windows-notices.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
           $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"

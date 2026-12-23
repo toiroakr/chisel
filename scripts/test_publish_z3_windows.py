@@ -1,0 +1,168 @@
+"""Exercise publication/recovery gates without contacting GitHub or publishing."""
+import hashlib
+import importlib.util
+import pathlib
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-z3-windows.py"))
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+notice_spec = importlib.util.spec_from_file_location("notices", pathlib.Path(__file__).with_name("verify-z3-windows-notices.py"))
+notices = importlib.util.module_from_spec(notice_spec)
+notice_spec.loader.exec_module(notices)
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = pathlib.Path(self.tmp.name)
+        self.candidate = self.directory / "candidate"
+        self.candidate.mkdir()
+        self.commit = "a" * 40
+        self.tag = "test-tag"
+        self.subject = publisher.Publisher("owner/repo", self.tag, self.commit, self.candidate)
+        for name in publisher.ASSETS - {"SHA256SUMS"}:
+            (self.candidate / name).write_text(name)
+        (self.candidate / "SHA256SUMS").write_text("\n".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+            for path in sorted(self.candidate.iterdir())) + "\n")
+        self.remote = {}
+        self.state = "absent"
+        self.target = self.commit
+        self.ref = []
+        self.immutable = True
+        self.calls = []
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(self.subject, "api", side_effect=self.api).start()
+        mock.patch.object(self.subject, "release", side_effect=self.release).start()
+        mock.patch.object(self.subject, "provenance", side_effect=lambda path: self.calls.append(("provenance", path.name))).start()
+
+    def api(self, path, *args):
+        if path == "immutable-releases":
+            return {"enabled": self.immutable}
+        if path.startswith("git/matching-refs/"):
+            return self.ref
+        if path.startswith("releases?"):
+            release = {"tag_name": self.tag, "draft": self.state == "draft", "target_commitish": self.target,
+                       "immutable": self.immutable, "assets": [{"name": name} for name in self.remote]}
+            return [[release]] if self.state != "absent" else [[]]
+        self.fail(path)
+
+    def release(self, command, tag, *args):
+        self.assertEqual(tag, self.tag)
+        self.calls.append((command, *args))
+        if command == "create":
+            self.assertEqual(self.state, "absent")
+            self.state = "draft"
+        elif command == "upload":
+            self.assertEqual(self.state, "draft")
+            for name in args:
+                path = pathlib.Path(name)
+                self.assertNotIn(path.name, self.remote)
+                self.remote[path.name] = path.read_bytes()
+        elif command == "download":
+            name = args[args.index("--pattern") + 1]
+            path = pathlib.Path(args[args.index("--dir") + 1]) / name
+            path.write_bytes(self.remote[name])
+        elif command == "edit":
+            self.assertEqual(self.state, "draft")
+            self.state = "published"
+            self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        elif command not in ("verify", "verify-asset"):
+            self.fail(command)
+
+    def actions(self):
+        return [call[0] for call in self.calls]
+
+    def test_create_and_read_only_recovery(self):
+        self.subject.publish()
+        self.assertEqual(self.state, "published")
+        self.assertEqual(set(self.remote), publisher.ASSETS)
+        self.assertLess(self.actions().index("provenance"), self.actions().index("create"))
+        self.assertLess(self.actions().index("download"), self.actions().index("edit"))
+        self.calls.clear()
+        self.subject.verify()
+        self.assertEqual(self.actions().count("verify-asset"), len(publisher.ASSETS))
+        self.assertEqual(self.actions().count("provenance"), len(publisher.ASSETS))
+        self.assertFalse(set(self.actions()) & {"create", "edit", "upload"})
+        with self.assertRaisesRegex(RuntimeError, "Already published"):
+            self.subject.publish()
+
+    def test_resume_matching_draft_without_replacing_assets(self):
+        self.state = "draft"
+        name = "z3.txt"
+        self.remote[name] = (self.candidate / name).read_bytes()
+        self.subject.publish()
+        self.assertNotIn("create", self.actions())
+        upload = next(call for call in self.calls if call[0] == "upload")
+        self.assertNotIn(str(self.candidate / name), upload)
+        self.assertEqual(self.state, "published")
+
+    def test_mismatched_or_extra_draft_assets_are_rejected(self):
+        self.state = "draft"
+        for name, content in (("z3.txt", b"changed"), ("unrecognized", b"bad")):
+            self.remote = {name: content}
+            with self.assertRaises(RuntimeError):
+                self.subject.publish()
+            self.assertFalse(set(self.actions()) & {"upload", "edit"})
+
+    def test_wrong_tag_or_draft_commit_is_rejected(self):
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": "b" * 40}}]
+        with self.assertRaisesRegex(RuntimeError, "tag does not identify"):
+            self.subject.publish()
+        self.ref = []
+        self.state, self.target = "draft", "b" * 40
+        with self.assertRaisesRegex(RuntimeError, "different commit"):
+            self.subject.publish()
+        self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
+
+    def test_disabled_immutability_or_failed_provenance_prevents_publication(self):
+        self.immutable = False
+        with self.assertRaisesRegex(RuntimeError, "Immutable releases"):
+            self.subject.publish()
+        self.immutable = True
+        self.subject.provenance.side_effect = RuntimeError("unverified provenance")
+        with self.assertRaisesRegex(RuntimeError, "unverified provenance"):
+            self.subject.publish()
+        self.assertNotIn("create", self.actions())
+
+    def test_checksum_requires_all_assets_and_exact_bytes(self):
+        (self.candidate / "z3.txt").write_text("tampered")
+        with self.assertRaisesRegex(RuntimeError, "SHA256SUMS"):
+            self.subject.publish()
+        self.assertNotIn("create", self.actions())
+
+    def test_published_nonimmutable_release_is_not_accepted(self):
+        self.state = "published"
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        self.immutable = False
+        with self.assertRaisesRegex(RuntimeError, "published immutable"):
+            self.subject.verify()
+        self.assertFalse(set(self.actions()) & {"create", "upload", "edit"})
+
+
+class NoticeTests(unittest.TestCase):
+    def test_complete_notice_digests_reject_any_change(self):
+        repository = pathlib.Path(__file__).resolve().parent.parent
+        notices.verify_notices(repository)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "licenses").mkdir()
+            for relative in notices.NOTICES:
+                shutil.copyfile(repository / relative, root / relative)
+            notices.verify_notices(root)
+            for relative in notices.NOTICES:
+                path = root / relative
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                with self.assertRaisesRegex(RuntimeError, "Unexpected complete notice"):
+                    notices.verify_notices(root)
+                path.write_bytes(original)
+
+
+if __name__ == "__main__":
+    unittest.main()

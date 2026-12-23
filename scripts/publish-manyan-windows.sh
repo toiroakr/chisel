@@ -13,7 +13,14 @@ if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
 fi
 # Resume partial releases by adding only missing assets. A mismatched existing
 # asset is a hard failure (never silently replace an allegedly pinned binary).
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > "$dir/release.json"
+gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,targetCommitish > "$dir/release.json"
+is_draft=$(python -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["isDraft"]).lower())' "$dir/release.json")
+if [[ "$is_draft" == true ]]; then
+  notice_ref=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["targetCommitish"])' "$dir/release.json")
+  [[ "$notice_ref" =~ ^[0-9a-f]{40}$ ]] || { echo 'Draft must identify a fixed commit' >&2; exit 1; }
+else
+  notice_ref="$tag"
+fi
 mapfile -t binaries < <(python -c 'import json; print("\n".join(t["name"] for t in json.load(open("src/manyan-windows.json"))["targets"].values()))')
 mapfile -t existing < <(python -c 'import json,sys; print("\n".join(a["name"] for a in json.load(open(sys.argv[1]))["assets"]))' "$dir/release.json")
 has_asset() { printf '%s\n' "${existing[@]}" | grep -Fxq -- "$1"; }
@@ -26,6 +33,7 @@ for name in "${binaries[@]}"; do
   fi
 done
 if (( ${#missing[@]} )); then
+  [[ "$is_draft" == true ]] || { echo 'Missing binaries in published Manyan release' >&2; exit 1; }
   python -m venv "$dir/venv"
   "$dir/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
   "$dir/venv/bin/python" scripts/build-manyan-windows.py --out-dir "$dir/build"
@@ -37,13 +45,18 @@ for name in "${missing[@]}"; do
 done
 for path in licenses/manyan.txt licenses/mingw-w64.txt licenses/zig.txt licenses/README.md; do
   name=${path##*/}
+  # Verify the notices from the release's own revision, not the current
+  # checkout: unrelated Z3 notice updates must not invalidate a Manyan release.
+  mkdir -p "$dir/notices"
+  gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path?ref=$notice_ref" > "$dir/notices/$name"
   if has_asset "$name"; then
     gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$dir"
-    cmp "$path" "$dir/$name"
+    cmp "$dir/notices/$name" "$dir/$name"
   else
-    gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$path"
+    [[ "$is_draft" == true ]] || { echo 'Missing notice in published Manyan release' >&2; exit 1; }
+    gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$dir/notices/$name"
   fi
 done
-if python -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["isDraft"])' "$dir/release.json"; then
+if [[ "$is_draft" == true ]]; then
   gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
 fi

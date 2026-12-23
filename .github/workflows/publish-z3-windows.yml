@@ -65,17 +65,11 @@ jobs:
           mkdir release
           cp replicas/z3-windows-a/*.exe release/
           cp licenses/README.md release/README-licenses.md
-          cp licenses/z3.txt release/LICENSE-z3.txt
-          cp licenses/zig.txt release/LICENSE-zig.txt
-          cp licenses/mingw-w64.txt release/LICENSE-mingw-w64.txt
-          cp licenses/zig-libcxx.txt release/LICENSE-zig-libcxx.txt
-          cp licenses/zig-libcxxabi.txt release/LICENSE-zig-libcxxabi.txt
-          cp licenses/zig-libunwind.txt release/LICENSE-zig-libunwind.txt
-          cp licenses/zig-mingw-pthread.txt release/LICENSE-zig-mingw-pthread.txt
-          cp licenses/zig-mingw-stdarg.txt release/LICENSE-zig-mingw-stdarg.txt
-          cp licenses/zig-libcxx-unicode.txt release/LICENSE-zig-libcxx-unicode.txt
-          cp licenses/zig-libcxx-ryu.txt release/LICENSE-zig-libcxx-ryu.txt
-          (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+          cp licenses/z3.txt licenses/zig.txt licenses/mingw-w64.txt \
+            licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
+            licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
+            licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt release/
+          (cd release && sha256sum -- *.exe *.md *.txt > SHA256SUMS)
           (cd release && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -114,6 +108,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Z3 version 5\.5\.0') { throw "Unexpected Z3 version: $version" }
           $answer = "(check-sat)" | & $binary -in
           if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "sat") { throw "Z3 native smoke test failed: $answer" }
+          $answer = "(assert false) (check-sat)" | & $binary -in
+          if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "unsat") { throw "Z3 native unsat test failed: $answer" }
 
   publish:
     name: Attest and publish immutable release
@@ -126,6 +122,9 @@ jobs:
       contents: write
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -139,53 +138,23 @@ jobs:
         with:
           name: z3-windows-release-candidate
           path: release
-      - name: Require immutable releases before creating a draft
+      - name: Validate immutable setting, release state and tag
+        id: preflight
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          enabled=$(gh api --header 'X-GitHub-Api-Version: 2026-03-10' \
-            "repos/$GITHUB_REPOSITORY/immutable-releases" --jq .enabled)
-          test "$enabled" = true
-          if gh release view "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release $Z3_RELEASE_TAG already exists; never replace or append to a published asset"
-            exit 1
-          fi
+        run: python scripts/publish-z3-windows.py preflight
       - name: Generate build provenance attestations
+        if: steps.preflight.outputs.state != 'published'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/*
-      - name: Create draft and attach every asset
+      - name: Create or resume verified draft and publish
+        if: steps.preflight.outputs.state != 'published'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          gh release create "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-            --title "Z3 5.5.0 Windows static binaries" \
-            --notes "Pinned Zig 0.15.2 x64 and ARM64 builds. Two independent Linux builds matched, and Windows runners executed these exact files. SHA256SUMS and all identified notices are attached."
-          gh release upload "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release/*
-      - name: Re-download and compare the draft assets
+          ATTESTATION_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py publish
+      - name: Re-download and verify published immutable release and both attestations
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          mkdir downloaded
-          gh release download "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded
-          diff -qr release downloaded
-          (cd downloaded && sha256sum --check SHA256SUMS)
-      - name: Publish, then verify immutability and both attestations
-        run: |
-          GH_TOKEN='${{ steps.app-token.outputs.token }}' gh release edit "$Z3_RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          export GH_TOKEN='${{ github.token }}'
-          for attempt in {1..12}; do
-            if gh release verify "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY"; then break; fi
-            if [ "$attempt" = 12 ]; then exit 1; fi
-            sleep 10
-          done
-          mkdir published
-          gh release download "$Z3_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir published
-          diff -qr release published
-          for path in published/*; do
-            gh release verify-asset "$Z3_RELEASE_TAG" "$path" --repo "$GITHUB_REPOSITORY"
-            gh attestation verify "$path" --repo "$GITHUB_REPOSITORY"
-          done
-          (cd published && sha256sum --check SHA256SUMS)
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py verify
