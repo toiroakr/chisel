@@ -1,0 +1,215 @@
+name: Publish Windows Z3
+
+on:
+  workflow_dispatch:
+  # On the initial merge (or an explicit publication-workflow update), run
+  # every audit, independent build, and native gate before release publication.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-z3-windows.yml
+
+# Sole supported writer for this tag; do not edit its draft from another
+# workflow, CLI, or the release UI while this run is active.
+concurrency:
+  group: publish-z3-v5.5.0-zig.1
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  Z3_RELEASE_TAG: z3-v5.5.0-zig.1
+
+jobs:
+  validate-ref:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  reproduce:
+    name: Reproduce Windows Z3 (${{ matrix.replica }})
+    needs: validate-ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both architectures from pinned inputs
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-zig"
+          "$RUNNER_TEMP/z3-zig/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+          "$RUNNER_TEMP/z3-zig/bin/python" scripts/verify-z3-windows-notices.py
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-cache" \
+            ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-local" \
+            "$RUNNER_TEMP/z3-zig/bin/python" scripts/build-z3-windows.py --out-dir dist-z3
+          "$RUNNER_TEMP/z3-zig/bin/python" scripts/verify-z3-windows-guid-exclusion.py --out-dir dist-z3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z3-windows-${{ matrix.replica }}
+          path: dist-z3/*.exe
+          if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
+          retention-days: 90
+
+  compare:
+    name: Compare independent builds
+    needs: reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: z3-windows-*
+          path: replicas
+      - name: Compare and assemble the release candidate
+        run: |
+          cmp replicas/z3-windows-a/z3-5.5.0-windows-x64.exe replicas/z3-windows-b/z3-5.5.0-windows-x64.exe
+          cmp replicas/z3-windows-a/z3-5.5.0-windows-arm64.exe replicas/z3-windows-b/z3-5.5.0-windows-arm64.exe
+          mkdir release
+          cp replicas/z3-windows-a/*.exe release/
+          cp licenses/README.md release/README-licenses.md
+          cp licenses/z3.txt licenses/z3-windows-source.txt licenses/zig.txt licenses/mingw-w64.txt \
+            licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
+            licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
+            licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt \
+            licenses/zig-windows-runtime.txt release/
+          (cd release && sha256sum -- *.exe *.md *.txt > SHA256SUMS)
+          (cd release && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release/*
+          if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
+          retention-days: 90
+
+  native:
+    name: Execute exact candidate (${{ matrix.os }})
+    needs: compare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+            target: x86_64-windows-gnu
+          - os: windows-11-arm
+            arch: arm64
+            target: aarch64-windows-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release
+      - name: Verify and execute the exact release candidate
+        shell: pwsh
+        env:
+          Z3_ARCH: ${{ matrix.arch }}
+        run: |
+          $arch = $env:Z3_ARCH
+          if ((node -p process.arch) -ne $arch) { throw "Wrong native Node architecture" }
+          python scripts/build-z3-windows.py --verify-only --arch $arch --out-dir release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binary = Resolve-Path "release/z3-5.5.0-windows-$arch.exe"
+          $version = & $binary -version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Z3 version 5\.5\.0') { throw "Unexpected Z3 version: $version" }
+          $answer = "(check-sat)" | & $binary -in
+          if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "sat") { throw "Z3 native smoke test failed: $answer" }
+          $answer = "(assert false) (check-sat)" | & $binary -in
+          if ($LASTEXITCODE -ne 0 -or $answer.Trim() -ne "unsat") { throw "Z3 native unsat test failed: $answer" }
+          "CHISEL_TEST_Z3=$($binary.Path)" >> $env:GITHUB_ENV
+      - name: Build lifecycle fixture with separately pinned compiler
+        shell: pwsh
+        env:
+          Z3_FIXTURE_TARGET: ${{ matrix.target }}
+        run: |
+          python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
+          $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig/Scripts/python.exe"
+          & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          & $python -m ziglang cc -target "$env:Z3_FIXTURE_TARGET" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_TEST_Z3_FIXTURE=$fixture" >> $env:GITHUB_ENV
+      - run: npm ci
+      - run: npx vitest run test/prove-smt.test.ts test/native-z3.test.ts test/windows-z3-process.test.ts
+
+  publish:
+    name: Attest and publish immutable release
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      attestations: write
+      contents: read # release reads and checkout; only the scoped App token may publish
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Inspect release using the read-only token
+        id: inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py inspect
+      - name: Generate GitHub App token only for an unpublished tag
+        if: steps.inspection.outputs.state != 'published'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
+          permission-contents: write
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: z3-windows-release-candidate
+          path: release
+      - name: Validate immutable setting, release state and tag
+        if: steps.inspection.outputs.state != 'published'
+        id: preflight
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: python scripts/publish-z3-windows.py preflight
+      - name: Generate build provenance attestations
+        if: steps.inspection.outputs.state != 'published' && steps.preflight.outputs.state != 'published'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
+      - name: Create or resume verified draft and publish
+        if: steps.inspection.outputs.state != 'published' && steps.preflight.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ATTESTATION_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py publish
+      - name: Re-download and verify published immutable release and both attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish-z3-windows.py verify

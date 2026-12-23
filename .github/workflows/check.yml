@@ -65,6 +65,14 @@ jobs:
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
+      - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
+      - name: Verify pinned Windows Z3 notices and release safeguards
+        if: matrix.node == '26.13.1'
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-audit"
+          "$RUNNER_TEMP/z3-audit/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+          "$RUNNER_TEMP/z3-audit/bin/python" scripts/verify-z3-windows-notices.py
+          python3 -m unittest discover -s scripts -p test_publish_z3_windows.py
       - run: npm run check
 
   manyan-windows-build:

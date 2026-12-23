@@ -26,7 +26,9 @@ The managed Z3 5.5.0 CLI is extracted from official platform wheels. See
 The reproducibility experiment builds the Z3 5.5.0 CLI from the pinned
 source archive using Zig 0.15.2 targeting Windows GNU x64 and ARM64,
 with static C++ runtime and no separate Z3 or C++ runtime DLLs. In
-addition to the Z3 MIT notice, retain the notices from the pinned Zig 0.15.2
+addition to the Z3 MIT notice, preserve the exact upstream source license and
+consolidated native source copyright notices in [z3-windows-source.txt](z3-windows-source.txt),
+including non-Microsoft contributors. Retain the notices from the pinned Zig 0.15.2
 wheel. Its top-level `LICENSE` and `lib/libc/mingw/COPYING` were compared
 byte-for-byte with [zig.txt](zig.txt) and [mingw-w64.txt](mingw-w64.txt);
 they are identical. Their 0.15.2 source references are
@@ -38,9 +40,53 @@ Also retain the original LLVM runtime notices distributed with this Zig version:
 - [libc++abi](zig-libcxxabi.txt) ([source](https://github.com/ziglang/zig/tree/0.15.2/lib/libcxxabi))
 - [libunwind](zig-libunwind.txt) ([source](https://github.com/ziglang/zig/tree/0.15.2/lib/libunwind))
 
+The exact-build dependency and Zig cache inventories also identified per-file
+notices not represented by those top-level files. They are preserved here
+conservatively for the Windows Z3 binary distribution:
+
+- [MinGW-w64 winpthreads sources and headers](zig-mingw-pthread.txt), including
+  the Lockless Inc. binary-redistribution conditions, Intel Corporation's MIT
+  notice in mutex and spinlock sources, and the ACE attribution in `cond.c`;
+- [GCC-derived `stdarg.h`](zig-mingw-stdarg.txt), including its special
+  inclusion exception;
+- [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
+- [libc++ Ryu sources](zig-libcxx-ryu.txt), including the Boost Software
+  License's machine-executable object-code exception;
+- [Additional Windows runtime notices](zig-windows-runtime.txt), including
+  the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
+  notices identified by scanning the union of both build-cache inventories.
+
+The cache also contains Wine-derived LGPL-tagged interface headers used by
+six GUID/property-key compilation units. The exact candidates were checked
+against the complete nonzero constant data in separately compiled 0.15.2
+objects: none occurred in either executable, and the objects have no code.
+The publication workflow repeats this exclusion check before comparing the
+two independent builds. Cache membership alone does not establish that any
+particular archive member is retained in the executable.
+
 Zig's compiler runtime and MinGW-w64 sources are available at the pinned
 [Zig source tag](https://github.com/ziglang/zig/tree/0.15.2).
 The CMake and Ninja tools are build-time tools, not shipped runtime
-components. These files preserve the upstream top-level notices; the
-applicable per-file MinGW-w64/runtime notices must also be audited
-before the Windows Z3 binaries are published.
+components. These files preserve the identified upstream top-level and
+per-file notices. Publication still requires two independently reproduced
+builds to match, and Windows x64 and ARM64 runners must execute those exact
+candidates. The release workflow must then create a draft, attach every
+candidate and notice, generate build-provenance attestations, and publish only
+when immutable releases are already enabled. It re-downloads the assets and
+verifies the release attestation, each asset against the immutable release,
+each build-provenance attestation, and every SHA-256 digest. The workflow
+checks the provenance before publication as well. An interrupted run can
+resume a matching draft without replacing assets; rerun the original workflow
+at the same commit to verify an already published release without modifying it.
+The initial merge of the publication workflow (or a later main push changing
+that workflow) starts all gates automatically; manual dispatch can also run
+them. No release is published unless every gate succeeds. The tag has one
+supported writer, the serialized main publication workflow.
+Do not manipulate its draft through the UI, CLI or another workflow while a
+run is active. GitHub does not provide a conditional draft-to-publication
+operation; repository writers must coordinate any manual recovery only after
+all runs and uploads have stopped.
+Only after that
+workflow succeeds may a separate reviewed change add the immutable asset URLs
+and digests to the production manifest; no experimental executable is covered
+by that manifest.
