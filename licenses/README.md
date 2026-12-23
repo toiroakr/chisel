@@ -33,7 +33,26 @@ license audit or authorization for a new release is complete.
 
 The managed Z3 5.5.0 CLI is extracted from official platform wheels. See
 [Z3 source](https://github.com/Z3Prover/z3/tree/z3-5.5.0) and
-[z3.txt](z3.txt) for its MIT license. Only the native CLI is extracted.
+[z3.txt](z3.txt) for its MIT license. Only the native CLI is extracted from
+the wheel. The managed cache also preserves the checksum-verified upstream
+source license and consolidated source attributions from
+[z3-windows-source.txt](z3-windows-source.txt), under the platform-neutral
+name `Z3-SOURCE-NOTICES.txt`. For historical reasons the package's source
+notice filename refers to Windows; the source attributions apply to the same
+Z3 5.5.0 source version on the official Linux/macOS wheels as well. Existing
+verified binary-only caches gain this file without downloading or replacing
+the executable. The managed executable is not returned if notice migration
+or verification fails. Automatic legacy migration requires a writable cache
+directory and hard-link support. For a read-only or hard-link-unsupported
+cache, stop all Chisel processes, and prepopulate the regular file
+`Z3-SOURCE-NOTICES.txt` next to the cached executable while the directory is
+writable (or prepare on a writable hard-link-capable filesystem). Copy the
+exact packaged `licenses/z3-windows-source.txt` bytes, with SHA-256
+`2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b`.
+If a notice is corrupt or a symbolic link, remove only that notice while
+Chisel is stopped and restore the exact regular file; retain the verified
+executable. Chisel checks the notice again on use. This does not establish complete
+wheel-specific linked-runtime attribution or authorize Windows redistribution.
 
 ## Windows Z3 source build (not yet distributed)
 
