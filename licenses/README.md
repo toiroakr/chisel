@@ -19,7 +19,17 @@ pinned digests, and native Windows CI executes those exact artifacts.
 
 The managed Z3 5.5.0 CLI is extracted from official platform wheels. See
 [Z3 source](https://github.com/Z3Prover/z3/tree/z3-5.5.0) and
-[z3.txt](z3.txt) for its MIT license. Only the native CLI is extracted.
+[z3.txt](z3.txt) for its MIT license. Only the native CLI is extracted from
+the wheel. The managed cache also preserves the checksum-verified upstream
+source license and consolidated source attributions from
+[z3-windows-source.txt](z3-windows-source.txt), under the platform-neutral
+name `Z3-SOURCE-NOTICES.txt`. For historical reasons the package's source
+notice filename refers to Windows; the source attributions apply to the same
+Z3 5.5.0 source version on the official Linux/macOS wheels as well. Existing
+verified binary-only caches gain this file without downloading or replacing
+the executable. A corrupt notice fails closed; remove the invalid cache
+directory and prepare the binary again. This does not establish complete
+wheel-specific linked-runtime attribution or authorize Windows redistribution.
 
 ## Windows Z3 source build (not yet distributed)
 
