@@ -49,7 +49,18 @@ conservatively for the Windows Z3 binary distribution:
   inclusion exception;
 - [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
 - [libc++ Ryu sources](zig-libcxx-ryu.txt), including the Boost Software
-  License's machine-executable object-code exception.
+  License's machine-executable object-code exception;
+- [Additional Windows runtime notices](zig-windows-runtime.txt), including
+  the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
+  notices identified by scanning the union of both build-cache inventories.
+
+The cache also contains Wine-derived LGPL-tagged interface headers used by
+six GUID/property-key compilation units. The exact candidates were checked
+against the complete nonzero constant data in separately compiled 0.15.2
+objects: none occurred in either executable, and the objects have no code.
+The publication workflow repeats this exclusion check before comparing the
+two independent builds. Cache membership alone does not establish that any
+particular archive member is retained in the executable.
 
 Zig's compiler runtime and MinGW-w64 sources are available at the pinned
 [Zig source tag](https://github.com/ziglang/zig/tree/0.15.2).

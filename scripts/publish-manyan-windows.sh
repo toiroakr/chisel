@@ -19,7 +19,29 @@ if [[ "$is_draft" == true ]]; then
   notice_ref=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["targetCommitish"])' "$dir/release.json")
   [[ "$notice_ref" =~ ^[0-9a-f]{40}$ ]] || { echo 'Draft must identify a fixed commit' >&2; exit 1; }
 else
-  notice_ref="$tag"
+  notice_ref=""
+fi
+# GitHub's targetCommitish is ignored when a tag already exists. Resolve the
+# exact tag (including annotated tags) and refuse a draft/tag mismatch.
+tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | python -c 'import json,sys; refs=[r["object"] for r in json.load(sys.stdin) if r["ref"]=="refs/tags/"+sys.argv[1]]; assert len(refs)<=1; print(json.dumps(refs[0]) if refs else "")' "$tag")
+if [[ -n "$tag_ref" ]]; then
+  for ((depth=0; depth<10; depth++)); do
+    tag_type=$(python -c 'import json,sys; print(json.loads(sys.argv[1])["type"])' "$tag_ref")
+    tag_sha=$(python -c 'import json,sys; print(json.loads(sys.argv[1])["sha"])' "$tag_ref")
+    [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    if [[ "$tag_type" == commit ]]; then break; fi
+    [[ "$tag_type" == tag ]] || exit 1
+    tag_ref=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object')
+  done
+  [[ "$tag_type" == commit ]] || exit 1
+  if [[ "$is_draft" == true && "$notice_ref" != "$tag_sha" ]]; then
+    echo 'Manyan release draft target differs from existing tag' >&2
+    exit 1
+  fi
+  notice_ref="$tag_sha"
+elif [[ "$is_draft" != true ]]; then
+  echo 'Published Manyan release tag is missing' >&2
+  exit 1
 fi
 mapfile -t binaries < <(python -c 'import json; print("\n".join(t["name"] for t in json.load(open("src/manyan-windows.json"))["targets"].values()))')
 mapfile -t existing < <(python -c 'import json,sys; print("\n".join(a["name"] for a in json.load(open(sys.argv[1]))["assets"]))' "$dir/release.json")

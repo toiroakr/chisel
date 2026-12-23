@@ -14,7 +14,7 @@ ASSETS = {
     "z3-5.5.0-windows-x64.exe", "z3-5.5.0-windows-arm64.exe", "README-licenses.md",
     "z3.txt", "zig.txt", "mingw-w64.txt", "zig-libcxx.txt", "zig-libcxxabi.txt",
     "zig-libunwind.txt", "zig-mingw-pthread.txt", "zig-mingw-stdarg.txt",
-    "zig-libcxx-unicode.txt", "zig-libcxx-ryu.txt", "SHA256SUMS",
+    "zig-libcxx-unicode.txt", "zig-libcxx-ryu.txt", "zig-windows-runtime.txt", "SHA256SUMS",
 }
 
 

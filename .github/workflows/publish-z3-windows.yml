@@ -36,6 +36,7 @@ jobs:
           ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-cache" \
             ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/z3-zig-local" \
             "$RUNNER_TEMP/z3-zig/bin/python" scripts/build-z3-windows.py --out-dir dist-z3
+          "$RUNNER_TEMP/z3-zig/bin/python" scripts/verify-z3-windows-guid-exclusion.py --out-dir dist-z3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: z3-windows-${{ matrix.replica }}
@@ -68,7 +69,8 @@ jobs:
           cp licenses/z3.txt licenses/zig.txt licenses/mingw-w64.txt \
             licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
             licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
-            licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt release/
+            licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt \
+            licenses/zig-windows-runtime.txt release/
           (cd release && sha256sum -- *.exe *.md *.txt > SHA256SUMS)
           (cd release && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -15,6 +15,21 @@ notices = importlib.util.module_from_spec(notice_spec)
 notice_spec.loader.exec_module(notices)
 
 
+guid_spec = importlib.util.spec_from_file_location("guid", pathlib.Path(__file__).with_name("verify-z3-windows-guid-exclusion.py"))
+guid = importlib.util.module_from_spec(guid_spec)
+guid_spec.loader.exec_module(guid)
+
+
+class GuidExclusionTests(unittest.TestCase):
+    def test_no_match(self):
+        guid.verify_excluded(b"\0" * 128, {bytes(range(1, 17)), bytes(range(1, 21))})
+
+    def test_unaligned_match_fails(self):
+        for constant in (bytes(range(1, 17)), bytes(range(1, 21))):
+            with self.subTest(size=len(constant)), self.assertRaisesRegex(RuntimeError, "offset 3"):
+                guid.verify_excluded(b"abc" + constant + b"def", {constant})
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
