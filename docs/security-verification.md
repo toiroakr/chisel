@@ -18,6 +18,23 @@ from native/runtime component queries. A scan with no advisories means that
 the queried service returned none for the submitted identifiers at that time,
 not that the software or its native transitive runtime is vulnerability-free.
 
+A pull-request run is a candidate observation, not an independent security
+authorization: GitHub runs PR-selected workflow code. Both scan artifacts
+include policy identity metadata (`policy.json`): the exact tested checkout,
+the exact event base commit, and changed workflow/audit entry-point paths.
+A bootstrap or policy-changing PR is explicitly marked
+`pr-candidate-policy-changed`; a matching policy is
+`pr-policy-matches-base`. An adversarial PR could change its own reporting,
+so even a matching-policy claim must be checked against the actual Git diff
+by a reviewer. Neither status is an independently trusted PR gate. Do not
+approve a policy-changing PR merely because its own audit is green; inspect
+the actual policy and regular required checks. After merge require the
+canonical main push audit (also run on schedule/dispatch), whose metadata is
+`main-policy-scan`, to succeed. No `pull_request_target` checkout or privileged
+execution of PR-controlled code is used. npm scans use only the package and
+lock metadata in a clean directory, no install scripts or PR npm config, and
+the explicit public npm registry.
+
 The native scan does not infer an upstream compiler's version from the Python
 wrapper's package identity. For Zig versions without a confirmed upstream
 commit in the audit, only the pinned ziglang distribution is queried. Inlined
