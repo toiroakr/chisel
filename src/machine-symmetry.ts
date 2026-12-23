@@ -2,7 +2,8 @@
 import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
-import { MachineLimitError, runMachine, runMachineOutcomes } from "./machine.js";
+import { MachineLimitError } from "./machine.js";
+import { selectedOutcomes } from "./machine-outcomes.js";
 import type { Machine } from "./machine.js";
 import { constantsOf, pathsRead } from "./rule.js";
 import type { Rule } from "./rule.js";
@@ -189,11 +190,6 @@ export function updateGap<State, Command>(symmetries: Symmetries, machine: Machi
 const INCOMPLETE = "\u0001";
 
 function compared<State, Command>(symmetries: Symmetries, machine: Machine<State, Command>, laws: Parameters<typeof updateGap<State, Command>>[2], state: State, commands: readonly Command[]): string | undefined {
-  const outcomes = (at: State, command: Command) => {
-    if (laws.faults !== false) return runMachineOutcomes(machine, at, command, laws.limits);
-    try { return [{ result: runMachine(machine, at, command, { maxCommands: laws.limits.maxCommands }) }]; }
-    catch (error) { return [{ error }]; }
-  };
   for (const permutation of symmetries.tested) {
     const parsed = machine.state.parse(permutation.state(state));
     if (!parsed.success) return `Symmetry ${permutation.label} takes ${show(state)} to ${show(permutation.state(state))}, which the state schema refuses: ${parsed.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`;
@@ -201,8 +197,8 @@ function compared<State, Command>(symmetries: Symmetries, machine: Machine<State
       const movedCommand = permutation.command(command);
       const parsedCommand = machine.command.parse(movedCommand);
       if (!parsedCommand.success) return `Symmetry ${permutation.label} takes the command ${show(command)} to ${show(movedCommand)}, which the command schema refuses`;
-      const plain = outcomes(state, command);
-      const mirrored = outcomes(parsed.value, parsedCommand.value);
+      const plain = selectedOutcomes(machine, state, command, laws.limits, laws.faults !== false);
+      const mirrored = selectedOutcomes(machine, parsed.value, parsedCommand.value, laws.limits, laws.faults !== false);
       const where = `Command ${show(command)} from ${show(state)} under ${permutation.label}`;
       if (plain.some(outcome => outcome.error instanceof MachineLimitError) || mirrored.some(outcome => outcome.error instanceof MachineLimitError)) {
         return `${INCOMPLETE}The declared symmetry could not be compared: ${where} reached maxCommands (${laws.limits.maxCommands}) or maxOutcomes (${laws.limits.maxOutcomes}) on one side`;
