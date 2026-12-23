@@ -44,7 +44,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/manyan-zig"
           "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit"
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit" --header-audit-dir "$RUNNER_TEMP/manyan-header-audit"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manyan-publication-${{ matrix.replica }}
@@ -57,6 +57,14 @@ jobs:
         with:
           name: manyan-link-evidence-${{ matrix.replica }}
           path: ${{ runner.temp }}/manyan-link-audit
+          if-no-files-found: error
+          overwrite: true # per-run Actions artifacts only
+          retention-days: 90
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-header-evidence-${{ matrix.replica }}
+          path: ${{ runner.temp }}/manyan-header-audit
           if-no-files-found: error
           overwrite: true # per-run Actions artifacts only
           retention-days: 90
@@ -76,6 +84,15 @@ jobs:
         with:
           pattern: manyan-publication-*
           path: replicas
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: manyan-header-evidence-*
+          path: header-replicas
+      - name: Compare normalized header observations from both independent builds
+        run: |
+          for arch in x64 arm64; do
+            cmp "header-replicas/manyan-header-evidence-a/$arch/observed-headers.json" "header-replicas/manyan-header-evidence-b/$arch/observed-headers.json"
+          done
       - name: Verify both replicas and compare exact bytes
         run: |
           python scripts/build-manyan-windows.py --verify-only --out-dir replicas/manyan-publication-a
