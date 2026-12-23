@@ -1,0 +1,184 @@
+"""Evidence-bound SPDX for exact Windows Manyan executables.
+
+This is an observed component inventory, not a license clearance. Inlined
+header attribution and complete upstream source maps remain separate audits.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import pathlib
+import re
+import struct
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCOPE = ("Observed exact-byte relink, selected static archive members, direct CRT "
+         "and Zig runtime map records. Source hash inventory is conservative; "
+         "it does not prove every listed source survives or all inline/header "
+         "attribution is covered. License conclusions are not asserted.")
+
+
+def digest(data, algo="sha256"):
+    return hashlib.new(algo, data).hexdigest()
+
+
+def package(identifier, name, version, comment, declared="NOASSERTION", checksums=None):
+    result = {"SPDXID": identifier, "name": name,
+              "downloadLocation": "NOASSERTION", "filesAnalyzed": False,
+              "licenseConcluded": "NOASSERTION", "licenseDeclared": declared,
+              "copyrightText": "NOASSERTION", "comment": comment}
+    if version is not None:
+        result["versionInfo"] = version
+    if checksums:
+        result["checksums"] = checksums
+    return result
+
+
+def verify_observed(arch, binary_hash, inventory, evidence, trace, link_map, parse, fingerprint):
+    expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
+    expected_runtime = inventory["runtime"]["mapSymbols"][arch]
+    if (evidence.get("binarySha256") != binary_hash
+            or evidence.get("traceSha256") != digest(trace)
+            or evidence.get("mapSha256") != digest(link_map)
+            or evidence.get("selectedStaticMembers") != expected
+            or parse(trace.decode()) != expected
+            or evidence.get("runtimeMapSymbols") != expected_runtime
+            or fingerprint(link_map.decode()) != expected_runtime):
+        raise ValueError("Binary, selected archive evidence or runtime map does not match audited pins")
+
+
+def system_imports(binary, machine):
+    """Record external system dependencies without treating DLL bytes as shipped."""
+    pe = struct.unpack_from("<I", binary, 60)[0]
+    if binary[:2] != b"MZ" or binary[pe:pe+4] != b"PE\0\0":
+        raise ValueError("Not a PE")
+    actual, count, _, _, _, optsize, _ = struct.unpack_from("<HHIIIHH", binary, pe+4)
+    optional = pe + 24
+    if actual != machine or struct.unpack_from("<H", binary, optional)[0] != 0x20b or optsize < 224:
+        raise ValueError("Unexpected PE architecture or optional header")
+    if struct.unpack_from("<II", binary, optional + 112 + 13*8) != (0, 0):
+        raise ValueError("Unexpected delay imports; audit before changing coverage")
+    rva, size = struct.unpack_from("<II", binary, optional + 112 + 8)
+    sections = [struct.unpack_from("<IIII", binary, optional + optsize + 40*i + 8) for i in range(count)]
+    def locate(address, length):
+        matches = [raw + address-va for _, va, rawsize, raw in sections if va <= address and address+length <= va+rawsize]
+        if len(matches) != 1 or matches[0]+length > len(binary):
+            raise ValueError("Invalid PE RVA")
+        return matches[0]
+    if not rva or not size or size % 20:
+        raise ValueError("Unexpected import table")
+    names = []
+    for offset in range(0, size, 20):
+        at = locate(rva+offset, 20)
+        desc = binary[at:at+20]
+        if not any(desc):
+            if offset != size-20 or not names:
+                raise ValueError("Malformed import terminator")
+            return sorted(set(names))
+        name_rva = struct.unpack_from("<I", desc, 12)[0]
+        name = bytearray()
+        for i in range(256):
+            b = binary[locate(name_rva+i, 1)]
+            if not b:
+                break
+            name.append(b)
+        else:
+            raise ValueError("Unterminated DLL name")
+        dll = name.decode("ascii").lower()
+        if not (dll == "kernel32.dll" or re.fullmatch(r"api-ms-win-crt-[a-z0-9-]+\.dll", dll)):
+            raise ValueError(f"Unexpected external DLL: {dll}")
+        names.append(dll)
+    raise ValueError("Missing import terminator")
+
+
+def document(arch, binary, manifest, inventory, evidence, source_commit, created):
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("Expected exact workflow commit")
+    target = manifest["targets"][arch]
+    sha = digest(binary)
+    if len(binary) != target["size"] or sha != target["sha256"] or evidence["binarySha256"] != sha:
+        raise ValueError("Unexpected executable size/hash")
+    if inventory["zigVersion"] != manifest["zigVersion"]:
+        raise ValueError("Zig version differs")
+    expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
+    if evidence["selectedStaticMembers"] != expected or evidence["runtimeMapSymbols"] != inventory["runtime"]["mapSymbols"][arch]:
+        raise ValueError("Evidence differs from pinned audit")
+    root = package("SPDXRef-Binary", target["name"], manifest["version"], SCOPE,
+                   checksums=[{"algorithm": "SHA256", "checksumValue": sha}])
+    root.update(filesAnalyzed=True, packageVerificationCode={"packageVerificationCodeValue": digest(digest(binary, "sha1").encode(), "sha1")})
+    manyan = package("SPDXRef-Manyan", "Manyan (patched C sources)", manifest["version"],
+                     json.dumps({"sourceCommit": manifest["sourceCommit"], "sourceSha256": manifest["sources"],
+                                 "patchedManyanSha256": manifest["patchedManyanSha256"]}, sort_keys=True), "MIT")
+    manyan["downloadLocation"] = "https://github.com/soasme/manyan/tree/" + manifest["sourceCommit"]
+    mingw = package("SPDXRef-MinGW", "MinGW-w64 selected static archive members and direct CRT", None,
+                    "MinGW version not independently identified; bundled in Zig wheel "+manifest["zigVersion"]+". " +
+                    json.dumps({k: v for k, v in inventory["targets"][arch].items() if k.startswith("libmingw32.lib(")}, sort_keys=True))
+    zig = package("SPDXRef-ZigRuntime", "Zig libc and compiler runtime (including musl-derived code)", manifest["zigVersion"],
+                  json.dumps({"runtimeMap": evidence["runtimeMapSymbols"], "selected": {k:v for k,v in expected.items() if not k.startswith("libmingw32.lib(")},
+                              "auditedSourceSha256": inventory["runtime"]["sourceSha256"],
+                              "zigLicenseSha256": inventory["runtime"]["zigLicenseSha256"]}, sort_keys=True))
+    # No claim that a whole Windows SDK/OS is packaged or that header exceptions apply.
+    packages = [root, manyan, mingw, zig]
+    external = [package(f"SPDXRef-External-{i}", dll, None, "Windows system DLL import; not included in the executable.")
+                for i, dll in enumerate(system_imports(binary, target["machine"]))]
+    packages.extend(external)
+    relations = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-Binary"},
+                 {"spdxElementId": "SPDXRef-Binary", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-Executable"}]
+    relations.extend({"spdxElementId": "SPDXRef-Binary", "relationshipType": "STATIC_LINK", "relatedSpdxElement": p["SPDXID"]}
+                     for p in (mingw, zig))
+    relations.append({"spdxElementId": "SPDXRef-Binary", "relationshipType": "GENERATED_FROM", "relatedSpdxElement": manyan["SPDXID"]})
+    relations.extend({"spdxElementId": "SPDXRef-Binary", "relationshipType": "DYNAMIC_LINK", "relatedSpdxElement": p["SPDXID"]}
+                     for p in external)
+    identity = digest(json.dumps({"created": created, "evidence": evidence}, sort_keys=True).encode())
+    return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+            "name": target["name"] + " observed native inventory",
+            "documentNamespace": f"https://github.com/toiroakr/chisel/spdx/{source_commit}/{arch}/{sha}/{identity}",
+            "creationInfo": {"created": created, "creators": ["Tool: Chisel-native-sbom"]},
+            "documentDescribes": ["SPDXRef-Binary"], "packages": packages,
+            "files": [{"SPDXID": "SPDXRef-Executable", "fileName": "./" + target["name"],
+                       "checksums": [{"algorithm": "SHA1", "checksumValue": digest(binary, "sha1")},
+                                     {"algorithm": "SHA256", "checksumValue": sha}],
+                       "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
+                       "copyrightText": "NOASSERTION", "fileTypes": ["BINARY"]}],
+            "relationships": relations,
+            "comment": SCOPE + " Audit evidence: " + json.dumps({"traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}, sort_keys=True)}
+
+
+def main():
+    import manyan_link_audit as audit
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", required=True, type=pathlib.Path)
+    parser.add_argument("--audit-a", required=True, type=pathlib.Path)
+    parser.add_argument("--audit-b", required=True, type=pathlib.Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--out", required=True, type=pathlib.Path)
+    args = parser.parse_args()
+    manifest = json.loads((ROOT / "src/manyan-windows.json").read_text())
+    inv = audit.INVENTORY
+    if set(manifest["targets"]) != {"x64", "arm64"}:
+        raise ValueError("Expected exact Windows architecture set")
+    if {p.name for p in args.candidate.iterdir()} != {t["name"] for t in manifest["targets"].values()}:
+        raise ValueError("Unexpected candidate asset set")
+    outputs = {}
+    for arch, target in manifest["targets"].items():
+        data = (args.candidate / target["name"]).read_bytes()
+        verified = []
+        for replica in (args.audit_a, args.audit_b):
+            path = replica / arch
+            evidence = json.loads((path / "selected.json").read_text())
+            verify_observed(arch, digest(data), inv, evidence, (path / "link.trace").read_bytes(),
+                            (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint)
+            verified.append(evidence)
+        if args.audit_a.resolve() == args.audit_b.resolve():
+            raise ValueError("Independent audit replica directories required")
+        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        result = document(arch, data, manifest, inv, verified[0], args.commit, created)
+        result["comment"] += " Independent replica B: " + json.dumps({"traceSha256": verified[1]["traceSha256"], "mapSha256": verified[1]["mapSha256"]}, sort_keys=True)
+        outputs[target["name"] + ".spdx.json"] = result
+    args.out.mkdir(parents=True, exist_ok=False)
+    for filename, result in outputs.items():
+        (args.out / filename).write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
