@@ -90,6 +90,22 @@ function subjectOf(rules: ConstructorParameters<typeof OrderService>[1] = {}) {
 }
 
 describe("replaying a machine against the production code", () => {
+  it("replays a command containing negative zero", async () => {
+    const machine = c.machine("signed zero command", {
+      state: c.literal(false),
+      command: c.int().min(0).max(0),
+      initial: [false],
+      update: state => ({ state }),
+    });
+    const issued: number[] = [];
+    expect(await v.replayMachine(machine, {
+      reset: () => undefined,
+      run: command => { issued.push(command); },
+      read: () => false as const,
+    }, { faults: false })).toMatchObject({ status: "passed" });
+    expect(issued.some(command => Object.is(command, -0))).toBe(true);
+  });
+
   it("passes when the service agrees with the machine after every command in every state", async () => {
     const { subject, log } = subjectOf();
     const report = await v.replayMachine(flow, subject, { faults: false });

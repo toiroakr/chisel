@@ -279,7 +279,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const commands = domainOf(machine.command as AnySchema, domainLimit);
+  const commands = domainOf(machine.command as AnySchema, domainLimit, [], { signedZero: true });
 
   const nodes: Node<State, Command>[] = [];
   const known = new Map<string, State[]>();

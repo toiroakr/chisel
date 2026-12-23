@@ -251,14 +251,13 @@ export function integralBounds(schema: AnySchema, measure: Measure): { lower: nu
   return { lower, upper: Number.isFinite(upper) ? upper : undefined };
 }
 
-// `domainOf` counts against its limit the candidate values it tries (out-of-range probes included), not the values it keeps, so a whole listing asks it
-// for 64 candidates for each value `limit` allows and counts what comes back. That keeps a small `limit` from listing a large schema before refusing it.
-const LISTING_CEILING = 10_000_000;
-
 // Every value the schema holds, or undefined where it cannot be listed whole or holds more than `limit`.
 export function wholeDomain(schema: AnySchema, limit: number, options: { signedZero?: boolean } = {}): readonly unknown[] | undefined {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError(`limit must be a positive integer, but was ${limit}`);
-  const domain = domainOf(schema, Math.min(Number.MAX_SAFE_INTEGER, Math.max(limit + 1024, Math.min(LISTING_CEILING, limit * 64 + 1024))), [], options);
+  // `domainOf` counts candidate values before refinements discard them. Give a
+  // small fixed allowance for those rejects, but never materialize a multiple of
+  // the requested result just to learn that the schema is too large.
+  const domain = domainOf(schema, Math.min(Number.MAX_SAFE_INTEGER, limit + 1024), [], options);
   return domain.exhaustive && domain.values.length <= limit ? domain.values : undefined;
 }
 
