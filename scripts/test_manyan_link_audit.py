@@ -1,4 +1,5 @@
 import hashlib
+import json
 import pathlib
 import tempfile
 import unittest
@@ -84,6 +85,23 @@ class LinkAuditTests(unittest.TestCase):
                 actual = audit.INVENTORY["targets"][arch]
                 self.assertEqual({key: item.get("source") for key, item in actual.items()}, expected)
                 self.assertEqual(actual["libmingw32.lib(misc.obj)"]["trigger"], "__Balloc_D2A")
+                for key, item in actual.items():
+                    self.assertIsInstance(item.get("trigger"), str, key)
+                    self.assertTrue(item["trigger"], key)
+                    if expected[key] is not None:
+                        self.assertRegex(item.get("sha256", ""), r"^[0-9a-f]{64}$", key)
+                        self.assertEqual(set(item), {"source", "trigger", "sha256"}, key)
+                    else:
+                        self.assertEqual(set(item), {"trigger"}, key)
+                # A semantic pin of the full reviewed mapping, including EVERY
+                # trigger and source hash, not just the ambiguous basename.
+                # Whitespace and JSON key order do not affect this pin.
+                canonical = json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
+                self.assertEqual(hashlib.sha256(canonical).hexdigest(), {
+                    "arm64": "5fb382507d3fa45026bc27b7df9bf83003c25ff556cd91b9077cd69c35de1140",
+                    "x64": "90111f40b702071fc6c93735f3afc118fc61e596f977737c5486f6f087526581",
+                }[arch])
+
 
     def test_distinguishes_imports_and_static_members(self):
         trace = "\n".join([
