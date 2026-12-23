@@ -46,17 +46,24 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             gh.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TRACE"\nexit "$GH_EXIT"\n')
             sleep = directory / "sleep"
             sleep.write_text('#!/bin/sh\nexit 0\n')
+            timeout_trace = directory / "timeout-trace"
+            timeout = directory / "timeout"
+            timeout.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TIMEOUT_TRACE"\nshift 2\nexec "$@"\n')
             gh.chmod(0o755)
             sleep.chmod(0o755)
+            timeout.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", TRACE=str(trace),
-                       GITHUB_REPOSITORY="owner/repo")
-            for code, expected, attempts in [("0", 0, 1), ("1", 1, 12)]:
+                       TIMEOUT_TRACE=str(timeout_trace), GITHUB_REPOSITORY="owner/repo")
+            for code, expected, attempts in [("0", 0, 1), ("1", 1, 12), ("124", 1, 12)]:
                 trace.unlink(missing_ok=True)
+                timeout_trace.unlink(missing_ok=True)
                 result = subprocess.run(["bash", str(script), "v0.9.0"],
                                         env=dict(env, GH_EXIT=code), check=False)
                 self.assertEqual(result.returncode, expected)
                 self.assertEqual(trace.read_text().splitlines(),
                                  ["release verify v0.9.0 --repo owner/repo"] * attempts)
+                self.assertEqual(timeout_trace.read_text().splitlines(),
+                                 ["--kill-after=5s 45s gh release verify v0.9.0 --repo owner/repo"] * attempts)
 
 
 class PackageReleaseStateTests(unittest.TestCase):
