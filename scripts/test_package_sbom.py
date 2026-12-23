@@ -1,0 +1,143 @@
+"""Offline negative cases for the metadata binding and artifact inventory."""
+import base64
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("package_sbom", pathlib.Path(__file__).with_name("package-sbom.py"))
+sbom = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sbom)
+VERSION = "0.9.0"
+COMMIT = "a" * 40
+URL = f"https://registry.npmjs.org/@toiroakr/chisel/-/chisel-{VERSION}.tgz"
+
+
+def integrity(data):
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+def report(data):
+    subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{VERSION}", "digest": {"sha512": sbom.sha(data, "sha512")}}]
+    predicates = {
+        sbom.PUBLISH: {"name": sbom.NAME, "version": VERSION, "registry": "https://registry.npmjs.org"},
+        sbom.PROVENANCE: {"buildDefinition": {
+            "externalParameters": {"workflow": {"ref": "refs/heads/main", "repository": sbom.REPO,
+                                                 "path": ".github/workflows/release.yml"}},
+            "internalParameters": {"github": {"event_name": "push"}},
+            "resolvedDependencies": [{"uri": f"git+{sbom.REPO}@refs/heads/main", "digest": {"gitCommit": COMMIT}}],
+        }},
+    }
+    bundles = []
+    for kind, predicate in predicates.items():
+        statement = {"predicateType": kind, "subject": subject, "predicate": predicate}
+        bundles.append({"predicateType": kind, "bundle": {"dsseEnvelope": {
+            "payload": base64.b64encode(json.dumps(statement).encode()).decode()}}})
+    return {"invalid": [], "missing": [], "verified": [{"name": sbom.NAME, "version": VERSION,
+             "registry": "https://registry.npmjs.org/", "attestationBundles": bundles}]}
+
+
+class TestPackageSbom(unittest.TestCase):
+    def setUp(self):
+        self.pkg = {"name": sbom.NAME, "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
+        self.lock = {"packages": {"": self.pkg, "node_modules/dep": {
+            "version": "1.0.0", "license": "MIT", "integrity": integrity(b"dependency")},
+            "node_modules/dev": {"version": "1.0.0", "dev": True}}}
+        self.full = {"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT",
+                     "documentDescribes": ["SPDXRef-root"], "packages": [
+            {"SPDXID": "SPDXRef-root", "packageFileName": "", "name": sbom.NAME, "versionInfo": VERSION},
+            {"SPDXID": "SPDXRef-dep", "packageFileName": "node_modules/dep", "name": "dep", "versionInfo": "1.0.0",
+             "licenseDeclared": "MIT", "checksums": [{"algorithm": "SHA512", "checksumValue": sbom.sha(b"dependency", "sha512")}]},
+            {"SPDXID": "SPDXRef-dev", "packageFileName": "node_modules/dev", "name": "dev", "versionInfo": "1.0.0"},
+        ], "relationships": [
+            {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-root"},
+            {"spdxElementId": "SPDXRef-dep", "relationshipType": "DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
+            {"spdxElementId": "SPDXRef-dev", "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
+        ]}
+        self.files = {"package/package.json": (sbom.sha(b"file", "sha1"), sbom.sha(b"file", "sha256"))}
+
+    def inventory(self, full=None, lock=None):
+        return sbom.spdx_document(self.full if full is None else full,
+                                  self.lock if lock is None else lock, self.pkg, self.files,
+                                  b"tarball", "chisel.tgz", URL, COMMIT)
+
+    def test_exact_registry(self):
+        registry = {"name": sbom.NAME, "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
+        self.assertEqual(sbom.verify_registry(registry, VERSION, b"bytes"), URL)
+        with self.assertRaises(ValueError):
+            sbom.verify_registry(registry, VERSION, b"changed")
+        registry["dist"]["tarball"] = "https://example.com/chisel.tgz"
+        with self.assertRaises(ValueError):
+            sbom.verify_registry(registry, VERSION, b"bytes")
+
+    def test_verified_subject_and_source(self):
+        data = b"bytes"
+        sbom.verify_report(report(data), VERSION, COMMIT, data)
+        for commit, tarball in [("b" * 40, data), (COMMIT, b"changed")]:
+            with self.assertRaises(ValueError):
+                sbom.verify_report(report(data), VERSION, commit, tarball)
+        for i in (0, 1):
+            missing = report(data)
+            missing["verified"][0]["attestationBundles"].pop(i)
+            with self.assertRaises(ValueError):
+                sbom.verify_report(missing, VERSION, COMMIT, data)
+        failed = report(data)
+        failed["invalid"] = ["invalid"]
+        with self.assertRaises(ValueError):
+            sbom.verify_report(failed, VERSION, COMMIT, data)
+
+    def test_runtime_lock_coverage(self):
+        result = self.inventory()
+        self.assertEqual([p["name"] for p in result["packages"]], [sbom.NAME, "dep"])
+        self.assertEqual(result["files"][0]["fileName"], "./package/package.json")
+        self.assertEqual(result["packages"][0]["checksums"][0]["checksumValue"], sbom.sha(b"tarball", "sha256"))
+        for field, value in [("name", "wrong"), ("versionInfo", "2.0.0"),
+                             ("licenseDeclared", "ISC"), ("checksums", [])]:
+            changed = copy.deepcopy(self.full)
+            changed["packages"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.inventory(full=changed)
+        missing = copy.deepcopy(self.full)
+        missing["packages"].pop(1)
+        with self.assertRaises(ValueError):
+            self.inventory(full=missing)
+        missing = copy.deepcopy(self.lock)
+        del missing["packages"]["node_modules/dep"]["integrity"]
+        with self.assertRaises(ValueError):
+            self.inventory(lock=missing)
+
+    def test_tar_member_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "package.tgz"
+            def write(extra=None):
+                with tarfile.open(path, "w:gz") as tar:
+                    data = json.dumps(self.pkg).encode()
+                    header = tarfile.TarInfo("package/package.json")
+                    header.size = len(data)
+                    tar.addfile(header, io.BytesIO(data))
+                    if extra is not None:
+                        tar.addfile(extra)
+            write()
+            metadata, files = sbom.inspect_tarball(path)
+            self.assertEqual(metadata, self.pkg)
+            self.assertEqual(set(files), {"package/package.json"})
+            for name in ("../escape", "package/../escape", "package/package.json"):
+                with self.subTest(name=name):
+                    write(tarfile.TarInfo(name))
+                    with self.assertRaises(ValueError):
+                        sbom.inspect_tarball(path)
+            link = tarfile.TarInfo("package/link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../../outside"
+            write(link)
+            with self.assertRaises(ValueError):
+                sbom.inspect_tarball(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

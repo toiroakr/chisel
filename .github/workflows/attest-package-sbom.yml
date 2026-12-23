@@ -1,0 +1,130 @@
+name: Package SBOM
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/attest-package-sbom.yml"
+      - "scripts/package-sbom.py"
+      - "scripts/test_package_sbom.py"
+      - ".github/workflows/actions.lock"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts -p test_package_sbom.py
+
+  attest:
+    needs: tests
+    # Only trust successful release runs from this repository's own main branch.
+    # Never use uploaded artifacts or code from the triggering run.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Identify exact published package and immutable source tag
+        id: source
+        env:
+          RELEASE_HEAD: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RELEASE_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$RELEASE_HEAD" "$GITHUB_SHA"
+          version="$(git show "$RELEASE_HEAD:package.json" | jq -er '.version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" | jq -e --arg tag "$tag" '.tag_name == $tag and .immutable == true and .draft == false and .prerelease == false'
+          gh release verify "$tag" --repo "$GITHUB_REPOSITORY"
+          commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+          git merge-base --is-ancestor "$commit" "$RELEASE_HEAD"
+          mkdir -p "$RUNNER_TEMP/package-source" "$RUNNER_TEMP/package-sbom"
+          git show "$commit:package.json" > "$RUNNER_TEMP/package-source/package.json"
+          git show "$commit:package-lock.json" > "$RUNNER_TEMP/package-source/package-lock.json"
+          test "$(jq -er '.version' "$RUNNER_TEMP/package-source/package.json")" = "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Download and verify npm publication
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          NPM_CONFIG_IGNORE_SCRIPTS: "true"
+        run: |
+          output="$RUNNER_TEMP/package-sbom"
+          source="$RUNNER_TEMP/package-source"
+          curl --fail --silent --show-error --proto '=https' --connect-timeout 20 --max-time 90 --max-filesize 1048576 \
+            "https://registry.npmjs.org/@toiroakr%2fchisel/$VERSION" -o "$output/registry.json"
+          curl --fail --silent --show-error --proto '=https' --connect-timeout 20 --max-time 120 --max-filesize 67108864 \
+            "https://registry.npmjs.org/@toiroakr/chisel/-/chisel-$VERSION.tgz" -o "$output/chisel-$VERSION.tgz"
+          mkdir "$RUNNER_TEMP/package-consumer"
+          (
+            cd "$RUNNER_TEMP/package-consumer"
+            printf '{"name":"sbom-consumer","version":"1.0.0","private":true}\n' > package.json
+            npm install --ignore-scripts --no-audit --save-exact --omit=dev "@toiroakr/chisel@$VERSION"
+            npm audit signatures --json --include-attestations > "$output/npm-signatures.json"
+          )
+          (
+            cd "$source"
+            npm sbom --package-lock-only --sbom-format=spdx --sbom-type=library > "$output/full-spdx.json"
+          )
+          python3 scripts/package-sbom.py --source-dir "$source" --commit "$SOURCE_COMMIT" \
+            --registry "$output/registry.json" --signatures "$output/npm-signatures.json" \
+            --tarball "$output/chisel-$VERSION.tgz" --full-spdx "$output/full-spdx.json" \
+            --out "$output/chisel.spdx.json"
+      - name: Attest SPDX for exact registry bytes
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/package-sbom/chisel-${{ steps.source.outputs.version }}.tgz
+          sbom-path: ${{ runner.temp }}/package-sbom/chisel.spdx.json
+      - name: Verify the published SBOM attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          gh attestation verify "$RUNNER_TEMP/package-sbom/chisel-$VERSION.tgz" \
+            --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document \
+            --source-digest "$GITHUB_SHA" --source-ref refs/heads/main \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/attest-package-sbom.yml" \
+            --deny-self-hosted-runners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-sbom-${{ steps.source.outputs.version }}
+          path: |
+            ${{ runner.temp }}/package-sbom/chisel.spdx.json
+            ${{ runner.temp }}/package-sbom/npm-signatures.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
