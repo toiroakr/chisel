@@ -36,3 +36,7 @@ it("keeps negative zero recursively for checking domains of non-integer numbers"
 it("refuses a large finite array domain without materializing a multiple of the requested values", () => {
   expect(() => valuesOf(c.array(c.boolean()).max(23), { limit: 100_000 })).toThrow("more than 100000 values");
 });
+
+it("lists an array fixed to length zero without enumerating its element", () => {
+  expect(valuesOf(c.array(c.string()).max(0))).toStrictEqual([[]]);
+});

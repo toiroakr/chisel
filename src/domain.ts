@@ -73,8 +73,11 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
         return finish(values, exhaustive);
       }
       case "array": {
-        const child = nested((current as ArraySchema<unknown>).element);
         const bounds = integralBounds(current, "length");
+        // An array held to length zero has one value regardless of whether its
+        // element schema itself can be listed.
+        if (bounds.upper === 0) return finish([[]], true);
+        const child = nested((current as ArraySchema<unknown>).element);
         const lengths = [...new Set([bounds.lower, 0, 1, 2, ...constants.filter((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0), ...(bounds.upper === undefined ? [] : [bounds.upper])])].filter(length => length >= 0 && length <= limit);
         const values: unknown[] = [];
         let exhaustive = child.exhaustive && bounds.upper !== undefined && bounds.upper <= limit;
