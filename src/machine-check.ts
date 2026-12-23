@@ -600,7 +600,9 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   if (collects(options)) {
     const report = search({ ...specification, machine: { ...machine, initial: starts } }, rest);
     const reason = `${report.reason ?? report.status}; ${starts.length} sampled starts of ${candidates} candidates (seed ${seed}); other starts were not searched`;
-    return report.status === "broken" ? { ...report, sample, reason } : { ...report, status: "undetermined", sample, reason };
+    const reached = report.reached?.map(goal => goal.status === "reached" ? goal : { ...goal, status: "undetermined" as const });
+    const goals = reached === undefined ? {} : { reached };
+    return report.status === "broken" ? { ...report, ...goals, sample, reason } : { ...report, ...goals, status: "undetermined", sample, reason };
   }
   let states = 0, transitions = 0, leftOut = 0;
   const left = () => options.where === undefined ? {} : { leftOut };

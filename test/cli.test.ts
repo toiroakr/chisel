@@ -630,8 +630,8 @@ describe("chisel machines", () => {
     expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
   });
 
-  it("rejects multi-counterexample collection for interleaving specifications", async () => {
-    const result = await run(["model-check", fixture("test/fixtures/interleave-shop.spec.ts"), "--counterexamples", "each-law"]);
+  it.each(["each-law", "each-state"] as const)("rejects %s collection for interleaving specifications", async mode => {
+    const result = await run(["model-check", fixture("test/fixtures/interleave-shop.spec.ts"), "--counterexamples", mode]);
     expect(result.exitCode).toBe(1);
     expect(String(result.error)).toContain("not supported for specifications declaring interleavings");
   });

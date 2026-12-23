@@ -56,6 +56,19 @@ describe("checkMachine with sampleStarts, where the starts are too many to list"
     expect(v.checkMachine(both, { ...limits, sampleStarts: 32, seed: 1, counterexamples: "each law", maxCounterexamples: 1 }).counterexamples).toHaveLength(1);
   });
 
+  it.each(["each law", "each state"] as const)("does not mark missing goals unreached with sampled %s collection", counterexamples => {
+    const spec = v.specifyMachine(ordered, { reaches: [
+      v.reach<S>("start", s => s.seq.$eq(0)),
+      v.reach<S>("not observed", s => s.k.$eq(99)),
+    ] });
+    const report = v.checkMachine(spec, { ...limits, sampleStarts: 3, seed: 7, counterexamples });
+    expect(report.status).toBe("undetermined");
+    expect(report.reached).toMatchObject([
+      { name: "start", status: "reached" },
+      { name: "not observed", status: "undetermined" },
+    ]);
+  });
+
   it("answers undetermined, naming the sample and the seed and never held, when no start breaks anything", () => {
     const calm = v.specifyMachine(ordered, { invariants: [c.invariant<S>("below nine", s => s.seq.$lt(9))] });
     const report = v.checkMachine(calm, { ...limits, sampleStarts: 3, seed: 7 });
