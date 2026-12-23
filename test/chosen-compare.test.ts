@@ -53,6 +53,8 @@ describe("a value chosen with choose, compared", () => {
     const settled = c.choose(term.on.$eq(true), false, false);
     const value = c.cond<number>([[settled, 1]], 2);
     same<typeof value, Chosen<number>>(true);
+    const node = nodeOf(value);
+    expect(node?.kind === "choose" ? node.condition : undefined).toStrictEqual({ kind: "or", rules: [] });
     const rule = value.$eq(2);
     expect([holds(rule, { on: false }), holds(rule, { on: true })]).toStrictEqual([true, true]);
   });
