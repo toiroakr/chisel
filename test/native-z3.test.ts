@@ -105,10 +105,12 @@ describe("managed native Z3", () => {
     try {
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, target.executable), binary);
-      await writeFile(sentinel, "unchanged");
+      const validNotice = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
+      expect(hash(validNotice)).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
+      await writeFile(sentinel, validNotice);
       await symlink(sentinel, join(directory, "Z3-SOURCE-NOTICES.txt"));
       await expect(prepareZ3({ target, cache, key: "fixture" })).rejects.toThrow("Invalid Z3 source notice");
-      expect(await readFile(sentinel, "utf8")).toBe("unchanged");
+      expect(await readFile(sentinel)).toStrictEqual(validNotice);
     } finally { await rm(cache, { recursive: true, force: true }); }
   });
   it("skips a directory masquerading as a PATH executable", async () => {
