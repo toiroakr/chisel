@@ -103,14 +103,14 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
         return finish(candidates(), exhaustive);
       }
       case "record": {
-        const child = nested((current as RecordSchema<unknown>).value);
-        // The keys the rules write ($hasKey) are tried as keys, as `key` is.
-        const keys = [...new Set(["key", ...[...constants, ...constantsOf(current.invariants)].filter((value): value is string => typeof value === "string")])];
-        const first = child.values[0];
         const bounds = integralBounds(current, "length");
         // A record held to no entry is the empty record alone, however many keys were written.
         if (bounds.upper === 0) return finish([{}], true);
         if (options.wholeLimit !== undefined) return { values: [], exhaustive: false };
+        const child = nested((current as RecordSchema<unknown>).value);
+        // The keys the rules write ($hasKey) are tried as keys, as `key` is.
+        const keys = [...new Set(["key", ...[...constants, ...constantsOf(current.invariants)].filter((value): value is string => typeof value === "string")])];
+        const first = child.values[0];
         // A record held to at least n and at most m entries needs as many keys as the longer of them asks, which the rules may not write.
         for (let index = 2; keys.length < Math.min(Math.max(bounds.lower, bounds.upper ?? 0), limit); index++) if (!keys.includes(`key${index}`)) keys.push(`key${index}`);
         const values: unknown[] = [{}];

@@ -170,11 +170,14 @@ interface Node<State, Command> {
   readonly depth: number;
 }
 
-const show = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` : item) ?? "undefined";
+const show = (value: unknown) => Object.is(value, -0) ? "-0" :
+  JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` :
+    Object.is(item, -0) ? "-0" : typeof item === "number" && !Number.isFinite(item) ? String(item) : item) ?? "undefined";
 // What the code answers may be anything, a value JSON cannot write among them.
 const shown = (value: unknown) => {
   try {
     if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "number" && !Number.isFinite(value)) return String(value);
     if (typeof value === "symbol") return String(value);
     if (typeof value === "function") return Function.prototype.toString.call(value);
     if (value instanceof Map) return `Map(${value.size}) ${show([...value])}`;

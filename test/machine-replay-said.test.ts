@@ -85,6 +85,16 @@ describe("the sequence a replay failure is worded by", () => {
     expect(report.failure?.reason).toBe(`After note {"text":"${"x".repeat(104)}… the machine reaches {"noted":true} but the subject reads {"noted":false}`);
     expect(report.failure?.steps[0]!.command).toStrictEqual({ type: "note", text: long });
   });
+
+  it("distinguishes a negative-zero command in a failure reason", async () => {
+    const Command = c.variants("type", { note: c.object({ n: c.literal(-0) }) });
+    const machine = c.machine("signed note", {
+      state: c.boolean(), command: Command, initial: [false],
+      update: () => ({ state: true }),
+    });
+    const report = await v.replayMachine(machine, { reset: () => undefined, run: () => undefined, read: () => false as const });
+    expect(report.failure?.reason).toContain('After note {"n":"-0"}');
+  });
 });
 
 describe("a state the subject reads that the machine does not allow", () => {
@@ -205,6 +215,16 @@ describe("what a command answers, said beside the machine", () => {
   it("is not read without the option, whatever run answers", async () => {
     const report = await v.replayMachine(profiles, cli("ok"));
     expect(report).toStrictEqual({ status: "passed", replayed: 16, states: 4 });
+  });
+
+  it("distinguishes non-finite answers in a disagreement", async () => {
+    const original = cli();
+    const subject: v.MachineSubject<ProfileState, EditCommand> = { ...original, run: async (command, faults) => {
+      await original.run(command, faults);
+      return Number.NaN;
+    } };
+    const report = await v.replayMachine(profiles, subject, { answers: () => Number.POSITIVE_INFINITY });
+    expect(report.failure?.reason).toContain("run answers NaN but answers gives Infinity");
   });
 
   it("is handed copies of the state before, the command and the state the machine reaches, and the faults", async () => {
