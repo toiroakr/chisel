@@ -463,7 +463,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return withReach(await replayAll(options.traces));
   }
 
-  const starts = startsOf(machine, domainLimit);
+  const starts = startsOf(machine, domainLimit, { signedZero: true });
   if (starts.status === "too many") return withReach({ status: "undetermined", replayed: 0, states: 0, reason: starts.reason });
   let states = 0;
   // The states only a step the code disagreed at has led to so far.

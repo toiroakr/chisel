@@ -40,3 +40,16 @@ it("refuses a large finite array domain without materializing a multiple of the 
 it("lists an array fixed to length zero without enumerating its element", () => {
   expect(valuesOf(c.array(c.string()).max(0))).toStrictEqual([[]]);
 });
+
+it("lists refined products whose candidate count exceeds the result limit", () => {
+  const schema = c.object({ a: c.int().min(1).max(40), b: c.int().min(1).max(40) }).refine(v => v.a.$eq(v.b));
+  expect(valuesOf(schema, { limit: 40 })).toStrictEqual(Array.from({ length: 40 }, (_, i) => ({ a: i + 1, b: i + 1 })));
+  expect(() => valuesOf(schema, { limit: 39 })).toThrow("more than 39 values");
+});
+
+it("only explicit opt-out removes a signed zero literal from a checking domain", () => {
+  const schema = c.object({ n: c.literal(-0) });
+  expect(domainOf(schema, 100)).toStrictEqual({ values: [{ n: -0 }], exhaustive: true });
+  expect(valuesOf(schema)).toStrictEqual([]);
+  expect(valuesOf(schema, { negativeZero: true })).toStrictEqual([{ n: -0 }]);
+});

@@ -1312,7 +1312,7 @@ const report = await c.compareWithAsync(classifyOwnershipImplementation, {
 });
 ```
 
-`c.inputsOf(implementation, { where, limit })` (a behavior works too) lists the inputs those two run, in the order they run them, for a harness that drives the code itself. `c.valuesOf(schema, { where, limit, negativeZero })`, also exported from `@toiroakr/chisel/verification`, lists every value of any finite schema and throws as `compareWith` does where the schema cannot be listed whole; it leaves `-0` out unless `negativeZero` is set. For a machine whose commands `checkMachine` and `replayMachine` list whole, `valuesOf(machine.command)` is that list, in their order.
+`c.inputsOf(implementation, { where, limit })` (a behavior works too) lists the inputs those two run, in the order they run them, for a harness that drives the code itself. `c.valuesOf(schema, { where, limit, negativeZero })`, also exported from `@toiroakr/chisel/verification`, lists every value of any finite schema and throws as `compareWith` does where the schema cannot be listed whole; it leaves `-0` out unless `negativeZero` is set. For a machine whose commands `checkMachine` and `replayMachine` list whole, `valuesOf(machine.command, { negativeZero: true })` is that list, in their order. Enumeration has a separate bounded candidate-work budget for refinements and refuses an incomplete listing rather than returning a sample.
 
 ## Asserting in a test that a model is verified
 

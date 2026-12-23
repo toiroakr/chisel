@@ -106,6 +106,20 @@ describe("replaying a machine against the production code", () => {
     expect(issued.some(command => Object.is(command, -0))).toBe(true);
   });
 
+  it("retains an initialFrom schema containing only negative zero", async () => {
+    const schema = c.literal(-0);
+    const machine = c.machine("signed zero start", {
+      state: schema, initialFrom: { schema }, command: c.literal("noop"),
+      update: state => ({ state }),
+    });
+    const seen: number[] = [];
+    let state: 0 = 0;
+    expect(await v.replayMachine(machine, {
+      reset: start => { state = start; seen.push(start); }, run: () => {}, read: () => state,
+    })).toMatchObject({ status: "passed", states: 1 });
+    expect(seen.some(start => Object.is(start, -0))).toBe(true);
+  });
+
   it("passes when the service agrees with the machine after every command in every state", async () => {
     const { subject, log } = subjectOf();
     const report = await v.replayMachine(flow, subject, { faults: false });
@@ -344,7 +358,7 @@ describe("replaying a machine against the production code", () => {
     const subject = { reset: (start: number) => { current = start; }, run: () => {}, read: () => current };
     const checked = v.checkMachine(v.specifyMachine(threeStarts, {}), { domainLimit: 2 });
     expect(checked.status).toBe("undetermined");
-    expect(await v.replayMachine(threeStarts, subject, { domainLimit: 3 })).toStrictEqual({ status: "passed", replayed: 3, states: 3 });
+    expect(await v.replayMachine(threeStarts, subject, { domainLimit: 4 })).toStrictEqual({ status: "passed", replayed: 4, states: 4 });
     const replayed = await v.replayMachine(threeStarts, subject, { domainLimit: 2 });
     expect(replayed).toStrictEqual({ status: "undetermined", replayed: 0, states: 0, reason: checked.reason });
     expect(replayed.reason).toContain("more than domainLimit (2)");
