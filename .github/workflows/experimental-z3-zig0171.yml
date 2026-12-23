@@ -1,0 +1,129 @@
+name: Experimental Windows Z3 Zig 0.17.1
+
+on:
+  push:
+    branches: [experiment/windows-z3-zig0171]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned build tools
+        run: |
+          python3 -m venv .z3-tools
+          source .z3-tools/bin/activate
+          python -m pip install --require-hashes -r scripts/zig-z3-experiment-requirements.txt -r scripts/z3-windows-experiment-tools.txt
+      - name: Cross-build and verify PE imports
+        run: |
+          source .z3-tools/bin/activate
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-${{ matrix.replica }}"
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-${{ matrix.replica }}"
+          python scripts/build-z3-windows-candidate.py --arch "${{ matrix.arch }}" --work-dir ".z3-windows-build-${{ matrix.replica }}" --out-dir dist-z3 --jobs 4
+          {
+            printf 'image=%s\nimage_version=%s\n' "$ImageOS" "$ImageVersion"
+            uname -m
+            python --version
+            python -m ziglang version
+            cmake --version
+            ninja --version
+            sha256sum ".z3-windows-build-${{ matrix.replica }}/source.tar.gz" | cut -d ' ' -f 1
+          } > dist-z3/build-environment.txt
+          cat dist-z3/build-environment.txt
+          sha256sum "dist-z3/z3-5.5.0-windows-${{ matrix.arch }}.exe" | cut -d ' ' -f1 > dist-z3/binary.sha256
+          ninja -C ".z3-windows-build-${{ matrix.replica }}/${{ matrix.arch }}/build" -t deps > dist-z3/dependencies.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: z3-windows-${{ matrix.arch }}-${{ matrix.replica }}
+          path: dist-z3/
+          if-no-files-found: error
+          retention-days: 7
+  reproducibility:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: z3-windows-${{ matrix.arch }}-a
+          path: replica-a
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: z3-windows-${{ matrix.arch }}-b
+          path: replica-b
+      - name: Compare independently built binaries
+        run: |
+          diff -u replica-a/build-environment.txt replica-b/build-environment.txt
+          binary="z3-5.5.0-windows-${{ matrix.arch }}.exe"
+          sha256sum "replica-a/$binary" "replica-b/$binary"
+          cmp "replica-a/$binary" "replica-b/$binary"
+          cmp replica-a/binary.sha256 replica-b/binary.sha256
+          echo "Independent builds are byte-identical."
+
+  native:
+    needs: reproducibility
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-windows-gnu
+            os: windows-latest
+          - arch: arm64
+            target: aarch64-windows-gnu
+            os: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.15.0"
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: z3-windows-${{ matrix.arch }}-a
+          path: dist-z3
+      - name: Verify and execute the independently reproduced candidate
+        shell: pwsh
+        run: |
+          $binary = (Resolve-Path "dist-z3/z3-5.5.0-windows-${{ matrix.arch }}.exe").Path
+          $expected = (Get-Content dist-z3/binary.sha256 -Raw).Trim()
+          if ($expected -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -Algorithm SHA256 $binary).Hash.ToLowerInvariant() -ne $expected) { throw "Z3 hash mismatch" }
+          python scripts/build-z3-windows-candidate.py --verify-only --arch "${{ matrix.arch }}" --out-dir dist-z3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((node -p process.arch) -ne "${{ matrix.arch }}") { throw "Wrong native Node architecture" }
+          & $binary -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $answer = "(set-logic QF_LIA)`n(assert (> 1 2))`n(check-sat)" | & $binary -in -smt2
+          if ($LASTEXITCODE -ne 0 -or "$answer".Trim() -ne "unsat") { throw "Solver smoke test failed: $answer" }
+          "CHISEL_TEST_Z3=$binary" >> $env:GITHUB_ENV
+      - name: Build native process lifecycle fixture
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r scripts/zig-z3-experiment-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          python -m ziglang cc -target "${{ matrix.target }}" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_TEST_Z3_FIXTURE=$fixture" >> $env:GITHUB_ENV
+      - run: npm ci
+      - run: npx vitest run test/prove-smt.test.ts test/native-z3.test.ts test/windows-z3-process.test.ts
