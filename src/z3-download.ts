@@ -74,6 +74,8 @@ function binaryPath(target: Z3Target, cache: string, key: string): string {
 }
 async function verified(path: string, target: Z3Target): Promise<boolean> {
   try {
+    const info = await stat(path);
+    if (!info.isFile() || info.size !== target.binarySize) return false;
     const contents = await readFile(path);
     return contents.length === target.binarySize && sha(contents) === target.binaryHash;
   } catch { return false; }
@@ -89,7 +91,8 @@ export async function prepareZ3(options: {
   const root = join(cache, z3Version);
   const directory = join(root, key);
   options.signal?.throwIfAborted();
-  if (await verified(binary, target)) { await chmod(binary, 0o755); return binary; }
+  if (await verified(binary, target)) { await chmod(binary, 0o755); options.signal?.throwIfAborted(); return binary; }
+  options.signal?.throwIfAborted();
   const response = await (options.fetcher ?? fetch)(target.url, { signal: options.signal ?? AbortSignal.timeout(30000) });
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => {});
@@ -111,9 +114,11 @@ export async function prepareZ3(options: {
   const bytes = extractZ3(archive, target);
   options.signal?.throwIfAborted();
   await mkdir(root, { recursive: true, mode: 0o700 });
+  options.signal?.throwIfAborted();
   const stage = await mkdtemp(join(root, ".stage-"));
   try {
-    await writeFile(join(stage, target.executable), bytes, { mode: 0o755 });
+    options.signal?.throwIfAborted();
+    await writeFile(join(stage, target.executable), bytes, { mode: 0o755, signal: options.signal });
     options.signal?.throwIfAborted();
     try { await rename(stage, directory); }
     catch (error) {
@@ -121,6 +126,7 @@ export async function prepareZ3(options: {
     }
     if (!await verified(binary, target)) throw new Error("Z3 cache failed verification");
     await chmod(binary, 0o755);
+    options.signal?.throwIfAborted();
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
