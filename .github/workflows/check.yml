@@ -31,14 +31,40 @@ jobs:
         run: bash scripts/setup-lean-ci.sh
       - run: npm run check
 
+  manyan-windows-build:
+    name: Reproduce Windows Manyan (${{ matrix.replica }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reproduce both pinned Windows binaries (release host)
+        run: |
+          python -m venv "$RUNNER_TEMP/manyan-zig"
+          "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.replica == 'a'
+        with:
+          name: manyan-windows-verified
+          path: dist-manyan/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
   native-platforms:
+    needs: manyan-windows-build
     name: Native Manyan (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,14 +73,18 @@ jobs:
         with:
           node-version: "26.15.0"
       - run: npm ci
-      - name: Build pinned Windows executable
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: runner.os == 'Windows'
+        with:
+          name: manyan-windows-verified
+          path: dist-manyan
+      - name: Verify the exact release-host executable on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python -m pip install --require-hashes -r scripts/zig-requirements.txt
-          python scripts/build-manyan-windows.py --arch "${{ runner.arch }}" --out-dir "$env:RUNNER_TEMP/manyan-build"
+          python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "CHISEL_MANYAN_BUILD=$env:RUNNER_TEMP/manyan-build" >> $env:GITHUB_ENV
+          "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
@@ -62,9 +92,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
+          $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig\Scripts\python.exe"
+          & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
           $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
-          python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          & $python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:CHISEL_TEST_Z3_FIXTURE = $fixture
           npx vitest run test/windows-z3-process.test.ts
@@ -126,14 +160,15 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [test, native-platforms, smt, changeset, lean]
+    needs: [test, manyan-windows-build, native-platforms, smt, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - env:
           TEST: ${{ needs.test.result }}
+          MANYAN_BUILD: ${{ needs.manyan-windows-build.result }}
           NATIVE: ${{ needs.native-platforms.result }}
           SMT: ${{ needs.smt.result }}
           CHANGESET: ${{ needs.changeset.result }}
           LEAN: ${{ needs.lean.result }}
-        run: test "$TEST" = "success" && test "$NATIVE" = "success" && test "$SMT" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"
+        run: test "$TEST" = "success" && test "$MANYAN_BUILD" = "success" && test "$NATIVE" = "success" && test "$SMT" = "success" && test "$CHANGESET" = "success" && test "$LEAN" = "success"

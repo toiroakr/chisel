@@ -54,9 +54,21 @@ def build(target, directory, source_dir):
             if digest(content) != expected:
                 raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
             (work / name).write_bytes(content)
+        # MinGW in Zig 0.17 no longer exposes the old two-argument _setjmp on ARM64.
+        # Preserve Manyan's non-SEH setjmp/longjmp semantics with the public macros.
+        source = work / 'manyan.c'
+        original = source.read_bytes()
+        before = b"#define sigsetjmp(env, savemask) _setjmp(env, NULL)   /* longjmp restores, as POSIX's, without unwinding */"
+        after = b"#define sigsetjmp(env, savemask) setjmp(env)   /* MinGW non-SEH setjmp/longjmp pair */"
+        if original.count(before) != 1:
+            raise RuntimeError('Unexpected Manyan setjmp source')
+        patched = original.replace(before, after)
+        if digest(patched) != MANIFEST['patchedManyanSha256']:
+            raise RuntimeError('Unexpected patched Manyan source checksum')
+        source.write_bytes(patched)
         exe = f'manyan-{target["arch"]}.exe'
-        subprocess.run([sys.executable, '-m', 'ziglang', 'cc', '-target', f'{target["arch"]}-windows-gnu',
-                        '-O2', '-std=c11', '-static', '-g0', '-s', '-Wl,--stack,67108864',
+        subprocess.run([sys.executable, '-m', 'ziglang', 'cc', '-D__USE_MINGW_SETJMP_NON_SEH',
+                        '-target', f'{target["arch"]}-windows-gnu', '-O2', '-std=c11', '-static', '-g0', '-s', '-Wl,--stack,67108864',
                         'manyan.c', 'manyan-std.c', '-lm', '-o', exe], cwd=work, check=True)
         verify(work / exe, target)
         shutil.copyfile(work / exe, output)
