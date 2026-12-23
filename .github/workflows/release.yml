@@ -101,10 +101,11 @@ jobs:
           PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
+          npm_exists=false
           for lookup in {1..12}; do
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
             if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
-              for attempt in {1..12}; do
+              for _ in {1..12}; do
                 if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
                 sleep 10
               done
@@ -112,9 +113,16 @@ jobs:
             else
               status=$?
               if [ "$status" -ne 10 ]; then exit "$status"; fi
-              if [ "$PACKAGE_PUBLISHED" != true ]; then
-                echo "No package release for $tag yet"
-                exit 0
+              if [ "$PACKAGE_PUBLISHED" != true ] && [ "$npm_exists" != true ]; then
+                if python scripts/package-release-state.py --npm package.json; then
+                  npm_exists=true
+                  echo "npm already contains $tag; waiting for the required GitHub release"
+                else
+                  npm_status=$?
+                  if [ "$npm_status" -ne 10 ]; then exit "$npm_status"; fi
+                  echo "Neither npm nor GitHub has published $tag yet"
+                  exit 0
+                fi
               fi
               if [ "$lookup" -eq 12 ]; then exit 1; fi
               sleep 10

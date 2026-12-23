@@ -5,6 +5,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-manyan-windows.py"))
@@ -31,6 +32,27 @@ class PackageReleaseStateTests(unittest.TestCase):
         self.assertEqual(state.classify([[good], [good]], "v1"), 2)
         self.assertEqual(state.classify([[{**good, "immutable": False}]], "v1"), 2)
         self.assertEqual(state.classify([[{"tag_name": "v1", "draft": False}]], "v1"), 2)
+
+    def test_npm_version_presence_requires_valid_registry_metadata(self):
+        package = {"name": "@owner/package", "version": "2.0.0"}
+        old = {"name": package["name"], "version": "1.0.0"}
+        valid = {"name": package["name"], "versions": {"1.0.0": old}}
+        fetch = mock.Mock(return_value=valid)
+        self.assertEqual(state.npm_version_status(package, fetch), 10)
+        fetch.assert_called_once_with(package["name"])
+        self.assertEqual(state.npm_version_status(package, lambda _: {
+            **valid, "versions": {**valid["versions"], "2.0.0": package}
+        }), 0)
+        for bad in ({}, {**valid, "name": "other"}, {**valid, "versions": {}},
+                    {**valid, "versions": {"1.0.0": None}},
+                    {**valid, "versions": {"2.0.0": old}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                state.npm_version_status(package, lambda _: bad)
+        for error in (TimeoutError(), urllib.error.HTTPError(
+                "https://registry.npmjs.org/package", 404, "Not found", {}, None),
+                urllib.error.HTTPError("https://registry.npmjs.org/package", 503, "Unavailable", {}, None)):
+            with self.subTest(error=error), self.assertRaises(OSError):
+                state.npm_version_status(package, mock.Mock(side_effect=error))
 
 
 # Keep the expected notice inventory independent of the production mapping.
