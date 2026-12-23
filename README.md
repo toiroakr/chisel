@@ -1412,6 +1412,19 @@ Configure an npm Trusted Publisher for `@toiroakr/chisel` with:
 
 The workflow authenticates with OIDC and publishes provenance; no npm token secret is required.
 
+## CI native coverage
+
+The required `check` workflow always runs its ordinary Node test matrix. Its
+native-coverage planner additionally runs the Linux, macOS (ARM64 and Intel),
+and Windows native matrix for source, tests, dependencies, build and CI
+changes, unknown changes, and every main or manually dispatched run. A PR
+limited to reviewed documentation, notices or version metadata can omit the
+dedicated native jobs; the planner uses the policy from its base commit and
+the aggregate check verifies the expected job outcomes. A missing, failed,
+or cancelled required job is not a passing check. This optimization does not
+replace independent reproducibility, exact-asset execution, licensing or
+release-attestation gates.
+
 ## Property-based tests
 
 Run `npm exec -- vitest run test/codec.property.test.ts` to check exact integer and rational JSON codecs, optional fields, and state-key interning with fast-check. Failing runs report a seed and shrink path for reproduction.
