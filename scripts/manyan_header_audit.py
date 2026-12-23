@@ -15,6 +15,24 @@ TARGET = "chisel_manyan_header_dependencies"
 NOTICE = re.compile(r"copyright|licen[cs]e|permission to|redistribut|public domain|no warranty", re.I)
 
 
+# Reviewed candidate-only observation, run 51426016161. These fingerprints
+# include BOTH translation units' full path/size/SHA maps and exact extracted
+# comment blocks, rather than counts or a union that hides per-unit changes.
+REVIEWED_TRANSLATION_UNITS = {
+    "x64": "f3d78c649b5803f1b39cd73bc1af6e52c579e9f866d9d15882310461b4daeb14",
+    "arm64": "696ce72d2f19538c1993a3bc3fe96520639f4c7a53cb6ca566a14b2d7ed4ed50",
+}
+
+
+def check_reviewed_observation(arch, units):
+    encoded = json.dumps(units, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    observed = hashlib.sha256(encoded).hexdigest()
+    expected = REVIEWED_TRANSLATION_UNITS.get(arch)
+    if observed != expected:
+        raise RuntimeError(f"{arch}: header inventory changed: expected {expected}; observed {observed}")
+    return observed
+
+
 def dependency_paths(text):
     # Clang emits a Make dependency rule with escaped paths and continuation lines.
     line = re.sub(r"\\\r?\n", " ", text).strip()
@@ -114,4 +132,6 @@ def observe(compiler_flags, work, target, output_dir, sources, patched_hash):
                 "scope": "separate preprocessor observation with original compile flags; not complete retention or attribution",
                 "translationUnits": result}
     (destination / "observed-headers.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    fingerprint = check_reviewed_observation(arch, result)
+    print(f"{arch}: reviewed translation-unit inventory {fingerprint}")
     print(f'{arch}: observed {len(set().union(*(set(x["toolchain"]) for x in result.values())))} toolchain header paths')

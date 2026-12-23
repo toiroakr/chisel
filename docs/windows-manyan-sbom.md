@@ -140,3 +140,26 @@ closure. The audit makes no release writes or signatures. A new immutable
 notice-complete tag must be separately reviewed; do not replace the six
 historical immutable assets, and do not switch the managed pin before
 verification of the actual new published bytes, complete notices and attestations.
+
+
+The original read-only run [51426016161](https://github.com/toiroakr/chisel/actions/runs/51426016161)
+passed both architectures with the historical executable SHA-256 pins.
+Downloaded ZIP hashes matched the Actions metadata: x64 artifact 17701033274
+(`837005e653c1f7020fd0d1184c9a0d84f478ba8350bd24f55f2674371d1a9639`),
+ARM64 artifact 17701243037
+(`e738657e58be6f04062c7c56c754453ad4aba6f4b55dd21fe9bdba126ab9376d`).
+The x64 observation contains 274 distinct toolchain paths and 160 matched
+comment blocks; ARM64 contains 148 paths and 34 blocks. All 148 common paths
+have identical bytes and hashes. The two translation-unit maps (including
+project/file hashes and notice observations) are now fingerprint-pinned;
+new observations must match or retain the changed raw evidence and fail.
+
+Both architectures observed the historical GCC-derived MinGW stdarg header
+and LLVM stdarg headers; observing them does not show which inline code
+survives or establish applicability of a GCC-specific exception to Clang.
+They also observed MinGW pthread compatibility headers with MinGW and
+Lockless Inc. attribution text, and ReactOS/Wine public-domain markings.
+Those require separate notice/retention review even though the link trace
+did not select a winpthreads archive member. Do not treat an observed header
+as proof that the whole file was linked, or an absent archive member as proof
+that no header content was retained. The header fingerprint is not legal clearance.
