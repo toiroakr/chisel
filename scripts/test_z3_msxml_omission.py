@@ -33,6 +33,62 @@ class MsxmlOmissionTests(unittest.TestCase):
             observed = omission.manifest_observation({"global": cache}, {"member.c"})
             self.assertEqual(observed["msxmlRecordedSizes"], [len(omission.REPLACEMENT), 436210])
 
+    def test_stdarg_inventory_and_manifest_distinguish_bundled_llvm_header(self):
+        header = omission.STDARG_HEADER
+        original_sha = omission.STDARG_HEADER_SHA256
+        replacement = b"reviewed replacement"
+        base = {header: original_sha, omission.LLVM_STDARG_HEADER: "llvm", "other.h": "a"}
+        variant = {**base, header: omission.sha(replacement)}
+        omission.check_changed(base, variant, header, original_sha, replacement)
+        with self.assertRaises(RuntimeError):
+            omission.check_changed(base, {**variant, omission.LLVM_STDARG_HEADER: "changed"},
+                                   header, original_sha, replacement)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "h").mkdir()
+            f = cache / "h" / "a.txt"
+            f.write_text("2497 1 1 hash 1 include/stdarg.h\n"
+                         "8 1 1 hash 1 member.c\n")
+            observed = omission.manifest_observation({"global": cache}, {"member.c"}, header)
+            self.assertEqual(observed["manifestsWithWindowsStdarg"], 0)
+            self.assertEqual(observed["windowsStdargRecordedSizes"], [])
+            f.write_text(f"2497 1 1 hash 1 /disposable/lib/{header}\n"
+                         "4456 1 1 hash 1 include/stdarg.h\n"
+                         "8 1 1 hash 1 member.c\n")
+            observed = omission.manifest_observation({"global": cache}, {"member.c"}, header)
+            self.assertEqual(observed["manifestsWithWindowsStdarg"], 1)
+            self.assertEqual(observed["windowsStdargRecordedSizes"], [2497])
+            self.assertEqual(observed["reviewedSourcePathsCoobserved"], ["member.c"])
+            (cache / "h" / "b.txt").write_text(f"4456 1 1 hash 1 {header}\n")
+            self.assertEqual(omission.manifest_observation({"global": cache}, set(), header)
+                             ["windowsStdargRecordedSizes"], [2497, 4456])
+
+    def test_completed_variant_must_observe_the_exact_replacement_size(self):
+        for outcome in ("exact-byte-match", "different-verified-PE"):
+            report = {"outcome": outcome, "cacheObservation": {
+                "manifestsWithWindowsStdarg": 1, "windowsStdargRecordedSizes": [2497]}}
+            omission.check_variant_evidence(report, "stdarg-llvm", 2497)
+            for sizes in ([], [4456], [2497, 4456]):
+                report["cacheObservation"]["windowsStdargRecordedSizes"] = sizes
+                with self.assertRaises(RuntimeError):
+                    omission.check_variant_evidence(report, "stdarg-llvm", 2497)
+            report["cacheObservation"].update(manifestsWithWindowsStdarg=0,
+                                              windowsStdargRecordedSizes=[2497])
+            with self.assertRaises(RuntimeError):
+                omission.check_variant_evidence(report, "stdarg-llvm", 2497)
+
+    def test_stdarg_replacement_fails_closed_on_unreviewed_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in (omission.STDARG_HEADER, omission.LLVM_STDARG_HEADER):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"wrong")
+            with self.assertRaisesRegex(RuntimeError, "Windows stdarg"):
+                omission.reviewed_variant(root, "stdarg-llvm")
+            with self.assertRaisesRegex(RuntimeError, "Unknown reviewed"):
+                omission.reviewed_variant(root, "other")
+
     def test_exact_completed_mismatching_and_partial_outputs_distinguished(self):
         with tempfile.TemporaryDirectory() as tmp:
             candidate, result = Path(tmp) / "candidate", Path(tmp) / "result"

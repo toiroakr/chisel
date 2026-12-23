@@ -119,3 +119,26 @@ from a push to refs/heads/main with the exact reviewed merged commit can serve
 as canonical post-merge audit evidence. PR and manual evidence is advisory;
 the omission experiment does not run on main pushes. Neither successful job
 authorizes publication or removes the separate audit/owner gates.
+
+### Completed MSXML counterfactual and separate stdarg substitution
+
+The candidate-only runs 51448786667 and 51450206652 both reproduced each
+original pinned executable byte-for-byte after replacing only the generated
+MSXML header. The latter run's artifacts 17715145774 (x64) and 17714327197
+(ARM64) contain the raw observation; all 173 cache manifests per architecture
+record the 72-byte replacement, rather than the 436210-byte original.
+See [the exact artifact and digest record](https://github.com/toiroakr/chisel/issues/543#issuecomment-8012030371).
+This is evidence of unchanged output, not a determination of license obligations.
+
+A separate disposable matrix now tests substitution of the bundled LLVM
+stdarg header (2497 bytes, SHA-256 ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef)
+for the reviewed Windows GCC-derived stdarg header (4456 bytes,
+SHA-256 a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b).
+The original LLVM header remains untouched. Cache observations distinguish
+the Windows header path from the bundled LLVM path because both are named
+stdarg.h. Exact pinned bytes, different verified PE, or incomplete build
+are separate outcomes; a successful variant must actually observe the
+replacement. These jobs are read-only PR/manual experiments, never main
+push or publication inputs. No full stdarg substitution result is claimed
+before the fresh run completes. Production inputs, release assets, manifest
+and the audit and permission blockers remain unchanged.
