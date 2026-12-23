@@ -150,13 +150,31 @@ class Tests(unittest.TestCase):
 
     def test_snapshot_ignores_download_count_but_detects_asset_changes(self):
         release = {"id": 1, "tag_name": "tag", "draft": True, "assets": [
-            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old", "download_count": 0}
+            {"id": 2, "name": "file", "state": "uploaded", "size": 10, "digest": "sha256:old",
+             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "download_count": 0}
         ]}
         before = self.publisher.release_snapshot(release)
-        release["assets"][0]["download_count"] = 1
+        asset = release["assets"][0]
+        asset["download_count"] = 1
         self.assertEqual(before, self.publisher.release_snapshot(release))
-        release["assets"][0]["digest"] = "sha256:new"
-        self.assertNotEqual(before, self.publisher.release_snapshot(release))
+        for field, changed in (("digest", "sha256:new"), ("created_at", "2026-01-02T00:00:00Z"),
+                               ("updated_at", "2026-01-02T00:00:00Z")):
+            with self.subTest(field=field):
+                original = asset[field]
+                asset[field] = changed
+                self.assertNotEqual(before, self.publisher.release_snapshot(release))
+                asset[field] = original
+                self.assertEqual(before, self.publisher.release_snapshot(release))
+
+    def test_rejects_duplicate_names_even_with_two_distinct_names_remaining(self):
+        targets = self.manifest["targets"]
+        for invalid in (
+            {"x64": targets["x64"], "arm64": targets["x64"]},
+            {**targets, "other": targets["x64"]},
+            {**targets, "other": {**targets["x64"], "name": "third.exe"}},
+        ):
+            with self.subTest(targets=invalid), self.assertRaisesRegex(RuntimeError, "two distinct binary names"):
+                m.Publisher("owner/repo", self.commit, {**self.manifest, "targets": invalid}, self.candidate)
 
     def test_new_release_is_verified_before_published(self):
         self.assertEqual(self.publisher.preflight(), "absent")

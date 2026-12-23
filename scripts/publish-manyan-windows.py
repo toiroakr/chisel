@@ -28,9 +28,11 @@ class Publisher:
             raise RuntimeError("Expected exact workflow commit")
         self.repo, self.commit, self.manifest = repo, commit, manifest
         self.tag = manifest["releaseTag"]
-        self.targets = {t["name"]: t for t in manifest["targets"].values()}
-        if len(self.targets) != 2 or set(self.targets) & NOTICE_PATHS.keys():
-            raise RuntimeError("Expected two distinct binary names")
+        targets = list(manifest["targets"].values())
+        names = {target["name"] for target in targets}
+        if len(targets) != 2 or len(names) != 2 or names & NOTICE_PATHS.keys():
+            raise RuntimeError("Expected exactly two distinct binary names")
+        self.targets = {target["name"]: target for target in targets}
         self.names = set(self.targets) | NOTICE_PATHS.keys()
         self.candidate = pathlib.Path(candidate).resolve() if candidate else None
 
