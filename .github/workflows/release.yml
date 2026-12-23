@@ -12,7 +12,17 @@ concurrency:
 permissions: {}
 
 jobs:
+  manyan:
+    uses: ./.github/workflows/publish-manyan-windows.yml
+    permissions:
+      contents: read
+      id-token: write # OIDC identity for native build provenance
+      attestations: write # reusable workflow generates provenance
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+
   release:
+    needs: manyan
     name: Release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -20,6 +30,7 @@ jobs:
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
       pull-requests: write # changesets/action opens/updates the release PR
+      attestations: read # verify matching native build provenance
       id-token: write # NPM_CONFIG_PROVENANCE=true (npm provenance attestation via OIDC)
     steps:
       - name: Generate GitHub App token
@@ -39,9 +50,39 @@ jobs:
           node-version: "26.15.0"
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
+      - name: Determine whether this package version has a published GitHub release
+        id: package-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
+          if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" -ne 10 ]; then exit "$status"; fi
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate admin-read token for a new package release
+        if: steps.package-release.outputs.present == 'false'
+        id: administration-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
+      - name: Require immutable setting before a new package release
+        if: steps.package-release.outputs.present == 'false'
+        env:
+          GH_TOKEN: ${{ steps.administration-token.outputs.token }}
+        run: |
+          gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$GITHUB_REPOSITORY/immutable-releases" | python -c 'import json,sys; sys.exit(json.load(sys.stdin).get("enabled") is not True)'
       - name: Install dependencies
         run: npm ci
       - name: Create Release PR or Publish
+        id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           version-script: npm run version-packages
@@ -53,3 +94,38 @@ jobs:
         env:
           NPM_CONFIG_PROVENANCE: "true"
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ATTESTATION_TOKEN: ${{ github.token }}
+      - name: Verify the immutable package release if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          npm_exists=false
+          for lookup in {1..12}; do
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
+            if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
+              for _ in {1..12}; do
+                if gh release verify "$tag" --repo "$GITHUB_REPOSITORY"; then exit 0; fi
+                sleep 10
+              done
+              exit 1
+            else
+              status=$?
+              if [ "$status" -ne 10 ]; then exit "$status"; fi
+              if [ "$PACKAGE_PUBLISHED" != true ] && [ "$npm_exists" != true ]; then
+                if python scripts/package-release-state.py --npm package.json; then
+                  npm_exists=true
+                  echo "npm already contains $tag; waiting for the required GitHub release"
+                else
+                  npm_status=$?
+                  if [ "$npm_status" -ne 10 ]; then exit "$npm_status"; fi
+                  echo "Neither npm nor GitHub has published $tag yet"
+                  exit 0
+                fi
+              fi
+              if [ "$lookup" -eq 12 ]; then exit 1; fi
+              sleep 10
+            fi
+          done
+          exit 1
