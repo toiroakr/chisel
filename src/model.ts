@@ -206,7 +206,7 @@ export function choose(given: boolean | Rule | Is | Term<boolean> | Expression<R
   const settled = isTerm(condition) ? compare("==", condition, true) : wasChoice ? choiceAsCondition(condition) : condition as boolean | Rule;
   // A choice is typed as comparison-capable even where its two condition branches settle alike. Keep that interface instead of returning a primitive branch.
   return typeof settled === "boolean"
-    ? wasChoice ? expression({ kind: "choose", condition: { kind: "compare", left: settled, operator: "==", right: true }, yes, no }) : settled ? yes : no
+    ? wasChoice ? expression({ kind: "choose", condition: settled ? { kind: "and", rules: [] } : { kind: "or", rules: [] }, yes, no }) : settled ? yes : no
     : expression({ kind: "choose", condition: conditionGiven("choose", settled), yes, no });
 }
 // A choose that chooses between conditions is itself a condition, `(c and p) or (not c and q)`, so one written where a condition is expected is read as that:
