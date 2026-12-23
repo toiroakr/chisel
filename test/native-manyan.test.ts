@@ -137,15 +137,51 @@ it("reports a native parser error without crashing", async () => {
 
 it.skipIf(process.platform === "win32")("kills the OS process and removes its model directory on isolated timeout", async () => {
   const directory = await mkdtemp(join(tmpdir(), "chisel-test-native-"));
+  // The timeout is measured by the controller from worker creation. On slow
+  // runners, worker startup can consume that entire budget before the child
+  // exists. Drive the real controller's timer only after observing its child.
+  const realSetTimeout = globalThis.setTimeout;
+  let pending: ReturnType<typeof runIsolated> | undefined;
   try {
     const binary = join(directory, "manyan");
     const marker = join(directory, "started.json");
-    await writeFile(binary, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({pid:process.pid,cwd:process.cwd()}));setInterval(()=>{},1000);\n`, { mode: 0o755 });
+    await writeFile(binary, `#!${process.execPath}
+const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(marker + ".tmp")}, JSON.stringify({pid:process.pid,cwd:process.cwd()})); fs.renameSync(${JSON.stringify(marker + ".tmp")}, ${JSON.stringify(marker)}); setInterval(()=>{},1000);
+`, { mode: 0o755 });
     vi.stubEnv("CHISEL_MANYAN", binary);
-    const result = await runIsolated(["model-check", fileURLToPath(new URL("../examples/order-machine.spec.ts", import.meta.url)), "--engine", "tla"], 4000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    pending = runIsolated(["model-check", fileURLToPath(new URL("../examples/order-machine.spec.ts", import.meta.url)), "--engine", "tla"], 4000);
+    const deadline = Date.now() + 20000;
+    let started: string;
+    for (;;) {
+      try {
+        started = await readFile(marker, "utf8");
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (Date.now() >= deadline) throw new Error("Native Manyan child did not start within 20 seconds");
+      await new Promise<void>(resolve => realSetTimeout(resolve, 25));
+    }
+    const { pid, cwd } = JSON.parse(started);
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await vi.advanceTimersByTimeAsync(4000);
+    const result = await pending;
     expect(result.error).toContain("worker was terminated");
-    const { pid, cwd } = JSON.parse(await readFile(marker, "utf8"));
     expect(() => process.kill(pid, 0)).toThrow();
     await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally { vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); }
-}, 10000);
+  } finally {
+    // A startup/marker failure must still terminate the worker and any native
+    // process instead of leaving the fixture or timer running.
+    try {
+      if (pending) {
+        await vi.advanceTimersByTimeAsync(4000);
+        await pending;
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}, 30000);
