@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 
 import { proveMachineSmt, executeZ3 } from "../src/smt-machine.js";
+import * as smtModule from "../src/smt-machine.js";
+import * as z3Download from "../src/z3-download.js";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,6 +148,30 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
 });
 
 describe("SMT opt-in and fail-closed execution", () => {
+  it("caps the auto SMT timeout even for invalid requested values", async () => {
+    const machine = c.machine("auto timeout", { state: c.int64(), command: c.boolean(), initial: [0n], update: state => ({ state }) });
+    const spec = v.specifyMachine(machine);
+    const mock = vi.spyOn(smtModule, "proveMachineSmt").mockResolvedValue({ status: "proved" });
+    try {
+      for (const [timeoutMs, expected] of [[0, 5000], [-1, 5000], [NaN, 5000], [Infinity, 5000], [1.5, 5000], [6000, 5000], [250, 250]] as const) {
+        expect(await v.proveMachine(spec, { backend: "auto", z3: "/mock/z3", timeoutMs })).toMatchObject({ status: "proved", engine: "smt" });
+        expect(mock).toHaveBeenLastCalledWith(expect.anything(), expected, "/mock/z3");
+      }
+    } finally { mock.mockRestore(); }
+  });
+
+  it("returns on cancellation even if managed cache I/O never settles", async () => {
+    const local = vi.spyOn(z3Download, "localZ3").mockResolvedValue(undefined);
+    const prepare = vi.spyOn(z3Download, "prepareZ3").mockImplementation(() => new Promise(() => {}));
+    try {
+      const abort = new AbortController();
+      const pending = executeZ3({ query: "(assert true)", timeout: 30000 }, abort.signal);
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+      abort.abort();
+      await expect(pending).rejects.toThrow();
+    } finally { local.mockRestore(); prepare.mockRestore(); }
+  });
+
   it("reports missing native Z3 as undetermined and never falls back to Lean", async () => {
     const machine = c.machine("open", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state }) });
     expect(await v.proveMachine(v.specifyMachine(machine), { backend: "smt", z3: "/nonexistent/z3" }))
