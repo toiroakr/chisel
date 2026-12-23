@@ -31,8 +31,11 @@ so even a matching-policy claim must be checked against the actual Git diff
 by a reviewer. Neither status is an independently trusted PR gate. Do not
 approve a policy-changing PR merely because its own audit is green; inspect
 the actual policy and regular required checks. After merge require the
-canonical main push audit (also run on schedule/dispatch), whose metadata is
-`main-policy-scan`, to succeed. No `pull_request_target` checkout or privileged
+canonical main push audit to succeed, with `main-policy-scan` metadata
+and the exact merged main commit. Scheduled or manually dispatched scans
+are main-policy scans only when their ref is `refs/heads/main`; dispatch
+on another ref yields `non-main-advisory` and is not a substitute for the
+post-merge audit. No `pull_request_target` checkout or privileged
 execution of PR-controlled code is used. npm scans use only the package and
 lock metadata in a clean directory, no install scripts or PR npm config, and
 the explicit public npm registry.
