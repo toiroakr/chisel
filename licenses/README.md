@@ -78,6 +78,11 @@ each build-provenance attestation, and every SHA-256 digest. The workflow
 checks the provenance before publication as well. An interrupted run can
 resume a matching draft without replacing assets; rerun the original workflow
 at the same commit to verify an already published release without modifying it.
+The tag has one supported writer, the serialized main publication workflow.
+Do not manipulate its draft through the UI, CLI or another workflow while a
+run is active. GitHub does not provide a conditional draft-to-publication
+operation; repository writers must coordinate any manual recovery only after
+all runs and uploads have stopped.
 Only after that
 workflow succeeds may a separate reviewed change add the immutable asset URLs
 and digests to the production manifest; no experimental executable is covered

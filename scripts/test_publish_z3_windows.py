@@ -51,6 +51,17 @@ class GuidExclusionTests(unittest.TestCase):
                 guid.verify_excluded(b"abc" + constant + b"def", {constant})
 
 
+class PublicationWorkflowTests(unittest.TestCase):
+    def test_only_serialized_main_workflow_can_publish(self):
+        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_ACTIONS": "true",
+               "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/publish-z3-windows.yml@refs/heads/main",
+               "GITHUB_REF": "refs/heads/main", "Z3_RELEASE_TAG": "z3-v5.5.0-zig.1"}
+        publisher.require_publication_workflow(env)
+        for key in env:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                publisher.require_publication_workflow({**env, key: ""})
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

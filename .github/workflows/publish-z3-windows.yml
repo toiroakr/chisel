@@ -9,8 +9,10 @@ on:
     paths:
       - .github/workflows/publish-z3-windows.yml
 
+# Sole supported writer for this tag; do not edit its draft from another
+# workflow, CLI, or the release UI while this run is active.
 concurrency:
-  group: publish-z3-windows
+  group: publish-z3-v5.5.0-zig.1
   cancel-in-progress: false
 
 permissions: {}
@@ -55,6 +57,7 @@ jobs:
           name: z3-windows-${{ matrix.replica }}
           path: dist-z3/*.exe
           if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
           retention-days: 90
 
   compare:
@@ -91,6 +94,7 @@ jobs:
           name: z3-windows-release-candidate
           path: release/*
           if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
           retention-days: 90
 
   native:

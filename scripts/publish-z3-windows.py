@@ -191,6 +191,15 @@ class Publisher:
             verify_checksums(directory)
 
 
+def require_publication_workflow(env):
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if (not repo or env.get("GITHUB_ACTIONS") != "true"
+            or env.get("GITHUB_WORKFLOW_REF") != f"{repo}/.github/workflows/publish-z3-windows.yml@refs/heads/main"
+            or env.get("GITHUB_REF") != "refs/heads/main"
+            or env.get("Z3_RELEASE_TAG") != "z3-v5.5.0-zig.1"):
+        raise RuntimeError("Only the serialized main Z3 publication workflow may write this release")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("preflight", "publish", "verify"))
@@ -206,6 +215,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"state={state}\n")
     elif args.phase == "publish":
+        require_publication_workflow(os.environ)
         publisher.publish()
     else:
         publisher.verify()
