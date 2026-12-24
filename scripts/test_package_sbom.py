@@ -150,9 +150,31 @@ class TestPackageSbom(unittest.TestCase):
         self.assertEqual(json.loads(actual), complete)
         self.assertEqual(audit.call_count, 3)
         self.assertEqual(sleep.call_count, 2)
-        self.assertEqual(audit.call_args.args[0], [
-            "npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online"])
+        caches = []
+        for call in audit.call_args_list:
+            args = call.args[0]
+            self.assertEqual(args[:-1], [
+                "npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online", "--cache"])
+            caches.append(pathlib.Path(args[-1]))
+        self.assertEqual(len(set(caches)), 3)
+        self.assertFalse(any(cache.exists() for cache in caches))
         self.assertEqual(audit.call_args.kwargs["cwd"], "consumer")
+
+    def test_consumer_audit_discards_the_cache_after_an_npm_failure(self):
+        caches = []
+
+        def fail(args, **kwargs):
+            cache = pathlib.Path(args[args.index("--cache") + 1])
+            self.assertEqual(list(cache.iterdir()), [])
+            (cache / "partial").write_text("incomplete")
+            caches.append(cache)
+            raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(sbom.subprocess, "check_output", side_effect=fail):
+            with self.assertRaises(subprocess.CalledProcessError):
+                sbom.audit_consumer("consumer", VERSION, COMMIT, b"bytes")
+        self.assertEqual(len(caches), 1)
+        self.assertFalse(caches[0].exists())
 
     def test_persistently_incomplete_audit_fails_closed(self):
         one = report(b"bytes")
