@@ -32,6 +32,13 @@ jobs:
           persist-credentials: false
       - name: Exercise archive verification
         run: python3 -m unittest discover -s scripts -p test_verify_ubuntu_snapshot.py
+      - name: Ensure Bison is available for the glibc grammar
+        run: |
+          if ! command -v bison >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends bison
+          fi
+          bison --version
       - name: Install the ELF reader
         run: |
           python3 -m venv "$RUNNER_TEMP/elf-audit"
