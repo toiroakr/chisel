@@ -55,6 +55,9 @@ def compare_headers(arch, root, summary, headers, comments, baseline):
             value = cache.get(key) if key == "recordCount" else row.get(key)
             if value != expected:
                 raise RuntimeError(f"Unexpected {name} {key}")
+        manifests = cache["manifestPaths"]
+        if len(manifests) != pin["recordCount"] or len(set(manifests)) != len(manifests):
+            raise RuntimeError(f"Unexpected cache manifest coverage for {name}")
         records = cache["headerRecords"]
         if (not records or cache["unexpectedHeaderPaths"] or
                 any(r["path"] not in {path, str(root / path)} or

@@ -46,6 +46,7 @@ def fixture():
             "originalHeaderBytes": original[path]["bytes"], "originalHeaderSha256": original[path]["sha256"],
             "replacementHeaderBytes": changed[path]["bytes"], "replacementHeaderSha256": changed[path]["sha256"],
             "cacheObservation": {"recordCount": count, "unexpectedHeaderPaths": [],
+                                 "manifestPaths": [f"global/h/{i}.txt" for i in range(count)],
                                  "headerRecords": [{"path": path, "bytes": changed[path]["bytes"]}]},
         }
     return summary, changed, baseline
@@ -71,6 +72,8 @@ class CombinedAuditTests(unittest.TestCase):
                 lambda row, cache, headers: row.update(originalHeaderSha256="f" * 64),
                 lambda row, cache, headers: row.update(replacementHeaderSha256="f" * 64),
                 lambda row, cache, headers: cache.update(recordCount=cache["recordCount"] + 1),
+                lambda row, cache, headers: cache["manifestPaths"].pop(),
+                lambda row, cache, headers: cache.update(manifestPaths=["one.txt"] * cache["recordCount"]),
                 lambda row, cache, headers: cache.update(headerRecords=[]),
                 lambda row, cache, headers: cache["headerRecords"][0].update(path="/unreviewed/" + row["headerPath"]),
                 lambda row, cache, headers: headers.pop(row["headerPath"]),
