@@ -1,0 +1,308 @@
+"""Verify the reviewed Manyan WASM attribution observation against a pinned SDK.
+
+Read-only audit; no publication, signing, or legal conclusion. The debug line
+table is not a complete preprocessor dependency list or final retention proof.
+This script expects the exact SDK image and exact previously observed upstream
+Manyan source and compiled glue. It never opens paths obtained from linker logs.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+import subprocess
+import tempfile
+
+SDK_REL = "upstream/emscripten"
+ARCHIVE_REL = "cache/sysroot/lib/wasm32-emscripten/"
+TRACE_PREFIX = "/emsdk/upstream/emscripten/" + ARCHIVE_REL
+ARCHIVES = {
+    "libc.a": (3307918, "dc443bd88ba3e24cb290c8f97a0d80da78e239a10ca8dcab33e2013d200f277a", 1075, 204, 193),
+    "libclang_rt.builtins.a": (491094, "9ca589adbceae7b632ed142d8b9961fe40d9310bbc6a712896cf285eed39ac24", 156, 18, 18),
+    "libdlmalloc.a": (74780, "157a208ad0806c3c16be0e0da18d9eb69b665a750ea5afee660c9ca43b042b90", 2, 2, 2),
+    "libemcc-legacysjlj.a": (10164, "f8a72c42a45bf94920aed12441cd6e9c53b9c8d8a97bbeb287bac91407578487", 7, 5, 3),
+    "libstubs.a": (20964, "8d69e289dc147e4029403f4b313726e4dac71ceca7d8a00707685014ecaff4f0", 2, 2, 2),
+}
+MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
+INVENTORIES = {
+    "manyan-wasm-runtime-members.json": (136741, "3bc2269d7993bf2aa4c19d4d6c53aaa550c7fce02b17c9c8d10ff885ced624f2"),
+    "manyan-wasm-observed-headers.json": (32944, "01bc8d079762b6ef567cff0f30b89a131e87c82b5668d8cdfa539d3ac6a656f2"),
+    "manyan-wasm-observed-js.json": (3546, "d0bfd5457143f8bc511add4360ec06694c9b0653b35622a8a3589e7c853cba99"),
+}
+NOTICE_PATH = Path(__file__).resolve().parents[1] / "licenses/emscripten-7.0.0-manyan-wasm.txt"
+NOTICE_PIN = (151454, "166bc9646ff20bd20c957aa507eb4a06f4bae4e8cd8c936ae279dcc8d55b1788")
+DWARFDUMP = (10292728, "6a93c8928a7bcb1d476d8023344fc4c67e82a48859294dd7429cb4b031317934")
+CLANG = (168032464, "38002116f3c136454b3489b38594872d876ecb66eacc4e07b84039785f2887d6")
+GLUE = (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a")
+SOURCE_TUS = {
+    "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
+    "manyan-std.c": (89692, "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff"),
+}
+SDK_FILES = {
+    "emscripten-version.txt": (8, "f3a69123359a362e32dd3057564ecc2e77dfb5272e4d0b444d855395f56e919d"),
+    "emscripten-revision.txt": (41, "1191809a1128d4bef456e42d3cddcd243fbab909fd411073f5ff2238dc8ee51f"),
+    "LICENSE": (5093, "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"),
+    "AUTHORS": (29224, "3fb38cc87b2b57a2a1aae3ad2e984c3bc23cf7441d20e6897739fbc3f96414c4"),
+    "system/lib/libc/musl/COPYRIGHT": (6196, "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"),
+    "system/lib/compiler-rt/LICENSE.TXT": (16708, "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"),
+    "tools/system_libs.py": (92669, "73b216379190b18c2fbf43bdc5ee56ac74fa6ac826e0fc9f0ac8db8fd08afcae"),
+}
+
+def fingerprint(data):
+    return len(data), hashlib.sha256(data).hexdigest()
+
+def checked_file(path, expected, maximum=200_000_000):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Not a regular reviewed file: {path}")
+    size = path.stat().st_size
+    if size > maximum or (expected[0] is not None and size != expected[0]):
+        raise ValueError(f"Wrong reviewed size: {path}")
+    data = path.read_bytes()
+    if len(data) != size or fingerprint(data)[1] != expected[1]:
+        raise ValueError(f"Wrong reviewed SHA-256: {path}")
+    return data
+
+def safe_path(root, relative):
+    if not isinstance(relative, str) or not relative or "\\" in relative:
+        raise ValueError("Invalid reviewed path")
+    p = PurePosixPath(relative)
+    if p.is_absolute() or ".." in p.parts or str(p) != relative:
+        raise ValueError(f"Noncanonical reviewed path: {relative}")
+    root = root.resolve(strict=True)
+    result = root.joinpath(*p.parts)
+    if result.resolve(strict=True) != result:
+        raise ValueError(f"Symlink in reviewed path: {relative}")
+    return result
+
+def strict_json(data):
+    def unique(pairs):
+        data = {}
+        for k, v in pairs:
+            if k in data:
+                raise ValueError(f"Duplicate JSON key {k}")
+            data[k] = v
+        return data
+    def invalid(value):
+        raise ValueError(f"Invalid JSON number {value}")
+    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
+
+def checked_inventory(directory, notice=NOTICE_PATH):
+    blobs = {name: checked_file(safe_path(directory, name), pin) for name, pin in INVENTORIES.items()}
+    return tuple(strict_json(blobs[name]) for name in INVENTORIES) + (checked_file(notice, NOTICE_PIN),)
+
+def ar_members(data):
+    """Bounded GNU ar parser for actual SDK archives; rejects ambiguous names."""
+    if not data.startswith(b"!<arch>\n"):
+        raise ValueError("Invalid ar magic")
+    result = {}
+    longnames = None
+    offset = 8
+    while offset < len(data):
+        h = data[offset:offset+60]
+        if len(h) != 60 or h[58:60] != b"`\n" or not re.fullmatch(rb"[0-9]+ *", h[48:58]):
+            raise ValueError("Invalid ar member header")
+        name = h[:16].rstrip(b" ")
+        size = int(h[48:58])
+        offset += 60
+        if size > len(data)-offset:
+            raise ValueError("Truncated ar member")
+        b = data[offset:offset+size]
+        offset += size
+        if size % 2:
+            if data[offset:offset+1] != b"\n":
+                raise ValueError("Missing ar padding")
+            offset += 1
+        if name in (b"/", b"/SYM64/"):
+            continue
+        if name == b"//":
+            if longnames is not None:
+                raise ValueError("Duplicate ar name table")
+            longnames = b
+            continue
+        if name.startswith(b"/"):
+            if longnames is None or not name[1:].isdigit():
+                raise ValueError("Invalid ar long-name reference")
+            n = int(name[1:])
+            if n >= len(longnames) or (n and longnames[n-2:n] != b"/\n"):
+                raise ValueError("Ar long-name offset is not a name boundary")
+            end = longnames.find(b"/\n", n)
+            if end < 0:
+                raise ValueError("Unterminated ar name")
+            name = longnames[n:end]
+        else:
+            name = name.removesuffix(b"/")
+        if not re.fullmatch(rb"[A-Za-z0-9_.+-]+\.o", name):
+            raise ValueError("Unexpected ar object name")
+        key = name.decode("ascii")
+        if key in result:
+            raise ValueError("Duplicate ar object")
+        result[key] = b
+    if offset != len(data):
+        raise ValueError("Unexpected ar tail")
+    return result
+
+def traced_members(data):
+    if len(data) > 2_000_000:
+        raise ValueError("Unexpected linker output size")
+    entries = re.findall(rb"([^\s():]+\.a)\(([^()\r\n]+)\)", data)
+    if len(entries) != data.count(b".a("):
+        raise ValueError("Malformed archive member in linker output")
+    result = set()
+    for path, member in entries:
+        p = path.decode("ascii")
+        name = p.rsplit("/", 1)[-1]
+        if name not in ARCHIVES or p != TRACE_PREFIX + name:
+            raise ValueError("Unreviewed archive origin")
+        if not re.fullmatch(rb"[A-Za-z0-9_.+-]+\.o", member):
+            raise ValueError("Unreviewed member spelling")
+        result.add((name, member.decode("ascii")))
+    return result
+
+def normalized_dwarf_path(path):
+    for prefix in ("/emsdk/emscripten/", "/emsdk/upstream/emscripten/"):
+        if path.startswith(prefix):
+            return path.removeprefix(prefix)
+    return path
+
+def parse_dwarf(data):
+    units = []
+    for m in re.finditer(r"(?m)^0x[\da-f]+: DW_TAG_compile_unit\n((?:[^\n]*\n){1,12})", data):
+        a = re.search(r'(?m)^\s+DW_AT_name\s+\("([^"]+)"\)', m[1])
+        if not a:
+            raise ValueError("DWARF compile unit missing source")
+        units.append(normalized_dwarf_path(a[1]))
+    files = []
+    for table in re.split(r"(?m)^debug_line\[0x[\da-f]+\]\s*$", data)[1:]:
+        dirs = {int(k): v for k,v in re.findall(r'(?m)^include_directories\[\s*(\d+)\]\s*= "([^"]+)"', table)}
+        names = {int(k): (v,int(idx)) for k,v,idx in re.findall(r'(?m)^file_names\[\s*(\d+)\]:\n\s+name:\s+"([^"]+)"\n\s+dir_index:\s*(\d+)', table)}
+        used = {int(idx) for line,idx in re.findall(r"(?m)^0x[\da-f]+\s+(\d+)\s+\d+\s+(\d+)\s+\d+\s+\d+\s+\d+", table) if int(line)>0}
+        if not used <= names.keys():
+            raise ValueError("Unknown debug line file number")
+        for idx,(fname,di) in names.items():
+            if di and di not in dirs:
+                raise ValueError("Unknown debug line directory")
+            path = normalized_dwarf_path(posixpath.normpath(posixpath.join(dirs.get(di,""),fname)))
+            files.append([path, idx in used])
+    return units, sorted(files)
+
+def verify_members(rows, trace, link_map):
+    selected = {(r["archive"], r["member"]) for r in rows}
+    mapped = {(r["archive"], r["member"]) for r in rows if r["mapObserved"] is True}
+    if len(rows) != 231 or len(selected) != 231 or len(mapped) != 218:
+        raise ValueError("Unexpected or duplicate reviewed member records")
+    if traced_members(trace) != selected or traced_members(link_map) != mapped:
+        raise ValueError("Actual archive selection differs from reviewed observation")
+    members = {}
+    for name, pin in ARCHIVES.items():
+        t = sorted(b for a,b in selected if a == name)
+        m = sorted(b for a,b in mapped if a == name)
+        if (len(t),len(m)) != pin[3:] or not set(m) <= set(t):
+            raise ValueError("Unexpected reviewed selected member count")
+        members[name] = {"trace": t, "map": m}
+    if fingerprint(json.dumps(members, sort_keys=True, separators=(",",":")).encode())[1] != MEMBER_DIGEST:
+        raise ValueError("Reviewed member fingerprint changed")
+    return selected
+
+def resolve_observed_path(emsdk, manyan, path):
+    if path.startswith("/emsdk/upstream/lib/clang/24/include/"):
+        return safe_path(emsdk,path.removeprefix("/emsdk/"))
+    if path.startswith("/manyan/"):
+        return safe_path(manyan,path.removeprefix("/manyan/"))
+    return safe_path(emsdk/SDK_REL,path)
+
+def direct_dependencies(clang, sdk, manyan, name):
+    path = safe_path(manyan,name)
+    checked_file(path,SOURCE_TUS[name])
+    # This is a separate dependency-only observation with the same Clang,
+    # target/sysroot and direct source flags, not the historical driver log.
+    result = subprocess.run([str(clang),"--target=wasm32-unknown-emscripten",
+        f"--sysroot={sdk/'cache/sysroot'}","-std=c11","-O3","-fwasm-exceptions","-M",str(path)],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+    words = result.stdout.decode("utf-8").replace("\\\n"," ").split()
+    if not words or not words[0].endswith(".o:"):
+        raise ValueError("Invalid Clang dependency output")
+    paths = set()
+    for entry in words[1:]:
+        entry = posixpath.normpath(entry)
+        if entry.startswith(str(sdk)+"/"):
+            relative=entry.removeprefix(str(sdk)+"/")
+        elif entry.startswith(str(sdk.parent / "lib/clang/24/include")+"/"):
+            relative="/emsdk/"+entry.removeprefix(str(sdk.parent.parent)+"/")
+        elif entry.startswith(str(manyan)+"/"):
+            relative="/manyan/"+entry.removeprefix(str(manyan)+"/")
+        else:
+            raise ValueError(f"Unexpected direct dependency origin: {entry}")
+        if relative != "/manyan/"+name:
+            paths.add(relative)
+    return paths
+
+def verify(emsdk,manyan,inventory,trace,link_map,glue,notice=NOTICE_PATH):
+    emsdk, manyan = emsdk.resolve(strict=True), manyan.resolve(strict=True)
+    sdk = emsdk / SDK_REL
+    rows, headers, js, notices = checked_inventory(inventory, notice)
+    selected = verify_members(rows, trace, link_map)
+    for path,pin in SDK_FILES.items():
+        data=checked_file(safe_path(sdk,path),pin)
+        if path not in {"tools/system_libs.py", "emscripten-version.txt", "emscripten-revision.txt"} and data not in notices:
+            raise ValueError("Observed original notice absent from corpus")
+    glue_data=checked_file(glue,GLUE)
+    dwarf=safe_path(emsdk,"upstream/bin/llvm-dwarfdump")
+    clang=safe_path(emsdk,"upstream/bin/clang-24")
+    checked_file(dwarf,DWARFDUMP)
+    checked_file(clang,CLANG)
+    inventories={}
+    for name,pin in ARCHIVES.items():
+        objects=ar_members(checked_file(safe_path(sdk,ARCHIVE_REL+name),pin[:2]))
+        if len(objects)!=pin[2]:
+            raise ValueError("Unexpected full archive member count")
+        inventories[name]=objects
+    actual_headers=set()
+    actual_nonzero=set()
+    with tempfile.TemporaryDirectory(prefix="manyan-dwarf-") as tmp:
+        path=Path(tmp)/"selected.o"
+        for r in rows:
+            member=inventories[r["archive"]][r["member"]]
+            if fingerprint(member)!=(r["memberSize"],r["memberSha256"]):
+                raise ValueError("Wrong exact selected object bytes")
+            checked_file(safe_path(sdk,r["source"]),(r["sourceSize"],r["sourceSha256"]))
+            path.write_bytes(member)
+            dump=subprocess.run([str(dwarf),"--debug-info","--debug-line",str(path)],
+                check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20).stdout.decode("utf-8")
+            units, files=parse_dwarf(dump)
+            if units!=r["compileUnits"] or files!=r["lineFiles"]:
+                raise ValueError(f"Actual object debug attribution differs: {r['member']}")
+            if units != [r["source"]] and not (r["member"]=="__c_longjmp.o" and not units and files==[[r["source"],False]]):
+                raise ValueError("Actual object source identity differs")
+            for f,used in files:
+                if f.endswith((".h",".inc")):
+                    actual_headers.add(f)
+                    if used:actual_nonzero.add(f)
+    if actual_headers!={h["path"] for h in headers if h.get("actualObjectLineTable") is True} or actual_nonzero!={h["path"] for h in headers if h.get("actualObjectNonzeroLine") is True}:
+        raise ValueError("Actual header line-file membership changed")
+    for h in headers:
+        p=resolve_observed_path(emsdk,manyan,h["path"])
+        checked_file(p,(h["size"],h["sha256"]))
+        for candidate in h.get("byteMatchingSourcePaths",[]):
+            checked_file(safe_path(sdk,candidate),(h["size"],h["sha256"]))
+    for name in SOURCE_TUS:
+        expected={h["path"] for h in headers if name in h.get("directDependencyUnits",[])}
+        if direct_dependencies(clang,sdk,manyan,name)!=expected:
+            raise ValueError(f"Direct dependency-only observation changed: {name}")
+    for j in js:
+        data=checked_file(safe_path(sdk,j["path"]),(j["size"],j["sha256"]))
+        if not j["anchors"] or any(k.encode() not in data or k.encode() not in glue_data for k in j["anchors"]):
+            raise ValueError("Generated JS source anchor differs")
+    print(f"Verified {len(selected)} selected objects, {len(headers)} observed header paths, {len(js)} generated-JS source candidates; exact notice corpus.")
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--emsdk",type=Path,default=Path("/emsdk"))
+    parser.add_argument("--manyan",type=Path,required=True)
+    parser.add_argument("--inventory",type=Path,default=Path(__file__).resolve().parents[1]/"docs/audit")
+    parser.add_argument("--notice",type=Path,default=NOTICE_PATH)
+    parser.add_argument("--trace",type=Path,required=True)
+    parser.add_argument("--link-map",type=Path,required=True)
+    parser.add_argument("--glue",type=Path,required=True)
+    args=parser.parse_args()
+    verify(args.emsdk,args.manyan,args.inventory,args.trace.read_bytes(),args.link_map.read_bytes(),args.glue,args.notice)

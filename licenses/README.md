@@ -29,6 +29,17 @@ and future package evidence; the existing immutable assets are not changed.
 Do not treat these supplemental notices as proof that the entire linked/header
 license audit or authorization for a new release is complete.
 
+## Manyan WASM fallback
+
+The fixed upstream Manyan 0.33.2 npm WASM and generated JavaScript were
+reproduced in the recorded Emscripten 7.0.0 SDK image. Preserve the
+[observed attribution corpus](emscripten-7.0.0-manyan-wasm.txt) in future
+Chisel packages. The [attribution audit](../docs/manyan-wasm-attribution.md)
+records exact observed archive members, source and header evidence, and
+generated-JavaScript source candidates. This is a conservative notice set,
+not proof of complete code retention or legal clearance. It does not
+change the upstream package or previously published immutable releases.
+
 ## Z3 native executable
 
 The managed Z3 5.5.0 CLI is extracted from official platform wheels. See

@@ -7,12 +7,20 @@ on:
       - ".github/workflows/actions.lock"
       - "scripts/observe-manyan-wasm.py"
       - "scripts/test_manyan_wasm_observation.py"
+      - "scripts/verify-manyan-wasm-attribution.py"
+      - "scripts/test_manyan_wasm_attribution.py"
+      - "docs/audit/manyan-wasm-*.json"
+      - "licenses/emscripten-7.0.0-manyan-wasm.txt"
   push:
     branches: [main]
     paths:
       - ".github/workflows/manyan-wasm-observation.yml"
       - "scripts/observe-manyan-wasm.py"
       - "scripts/test_manyan_wasm_observation.py"
+      - "scripts/verify-manyan-wasm-attribution.py"
+      - "scripts/test_manyan_wasm_attribution.py"
+      - "docs/audit/manyan-wasm-*.json"
+      - "licenses/emscripten-7.0.0-manyan-wasm.txt"
   workflow_dispatch:
 
 permissions: {}
@@ -20,7 +28,7 @@ permissions: {}
 jobs:
   observe:
     runs-on: ubuntu-latest
-    # Six downloads at 130s and a 900s build leave 17 minutes for setup and evidence.
+    # Six downloads at 130s, a 900s build and 300s audit leave 12 minutes for setup and evidence.
     timeout-minutes: 45
     permissions:
       contents: read
@@ -35,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s scripts -p test_manyan_wasm_observation.py
+      - run: python3 -m unittest discover -s scripts -p "test_manyan_wasm_*.py"
       - name: Observe fixed upstream build and published bytes
         env:
           VARIANT: ${{ matrix.variant }}
@@ -48,5 +56,6 @@ jobs:
             wasm-observation/observation.json
             wasm-observation/compiler.log
             wasm-observation/link.map
+            wasm-observation/attribution.log
           if-no-files-found: error
           retention-days: 30

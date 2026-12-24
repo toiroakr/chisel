@@ -309,6 +309,7 @@ class TestPackageSbom(unittest.TestCase):
             "licenses/zig-0.15.2-z3-header-notices.txt",
             "licenses/zig-0.17.1-manyan-headers.txt",
             "licenses/zig-0.17.1-manyan-mingw-references.txt",
+            "licenses/emscripten-7.0.0-manyan-wasm.txt",
         }
         self.assertEqual(sbom.REQUIRED_NOTICES, required)
         notices = {name: "1" * 64 for name in required}
