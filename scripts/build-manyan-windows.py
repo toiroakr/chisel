@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import struct
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import uuid
 
 MANIFEST = json.loads((pathlib.Path(__file__).resolve().parents[1] / 'src/manyan-windows.json').read_text())
 
@@ -40,7 +42,7 @@ def verify(path, target):
         raise RuntimeError(f'Non-system DLL imports: {imports}')
     print(f'{path.name}: {digest(data)}, {len(data)} bytes; Windows system DLLs only')
 
-def build(target, directory, source_dir, audit_dir=None, header_audit_dir=None):
+def build(target, directory, source_dir, audit_dir=None, header_audit_dir=None, identity=None):
     output = directory / target['name']
     with tempfile.TemporaryDirectory(prefix='chisel-manyan-build-') as tmp:
         work = pathlib.Path(tmp)
@@ -77,7 +79,7 @@ def build(target, directory, source_dir, audit_dir=None, header_audit_dir=None):
             from manyan_link_audit import audit_link, capture_original_driver
             driver_log = capture_original_driver(command, work, target, audit_dir)
             verify(work / exe, target)
-            audit_link(driver_log, work, exe, target, audit_dir, verify)
+            audit_link(driver_log, work, exe, target, audit_dir, verify, build_identity=identity)
         verify(work / exe, target)
         if header_audit_dir is not None:
             from manyan_header_audit import observe
@@ -95,7 +97,14 @@ if __name__ == '__main__':
     parser.add_argument('--verify-only', action='store_true')
     parser.add_argument('--audit-dir', type=pathlib.Path, help='Linux audit-only relink evidence directory; never publishes')
     parser.add_argument('--header-audit-dir', type=pathlib.Path, help='Read-only Linux preprocessor evidence')
+    parser.add_argument('--replica', choices=['a', 'b'], help='CI execution label for signed evidence')
     args = parser.parse_args()
+    identity = None
+    if args.replica:
+        if not args.audit_dir or args.arch != 'all':
+            parser.error('--replica requires one audited build of both architectures')
+        identity = {"replica": args.replica, "execution": uuid.uuid4().hex, "source": os.environ["GITHUB_SHA"],
+                    "run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
     if args.audit_dir and (args.verify_only or not sys.platform.startswith('linux')):
         parser.error('--audit-dir requires a Linux build (not --verify-only)')
     if args.header_audit_dir and (args.verify_only or not sys.platform.startswith('linux')):
@@ -113,4 +122,5 @@ if __name__ == '__main__':
             else:
                 build(target, directory, args.source_dir,
                       audit_dir=args.audit_dir.resolve() if args.audit_dir else None,
-                      header_audit_dir=args.header_audit_dir.resolve() if args.header_audit_dir else None)
+                      header_audit_dir=args.header_audit_dir.resolve() if args.header_audit_dir else None,
+                      identity=identity)

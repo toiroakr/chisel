@@ -65,6 +65,22 @@ class NativeSBOMTests(unittest.TestCase):
     def setUp(self):
         self.data, self.sha, self.inv, self.evidence, self.manifest, self.trace, self.map = self.fixture("x64")
 
+    def test_replica_ids_reject_copied_and_mixed_evidence(self):
+        def identity(label, nonce):
+            return {"replica": label, "execution": nonce * 32, "source": "a"*40, "run": "123", "attempt": "1"}
+        a, b = identity("a", "1"), identity("b", "2")
+        def verify(*ids):
+            return sbom.verify_replicas([{"buildIdentity": value} for value in ids], "a"*40, "123")
+
+        self.assertEqual(verify(a, b), [a, b])
+        self.assertEqual(verify(a, {**b, "attempt": "2"})[0], a)
+        for wrong in (a, {**a, "replica": "b"}, None, {}, {**b, "source": "b"*40},
+                      {**b, "run": "456"}, {**b, "attempt": ""}, {**b, "execution": None}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                verify(a, wrong)
+        with self.assertRaises(ValueError):
+            verify(b, a)
+
     def test_actual_evidence_binding(self):
         for arch in ("x64", "arm64"):
             with self.subTest(arch=arch):

@@ -175,6 +175,14 @@ separate redistribution review; it is not an additional historical release
 asset and does not change the downloader pins.
 
 
+Each CI replica records one random execution identifier across both architectures
+along with its matrix label, workflow run, attempt and source commit. The signed
+inventory records both identities. The check rejects copied evidence, swapped
+labels, mixed architectures and foreign runs. A retried job can have a later
+attempt number. These records detect assembly mistakes and depend on the
+integrity of the build workflow. Failed header diagnostics are retained for
+seven days in separate per-replica, per-attempt artifacts.
+
 ### Supplemental header notices for review
 
 Both the header audit and the publication comparison produce the

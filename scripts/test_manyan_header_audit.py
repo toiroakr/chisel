@@ -10,6 +10,19 @@ from manyan_header_audit import TARGET, check_reviewed_observation, dependency_p
 
 
 class HeaderAuditTests(unittest.TestCase):
+    def test_build_failure_keeps_header_diagnostics_separate(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for name in ("check.yml", "publish-manyan-windows.yml"):
+            with self.subTest(workflow=name):
+                text = (workflows / name).read_text()
+                steps = [step for step in text.split("      - uses: ") if step.startswith("actions/upload-artifact@")
+                         and "name: manyan-header-failure-" in step]
+                self.assertEqual(len(steps), 1)
+                self.assertIn("if: failure()", steps[0])
+                self.assertIn("name: manyan-header-failure-${{ matrix.replica }}-${{ github.run_attempt }}", steps[0])
+                self.assertIn("path: ${{ runner.temp }}/manyan-header-audit", steps[0])
+                self.assertIn("if-no-files-found: warn", steps[0])
+
     def test_pinned_supplement_preserves_header_attributions_and_terms(self):
         from manyan_header_audit import header_supplement
         root = Path(__file__).resolve().parents[1]

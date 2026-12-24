@@ -7,6 +7,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import re
 import struct
@@ -169,6 +170,21 @@ def verify_predicate(results, expected, subject_sha):
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 
 
+def verify_replicas(records, source, run):
+    identities = [record.get("buildIdentity") for record in records]
+    if len(identities) != 2 or not isinstance(run, str) or not re.fullmatch(r"[1-9][0-9]*", run):
+        raise ValueError("Expected two build identities from one workflow run")
+    for label, value in zip(("a", "b"), identities):
+        if (not isinstance(value, dict) or set(value) != {"replica", "execution", "source", "run", "attempt"}
+                or value["replica"] != label or value["run"] != run or value["source"] != source
+                or not isinstance(value["attempt"], str) or not re.fullmatch(r"[1-9][0-9]*", value["attempt"])
+                or not isinstance(value["execution"], str) or not re.fullmatch(r"[0-9a-f]{32}", value["execution"])):
+            raise ValueError("Missing or mismatched build identity")
+    if identities[0]["execution"] == identities[1]["execution"]:
+        raise ValueError("Copied build evidence")
+    return identities
+
+
 def load_manifest(raw):
     def unique_pairs(pairs):
         result = {}
@@ -225,6 +241,7 @@ def main():
     inv = audit.INVENTORY
     check_candidate(args.candidate, manifest)
     outputs = {}
+    executions = None
     for arch, target in manifest["targets"].items():
         data = (args.candidate / target["name"]).read_bytes()
         verified = []
@@ -236,9 +253,14 @@ def main():
             verified.append(evidence)
         if args.audit_a.resolve() == args.audit_b.resolve():
             raise ValueError("Independent audit replica directories required")
+        identities = verify_replicas(verified, args.commit, os.environ.get("GITHUB_RUN_ID"))
+        if executions is not None and executions != identities:
+            raise ValueError("Architecture evidence came from different executions")
+        executions = identities
         created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = document(arch, data, manifest, inv, verified[0], args.commit, created)
         result["comment"] += " Independent replica B: " + json.dumps({"traceSha256": verified[1]["traceSha256"], "mapSha256": verified[1]["mapSha256"]}, sort_keys=True)
+        result["comment"] += " Build identities: " + json.dumps(identities, sort_keys=True)
         outputs[target["name"] + ".spdx.json"] = result
     args.out.mkdir(parents=True, exist_ok=False)
     for filename, result in outputs.items():
