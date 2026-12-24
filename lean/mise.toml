@@ -1,2 +1,2 @@
 [tools]
-"github:leanprover/lean4" = { version = "v4.37.0", bin_path = "lean-4.36.0-darwin_aarch64/bin" }
+"github:leanprover/lean4" = { version = "v4.37.1", strip_components = 1, bin_path = "bin" }
