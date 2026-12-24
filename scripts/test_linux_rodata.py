@@ -8,6 +8,55 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_zstd_reads_the_complete_package_from_a_seekable_input(self):
+        from unittest.mock import patch
+        payload = bytes(range(256)) * 2048
+
+        def decompress(command, *, stdin, timeout):
+            self.assertEqual(command, ["zstd", "-d", "-c"])
+            self.assertGreater(timeout, 0)
+            self.assertTrue(stdin.seekable())
+            self.assertEqual(stdin.read(), payload)
+            return bytes(10240)
+
+        with patch.object(audit, "ar_members", return_value=[("data.tar.zst", payload)]), \
+                patch.object(audit.subprocess, "check_output", side_effect=decompress) as run:
+            self.assertEqual(list(audit.package_members(b"package")), [])
+            run.assert_called_once()
+            self.assertTrue(run.call_args.kwargs["stdin"].closed)
+
+    def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
+        header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
+        body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"
+        self.assertEqual(audit.network_notice(header + body, 3), header)
+        for invalid in (header, header + b" */" + body, header + b"\n/* extra */" + body,
+                        header.replace(b"Copyright", b"Other") + body,
+                        header.replace(b"*/\n/* Attribution */", b"") + body):
+            with self.assertRaises(ValueError):
+                audit.network_notice(invalid, 3)
+
+    def test_decimal_tables_require_both_exact_copies_even_without_member_markers(self):
+        members, linked = {}, {}
+        for name, (member, data) in audit.decimal_tables().items():
+            key = ("STT_OBJECT", name, len(data))
+            members[key] = [("libc.a", member, None, data, False)]
+            linked[key] = [(None, data)]
+        tables = audit.check_decimal_tables(members, linked, set())
+        self.assertEqual(sum(row["length"] for row in tables.values()), 14320)
+        self.assertEqual(tables["__tens"]["sha256"], "620a65633a50f64e307c5c6a5c36686c6b513f308723b26b5fca70a6a01e3e0c")
+        self.assertFalse(tables["__tens"]["memberMarkerPresent"])
+        with_marker = audit.check_decimal_tables(members, linked, {"fpioconst.o"})
+        self.assertTrue(with_marker["__tens"]["memberMarkerPresent"])
+        key = ("STT_OBJECT", "__tens", 13800)
+        [row] = members[key]
+        for invalid in ([], [row, row], [(*row[:4], True)], [(*row[:3], b"x", False)],
+                        [("libm.a", *row[1:])], [(row[0], "wrong.o", *row[2:])]):
+            with self.assertRaisesRegex(ValueError, "decimal table"):
+                audit.check_decimal_tables({**members, key: invalid}, linked, set())
+        for invalid in ([], linked[key] * 2, [(None, b"x")]):
+            with self.assertRaisesRegex(ValueError, "decimal table"):
+                audit.check_decimal_tables(members, {**linked, key: invalid}, set())
+
     def test_generated_plural_tables_must_match_each_libc_object_once(self):
         names = ("yytranslate", "yypact", "yydefact", "yytable", "yycheck")
         rows = [dict(archive="libc.a", member="plural.o", symbol=name, length=2,

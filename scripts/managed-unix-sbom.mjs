@@ -41,10 +41,10 @@ function expectedNotices(solver, platform) {
   if (!solvers.includes(solver) || !platforms.includes(platform)) throw new Error("Unexpected solver or platform");
   const pins = noticePins[solver];
   if (solver !== "manyan" || platform !== "linux") return pins;
-  const runtimeHash = "565e7f6d3d5ee334d9be5f0020f78fbf35cfd86ac874d4f2c68af1c8cb936b51";
+  const runtimeHash = "bb2d5a39a01e1d9452a750b7410e9064db4e157ac2f875e44c9f01f912304ea3";
   return {
     ...pins,
-    cachedRuntimeNotices: { "manyan-linux-runtime-565e7f6d3d5e.txt": runtimeHash },
+    cachedRuntimeNotices: { "manyan-linux-runtime-bb2d5a39a01e.txt": runtimeHash },
     packagedNoticeSha256: {
       ...pins.packagedNoticeSha256,
       "licenses/manyan-linux-runtime.txt": runtimeHash,
@@ -263,7 +263,7 @@ export function elfRuntimeSymbols(buf, arch, names) {
   return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
 }
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "463397282d0e3c828dab282d34c399a4004b594abf93631e7ce9456283096a54") {
+  if (hash(bytes) !== "115ebac48875cfb8c9fd128bcb67c7c3ef8c1f9e53d39098bbf34439930ccb53") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];

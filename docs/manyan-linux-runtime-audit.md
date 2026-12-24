@@ -69,10 +69,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 29 sections cover the following sources.
+their originating payloads. The 39 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
+- Three glibc decimal conversion notices
+- Seven glibc network source headers, including their additional terms
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight GCC runtime copyright comments listed below
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
@@ -103,6 +105,58 @@ archive, including the IBM Accurate Mathematical Library credits.
 The twelve files include build inputs. Reproducing these comments does
 not establish the historical compiler configuration or resolve the
 source and relinking questions.
+
+### Network source notices
+
+The audit preserves the complete sequence of leading comments in each
+of the following glibc 2.39 files up to the first include directive.
+Some files carry additional credits and terms after the initial glibc
+notice. These include the Inner Net License, Craig Metz’s credit, Berkeley
+notices and terms from Digital Equipment Corporation and the Internet
+Software Consortium.
+
+| Source | Matching archive member | Example matched symbol | Targets |
+| --- | --- | --- | --- |
+| `inet/inet_mkadr.c` | `inet_mkadr.o` | `__inet_makeaddr` | ARM64 |
+| `nss/getaddrinfo.c` | `getaddrinfo.o` | `default_labels` | Both |
+| `resolv/nss_dns/dns-host.c` | `dns-host.o` | `nibblechar.0` | Both |
+| `resolv/res-name-checking.c` | `res-name-checking.o` | `binary_hnok` | ARM64 |
+| `resolv/res_init.c` | `res_init.o` | `options.0` | Both |
+| `resolv/res_mkquery.c` | `res_mkquery.o` | `__res_nopt` | ARM64 |
+| `resolv/res_send.c` | `res_send.o` | `sock_eq` | Both |
+
+The member names and source identifiers guide conservative notice selection.
+The byte comparisons concern individual archive and executable symbols.
+They do not establish a complete mapping of source lines to machine code.
+
+### Decimal conversion tables
+
+For each target, the audit reconstructs three tables using the 64-bit limb
+layout in glibc 2.39. It requires exactly one read-only symbol of the given
+name and length in the executable and one in the inspected archives. The
+archive copy must have no overlapping relocation. Both must equal the
+reconstructed bytes.
+
+| Symbol | Member of libc.a | Bytes |
+| --- | --- | ---: |
+| `__tens` | `fpioconst.o` | 13,800 |
+| `_fpioconst_pow10` | `fpioconst.o` | 360 |
+| `_tens_in_limb` | `tens_in_limb.o` | 160 |
+
+The notice includes the leading comments from `stdlib/fpioconst.c`,
+`stdlib/fpioconst.h` and `stdlib/gen-fpioconst.c`. For each exponent
+from 2⁰ through 2¹⁴, the generator stores one zero limb followed by the
+little-endian limbs of ten raised to that exponent. Each index record
+holds the limb offset and count and two bit lengths. The second length
+uses the preceding decimal power and is zero in the first record.
+`stdlib/tens_in_limb.c` defines zero followed by 10¹ through 10¹⁹
+and has no separate copyright comment.
+
+The report records these comparisons under `decimalTables`. ARM64 has
+matching ELF file markers and already counts all three objects in
+`readOnlyObjects`. The x64 executable lacks both markers, so those
+matches stay outside the file-based counts. Byte identity alone cannot
+establish which object supplied the constants.
 
 ### Plural expression parser
 

@@ -3,11 +3,12 @@ import hashlib
 import io
 import json
 import re
+import struct
 import subprocess
 import tarfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
 from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
@@ -74,7 +75,11 @@ def pinned_file(path, expected, origin=None):
 
 def package_members(data):
     [archive] = [entry for name, entry in ar_members(data) if name == "data.tar.zst"]
-    decompressed = subprocess.check_output(["zstd", "-d", "-c"], input=archive)
+    # Two full pipes can leave Python and zstd blocked on writes on macOS.
+    with TemporaryFile() as source:
+        source.write(archive)
+        source.seek(0)
+        decompressed = subprocess.check_output(["zstd", "-d", "-c"], stdin=source, timeout=60)
     with tarfile.open(fileobj=io.BytesIO(decompressed)) as package:
         for member in package:
             name = Path(member.name).name
@@ -190,6 +195,36 @@ def correlations(members, symbol_index, linked_sources):
     return matches
 
 
+def decimal_tables():
+    limbs = bytearray()
+    powers = bytearray()
+    for i in range(15):
+        value = 10 ** (1 << i)
+        size = 1 + (value.bit_length() + 63) // 64
+        previous = (value // 10).bit_length() if i else 0
+        powers.extend(struct.pack("<Qqii", len(limbs) // 8, size, value.bit_length(), previous))
+        limbs.extend((value << 64).to_bytes(size * 8, "little"))
+    return {
+        "__tens": ("fpioconst.o", bytes(limbs)),
+        "_fpioconst_pow10": ("fpioconst.o", bytes(powers)),
+        "_tens_in_limb": ("tens_in_limb.o", struct.pack("<20Q", 0, *(10**n for n in range(1, 20)))),
+    }
+
+
+def check_decimal_tables(members, symbol_index, linked_sources):
+    result = {}
+    for name, (member, data) in decimal_tables().items():
+        key = ("STT_OBJECT", name, len(data))
+        original = members.get(key, [])
+        linked = symbol_index.get(key, [])
+        if (len(original) != 1 or original[0][:2] != ("libc.a", member)
+                or original[0][3:] != (data, False) or linked != [(None, data)]):
+            raise ValueError(f"Unexpected decimal table {name}")
+        result[name] = {"length": len(data), "sha256": digest(data), "member": member,
+                        "memberMarkerPresent": member in linked_sources}
+    return result
+
+
 def correlate(spec, inputs, fetch):
     snapshot = f"https://snapshot.ubuntu.com/ubuntu/{spec['snapshot']}/pool/main/g/"
     release_origin = "https://github.com/soasme/manyan/releases/download/v0.33.2/"
@@ -245,6 +280,7 @@ def correlate(spec, inputs, fetch):
         "snapshot": spec["snapshot"],
         "sources": sources,
         "pluralParser": parser,
+        "decimalTables": check_decimal_tables(members, symbol_index, linked_sources),
     }
 
 
@@ -271,6 +307,8 @@ GCC_RUNTIME_SOURCES = {
 
 
 GLIBC_TABLE_SOURCES = {
+    "glibc-2.39/stdlib/" + name for name in ("fpioconst.c", "fpioconst.h", "gen-fpioconst.c")
+} | {
     "glibc-2.39/locale/" + name for name in (
         "C-translit.h.in", "gen-translit.py", "C-ctype.c", "C-collate-seq.c", "C-collate.c",
     )
@@ -279,6 +317,30 @@ GLIBC_TABLE_SOURCES = {
         "lgamma_neg.c", "branred.h", "branred.c", "sincostab.c", "e_exp_data.c", "e_log_data.c", "math_config.h",
     )
 }
+
+
+NETWORK_COMMENTS = {
+    "glibc-2.39/inet/inet_mkadr.c": 1,
+    "glibc-2.39/nss/getaddrinfo.c": 3,
+    "glibc-2.39/resolv/nss_dns/dns-host.c": 3,
+    "glibc-2.39/resolv/res-name-checking.c": 4,
+    "glibc-2.39/resolv/res_init.c": 4,
+    "glibc-2.39/resolv/res_mkquery.c": 4,
+    "glibc-2.39/resolv/res_send.c": 5,
+}
+
+
+def network_notice(data, count):
+    offset = 0
+    for _ in range(count):
+        start = data.find(b"/*", offset)
+        end = data.find(b"*/", start + 2)
+        if start < 0 or end < 0 or data[offset:start].strip() or b"/*" in data[start + 2:end]:
+            raise ValueError("Missing glibc network notice block")
+        offset = end + 2
+    if not data[offset:].lstrip().startswith(b"#include ") or b"Copyright" not in data[:offset]:
+        raise ValueError("Unexpected glibc network notice boundary")
+    return data[:offset]
 
 
 def glibc_notice(data):
@@ -355,7 +417,9 @@ def source_notices(package, name, data):
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
-        files = notice_files(data, GLIBC_TABLE_SOURCES | licenses | {PLURAL_GRAMMAR})
+        files = notice_files(data, GLIBC_TABLE_SOURCES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
+        for path, count in NETWORK_COMMENTS.items():
+            files[path] = network_notice(files[path], count)
         for path in GLIBC_TABLE_SOURCES:
             files[path] = glibc_notice(files[path])
         return files
@@ -409,7 +473,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 29 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 39 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
