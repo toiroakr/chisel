@@ -3,6 +3,7 @@ import pathlib
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("experiment", pathlib.Path(__file__).with_name("observe-manyan-stdarg.py"))
 experiment = importlib.util.module_from_spec(spec)
@@ -32,7 +33,7 @@ class StdargEvidenceTests(unittest.TestCase):
             self.assertNotEqual(len(first) % 8, 0)
             data = first + b"".join(entry(header, flag) for flag in (0, 1, 2, 3, 4, 5, 8))
             (manifests / "fixture").write_bytes(data + bytes(1))
-            self.assertEqual(experiment.inspect_caches({"local": root / "cache"}, root), [
+            self.assertEqual(experiment.inspect_caches({"local": root / "cache"}, root)[0], [
                 {"cache": "local", "manifest": "fixture", "size": 4456,
                  "digest": "000102030405060708090a0b0c0d0e0f"}])
 
@@ -60,6 +61,31 @@ class StdargEvidenceTests(unittest.TestCase):
                         replacement[:188] + original[:1], replacement[:188] + [{**replacement[-1], "digest": "x"}]):
             with self.assertRaises(RuntimeError):
                 experiment.check_observation(entries, 2497)
+
+    def test_both_builds_bind_all_compilation_inputs(self):
+        source = ("/tmp/chisel-manyan-build-1234abcd/manyan.c", 20, "a" * 32, 0)
+        other = ("/tmp/chisel-manyan-build-1234abcd/manyan.h", 30, "b" * 32, 0)
+        header = (experiment.HEADER, 4456, "3604edf3dd94a926ded41727b6ace962", 4)
+        llvm = ("include/stdarg.h", 2497, "330f52a3f70034ed545aaa01393382c8", 4)
+        replacement = (experiment.HEADER, *llvm[1:])
+        runtime = ("compiler_rt.zig", 16, "c" * 32, 4)
+        base = [("local", [source, other]), ("global", [runtime, header, llvm]), ("global", [runtime])]
+        expected = experiment.input_digest(base, 4456)
+        with patch.dict(experiment.INPUT_PINS, {"x64": expected}):
+            self.assertEqual(experiment.verify_inputs(base, "x64", 4456), expected)
+            changed = [("global", [runtime, llvm, replacement]), ("global", [runtime]),
+                       ("local", [(p.replace("1234abcd", "xyz98765"), *rest) for p, *rest in [source, other]])]
+            self.assertEqual(experiment.verify_inputs(changed, "x64", 2497), expected)
+            for mutant in (base[:2], base + [base[2]], base + [("local", [])],
+                           base[:2] + [("global", [("unreviewed/extra.h", 1, "d" * 32, 4)])],
+                           [("local", [other, source]), *base[1:]],
+                           [("local", [source, ("manyan.h", *other[1:])]), *base[1:]],
+                           [("local", [source, ("/tmp/chisel-manyan-build-zzzzzzzz/manyan.h", *other[1:])]), *base[1:]],
+                           [base[0], ("global", [runtime, header, header, llvm]), base[2]],
+                           [base[0], ("global", [runtime, replacement, llvm]), base[2]],
+                           [base[0], ("global", [runtime, (*header[:3], 0), llvm]), base[2]]):
+                with self.subTest(mutant=mutant), self.assertRaises(RuntimeError):
+                    experiment.verify_inputs(mutant, "x64", 4456)
 
     def test_only_one_expected_library_mutation(self):
         original_sha = "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b"
