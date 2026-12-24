@@ -189,7 +189,7 @@ def archive_map(binary, arch, members, link_map):
 def direct_crt_map(binary, arch, link_map, object_sha256):
     rows = map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"})
     startup = [r for r in rows if r[1] == "mainCRTStartup"]
-    entries = [line.split() for line in link_map.splitlines() if "entry point" in line.lower()]
+    entries = [line.split() for line in link_map.splitlines() if re.match(r"\s*entry\s+point\b", line, re.I)]
     if len(startup) != 1:
         raise RuntimeError("Expected one direct CRT startup symbol")
     _, _, index, section, offset, rva, position = startup[0]

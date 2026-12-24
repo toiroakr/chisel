@@ -53,6 +53,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(result["sha256"], audit.canonical_sha256([
             ["crt2.obj", "mainCRTStartup", 1, ".text", 16, 4112, 528]]))
         for change in [line, entry, text + "\n" + line, text + "\n" + entry,
+                       text + "\n entry  point at 0001:00000001", text + "\n entry\tpoint at 0001:00000010",
                        text.replace("mainCRTStartup", "WinMainCRTStartup"),
                        text.replace("crt2.obj", "other.obj"), text.replace("1010", "1011"),
                        text.replace(entry, "entry point at 0002:00000010"), text + "\n? crt2.obj"]:
