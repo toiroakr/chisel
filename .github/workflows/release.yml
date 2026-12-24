@@ -30,6 +30,9 @@ jobs:
     timeout-minutes: 40
     environment: release
     outputs:
+      inspection_failure: >-
+        ${{ steps.preverified-tag.outputs.tag != '' && (steps.versioning.outcome == 'failure' ||
+        (steps.changesets.outcome == 'success' && steps.reconcile.outcome == 'failure')) }}
       verified_package_tag: ${{ steps.preverified-tag.outputs.tag || steps.postverified-tag.outputs.tag }}
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
@@ -119,6 +122,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_pr.py
+      - name: Flag deferred versioning
+        if: steps.versioning.outputs.superseded == 'true'
+        run: |
+          echo "::notice::Track the current main Release until the pending notes are accounted for."
+          echo "Track the current main Release. If it fails, restore versioning on current main. See docs/release-pr.md." >> "$GITHUB_STEP_SUMMARY"
       - name: Create Release PR or Publish
         id: changesets
         if: steps.versioning.outputs.superseded != 'true'
@@ -137,6 +145,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
       - name: Check for a concurrent merge during the release PR update
+        id: reconcile
         if: ${{ !cancelled() && (steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -196,7 +205,9 @@ jobs:
 
   package-sbom:
     needs: release
-    if: needs.release.outputs.verified_package_tag != ''
+    if: >-
+      !cancelled() && needs.release.outputs.verified_package_tag != '' &&
+      (needs.release.result == 'success' || needs.release.outputs.inspection_failure == 'true')
     uses: ./.github/workflows/attest-package-sbom.yml
     permissions:
       contents: read

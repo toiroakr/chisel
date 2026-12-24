@@ -144,7 +144,12 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             release_pr.verify_notes("parent", "head", "main")
             self.assertIn("::warning::", warning.call_args.args[0])
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
-        self.assertIn("if: needs.release.outputs.verified_package_tag != ''", workflow)
+        self.assertIn("!cancelled() && needs.release.outputs.verified_package_tag != '' &&", workflow)
+        self.assertIn("(needs.release.result == 'success' || needs.release.outputs.inspection_failure == 'true')", workflow)
+        self.assertIn("steps.preverified-tag.outputs.tag != '' && (steps.versioning.outcome == 'failure' ||", workflow)
+        self.assertIn("(steps.changesets.outcome == 'success' && steps.reconcile.outcome == 'failure'))", workflow)
+        self.assertIn("id: reconcile", workflow)
+        self.assertIn("Track the current main Release", workflow)
 
     def test_empty_note_only_success_still_checks_the_withdrawn_release(self):
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()

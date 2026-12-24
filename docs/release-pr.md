@@ -12,16 +12,34 @@ The version script checks main again after generating metadata. The workflow
 also checks after a PR update. If main advanced during the write, inspect the
 reported PR before merging. A failed release run is not a publication receipt.
 
+When versioning is deferred, follow the newest main Release through the
+Manyan gate and check that pending notes reach the version PR. If the new
+run fails or is cancelled, diagnose it on current main. Restore that run
+or land a reviewed correction on main and check its successor. Replaying
+a superseded run cannot take over versioning.
+
+A read-only PR inspection error still fails Release. For an already
+verified immutable package, the independent Package SBOM job can still
+run after a failed preflight or a failed inspection following a successful
+Changesets step. Its own tests, tag, npm provenance and signing gates
+remain mandatory. A successful SBOM does not resolve a PR inspection error.
+
 ## Resolve a reported duplicate
 
 1. Read the failed run's summary. Check the original release PR's merge
    commit and the replacement PR's live head. Verify both PRs belong to
    the release bot and use this repository's version branch and main.
-2. Compare both commits' parents and complete Git trees again. Check that
+2. Wait until all queued and running Release writers finish. Coordinate a
+   quiet window with maintainers and other automations, including merges
+   to main and Release reruns. If exclusive access cannot be established,
+   keep the PR open. Never disable protection or cancel publication.
+3. Compare both commits' parents and complete Git trees again. Check that
    main still contains the merged release, the reported head is unchanged
    and no outstanding change would be discarded. If anything changed,
    leave the PR open and review the current diff.
-3. Close a confirmed duplicate without merging. Check the release workflow
+4. Close a confirmed duplicate without merging. Immediately recheck main,
+   the PR head and outstanding notes. If concurrent work was closed,
+   restore its review path on current main. Check the release workflow
    on the actual merge commit and verify the published version and SBOM.
    Do not retry the older versioning job to publish the release.
 
