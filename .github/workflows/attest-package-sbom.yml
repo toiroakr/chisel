@@ -51,7 +51,9 @@ jobs:
     # allowed on main. PR runs only execute the read-only regression tests.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Worst-case metadata + tarball reads take 6 * (90 + 120) + 10 * 10 = 1360s.
+    # Reserve another 12 minutes for verification, signing and upload.
+    timeout-minutes: 35
     permissions:
       contents: read
       attestations: write # publish and verify the SPDX predicate
