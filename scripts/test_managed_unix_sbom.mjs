@@ -17,7 +17,7 @@ const linuxManyanNotices = {
   ...manyanNotices,
   packagedNoticeSha256: {
     ...manyanNotices.packagedNoticeSha256,
-    "licenses/manyan-linux-runtime.txt": "a2ecde51c801774701a3f0fd24ec159161f269b3ba64d7e314b3106c0adbc69c",
+    "licenses/manyan-linux-runtime.txt": "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
   },
 };
 const z3Notices = {

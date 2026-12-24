@@ -8,6 +8,20 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_libgcc_notice_keeps_the_whole_comment_and_its_credit(self):
+        notice = (b"/* Copyright (C) Free Software Foundation\n"
+                  b"   Contributed by Example\n"
+                  b"   GCC Runtime Library Exception, version 3.1. */")
+        source = b"/* File */\n/* Another description */\n" + notice + b"\nint f();"
+        self.assertEqual(audit.libgcc_notice(source), notice)
+        for broken in (source.replace(b"Copyright", b"Missing"),
+                       source.replace(b"Exception", b"Missing"),
+                       source.replace(b"3.1. */", b"3.1."),
+                       source.replace(b"Contributed", b"*/ /* Contributed"),
+                       source.replace(b"/* File */", b"int f;")):
+            with self.subTest(data=broken), self.assertRaises(ValueError):
+                audit.libgcc_notice(broken)
+
     def test_only_file_backed_readonly_data(self):
         header = {"sh_type": "SHT_PROGBITS", "sh_flags": 2, "sh_offset": 64, "sh_addr": 4160, "sh_size": 32}
         segment = {"p_type": "PT_LOAD", "p_offset": 0, "p_vaddr": 4096, "p_filesz": 96, "p_memsz": 96, "p_flags": 4}

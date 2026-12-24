@@ -259,6 +259,28 @@ def notice_files(data, names):
     return found
 
 
+GCC_RUNTIME_SOURCES = {
+    "gcc-13.3.0/libgcc/" + name for name in (
+        "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
+        "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
+    )
+}
+
+
+def libgcc_notice(data):
+    rest = data.lstrip()
+    while rest.startswith(b"/*"):
+        body, end, rest = rest.partition(b"*/")
+        if not end:
+            break
+        if b"Copyright" in body:
+            if b"GCC Runtime Library Exception" not in body:
+                break
+            return body + end
+        rest = rest.lstrip()
+    raise ValueError("Missing libgcc copyright or exception statement")
+
+
 def source_notices(package, name, data):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
@@ -268,7 +290,10 @@ def source_notices(package, name, data):
     if name == "gcc-13_13.3.0.orig.tar.gz":
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
-        return notice_files(gcc, {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        files = notice_files(gcc, GCC_RUNTIME_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        for path in GCC_RUNTIME_SOURCES:
+            files[path] = libgcc_notice(files[path])
+        return files
     return {}
 
 
@@ -305,7 +330,7 @@ def source_payloads(spec, inputs, snapshot):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if len(notices) != 7 or notice.read_bytes() != notice_corpus(notices):
+    if len(notices) != 15 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records
 

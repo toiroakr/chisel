@@ -69,9 +69,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records each text's SHA-256 under
-its originating payload. The seven sections come from:
+its originating payload. The 15 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- Eight GCC runtime copyright comments listed below
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
 
@@ -79,6 +80,36 @@ Both snapshots supply identical texts despite their different package revisions.
 The packaging files describe a broader set of components than the observed
 archive members. The audit preserves the supplied terms without deciding which
 exceptions apply, or whether further source or relinking materials are needed.
+
+### GCC runtime source comments
+
+For [the original signed-index audit](https://github.com/toiroakr/chisel/actions/runs/51656702966)
+the byte comparisons found 12 functions in two `libgcc_eh.a` members on x64.
+ARM64 had nine in the same two members and three in `libgcc.a`. The Ubuntu
+objects inspected here have no source file symbol or debug sections. The
+following mapping uses the member names, functions, build rules and include
+relationships from the nested `gcc-13.3.0.tar.xz` in the verified GCC source
+package. Paths below are relative to `libgcc/`.
+
+| Member | Reviewed source candidates | Evidence |
+| --- | --- | --- |
+| `unwind-dw2.o` | `unwind-dw2.c`, `unwind.inc` | `_Unwind_GetIPInfo` and the included `_Unwind_DeleteException` |
+| `unwind-dw2-fde-dip.o` | `unwind-dw2-fde-dip.c`, `unwind-dw2-fde.c`, `unwind-dw2-btree.h` | The include chain supplies `frame_downheap`, `get_pc_range` and the x64 tree operations |
+| `_divdi3.o`, `_moddi3.o` | `libgcc2.c`, `libgcc2.h` | The double-word macros explain the ARM64 symbols `__divti3` and `__modti3` |
+| `sfp-exceptions.o` | `config/aarch64/sfp-exceptions.c` | `config/aarch64/t-softfp` adds this source, which defines `__sfp_handle_exceptions` |
+
+The two unwind objects are listed in `config/t-eh-dw2-dip`. In the Ubuntu
+packaging archives for both revisions, I checked the old and new filenames
+in unified diffs under `debian/patches/`. None named the eight files above.
+The conditional cross-build patches do touch related files, including
+`unwind-generic.h` and `Makefile.in`. This check cannot reconstruct the
+historical build configuration or rule out indirect changes.
+
+The audit takes each complete leading copyright comment, including author
+credits and the reference to the GCC Runtime Library Exception. The union
+is shipped on both architectures. The eight records supplement the full
+license texts. This mapping does not establish all retained sources or
+whether a particular compilation qualifies for an exception.
 
 ## Comparing the signed SPDX observation
 
