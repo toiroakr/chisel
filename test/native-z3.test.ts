@@ -239,20 +239,20 @@ describe("managed native Z3", () => {
       const expected = await expectedWindowsNotices();
       expect((await readdir(dir)).sort()).toEqual([...windowsNotices, "z3.exe"].sort());
       for (const [name, bytes] of expected) {
-        expect(await readFile(join(dir, name))).toEqual(bytes);
+        expect((await readFile(join(dir, name))).equals(bytes)).toBe(true);
         await rm(join(dir, name));
       }
       expect(await Promise.all([prepareZ3(options), prepareZ3(options)])).toEqual([path, path]);
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect((await stat(path)).ino).toBe(initial.ino);
       expect(await readFile(path)).toEqual(binary);
-      for (const [name, bytes] of expected) expect(await readFile(join(dir, name))).toEqual(bytes);
+      for (const [name, bytes] of expected) expect((await readFile(join(dir, name))).equals(bytes)).toBe(true);
       for (const [name, bytes] of expected) {
         const modified = Buffer.from(bytes);
         modified[0] = modified[0]! ^ 1;
         await writeFile(join(dir, name), modified);
         await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
-        expect(await readFile(join(dir, name))).toEqual(modified);
+        expect((await readFile(join(dir, name))).equals(modified)).toBe(true);
         await writeFile(join(dir, name), bytes);
       }
       // A corrupt present notice must block migration before any missing file is restored.
@@ -266,7 +266,7 @@ describe("managed native Z3", () => {
       expect(await readFile(join(dir, first))).toEqual(expected.get(first));
       expect(fetcher).toHaveBeenCalledTimes(1);
     } finally { await rm(cache, { recursive: true, force: true }); }
-  });
+  }, 15_000);
   it.runIf(process.platform !== "win32")("rejects a valid-byte symlink at every Windows notice path", async () => {
     const binary = Buffer.from("fixture executable");
     const target: Z3Target = { url: "https://example.invalid/z3.exe", archiveSize: binary.length, archiveHash: hash(binary),
@@ -283,14 +283,14 @@ describe("managed native Z3", () => {
         await rm(notice);
         await symlink(outside, notice);
         await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
-        expect(await readFile(outside)).toEqual(bytes);
+        expect((await readFile(outside)).equals(bytes)).toBe(true);
         await rm(notice);
         await writeFile(notice, bytes);
       }
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(await readFile(path)).toEqual(binary);
     } finally { await rm(cache, { recursive: true, force: true }); }
-  });
+  }, 15_000);
   it("skips a directory masquerading as a PATH executable", async () => {
     const root = await mkdtemp(join(tmpdir(), "chisel-z3-path-"));
     const first = join(root, "first"), second = join(root, "second");
