@@ -239,21 +239,21 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
         data = exe.read_bytes()
         report.update({"bytes": len(data), "sha256": sha(data)})
         exe.unlink()  # never retain an experimental executable in evidence
-    report["outcome"] = ("exact-byte-match" if result.returncode == 0 and
-                         (report.get("bytes"), report.get("sha256")) == (target["size"], target["sha256"])
-                         else "build-or-verification-failed")
+    report["outcome"] = "build-or-verification-failed"
     entries, manifests = inspect_caches(caches, out)
     report["manifestCount"] = len({(entry["cache"], entry["manifest"]) for entry in entries})
     report["manifestWindowsStdargSizes"] = sorted({entry["size"] for entry in entries})
     (out / "windows-stdarg-records.json").write_text(json.dumps(entries, indent=2) + "\n")
     try:
-        if report["outcome"] != "exact-byte-match":
+        if (result.returncode != 0 or
+                (report.get("bytes"), report.get("sha256")) != (target["size"], target["sha256"])):
             raise RuntimeError("No exact executable result; see build log and raw manifests")
         check_observation(entries, len(selected))
         report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
         report["guidExclusion"] = guid_observation(caches["ZIG_GLOBAL_CACHE_DIR"], manifests, arch, data)
-    except RuntimeError as error:
-        report.update(outcome="build-or-verification-failed", validationError=str(error))
+        report["outcome"] = "exact-byte-match"
+    except (RuntimeError, OSError, ValueError, struct.error) as error:
+        report["validationError"] = str(error)
         raise
     finally:
         (out / "observation.json").write_text(json.dumps(report, indent=2) + "\n")

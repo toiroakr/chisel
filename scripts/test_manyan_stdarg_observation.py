@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import struct
 import tempfile
@@ -39,6 +40,37 @@ class StdargEvidenceTests(unittest.TestCase):
                     (path / "amstrmid.obj").write_bytes(b"")
                 with self.assertRaisesRegex(RuntimeError, "one regular"):
                     experiment.guid_observation(cache, [], "x64", b"")
+
+    def test_corrupt_object_never_leaves_a_successful_observation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            work, evidence, root = (base / path for path in ("work", "evidence", "lib"))
+            for folder in (work, evidence, root):
+                folder.mkdir()
+            target = {"name": "fixture.exe", "size": 3, "sha256": experiment.sha(b"exe")}
+            (root / experiment.HEADER).parent.mkdir(parents=True)
+            initial = {experiment.HEADER: experiment.ORIGINAL[1]}
+
+            def build(args, **kwargs):
+                destination = pathlib.Path(args[-1])
+                destination.mkdir()
+                (destination / target["name"]).write_bytes(b"exe")
+                obj = destination.parent / "global/o/key/amstrmid.obj"
+                obj.parent.mkdir(parents=True)
+                obj.write_bytes(b"")
+                return experiment.subprocess.CompletedProcess(args, 0)
+
+            with (patch.dict(experiment.MANIFEST["targets"], {"x64": target}),
+                  patch.object(experiment.subprocess, "run", side_effect=build),
+                  patch.object(experiment, "inspect_caches", return_value=([], [])),
+                  patch.object(experiment, "check_observation"),
+                  patch.object(experiment, "verify_inputs", return_value="digest"),
+                  patch.object(experiment, "guid_references", return_value=[]),
+                  patch("builtins.print"), self.assertRaises(struct.error)):
+                experiment.run_build(work, evidence, "x64", "original", root, b"header", b"", initial)
+            report = json.loads((evidence / "original/observation.json").read_text())
+            self.assertEqual(report["outcome"], "build-or-verification-failed")
+            self.assertNotIn("guidExclusion", report)
 
     def test_directories_must_be_disjoint(self):
         work = pathlib.Path("/example/work")
