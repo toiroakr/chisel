@@ -3,6 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { ensureNotices, packagedNotices } from "./native-notices.ts";
+import notices from "./manyan-notices.json" with { type: "json" };
 import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
 export const manyanVersion = windowsManifest.version;
@@ -121,8 +123,17 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
   const root = resolve(options.cache ?? nativeCache(), target.format === "exe" ? windowsManifest.releaseTag : manyanVersion);
   const directory = join(root, target.suffix);
   const binary = join(directory, target.executable);
-  if (await valid(target, directory)) { await chmod(binary, 0o755); return binary; }
+  const windows = target.format === "exe";
+  if (windows && notices.releaseTag !== windowsManifest.releaseTag) throw new Error("Update the Manyan notice pins for this release");
+  if (await valid(target, directory)) {
+    if (windows) await ensureNotices("Manyan", directory, notices.windows);
+    await chmod(binary, 0o755);
+    return binary;
+  }
   const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 10000));
+  if (windows) {
+    for (const [name, content] of await packagedNotices("Manyan", notices.windows)) files.set(name, content);
+  }
   await mkdir(root, { recursive: true, mode: 0o700 });
   const stage = await mkdtemp(join(root, ".stage-"));
   try {
@@ -134,6 +145,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
       if (!await valid(target, directory)) throw new Error(`Invalid Manyan cache at ${directory}; remove it and retry`, { cause: error });
     }
     if (!await valid(target, directory)) throw new Error("Manyan cache failed verification after extraction");
+    if (windows) await ensureNotices("Manyan", directory, notices.windows);
     await chmod(binary, 0o755);
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
