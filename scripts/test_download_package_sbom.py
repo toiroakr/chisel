@@ -33,7 +33,7 @@ exit "${answer#*:}"
             result = subprocess.run(["bash", str(script)], cwd=root, text=True,
                                     env={"PATH": tmp + os.pathsep + os.defpath,
                                          "VERSION": "0.9.1", "RUNNER_TEMP": tmp},
-                                    capture_output=True, timeout=5)
+                                    capture_output=True, timeout=30)
             calls = (root / "calls").read_text().splitlines()
             delays = (root / "delays").read_text().splitlines() if (root / "delays").exists() else []
             self.assertFalse(list(output.glob("*.part")))

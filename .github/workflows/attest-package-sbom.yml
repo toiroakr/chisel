@@ -52,8 +52,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     # Waiting out registry 404s takes up to 30 * 30s = 15 minutes across both
-    # reads, and the reads themselves up to 90 + 120s. Reserve another 12 minutes
-    # for verification, signing and upload.
+    # reads. Assuming those 404s return promptly, the successful reads add up to
+    # 90 + 120s. Reserve another 12 minutes for verification, signing and upload.
     timeout-minutes: 35
     permissions:
       contents: read
