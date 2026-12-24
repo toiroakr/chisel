@@ -45,6 +45,15 @@
       "matchUpdateTypes": ["digest"],
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false
+    },
+    {
+      "description": "Keep the historical Manyan WASM observation on the upstream build's exact AMD64 image. Review any new baseline together with its SDK and linker evidence.",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/manyan-wasm-observation.yml"],
+      "matchDepTypes": ["container"],
+      "matchDepNames": ["emscripten/emsdk"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
