@@ -7,6 +7,11 @@ on:
       - "scripts/package-sbom.py"
       - "scripts/test_package_sbom.py"
       - ".github/workflows/actions.lock"
+      - ".github/workflows/release.yml"
+      - "LICENSE"
+      - "licenses/**"
+      - "package.json"
+      - ".npmignore"
   workflow_call: {}
   workflow_dispatch:
 
@@ -23,6 +28,16 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s scripts -p test_package_sbom.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Compare packed notices with the exact checkout
+        run: |
+          set -euo pipefail
+          directory="$(mktemp -d)"
+          npm pack --offline --ignore-scripts --pack-destination "$directory"
+          python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
 
   attest:
     needs: tests

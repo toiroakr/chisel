@@ -99,6 +99,12 @@ jobs:
           gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$GITHUB_REPOSITORY/immutable-releases" | python -c 'import json,sys; sys.exit(json.load(sys.stdin).get("enabled") is not True)'
       - name: Install dependencies
         run: npm ci
+      - name: Compare packed notices with the exact checkout
+        run: |
+          set -euo pipefail
+          directory="$(mktemp -d)"
+          npm pack --offline --ignore-scripts --pack-destination "$directory"
+          python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
       - name: Create Release PR or Publish
         id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0

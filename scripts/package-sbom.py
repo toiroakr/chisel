@@ -11,6 +11,7 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import tarfile
 import sys
 
@@ -114,6 +115,52 @@ def inspect_tarball(path):
     if not files or not isinstance(package, dict):
         raise ValueError("Missing package.json or file inventory")
     return package, files
+
+
+# Only the exact historical source of v0.9.0 predates the Chisel LICENSE.
+LEGACY_COMMIT = "c548e8222a3a8477dade9e39b19cf0c8b126e331"
+LEGACY_NOTICES = {"licenses/" + name for name in (
+    "README.md", "manyan.txt", "mingw-w64.txt", "z3.txt", "zig-libcxx.txt",
+    "zig-libcxxabi.txt", "zig-libunwind.txt", "zig.txt",
+)}
+REQUIRED_NOTICES = LEGACY_NOTICES | {
+    "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
+    "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
+    "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
+}
+
+
+def tagged_notices(commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected exact source commit")
+    # Use Git objects, never follow a source symlink or extract untrusted tar paths.
+    entries = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", commit,
+                                      "--", "LICENSE", "licenses"])
+    result = {}
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if mode != "100644" or kind != "blob" or not re.fullmatch(r"[0-9a-f]{40}", oid):
+            raise ValueError(f"Unexpected notice object: {name}")
+        data = subprocess.check_output(["git", "cat-file", "blob", oid])
+        if not data.strip():
+            raise ValueError(f"Empty notice: {name}")
+        result[name] = sha(data, "sha256")
+    return result
+
+
+def verify_notices(files, expected, commit):
+    required = LEGACY_NOTICES if commit == LEGACY_COMMIT else REQUIRED_NOTICES
+    missing = required.difference(expected)
+    if missing:
+        raise ValueError(f"Missing source notices: {sorted(missing)}")
+    actual = {name.removeprefix("package/"): hashes[1] for name, hashes in files.items()
+              if name == "package/LICENSE" or name.startswith("package/licenses/")}
+    if actual != expected:
+        different = [key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key)]
+        raise ValueError(f"Tarball notice inventory differs from source: {sorted(different)}")
 
 
 def runtime_edges(selected, packages):
@@ -298,6 +345,18 @@ def verify_predicate(results, expected, subject_sha):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "verify-notices":
+        verify = argparse.ArgumentParser()
+        verify.add_argument("--tarball", type=pathlib.Path, required=True)
+        verify.add_argument("--commit", required=True)
+        args = verify.parse_args(sys.argv[2:])
+        if args.tarball.stat().st_size > MAX_BYTES:
+            raise ValueError("Tarball exceeds inventory size limit")
+        _, files = inspect_tarball(args.tarball)
+        notices = tagged_notices(args.commit)
+        verify_notices(files, notices, args.commit)
+        print(f"Verified {len(notices)} exact npm notices against {args.commit}")
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "verify-predicate":
         verify = argparse.ArgumentParser()
         verify.add_argument("--tarball", type=pathlib.Path, required=True)
@@ -330,6 +389,7 @@ def main():
     verify_report(json.loads(args.signatures.read_text()), version, args.commit, tarball)
     published, files = inspect_tarball(args.tarball)
     matches_metadata(package, published)
+    verify_notices(files, tagged_notices(args.commit), args.commit)
     document = spdx_document(json.loads(args.full_spdx.read_text()),
                              json.loads((args.source_dir / "package-lock.json").read_text()),
                              package, files, tarball, args.tarball.name, url, args.commit)

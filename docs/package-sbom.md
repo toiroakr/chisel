@@ -8,6 +8,14 @@ It checks the issued SBOM attestation before reporting success. Attestations
 are stored separately by GitHub; this workflow has no release-write or
 npm-publish permission and does not change immutable release assets.
 
+Before Changesets runs, an offline pack checks the Chisel LICENSE and every
+tracked file under `licenses/` against the exact Git commit. After publication,
+the SBOM generator repeats the comparison on the downloaded registry bytes
+using the immutable tag. Missing, altered or extra notices stop attestation.
+Only the exact historical v0.9.0 commit has a smaller baseline of eight files.
+That release lacks the Chisel LICENSE and remains unchanged. This comparison
+checks packaging and does not establish legal completeness.
+
 After a successful run for your version, download and verify the artifact:
 
 ```sh
