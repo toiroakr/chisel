@@ -17,7 +17,9 @@ supplement. New candidates require a seventeenth file,
 `zig-0.15.2-z3-header-notices.txt`, and updated `SHA256SUMS`. The supplement
 preserves the exact ReactOS, Wine, Danny Smith and Lockless attribution
 blocks shared by the two architectures, including the original Lockless
-disclaimer spelling. The release inventory and SPDX inputs require the
+disclaimer spelling. It also preserves the exact referenced upstream
+MinGW-w64 DISCLAIMER, DISCLAIMER.PD and AUTHORS texts (identical in v13.0.0
+and v14.0.0), independently hash-checked. The release inventory and SPDX inputs require the
 same pinned bytes. This change leaves the executable pins unchanged.
 
 New publication is explicitly blocked until the #543 notice audit and owner

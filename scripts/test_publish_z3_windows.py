@@ -285,6 +285,24 @@ class NoticeTests(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 self.assertIn(("lib/" + path + "\n" + matches[0] + "\n").encode(), supplement)
 
+    def test_supplement_preserves_referenced_upstream_notices(self):
+        supplement = (pathlib.Path(__file__).resolve().parents[1] /
+                      "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
+        # Independent exact v13/v14 upstream Git blobs, not the supplement hash.
+        for name, size, sha256 in (
+            ("DISCLAIMER", 2245, "039ed6b4f31bb7fb97e733170b58cc435335352e4745734fcfd113877fdaf340"),
+            ("DISCLAIMER.PD", 454, "87f33608570312a0f2a9745edcb2527275df813b13982e8c3b3f893d88a4141a"),
+            ("AUTHORS", 2398, "8f308316e7a94b8410f871868bd3948f126526dc1775aeee97a0e365f9a0fd9f"),
+        ):
+            with self.subTest(name=name):
+                start = f"--- BEGIN MinGW-w64 {name} ---\n".encode()
+                end = f"\n--- END MinGW-w64 {name} ---\n".encode()
+                self.assertEqual(supplement.count(start), 1)
+                self.assertEqual(supplement.count(end), 1)
+                data = supplement.split(start, 1)[1].split(end, 1)[0]
+                self.assertEqual(len(data), size)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), sha256)
+
     def test_complete_notice_digests_reject_any_change(self):
         # Independent inventory: a removed pin must fail this test rather than
         # silently disappearing from the fixture and mutation loop.
