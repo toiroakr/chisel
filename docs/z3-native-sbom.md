@@ -21,9 +21,15 @@ disclaimer spelling. The release inventory and SPDX inputs require the
 same pinned bytes. This change leaves the executable pins unchanged.
 
 New publication is explicitly blocked until the #543 notice audit and owner
-approval of release App permissions are complete. Removing this blocker
-requires a separately reviewed change documenting that evidence; a candidate
-SBOM is not authorization. Do not retry an old failed publication job or add
+approval of release App permissions are complete. The owner has approved the
+release App Administration read permission and installation update; the
+[main diagnostic run](https://github.com/toiroakr/chisel/actions/runs/51494067405)
+on commit `b70b6fa0c28cb4752b254df56e14fc42321afa2d` successfully requested
+a repository-scoped read-only token and checked the immutable release policy.
+This resolves the Administration read diagnostic, not the remaining notice
+audit or the end-to-end release verification. Removing the blocker requires
+a separately reviewed change documenting the completed audit and authorization;
+a candidate SBOM is not authorization. Do not retry an old failed publication job or add
 a production manifest pin before actual immutable publication and downloaded
 asset/provenance verification. Zig 0.17.1 experiment bytes are not supported
 by this generator.
