@@ -55,6 +55,23 @@ def inspect_existing(number):
     parent = candidate["parents"][0]["sha"]
     if package_version(parent) != package_version(current):
         raise ValueError(f"Release PR #{number} may duplicate an earlier main release. Inspect before merging")
+    verify_notes(parent, pr["head"]["sha"], current)
+
+
+def notes(sha):
+    root = api("git/trees/" + sha)
+    [entry] = [item for item in root["tree"] if item["path"] == ".changeset" and item["type"] == "tree"]
+    directory = api("git/trees/" + entry["sha"])
+    if root["truncated"] or directory["truncated"]:
+        raise ValueError("Incomplete release note inventory")
+    return {item["path"]: item["sha"] for item in directory["tree"]
+            if item["path"].endswith(".md") and item["path"] != "README.md"}
+
+
+def verify_notes(parent, head, current):
+    original = notes(parent)
+    if not original or notes(head) or notes(current) != original:
+        raise ValueError("Stale release PR. Review removed, changed or outstanding changesets")
 
 
 def package_version(sha):

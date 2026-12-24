@@ -120,13 +120,22 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             for history in (["unrelated", "squash"], ["squash", "unrelated"], ["unrelated"]):
                 latest = "0.9.5" if "squash" in history else "0.9.4"
                 with mock.patch.object(release_pr, "api", side_effect=checks), \
-                        mock.patch.object(release_pr, "package_version", side_effect=["0.9.4", latest]) as versions:
+                        mock.patch.object(release_pr, "package_version", side_effect=["0.9.4", latest]) as versions, \
+                        mock.patch.object(release_pr, "notes", side_effect=[{"a.md": "one"}, {}, {"a.md": "one"}]):
                     if latest == "0.9.4":
                         self.assertEqual(release_pr.preflight("original"), (True, "101"))
                     else:
                         with self.assertRaisesRegex(ValueError, "earlier main release"):
                             release_pr.preflight("original")
                     self.assertEqual(versions.call_args_list, [mock.call("original"), mock.call("newer")])
+
+    def test_reverted_or_edited_changeset_is_stale_even_if_package_version_did_not_change(self):
+        original = {"a.md": "one"}
+        for head, current in [({}, {}), ({}, {"a.md": "two"}), (original, original),
+                              ({}, {"a.md": "one", "b.md": "two"})]:
+            with mock.patch.object(release_pr, "notes", side_effect=[original, head, current]):
+                with self.assertRaisesRegex(ValueError, "Stale release PR"):
+                    release_pr.verify_notes("before", "candidate", "main")
 
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")
