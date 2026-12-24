@@ -27,7 +27,7 @@ ARCHIVES = {
 MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
 INVENTORIES = {
     "manyan-wasm-runtime-members.json": (136741, "3bc2269d7993bf2aa4c19d4d6c53aaa550c7fce02b17c9c8d10ff885ced624f2"),
-    "manyan-wasm-observed-headers.json": (32944, "01bc8d079762b6ef567cff0f30b89a131e87c82b5668d8cdfa539d3ac6a656f2"),
+    "manyan-wasm-observed-headers.json": (29218, "13ae4f61c9960584649caa0c0609457a826ab51e17a35af773311ce0c1e8e301"),
     "manyan-wasm-observed-js.json": (3546, "d0bfd5457143f8bc511add4360ec06694c9b0653b35622a8a3589e7c853cba99"),
 }
 NOTICE_PATH = Path(__file__).resolve().parents[1] / "licenses/emscripten-7.0.0-manyan-wasm.txt"
@@ -87,9 +87,32 @@ def strict_json(data):
         raise ValueError(f"Invalid JSON number {value}")
     return json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
 
+def checked_headers(rows):
+    required = {"path", "size", "sha256"}
+    optional = {"actualObjectLineTable", "actualObjectNonzeroLine",
+                "directDependencyUnits", "byteMatchingSourcePaths"}
+    if not isinstance(rows, list) or len(rows) != 138:
+        raise ValueError("Unexpected reviewed header inventory size")
+    paths = set()
+    for row in rows:
+        if (not isinstance(row, dict) or not required <= row.keys()
+                or not row.keys() <= required | optional
+                or not isinstance(row["path"], str) or not row["path"]
+                or type(row["size"]) is not int or row["size"] < 0
+                or not isinstance(row["sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
+                or row["path"] in paths):
+            raise ValueError("Invalid or unverified reviewed header record")
+        paths.add(row["path"])
+    return rows
+
+
 def checked_inventory(directory, notice=NOTICE_PATH):
     blobs = {name: checked_file(safe_path(directory, name), pin) for name, pin in INVENTORIES.items()}
-    return tuple(strict_json(blobs[name]) for name in INVENTORIES) + (checked_file(notice, NOTICE_PIN),)
+    members = strict_json(blobs["manyan-wasm-runtime-members.json"])
+    headers = checked_headers(strict_json(blobs["manyan-wasm-observed-headers.json"]))
+    js = strict_json(blobs["manyan-wasm-observed-js.json"])
+    return members, headers, js, checked_file(notice, NOTICE_PIN)
 
 def ar_members(data):
     """Bounded GNU ar parser for actual SDK archives; rejects ambiguous names."""

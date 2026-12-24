@@ -84,11 +84,19 @@ flags; overlap 8). The actual upstream Manyan source revision is
 The direct dependency-only observation does not claim to be the historical
 Emscripten driver transcript, and the object line table does not capture
 all preprocessor dependencies. The 52 installed sysroot headers have exact
-byte-matching source candidates in the SDK; 19 Clang resource headers
-independently match `clang/lib/Headers` at LLVM revision
-`84ba7b37f02df5a5567e31a1bcfa0f607e578f12`.
-All 296 directly identified Emscripten SDK source/header files match
-the upstream source archive. The cached WASI header is a modified copy:
+byte-matching source candidates in the SDK. The hosted verifier checks installed
+SDK header bytes and those SDK source candidates, not an independent upstream
+tree. The separate historical observation at
+[6f8f6d8b](https://github.com/toiroakr/chisel/commit/6f8f6d8b48cc291e615d18d19a5cdd7fb56f174f)
+records the earlier external source comparisons: 231 selected SDK source
+paths plus 65 direct header path records explicitly checked against the
+Emscripten source archive, and 19 Clang resource headers compared with
+`clang/lib/Headers` at LLVM revision
+`84ba7b37f02df5a5567e31a1bcfa0f607e578f12`. The 231 + 65 count
+excludes the separate SDK metadata/notice files, sysroot alias candidates,
+LLVM headers and JS observations; it is not a total verifier path count.
+The production inventory omits unverified external-source assertions.
+The cached WASI header is a modified copy:
 the named wasi-libc revision `2c2fc9a2fddd0927a66f1c142e65c8dab6f5c5d7`
 upstream header SHA-256
 `cdc5d567c1cdd274e844d480b6a9d1595e465a10605a75aacde29d255dfd7705`
