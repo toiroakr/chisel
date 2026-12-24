@@ -4,6 +4,7 @@ This is an observed component inventory, not a license clearance. Inlined
 header attribution and complete upstream source maps remain separate audits.
 """
 import argparse
+from collections import Counter
 import datetime
 import hashlib
 import json
@@ -36,21 +37,21 @@ def package(identifier, name, version, comment, declared="NOASSERTION", checksum
     return result
 
 
-def verify_observed(arch, binary_hash, inventory, evidence, trace, link_map, parse, fingerprint):
+def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, fingerprint):
     expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
     expected_runtime = inventory["runtime"]["mapSymbols"][arch]
-    if (evidence.get("binarySha256") != binary_hash
+    if (evidence.get("binarySha256") != digest(binary)
             or evidence.get("traceSha256") != digest(trace)
             or evidence.get("mapSha256") != digest(link_map)
             or evidence.get("selectedStaticMembers") != expected
             or parse(trace.decode()) != expected
             or evidence.get("runtimeMapSymbols") != expected_runtime
-            or fingerprint(link_map.decode()) != expected_runtime):
+            or fingerprint(link_map.decode()) != expected_runtime
+            or mingw_map(binary, arch, expected, link_map.decode()) != inventory["mingwMap"][arch]):
         raise ValueError("Binary, selected archive evidence or runtime map does not match audited pins")
 
 
-def system_imports(binary, machine):
-    """Record external system dependencies without treating DLL bytes as shipped."""
+def pe_layout(binary, machine):
     pe = struct.unpack_from("<I", binary, 60)[0]
     if binary[:2] != b"MZ" or binary[pe:pe+4] != b"PE\0\0":
         raise ValueError("Not a PE")
@@ -60,10 +61,53 @@ def system_imports(binary, machine):
         raise ValueError("Unexpected PE architecture or optional header")
     if struct.unpack_from("<II", binary, optional + 112 + 13*8) != (0, 0):
         raise ValueError("Unexpected delay imports; audit before changing coverage")
-    rva, size = struct.unpack_from("<II", binary, optional + 112 + 8)
-    sections = [struct.unpack_from("<IIII", binary, optional + optsize + 40*i + 8) for i in range(count)]
+    base = struct.unpack_from("<Q", binary, optional + 24)[0]
+    imports = struct.unpack_from("<II", binary, optional + 112 + 8)
+    sections = [struct.unpack_from("<8sIIII", binary, optional + optsize + 40*i) for i in range(count)]
+    return base, sections, imports
+
+
+def mingw_map(binary, arch, members, link_map):
+    base, sections, _ = pe_layout(binary, {"x64": 0x8664, "arm64": 0xaa64}[arch])
+    selected = {key.removeprefix("libmingw32.lib(").removesuffix(")") for key in members
+                if key.startswith("libmingw32.lib(")}
+    rows = []
+    backed, zero = Counter(), Counter()
+    for line in link_map.splitlines():
+        if "libmingw32:" not in line.lower():
+            continue
+        match = re.fullmatch(r"\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+"
+                             r"([0-9a-fA-F]{16})\s+libmingw32:(\S+\.obj)\s*", line)
+        if not match:
+            raise ValueError("Malformed MinGW map row")
+        index, offset, symbol, address, member = match.groups()
+        number, relative = int(index, 16), int(offset, 16)
+        if member not in selected or not 1 <= number <= len(sections):
+            raise ValueError("Unselected MinGW member or invalid section")
+        name, size, start, raw_size, raw = sections[number-1]
+        rva = start + relative
+        if (relative >= size or int(address, 16) != base + rva or raw + raw_size > len(binary)
+                or sum(va <= rva < va + length for _, length, va, _, _ in sections) != 1):
+            raise ValueError("MinGW symbol does not match the PE layout")
+        section = name.rstrip(b"\0").decode("ascii")
+        file_offset = raw + relative if relative < raw_size else None
+        counts = backed if file_offset is not None else zero
+        counts[section] += 1
+        rows.append([member, symbol, number, section, relative, rva, file_offset])
+    if not rows:
+        raise ValueError("No MinGW symbols in link map")
+    mapped = {row[0] for row in rows}
+    return {"symbols": len(rows), "distinctRvas": len({row[5] for row in rows}),
+            "fileBacked": dict(backed), "zeroFilled": dict(zero),
+            "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
+            "sha256": digest(json.dumps(sorted(rows), separators=(",", ":")).encode())}
+
+
+def system_imports(binary, machine):
+    """Record external system dependencies without treating DLL bytes as shipped."""
+    _, sections, (rva, size) = pe_layout(binary, machine)
     def locate(address, length):
-        matches = [raw + address-va for _, va, rawsize, raw in sections if va <= address and address+length <= va+rawsize]
+        matches = [raw + address-va for _, _, va, rawsize, raw in sections if va <= address and address+length <= va+rawsize]
         if len(matches) != 1 or matches[0]+length > len(binary):
             raise ValueError("Invalid PE RVA")
         return matches[0]
@@ -135,7 +179,11 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
     relations.append({"spdxElementId": "SPDXRef-Binary", "relationshipType": "GENERATED_FROM", "relatedSpdxElement": manyan["SPDXID"]})
     relations.extend({"spdxElementId": "SPDXRef-Binary", "relationshipType": "DYNAMIC_LINK", "relatedSpdxElement": p["SPDXID"]}
                      for p in external)
-    identity = digest(json.dumps({"created": created, "evidence": evidence}, sort_keys=True).encode())
+    mingw_summary = inventory["mingwMap"][arch]
+    audit = {"headerSupplement": supplement, "mingwMap": mingw_summary,
+             "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
+    identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary},
+                                 sort_keys=True).encode())
     return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
             "name": target["name"] + " observed native inventory",
             "documentNamespace": f"https://github.com/toiroakr/chisel/spdx/{source_commit}/{arch}/{sha}/{identity}",
@@ -147,7 +195,7 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                        "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
                        "copyrightText": "NOASSERTION", "fileTypes": ["BINARY"]}],
             "relationships": relations,
-            "comment": SCOPE + " Audit evidence: " + json.dumps({"headerSupplement": supplement, "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}, sort_keys=True)}
+            "comment": SCOPE + " Audit evidence: " + json.dumps(audit, sort_keys=True)}
 
 
 def verify_predicate(results, expected, subject_sha):
@@ -287,7 +335,7 @@ def main():
         for replica in (args.audit_a, args.audit_b):
             path = replica / arch
             evidence = load_unique_json((path / "selected.json").read_text())
-            verify_observed(arch, digest(data), inv, evidence, (path / "link.trace").read_bytes(),
+            verify_observed(arch, data, inv, evidence, (path / "link.trace").read_bytes(),
                             (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint)
             verified.append(evidence)
         if args.audit_a.resolve() == args.audit_b.resolve():

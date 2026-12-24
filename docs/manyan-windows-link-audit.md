@@ -50,6 +50,36 @@ release and provenance gates; this optional evidence generator alone does not
 satisfy those conditions.
 
 
+## MinGW symbols in the released executable
+
+The native SPDX generator compares both replicas' MinGW map rows with the
+published executable pinned in the manifest. For each selected object it
+checks the one-based section index, the offset within its virtual size and
+the preferred address (image base + section RVA + offset). Following the
+[PE section format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#section-table-section-headers),
+an offset beyond the raw data but inside the virtual section denotes
+zero-filled memory. Those addresses have no corresponding file byte.
+
+| Target | Members with a symbol / selected | Rows | Distinct RVAs | File-backed | Zero-filled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 57 / 59 | 192 | 187 | 166 | 26 |
+| ARM64 | 55 / 56 | 186 | 183 | 160 | 26 |
+
+Both replicas in [the release build](https://github.com/toiroakr/chisel/actions/runs/51645361016)
+and [a subsequent build](https://github.com/toiroakr/chisel/actions/runs/51647444356)
+produced the same per-target records. No row identified `pseudo-reloc-list.obj`
+on either target or `fmal.obj` on x64. Keep those members in the notice
+inventory. A missing symbol does not establish that all bytes were discarded.
+Symbol locations alone cannot establish function lengths, inlined header
+contributions or redistribution terms.
+
+To reproduce the `mingwMap.sha256` pin, collect one array per
+`libmingw32:` row, including aliases, in the order
+`[object basename, symbol, section number, section name, section offset, RVA, file offset]`.
+Use integers for addresses and offsets and JSON `null` for a zero-filled
+location. Hash the UTF-8 bytes of Python
+`json.dumps(sorted(rows), separators=(",", ":"))` with SHA-256.
+
 ## Direct CRT and Zig runtime evidence
 
 The second fresh hash-pinned build/relink observed the same exact binary

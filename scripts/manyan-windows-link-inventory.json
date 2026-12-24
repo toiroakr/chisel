@@ -1,4 +1,43 @@
 {
+  "mingwMap": {
+    "arm64": {
+      "distinctRvas": 183,
+      "fileBacked": {
+        ".data": 11,
+        ".rdata": 54,
+        ".text": 93,
+        ".tls": 2
+      },
+      "mappedMembers": 55,
+      "sha256": "f26be55611fc79bba181b20f882cf15aae76e1b900ba4a356b6aeadb3023729f",
+      "symbols": 186,
+      "unmappedMembers": [
+        "pseudo-reloc-list.obj"
+      ],
+      "zeroFilled": {
+        ".data": 26
+      }
+    },
+    "x64": {
+      "distinctRvas": 187,
+      "fileBacked": {
+        ".data": 13,
+        ".rdata": 55,
+        ".text": 96,
+        ".tls": 2
+      },
+      "mappedMembers": 57,
+      "sha256": "08b72de66e9dc0b921a7e032ebc59fc9be1d342b8cefec04a7ef469cae785b63",
+      "symbols": 192,
+      "unmappedMembers": [
+        "fmal.obj",
+        "pseudo-reloc-list.obj"
+      ],
+      "zeroFilled": {
+        ".data": 26
+      }
+    }
+  },
   "runtime": {
     "mapSymbols": {
       "arm64": {
