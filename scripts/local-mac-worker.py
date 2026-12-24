@@ -41,7 +41,8 @@ def validate_ticket(ticket):
             "merge", "issued_at", "expires_at", "nonce"}
     if (not isinstance(ticket, dict) or set(ticket) != keys
             or type(ticket["schema"]) is not int or ticket["schema"] != 2
-            or ticket["repository"] != REPO or ticket["repository_id"] != REPO_ID
+            or ticket["repository"] != REPO or type(ticket["repository_id"]) is not int
+            or ticket["repository_id"] != REPO_ID
             or not isinstance(ticket["suite"], str) or ticket["suite"] not in SUITES
             or type(ticket["pr"]) is not int or not 0 < ticket["pr"] <= 2**31-1
             or any(not isinstance(ticket[k], str) or not re.fullmatch(SHA, ticket[k])
@@ -168,10 +169,11 @@ def inspect_result(ticket, directory, expected_tree):
 
     Hash consistency is not an attestation of the VM or its exit codes.
     """
+    validate_fresh(ticket)
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("Evidence must be copied to a local directory")
     report = json.loads(bounded_read(directory / "result.json", 65536))
-    if (not isinstance(report, dict) or report.get("ticket") != ticket
+    if (not isinstance(report, dict) or canonical(report.get("ticket")) != canonical(ticket)
             or report.get("status") != "passed" or report.get("architecture") != "arm64"
             or report.get("node") != "v26.15.0"
             or not isinstance(expected_tree, str) or not re.fullmatch(SHA, expected_tree)
@@ -185,9 +187,16 @@ def inspect_result(ticket, directory, expected_tree):
                 or not re.fullmatch(r"[0-9a-f]{64}", report["z3_sha256"])):
             raise ValueError("Missing managed Z3 hash")
     steps = report.get("steps")
-    if (not isinstance(steps, list) or len(steps) != len(labels)
-            or set(p.name for p in directory.iterdir()) != {"result.json", *(label + ".log" for label in labels)}):
-        raise ValueError("Unexpected or incomplete evidence file set")
+    if not isinstance(steps, list) or len(steps) != len(labels):
+        raise ValueError("Unexpected advisory step set")
+    expected_files = {"result.json", *(label + ".log" for label in labels)}
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.name not in expected_files:
+                raise ValueError("Unexpected evidence file")
+            expected_files.remove(entry.name)
+    if expected_files:
+        raise ValueError("Incomplete evidence file set")
 
     def timestamp(value):
         if not isinstance(value, str) or not re.fullmatch(
@@ -200,6 +209,11 @@ def inspect_result(ticket, directory, expected_tree):
         raise ValueError("Evidence outside signed window")
     previous = start
     evidence = []
+    known_logs = {
+        "node": b"v26.15.0", "git-head": ticket["merge"].encode(),
+        "git-parents": (ticket["base"]+" "+ticket["head"]).encode(),
+        "git-tree": expected_tree.encode(),
+    }
     for step, label in zip(steps, labels):
         if (not isinstance(step, dict) or step.get("step") != label
                 or type(step.get("exit")) is not int or step["exit"] != 0
@@ -215,7 +229,10 @@ def inspect_result(ticket, directory, expected_tree):
         log = bounded_read(directory / (label + ".log"), 8*1024*1024)
         if len(log) != step["log_bytes"] or digest(log) != step["log_sha256"]:
             raise ValueError("Advisory log hash mismatch")
+        if label in known_logs and log.strip() != known_logs[label]:
+            raise ValueError("Advisory metadata log differs from exact ticket")
         evidence.append({"step": label, "bytes": len(log), "sha256": digest(log)})
+    validate_fresh(ticket)
     # No VM-provided prose, commands, environment or raw logs in broker stdout.
     return {"status": "advisory-evidence-consistent", "authoritative_check": False,
             "ticket_sha256": digest(canonical(ticket)), "steps": evidence}
@@ -245,8 +262,10 @@ def main():
         for name in (lease_key(ticket) + ".json", "nonce-" + ticket["nonce"] + ".json"):
             if bounded_read(args.state_dir / name) != raw:
                 raise ValueError("Evidence does not match existing signed claim")
+        validate_fresh(ticket)
         summary = inspect_result(ticket, args.inspect_results, (merge.get("tree") or {}).get("sha"))
         summary["envelope_sha256"] = digest(raw)
+        validate_fresh(ticket)
         print(json.dumps(summary))
         return
     path = publish_ticket(ticket, raw, args.state_dir)

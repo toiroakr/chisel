@@ -9,6 +9,7 @@ import os
 import pathlib
 import platform
 import signal
+import stat
 import selectors
 import subprocess
 import sys
@@ -109,6 +110,25 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
     return ""
 
 
+def hash_managed_binary(path, max_bytes=128*1024*1024):
+    """A PR-controlled path is data; reject non-regular/symlink/oversized files."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= max_bytes:
+            raise ValueError("Invalid managed binary file")
+        count = 0
+        digest = hashlib.sha256()
+        while chunk := stream.read(min(65536, max_bytes-count+1)):
+            count += len(chunk)
+            if count > max_bytes:
+                raise ValueError("Oversized managed binary file")
+            digest.update(chunk)
+        if count != info.st_size:
+            raise ValueError("Managed binary size changed")
+    return digest.hexdigest()
+
+
 def execute(ticket, toolchain, results):
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise ValueError("Exact ARM64 Mac VM required; no Rosetta or Linux substitution")
@@ -154,7 +174,7 @@ def execute(ticket, toolchain, results):
                 binary = pathlib.Path(step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3"))
                 if not binary.is_absolute() or not binary.resolve().is_relative_to(home / "z3-cache"):
                     raise ValueError("Unexpected managed Z3 path")
-                report["z3_sha256"] = queue.digest(binary.read_bytes())
+                report["z3_sha256"] = hash_managed_binary(binary)
                 step([str(binary), "-version"], "z3-version")
                 env["CHISEL_TEST_Z3"] = str(binary)
                 step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
