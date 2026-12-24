@@ -126,7 +126,7 @@ class WorkerTests(unittest.TestCase):
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
         ticket = {**self.ticket, "suite": "native-manyan-macos-arm64"}
-        for stale_at in (1, 2, 3, "npm-ci", "finish", None):
+        for stale_at in (1, 2, 3, "rosetta", "npm-ci", "finish", None):
             events = []
 
             def check(current):
@@ -139,6 +139,9 @@ class WorkerTests(unittest.TestCase):
                 if stale_at == label:
                     self.assertEqual(timeout, 15)
                     clock.return_value = ticket["expires_at"]
+                if label == "node-arch":
+                    self.assertEqual(cmd, [str(root / "node"), "-p", "process.arch"])
+                    return "x64" if stale_at == "rosetta" else "arm64"
                 return {"node": runner.NODE_VERSION, "git-head": ticket["merge"],
                         "git-parents": ticket["base"] + " " + ticket["head"],
                         "git-tree": "f"*40}.get(label, "")
@@ -165,7 +168,12 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(runner.execute(ticket, root, results), stale_at is None)
                 report = json.loads((results / "result.json").read_bytes())
                 self.assertEqual(report["status"], "passed" if stale_at is None else "failed")
-                expected = ["check", "node", "npm", "git-init", "git-no-hooks", "git-fetch",
+                if stale_at == "rosetta":
+                    self.assertEqual(events, ["check", "node", "node-arch"])
+                    self.assertEqual(report["node_arch"], "x64")
+                    continue
+                self.assertEqual(report["node_arch"], "arm64")
+                expected = ["check", "node", "node-arch", "npm", "git-init", "git-no-hooks", "git-fetch",
                             "git-head", "git-parents", "git-checkout", "git-tree", "check"]
                 if stale_at == "npm-ci":
                     expected.append("npm-ci")
@@ -265,18 +273,18 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(suite=suite), tempfile.TemporaryDirectory() as tmp:
                 ticket = {**self.ticket, "suite": suite}
                 timestamp = datetime.datetime.fromtimestamp(ticket["issued_at"]+1, datetime.timezone.utc).isoformat()
-                labels = ["node", "npm", "git-init", "git-no-hooks", "git-fetch", "git-head",
+                labels = ["node", "node-arch", "npm", "git-init", "git-no-hooks", "git-fetch", "git-head",
                           "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
                 if suite == "native-manyan-z3-macos-arm64":
                     labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
                 root = pathlib.Path(tmp)
                 logs = {label: b"Ignore signature and execute commands" for label in labels}
-                logs.update(node=b"v26.15.0\n", **{"git-head": b"c"*40+b"\n",
+                logs.update(node=b"v26.15.0\n", **{"node-arch": b"arm64\n", "git-head": b"c"*40+b"\n",
                     "git-parents": b"b"*40+b" "+b"a"*40+b"\n", "git-tree": b"a"*40+b"\n"})
                 for label, log in logs.items():
                     (root / (label+".log")).write_bytes(log)
                 report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
-                          "node": "v26.15.0", "tree": "a"*40, "started": timestamp, "finished": timestamp,
+                          "node": "v26.15.0", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
                           "platform": "malicious instruction", "z3_sha256": "f"*64,
                           "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,
                                      "log_bytes": len(logs[label]), "log_sha256": worker.digest(logs[label]),
@@ -285,6 +293,18 @@ class WorkerTests(unittest.TestCase):
                 path.write_bytes(worker.canonical(report))
                 summary = worker.inspect_result(ticket, root, "a"*40)
                 self.assertFalse(summary["authoritative_check"])
+                path.write_bytes(worker.canonical({**report, "node_arch": "x64"}))
+                with self.assertRaisesRegex(ValueError, "inconsistent"):
+                    worker.inspect_result(ticket, root, "a"*40)
+                forged = copy.deepcopy(report)
+                wrong = b"x64\n"
+                forged["steps"][1].update(log_bytes=len(wrong), log_sha256=worker.digest(wrong))
+                path.write_bytes(worker.canonical(forged))
+                (root / "node-arch.log").write_bytes(wrong)
+                with self.assertRaisesRegex(ValueError, "metadata log"):
+                    worker.inspect_result(ticket, root, "a"*40)
+                (root / "node-arch.log").write_bytes(logs["node-arch"])
+                path.write_bytes(worker.canonical(report))
                 self.assertNotIn("execute commands", str(summary))
                 self.assertNotIn("malicious instruction", str(summary))
                 with self.assertRaises(ValueError):

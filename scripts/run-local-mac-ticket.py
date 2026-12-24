@@ -104,7 +104,7 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
                     "log_bytes": written, "log_sha256": hash_log.hexdigest()})
     if status != 0 or timed_out or output_limited:
         raise RuntimeError(f"Step failed: {label}")
-    if label in {"node", "npm", "git-head", "git-parents", "git-tree", "prepare-z3"}:
+    if label in {"node", "node-arch", "npm", "git-head", "git-parents", "git-tree", "prepare-z3"}:
         if written > 4096:
             raise RuntimeError(f"Unexpected large metadata output: {label}")
         return path.read_text(errors="replace").strip()
@@ -183,6 +183,9 @@ def execute(ticket, toolchain, results):
             if step([node, "-v"], "node", 30) != NODE_VERSION:
                 raise ValueError("Wrong Node version")
             report["node"] = NODE_VERSION
+            report["node_arch"] = step([node, "-p", "process.arch"], "node-arch", 30)
+            if report["node_arch"] != "arm64":
+                raise ValueError("Native ARM64 Node required")
             report["npm"] = step([npm, "-v"], "npm", 30)
             step([git, "init"], "git-init", 30)
             step([git, "config", "core.hooksPath", "/dev/null"], "git-no-hooks", 30)
