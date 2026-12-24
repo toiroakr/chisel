@@ -1,0 +1,90 @@
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const repo = "toiroakr/chisel";
+const maxAttempts = 5;
+const isId = n => Number.isSafeInteger(n) && n > 0;
+const elapsed = (start, end) => (Date.parse(end) - Date.parse(start)) / 1000;
+
+function eligible(run, trigger, workflowId) {
+  return isId(workflowId) && run.workflow_id === workflowId &&
+    run.path === ".github/workflows/check.yml" &&
+    run.repository?.full_name === repo && run.head_repository?.full_name === repo &&
+    run.id === trigger.id && run.run_attempt === trigger.run_attempt &&
+    run.head_sha === trigger.head_sha && /^[a-f0-9]{40}$/.test(run.head_sha) &&
+    run.status === "completed" && run.conclusion === "failure" &&
+    isId(run.run_attempt) && !!run.head_branch &&
+    (run.event === "pull_request" || (run.event === "push" && run.head_branch === "main"));
+}
+
+async function current(run, api) {
+  if (run.event === "push")
+    return (await api("branches/main")).commit.sha === run.head_sha;
+  const head = encodeURIComponent("toiroakr:" + run.head_branch);
+  const pulls = await api("pulls?state=open&base=main&head=" + head);
+  return pulls.length === 1 && pulls[0].state === "open" &&
+    pulls[0].head.repo?.full_name === repo && pulls[0].head.ref === run.head_branch &&
+    pulls[0].head.sha === run.head_sha && pulls[0].base.ref === "main";
+}
+
+// Only a completed failed run with the observed queue-expiry signature.
+// In particular, a cancelled *workflow* or a started test is never retried.
+export function stranded(run, { jobs, total_count }) {
+  if (!Array.isArray(jobs) || jobs.length !== total_count ||
+      jobs.some(j => j.status !== "completed" || j.run_id !== run.id ||
+        j.head_sha !== run.head_sha || j.run_attempt !== run.run_attempt)) return;
+  const bad = jobs.filter(j => !["success", "skipped"].includes(j.conclusion));
+  if (bad.length !== 2 || !bad.some(j => j.name === "check" && j.conclusion === "failure")) return;
+  const job = bad.find(j => j.conclusion === "cancelled");
+  if (!job || !isId(job.id) || job.labels?.length !== 1 ||
+      !["macos-15", "macos-26"].includes(job.labels[0]) ||
+      job.name !== "Native Manyan and Z3 (" + job.labels[0] + ")" ||
+      job.runner_id !== 0 || job.runner_name !== "" ||
+      !Array.isArray(job.steps) || job.steps.length !== 0 ||
+      !(elapsed(job.created_at, job.completed_at) >= 840)) return;
+  return job;
+}
+
+export async function recover(trigger, api, log) {
+  if (!isId(trigger.id)) throw Error("Invalid run ID");
+  const path = "actions/runs/" + trigger.id;
+  const run = await api(path);
+  if (run.run_attempt !== trigger.run_attempt || run.status !== "completed")
+    return log("Superseded or active attempt.");
+  log("Run " + run.id + ", attempt " + run.run_attempt + ": " + run.conclusion);
+  if (run.conclusion !== "failure") return;
+  const workflow = await api("actions/workflows/check.yml");
+  if (!eligible(run, trigger, workflow.id)) return log("Out of scope.");
+  const result = await api(path + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
+  const job = stranded(run, result);
+  if (!job) return log("No isolated ARM64 queue expiry.");
+  log("Unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
+  if (!await current(run, api) || !eligible(await api(path), trigger, workflow.id))
+    return log("Ref or attempt changed.");
+  if (run.run_attempt >= maxAttempts)
+    throw Error("Retry limit reached. Inspect the queue and follow docs/native-ci.md.");
+  await api("actions/jobs/" + job.id + "/rerun", "POST");
+  log("Requested job " + job.id + " and its dependents. Check the next attempt for the result.");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const log = line => {
+    console.log(line);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n\n");
+  };
+  const api = async (path, method = "GET") => {
+    const response = await fetch("https://api.github.com/repos/" + repo + "/" + path, {
+      method, redirect: "error", signal: AbortSignal.timeout(20000),
+      headers: { Authorization: "Bearer " + process.env.GH_TOKEN },
+    });
+    if (!response.ok) throw Error("GitHub " + method + " failed: " + response.status);
+    if (method === "GET") return response.json();
+  };
+  try {
+    await recover(event.workflow_run, api, log);
+  } catch (error) {
+    log("Recovery stopped. Inspect the original check and docs/native-ci.md.");
+    throw error;
+  }
+}

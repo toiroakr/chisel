@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26.15.0"
-      - run: node --test .github/scripts/test-native-plan.mjs
+      - run: node --test .github/scripts/test-native-plan.mjs .github/scripts/test-recover-macos.mjs
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -255,7 +255,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -264,6 +264,11 @@ jobs:
         with:
           node-version-file: "mise.toml"
       - run: node scripts/check-mise-node.mjs
+      - name: Require native Apple Silicon
+        if: matrix.os == 'macos-26'
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
       - run: npm ci
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
