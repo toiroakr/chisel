@@ -305,13 +305,23 @@ class TestPackageSbom(unittest.TestCase):
         self.assertEqual(sbom.LEGACY_NOTICES, legacy)
         self.assertEqual(sbom.V091_COMMIT, "05dce66f49831bcd69865ad9bd4cd92c4bed3526")
         self.assertEqual(sbom.V091_NOTICES, v091)
-        required = v091 | {
+        v092 = v091 | {
             "licenses/zig-0.15.2-z3-header-notices.txt",
             "licenses/zig-0.17.1-manyan-headers.txt",
             "licenses/zig-0.17.1-manyan-mingw-references.txt",
             "licenses/emscripten-7.0.0-manyan-wasm.txt",
         }
+        required = v092 | {"licenses/manyan-linux-runtime.txt"}
         self.assertEqual(sbom.REQUIRED_NOTICES, required)
+        historical = {name: "1" * 64 for name in v092}
+        historical_files = {"package/" + name: ("", value) for name, value in historical.items()}
+        for commit in ("84929a2c85ff53c0a929df207a1b663d2df4b32b", "6b74b718143cbd962862cf455359acd79185cf74"):
+            with self.subTest(commit=commit):
+                sbom.verify_notices(historical_files, historical, commit)
+                missing = "licenses/emscripten-7.0.0-manyan-wasm.txt"
+                with self.assertRaises(ValueError):
+                    sbom.verify_notices({k: v for k, v in historical_files.items() if k != "package/" + missing},
+                                        {k: v for k, v in historical.items() if k != missing}, commit)
         notices = {name: "1" * 64 for name in required}
         notices["licenses/new-release-only.txt"] = "2" * 64
         files = {**self.files, **{"package/" + name: ("", value) for name, value in notices.items()}}

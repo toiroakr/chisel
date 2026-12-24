@@ -29,6 +29,16 @@ and future package evidence; the existing immutable assets are not changed.
 Do not treat these supplemental notices as proof that the entire linked/header
 license audit or authorization for a new release is complete.
 
+## Linux Manyan executables
+
+The [supplemental notices](manyan-linux-runtime.txt) accompany the Linux
+Manyan 0.33.2 downloads. They include glibc 2.39 and GCC 13.3.0 license
+texts, the GCC Runtime Library Exception and both source packages' copyright
+files. The [audit](../docs/manyan-linux-runtime-audit.md) records the Ubuntu
+snapshots and the limits of the archive matches. The texts preserve upstream
+wording, including historical version references in the packaging files.
+Applicability of exceptions and source or relinking obligations remains open.
+
 ## Manyan WASM fallback
 
 The fixed upstream Manyan 0.33.2 npm WASM and generated JavaScript were

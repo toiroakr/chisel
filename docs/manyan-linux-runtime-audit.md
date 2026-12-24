@@ -35,3 +35,20 @@ repository root requires Python with pyelftools 0.32, `zstd`, and `curl`.
 python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
 python3 scripts/observe-manyan-linux-runtime.py arm64 ./audit-inputs --fetch
 ```
+
+## Source notices
+
+Both architectures must reproduce [the packaged notice file](../licenses/manyan-linux-runtime.txt)
+byte for byte from the verified source payloads. Each section starts with
+`===== path =====` and a newline, followed by the original bytes and a newline.
+The sections are sorted by path. The report records each text's SHA-256 under
+its originating payload. The seven sections come from:
+
+- glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
+- `debian/copyright` in each source package, prefixed by the source package name
+
+Both snapshots supply identical texts despite their different package revisions.
+The packaging files describe a broader set of components than the observed
+archive members. The audit preserves the supplied terms without deciding which
+exceptions apply, or whether further source or relinking materials are needed.

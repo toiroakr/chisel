@@ -14,11 +14,13 @@ the SBOM generator repeats the comparison on the downloaded registry bytes
 using the immutable tag. Missing, altered or extra notices stop attestation.
 The immutable source commits for v0.9.0 and v0.9.1 require their original
 eight and eighteen files respectively. The v0.9.0 package lacked the Chisel
-LICENSE. Later commits require all 22 notices, including the [Manyan header
+LICENSE. The v0.9.2 and v0.9.3 commits require 22 notices, including the [Manyan header
 comments](../licenses/zig-0.17.1-manyan-headers.txt), [referenced MinGW-w64
 terms](../licenses/zig-0.17.1-manyan-mingw-references.txt) and [Z3 header
 supplement](../licenses/zig-0.15.2-z3-header-notices.txt), and the [Manyan WASM
-observed attribution corpus](../licenses/emscripten-7.0.0-manyan-wasm.txt). Removing any
+observed attribution corpus](../licenses/emscripten-7.0.0-manyan-wasm.txt).
+Subsequent releases also require the [Linux Manyan runtime
+notices](../licenses/manyan-linux-runtime.txt), bringing the total to 23. Removing any
 required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.
