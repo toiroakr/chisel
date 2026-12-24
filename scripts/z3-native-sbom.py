@@ -99,14 +99,17 @@ def document(data, arch, imports, commit, created, requirements_digest):
             "comment": SCOPE}
 
 
-def generate(candidate, out, commit):
+def generate(candidate, out, commit, created=None):
     files = PUBLISH.verify_checksums(candidate)
     verify_notice_assets(files, NOTICES.NOTICES)
     requirements = ROOT / "z3-windows-build-requirements.txt"
     requirements_bytes = requirements.read_bytes()
     if sha(requirements_bytes) != REQUIREMENTS_SHA:
         raise ValueError("Only the audited Zig 0.15.2 build is supported")
-    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if created is None:
+        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+        datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
     documents = {}
     for arch in ("x64", "arm64"):
         filename = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
@@ -148,13 +151,14 @@ def main():
     create.add_argument("--candidate", type=pathlib.Path, required=True)
     create.add_argument("--commit", required=True)
     create.add_argument("--out", type=pathlib.Path, required=True)
+    create.add_argument("--created", help="UTC timestamp of the unsigned schema-validated inventory")
     verify = commands.add_parser("verify-predicate")
     verify.add_argument("--binary", type=pathlib.Path, required=True)
     verify.add_argument("--spdx", type=pathlib.Path, required=True)
     verify.add_argument("--verification", type=pathlib.Path, required=True)
     args = parser.parse_args()
     if args.command == "create":
-        generate(args.candidate, args.out, args.commit)
+        generate(args.candidate, args.out, args.commit, args.created)
     else:
         verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), sha(args.binary.read_bytes()))
 

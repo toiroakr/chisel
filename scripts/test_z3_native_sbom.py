@@ -114,6 +114,32 @@ class NativeSBOM(unittest.TestCase):
                         with self.subTest(imports=imports), self.assertRaisesRegex(ValueError, "unexpected system DLL"):
                             sbom.document(binary, arch, imports, *args[3:])
 
+    def test_signing_job_reproduces_the_unsigned_inventory(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        files = {pathlib.Path(name).name: root / name for name in self.reviewed_notice_pins()}
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = pathlib.Path(tmp)
+            pins = {}
+            for arch in ("x64", "arm64"):
+                binary = candidate / f"z3-5.5.0-windows-{arch}.exe"
+                data = f"fixture-{arch}".encode()
+                binary.write_bytes(data)
+                files[binary.name] = binary
+                pins[arch] = (len(data), hashlib.sha256(data).hexdigest())
+            with (patch.object(sbom.PUBLISH, "verify_checksums", return_value=files),
+                  patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
+                  patch.dict(sbom.BUILD.PINNED, pins)):
+                created = "2026-12-24T02:03:04Z"
+                for directory in ("unsigned", "signing"):
+                    sbom.generate(candidate, candidate / directory, "a" * 40, created)
+                for arch in pins:
+                    name = f"z3-5.5.0-windows-{arch}.exe.spdx.json"
+                    unsigned = (candidate / "unsigned" / name).read_bytes()
+                    self.assertEqual(json.loads(unsigned)["creationInfo"]["created"], created)
+                    self.assertEqual(unsigned, (candidate / "signing" / name).read_bytes())
+                with self.assertRaises(ValueError):
+                    sbom.generate(candidate, candidate / "invalid", "a" * 40, "invalid")
+
     def test_verified_spdx_distinguishes_boolean_from_number(self):
         sha = "a" * 64
 
@@ -130,8 +156,11 @@ class NativeSBOM(unittest.TestCase):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 sbom.verify_predicate([verified(wrong)], expected, sha)
         for invalid in (None, {}, {"spdxVersion": "SPDX-2.2"}):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                sbom.verify_predicate([verified(invalid)], invalid, sha)
+            valid = {"spdxVersion": "SPDX-2.3"}
+            with self.subTest(predicate=invalid), self.assertRaises(ValueError):
+                sbom.verify_predicate([verified(invalid)], valid, sha)
+            with self.subTest(local=invalid), self.assertRaisesRegex(ValueError, "Invalid expected SPDX"):
+                sbom.verify_predicate([verified(valid)], invalid, sha)
 
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
