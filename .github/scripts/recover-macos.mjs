@@ -58,8 +58,12 @@ export async function recover(trigger, api, log) {
   const result = await api(path + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
   const job = stranded(run, result);
   if (!job) return log("No isolated ARM64 queue expiry.");
+  const annotations = await api("check-runs/" + job.id + "/annotations?per_page=100");
+  if (!annotations.some(annotation => annotation.annotation_level === "failure" &&
+      annotation.message === "The job was not acquired by Runner of type hosted even after multiple attempts"))
+    return log("No hosted runner acquisition failure annotation.");
   log("Unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
-  if (!await current(run, api) || !eligible(await api(path), trigger, workflow.id))
+  if (!eligible(await api(path), trigger, workflow.id) || !await current(run, api))
     return log("Ref or attempt changed.");
   if (run.run_attempt >= maxAttempts)
     throw Error("Retry limit reached. Inspect the queue and follow docs/native-ci.md.");
@@ -73,6 +77,8 @@ export async function scan(api, log, now = Date.now()) {
   const since = new Date(now - 4 * 3600_000).toISOString();
   const runs = await api("actions/workflows/check.yml/runs?per_page=100&created=" +
     encodeURIComponent(">=" + since));
+  if (runs.total_count !== runs.workflow_runs.length)
+    throw Error("GitHub truncated the four-hour check run list; no retries were requested.");
   const seen = new Set();
   const errors = [];
   const ordered = runs.workflow_runs.sort((a, b) => b.run_number - a.run_number || b.id - a.id);

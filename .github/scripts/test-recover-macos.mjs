@@ -15,7 +15,9 @@ function fixture() {
   const pull = { state: "open", base: { ref: "main" },
     head: { repo: repository, ref: "feature/x", sha: run.head_sha } };
   const posts = [], calls = [];
-  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls };
+  const annotations = [{ annotation_level: "failure",
+    message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
+  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls, annotations };
   const api = async (path, method) => {
     calls.push(path);
     if (method === "POST") return posts.push(path);
@@ -24,6 +26,7 @@ function fixture() {
     if (path === "branches/main") return { commit: { sha: f.main } };
     if (path === "pulls?state=open&base=main&head=toiroakr%3Afeature%2Fx") return [pull];
     if (path === "actions/runs/123/attempts/" + run.run_attempt + "/jobs?per_page=100") return result;
+    if (path === "check-runs/456/annotations?per_page=100") return f.annotations;
     assert.fail(path);
   };
   f.execute = () => recover({ ...run }, api, () => {});
@@ -59,6 +62,7 @@ test("ignore cancelled workflow, other failures, assigned jobs and ambiguous or 
     f => f.arm.runner_name = "Mac",
     f => f.arm.labels = ["macos-15-intel"],
     f => f.arm.steps = [{}],
+    f => f.annotations = [],
     f => delete f.arm.steps,
     f => f.arm.completed_at = f.arm.created_at,
     f => f.arm.run_attempt = 2,
@@ -85,7 +89,7 @@ test("a newer run prevents stale recovery and a successful retry is reported", a
   const logs = [];
   const api = async path => {
     assert.match(path, /^actions\/workflows\/check\.yml\/runs\?/);
-    return { workflow_runs: [
+    return { total_count: 3, workflow_runs: [
       { ...run, run_number: 3 },
       { ...run, run_number: 4, id: 125, conclusion: "success", run_attempt: 2 },
       { ...run, run_number: 5, head_repository: null, id: 126 },
@@ -93,4 +97,14 @@ test("a newer run prevents stale recovery and a successful retry is reported", a
   };
   await scan(api, line => logs.push(line));
   assert.deepEqual(logs, ["Run 125 aggregate passed on attempt 2."]);
+});
+
+test("fail before talking to individual runs when GitHub truncates the window", async () => {
+  const calls = [];
+  const api = async path => {
+    calls.push(path);
+    return { total_count: 101, workflow_runs: [fixture().run] };
+  };
+  await assert.rejects(scan(api, () => {}), /truncated/);
+  assert.equal(calls.length, 1);
 });
