@@ -240,11 +240,11 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
         report.update({"bytes": len(data), "sha256": sha(data)})
         exe.unlink()  # never retain an experimental executable in evidence
     report["outcome"] = "build-or-verification-failed"
-    entries, manifests = inspect_caches(caches, out)
-    report["manifestCount"] = len({(entry["cache"], entry["manifest"]) for entry in entries})
-    report["manifestWindowsStdargSizes"] = sorted({entry["size"] for entry in entries})
-    (out / "windows-stdarg-records.json").write_text(json.dumps(entries, indent=2) + "\n")
     try:
+        entries, manifests = inspect_caches(caches, out)
+        report["manifestCount"] = len({(entry["cache"], entry["manifest"]) for entry in entries})
+        report["manifestWindowsStdargSizes"] = sorted({entry["size"] for entry in entries})
+        (out / "windows-stdarg-records.json").write_text(json.dumps(entries, indent=2) + "\n")
         if (result.returncode != 0 or
                 (report.get("bytes"), report.get("sha256")) != (target["size"], target["sha256"])):
             raise RuntimeError("No exact executable result; see build log and raw manifests")

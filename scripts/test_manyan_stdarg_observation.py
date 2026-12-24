@@ -19,7 +19,7 @@ class StdargEvidenceTests(unittest.TestCase):
         pin = experiment.sha(b'[["unit.c",1,["libc/include/any-windows-any/ddraw.h"]]]')
         with patch.dict(experiment.GUID_REFERENCES, {"x64": pin}):
             self.assertEqual(experiment.guid_references([("global", rows)], "x64"), expected)
-            for altered in [rows[:1], rows[::-1], rows + [rows[0]], [("other.c", 1, "a", 4), rows[1]]]:
+            for altered in [rows[:1], rows[::-1], [*rows, rows[0]], [("other.c", 1, "a", 4), rows[1]]]:
                 with self.subTest(rows=altered), self.assertRaises(RuntimeError):
                     experiment.guid_references([("global", altered)], "x64")
 
@@ -42,6 +42,13 @@ class StdargEvidenceTests(unittest.TestCase):
                     experiment.guid_observation(cache, [], "x64", b"")
 
     def test_corrupt_object_never_leaves_a_successful_observation(self):
+        self.assert_failed_observation(False, struct.error)
+
+    def test_truncated_manifest_leaves_a_failed_observation(self):
+        report = self.assert_failed_observation(True, ValueError)
+        self.assertEqual(report["validationError"], "Truncated cache manifest")
+
+    def assert_failed_observation(self, truncated_manifest, error):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             work, evidence, root = (base / path for path in ("work", "evidence", "lib"))
@@ -55,6 +62,10 @@ class StdargEvidenceTests(unittest.TestCase):
                 destination = pathlib.Path(args[-1])
                 destination.mkdir()
                 (destination / target["name"]).write_bytes(b"exe")
+                for cache in ("global", "local"):
+                    (destination.parent / cache / "h").mkdir()
+                if truncated_manifest:
+                    (destination.parent / "global/h/test").write_bytes(b"bad")
                 obj = destination.parent / "global/o/key/amstrmid.obj"
                 obj.parent.mkdir(parents=True)
                 obj.write_bytes(b"")
@@ -62,15 +73,15 @@ class StdargEvidenceTests(unittest.TestCase):
 
             with (patch.dict(experiment.MANIFEST["targets"], {"x64": target}),
                   patch.object(experiment.subprocess, "run", side_effect=build),
-                  patch.object(experiment, "inspect_caches", return_value=([], [])),
                   patch.object(experiment, "check_observation"),
                   patch.object(experiment, "verify_inputs", return_value="digest"),
                   patch.object(experiment, "guid_references", return_value=[]),
-                  patch("builtins.print"), self.assertRaises(struct.error)):
+                  patch("builtins.print"), self.assertRaises(error)):
                 experiment.run_build(work, evidence, "x64", "original", root, b"header", b"", initial)
             report = json.loads((evidence / "original/observation.json").read_text())
             self.assertEqual(report["outcome"], "build-or-verification-failed")
             self.assertNotIn("guidExclusion", report)
+            return report
 
     def test_directories_must_be_disjoint(self):
         work = pathlib.Path("/example/work")
