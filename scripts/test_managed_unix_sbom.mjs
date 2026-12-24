@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import test from "node:test";
+import { document, elfRuntimeSymbols, imports, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+function macho(arch, names) {
+  const commands = names.map(([type, name]) => {
+    const payload = Buffer.from(name + "\0"), min = type === 0xe ? 12 : 24;
+    const command = Buffer.alloc(Math.ceil((min + payload.length) / 8) * 8);
+    command.writeUInt32LE(type, 0); command.writeUInt32LE(command.length, 4); command.writeUInt32LE(min, 8);
+    payload.copy(command, min); return command;
+  });
+  const header = Buffer.alloc(32);
+  header.writeUInt32LE(0xfeedfacf, 0); header.writeUInt32LE(arch === "x64" ? 0x01000007 : 0x0100000c, 4);
+  header.writeUInt32LE(2, 12); header.writeUInt32LE(commands.length, 16);
+  header.writeUInt32LE(commands.reduce((n, command) => n + command.length, 0), 20);
+  return Buffer.concat([header, ...commands]);
+}
+test("real Linux executable import names match readelf; architecture/truncation rejected", async t => {
+  if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) return t.skip("Linux host required");
+  const binary = await readFile("/bin/true");
+  const expected = [...execFileSync("readelf", ["-d", "/bin/true"], { encoding: "utf8" }).matchAll(/\(NEEDED\).*\[([^\]]+)\]/g)]
+    .map(match => match[1]).sort();
+  const headers = execFileSync("readelf", ["-lW", "/bin/true"], {
+    encoding: "utf8", env: { ...process.env, LC_ALL: "C" },
+  });
+  const loaders = [...headers.matchAll(/\[Requesting program interpreter: ([^\]]+)\]/g)].map(m => m[1]);
+  assert.equal(loaders.length, 1);
+  assert.deepEqual(imports(binary, "linux", process.arch), { format: "ELF64", libraries: expected, loaders });
+  assert.throws(() => imports(binary, "linux", process.arch === "x64" ? "arm64" : "x64"), /Unexpected ELF/);
+  assert.throws(() => imports(binary.subarray(0, 100), "linux", process.arch), /Truncated/);
+});
+test("Mach-O x64 and ARM64 read normal, weak, reexport and loader names", () => {
+  const names = [[0xc, "/usr/lib/libSystem.B.dylib"], [0x80000018, "/usr/lib/libc++.1.dylib"],
+    [0x8000001f, "@rpath/example.dylib"], [0xe, "/usr/lib/dyld"]];
+  for (const arch of ["x64", "arm64"]) {
+    const binary = macho(arch, names);
+    assert.deepEqual(imports(binary, "darwin", arch),
+      { format: "Mach-O64", libraries: ["/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "@rpath/example.dylib"].sort(), loaders: ["/usr/lib/dyld"] });
+    assert.throws(() => imports(binary.subarray(0, binary.length - 1), "darwin", arch), /Truncated/);
+    const malformed = Buffer.from(binary); malformed.writeUInt32LE(4, 40);
+    assert.throws(() => imports(malformed, "darwin", arch), /Invalid Mach-O library name/);
+  }
+});
+test("SPDX links exact executable, archive identity and external OS dependencies without license claims", () => {
+  const binary = macho("arm64", [[0xc, "/usr/lib/libSystem.B.dylib"], [0xe, "/usr/lib/dyld"]]);
+  const info = { solver: "manyan", platform: "darwin", arch: "arm64", version: "0.33.2", executable: "manyan",
+    archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
+    binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
+  const result = document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z");
+  assert.equal(result.spdxVersion, "SPDX-2.3");
+  const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
+  assert.equal(observation.noticeSha256, info.noticeSha256);
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].licenseConcluded, "NOASSERTION");
+  assert.deepEqual(result.files[0].licenseInfoInFiles, ["NOASSERTION"]);
+  assert.equal(result.files[0].copyrightText, "NOASSERTION");
+  assert.equal(result.files[0].checksums[1].checksumValue, sha(binary));
+  assert.equal(result.packages.find(p => p.SPDXID === "SPDXRef-Archive").checksums[0].checksumValue, info.archiveSha256);
+  assert.equal(result.packages.find(p => p.SPDXID === "SPDXRef-library-0").name, "/usr/lib/libSystem.B.dylib");
+  assert.equal(result.packages.find(p => p.SPDXID === "SPDXRef-loader-0").name, "/usr/lib/dyld");
+  assert.deepEqual(result.relationships.filter(r => r.relationshipType === "DYNAMIC_LINK"), [
+    { spdxElementId: "SPDXRef-Solver", relationshipType: "DYNAMIC_LINK", relatedSpdxElement: "SPDXRef-library-0" },
+    { spdxElementId: "SPDXRef-Solver", relationshipType: "DYNAMIC_LINK", relatedSpdxElement: "SPDXRef-loader-0" },
+  ]);
+  assert.ok(result.packages.every(p => p.licenseConcluded === "NOASSERTION"));
+  assert.deepEqual(regenerateValidatedDocument(binary, info, "c".repeat(40), result), result);
+  const altered = structuredClone(result);
+  altered.packages[0].licenseConcluded = "MIT";
+  assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), altered), /differs/);
+  const forged = structuredClone(result);
+  forged.creationInfo.created = "2026-02-31T00:00:00Z";
+  assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), forged), /timestamp/);
+  assert.throws(() => regenerateValidatedDocument(binary, info, "d".repeat(40), result), /differs/);
+  assert.throws(() => regenerateValidatedDocument(binary, {...info, noticeSha256: "e".repeat(64)}, "c".repeat(40), result), /differs/);
+  assert.throws(() => document(binary, { ...info, binarySha256: "0".repeat(64) }, "c".repeat(40), "2026-12-24T00:00:00Z"), /mismatched/);
+  const verification = [{ verificationResult: { statement: { predicateType: "https://spdx.dev/Document/v2.3", subject: [{ digest: { sha256: sha(binary) } }], predicate: result } } }];
+  verifyPredicate(verification, result, sha(binary));
+  const unversioned = structuredClone(verification);
+  unversioned[0].verificationResult.statement.predicateType = "https://spdx.dev/Document";
+  assert.throws(() => verifyPredicate(unversioned, result, sha(binary)), /exact generated SPDX/);
+  assert.throws(() => verifyPredicate(verification, { ...result, comment: "changed" }, sha(binary)), /exact generated SPDX/);
+  assert.throws(() => verifyPredicate(verification, result, "0".repeat(64)), /exact generated SPDX/);
+});
+
+// Minimal ELF64 section table: null, section-name strings, code, compiler
+// comment, symtab, symbol strings. The function occupies real file bytes in
+// SHF_ALLOC|SHF_EXECINSTR section. This fixture is independent of the real
+// hashes/size pins and checks the evidence parser, not just its output shape.
+function staticElf(arch) {
+  const b = Buffer.alloc(1024);
+  Buffer.from([127, 69, 76, 70, 2, 1]).copy(b);
+  b.writeUInt16LE(2, 16); b.writeUInt16LE(arch === "x64" ? 62 : 183, 18);
+  b.writeBigUInt64LE(64n, 32); b.writeBigUInt64LE(512n, 40);
+  b.writeUInt16LE(56, 54); b.writeUInt16LE(1, 56);
+  b.writeUInt16LE(64, 58); b.writeUInt16LE(6, 60); b.writeUInt16LE(1, 62);
+  const names = Buffer.from("\0.shstrtab\0.text\0.comment\0.symtab\0.strtab\0");
+  const symbols = Buffer.from("\0__libc_malloc\0_Unwind_Resume\0");
+  const compiler = Buffer.from("reviewed compiler\0");
+  names.copy(b, 128); symbols.copy(b, 192); compiler.copy(b, 240);
+  b.fill(0x90, 272, 288);
+  // One load segment, no dynamic or interpreter segment.
+  b.writeUInt32LE(1, 64); b.writeBigUInt64LE(272n, 72);
+  b.writeBigUInt64LE(0x400000n, 80); b.writeBigUInt64LE(16n, 96);
+  function section(i, name, type, offset, size, flags = 0, address = 0, link = 0, entry = 0) {
+    const at = 512 + i * 64;
+    b.writeUInt32LE(names.indexOf(name), at); b.writeUInt32LE(type, at + 4);
+    b.writeBigUInt64LE(BigInt(flags), at + 8); b.writeBigUInt64LE(BigInt(address), at + 16);
+    b.writeBigUInt64LE(BigInt(offset), at + 24); b.writeBigUInt64LE(BigInt(size), at + 32);
+    b.writeUInt32LE(link, at + 40); b.writeBigUInt64LE(BigInt(entry), at + 56);
+  }
+  section(1, ".shstrtab", 3, 128, names.length);
+  section(2, ".text", 1, 272, 16, 6, 0x400000);
+  section(3, ".comment", 1, 240, compiler.length);
+  section(4, ".symtab", 2, 320, 72, 0, 0, 5, 24);
+  section(5, ".strtab", 3, 192, symbols.length);
+  function symbol(at, name, offset, size) {
+    b.writeUInt32LE(symbols.indexOf(name), at); b[at + 4] = 0x12; b.writeUInt16LE(2, at + 6);
+    b.writeBigUInt64LE(BigInt(0x400000 + offset), at + 8); b.writeBigUInt64LE(BigInt(size), at + 16);
+  }
+  symbol(344, "__libc_malloc", 0, 7); symbol(368, "_Unwind_Resume", 7, 9);
+  return b;
+}
+test("static evidence requires defined nonempty functions inside file-backed executable sections", () => {
+  const names = ["__libc_malloc", "_Unwind_Resume"];
+  for (const arch of ["x64", "arm64"]) {
+    const binary = staticElf(arch);
+    assert.deepEqual(elfRuntimeSymbols(binary, arch, names), {
+      compiler: "reviewed compiler", functions: [{ name: "__libc_malloc", size: 7 }, { name: "_Unwind_Resume", size: 9 }],
+    });
+    for (const mutate of [
+      b => b.writeUInt16LE(0, 350), // undefined despite name in string table
+      b => b.writeBigUInt64LE(0n, 360), // zero-size symbol
+      b => b.writeBigUInt64LE(0x400010n, 352), // outside code
+      b => b.writeBigUInt64LE(2n, 648), // allocated, not executable
+      b => b[348] = 0x11, // object, not function
+      b => b.writeUInt32LE(b.readUInt32LE(344), 368), // ambiguous symbol
+    ]) {
+      const changed = Buffer.from(binary); mutate(changed);
+      assert.throws(() => elfRuntimeSymbols(changed, arch, names), /Missing defined|Ambiguous/);
+    }
+    assert.throws(() => elfRuntimeSymbols(binary.subarray(0, 800), arch, names), /Truncated/);
+    const emptyDynamic = Buffer.from(binary);
+    emptyDynamic.writeUInt32LE(2, 64);
+    emptyDynamic.writeBigUInt64LE(288n, 72); // valid, empty DT_NULL table
+    assert.throws(() => elfRuntimeSymbols(emptyDynamic, arch, names), /Expected static ELF/);
+    // An otherwise self-consistent unreviewed new binary cannot acquire the
+    // historical upstream static-source identification based on names alone.
+    const info = { solver: "manyan", platform: "linux", arch, version: "0.33.2", executable: "manyan",
+      archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
+      binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
+    assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
+  }
+});
+
+test("signer reads only bounded regular observation JSON without following symlinks", async t => {
+  if (process.platform !== "linux") return t.skip("signer runs on Linux");
+  const dir = await mkdtemp(join(tmpdir(), "observation-fixture-"));
+  try {
+    const target = join(dir, "document.json"), alias = join(dir, "link.json");
+    await writeFile(target, '{"data":"fixture"}');
+    assert.deepEqual(await readObservation(target), { data: "fixture" });
+    await symlink(target, alias);
+    await assert.rejects(readObservation(alias), { code: "ELOOP" });
+    await assert.rejects(readObservation(dir), /Invalid observation artifact size/);
+    await writeFile(target, Buffer.alloc(1024 * 1024 + 1));
+    await assert.rejects(readObservation(target), /Invalid observation artifact size/);
+    await writeFile(target, "not JSON");
+    await assert.rejects(readObservation(target), /Invalid observation artifact JSON/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+test("schema validation cannot run in the OIDC signing job", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
+  const [, jobs] = workflow.split("\njobs:\n");
+  const [, observeAndSign] = jobs.split("\n  observe:\n");
+  const [observe, sign] = observeAndSign.split("\n  attest:\n");
+  assert.match(observe, /\n    permissions:\n      contents: read\n    strategy:/);
+  assert.match(observe, /run: bash scripts\/spdx\/check\.sh out\/sbom\.spdx\.json/);
+  assert.match(observe, /\n          path: out\/sbom\.spdx\.json\n/);
+  assert.match(sign, /needs: observe/);
+  assert.match(sign, /id-token: write\n      attestations: write/);
+  assert.doesNotMatch(sign, /scripts\/spdx\/|\bnpm (?:ci|install|exec)|\bnpx\b/);
+  assert.match(sign, /out validated\/sbom\.spdx\.json\n/);
+  assert.match(sign, /name: observed-unix-sbom-\$\{\{ matrix\.solver \}\}-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.arch \}\}/);
+});

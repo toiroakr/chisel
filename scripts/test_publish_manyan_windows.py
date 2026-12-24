@@ -36,7 +36,11 @@ class PackageReleaseVerificationTests(unittest.TestCase):
         self.assertIn('bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"', step)
         post = workflow[workflow.index("Verify the immutable package release if present", changesets):]
         self.assertIn("GH_TOKEN: ${{ github.token }}", post)
-        self.assertIn('exec bash scripts/verify-immutable-package-release.sh "$tag"', post)
+        self.assertIn("MAIN_TAG: ${{ steps.package-release.outputs.tag }}", post)
+        self.assertIn('bash scripts/verify-immutable-package-release.sh "$tag"', post)
+        self.assertNotIn('exec bash scripts/verify-immutable-package-release.sh', post)
+        self.assertLess(post.index('bash scripts/verify-immutable-package-release.sh "$tag"'),
+                        post.index('echo "tag=$tag" >> "$GITHUB_OUTPUT"'))
 
     def test_release_job_budget_includes_both_verification_helpers(self):
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()

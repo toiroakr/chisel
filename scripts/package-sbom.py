@@ -1,0 +1,414 @@
+"""Build an SPDX inventory for the exact registry tarball and its tagged lock.
+
+The trusted workflow must first successfully execute npm audit signatures. This
+module checks the resulting verified report's subject and source, not a second
+implementation of Sigstore signature verification.
+"""
+import argparse
+import base64
+import copy
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import tarfile
+import sys
+
+NAME = "@toiroakr/chisel"
+REPO = "https://github.com/toiroakr/chisel"
+PROVENANCE = "https://slsa.dev/provenance/v1"
+PUBLISH = "https://github.com/npm/attestation/tree/main/specs/publish/v0.1"
+MAX_BYTES = 64 * 1024 * 1024
+MAX_UNPACKED = 128 * 1024 * 1024
+
+
+def sha(data, algorithm):
+    return hashlib.new(algorithm, data).hexdigest()
+
+
+def matches_metadata(expected, actual):
+    # At v0.9.0 the source and tarball manifests are byte-independent but
+    # structurally identical. Fail closed on any changed or added field
+    # (including bin/exports/type/scripts); review future npm normalization.
+    if not isinstance(expected, dict) or not isinstance(actual, dict) or expected != actual:
+        raise ValueError("Published package metadata differs from the verified source tag")
+
+
+def verify_registry(registry, version, tarball):
+    if registry.get("name") != NAME or registry.get("version") != version:
+        raise ValueError("Wrong registry package identity")
+    dist = registry["dist"]
+    expected_url = f"https://registry.npmjs.org/@toiroakr/chisel/-/chisel-{version}.tgz"
+    if dist.get("tarball") != expected_url:
+        raise ValueError("Unexpected registry tarball location")
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball).digest()).decode("ascii")
+    if dist.get("integrity") != integrity:
+        raise ValueError("Registry tarball integrity mismatch")
+    return expected_url
+
+
+def verify_report(report, version, commit, tarball):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Invalid source commit")
+    if report.get("invalid") != [] or report.get("missing") != []:
+        raise ValueError("npm signature audit did not report a clean verification")
+    entries = [item for item in report["verified"] if item.get("name") == NAME
+               and item.get("version") == version]
+    if len(entries) != 1:
+        raise ValueError("Missing or ambiguous verified package attestation")
+    entry = entries[0]
+    if entry.get("registry") != "https://registry.npmjs.org/":
+        raise ValueError("Wrong verified registry")
+    digest = sha(tarball, "sha512")
+    subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{version}", "digest": {"sha512": digest}}]
+    predicates = {}
+    for item in entry["attestationBundles"]:
+        kind = item["predicateType"]
+        if kind not in (PUBLISH, PROVENANCE):
+            continue
+        if kind in predicates:
+            raise ValueError("Ambiguous verified attestation predicate")
+        payload = item["bundle"]["dsseEnvelope"]["payload"]
+        statement = json.loads(base64.b64decode(payload, validate=True))
+        if statement.get("predicateType") != kind or statement.get("subject") != subject:
+            raise ValueError("Verified attestation subject does not match exact tarball")
+        predicates[kind] = statement["predicate"]
+    if predicates.keys() != {PUBLISH, PROVENANCE}:
+        raise ValueError("Missing verified publish or provenance predicate")
+    pub = predicates[PUBLISH]
+    if pub.get("name") != NAME or pub.get("version") != version or pub.get("registry") != "https://registry.npmjs.org":
+        raise ValueError("Wrong publish predicate identity")
+    definition = predicates[PROVENANCE]["buildDefinition"]
+    workflow = definition["externalParameters"]["workflow"]
+    if workflow != {"ref": "refs/heads/main", "repository": REPO, "path": ".github/workflows/release.yml"}:
+        raise ValueError("Unexpected source workflow")
+    if definition["internalParameters"]["github"]["event_name"] != "push":
+        raise ValueError("Unexpected publishing event")
+    source = [dep for dep in definition["resolvedDependencies"]
+              if dep.get("uri") == f"git+{REPO}@refs/heads/main"]
+    if len(source) != 1 or source[0].get("digest", {}).get("gitCommit") != commit:
+        raise ValueError("Verified provenance does not match the immutable package tag commit")
+
+
+def inspect_tarball(path):
+    files = {}
+    package = None
+    total = 0
+    with tarfile.open(path, "r:gz") as tar:
+        for member in tar:
+            name = pathlib.PurePosixPath(member.name)
+            if (name.is_absolute() or len(name.parts) < 2 or name.parts[0] != "package"
+                    or ".." in name.parts or str(name) != member.name or member.name in files):
+                raise ValueError(f"Unexpected npm tar path: {member.name}")
+            if not member.isfile() or member.size < 0:
+                raise ValueError(f"Unexpected nonregular npm member: {member.name}")
+            total += member.size
+            if total > MAX_UNPACKED or len(files) >= 10000:
+                raise ValueError("Unpacked tarball exceeds inventory limits")
+            data = tar.extractfile(member).read(member.size + 1)
+            if len(data) != member.size:
+                raise ValueError("Truncated npm member")
+            files[member.name] = (sha(data, "sha1"), sha(data, "sha256"))
+            if member.name == "package/package.json":
+                package = json.loads(data)
+    if not files or not isinstance(package, dict):
+        raise ValueError("Missing package.json or file inventory")
+    return package, files
+
+
+# Only the exact historical source of v0.9.0 predates the Chisel LICENSE.
+LEGACY_COMMIT = "c548e8222a3a8477dade9e39b19cf0c8b126e331"
+LEGACY_NOTICES = {"licenses/" + name for name in (
+    "README.md", "manyan.txt", "mingw-w64.txt", "z3.txt", "zig-libcxx.txt",
+    "zig-libcxxabi.txt", "zig-libunwind.txt", "zig.txt",
+)}
+REQUIRED_NOTICES = LEGACY_NOTICES | {
+    "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
+    "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
+    "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
+    "licenses/zig-0.17.1-manyan-crt-stdarg.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
+    "licenses/zig-0.17.1-manyan-musl.txt",
+}
+
+
+def tagged_notices(commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected exact source commit")
+    # Use Git objects, never follow a source symlink or extract untrusted tar paths.
+    entries = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", commit,
+                                      "--", "LICENSE", "licenses"])
+    result = {}
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        if mode != "100644" or kind != "blob" or not re.fullmatch(r"[0-9a-f]{40}", oid):
+            raise ValueError(f"Unexpected notice object: {name}")
+        data = subprocess.check_output(["git", "cat-file", "blob", oid])
+        if not data.strip():
+            raise ValueError(f"Empty notice: {name}")
+        result[name] = sha(data, "sha256")
+    return result
+
+
+def verify_notices(files, expected, commit):
+    required = LEGACY_NOTICES if commit == LEGACY_COMMIT else REQUIRED_NOTICES
+    missing = required.difference(expected)
+    if missing:
+        raise ValueError(f"Missing source notices: {sorted(missing)}")
+    actual = {name.removeprefix("package/"): hashes[1] for name, hashes in files.items()
+              if name == "package/LICENSE" or name.startswith("package/licenses/")}
+    if actual != expected:
+        different = [key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key)]
+        raise ValueError(f"Tarball notice inventory differs from source: {sorted(different)}")
+
+
+def runtime_edges(selected, packages):
+    """Resolve exact lock paths, including scoped names and hoisted peers."""
+    edges = {}
+    for path, entry in selected.items():
+        dependencies = entry.get("dependencies", {})
+        optional = entry.get("optionalDependencies", {})
+        peers = entry.get("peerDependencies", {})
+        for name in sorted(dependencies.keys() | optional.keys() | peers.keys()):
+            peer = name in peers and name not in dependencies and name not in optional
+            peer_optional = peer and entry.get("peerDependenciesMeta", {}).get(name, {}).get("optional") is True
+            # A peer must be resolved beside or above the consumer, never
+            # from its private node_modules. Root peers use the project root.
+            prefix = path + "/" if path else ""
+            if peer:
+                prefix = prefix.rpartition("node_modules/")[0]
+            while True:
+                target = prefix + "node_modules/" + name
+                if target in selected:
+                    break
+                if not prefix:
+                    target = None
+                    break
+                prefix = prefix.rpartition("node_modules/")[0]
+            if target is None:
+                if name in optional or peer_optional:
+                    continue
+                raise ValueError(f"Missing required runtime dependency {name} from {path}")
+            if name in optional or peer_optional:
+                kind = "OPTIONAL_DEPENDENCY_OF"
+            elif peer:
+                kind = "PREREQUISITE_FOR"
+            else:
+                kind = "DEPENDENCY_OF"
+            pair = packages[target]["SPDXID"], packages[path]["SPDXID"]
+            # npm emits DEPENDENCY_OF for installed optional peers. Emit the
+            # optional classification from the lock in the signed document.
+            edges[pair] = (kind, peer_optional)
+    return edges
+
+
+def spdx_document(full, lock, package, files, tarball, filename, url, commit):
+    # npm sbom --omit=dev has omitted direct shared dependencies in observed
+    # npm v11 output. Generate from the complete lock and require exact coverage
+    # of every conservatively non-dev lock path, including optional platforms.
+    document = copy.deepcopy(full)
+    if document.get("spdxVersion") != "SPDX-2.3" or document.get("SPDXID") != "SPDXRef-DOCUMENT":
+        raise ValueError("Unexpected npm SPDX format")
+    selected = {p: v for p, v in lock["packages"].items() if not v.get("dev", False)}
+    if not selected or "" not in selected:
+        raise ValueError("Missing runtime lock root")
+    if selected[""].get("name") != NAME or selected[""].get("version") != package["version"]:
+        raise ValueError("Wrong lock root identity")
+    for key in ("dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta"):
+        if selected[""].get(key, {}) != package.get(key, {}):
+            raise ValueError("Source lock dependencies do not match package metadata")
+    packages = {}
+    for p in document["packages"]:
+        path = p.get("packageFileName")
+        if path not in selected:
+            continue
+        expected_name = selected[path].get("name") or path.rsplit("node_modules/", 1)[-1]
+        if (path in packages or p.get("versionInfo") != selected[path].get("version")
+                or p.get("name") != expected_name):
+            raise ValueError(f"Ambiguous or mismatched SPDX lock entry: {path}")
+        if path and selected[path].get("license") and p.get("licenseDeclared") != selected[path]["license"]:
+            raise ValueError(f"SPDX declared license differs from lock metadata: {path}")
+        if path:
+            if not selected[path].get("integrity"):
+                raise ValueError(f"Missing runtime lock integrity: {path}")
+            # npm-generated dependency checksums refer to dependency tarballs,
+            # not to files physically bundled in this Chisel tarball.
+            integrity = selected[path]["integrity"]
+            algorithm, value = integrity.split("-", 1)
+            expected = {"algorithm": algorithm.upper(), "checksumValue": base64.b64decode(value, validate=True).hex()}
+            if expected not in p.get("checksums", []):
+                raise ValueError(f"Missing exact dependency integrity in SPDX: {path}")
+        p.setdefault("licenseConcluded", "NOASSERTION")
+        p.setdefault("copyrightText", "NOASSERTION")
+        packages[path] = p
+    if packages.keys() != selected.keys():
+        raise ValueError(f"Missing runtime lock entries: {sorted(selected.keys() - packages.keys())}; "
+                         "npm SPDX may collapse identical name/version paths; exact path coverage is required")
+    ids = {p["SPDXID"] for p in packages.values()}
+    if len(ids) != len(packages):
+        raise ValueError("Ambiguous runtime SPDX IDs")
+    root = packages[""]
+    root_id = root["SPDXID"]
+    if document.get("documentDescribes") != [root_id]:
+        raise ValueError("Wrong SPDX root")
+    if "SPDXRef-DOCUMENT" in ids:
+        raise ValueError("Runtime package ID collides with document")
+    ids.add("SPDXRef-DOCUMENT")
+    relations = [r for r in document["relationships"]
+                 if r["spdxElementId"] in ids and r["relatedSpdxElement"] in ids]
+    # SPDX encodes npm dependencies in inverse direction (dependency OF
+    # depender). Traverse only the document's exact root and runtime edges,
+    # not arbitrary relationships, DEV_DEPENDENCY_OF, or disconnected cycles.
+    graph = {ident: set() for ident in ids}
+    describes = [r for r in relations if r["relationshipType"] == "DESCRIBES"]
+    if describes != [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES",
+                      "relatedSpdxElement": root_id}]:
+        raise ValueError("Missing or ambiguous document-to-root relationship")
+    graph["SPDXRef-DOCUMENT"].add(root_id)
+    expected = runtime_edges(selected, packages)
+    observed = {}
+    for relation in relations:
+        a, b, kind = (relation["spdxElementId"], relation["relatedSpdxElement"],
+                      relation["relationshipType"])
+        if kind in {"DESCRIBES", "DEV_DEPENDENCY_OF"}:
+            continue
+        if kind == "DEPENDS_ON":
+            a, b, kind = b, a, "DEPENDENCY_OF"
+        if kind not in {"DEPENDENCY_OF", "OPTIONAL_DEPENDENCY_OF", "PREREQUISITE_FOR"}:
+            raise ValueError("Unsupported runtime relationship in SPDX")
+        if (a, b) in observed:
+            raise ValueError("Duplicate runtime lock edge in SPDX")
+        observed[a, b] = kind
+        graph[b].add(a)
+    reached = {"SPDXRef-DOCUMENT"}
+    frontier = ["SPDXRef-DOCUMENT"]
+    while frontier:
+        for dependency in graph[frontier.pop()] - reached:
+            reached.add(dependency)
+            frontier.append(dependency)
+    if reached != ids:
+        raise ValueError("Unreachable runtime lock entries in SPDX graph")
+    if observed.keys() != expected.keys():
+        raise ValueError("SPDX dependency graph differs from runtime lock edges")
+    relations = list(describes)
+    for (a, b), (kind, peer_optional) in expected.items():
+        if observed[a, b] != kind and not (peer_optional and observed[a, b] == "DEPENDENCY_OF"):
+            raise ValueError("Wrong runtime lock edge type in SPDX")
+        relations.append({"spdxElementId": a, "relationshipType": kind, "relatedSpdxElement": b})
+    root.update(packageFileName=filename, downloadLocation=url, filesAnalyzed=True,
+                checksums=[{"algorithm": "SHA256", "checksumValue": sha(tarball, "sha256")},
+                           {"algorithm": "SHA512", "checksumValue": sha(tarball, "sha512")}],
+                packageVerificationCode={"packageVerificationCodeValue":
+                    sha("".join(sorted(value[0] for value in files.values())).encode(), "sha1")},
+                licenseConcluded="NOASSERTION", licenseInfoFromFiles=["NOASSERTION"],
+                copyrightText="NOASSERTION")
+    root["comment"] = ("Exact published tarball files; dependency packages describe a conservative "
+                       "non-dev source lock inventory, not bundled dependency contents or a consumer's final resolution. "
+                       "Managed native downloads are separate artifacts with separate audit evidence. "
+                       f"Verified immutable source tag commit: {commit}.")
+    spdx_files = []
+    for i, (name, (sha1, sha256)) in enumerate(sorted(files.items()), 1):
+        ident = f"SPDXRef-ChiselFile-{i}"
+        if ident in ids:
+            raise ValueError("SPDX file identifier collision")
+        spdx_files.append({"SPDXID": ident, "fileName": "./" + name,
+                           "checksums": [{"algorithm": "SHA1", "checksumValue": sha1},
+                                         {"algorithm": "SHA256", "checksumValue": sha256}],
+                           "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
+                           "copyrightText": "NOASSERTION"})
+        relations.append({"spdxElementId": root_id, "relationshipType": "CONTAINS", "relatedSpdxElement": ident})
+    document.update(packages=list(packages.values()), files=spdx_files, relationships=relations)
+    return document
+
+
+def verify_predicate(results, expected, subject_sha):
+    """Bind successful gh verification output to the exact local SPDX document."""
+    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
+        raise ValueError("Invalid verified attestation result")
+    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Invalid expected SPDX document")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    for result in results:
+        verified = result.get("verificationResult") if isinstance(result, dict) else None
+        statement = verified.get("statement") if isinstance(verified, dict) else None
+        if not isinstance(statement, dict):
+            continue
+        subjects = statement.get("subject")
+        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
+                and canonical(statement.get("predicate")) == canonical(expected)
+                and isinstance(subjects, list)
+                and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)
+                        and item["digest"].get("sha256") == subject_sha for item in subjects)):
+            return
+    raise ValueError("No verified attestation contains the exact SPDX document and tarball SHA256")
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "verify-notices":
+        verify = argparse.ArgumentParser()
+        verify.add_argument("--tarball", type=pathlib.Path, required=True)
+        verify.add_argument("--commit", required=True)
+        verify.add_argument("--check-lock-graph", type=pathlib.Path)
+        args = verify.parse_args(sys.argv[2:])
+        if args.tarball.stat().st_size > MAX_BYTES:
+            raise ValueError("Tarball exceeds inventory size limit")
+        packed, files = inspect_tarball(args.tarball)
+        notices = tagged_notices(args.commit)
+        verify_notices(files, notices, args.commit)
+        print(f"Verified {len(notices)} exact npm notices against {args.commit}")
+        if args.check_lock_graph:
+            package = json.loads(pathlib.Path("package.json").read_text())
+            matches_metadata(package, packed)
+            # Exercise the real lock graph on PRs without publishing a document.
+            model = spdx_document(json.loads(args.check_lock_graph.read_text()),
+                                  json.loads(pathlib.Path("package-lock.json").read_text()),
+                                  package, files, args.tarball.read_bytes(), args.tarball.name,
+                                  "NOASSERTION", args.commit)
+            print(f"Checked {len(model['packages'])} non-dev package entries against npm SPDX")
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "verify-predicate":
+        verify = argparse.ArgumentParser()
+        verify.add_argument("--tarball", type=pathlib.Path, required=True)
+        verify.add_argument("--spdx", type=pathlib.Path, required=True)
+        verify.add_argument("--verification", type=pathlib.Path, required=True)
+        args = verify.parse_args(sys.argv[2:])
+        if args.tarball.stat().st_size > MAX_BYTES:
+            raise ValueError("Tarball exceeds inventory size limit")
+        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()),
+                         sha(args.tarball.read_bytes(), "sha256"))
+        print("Verified signed exact SPDX predicate and tarball SHA-256")
+        return
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-dir", type=pathlib.Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--registry", type=pathlib.Path, required=True)
+    parser.add_argument("--signatures", type=pathlib.Path, required=True)
+    parser.add_argument("--tarball", type=pathlib.Path, required=True)
+    parser.add_argument("--full-spdx", type=pathlib.Path, required=True)
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    package = json.loads((args.source_dir / "package.json").read_text())
+    version = package["version"]
+    if package["name"] != NAME or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Unexpected stable package identity")
+    if args.tarball.stat().st_size > MAX_BYTES:
+        raise ValueError("Tarball exceeds inventory size limit")
+    tarball = args.tarball.read_bytes()
+    url = verify_registry(json.loads(args.registry.read_text()), version, tarball)
+    verify_report(json.loads(args.signatures.read_text()), version, args.commit, tarball)
+    published, files = inspect_tarball(args.tarball)
+    matches_metadata(package, published)
+    verify_notices(files, tagged_notices(args.commit), args.commit)
+    document = spdx_document(json.loads(args.full_spdx.read_text()),
+                             json.loads((args.source_dir / "package-lock.json").read_text()),
+                             package, files, tarball, args.tarball.name, url, args.commit)
+    args.out.write_text(json.dumps(document, indent=2) + "\n")
+    print(f"Verified exact tarball SHA-256 {sha(tarball, 'sha256')}; {len(files)} files, "
+          f"{len(document['packages'])} conservatively non-dev locked package entries")
+
+
+if __name__ == "__main__":
+    main()
