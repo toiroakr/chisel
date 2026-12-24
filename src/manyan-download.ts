@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { ensureNotices, packagedNotices } from "./native-notices.ts";
+import { ensureNotices, packagedNotices, reviewedNotices } from "./native-notices.ts";
 import notices from "./manyan-notices.json" with { type: "json" };
 import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
@@ -125,14 +125,15 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
   const binary = join(directory, target.executable);
   const windows = target.format === "exe";
   if (windows && notices.releaseTag !== windowsManifest.releaseTag) throw new Error("Update the Manyan notice pins for this release");
+  const pins = windows ? reviewedNotices("Manyan Windows", notices.windows) : undefined;
   if (await valid(target, directory)) {
-    if (windows) await ensureNotices("Manyan", directory, notices.windows);
+    if (pins) await ensureNotices("Manyan", directory, pins);
     await chmod(binary, 0o755);
     return binary;
   }
   const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 10000));
-  if (windows) {
-    for (const [name, content] of await packagedNotices("Manyan", notices.windows)) files.set(name, content);
+  if (pins) {
+    for (const [name, content] of await packagedNotices("Manyan", pins)) files.set(name, content);
   }
   await mkdir(root, { recursive: true, mode: 0o700 });
   const stage = await mkdtemp(join(root, ".stage-"));
@@ -145,7 +146,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
       if (!await valid(target, directory)) throw new Error(`Invalid Manyan cache at ${directory}; remove it and retry`, { cause: error });
     }
     if (!await valid(target, directory)) throw new Error("Manyan cache failed verification after extraction");
-    if (windows) await ensureNotices("Manyan", directory, notices.windows);
+    if (pins) await ensureNotices("Manyan", directory, pins);
     await chmod(binary, 0o755);
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
