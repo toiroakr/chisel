@@ -96,14 +96,19 @@ class PackageReleaseVerificationTests(unittest.TestCase):
               "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
               "number": 101, "state": "open"}
         commit = {"parents": [{"sha": "original"}], "tree": {"sha": "same"}}
-        first = {"parents": commit["parents"], "commit": {"tree": {"sha": "same"}}}
         checks = [[pr], {"status": "ahead"}, pr, {"object": {"sha": "newer"}}, commit,
-                  {"tree": {"sha": "different"}}, {"status": "ahead", "commits": [first]}]
+                  {"tree": {"sha": "different"}}]
         with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo):
-            with mock.patch.object(release_pr, "api", side_effect=checks) as api:
-                with self.assertRaisesRegex(ValueError, "duplicates an earlier"):
-                    release_pr.preflight("original")
-                api.assert_called_with("compare/original...newer?per_page=1")
+            for history in (["unrelated", "squash"], ["squash", "unrelated"], ["unrelated"]):
+                latest = "0.9.5" if "squash" in history else "0.9.4"
+                with mock.patch.object(release_pr, "api", side_effect=checks), \
+                        mock.patch.object(release_pr, "package_version", side_effect=["0.9.4", latest]) as versions:
+                    if latest == "0.9.4":
+                        self.assertEqual(release_pr.preflight("original"), (True, "101"))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "earlier main release"):
+                            release_pr.preflight("original")
+                    self.assertEqual(versions.call_args_list, [mock.call("original"), mock.call("newer")])
 
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")

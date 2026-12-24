@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -52,15 +53,16 @@ def inspect_existing(number):
     if len(candidate["parents"]) != 1:
         raise ValueError("Review release PR ancestry")
     parent = candidate["parents"][0]["sha"]
-    comparison = api(f"compare/{parent}...{current}?per_page=1")
-    if comparison["status"] == "identical":
-        return
-    if comparison["status"] != "ahead" or not comparison["commits"]:
-        raise ValueError("Review divergent release PR history")
-    first = comparison["commits"][0]
-    if ([item["sha"] for item in first["parents"]] == [parent]
-            and first["commit"]["tree"]["sha"] == tree):
-        raise ValueError(f"Release PR #{number} duplicates an earlier main commit. Inspect before merging")
+    if package_version(parent) != package_version(current):
+        raise ValueError(f"Release PR #{number} may duplicate an earlier main release. Inspect before merging")
+
+
+def package_version(sha):
+    data = api("contents/package.json?ref=" + sha)
+    package = json.loads(base64.b64decode(data["content"]))
+    if package["name"] != "@toiroakr/chisel" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", package["version"]):
+        raise ValueError("Unexpected package identity")
+    return package["version"]
 
 
 def check_write(sha, prior, number):
