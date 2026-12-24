@@ -41,30 +41,39 @@ function expectedNotices(solver, platform) {
   if (!solvers.includes(solver) || !platforms.includes(platform)) throw new Error("Unexpected solver or platform");
   const pins = noticePins[solver];
   if (solver !== "manyan" || platform !== "linux") return pins;
+  const runtimeHash = "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185";
   return {
     ...pins,
+    cachedRuntimeNotices: { "manyan-linux-runtime-6ab9f65b5d05.txt": runtimeHash },
     packagedNoticeSha256: {
       ...pins.packagedNoticeSha256,
-      "licenses/manyan-linux-runtime.txt": "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
+      "licenses/manyan-linux-runtime.txt": runtimeHash,
     },
   };
 }
 
-function checkNotices(solver, platform, { cachedNotice, noticeSha256, packagedNoticeSha256 }) {
+function checkNotices(solver, platform, { cachedNotice, noticeSha256, packagedNoticeSha256, cachedRuntimeNotices }) {
   const pins = expectedNotices(solver, platform);
   if (cachedNotice !== pins.cachedNotice || noticeSha256 !== pins.packagedNoticeSha256[pins.source] ||
+      !isDeepStrictEqual(cachedRuntimeNotices, pins.cachedRuntimeNotices) ||
       !isDeepStrictEqual(packagedNoticeSha256, pins.packagedNoticeSha256)) {
     throw new Error(`Unexpected ${solver} cached or packaged notice`);
   }
 }
 
 export async function observeNotices(solver, platform, directory, root = new URL("../", import.meta.url)) {
-  const { cachedNotice, packagedNoticeSha256 } = expectedNotices(solver, platform);
+  const { cachedNotice, packagedNoticeSha256, cachedRuntimeNotices } = expectedNotices(solver, platform);
   const evidence = {
     cachedNotice,
     noticeSha256: hash(await readRegularBytes(join(directory, cachedNotice))),
     packagedNoticeSha256: {},
   };
+  if (cachedRuntimeNotices) {
+    evidence.cachedRuntimeNotices = {};
+    for (const name of Object.keys(cachedRuntimeNotices)) {
+      evidence.cachedRuntimeNotices[name] = hash(await readRegularBytes(join(directory, name)));
+    }
+  }
   for (const name of Object.keys(packagedNoticeSha256)) {
     evidence.packagedNoticeSha256[name] = hash(await readRegularBytes(new URL(name, root)));
   }

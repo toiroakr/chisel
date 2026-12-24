@@ -22,8 +22,18 @@ independent pin. A coordinated cache and package replacement fails the check.
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.
-The digest binds the packaged notice to the observation without asserting
-that every runtime input has been identified.
+The downloader also saves it as `manyan-linux-runtime-6ab9f65b5d05.txt`
+beside the Linux executable. The suffix is the first 12 hex digits of the
+notice SHA-256 so different revisions can share the same executable.
+The document records the filename and full digest in `cachedRuntimeNotices`.
+These observations do not establish complete runtime coverage.
+
+An existing verified cache can acquire the missing file offline on a
+writable filesystem with hard links. If hard links are unavailable, copy
+the matching packaged file under that name before running Chisel.
+If validation fails, stop Chisel and replace only the damaged notice with
+the matching packaged copy. Keep the verified executable and upstream
+`LICENSE`.
 
 The consolidated Z3 notice includes the upstream license and source
 attributions. The separate MIT copy stays in the package. These checks use
