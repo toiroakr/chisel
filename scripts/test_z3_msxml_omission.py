@@ -11,14 +11,53 @@ spec.loader.exec_module(omission)
 
 
 class MsxmlOmissionTests(unittest.TestCase):
+    def test_combined_changes_are_exact_and_both_are_required(self):
+        first, second = omission.MSXML_HEADER, omission.STDARG_HEADER
+        base = {first: "msxml", second: "stdarg", "other": "constant"}
+        changes = {"msxml": (first, "msxml", b"omit"), "stdarg-llvm": (second, "stdarg", b"llvm")}
+        both = {**base, first: omission.sha(b"omit"), second: omission.sha(b"llvm")}
+        self.assertEqual(omission.variants("combined"), ("msxml", "stdarg-llvm"))
+        self.assertEqual(omission.variants("stdarg-llvm"), ("stdarg-llvm",))
+        omission.check_inventory(base, both, changes)
+        for wrong in (base, {**both, first: "msxml"}, {**both, second: "stdarg"},
+                      {**both, "other": "also changed"}, {**both, "extra": "unknown"}):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                omission.check_inventory(base, wrong, changes)
+        with self.assertRaises(RuntimeError):
+            omission.check_inventory({**base, second: "wrong"}, both, changes)
+
+    def test_joint_observation_requires_both_exact_paths_and_pinned_executable(self):
+        changes = {"msxml": (omission.MSXML_HEADER, "original", b"x"*72),
+                   "stdarg-llvm": (omission.STDARG_HEADER, "original", b"y"*2497)}
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "h").mkdir()
+            record = cache / "h" / "build.txt"
+            xml = "72 1 1 hash 1 libc/include/any-windows-any/msxml.h\n"
+            arg = "2497 1 1 hash 1 libc/include/any-windows-any/stdarg.h\n"
+            for contents in (xml, arg, xml + "2497 1 1 hash 1 include/stdarg.h\n",
+                             arg + "72 1 1 hash 1 other/msxml.h\n", xml + arg + "72 1 1 hash 1 other/msxml.h\n",
+                             xml + arg + arg.replace("2497", "4456")):
+                with self.subTest(contents=contents), self.assertRaises(RuntimeError):
+                    record.write_text(contents)
+                    omission.validate_observations("exact-byte-match", changes, {"global": cache}, set())
+            record.write_text(xml + arg)
+            observed = omission.validate_observations("exact-byte-match", changes, {"global": cache}, set())
+            self.assertEqual(observed["msxml"]["manifestsWithMsxml"], 1)
+            self.assertEqual(observed["stdarg-llvm"]["manifestsWithWindowsStdarg"], 1)
+            for outcome in ("different-verified-PE", "build-or-verification-failed"):
+                with self.subTest(outcome=outcome), self.assertRaises(RuntimeError):
+                    omission.validate_observations(outcome, changes, {"global": cache}, set())
+
     def test_only_one_reviewed_header_changed(self):
         base = {omission.MSXML_HEADER: omission.MSXML_HEADER_SHA256, "other.h": "a"}
         variant = {**base, omission.MSXML_HEADER: omission.sha(omission.REPLACEMENT)}
-        omission.check_changed(base, variant)
+        changes = {"msxml": (omission.MSXML_HEADER, omission.MSXML_HEADER_SHA256, omission.REPLACEMENT)}
+        omission.check_inventory(base, variant, changes)
         for wrong in (base, {**variant, "other.h": "b"}, {**variant, "extra.h": "b"},
                       {omission.MSXML_HEADER: omission.sha(omission.REPLACEMENT)}):
             with self.assertRaises(RuntimeError):
-                omission.check_changed(base, wrong)
+                omission.check_inventory(base, wrong, changes)
 
     def test_msxml_variant_independent_replacement_and_original_gate(self):
         self.assertEqual(omission.REPLACEMENT,
@@ -73,10 +112,10 @@ class MsxmlOmissionTests(unittest.TestCase):
         replacement = b"reviewed replacement"
         base = {header: original_sha, omission.LLVM_STDARG_HEADER: "llvm", "other.h": "a"}
         variant = {**base, header: omission.sha(replacement)}
-        omission.check_changed(base, variant, header, original_sha, replacement)
+        changes = {"stdarg-llvm": (header, original_sha, replacement)}
+        omission.check_inventory(base, variant, changes)
         with self.assertRaises(RuntimeError):
-            omission.check_changed(base, {**variant, omission.LLVM_STDARG_HEADER: "changed"},
-                                   header, original_sha, replacement)
+            omission.check_inventory(base, {**variant, omission.LLVM_STDARG_HEADER: "changed"}, changes)
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
             (cache / "h").mkdir()

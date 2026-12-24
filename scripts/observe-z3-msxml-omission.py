@@ -22,7 +22,7 @@ STDARG_HEADER = "libc/include/any-windows-any/stdarg.h"
 STDARG_HEADER_SHA256 = "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b"
 LLVM_STDARG_HEADER = "include/stdarg.h"
 LLVM_STDARG_SHA256 = "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef"
-SCOPE = ("A separate clean cross-build with one changed header; not a production build, "
+SCOPE = ("A separate clean cross-build with isolated reviewed header changes; not a production build, "
          "not a complete source attribution or legal clearance.")
 
 
@@ -40,14 +40,18 @@ def file_inventory(root):
     return result
 
 
-def check_changed(before, after, header_path=MSXML_HEADER,
-                  original_sha=MSXML_HEADER_SHA256, replacement=REPLACEMENT):
+def variants(variant):
+    return ("msxml", "stdarg-llvm") if variant == "combined" else (variant,)
+
+
+def check_inventory(before, after, changes):
     expected = dict(before)
-    if expected.get(header_path) != original_sha:
-        raise RuntimeError("Wrong reviewed header in disposable library")
-    expected[header_path] = sha(replacement)
+    for header_path, original_sha, replacement in changes.values():
+        if expected.get(header_path) != original_sha:
+            raise RuntimeError("Wrong reviewed header in disposable library")
+        expected[header_path] = sha(replacement)
     if after != expected:
-        raise RuntimeError("Unexpected library changes beyond the reviewed omission")
+        raise RuntimeError("Unexpected library changes beyond the reviewed headers")
 
 
 def reviewed_variant(root, variant):
@@ -65,7 +69,7 @@ def reviewed_variant(root, variant):
     return STDARG_HEADER, STDARG_HEADER_SHA256, replacement
 
 
-def manifest_observation(caches, required, header_path=MSXML_HEADER):
+def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_path=False):
     """Record what this variant actually observed, rather than assuming coverage."""
     count = 0
     coobserved = set()
@@ -76,9 +80,12 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER):
     size_key = "msxmlRecordedSizes" if is_msxml else "windowsStdargRecordedSizes"
     def matches(name):
         normalized = name.replace("\\", "/").lower()
-        if is_msxml:
-            return normalized.endswith("/msxml.h") or normalized == "msxml.h"
-        return normalized == header_path or normalized.endswith("/" + header_path)
+        reviewed = normalized == header_path or normalized.endswith("/" + header_path)
+        if is_msxml and (normalized.endswith("/msxml.h") or normalized == "msxml.h"):
+            if exact_path and not reviewed:
+                raise RuntimeError("Unexpected MSXML header path in joint experiment")
+            return True
+        return reviewed
     for label, cache in caches.items():
         for path in sorted(cache.glob("**/h/*.txt")):
             fields = [line.split(maxsplit=5) for line in path.read_text(errors="replace").splitlines()]
@@ -129,9 +136,20 @@ def check_variant_evidence(report, variant, replacement_size):
         raise RuntimeError("Variant did not establish a completed PE result; inspect raw diagnostic")
 
 
+def validate_observations(outcome, changes, caches, required):
+    combined = len(changes) > 1
+    if combined and outcome != "exact-byte-match":
+        raise RuntimeError("Joint substitution did not reproduce the exact pinned executable")
+    observed = {}
+    for name, (path, _, replacement) in changes.items():
+        observed[name] = manifest_observation(caches, required, path, exact_path=combined)
+        check_variant_evidence({"outcome": outcome, "cacheObservation": observed[name]}, name, len(replacement))
+    return observed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--variant", choices=["msxml", "stdarg-llvm"], default="msxml")
+    parser.add_argument("--variant", choices=["msxml", "stdarg-llvm", "combined"], default="msxml")
     parser.add_argument("--arch", choices=["x64", "arm64"], required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -139,7 +157,8 @@ def main():
     work, out = args.work_dir.resolve(), args.out_dir.resolve()
     # Only a dedicated disposable venv, never the normal pinned production
     # toolchain. The workflow creates it separately for each architecture.
-    guard = "CHISEL_Z3_MSXML_EXPERIMENT" if args.variant == "msxml" else "CHISEL_Z3_STDARG_EXPERIMENT"
+    guard = {"msxml": "CHISEL_Z3_MSXML_EXPERIMENT", "stdarg-llvm": "CHISEL_Z3_STDARG_EXPERIMENT",
+             "combined": "CHISEL_Z3_COMBINED_EXPERIMENT"}[args.variant]
     if (sys.prefix == sys.base_prefix or os.environ.get(guard) != "disposable-candidate-only"
             or os.environ.get("GITHUB_EVENT_NAME") == "push"
             or not Path(sys.prefix).resolve().is_relative_to(work)):
@@ -153,10 +172,9 @@ def main():
         raise RuntimeError("Zig library not in disposable venv")
     if subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip() != "0.15.2":
         raise RuntimeError("Expected Zig 0.15.2")
-    header_path, original_sha, replacement = reviewed_variant(root, args.variant)
-    header = root / header_path
-    original = header.read_bytes()
     before = file_inventory(root)
+    changes = {name: reviewed_variant(root, name) for name in variants(args.variant)}
+    originals = {path: (root / path).read_bytes() for path, _, _ in changes.values()}
 
     caches = {"ZIG_GLOBAL_CACHE_DIR": work / "global-cache", "ZIG_LOCAL_CACHE_DIR": work / "local-cache"}
     for name, path in caches.items():
@@ -175,13 +193,14 @@ def main():
     mapped = set(pins["architectures"][args.arch]["mappedArchiveSources"].values())
     required = mapped | set(pins["runtimeSourceCandidates"])
     try:
-        header.write_bytes(replacement)
-        check_changed(before, file_inventory(root), header_path, original_sha, replacement)
+        for path, _, replacement in changes.values():
+            (root / path).write_bytes(replacement)
+        check_inventory(before, file_inventory(root), changes)
         with (out / "build.log").open("wb") as stream:
             result = subprocess.run([sys.executable, str(builder_path), "--arch", args.arch,
                                      "--work-dir", str(build_work), "--out-dir", str(candidate_dir)],
                                     stdout=stream, stderr=subprocess.STDOUT, check=False)
-        check_changed(before, file_inventory(root), header_path, original_sha, replacement)
+        check_inventory(before, file_inventory(root), changes)
         # Retain raw manifest records, but never the resulting executable.
         with tarfile.open(out / "variant-cache-manifests.tar.gz", "w:gz") as archive:
             for label, cache in caches.items():
@@ -196,22 +215,31 @@ def main():
         report = classify(result.returncode, candidate, build_directory / "z3.exe",
                           builder.PINNED[args.arch], (out / "build.log").read_text(errors="replace"))
         report.update({"arch": args.arch, "sourceCommit": os.environ.get("GITHUB_SHA"),
-                       "variant": args.variant, "headerPath": header_path,
+                       "variant": args.variant, "builderExitCode": result.returncode,
                        "sourceRef": os.environ.get("GITHUB_REF"), "event": os.environ.get("GITHUB_EVENT_NAME"),
                        "runId": os.environ.get("GITHUB_RUN_ID"), "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-                       "originalHeaderSha256": original_sha, "originalHeaderBytes": len(original),
-                       "replacementHeaderSha256": sha(replacement),
-                       "replacementHeaderBytes": len(replacement), "builderExitCode": result.returncode,
-                       "unchangedLibraryFileCount": len(before)-1,
+                       "unchangedLibraryFileCount": len(before)-len(changes),
                        "pinnedBinaryBytes": builder.PINNED[args.arch][0],
-                       "pinnedBinarySha256": builder.PINNED[args.arch][1],
-                       "scope": SCOPE, "cacheObservation": manifest_observation(caches, required, header_path)})
+                       "pinnedBinarySha256": builder.PINNED[args.arch][1], "scope": SCOPE})
+        headers = {name: {"headerPath": path, "originalHeaderSha256": original_sha,
+                          "originalHeaderBytes": len(originals[path]), "replacementHeaderSha256": sha(replacement),
+                          "replacementHeaderBytes": len(replacement)}
+                   for name, (path, original_sha, replacement) in changes.items()}
+        try:
+            observations = validate_observations(report["outcome"], changes, caches, required)
+        except RuntimeError as error:
+            report.update({"validationError": str(error), "headers": headers})
+            write_json(out / "observation.json", report)
+            raise
+        for name, observation in observations.items():
+            headers[name]["cacheObservation"] = observation
+        # Preserve the single-header reports consumed by the earlier audit.
+        report.update({"headers": headers} if args.variant == "combined" else headers[args.variant])
         write_json(out / "observation.json", report)
         print(json.dumps(report, indent=2))
-        check_variant_evidence(report, args.variant, len(replacement))
     finally:
-        # No variant toolchain bytes or executable are passed to publication.
-        header.write_bytes(original)
+        for path, original in originals.items():
+            (root / path).write_bytes(original)
         if file_inventory(root) != before:
             raise RuntimeError("Disposable toolchain restoration mismatch")
 

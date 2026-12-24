@@ -171,6 +171,21 @@ release assets and the manifest remain unchanged. The separate notice audit,
 release access checks and post-merge verification are still required.
 
 
+### Combined candidate build
+
+The combined PR and manual audit runs a fresh build for each architecture with
+both substitutions in the same disposable toolchain. The two single-header
+controls remain independent. The combined job requires the complete library
+inventory to differ only at the two reviewed paths, both replacements to
+appear at the expected paths and sizes in the fresh cache, and both output
+copies to match the original executable pin. Any other result fails the job.
+
+Each `z3-combined-<arch>-attempt-<n>` artifact records the checkout and observed
+binary digest in `observation.json`. For a successful run, compare the two entries
+under `headers` with the original source pins and retained cache manifests.
+This experiment produces no release assets. It cannot establish which code
+survived in the original build or settle the applicable license terms.
+
 ### Reviewable header-comment evidence
 
 The checked-in [observed header comments](audit/windows-z3-observed-header-comments.json)
