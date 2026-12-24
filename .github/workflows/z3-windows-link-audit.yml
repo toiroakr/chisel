@@ -10,6 +10,9 @@ on:
       - "scripts/test_z3_link_audit.py"
       - "scripts/observe-z3-msxml-omission.py"
       - "scripts/test_z3_msxml_omission.py"
+      - "scripts/z3_combined_audit.py"
+      - "scripts/test_z3_combined_audit.py"
+      - "scripts/spdx/**"
       - "scripts/build-z3-windows.py"
       - "scripts/z3-windows-build-requirements.txt"
       - ".github/workflows/publish-z3-windows.yml"
@@ -164,6 +167,11 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/stdarg-experiment/tools"
           "$RUNNER_TEMP/stdarg-experiment/tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Test combined evidence and verify the original wheel
+        if: matrix.variant == 'combined'
+        run: |
+          python -m unittest discover -s scripts -p test_z3_combined_audit.py
+          "$RUNNER_TEMP/stdarg-experiment/tools/bin/python" scripts/verify-z3-windows-notices.py
       - name: Observe complete clean build with bundled LLVM stdarg
         env:
           AUDIT_ARCH: ${{ matrix.arch }}
@@ -177,6 +185,9 @@ jobs:
           esac
           "$RUNNER_TEMP/stdarg-experiment/tools/bin/python" scripts/observe-z3-msxml-omission.py \
             --variant "$VARIANT" --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/stdarg-experiment" --out-dir experiment-evidence
+      - name: Validate unsigned combined evidence against the pinned SPDX schema
+        if: matrix.variant == 'combined'
+        run: bash scripts/spdx/check.sh experiment-evidence/combined.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

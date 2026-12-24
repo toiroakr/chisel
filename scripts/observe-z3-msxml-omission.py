@@ -76,6 +76,7 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
     sizes = set()
     manifest_paths = []
     header_records = set()
+    record_count = 0
     unexpected_paths = set()
     is_msxml = header_path == MSXML_HEADER
     count_key = "manifestsWithMsxml" if is_msxml else "manifestsWithWindowsStdarg"
@@ -95,6 +96,7 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
             inputs = {name for _, name in records}
             matching = [(size, name) for size, name in records if matches(name)]
             header_records.update(matching)
+            record_count += len(matching)
             header_sizes = {size for size, _ in matching}
             if header_sizes:
                 count += 1
@@ -102,6 +104,7 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
                 coobserved.update(inputs & required)
                 manifest_paths.append(f"{label}/{path.relative_to(cache)}")
     return {count_key: count, size_key: sorted(sizes),
+            **({"recordCount": record_count} if exact_path else {}),
             "reviewedSourcePathsCoobserved": sorted(coobserved),
             "reviewedSourcePathsNotCoobserved": sorted(required - coobserved),
             "manifestPaths": manifest_paths,
@@ -250,6 +253,11 @@ def main():
         # Preserve the single-header reports consumed by the earlier audit.
         report.update({"headers": headers} if args.variant == "combined" else headers[args.variant])
         write_json(out / "observation.json", report)
+        if args.variant == "combined":
+            from z3_combined_audit import audit_candidate
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            audit_candidate(args.arch, root, candidate, out, report, commit)
+            check_inventory(before, file_inventory(root), changes)
         print(json.dumps(report, indent=2))
     finally:
         for path, original in originals.items():
