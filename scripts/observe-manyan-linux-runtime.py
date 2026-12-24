@@ -267,6 +267,31 @@ GCC_RUNTIME_SOURCES = {
 }
 
 
+GLIBC_TABLE_SOURCES = {
+    "glibc-2.39/locale/" + name for name in (
+        "C-translit.h.in", "gen-translit.py", "C-ctype.c", "C-collate-seq.c", "C-collate.c",
+    )
+} | {
+    "glibc-2.39/sysdeps/ieee754/dbl-64/" + name for name in (
+        "lgamma_neg.c", "branred.h", "branred.c", "sincostab.c", "e_exp_data.c", "e_log_data.c", "math_config.h",
+    )
+}
+
+
+def glibc_notice(data):
+    if data.startswith(b"/*"):
+        body, end, _ = data.partition(b"*/")
+        text = body + end
+    else:
+        text, end, _ = data.partition(b"\n\n")
+        if not all(line.startswith(b"#") for line in text.splitlines()):
+            raise ValueError("Unexpected glibc table preamble")
+    if (not end or b"Copyright (C)" not in text or b"GNU Lesser General Public" not in text
+            or b"<https://www.gnu.org/licenses/>" not in text):
+        raise ValueError("Missing glibc table copyright or license statement")
+    return text
+
+
 def libgcc_notice(data):
     rest = data.lstrip()
     while rest.startswith(b"/*"):
@@ -286,7 +311,11 @@ def source_notices(package, name, data):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
-        return notice_files(data, {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"})
+        licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
+        files = notice_files(data, GLIBC_TABLE_SOURCES | licenses)
+        for path in GLIBC_TABLE_SOURCES:
+            files[path] = glibc_notice(files[path])
+        return files
     if name == "gcc-13_13.3.0.orig.tar.gz":
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
@@ -330,7 +359,7 @@ def source_payloads(spec, inputs, snapshot):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if len(notices) != 15 or notice.read_bytes() != notice_corpus(notices):
+    if len(notices) != 27 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records
 
