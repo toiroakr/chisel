@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -57,6 +58,14 @@ class MsxmlOmissionTests(unittest.TestCase):
             (cache / "h" / "b.txt").write_text("436210 1 1 hash 1 /other/path/MSXML.H\n")
             observed = omission.manifest_observation({"global": cache}, {"member.c"})
             self.assertEqual(observed["msxmlRecordedSizes"], [len(omission.REPLACEMENT), 436210])
+
+    def test_independent_stdarg_source_and_replacement_pins(self):
+        self.assertEqual(omission.STDARG_HEADER, "libc/include/any-windows-any/stdarg.h")
+        self.assertEqual(omission.STDARG_HEADER_SHA256,
+                         "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b")
+        self.assertEqual(omission.LLVM_STDARG_HEADER, "include/stdarg.h")
+        self.assertEqual(omission.LLVM_STDARG_SHA256,
+                         "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef")
 
     def test_stdarg_inventory_and_manifest_distinguish_bundled_llvm_header(self):
         header = omission.STDARG_HEADER
@@ -122,11 +131,19 @@ class MsxmlOmissionTests(unittest.TestCase):
                 omission.reviewed_variant(root, "stdarg-llvm")
             original = b"a" * 4456
             (root / omission.STDARG_HEADER).write_bytes(original)
-            with patch.object(omission, "STDARG_HEADER_SHA256", omission.sha(original)):
+            original_hash = hashlib.sha256(original).hexdigest()
+            with patch.object(omission, "STDARG_HEADER_SHA256", original_hash):
                 for invalid in (b"short", b"b" * 2497):
                     (root / omission.LLVM_STDARG_HEADER).write_bytes(invalid)
                     with self.assertRaisesRegex(RuntimeError, "LLVM stdarg replacement"):
                         omission.reviewed_variant(root, "stdarg-llvm")
+                # Test dispatch with distinct synthetic bytes. The build jobs
+                # exercise the real headers from the pinned Zig wheel.
+                replacement = b"c" * 2497
+                (root / omission.LLVM_STDARG_HEADER).write_bytes(replacement)
+                with patch.object(omission, "LLVM_STDARG_SHA256", hashlib.sha256(replacement).hexdigest()):
+                    self.assertEqual(omission.reviewed_variant(root, "stdarg-llvm"),
+                                     ("libc/include/any-windows-any/stdarg.h", original_hash, replacement))
             with self.assertRaisesRegex(RuntimeError, "Unknown reviewed"):
                 omission.reviewed_variant(root, "other")
 
