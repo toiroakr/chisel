@@ -165,13 +165,39 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
     root_id = root["SPDXID"]
     if document.get("documentDescribes") != [root_id]:
         raise ValueError("Wrong SPDX root")
+    if "SPDXRef-DOCUMENT" in ids:
+        raise ValueError("Runtime package ID collides with document")
     ids.add("SPDXRef-DOCUMENT")
     relations = [r for r in document["relationships"]
                  if r["spdxElementId"] in ids and r["relatedSpdxElement"] in ids]
-    # Every nonroot package needs a relationship in this retained inventory.
-    connected = {r[k] for r in relations for k in ("spdxElementId", "relatedSpdxElement")}
-    if not ids <= connected:
-        raise ValueError("Unconnected runtime lock entries in SPDX graph")
+    # SPDX encodes npm dependencies in inverse direction (dependency OF
+    # depender). Traverse only the document's exact root and runtime edges,
+    # not arbitrary relationships, DEV_DEPENDENCY_OF, or disconnected cycles.
+    graph = {ident: set() for ident in ids}
+    describes = [r for r in relations if r["relationshipType"] == "DESCRIBES"]
+    if describes != [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES",
+                      "relatedSpdxElement": root_id}]:
+        raise ValueError("Missing or ambiguous document-to-root relationship")
+    graph["SPDXRef-DOCUMENT"].add(root_id)
+    reverse = {"DEPENDENCY_OF", "OPTIONAL_DEPENDENCY_OF", "PEER_DEPENDENCY_OF",
+               "RUNTIME_DEPENDENCY_OF", "PREREQUISITE_FOR"}
+    for relation in relations:
+        a, b, kind = (relation["spdxElementId"], relation["relatedSpdxElement"],
+                      relation["relationshipType"])
+        if "SPDXRef-DOCUMENT" in (a, b):
+            continue
+        if kind in reverse:
+            graph[b].add(a)
+        elif kind == "DEPENDS_ON":
+            graph[a].add(b)
+    reached = {"SPDXRef-DOCUMENT"}
+    frontier = ["SPDXRef-DOCUMENT"]
+    while frontier:
+        for dependency in graph[frontier.pop()] - reached:
+            reached.add(dependency)
+            frontier.append(dependency)
+    if reached != ids:
+        raise ValueError("Unreachable runtime lock entries in SPDX graph")
     root.update(packageFileName=filename, downloadLocation=url, filesAnalyzed=True,
                 checksums=[{"algorithm": "SHA256", "checksumValue": sha(tarball, "sha256")},
                            {"algorithm": "SHA512", "checksumValue": sha(tarball, "sha512")}],

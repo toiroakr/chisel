@@ -142,6 +142,31 @@ class TestPackageSbom(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inventory(lock=missing)
 
+    def test_runtime_graph_requires_directed_reachability_from_document_root(self):
+        # Every selected package still has an edge in this disconnected cycle.
+        cycle = copy.deepcopy(self.full)
+        cycle["relationships"][1]["relatedSpdxElement"] = "SPDXRef-optional"
+        with self.assertRaisesRegex(ValueError, "Unreachable runtime"):
+            self.inventory(full=cycle)
+        for kind in ("DEV_DEPENDENCY_OF", "OTHER"):
+            wrong = copy.deepcopy(self.full)
+            wrong["relationships"][1]["relationshipType"] = kind
+            with self.assertRaisesRegex(ValueError, "Unreachable runtime"):
+                self.inventory(full=wrong)
+        wrong = copy.deepcopy(self.full)
+        wrong["relationships"].pop(0)
+        with self.assertRaisesRegex(ValueError, "document-to-root"):
+            self.inventory(full=wrong)
+        wrong = copy.deepcopy(self.full)
+        wrong["relationships"][0]["relatedSpdxElement"] = "SPDXRef-dep"
+        with self.assertRaisesRegex(ValueError, "document-to-root"):
+            self.inventory(full=wrong)
+        forward = copy.deepcopy(self.full)
+        forward["relationships"][1] = {"spdxElementId": "SPDXRef-root",
+                                      "relationshipType": "DEPENDS_ON",
+                                      "relatedSpdxElement": "SPDXRef-dep"}
+        self.inventory(full=forward)
+
     def test_collapsed_duplicate_lock_paths_fail_closed(self):
         duplicate = copy.deepcopy(self.lock)
         duplicate["packages"]["node_modules/optional/node_modules/dep"] = copy.deepcopy(
