@@ -1,0 +1,49 @@
+name: Manyan Linux runtime audit
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/manyan-linux-runtime-audit.yml
+      - scripts/observe-manyan-linux-runtime.py
+      - docs/manyan-linux-runtime-audit.md
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  observe:
+    name: Observe Manyan static runtime (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the ELF reader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/elf-audit"
+          printf '%s\n' 'pyelftools==0.32 --hash=sha256:013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738' |
+            "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
+      - name: Compare the pinned inputs and verify source payloads
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          "$RUNNER_TEMP/elf-audit/bin/python" scripts/observe-manyan-linux-runtime.py \
+            "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" --fetch > "$RUNNER_TEMP/observation.json"
+          jq --arg architecture "$AUDIT_ARCH" --arg commit "$GITHUB_SHA" \
+            '. + {architecture: $architecture, sourceCommit: $commit}' \
+            "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/manyan-runtime.json"
+          jq '{architecture, matchingMembers, matchingFunctions}' "$RUNNER_TEMP/manyan-runtime.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: manyan-linux-runtime-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/manyan-runtime.json
+          if-no-files-found: error

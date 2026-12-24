@@ -1,0 +1,241 @@
+import argparse
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+from collections import Counter, defaultdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from elftools.elf.elffile import ELFFile
+from elftools.elf.relocation import RelocationSection
+
+
+PINS = {
+    "amd64": {
+        "snapshot": "20261204T125219Z",
+        "release": ("manyan-0.33.2-linux-x86_64.tar.gz", "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b"),
+        "executable": "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
+        "packages": {
+            "libc6-dev_2.39-0ubuntu8.12_amd64.deb": "d81dd6dc9d515762cc93f338efa6219252acf3e2e87b5b89dd7dc517741e6eed",
+            "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a",
+        },
+        "sources": {
+            "glibc_2.39-0ubuntu8.12.dsc": "2dd63e1aef4623627bd67c1b8479baa585a68e98f27d2d4fe60d7cde57bcf7fc",
+            "gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
+        },
+        "machine": "EM_X86_64",
+        "counts": (84, 29),
+    },
+    "arm64": {
+        "snapshot": "20261218T115810Z",
+        "release": ("manyan-0.33.2-linux-arm64.tar.gz", "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec"),
+        "executable": "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
+        "packages": {
+            "libc6-dev_2.39-0ubuntu8.13_arm64.deb": "36fa41ee151b706365f87075c58a531d80dded104d453d1c4d1d759a2ccbf667",
+            "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb",
+        },
+        "sources": {
+            "glibc_2.39-0ubuntu8.13.dsc": "94247f84ef4e06270320dfffbc608d7fefa5f3afa5426a1699e87ca9aedbe28b",
+            "gcc-13_13.3.0-6ubuntu2~24.04.2.dsc": "ecb2742f6afe4629ea8302c7d7def886c43104bd452005b612cd141cba9096c4",
+        },
+        "machine": "EM_AARCH64",
+        "counts": (236, 117),
+    },
+}
+LIBRARIES = {"libc.a", "libm-2.39.a", "libmvec.a", "libgcc.a", "libgcc_eh.a"}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def pinned_file(path, expected, origin=None):
+    if origin and not path.exists():
+        with NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as handle:
+            pending = Path(handle.name)
+        try:
+            subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error",
+                            "--retry", "2", "--max-time", "150", "--output", pending,
+                            origin + path.name], check=True)
+            data = pinned_file(pending, expected)
+            pending.replace(path)
+            return data
+        finally:
+            pending.unlink(missing_ok=True)
+    data = path.read_bytes()
+    if digest(data) != expected:
+        raise ValueError(f"Digest mismatch for {path}")
+    return data
+
+
+def package_members(data):
+    [archive] = [entry for name, entry in ar_members(data) if name == "data.tar.zst"]
+    decompressed = subprocess.check_output(["zstd", "-d", "-c"], input=archive)
+    with tarfile.open(fileobj=io.BytesIO(decompressed)) as package:
+        for member in package:
+            name = Path(member.name).name
+            if member.isfile() and name in LIBRARIES:
+                yield name, package.extractfile(member).read()
+
+
+def ar_members(data):
+    if not data.startswith(b"!<arch>\n"):
+        raise ValueError("Expected a normal ar archive")
+    offset, names = 8, b""
+    while offset < len(data):
+        header = data[offset:offset + 60]
+        if header[58:] != b"`\n":
+            raise ValueError("Invalid ar entry")
+        name = header[:16].strip()
+        size = int(header[48:58])
+        start = offset + 60
+        entry = data[start:start + size]
+        if len(entry) != size:
+            raise ValueError("Truncated ar entry")
+        offset = start + size + size % 2
+        if name == b"//":
+            names = entry
+        elif name not in (b"/", b"/SYM64/"):
+            if name.startswith(b"/"):
+                pos = int(name[1:])
+                end = names.index(b"/\n", pos)
+                name = names[pos:end]
+            else:
+                name = name.rstrip(b"/")
+            yield name.decode("ascii"), entry
+
+
+def functions(data, machine, object_file):
+    elf = ELFFile(io.BytesIO(data))
+    if elf["e_machine"] != machine:
+        raise ValueError("Unexpected ELF architecture")
+    sections = {}
+    relocations = defaultdict(list)
+    if object_file:
+        for section in elf.iter_sections():
+            if isinstance(section, RelocationSection):
+                relocations[section["sh_info"]].extend(reloc["r_offset"] for reloc in section.iter_relocations())
+    table = elf.get_section_by_name(".symtab")
+    if table is None and object_file:
+        return
+    all_sources = {symbol.name for symbol in table.iter_symbols() if symbol["st_info"]["type"] == "STT_FILE"}
+    object_source = next(iter(all_sources)) if object_file and len(all_sources) == 1 else None
+    source = None
+    for symbol in table.iter_symbols():
+        kind = symbol["st_info"]["type"]
+        if kind == "STT_FILE":
+            source = symbol.name
+        index, length = symbol["st_shndx"], symbol["st_size"]
+        if kind != "STT_FUNC" or not isinstance(index, int) or not length:
+            continue
+        if index not in sections:
+            section = elf.get_section(index)
+            sections[index] = (section["sh_addr"], section.data())
+        address, code = sections[index]
+        start = symbol["st_value"] - address
+        window = code[start:start + length]
+        if start < 0 or len(window) != length:
+            raise ValueError("Function lies outside its section")
+        attributed_source = source if symbol["st_info"]["bind"] == "STB_LOCAL" else object_source
+        yield symbol.name, length, attributed_source, window, any(
+            start - 8 < position < start + length for position in relocations[index]
+        )
+
+
+def correlate(spec, inputs, fetch):
+    snapshot = f"https://snapshot.ubuntu.com/ubuntu/{spec['snapshot']}/pool/main/g/"
+    release_origin = "https://github.com/soasme/manyan/releases/download/v0.33.2/"
+    archive, release_hash = spec["release"]
+    release = pinned_file(inputs / archive, release_hash, release_origin if fetch else None)
+    with tarfile.open(fileobj=io.BytesIO(release)) as bundle:
+        [member] = [member for member in bundle if member.isfile() and Path(member.name).name == "manyan"]
+        executable = bundle.extractfile(member).read()
+    if digest(executable) != spec["executable"]:
+        raise ValueError("Unexpected Manyan executable")
+    linked_table = ELFFile(io.BytesIO(executable)).get_section_by_name(".symtab")
+    linked_sources = {symbol.name for symbol in linked_table.iter_symbols() if symbol["st_info"]["type"] == "STT_FILE"}
+    symbol_index = defaultdict(list)
+    for name, length, source, code, _ in functions(executable, spec["machine"], False):
+        symbol_index[name, length].append((source, code))
+    members = defaultdict(list)
+    inventory = {}
+    for package, expected in spec["packages"].items():
+        source_dir = "glibc" if package.startswith("libc6-dev_") else "gcc-13"
+        path = inputs / package
+        data = pinned_file(path, expected, f"{snapshot}{source_dir}/" if fetch else None)
+        for library, archive in package_members(data):
+            if library in inventory:
+                raise ValueError(f"Duplicate library {library}")
+            inventory[library] = digest(archive)
+            for member, object_bytes in ar_members(archive):
+                if not object_bytes.startswith(b"\x7fELF"):
+                    continue
+                for name, length, source, code, relocated in functions(object_bytes, spec["machine"], True):
+                    if (name, length) in symbol_index:
+                        members[name, length].append((library, member, source, code, relocated))
+    if set(inventory) != LIBRARIES:
+        raise ValueError("Incomplete library inventory")
+    matches = []
+    for identity, candidates in members.items():
+        functions_in_binary = symbol_index[identity]
+        if len(candidates) != 1 or len(functions_in_binary) != 1:
+            continue
+        [(library, member, source, code, relocated)] = candidates
+        [(binary_source, binary_code)] = functions_in_binary
+        matching_label = {source, member} & linked_sources
+        if (not relocated and matching_label and (binary_source is None or binary_source in matching_label)
+                and len(code) >= 16 and code == binary_code):
+            matches.append({"archive": library, "member": member, "source": source,
+                            "symbol": identity[0], "length": identity[1], "sha256": digest(code),
+                            "fileMarkers": sorted(matching_label),
+                            "localFileContext": binary_source in matching_label})
+    counts = Counter(match["archive"] for match in matches)
+    member_count = len({(match["archive"], match["member"]) for match in matches})
+    if (len(matches), member_count) != spec["counts"]:
+        raise ValueError("Unexpected archive-member correlation count")
+    return {
+        "archives": inventory,
+        "executableSha256": spec["executable"],
+        "matchingFunctions": dict(counts),
+        "matchingMembers": member_count,
+        "matches": matches,
+        "packageSha256": spec["packages"],
+        "releaseSha256": release_hash,
+        "snapshot": spec["snapshot"],
+        "sources": source_payloads(spec, inputs, snapshot if fetch else None),
+    }
+
+
+def source_payloads(spec, inputs, snapshot):
+    records = {}
+    for descriptor, expected in spec["sources"].items():
+        package = descriptor.split("_", 1)[0]
+        origin = f"{snapshot}{package}/" if snapshot else None
+        data = pinned_file(inputs / "sources" / descriptor, expected, origin)
+        fields = data.decode("utf-8").split("\nChecksums-Sha256:\n", 1)[1].split("\nFiles:", 1)[0]
+        files = {}
+        for line in fields.splitlines():
+            sha256, size, name = line.split()
+            if Path(name).name != name or not name.startswith(package + "_") or name in files:
+                raise ValueError(f"Invalid source payload name in {descriptor}")
+            size = int(size)
+            if len(pinned_file(inputs / "sources" / name, sha256, origin)) != size:
+                raise ValueError(f"Unexpected source payload size for {name}")
+            files[name] = {"sha256": sha256, "size": size}
+        if not files:
+            raise ValueError(f"No source payloads listed in {descriptor}")
+        records[descriptor] = {"sha256": expected, "payloads": files}
+    return records
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Read-only Linux Manyan archive-member observation")
+    parser.add_argument("arch", choices=PINS)
+    parser.add_argument("inputs", type=Path)
+    parser.add_argument("--fetch", action="store_true")
+    args = parser.parse_args()
+    if args.fetch:
+        (args.inputs / "sources").mkdir(parents=True, exist_ok=True)
+    print(json.dumps(correlate(PINS[args.arch], args.inputs, args.fetch), indent=2, sort_keys=True))
