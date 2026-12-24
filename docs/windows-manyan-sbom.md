@@ -268,8 +268,21 @@ A disposable Linux x64 Zig 0.17.1 venv replaces the exact reviewed Windows
 two builds, validates the whole library file inventory and restores the
 original bytes. The strict binary-cache parser binds evidence to the
 reviewed cache source and exact Windows header path, size, digest and
-observed manifest count. Raw manifests and logs, not the variant EXEs,
-are retained as advisory Actions artifacts. The experiment fails if
+observed manifest count.
+
+The audit compares all 467 x64 or 415 ARM64 cache manifests with
+[run 51514614137](https://github.com/toiroakr/chisel/actions/runs/51514614137)
+and [run 51521027733](https://github.com/toiroakr/chisel/actions/runs/51521027733).
+For each architecture, both variants must match one `compilationInputsSha256`.
+The digest includes the cache label, first record, sorted remaining records
+and multiplicities. Each record contributes its path, size, Zig digest and
+prefix flags. The comparison strips the common temporary directory from
+the four Manyan sources and restores the original size and digest only
+for the verified Windows header. The other inputs must match, including
+those in manifests that never reference this header.
+
+Actions retains the raw manifests and logs as advisory artifacts and
+discards the variant executables. The experiment fails if
 either build is not the historical exact executable. Identical output
 does not establish a license exception, complete attribution, or
 permission to distribute; the #543 release gate remains in force.

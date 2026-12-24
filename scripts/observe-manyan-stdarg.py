@@ -6,9 +6,11 @@ No experimental candidate is supplied to a publisher or uploaded.
 import argparse
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -77,19 +79,58 @@ def parse_manifest(data):
     return records
 
 
+INPUT_PINS = {
+    "x64": "f526c4645759f0645e4d627af051f44c721b22ae58fd0c33e5d5d9ef9f5047f6",
+    "arm64": "8466f33a8d55866f68b69abc93bdd3640dc73dd7da4737f1900b385551d8be5a",
+}
+
+
+def input_digest(manifests, expected_size):
+    inputs = []
+    source_root = None
+    for label, records in manifests:
+        normalized = []
+        for name, size, digest, flags in records:
+            if flags == 0:
+                match = re.fullmatch(r"(/tmp/chisel-manyan-build-[a-z0-9_]{8})/(manyan(?:-std)?[.][ch])", name)
+                if not match or source_root not in (None, match[1]):
+                    raise RuntimeError("Unexpected Manyan build input path")
+                source_root, name = match.groups()
+            if name == HEADER:
+                if (flags, size, digest) != (4, expected_size, REVIEWED_RECORDS[expected_size][1]):
+                    raise RuntimeError("Unexpected Windows stdarg input")
+                size, digest = ORIGINAL[0], REVIEWED_RECORDS[ORIGINAL[0]][1]
+            normalized.append((name, size, digest, flags))
+        inputs.append((label, [normalized[:1], sorted(normalized[1:])]))
+    return sha(json.dumps(sorted(inputs), separators=(",", ":")).encode())
+
+
+def verify_inputs(manifests, arch, expected_size):
+    digest = input_digest(manifests, expected_size)
+    if digest != INPUT_PINS[arch]:
+        raise RuntimeError("Unexpected Manyan compilation inputs")
+    return digest
+
+
 def inspect_caches(caches, output):
     entries = []
+    manifests = []
     with tarfile.open(output / "cache-manifests.tar.gz", "w:gz") as archive:
         for label, cache in caches.items():
             for path in sorted((cache / "h").iterdir()):
                 if not path.is_file() or path.is_symlink():
                     raise RuntimeError(f"Invalid manifest entry: {path}")
-                archive.add(path, arcname=f"{label}/{path.name}")
-                selected = [(size, digest) for name, size, digest, flags in parse_manifest(path.read_bytes())
+                data = path.read_bytes()
+                member = tarfile.TarInfo(f"{label}/{path.name}")
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+                records = parse_manifest(data)
+                manifests.append((label, records))
+                selected = [(size, digest) for name, size, digest, flags in records
                             if name == HEADER and flags == 4]
                 for size, digest in selected:
                     entries.append({"cache": label, "manifest": path.name, "size": size, "digest": digest})
-    return entries
+    return entries, manifests
 
 
 def check_observation(entries, expected_size):
@@ -138,15 +179,21 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
     report["outcome"] = ("exact-byte-match" if result.returncode == 0 and
                          (report.get("bytes"), report.get("sha256")) == (target["size"], target["sha256"])
                          else "build-or-verification-failed")
-    entries = inspect_caches(caches, out)
+    entries, manifests = inspect_caches(caches, out)
     report["manifestCount"] = len({(entry["cache"], entry["manifest"]) for entry in entries})
     report["manifestWindowsStdargSizes"] = sorted({entry["size"] for entry in entries})
-    (out / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "windows-stdarg-records.json").write_text(json.dumps(entries, indent=2) + "\n")
-    print(json.dumps(report, indent=2), flush=True)
-    if report["outcome"] != "exact-byte-match":
-        raise RuntimeError("No exact executable result; see build log and raw manifests")
-    check_observation(entries, len(selected))
+    try:
+        if report["outcome"] != "exact-byte-match":
+            raise RuntimeError("No exact executable result; see build log and raw manifests")
+        check_observation(entries, len(selected))
+        report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
+    except RuntimeError as error:
+        report.update(outcome="build-or-verification-failed", validationError=str(error))
+        raise
+    finally:
+        (out / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report, indent=2), flush=True)
 
 
 def require_separate_directories(work, out):
