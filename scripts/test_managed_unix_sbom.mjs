@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { document, imports, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { document, elfRuntimeSymbols, imports, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 function macho(arch, names) {
   const commands = names.map(([type, name]) => {
@@ -74,4 +74,74 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.throws(() => verifyPredicate(unversioned, result, sha(binary)), /exact generated SPDX/);
   assert.throws(() => verifyPredicate(verification, { ...result, comment: "changed" }, sha(binary)), /exact generated SPDX/);
   assert.throws(() => verifyPredicate(verification, result, "0".repeat(64)), /exact generated SPDX/);
+});
+
+// Minimal ELF64 section table: null, section-name strings, code, compiler
+// comment, symtab, symbol strings. The function occupies real file bytes in
+// SHF_ALLOC|SHF_EXECINSTR section. This fixture is independent of the real
+// hashes/size pins and checks the evidence parser, not just its output shape.
+function staticElf(arch) {
+  const b = Buffer.alloc(1024);
+  Buffer.from([127, 69, 76, 70, 2, 1]).copy(b);
+  b.writeUInt16LE(2, 16); b.writeUInt16LE(arch === "x64" ? 62 : 183, 18);
+  b.writeBigUInt64LE(64n, 32); b.writeBigUInt64LE(512n, 40);
+  b.writeUInt16LE(56, 54); b.writeUInt16LE(1, 56);
+  b.writeUInt16LE(64, 58); b.writeUInt16LE(6, 60); b.writeUInt16LE(1, 62);
+  const names = Buffer.from("\0.shstrtab\0.text\0.comment\0.symtab\0.strtab\0");
+  const symbols = Buffer.from("\0__libc_malloc\0_Unwind_Resume\0");
+  const compiler = Buffer.from("reviewed compiler\0");
+  names.copy(b, 128); symbols.copy(b, 192); compiler.copy(b, 240);
+  b.fill(0x90, 272, 288);
+  // One load segment, no dynamic or interpreter segment.
+  b.writeUInt32LE(1, 64); b.writeBigUInt64LE(272n, 72);
+  b.writeBigUInt64LE(0x400000n, 80); b.writeBigUInt64LE(16n, 96);
+  function section(i, name, type, offset, size, flags = 0, address = 0, link = 0, entry = 0) {
+    const at = 512 + i * 64;
+    b.writeUInt32LE(names.indexOf(name), at); b.writeUInt32LE(type, at + 4);
+    b.writeBigUInt64LE(BigInt(flags), at + 8); b.writeBigUInt64LE(BigInt(address), at + 16);
+    b.writeBigUInt64LE(BigInt(offset), at + 24); b.writeBigUInt64LE(BigInt(size), at + 32);
+    b.writeUInt32LE(link, at + 40); b.writeBigUInt64LE(BigInt(entry), at + 56);
+  }
+  section(1, ".shstrtab", 3, 128, names.length);
+  section(2, ".text", 1, 272, 16, 6, 0x400000);
+  section(3, ".comment", 1, 240, compiler.length);
+  section(4, ".symtab", 2, 320, 72, 0, 0, 5, 24);
+  section(5, ".strtab", 3, 192, symbols.length);
+  function symbol(at, name, offset, size) {
+    b.writeUInt32LE(symbols.indexOf(name), at); b[at + 4] = 0x12; b.writeUInt16LE(2, at + 6);
+    b.writeBigUInt64LE(BigInt(0x400000 + offset), at + 8); b.writeBigUInt64LE(BigInt(size), at + 16);
+  }
+  symbol(344, "__libc_malloc", 0, 7); symbol(368, "_Unwind_Resume", 7, 9);
+  return b;
+}
+test("static evidence requires defined nonempty functions inside file-backed executable sections", () => {
+  const names = ["__libc_malloc", "_Unwind_Resume"];
+  for (const arch of ["x64", "arm64"]) {
+    const binary = staticElf(arch);
+    assert.deepEqual(elfRuntimeSymbols(binary, arch, names), {
+      compiler: "reviewed compiler", functions: [{ name: "__libc_malloc", size: 7 }, { name: "_Unwind_Resume", size: 9 }],
+    });
+    for (const mutate of [
+      b => b.writeUInt16LE(0, 350), // undefined despite name in string table
+      b => b.writeBigUInt64LE(0n, 360), // zero-size symbol
+      b => b.writeBigUInt64LE(0x400010n, 352), // outside code
+      b => b.writeBigUInt64LE(2n, 648), // allocated, not executable
+      b => b[348] = 0x11, // object, not function
+      b => b.writeUInt32LE(b.readUInt32LE(344), 368), // ambiguous symbol
+    ]) {
+      const changed = Buffer.from(binary); mutate(changed);
+      assert.throws(() => elfRuntimeSymbols(changed, arch, names), /Missing defined|Ambiguous/);
+    }
+    assert.throws(() => elfRuntimeSymbols(binary.subarray(0, 800), arch, names), /Truncated/);
+    const emptyDynamic = Buffer.from(binary);
+    emptyDynamic.writeUInt32LE(2, 64);
+    emptyDynamic.writeBigUInt64LE(288n, 72); // valid, empty DT_NULL table
+    assert.throws(() => elfRuntimeSymbols(emptyDynamic, arch, names), /Expected static ELF/);
+    // An otherwise self-consistent unreviewed new binary cannot acquire the
+    // historical upstream static-source identification based on names alone.
+    const info = { solver: "manyan", platform: "linux", arch, version: "0.33.2", executable: "manyan",
+      archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
+      binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
+    assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
+  }
 });

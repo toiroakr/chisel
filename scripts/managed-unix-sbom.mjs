@@ -13,7 +13,7 @@ const hash = (bytes, algorithm = "sha256") => createHash(algorithm).update(bytes
 const platforms = ["linux", "darwin"];
 const arches = ["x64", "arm64"];
 const solvers = ["manyan", "z3"];
-const scope = "Observed exact managed executable, verified upstream archive identity and declared dynamic loader imports. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. OS libraries are external; their bytes are not included.";
+const scope = "Observed exact managed executable, verified upstream archive identity and declared dynamic loader imports, and selected evidence of static runtime code in reviewed Linux Manyan executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
 
 function bounded(buf, offset, size) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 0 ||
@@ -117,6 +117,102 @@ export function imports(binary, platform, arch) {
   if (!platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unsupported Unix target");
   return platform === "linux" ? elfImports(binary, arch) : machoImports(binary, arch);
 }
+// Positive observations from exact upstream Manyan 0.33.2 Linux archives.
+// Upstream release.yml run 51010496171 jobs 157485389153/157485389195
+// use make LDFLAGS=-static; linker output explicitly identifies glibc.
+// The compiler .comment identifies GCC, not an exact libc/libgcc package
+// version. No complete source/member or license inventory is implied.
+const runtimeSymbols = {
+  glibc: ["__libc_start_main", "__libc_malloc", "__libc_free", "__pthread_create"],
+  "GCC runtime": ["_Unwind_Resume", "__gcc_personality_v0", "__divti3", "__unordtf2"],
+};
+const linuxManyan = {
+  x64: {
+    sha: "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
+    archiveSha: "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
+    compiler: "GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    sizes: [689, 796, 269, 4064, 521, 720, 347, 443],
+    job: 157485389153,
+  },
+  arm64: {
+    sha: "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
+    archiveSha: "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
+    compiler: "GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    sizes: [880, 1048, 340, 3416, 256, 756, 896, 220],
+    job: 157485389195,
+  },
+};
+// Only count defined, nonzero functions whose address/size are inside an
+// executable, file-backed ELF section. String-table mentions and undefined
+// imports are not positive observations of included code.
+export function elfRuntimeSymbols(buf, arch, names) {
+  const declared = imports(buf, "linux", arch);
+  const ph = U64(buf, 32), phCount = buf.readUInt16LE(56);
+  if (declared.libraries.length || declared.loaders.length ||
+      Array.from({ length: phCount }, (_, i) => buf.readUInt32LE(ph + 56 * i)).some(type => type === 2 || type === 3)) {
+    throw new Error("Expected static ELF");
+  }
+  const start = U64(buf, 40), stride = buf.readUInt16LE(58), count = buf.readUInt16LE(60), namesIndex = buf.readUInt16LE(62);
+  if (stride !== 64 || !count || namesIndex === 0 || namesIndex >= count) throw new Error("Unexpected ELF section table");
+  bounded(buf, start, stride * count);
+  const sections = Array.from({ length: count }, (_, i) => {
+    const at = start + stride * i;
+    return { name: buf.readUInt32LE(at), type: buf.readUInt32LE(at + 4), flags: buf.readBigUInt64LE(at + 8),
+      address: U64(buf, at + 16), offset: U64(buf, at + 24), size: U64(buf, at + 32),
+      link: buf.readUInt32LE(at + 40), entry: U64(buf, at + 56) };
+  });
+  const nameSection = sections[namesIndex];
+  if (nameSection.type !== 3) throw new Error("Invalid ELF section names");
+  function stringAt(section, offset) {
+    if (section.type !== 3 || !offset || offset >= section.size) throw new Error("Invalid ELF string-table reference");
+    bounded(buf, section.offset, section.size);
+    return cString(buf, section.offset + offset, section.size - offset);
+  }
+  const comments = sections.filter(s => s.name && stringAt(nameSection, s.name) === ".comment");
+  const tables = sections.filter(s => s.type === 2);
+  if (comments.length !== 1 || comments[0].type !== 1 || tables.length !== 1) throw new Error("Missing/duplicate ELF runtime evidence sections");
+  const comment = comments[0];
+  const compiler = cString(buf, comment.offset, comment.size);
+  if (comment.size !== Buffer.byteLength(compiler) + 1) throw new Error("Unexpected ELF compiler comment");
+  const table = tables[0];
+  if (table.entry !== 24 || !table.size || table.size % table.entry || table.link >= count) throw new Error("Invalid ELF symbol table");
+  bounded(buf, table.offset, table.size);
+  const strings = sections[table.link];
+  const found = new Map();
+  for (let at = table.offset; at < table.offset + table.size; at += table.entry) {
+    const nameOffset = buf.readUInt32LE(at);
+    if (!nameOffset || (buf[at + 4] & 15) !== 2) continue;
+    const name = stringAt(strings, nameOffset);
+    if (!names.includes(name)) continue;
+    const index = buf.readUInt16LE(at + 6), size = U64(buf, at + 16), address = U64(buf, at + 8);
+    if (!index || index >= count || !size) continue;
+    const section = sections[index];
+    if (section.type !== 1 || (section.flags & 6n) !== 6n || address < section.address ||
+        address - section.address > section.size || size > section.size - (address - section.address)) continue;
+    bounded(buf, section.offset, section.size);
+    if (found.has(name)) throw new Error("Ambiguous ELF runtime function " + name);
+    found.set(name, size);
+  }
+  if (names.some(n => !found.has(n))) throw new Error("Missing defined ELF runtime functions");
+  return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
+}
+function selectedStaticRuntime(binary, info) {
+  if (info.solver !== "manyan" || info.platform !== "linux") return [];
+  const pin = linuxManyan[info.arch];
+  if (info.version !== "0.33.2" || info.binarySha256 !== pin.sha || info.archiveSha256 !== pin.archiveSha ||
+      info.noticeSha256 !== "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68") {
+    throw new Error("Review new Linux Manyan static-runtime evidence");
+  }
+  const names = Object.values(runtimeSymbols).flat();
+  const observed = elfRuntimeSymbols(binary, info.arch, names);
+  if (observed.compiler !== pin.compiler || !isDeepStrictEqual(observed.functions.map(f => f.size), pin.sizes)) {
+    throw new Error("Unexpected Linux Manyan static-runtime evidence");
+  }
+  return Object.entries(runtimeSymbols).map(([name, symbols]) => ({
+    name, compiler: observed.compiler, functions: observed.functions.filter(f => symbols.includes(f.name)),
+    upstreamBuildJob: `https://github.com/soasme/manyan/actions/runs/51010496171/job/${pin.job}`,
+  }));
+}
 function pkg(id, name, comment, checksum, version, url) {
   const result = { SPDXID: id, name, downloadLocation: url ?? "NOASSERTION", filesAnalyzed: false,
     licenseConcluded: "NOASSERTION", licenseDeclared: "NOASSERTION", copyrightText: "NOASSERTION", comment };
@@ -131,6 +227,7 @@ export function document(binary, info, commit, created) {
       !Number.isSafeInteger(archiveSize) || archiveSize < 1 || binary.length !== binarySize || hash(binary) !== binarySha256 ||
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
   const observed = imports(binary, platform, arch);
+  const staticRuntime = selectedStaticRuntime(binary, info);
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
   root.filesAnalyzed = true;
   root.packageVerificationCode = { packageVerificationCodeValue: hash(hash(binary, "sha1"), "sha1") };
@@ -149,6 +246,12 @@ export function document(binary, info, commit, created) {
       relationships.push({ spdxElementId: root.SPDXID, relationshipType: "DYNAMIC_LINK", relatedSpdxElement: external.SPDXID });
     }
   }
+  for (const [index, evidence] of staticRuntime.entries()) {
+    const runtime = pkg(`SPDXRef-static-runtime-${index}`, evidence.name,
+      "Selected defined executable function evidence and static upstream build log; not exhaustive or exact source/package/license attribution. " + JSON.stringify(evidence));
+    packages.push(runtime);
+    relationships.push({ spdxElementId: root.SPDXID, relationshipType: "STATIC_LINK", relatedSpdxElement: runtime.SPDXID });
+  }
   return { spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT",
     name: `${solver} ${version} ${platform}-${arch} observed executable inventory`,
     documentNamespace: `https://github.com/toiroakr/chisel/spdx/upstream/${commit}/${solver}/${platform}-${arch}/${binarySha256}/${hash(created)}`,
@@ -157,7 +260,7 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: scope + " Observation: " + JSON.stringify({ ...info, ...observed }),
+    comment: scope + " Observation: " + JSON.stringify({ ...info, ...observed, staticRuntime }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh

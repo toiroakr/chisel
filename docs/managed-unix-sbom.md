@@ -8,6 +8,23 @@ executable SHA-256, known notice digest, and the dynamic library and loader
 names from the ELF64 or Mach-O64 executable. These libraries are external;
 the workflow does not package or establish their installed versions.
 
+For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
+the inventory additionally records two selected static-runtime components:
+glibc and GCC runtime. The upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389153)
+and [ARM64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389195)
+build logs show `make LDFLAGS=-static` and glibc linker warnings.
+The pinned binaries have no ELF interpreter or dynamic segment and
+contain defined, nonzero-size functions in executable file-backed
+sections, including `__libc_start_main`, `__libc_malloc`, `__libc_free`,
+`__pthread_create`, `_Unwind_Resume`, `__gcc_personality_v0`, `__divti3`
+and `__unordtf2`. The parser checks all eight exact symbol sizes,
+the GCC compiler comment and reviewed executable hash per architecture
+before emitting the two `STATIC_LINK` relationships. The compiler comment
+does not establish an exact libc or runtime package version; the packages
+remain `NOASSERTION` for license and copyright. This is not an exhaustive
+static inventory; runtime loading (for example through dlopen), exact
+source provenance and per-file notices remain outside this observation.
+
 PRs run read-only observation and tests. Main additionally uses GitHub
 artifact attestations to sign each exact executable's SPDX 2.3 predicate
 and verifies the hosted workflow identity, exact source SHA, subject SHA
