@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import fc from "fast-check";
+import * as fc from "fast-check";
 import mermaid from "mermaid";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
