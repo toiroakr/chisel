@@ -1,0 +1,3 @@
+# Preserve the exact upstream bytes used for license and notice verification.
+/LICENSE -text
+/licenses/** -text

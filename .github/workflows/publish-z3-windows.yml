@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/publish-z3-windows.yml
+      - .gitattributes # notice byte policy affects native candidate verification
 
 # Sole supported writer for this tag; do not edit its draft from another
 # workflow, CLI, or the release UI while this run is active.
