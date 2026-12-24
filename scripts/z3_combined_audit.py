@@ -50,11 +50,18 @@ GRAPH_PINS = {
 }
 
 
-def verify_cache_archive(path, summary):
+CACHE_PINS = {
+    "x64": "7524877e7743a7ad79a51687e9b8926adf0246b516bca8a9eeed6a1ba0cdec07",
+    "arm64": "51a4bde07a0342175b5ef6b47c7eb5cca38b2071e67d59d716c64bd8024c5e49",
+}
+
+
+def verify_cache_archive(path, summary, arch):
     xml = SUBSTITUTIONS["msxml"]["headerPath"]
     stdarg = ("2497", "b2fdb090a7260fd9bb1ee13109f6f95f", "1")
     allowed = {xml: ("72", "0c513302da5238af820c787a0fbeffb2", "1"),
                WINDOWS_STDARG: stdarg, LLVM_STDARG: stdarg}
+    fingerprints = []
     seen = set()
     paths = {name: set() for name in allowed}
     with tarfile.open(path, "r:gz") as archive:
@@ -62,17 +69,25 @@ def verify_cache_archive(path, summary):
             if not member.isfile() or member.name in seen:
                 raise RuntimeError("Unexpected cache archive member")
             seen.add(member.name)
-            for line in archive.extractfile(member):
-                row = line.decode().split(maxsplit=5)
-                if not row or Path(row[-1].strip().replace("\\", "/")).name.lower() not in {"stdarg.h", "msxml.h"}:
-                    continue
+            lines = archive.extractfile(member).read().decode().splitlines()
+            inputs = []
+            for line in lines[1:]:
+                row = line.split(maxsplit=5)
                 if len(row) != 6:
-                    raise RuntimeError("Malformed cache header record")
+                    raise RuntimeError("Malformed Zig cache record")
                 size, _, _, digest, prefix, name = row
-                name = name.removesuffix("\n")
+                inputs.append((name, size, digest, prefix))
+                if Path(name.strip().replace("\\", "/")).name.lower() not in {"stdarg.h", "msxml.h"}:
+                    continue
                 if allowed.get(name) != (size, digest, prefix) or member.name in paths[name]:
                     raise RuntimeError("Unexpected cache header record")
                 paths[name].add(member.name)
+            if lines and lines[0] != "0":
+                raise RuntimeError("Unexpected Zig cache format")
+            if member.name in paths[WINDOWS_STDARG]:
+                fingerprints.append(audit.canonical_sha256([inputs[0], sorted(inputs[1:])]))
+    if audit.canonical_sha256(sorted(fingerprints)) != CACHE_PINS[arch]:
+        raise RuntimeError("Unexpected cache compilation inputs")
     for kind, pin in SUBSTITUTIONS.items():
         if paths[pin["headerPath"]] != set(summary[kind]["cacheObservation"]["manifestPaths"]):
             raise RuntimeError("Unexpected cache header manifest set")
@@ -170,8 +185,9 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
     audit.write_json(out / "combined-headers.json", headers)
     audit.write_json(out / "combined-comments.json", comments)
     evidence = compare_headers(arch, root, report["headers"], headers, comments, historical)
-    verify_cache_archive(out / "variant-cache-manifests.tar.gz", report["headers"])
-    evidence.update({"dependencyGraphSha256": graph, "ninjaDepsSha256": audit.digest(deps),
+    verify_cache_archive(out / "variant-cache-manifests.tar.gz", report["headers"], arch)
+    evidence.update({"dependencyGraphSha256": graph, "cacheInputsSha256": CACHE_PINS[arch],
+                     "ninjaDepsSha256": audit.digest(deps),
                      "cacheManifestsSha256": audit.digest(out / "variant-cache-manifests.tar.gz"),
                      "observationSha256": audit.digest(out / "observation.json")})
     # The historical replay and unmodified wheel stay separate from the

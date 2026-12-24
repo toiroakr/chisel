@@ -105,23 +105,35 @@ class CombinedAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "cache.tar.gz"
 
-            def write(first):
+            def write(first, duplicate=False):
                 with tarfile.open(archive, "w:gz") as output:
                     for i in range(417):
                         record = (first if i == 0 else pair) + (xml if i < 173 else "")
-                        data = record.encode()
+                        index = 1 if duplicate and i == 0 else i
+                        data = (f"0\n88 1 1 digest 1 src/{index}.c\n" + record).encode()
                         entry = tarfile.TarInfo(f"global/h/{i}.txt")
                         entry.size = len(data)
                         output.addfile(entry, io.BytesIO(data))
 
+            pins = []
+            for i in range(417):
+                headers = [(path, "2497", "b2fdb090a7260fd9bb1ee13109f6f95f", "1")
+                           for path in (omission.LLVM_STDARG_HEADER, omission.STDARG_HEADER)]
+                if i < 173:
+                    headers.append((omission.MSXML_HEADER, "72", "0c513302da5238af820c787a0fbeffb2", "1"))
+                pins.append(audit.canonical_sha256([(f"src/{i}.c", "88", "digest", "1"), sorted(headers)]))
+            self.enterContext(patch.dict(combined.CACHE_PINS, {"x64": audit.canonical_sha256(sorted(pins))}))
             write(pair)
-            combined.verify_cache_archive(archive, summary)
+            combined.verify_cache_archive(archive, summary, "x64")
+            write(pair, duplicate=True)
+            with self.assertRaisesRegex(RuntimeError, "cache"):
+                combined.verify_cache_archive(archive, summary, "x64")
             for broken in (pair + arg + "/unreviewed/stdarg.h\n", pair + arg + "stdarg.h\n",
                            pair.replace("2497", "4456"), pair.replace("b2fd", "abcd"),
                            pair.replace(" 1 include", " 2 include"), pair.splitlines(True)[0], pair * 2):
                 write(broken)
                 with self.subTest(record=broken), self.assertRaisesRegex(RuntimeError, "cache"):
-                    combined.verify_cache_archive(archive, summary)
+                    combined.verify_cache_archive(archive, summary, "x64")
 
     def test_ninja_rejects_extra_external_headers_and_binds_each_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,7 +189,7 @@ class CombinedAuditTests(unittest.TestCase):
                 with patch.dict(combined.GRAPH_PINS, {arch: "0" * 64}), self.assertRaisesRegex(RuntimeError, "dependency graph"):
                     combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
-            verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary)
+            verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary, arch)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])
             self.assertEqual(doc["files"][0]["checksums"][1]["checksumValue"], digest)
