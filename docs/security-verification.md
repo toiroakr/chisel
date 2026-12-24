@@ -57,29 +57,27 @@ authorization.
 
 ## Consumers
 
-Install from a locked dependency graph and use `npm audit signatures` to check
-registry signatures and available package provenance. A matching registry
-integrity digest alone is not a publisher signature.
+Install from a locked dependency graph and run `npm audit signatures` to check
+registry signatures and available package provenance. Verify each separately
+downloaded file against its own signed inventory. Choose the commit from the
+reviewed successful main workflow run that issued that inventory. It can differ
+from the package's release commit.
 
-For the Windows Manyan release, download the expected asset from the exact tag
-in the published package's manifest. With authenticated GitHub CLI, verify the
-immutable release, verify the downloaded asset against that tag, and verify
-the executable's build provenance using the repository and the known
-workflow/source commit for the applicable attestation. Consult the release and
-build records to distinguish historical release-tag provenance from a later
-byte-identical audited rebuild. Do not substitute a digest from a mutable tag.
-Unix Manyan and Z3 are pinned upstream downloads; Chisel does not claim to have
-created those upstream signatures. Windows Z3 remains gated until the exact
-distribution is verified and its manifest is updated.
+| File to verify | Evidence and instructions |
+| --- | --- |
+| Chisel npm tarball | [Compare the signed SPDX predicate with the release job's inventory](package-sbom.md#verify-the-signed-artifact), including packaged notices. |
+| Windows Manyan executable | [Verify the immutable release, asset and build provenance](windows-manyan-sbom.md#online-exact-windows-manyan-release), then verify the SPDX observation of the same bytes. |
+| Linux or macOS Manyan or Z3 executable | [Verify the extracted executable](managed-unix-sbom.md#consumer-verification) for the installed version and architecture. Chisel signs the observation. The original build belongs to the upstream project. |
 
-The downloader checks the pinned archive/binary digests, including cache reuse.
-Offline use of a managed native executable requires a previously verified
-compatible cache; a cache miss cannot fetch upstream files offline. Manyan
-can fall back to WASM, and Z3 can use an explicitly configured CHISEL_Z3 or PATH
-executable. Recheck signatures,
-attestations, and digests using the correct published manifest before staging a
-cache from another host. Exact-artifact SBOM attestations are a separate
-follow-up requirement, not a control provided by this workflow. Until those
-attestations are implemented and verified for a particular artifact, do not
-treat an SBOM signature as available evidence. An inventory of sources alone
-is not proof of a complete linked SBOM.
+The dependency audit and a PR's unsigned inventory cannot establish that
+a particular release has a signed SBOM. Check the exact subject and workflow.
+A signed inventory can still have gaps in static code or header attribution.
+Windows Z3 remains a candidate pending the distribution audit, verified
+publication and production manifest update.
+
+Before going offline, prepare a verified cache for the destination platform.
+Keep the matching notices, signed evidence, reviewed pins and trusted root
+with the [offline verification instructions](windows-manyan-sbom.md#offline-preparation).
+The downloader rechecks the pinned digests on cache reuse. A missing or invalid
+executable may require a new download. Manyan can fall back to WASM. An
+explicit `CHISEL_Z3` or a Z3 executable on PATH needs separate verification.

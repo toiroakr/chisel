@@ -11,7 +11,7 @@ notes for updates to the exact managed binary pins.
 ## Reporting vulnerabilities
 
 Use [Report a vulnerability](https://github.com/toiroakr/chisel/security/advisories/new)
-for private disclosure if the repository has enabled that feature. If the form
+to send a private report to the maintainers. If the form
 is unavailable, open a public issue asking the maintainer for a private contact
 channel, without including vulnerability details, secrets, exploit material,
 or affected private data. Do not publish sensitive details in an issue or PR.
