@@ -214,6 +214,83 @@ describe("managed native Z3", () => {
       expect(await readFile(sentinel)).toStrictEqual(validNotice);
     } finally { await rm(cache, { recursive: true, force: true }); }
   });
+  const windowsNotices = [
+    "mingw-w64.txt", "z3.txt", "Z3-SOURCE-NOTICES.txt",
+    "zig-0.15.2-z3-header-notices.txt", "zig-libcxx-ryu.txt", "zig-libcxx-unicode.txt",
+    "zig-libcxx.txt", "zig-libcxxabi.txt", "zig-libunwind.txt", "zig-mingw-pthread.txt",
+    "zig-mingw-stdarg.txt", "zig-windows-runtime.txt", "zig.txt",
+  ] as const;
+  async function expectedWindowsNotices() {
+    return new Map(await Promise.all(windowsNotices.map(async name => [name,
+      await readFile(new URL(`../licenses/${name === "Z3-SOURCE-NOTICES.txt" ? "z3-windows-source.txt" : name}`, import.meta.url)),
+    ] as const)));
+  }
+  it("installs all Windows notice files and repairs missing notices offline without replacing the binary", async () => {
+    const binary = Buffer.from("fixture executable");
+    const target: Z3Target = { url: "https://example.invalid/z3.exe", archiveSize: binary.length, archiveHash: hash(binary),
+      binarySize: binary.length, binaryHash: hash(binary), executable: "z3.exe" };
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-win-notices-"));
+    try {
+      const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(binary)));
+      const options = { target, cache, key: "win32-x64", fetcher };
+      const path = (await prepareZ3(options))!;
+      const dir = dirname(path);
+      const initial = await stat(path);
+      const expected = await expectedWindowsNotices();
+      expect((await readdir(dir)).sort()).toEqual([...windowsNotices, "z3.exe"].sort());
+      for (const [name, bytes] of expected) {
+        expect(await readFile(join(dir, name))).toEqual(bytes);
+        await rm(join(dir, name));
+      }
+      expect(await Promise.all([prepareZ3(options), prepareZ3(options)])).toEqual([path, path]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect((await stat(path)).ino).toBe(initial.ino);
+      expect(await readFile(path)).toEqual(binary);
+      for (const [name, bytes] of expected) expect(await readFile(join(dir, name))).toEqual(bytes);
+      for (const [name, bytes] of expected) {
+        const modified = Buffer.from(bytes);
+        modified[0] = modified[0]! ^ 1;
+        await writeFile(join(dir, name), modified);
+        await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
+        expect(await readFile(join(dir, name))).toEqual(modified);
+        await writeFile(join(dir, name), bytes);
+      }
+      // A corrupt present notice must block migration before any missing file is restored.
+      const first = windowsNotices[0], second = windowsNotices[1];
+      await rm(join(dir, first));
+      await writeFile(join(dir, second), "corrupt");
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
+      expect(await readdir(dir)).not.toContain(first);
+      await writeFile(join(dir, second), expected.get(second)!);
+      expect(await prepareZ3(options)).toBe(path);
+      expect(await readFile(join(dir, first))).toEqual(expected.get(first));
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
+  it.runIf(process.platform !== "win32")("rejects a valid-byte symlink at every Windows notice path", async () => {
+    const binary = Buffer.from("fixture executable");
+    const target: Z3Target = { url: "https://example.invalid/z3.exe", archiveSize: binary.length, archiveHash: hash(binary),
+      binarySize: binary.length, binaryHash: hash(binary), executable: "z3.exe" };
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-win-links-"));
+    try {
+      const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(binary)));
+      const options = { target, cache, key: "win32-arm64", fetcher };
+      const path = (await prepareZ3(options))!;
+      for (const [name, bytes] of await expectedWindowsNotices()) {
+        const notice = join(dirname(path), name);
+        const outside = join(cache, "outside");
+        await writeFile(outside, bytes);
+        await rm(notice);
+        await symlink(outside, notice);
+        await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
+        expect(await readFile(outside)).toEqual(bytes);
+        await rm(notice);
+        await writeFile(notice, bytes);
+      }
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await readFile(path)).toEqual(binary);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
   it("skips a directory masquerading as a PATH executable", async () => {
     const root = await mkdtemp(join(tmpdir(), "chisel-z3-path-"));
     const first = join(root, "first"), second = join(root, "second");
