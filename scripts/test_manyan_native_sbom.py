@@ -1,9 +1,13 @@
 import copy
 import hashlib
+import json
+import tempfile
 import importlib.util
 import pathlib
 import struct
 import unittest
+
+import manyan_link_audit as audit
 
 spec = importlib.util.spec_from_file_location("native_sbom", pathlib.Path(__file__).with_name("manyan-native-sbom.py"))
 sbom = importlib.util.module_from_spec(spec)
@@ -26,41 +30,104 @@ def pe_fixture(machine=0x8664):
 
 
 class NativeSBOMTests(unittest.TestCase):
-    def setUp(self):
-        self.data = pe_fixture()
-        self.sha = hashlib.sha256(self.data).hexdigest()
-        self.inv = {"zigVersion": "0.17.1", "targets": {"x64": {
-            "libmingw32.lib(foo.obj)": {"trigger": "foo", "source": "libc/mingw/foo.c", "sha256": "0"*64},
+    def fixture(self, arch):
+        if arch == "x64":
+            machine, suffix = 0x8664, "x86_64"
+            member, symbol, address = "foo.obj", "foo", "00000001"
+        else:
+            machine, suffix = 0xaa64, "arm64"
+            member, symbol, address = "arm.obj", "arm_entry", "00000010"
+        data = pe_fixture(machine)
+        sha = hashlib.sha256(data).hexdigest()
+        members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar"}
+        trace = (f"lld-link: Loaded libmingw32.lib({member}) for {symbol}\n"
+                 "lld-link: Loaded compiler_rt.lib(rt.obj) for bar\n").encode()
+        link_map = (f"0001:{address} {symbol} {address.zfill(16)} crt2.obj\n").encode()
+        # Independently specified canonical map row and exact empty-runtime records.
+        records = {"crt2.obj": [[f"0001:{address}", symbol, address.zfill(16)]],
+                   "compiler_rt:compiler_rt_zcu.obj": [], "zigc:zigc_zcu.obj": []}
+        runtime = {"sha256": hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                   "counts": {"crt2.obj": 1, "compiler_rt:compiler_rt_zcu.obj": 0, "zigc:zigc_zcu.obj": 0}}
+        inv = {"zigVersion": "0.17.1", "targets": {arch: {
+            f"libmingw32.lib({member})": {"trigger": symbol, "source": "libc/mingw/" + member[:-4] + ".c", "sha256": "0"*64},
             "compiler_rt.lib(rt.obj)": {"trigger": "bar"},
-        }}, "runtime": {"mapSymbols": {"x64": {"sha256": "1"*64, "counts": {"crt2.obj": 1}}},
-                          "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
-        self.trace, self.map = b"actual trace", b"actual map"
-        self.members = {"libmingw32.lib(foo.obj)": "foo", "compiler_rt.lib(rt.obj)": "bar"}
-        self.runtime = {"sha256": "1"*64, "counts": {"crt2.obj": 1}}
-        self.evidence = {"binarySha256": self.sha, "traceSha256": hashlib.sha256(self.trace).hexdigest(),
-                         "mapSha256": hashlib.sha256(self.map).hexdigest(), "selectedStaticMembers": self.members,
-                         "runtimeMapSymbols": self.runtime}
-        self.manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
-                         "sources": {"manyan.c": "5"*64}, "patchedManyanSha256": "6"*64,
-                         "targets": {"x64": {"name": "manyan.exe", "size": len(self.data), "sha256": self.sha,
-                                              "machine": 0x8664}}}
+        }}, "runtime": {"mapSymbols": {arch: runtime},
+                         "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
+        evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
+                    "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
+                    "runtimeMapSymbols": runtime}
+        manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
+                    "sources": {"manyan.c": "5"*64}, "patchedManyanSha256": "6"*64,
+                    "targets": {arch: {"name": f"manyan-0.33.2-windows-{suffix}.exe", "size": len(data),
+                                       "sha256": sha, "machine": machine}}}
+        return data, sha, inv, evidence, manifest, trace, link_map
 
-    def verify(self, evidence, trace=None, link_map=None, members=None, runtime=None):
-        sbom.verify_observed("x64", self.sha, self.inv, evidence, self.trace if trace is None else trace,
-                             self.map if link_map is None else link_map,
-                             lambda _: self.members if members is None else members,
-                             lambda _: self.runtime if runtime is None else runtime)
+    def setUp(self):
+        self.data, self.sha, self.inv, self.evidence, self.manifest, self.trace, self.map = self.fixture("x64")
 
     def test_actual_evidence_binding(self):
-        self.verify(self.evidence)
-        for field in self.evidence:
-            mutant = copy.deepcopy(self.evidence)
-            mutant[field] = "wrong"
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                self.verify(mutant)
-        for change in [{"trace": b"new"}, {"link_map": b"new"}, {"members": {}}, {"runtime": {}}]:
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                self.verify(self.evidence, **change)
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch):
+                data, sha, inv, evidence, manifest, trace, link_map = self.fixture(arch)
+                def verify(e, t=trace, m=link_map):
+                    sbom.verify_observed(arch, sha, inv, e, t, m,
+                                         audit.parse_static_members, audit.runtime_map_fingerprint)
+                verify(evidence)
+                for field in evidence:
+                    mutant = copy.deepcopy(evidence)
+                    mutant[field] = "wrong"
+                    with self.subTest(field=field), self.assertRaises(ValueError):
+                        verify(mutant)
+                # Update the claimed raw hash too: parsing must independently
+                # reject a changed trigger or map symbol, not only stale hashes.
+                changed_trace = trace.replace(b"for bar", b"for different")
+                changed_map = link_map.replace(b"crt2.obj", b"zigc:zigc_zcu.obj")
+                for t, m in ((changed_trace, link_map), (trace, changed_map)):
+                    forged = {**evidence, "traceSha256": hashlib.sha256(t).hexdigest(),
+                              "mapSha256": hashlib.sha256(m).hexdigest()}
+                    with self.assertRaises(ValueError):
+                        verify(forged, t, m)
+                doc = sbom.document(arch, data, manifest, inv, evidence, "a"*40, "2026-12-24T00:00:00Z")
+                self.assertEqual(doc["packages"][0]["name"], {
+                    "x64": "manyan-0.33.2-windows-x86_64.exe", "arm64": "manyan-0.33.2-windows-arm64.exe"}[arch])
+                self.assertEqual(doc["packages"][0]["checksums"][0]["checksumValue"], sha)
+                self.assertIn("/" + arch + "/", doc["documentNamespace"])
+                self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
+                target = manifest["targets"][arch]
+                self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_raw_manifest_and_exact_candidate_set(self):
+        manifest = copy.deepcopy(self.manifest)
+        arm = self.fixture("arm64")[4]
+        manifest["targets"].update(arm["targets"])
+        raw = json.dumps(manifest)
+        self.assertEqual(sbom.load_manifest(raw), manifest)
+        self.assertEqual(sbom.load_manifest((sbom.ROOT / "src/manyan-windows.json").read_text())["version"], "0.33.2")
+        with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
+            sbom.load_manifest(raw.replace('"x64":', '"x64": {}, "x64":', 1))
+        with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
+            sbom.load_manifest(raw.replace('"machine":', '"machine": 0, "machine":', 1))
+        wrong = copy.deepcopy(manifest)
+        wrong["targets"]["arm64"]["name"] = wrong["targets"]["x64"]["name"]
+        with self.assertRaisesRegex(ValueError, "asset name"):
+            sbom.load_manifest(json.dumps(wrong))
+        wrong = copy.deepcopy(manifest)
+        wrong["targets"]["arm64"]["machine"] = 34404
+        with self.assertRaisesRegex(ValueError, "machine"):
+            sbom.load_manifest(json.dumps(wrong))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            x = root / manifest["targets"]["x64"]["name"]
+            a = root / manifest["targets"]["arm64"]["name"]
+            x.write_bytes(self.data)
+            with self.assertRaises(ValueError):
+                sbom.check_candidate(root, manifest)
+            a.write_bytes(self.fixture("arm64")[0])
+            sbom.check_candidate(root, manifest)
+            a.unlink()
+            a.symlink_to(x)
+            with self.assertRaises(ValueError):
+                sbom.check_candidate(root, manifest)
 
     def test_static_and_external_relationships(self):
         doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")

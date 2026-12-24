@@ -168,6 +168,40 @@ def verify_predicate(results, expected, subject_sha):
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 
 
+def load_manifest(raw):
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate manifest key: {key}")
+            result[key] = value
+        return result
+    manifest = json.loads(raw, object_pairs_hook=unique_pairs)
+    targets = manifest.get("targets") if isinstance(manifest, dict) else None
+    if not isinstance(targets, dict) or set(targets) != {"x64", "arm64"}:
+        raise ValueError("Expected exact Windows architecture set")
+    names = set()
+    for arch, machine, suffix in (("x64", 0x8664, "x86_64"), ("arm64", 0xaa64, "arm64")):
+        target = targets[arch]
+        if not isinstance(target, dict):
+            raise ValueError("Invalid target")
+        name = target.get("name")
+        if (not isinstance(name, str) or not re.fullmatch(r"manyan-[0-9]+\.[0-9]+\.[0-9]+-windows-" + suffix + r"\.exe", name)
+                or name != f"manyan-{manifest.get('version')}-windows-{suffix}.exe"
+                or target.get("machine") != machine or name in names):
+            raise ValueError("Invalid or duplicate Windows asset name or machine")
+        names.add(name)
+    return manifest
+
+
+def check_candidate(candidate, manifest):
+    entries = list(candidate.iterdir())
+    expected = {target["name"] for target in manifest["targets"].values()}
+    if (len(entries) != 2 or {p.name for p in entries} != expected
+            or any(p.is_symlink() or not p.is_file() for p in entries)):
+        raise ValueError("Unexpected candidate asset set")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -186,12 +220,9 @@ def main():
         verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), digest(args.binary.read_bytes()))
         return
     import manyan_link_audit as audit
-    manifest = json.loads((ROOT / "src/manyan-windows.json").read_text())
+    manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
     inv = audit.INVENTORY
-    if set(manifest["targets"]) != {"x64", "arm64"}:
-        raise ValueError("Expected exact Windows architecture set")
-    if {p.name for p in args.candidate.iterdir()} != {t["name"] for t in manifest["targets"].values()}:
-        raise ValueError("Unexpected candidate asset set")
+    check_candidate(args.candidate, manifest)
     outputs = {}
     for arch, target in manifest["targets"].items():
         data = (args.candidate / target["name"]).read_bytes()
