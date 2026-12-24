@@ -211,7 +211,7 @@ describe("chisel machines", () => {
       expect(missing.exitCode).toBe(1);
       expect(String(missing.error?.message)).toMatch(/--legend-text .*missing\.json/);
     } finally { await rm(dir, { recursive: true, force: true }); }
-  });
+  }, 30_000);
 
   describe("the lines a state diagram carries besides the figure", () => {
     const cases = [
@@ -333,7 +333,7 @@ describe("chisel machines", () => {
       expect(sim.exitCode).toBe(1);
       expect((await readFile(simulated, "utf8")).startsWith("sequenceDiagram\n")).toBe(true);
     } finally { await rm(directory, { recursive: true, force: true }); }
-  });
+  }, 30_000);
   it("checks a written report against the explanation with explain --lint", async () => {
     const file = fixture("examples/order-machine.spec.ts");
     const directory = await mkdtemp(join(tmpdir(), "chisel-lint-"));

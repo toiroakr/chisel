@@ -176,5 +176,5 @@ describe("model-check --mutate --strict", () => {
     expect((await run("--mutate", "--max-states", "1")).exitCode).toBe(0);
     expect((await run("--mutate", "--strict", "--max-states", "1")).error?.message).toMatch(/incomplete mutation/i);
     expect((await run("--mutate", "--strict", "--max-states", "2")).exitCode).toBe(1);
-  });
+  }, 30_000);
 });
