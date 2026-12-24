@@ -80,6 +80,22 @@ class ObservationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 MODULE.require_file(original, expected)
 
+    def test_same_count_substitution_changes_member_identity(self):
+        self.assertEqual(MODULE.MEMBER_DIGEST, "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7")
+        members = {"libc.a": {"trace": ["a.o"], "map": ["a.o"]}}
+        expected = MODULE.fingerprint(b'{"libc.a":{"map":["a.o"],"trace":["a.o"]}}')[1]
+        with patch.object(MODULE, "MEMBER_DIGEST", expected):
+            self.assertEqual(MODULE.verify_members(members), expected)
+            with self.assertRaisesRegex(ValueError, "differ"):
+                MODULE.verify_members({"libc.a": {"map": ["b.o"], "trace": ["b.o"]}})
+
+    def test_reviewed_member_counts(self):
+        self.assertEqual(MODULE.MEMBER_COUNTS, {
+            "libc.a": (204, 193), "libclang_rt.builtins.a": (18, 18),
+            "libdlmalloc.a": (2, 2), "libemcc-legacysjlj.a": (5, 3),
+            "libstubs.a": (2, 2),
+        })
+
     def test_archive_observation_pairs_extraction_and_pre_optimization_map(self):
         trace = b"/sdk/libc.a(z.o)\n/sdk/libc.a(a.o)\n/sdk/libc.a(a.o)\n"
         link_map = b"   0  10  0 /sdk/libc.a(a.o):(.text)\n"
@@ -93,6 +109,11 @@ class ObservationTest(unittest.TestCase):
                 (trace + b"/sdk/libother.a(a.o)\n", link_map),
                 (trace, link_map + b" /sdk/libother.a(a.o):(.text)\n"),
                 (trace + b"/sdk/libc.a(x.o)\n", link_map),
+                (trace + b"/other/libc.a(a.o)\n", link_map),
+                (trace + b"/sdk/libc.a(incomplete\n", link_map),
+                (trace, link_map + b"/other/libc.a(a.o):(.text)\n"),
+                (trace, link_map.replace(b"/sdk/", b"/other/")),
+                (trace, link_map + b"/sdk/libc.a()\n"),
             ]:
                 with self.subTest(log=log, mapping=mapping), self.assertRaises(ValueError):
                     MODULE.archive_observation(log, mapping)

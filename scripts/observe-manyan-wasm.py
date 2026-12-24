@@ -106,8 +106,9 @@ def sdk_notices(root):
 
 
 # Distinct members in the trace and pre-Binaryen map from the first
-# byte-identical hosted observation. Record names too: matching counts
-# alone cannot show that two builds selected the same inputs.
+# byte-identical hosted observation. Also pin names from run 51521168090
+# to reject a substitution that leaves both counts unchanged.
+MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
 MEMBER_COUNTS = {
     "libc.a": (204, 193),
     "libclang_rt.builtins.a": (18, 18),
@@ -118,10 +119,19 @@ MEMBER_COUNTS = {
 
 
 def archive_observation(trace, link_map):
+    origins = {}
+
     def members(data):
         by_archive = {}
-        for archive, member in re.findall(rb"(?<![\w.+-])([\w.+-]+\.a)\(([^()\r\n]+)\)", data):
-            by_archive.setdefault(archive.decode("ascii"), set()).add(member.decode("ascii"))
+        entries = re.findall(rb"([^\s():]+\.a)\(([^()\r\n]+)\)", data)
+        if len(entries) != data.count(b".a("):
+            raise ValueError("Incomplete archive member in linker output")
+        for path, member in entries:
+            # Only parse the compiler's output. Never open a path from a trace.
+            archive = path.rsplit(b"/", 1)[-1].decode("ascii")
+            if origins.setdefault(archive, path) != path:
+                raise ValueError(f"Ambiguous archive origin for {archive}")
+            by_archive.setdefault(archive, set()).add(member.decode("ascii"))
         return by_archive
 
     selected, mapped = members(trace), members(link_map)
@@ -134,6 +144,13 @@ def archive_observation(trace, link_map):
             raise ValueError(f"Unexpected archive member counts or map outside trace for {archive}")
         result[archive] = {"trace": sorted(found), "map": sorted(used)}
     return result
+
+
+def verify_members(members):
+    digest = fingerprint(json.dumps(members, sort_keys=True, separators=(",", ":")).encode())[1]
+    if digest != MEMBER_DIGEST:
+        raise ValueError(f"Archive member lists differ from the pinned observation: {digest}")
+    return digest
 
 
 def compiler_args(variant, map_path):
@@ -189,7 +206,7 @@ def observe(variant, evidence):
                 report["linkMap"] = fingerprint(link_map)
                 members = archive_observation(trace, link_map)
                 report["archiveMembers"] = members
-                digest = fingerprint(json.dumps(members, sort_keys=True, separators=(",", ":")).encode())[1]
+                digest = verify_members(members)
                 print(f"Archive member lists (compact sorted JSON) SHA-256 {digest}")
             report["result"] = "exact-match"
     except Exception as error:

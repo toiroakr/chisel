@@ -30,8 +30,9 @@ observed 231 distinct archive members in the linker trace and 218 in the
 pre-Binaryen map. A link-map observation records both sorted lists per archive
 and hashes the raw compiler log and map. It rejects an empty or unexpected
 archive set, a change in either count per archive, or mapped members outside
-the trace. The job log gives the SHA-256 of compact, key-sorted JSON for
-the member lists so two runs can be compared directly. The observed archive names and counts are specific to these fixed
-inputs. Compare the member names too when reviewing subsequent runs.
-A same-count substitution can pass the count check. Neither list determines
-which bytes survive optimization or which headers contributed inline code.
+the trace. Malformed archive entries and multiple origins for a single
+archive name also fail. The SHA-256 of the member lists (compact, key-sorted
+JSON) must match [the fixed build](https://github.com/toiroakr/chisel/actions/runs/51521168090/job/159225092740)
+so a same-count substitution is detected. These lists identify selected
+objects by name. They cannot determine which bytes survive optimization or
+which headers contributed inline code.
