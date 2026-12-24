@@ -45,6 +45,9 @@ exit "${answer#*:}"
         self.assertEqual(delays, ["30", "30"])
         self.assertEqual(files, {"registry.json": "200:0", "chisel-0.9.1.tgz": "200:0"})
         self.assertEqual(len(calls), 4)
+        for call in calls:
+            self.assertIn("--fail-with-body", call.split())
+            self.assertNotIn("--fail", call.split())
         for call in calls[:2]:
             self.assertIn("--max-filesize 1048576 ", call)
             self.assertTrue(call.endswith("https://registry.npmjs.org/@toiroakr%2fchisel/0.9.1"))
@@ -69,7 +72,7 @@ exit "${answer#*:}"
         self.assertEqual((len(calls), sum(map(int, delays)), files), (32, 900, {"registry.json": "200:0"}))
 
     def test_other_errors_never_publish_partial_bytes(self):
-        for status in ("403:22", "500:22", "302:0", "200:63", "404:28", "000:60"):
+        for status in ("403:22", "500:22", "302:0", "200:63", "404:28", "404:56", "000:60"):
             with self.subTest(status=status):
                 rc, calls, delays, files = self.fetch(["200:0", status])
                 self.assertNotEqual(rc, 0)
