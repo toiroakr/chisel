@@ -144,6 +144,69 @@ def check_observation(entries, expected_size):
         raise RuntimeError("Unexpected manifest digest for Windows stdarg")
 
 
+GUID_REFERENCES = {
+    "x64": "ac5a3ba9056f7b7a1801d74cee24506e98cbad647dfbfea366d7e044da28ee7f",
+    "arm64": "f5f5d1109450d3d93acf7d9f3b2e07a773f48e28ad5eb7ce6cd775cc679b45b8",
+}
+GUID_DEBUG = {
+    "x64": "e369141595240ccb768184a28008fdc9c234079bae0e853d9063d382ddecef56",
+    "arm64": "aee494e363cc33ebcfb7cade871a4b58234eebaf6f4dff030692fbb39287895f",
+}
+GUID_VALUES = {
+    "amstrmid": "d0196be5595996be75af22bff98ec7064fcd93cd2291cc8320caa68eb1cc3de9",
+    "uuid": "1a84e7364196a5249f5a565ab49d495e46d536baab30b629c737c42abddb77ab",
+    "strmiids": "9395077d5627f466841414af3567617e9c4f6297dea08a87d5e8b7c8d0777519",
+    "dxguid": "c2f5bbd009f43a62d184cb49af19f0e89cf2893ebed6db9ec50155c33ef05795",
+    "wia-uuid": "e7f097c6a69153410c622e3c4176dfa88b8377c0e814e56579b7e015aefc2b7c",
+    "wmcodecdspuuid": "cb730b92932ca04ec905f40fb88e448dc6d619e85db302e57bed2f0a490a13d0",
+}
+WINE_HEADERS = {
+    "libc/include/any-windows-any/" + name + ".h" for name in (
+        "amaudio", "d2dbasetypes", "d3d10_1shader", "d3d10misc", "d3d11shader", "d3d9",
+        "d3d9caps", "d3d9types", "ddraw", "dsound", "propkey", "uiautomation", "uiautomationcoreapi", "wia")
+}
+
+
+def guid_references(manifests, arch):
+    refs = []
+    for _, records in manifests:
+        names = [name for name, _, _, flags in records if flags == 4]
+        headers = sorted(WINE_HEADERS.intersection(names))
+        if headers:
+            refs.append([records[0][0], sum(n.endswith(".c") for n in names), headers])
+    refs.sort()
+    if sha(json.dumps(refs, separators=(",", ":")).encode()) != GUID_REFERENCES[arch]:
+        raise RuntimeError("Wine header compilation units changed")
+    return refs
+
+
+def constant_digest(values):
+    return sha(b"".join(bytes([len(value)]) + value for value in sorted(values)))
+
+
+def guid_observation(cache, manifests, arch, binary):
+    spec = importlib.util.spec_from_file_location("guid", Path(__file__).with_name("verify-z3-windows-guid-exclusion.py"))
+    guid = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guid)
+    refs = guid_references(manifests, arch)
+    units = {}
+    constants = set()
+    for stem, pin in GUID_VALUES.items():
+        paths = list((cache / "o").glob(f"*/{stem}.obj"))
+        if (len(paths) != 1 or not paths[0].is_file() or paths[0].is_symlink()
+                or paths[0].parent.is_symlink() or (cache / "o").is_symlink()):
+            raise RuntimeError(f"Expected one regular cached GUID object for {stem}")
+        obj = paths[0].read_bytes()
+        values = guid.coff_constants(obj, guid.TARGETS[arch][1], manyan_debug=GUID_DEBUG[arch])
+        if constant_digest(values) != pin:
+            raise RuntimeError(f"GUID constants changed for {stem}")
+        units[stem] = {"objectSha256": sha(obj), "values": len(values), "valuesSha256": pin}
+        constants.update(values)
+    guid.verify_excluded(binary, constants)
+    return {"references": refs, "units": units, "nonzeroValues": len(constants),
+            "valuesSha256": constant_digest(constants), "executableSha256": sha(binary)}
+
+
 def run_build(work, evidence, arch, variant, root, original, replacement, initial):
     selected = original if variant == "original" else replacement
     header = root / HEADER
@@ -188,6 +251,7 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
             raise RuntimeError("No exact executable result; see build log and raw manifests")
         check_observation(entries, len(selected))
         report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
+        report["guidExclusion"] = guid_observation(caches["ZIG_GLOBAL_CACHE_DIR"], manifests, arch, data)
     except RuntimeError as error:
         report.update(outcome="build-or-verification-failed", validationError=str(error))
         raise

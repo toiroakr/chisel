@@ -8,6 +8,7 @@ constants may occur in the pinned executable. This is an exclusion check,
 not a general license determination or proof about unrelated cache inputs.
 """
 import argparse
+import hashlib
 import pathlib
 import struct
 import subprocess
@@ -19,7 +20,7 @@ GUID_SOURCES = ("amstrmid.c", "uuid.c", "strmiids.c", "dxguid.c", "wia-uuid.c", 
 TARGETS = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
 
 
-def coff_constants(data, machine):
+def coff_constants(data, machine, *, manyan_debug=None):
     actual_machine, count, _, symptr, nsym, opt_size, _ = struct.unpack_from("<HHIIIHH", data)
     if actual_machine != machine or opt_size != 0 or not count:
         raise RuntimeError("Unexpected GUID object format")
@@ -45,6 +46,7 @@ def coff_constants(data, machine):
     if len(section_lengths) != count:
         raise RuntimeError("Missing COFF section definitions")
     result = set()
+    seen_debug = False
     for index in range(count):
         offset = 20 + index * 40
         name = data[offset:offset + 8].rstrip(b"\0")
@@ -68,11 +70,22 @@ def coff_constants(data, machine):
             raise RuntimeError(f"Inconsistent GUID section size: {name!r}")
         if not ptr or ptr + size > len(data):
             raise RuntimeError(f"Unbacked nonempty GUID section: {name!r}")
+        if manyan_debug is not None:
+            if name == b".debug$S":
+                if (seen_debug or relocations or flags != 0x42300040 or size != 72
+                        or hashlib.sha256(data[ptr:ptr + size]).hexdigest() != manyan_debug):
+                    raise RuntimeError("Unexpected Manyan CodeView section")
+                seen_debug = True
+                continue
+            if flags != 0x40301040:
+                raise RuntimeError("Unexpected Manyan constant flags")
         if not name.startswith(b".rdata$") or size not in (16, 20) or relocations or not flags & 0x40 or flags & 0x20:
             raise RuntimeError(f"GUID object unexpectedly contains other code/data: {name!r}")
         constant = data[ptr:ptr + size]
         if any(constant):
             result.add(constant)
+    if manyan_debug is not None and not seen_debug:
+        raise RuntimeError("Missing Manyan CodeView section")
     if not result:
         raise RuntimeError("No GUID/property-key constants found")
     return result

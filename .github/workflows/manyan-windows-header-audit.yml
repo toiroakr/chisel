@@ -8,6 +8,7 @@ on:
       - "scripts/manyan_header_audit.py"
       - "scripts/test_manyan_header_audit.py"
       - "scripts/observe-manyan-stdarg.py"
+      - "scripts/verify-z3-windows-guid-exclusion.py"
       - "scripts/test_manyan_stdarg_observation.py"
       - "licenses/zig-0.17.1-manyan-headers.txt"
       - "licenses/zig-0.17.1-manyan-mingw-references.txt"
