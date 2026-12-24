@@ -170,7 +170,7 @@ interface Node<State, Command> {
   readonly depth: number;
 }
 
-const show = (value: unknown) => Object.is(value, -0) ? "-0" :
+export const show = (value: unknown) => Object.is(value, -0) ? "-0" :
   JSON.stringify(value, (_key, item) => typeof item === "bigint" ? `${item}n` :
     Object.is(item, -0) ? "-0" : typeof item === "number" && !Number.isFinite(item) ? String(item) :
       typeof item === "symbol" ? String(item) : typeof item === "function" ? Function.prototype.toString.call(item) :
@@ -208,7 +208,7 @@ const cut = (text: string, limit: number) => {
 };
 
 // A key that does not depend on the order fields were written in, since two states `deepEqual` takes as one may differ in it.
-const bucketOf = (value: unknown) => JSON.stringify(value, (_key, item) => {
+export const bucketOf = (value: unknown) => JSON.stringify(value, (_key, item) => {
   if (typeof item === "bigint") return `${item}n`;
   return item !== null && typeof item === "object" && !Array.isArray(item) && Object.getPrototypeOf(item) === Object.prototype
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0))

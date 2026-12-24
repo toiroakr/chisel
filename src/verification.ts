@@ -40,6 +40,8 @@ export { itfTraceOfTla } from "./tla-itf.js";
 export type { TlaItfTrace, TlaTraceStep } from "./tla-itf.js";
 export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
 export { replayMachine } from "./replay.js";
+export { checkRecovery } from "./recovery.js";
+export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields } from "./recovery.js";
 export { verificationEvidence, compareTrust } from "./evidence.js";
 export type { VerificationSource, TrustEntry, EvidenceReport } from "./evidence.js";
 export { runMachineOutcomes } from "./machine.js";
