@@ -219,11 +219,11 @@ def header_supplement(root):
             raise RuntimeError(f"Changed Manyan supplement input: {path}")
         return data
 
-    index = pinned("docs/audit/windows-manyan-observed-header-comments.txt",
+    index = pinned("licenses/zig-0.17.1-manyan-headers.txt",
                    "78488d88f3850b721e7d26fdc4614f2c9caa56c3f31e94f08c765eb025c27cc4")
     mingw = pinned("licenses/mingw-w64.txt",
                    "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f")
-    referenced = pinned("docs/audit/mingw-w64-referenced-notices.txt",
+    referenced = pinned("licenses/zig-0.17.1-manyan-mingw-references.txt",
                         "69cfd07af026df28d20298a85da2ec0349aed469bb017e9af91f76e75a976a01")
     llvm = pinned("licenses/zig-libcxx.txt",
                   "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b")

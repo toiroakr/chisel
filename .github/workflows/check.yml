@@ -111,7 +111,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/manyan-zig"
           "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
           ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit" --replica "${{ matrix.replica }}" --header-audit-dir "$RUNNER_TEMP/manyan-header-audit"
-          python3 scripts/manyan_header_audit.py --evidence-dir "$RUNNER_TEMP/manyan-header-audit" --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA" --supplement "$RUNNER_TEMP/manyan-header-notices.txt"
+          python3 scripts/manyan_header_audit.py --evidence-dir "$RUNNER_TEMP/manyan-header-audit" --notice-file licenses/zig-0.17.1-manyan-headers.txt --expected-commit "$GITHUB_SHA" --supplement "$RUNNER_TEMP/manyan-header-notices.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

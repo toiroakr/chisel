@@ -12,9 +12,15 @@ Before Changesets runs, an offline pack checks the Chisel LICENSE and every
 tracked file under `licenses/` against the exact Git commit. After publication,
 the SBOM generator repeats the comparison on the downloaded registry bytes
 using the immutable tag. Missing, altered or extra notices stop attestation.
-Only the exact historical v0.9.0 commit has a smaller baseline of eight files.
-That release lacks the Chisel LICENSE and remains unchanged. This comparison
-checks packaging and does not establish legal completeness.
+The immutable source commits for v0.9.0 and v0.9.1 require their original
+eight and eighteen files respectively. The v0.9.0 package lacked the Chisel
+LICENSE. Later commits require all 21 notices, including the [Manyan header
+comments](../licenses/zig-0.17.1-manyan-headers.txt), [referenced MinGW-w64
+terms](../licenses/zig-0.17.1-manyan-mingw-references.txt) and [Z3 header
+supplement](../licenses/zig-0.15.2-z3-header-notices.txt). Removing any
+required file from both the source and tarball fails verification.
+The package check does not establish license completeness or change
+the separately published executable assets.
 
 After a successful run for your version, download and verify the artifact:
 

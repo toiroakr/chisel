@@ -123,12 +123,18 @@ LEGACY_NOTICES = {"licenses/" + name for name in (
     "README.md", "manyan.txt", "mingw-w64.txt", "z3.txt", "zig-libcxx.txt",
     "zig-libcxxabi.txt", "zig-libunwind.txt", "zig.txt",
 )}
-REQUIRED_NOTICES = LEGACY_NOTICES | {
+V091_COMMIT = "05dce66f49831bcd69865ad9bd4cd92c4bed3526"
+V091_NOTICES = LEGACY_NOTICES | {
     "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
     "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
     "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
     "licenses/zig-0.17.1-manyan-crt-stdarg.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
     "licenses/zig-0.17.1-manyan-musl.txt",
+}
+REQUIRED_NOTICES = V091_NOTICES | {
+    "licenses/zig-0.15.2-z3-header-notices.txt",
+    "licenses/zig-0.17.1-manyan-headers.txt",
+    "licenses/zig-0.17.1-manyan-mingw-references.txt",
 }
 
 
@@ -154,7 +160,8 @@ def tagged_notices(commit):
 
 
 def verify_notices(files, expected, commit):
-    required = LEGACY_NOTICES if commit == LEGACY_COMMIT else REQUIRED_NOTICES
+    historical = {LEGACY_COMMIT: LEGACY_NOTICES, V091_COMMIT: V091_NOTICES}
+    required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)
     if missing:
         raise ValueError(f"Missing source notices: {sorted(missing)}")

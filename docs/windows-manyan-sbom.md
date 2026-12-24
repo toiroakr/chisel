@@ -188,7 +188,7 @@ did not select a winpthreads archive member. Do not treat an observed header
 as proof that the whole file was linked, or an absent archive member as proof
 that no header content was retained. The header fingerprint is not legal clearance.
 
-The checked-in [observed comment index](audit/windows-manyan-observed-header-comments.txt)
+The checked-in [observed comment index](../licenses/zig-0.17.1-manyan-headers.txt)
 retains the exact matched comment blocks and every architecture, translation-unit
 and toolchain-relative path association from the reviewed observations. The
 read-only PR comparison checks the index against both architectures. The

@@ -105,7 +105,7 @@ jobs:
           for arch in x64 arm64; do
             cmp "header-replicas/manyan-header-evidence-a/$arch/observed-headers.json" "header-replicas/manyan-header-evidence-b/$arch/observed-headers.json"
           done
-          python scripts/manyan_header_audit.py --evidence-dir header-replicas/manyan-header-evidence-a --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA" --supplement manyan-header-notices.txt
+          python scripts/manyan_header_audit.py --evidence-dir header-replicas/manyan-header-evidence-a --notice-file licenses/zig-0.17.1-manyan-headers.txt --expected-commit "$GITHUB_SHA" --supplement manyan-header-notices.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manyan-header-supplement-attempt-${{ github.run_attempt }}
