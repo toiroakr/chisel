@@ -96,7 +96,7 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
                     "log_bytes": written, "log_sha256": hash_log.hexdigest()})
     if status != 0 or timed_out or output_limited:
         raise RuntimeError(f"Step failed: {label}")
-    if label in {"node", "node-arch", "npm", "git-head", "git-parents", "git-tree", "prepare-z3"}:
+    if label in {"node", "node-arch", "npm", "macos", "git-head", "git-parents", "git-tree", "prepare-z3"}:
         if written > 4096:
             raise RuntimeError(f"Unexpected large metadata output: {label}")
         return path.read_text(errors="replace").strip()
@@ -179,6 +179,7 @@ def execute(ticket, toolchain, results):
             if report["node_arch"] != "arm64":
                 raise ValueError("Native ARM64 Node required")
             report["npm"] = step([npm, "-v"], "npm", 30)
+            report["macos"] = step(["/usr/bin/sw_vers", "-productVersion"], "macos", 30)
             step([git, "init"], "git-init", 30)
             step([git, "config", "core.hooksPath", "/dev/null"], "git-no-hooks", 30)
             step([git, "fetch", "--no-tags", "--depth=2", f"https://github.com/{queue.REPO}.git",
@@ -200,6 +201,8 @@ def execute(ticket, toolchain, results):
                     raise ValueError("Unexpected managed Z3 path")
                 cache = home / "z3-cache"
                 observed = observe_managed_binary(binary)
+                if observed[0] != queue.Z3_ARM64_SHA256:
+                    raise ValueError("Unexpected managed Z3 hash")
                 report["z3_sha256"] = observed[0]
 
                 def binary_step(cmd, label):

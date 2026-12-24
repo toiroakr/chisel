@@ -27,6 +27,8 @@ PRINCIPAL = "chisel-mac-approver"
 NAMESPACE = "chisel-mac-ticket-v2"
 MAX_TTL = 7200
 MAX_INPUT = 16384
+# Independent of the checkout inside the guest. Review with the signed suite.
+Z3_ARM64_SHA256 = "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"
 
 
 def digest(data):
@@ -202,13 +204,19 @@ def inspect_result(ticket, directory, expected_tree):
             or not isinstance(expected_tree, str) or not re.fullmatch(SHA, expected_tree)
             or report.get("tree") != expected_tree):
         raise ValueError("Missing or inconsistent advisory result")
-    labels = ["node", "node-arch", "npm", "git-init", "git-no-hooks", "git-fetch", "git-head",
+    macos, npm = report.get("macos"), report.get("npm")
+    if (not isinstance(macos, str) or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", macos)
+            or not isinstance(npm, str) or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", npm)):
+        raise ValueError("Invalid advisory OS or npm version")
+    labels = ["node", "node-arch", "npm", "macos", "git-init", "git-no-hooks", "git-fetch", "git-head",
               "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
     if ticket["suite"] == "native-manyan-z3-macos-arm64":
         labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
         if (not isinstance(report.get("z3_sha256"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", report["z3_sha256"])):
             raise ValueError("Missing managed Z3 hash")
+        if report["z3_sha256"] != Z3_ARM64_SHA256:
+            raise ValueError("Unexpected managed Z3 hash")
     steps = report.get("steps")
     if not isinstance(steps, list) or len(steps) != len(labels):
         raise ValueError("Unexpected advisory step set")
@@ -233,6 +241,7 @@ def inspect_result(ticket, directory, expected_tree):
     previous = start
     evidence = []
     known_logs = {
+        "macos": macos.encode(), "npm": npm.encode(),
         "node": b"v26.15.1", "node-arch": b"arm64", "git-head": ticket["merge"].encode(),
         "git-parents": (ticket["base"]+" "+ticket["head"]).encode(),
         "git-tree": expected_tree.encode(),
@@ -254,11 +263,19 @@ def inspect_result(ticket, directory, expected_tree):
             raise ValueError("Advisory log hash mismatch")
         if label in known_logs and log.strip() != known_logs[label]:
             raise ValueError("Advisory metadata log differs from exact ticket")
-        evidence.append({"step": label, "bytes": len(log), "sha256": digest(log)})
+        evidence.append({"step": label, "bytes": len(log), "sha256": digest(log), "exit": 0,
+                         "started": step["started"], "finished": step["finished"]})
     validate_fresh(ticket)
     # No VM-provided prose, commands, environment or raw logs in broker stdout.
-    return {"status": "advisory-evidence-consistent", "authoritative_check": False,
-            "ticket_sha256": digest(canonical(ticket)), "steps": evidence}
+    summary = {"status": "advisory-evidence-consistent", "authoritative_check": False,
+               "ticket_sha256": digest(canonical(ticket)), "steps": evidence,
+               "suite": ticket["suite"], "head": ticket["head"], "base": ticket["base"],
+               "merge": ticket["merge"], "tree": expected_tree, "architecture": "arm64",
+               "macos": macos, "node": report["node"], "npm": npm,
+               "started": report["started"], "finished": report["finished"]}
+    if ticket["suite"] == "native-manyan-z3-macos-arm64":
+        summary["z3_sha256"] = Z3_ARM64_SHA256
+    return summary
 
 
 def current_merge(ticket):

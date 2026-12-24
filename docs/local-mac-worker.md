@@ -131,8 +131,13 @@ python3 scripts/local-mac-worker.py \
 
 The outside broker checks current refs, both persistent claims, exact ticket,
 fixed step/file set, timestamps, reported exit flags and all bounded log
-hashes. It emits only fixed labels, sizes and hashes, never log prose or
-VM-provided instructions. A compromised VM could fabricate its report/logs:
+hashes. The structured summary includes the suite, exact refs and tree, numeric macOS
+and npm versions checked against their logs, the Node version, architecture,
+timestamps, exit codes, byte counts and hashes. The full suite also checks
+the observed Z3 executable against the reviewed ARM64 pin before execution
+and again during evidence inspection. Update both trusted scripts together.
+Older reports without the macOS version step fail closed. The summary never
+relays arbitrary log prose or VM-provided instructions. A compromised VM could fabricate its report/logs:
 consistent evidence is **advisory**, not independent proof of execution or an
 authoritative GitHub check. Do not expose raw hostile logs to an agent as
 instructions. Manually sanitise evidence before posting anything publicly.
