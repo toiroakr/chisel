@@ -1,0 +1,316 @@
+import copy
+import hashlib
+import json
+import tempfile
+import importlib.util
+import pathlib
+import struct
+import sys
+import unittest
+from unittest.mock import patch
+
+import manyan_link_audit as audit
+
+spec = importlib.util.spec_from_file_location("native_sbom", pathlib.Path(__file__).with_name("manyan-native-sbom.py"))
+sbom = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sbom)
+
+
+# Exact 13 DLL names independently observed in both pinned PE files.
+DLLS = (
+    "api-ms-win-crt-convert-l1-1-0.dll",
+    "api-ms-win-crt-environment-l1-1-0.dll",
+    "api-ms-win-crt-filesystem-l1-1-0.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll",
+    "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-math-l1-1-0.dll",
+    "api-ms-win-crt-private-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "api-ms-win-crt-string-l1-1-0.dll",
+    "api-ms-win-crt-time-l1-1-0.dll",
+    "api-ms-win-crt-utility-l1-1-0.dll",
+    "kernel32.dll",
+)
+
+
+def pe_fixture(machine=0x8664):
+    data = bytearray(2048)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 64)
+    data[64:68] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", data, 68, machine, 1, 0, 0, 0, 240, 0)
+    optional = 88
+    struct.pack_into("<H", data, optional, 0x20b)
+    struct.pack_into("<II", data, optional+112+8, 0x1000, 20*(len(DLLS)+1))
+    struct.pack_into("<IIII", data, optional+240+8, 1536, 0x1000, 1536, 512)
+    cursor = 512 + 20*(len(DLLS)+1)
+    for i, dll in enumerate(DLLS):
+        name = dll.encode() + b"\0"
+        struct.pack_into("<I", data, 512+20*i+12, 0x1000+cursor-512)
+        data[cursor:cursor+len(name)] = name
+        cursor += len(name)
+    return bytes(data)
+
+
+class NativeSBOMTests(unittest.TestCase):
+    def fixture(self, arch):
+        if arch == "x64":
+            machine, suffix = 0x8664, "x86_64"
+            member, symbol, address = "foo.obj", "foo", "00000001"
+        else:
+            machine, suffix = 0xaa64, "arm64"
+            member, symbol, address = "arm.obj", "arm_entry", "00000010"
+        data = pe_fixture(machine)
+        sha = hashlib.sha256(data).hexdigest()
+        members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar"}
+        trace = (f"lld-link: Loaded libmingw32.lib({member}) for {symbol}\n"
+                 "lld-link: Loaded compiler_rt.lib(rt.obj) for bar\n").encode()
+        link_map = (f"0001:{address} {symbol} {address.zfill(16)} crt2.obj\n").encode()
+        # Independently specified canonical map row and exact empty-runtime records.
+        records = {"crt2.obj": [[f"0001:{address}", symbol, address.zfill(16)]],
+                   "compiler_rt:compiler_rt_zcu.obj": [], "zigc:zigc_zcu.obj": []}
+        runtime = {"sha256": hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                   "counts": {"crt2.obj": 1, "compiler_rt:compiler_rt_zcu.obj": 0, "zigc:zigc_zcu.obj": 0}}
+        inv = {"zigVersion": "0.17.1", "targets": {arch: {
+            f"libmingw32.lib({member})": {"trigger": symbol, "source": "libc/mingw/" + member[:-4] + ".c", "sha256": "0"*64},
+            "compiler_rt.lib(rt.obj)": {"trigger": "bar"},
+        }}, "runtime": {"mapSymbols": {arch: runtime},
+                         "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
+        evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
+                    "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
+                    "runtimeMapSymbols": runtime}
+        manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
+                    "sources": {"manyan.c": "5"*64}, "patchedManyanSha256": "6"*64,
+                    "targets": {arch: {"name": f"manyan-0.33.2-windows-{suffix}.exe", "size": len(data),
+                                       "sha256": sha, "machine": machine}}}
+        return data, sha, inv, evidence, manifest, trace, link_map
+
+    def setUp(self):
+        self.data, self.sha, self.inv, self.evidence, self.manifest, self.trace, self.map = self.fixture("x64")
+
+    def test_replica_ids_reject_copied_and_mixed_evidence(self):
+        def identity(label, nonce):
+            return {"replica": label, "execution": nonce * 32, "source": "a"*40, "run": "123", "attempt": "1"}
+        a, b = identity("a", "1"), identity("b", "2")
+        def verify(*ids, attempt="1"):
+            return sbom.verify_replicas([{"buildIdentity": value} for value in ids], "a"*40, "123", attempt)
+
+        self.assertEqual(verify(a, b), [a, b])
+        with self.assertRaises(ValueError):
+            verify(a, {**b, "attempt": "2"})
+        with self.assertRaises(ValueError):
+            verify({**a, "attempt": "2"}, {**b, "attempt": "2"})
+        rerun = [{**item, "attempt": "2"} for item in (a, b)]
+        self.assertEqual(verify(*rerun, attempt="2"), rerun)
+        for invalid in (None, "", "0", "01", 1):
+            with self.subTest(attempt=invalid), self.assertRaises(ValueError):
+                verify(a, b, attempt=invalid)
+        for wrong in (a, {**a, "replica": "b"}, None, {}, {**b, "source": "b"*40},
+                      {**b, "run": "456"}, {**b, "attempt": ""}, {**b, "execution": None}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                verify(a, wrong)
+        with self.assertRaises(ValueError):
+            verify(b, a)
+
+    def test_actual_evidence_binding(self):
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch):
+                data, sha, inv, evidence, manifest, trace, link_map = self.fixture(arch)
+                def verify(e, t=trace, m=link_map):
+                    sbom.verify_observed(arch, sha, inv, e, t, m,
+                                         audit.parse_static_members, audit.runtime_map_fingerprint)
+                verify(evidence)
+                for field in evidence:
+                    mutant = copy.deepcopy(evidence)
+                    mutant[field] = "wrong"
+                    with self.subTest(field=field), self.assertRaises(ValueError):
+                        verify(mutant)
+                # Update the claimed raw hash too: parsing must independently
+                # reject a changed trigger or map symbol, not only stale hashes.
+                changed_trace = trace.replace(b"for bar", b"for different")
+                changed_map = link_map.replace(b"crt2.obj", b"zigc:zigc_zcu.obj")
+                for t, m in ((changed_trace, link_map), (trace, changed_map)):
+                    forged = {**evidence, "traceSha256": hashlib.sha256(t).hexdigest(),
+                              "mapSha256": hashlib.sha256(m).hexdigest()}
+                    with self.assertRaises(ValueError):
+                        verify(forged, t, m)
+                doc = sbom.document(arch, data, manifest, inv, evidence, "a"*40, "2026-12-24T00:00:00Z")
+                self.assertEqual(doc["packages"][0]["name"], {
+                    "x64": "manyan-0.33.2-windows-x86_64.exe", "arm64": "manyan-0.33.2-windows-arm64.exe"}[arch])
+                self.assertEqual(doc["packages"][0]["checksums"][0]["checksumValue"], sha)
+                self.assertIn("/" + arch + "/", doc["documentNamespace"])
+                self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
+                self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
+                target = manifest["targets"][arch]
+                self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_raw_manifest_and_exact_candidate_set(self):
+        manifest = copy.deepcopy(self.manifest)
+        arm = self.fixture("arm64")[4]
+        manifest["targets"].update(arm["targets"])
+        raw = json.dumps(manifest)
+        self.assertEqual(sbom.load_manifest(raw), manifest)
+        self.assertEqual(sbom.load_manifest((sbom.ROOT / "src/manyan-windows.json").read_text())["version"], "0.33.2")
+        with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
+            sbom.load_manifest(raw.replace('"x64":', '"x64": {}, "x64":', 1))
+        with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
+            sbom.load_manifest(raw.replace('"machine":', '"machine": 0, "machine":', 1))
+        wrong = copy.deepcopy(manifest)
+        wrong["targets"]["arm64"]["name"] = wrong["targets"]["x64"]["name"]
+        with self.assertRaisesRegex(ValueError, "asset name"):
+            sbom.load_manifest(json.dumps(wrong))
+        wrong = copy.deepcopy(manifest)
+        wrong["targets"]["arm64"]["machine"] = 34404
+        with self.assertRaisesRegex(ValueError, "machine"):
+            sbom.load_manifest(json.dumps(wrong))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            x = root / manifest["targets"]["x64"]["name"]
+            a = root / manifest["targets"]["arm64"]["name"]
+            x.write_bytes(self.data)
+            with self.assertRaises(ValueError):
+                sbom.check_candidate(root, manifest)
+            a.write_bytes(self.fixture("arm64")[0])
+            sbom.check_candidate(root, manifest)
+            a.unlink()
+            a.symlink_to(x)
+            with self.assertRaises(ValueError):
+                sbom.check_candidate(root, manifest)
+
+    def test_static_and_external_relationships(self):
+        doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        self.assertEqual(doc["spdxVersion"], "SPDX-2.3")
+        self.assertEqual(doc["packages"][0]["checksums"], [{"algorithm": "SHA256", "checksumValue": self.sha}])
+        self.assertEqual(doc["packages"][0]["packageVerificationCode"]["packageVerificationCodeValue"],
+                         hashlib.sha1(hashlib.sha1(self.data).hexdigest().encode()).hexdigest())
+        self.assertIn("manyan-header-notices.txt", doc["comment"])
+        self.assertIn("dfe5b3722cda62a4fc1018bf4e3df19c333e78037d2289f3b34fe643146eff9c", doc["comment"])
+        self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
+        binary = "SPDXRef-Binary"
+        self.assertEqual(doc["SPDXID"], "SPDXRef-DOCUMENT")
+        self.assertEqual(doc["documentDescribes"], [binary])
+        self.assertCountEqual([p["SPDXID"] for p in doc["packages"]],
+                              [binary, "SPDXRef-Manyan", "SPDXRef-MinGW", "SPDXRef-ZigRuntime"] + [f"SPDXRef-External-{i}" for i in range(13)])
+        self.assertEqual([f["SPDXID"] for f in doc["files"]], ["SPDXRef-Executable"])
+        self.assertCountEqual(
+            [(r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
+             for r in doc["relationships"]],
+            [("SPDXRef-DOCUMENT", "DESCRIBES", binary),
+             (binary, "CONTAINS", "SPDXRef-Executable"),
+             (binary, "GENERATED_FROM", "SPDXRef-Manyan"),
+             (binary, "STATIC_LINK", "SPDXRef-MinGW"),
+             (binary, "STATIC_LINK", "SPDXRef-ZigRuntime"),
+             ] + [(binary, "DYNAMIC_LINK", f"SPDXRef-External-{i}") for i in range(13)],
+        )
+        self.assertEqual(doc["packages"][2]["licenseConcluded"], "NOASSERTION")
+        self.assertNotIn("versionInfo", doc["packages"][2])
+        self.assertEqual(doc["packages"][-1]["licenseConcluded"], "NOASSERTION")
+        self.assertNotIn("versionInfo", doc["packages"][-1])
+
+    def test_bad_hash_and_import_fail_closed(self):
+        with self.assertRaises(ValueError):
+            sbom.document("x64", self.data+b"!", self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        same_size = self.data[:-1] + bytes([self.data[-1] ^ 1])
+        with self.assertRaisesRegex(ValueError, "size/hash"):
+            sbom.document("x64", same_size, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        modified = bytearray(self.data)
+        first = 512 + 20*(len(DLLS)+1)
+        modified[first:first+12] = b"not-win.dll\0"
+        with self.assertRaises(ValueError):
+            sbom.system_imports(modified, 0x8664)
+        modified = bytearray(self.data)
+        struct.pack_into("<II", modified, 88+112+13*8, 0x1000, 32)
+        with self.assertRaisesRegex(ValueError, "delay imports"):
+            sbom.system_imports(modified, 0x8664)
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            sbom.system_imports(self.data, 0xaa64)
+
+
+    def test_signed_predicate_exactness(self):
+        doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        result = [{"verificationResult": {"statement": {
+            "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
+            "subject": [{"digest": {"sha256": self.sha}}]}}}]
+        sbom.verify_predicate(result, doc, self.sha)
+        for invalid in (None, [], "SPDX-2.3", {}, {"spdxVersion": "SPDX-2.2"}):
+            matching = copy.deepcopy(result)
+            matching[0]["verificationResult"]["statement"]["predicate"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "SPDX-2.3"):
+                sbom.verify_predicate(matching, invalid, self.sha)
+        for extra_sha in (self.sha, "0"*64):
+            extra = copy.deepcopy(result)
+            extra[0]["verificationResult"]["statement"]["subject"].append({"digest": {"sha256": extra_sha}})
+            with self.subTest(extra_sha=extra_sha), self.assertRaisesRegex(ValueError, "subject SHA256"):
+                sbom.verify_predicate(extra, doc, self.sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            statement = result[0]["verificationResult"]["statement"]
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, doc, self.sha)
+        wrong = copy.deepcopy(result)
+        wrong[0]["verificationResult"]["statement"]["predicate"]["comment"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "exact SPDX"):
+            sbom.verify_predicate(wrong, doc, self.sha)
+        with self.assertRaisesRegex(ValueError, "subject SHA256"):
+            sbom.verify_predicate(result, doc, "0"*64)
+        for malformed in ([], [None], [{"verificationResult": None}], [{"verificationResult": {"statement": None}}]):
+            with self.assertRaisesRegex(ValueError, "exact SPDX"):
+                sbom.verify_predicate(malformed, doc, self.sha)
+
+    def test_reject_ambiguous_verified_or_local_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            binary, spdx, verified = (root / name for name in ("binary", "spdx", "verified"))
+            binary.write_bytes(self.data)
+            doc = '{"spdxVersion":"SPDX-2.3"}'
+            ambiguous = '{"spdxVersion":"SPDX-2.2","spdxVersion":"SPDX-2.3"}'
+            statement = {"predicateType": "https://spdx.dev/Document/v2.3",
+                         "predicate": json.loads(doc), "subject": [{"digest": {"sha256": self.sha}}]}
+            result = json.dumps([{"verificationResult": {"statement": statement}}], separators=(",", ":"))
+            args = ["sbom", "verify-predicate", "--binary", str(binary),
+                    "--spdx", str(spdx), "--verification", str(verified)]
+            with patch.object(sys, "argv", args):
+                spdx.write_text(doc)
+                verified.write_text(result)
+                sbom.main()
+                for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
+                    spdx.write_text(local)
+                    verified.write_text(report)
+                    with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                        sbom.main()
+
+    def test_validated_artifact_regeneration(self):
+        doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        raw = (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "fixture.json"
+            path.write_bytes(raw)
+            created, validated = sbom.read_validated(path)
+            self.assertEqual(created, "2026-12-24T00:00:00Z")
+            sbom.require_validated_exact(validated, doc)
+            for field in ("comment", "documentNamespace"):
+                forged = {**doc, field: "forged"}
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    sbom.require_validated_exact(validated, forged)
+            path.write_bytes(b" " * (1024 * 1024 + 1))
+            with self.assertRaises(ValueError):
+                sbom.read_validated(path)
+            path.unlink()
+            target = pathlib.Path(tmp) / "real"
+            target.write_bytes(raw)
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                sbom.read_validated(path)
+
+
+def write_schema_fixtures(out):
+    out.mkdir(parents=True, exist_ok=False)
+    for arch in ("x64", "arm64"):
+        data, _, inv, evidence, manifest, _, _ = NativeSBOMTests().fixture(arch)
+        doc = sbom.document(arch, data, manifest, inv, evidence, "a"*40, "2026-12-24T00:00:00Z")
+        (out / (arch + ".spdx.json")).write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

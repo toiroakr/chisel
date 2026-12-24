@@ -1,0 +1,196 @@
+"""Read-only two-build stdarg counterfactual in a disposable Zig 0.17.1 venv.
+
+An identical executable is evidence for this pinned build, not legal clearance.
+No experimental candidate is supplied to a publisher or uploaded.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tarfile
+
+HEADER = "libc/include/any-windows-any/stdarg.h"
+LLVM_HEADER = "include/stdarg.h"
+ORIGINAL = (4456, "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b")
+REPLACEMENT = (2497, "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef")
+CACHE_SOURCE = "b4bd804eeb36681da5256ca7fea487267e84f71c3d7280e7459a0cbc0a7acf94"
+FILE = struct.Struct("<QQq16sB")
+# Independently observed in four clean local cross-builds (both arches).
+REVIEWED_RECORDS = {
+    4456: (189, "3604edf3dd94a926ded41727b6ace962"),
+    2497: (189, "330f52a3f70034ed545aaa01393382c8"),
+}
+MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "src/manyan-windows.json").read_text())
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def inventory(root):
+    result = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise RuntimeError(f"Unexpected symlink in disposable library: {path}")
+        if path.is_file():
+            result[path.relative_to(root).as_posix()] = sha(path.read_bytes())
+    return result
+
+
+def assert_inventory(before, after, replacement):
+    expected = dict(before)
+    if expected.get(HEADER) != ORIGINAL[1]:
+        raise RuntimeError("Unknown original header")
+    expected[HEADER] = sha(replacement)
+    if after != expected:
+        raise RuntimeError("Unexpected library mutation")
+
+
+def parse_manifest(data):
+    """0.17.1 std/Build/Cache.zig File, Linux x64 little-endian.
+
+    File's align(1) fields are size, inode, mtime, digest, flags and
+    NUL-terminated relative path. A final zero terminates the manifest.
+    Empty files are incomplete cache entries, not evidence.
+    """
+    if not data:
+        return []
+    records = []
+    offset = 0
+    while offset + 1 < len(data):
+        if offset + FILE.size >= len(data):
+            raise ValueError("Truncated cache manifest")
+        size, _, _, digest, flags = FILE.unpack_from(data, offset)
+        start = offset + FILE.size
+        end = data.index(b"\x00", start)
+        # Prefix index 1 (flags=4) is the Zig lib root in observed manifests.
+        path = data[start:end].decode("utf-8")
+        records.append((path, size, digest.hex(), flags))
+        offset = end + 1
+    if offset + 1 != len(data) or data[offset] != 0:
+        raise ValueError("Missing manifest terminator")
+    return records
+
+
+def inspect_caches(caches, output):
+    entries = []
+    with tarfile.open(output / "cache-manifests.tar.gz", "w:gz") as archive:
+        for label, cache in caches.items():
+            for path in sorted((cache / "h").iterdir()):
+                if not path.is_file() or path.is_symlink():
+                    raise RuntimeError(f"Invalid manifest entry: {path}")
+                archive.add(path, arcname=f"{label}/{path.name}")
+                selected = [(size, digest) for name, size, digest, flags in parse_manifest(path.read_bytes())
+                            if name == HEADER and flags == 4]
+                for size, digest in selected:
+                    entries.append({"cache": label, "manifest": path.name, "size": size, "digest": digest})
+    return entries
+
+
+def check_observation(entries, expected_size):
+    observed = {entry["size"] for entry in entries}
+    expected_count, expected_digest = REVIEWED_RECORDS[expected_size]
+    if observed != {expected_size}:
+        raise RuntimeError(f"Missing or mixed Windows stdarg evidence: {observed}")
+    if len(entries) != expected_count or len({(entry["cache"], entry["manifest"]) for entry in entries}) != expected_count:
+        raise RuntimeError("Windows stdarg manifest count changed")
+    if {entry["digest"] for entry in entries} != {expected_digest}:
+        raise RuntimeError("Unexpected manifest digest for Windows stdarg")
+
+
+def run_build(work, evidence, arch, variant, root, original, replacement, initial):
+    selected = original if variant == "original" else replacement
+    header = root / HEADER
+    header.write_bytes(selected)
+    assert_inventory(initial, inventory(root), selected)
+    folder = work / variant
+    out = evidence / variant
+    folder.mkdir()
+    out.mkdir()
+    caches = {name: folder / location for name, location in
+              (("ZIG_GLOBAL_CACHE_DIR", "global"), ("ZIG_LOCAL_CACHE_DIR", "local"))}
+    for path in caches.values():
+        path.mkdir()
+    env = dict(os.environ, **{name: str(path) for name, path in caches.items()})
+    builder = Path(__file__).with_name("build-manyan-windows.py")
+    destination = folder / "candidate"
+    with (out / "build.log").open("wb") as log:
+        result = subprocess.run([sys.executable, str(builder), "--arch", arch, "--out-dir", str(destination)],
+                                env=env, stdout=log, stderr=subprocess.STDOUT, check=False)
+    assert_inventory(initial, inventory(root), selected)
+    target = MANIFEST["targets"][arch]
+    exe = destination / target["name"]
+    report = {"variant": variant, "arch": arch, "exitCode": result.returncode,
+              "headerBytes": len(selected), "headerSha256": sha(selected),
+              "unchangedLibraryFiles": len(initial) - 1, "expectedSize": target["size"],
+              "expectedSha256": target["sha256"], "sourceCommit": os.environ.get("GITHUB_SHA"),
+              "sourceRef": os.environ.get("GITHUB_REF"), "event": os.environ.get("GITHUB_EVENT_NAME"),
+              "runId": os.environ.get("GITHUB_RUN_ID"), "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT")}
+    if exe.is_file():
+        data = exe.read_bytes()
+        report.update({"bytes": len(data), "sha256": sha(data)})
+        exe.unlink()  # never retain an experimental executable in evidence
+    report["outcome"] = ("exact-byte-match" if result.returncode == 0 and
+                         (report.get("bytes"), report.get("sha256")) == (target["size"], target["sha256"])
+                         else "build-or-verification-failed")
+    entries = inspect_caches(caches, out)
+    report["manifestCount"] = len({(entry["cache"], entry["manifest"]) for entry in entries})
+    report["manifestWindowsStdargSizes"] = sorted({entry["size"] for entry in entries})
+    (out / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
+    (out / "windows-stdarg-records.json").write_text(json.dumps(entries, indent=2) + "\n")
+    print(json.dumps(report, indent=2), flush=True)
+    if report["outcome"] != "exact-byte-match":
+        raise RuntimeError("No exact executable result; see build log and raw manifests")
+    check_observation(entries, len(selected))
+
+
+def require_separate_directories(work, out):
+    if out.is_relative_to(work) or work.is_relative_to(out):
+        raise RuntimeError("Evidence directory must be separate from build cache and candidates")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arch", choices=["x64", "arm64"], required=True)
+    parser.add_argument("--work-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    args = parser.parse_args()
+    work = args.work_dir.resolve()
+    out = args.out_dir.resolve()
+    if (sys.prefix == sys.base_prefix or not Path(sys.prefix).resolve().is_relative_to(work)
+            or os.environ.get("CHISEL_MANYAN_STDARG_EXPERIMENT") != "disposable-candidate-only"
+            or os.environ.get("GITHUB_EVENT_NAME") == "push"
+            or not sys.platform.startswith("linux") or os.uname().machine != "x86_64"):
+        raise RuntimeError("Require a disposable Linux x64 venv and advisory event")
+    require_separate_directories(work, out)
+    out.mkdir(parents=True, exist_ok=False)
+    spec = importlib.util.find_spec("ziglang")
+    if not spec or not spec.submodule_search_locations:
+        raise RuntimeError("Missing pinned Zig installation")
+    root = (Path(next(iter(spec.submodule_search_locations))) / "lib").resolve()
+    if not root.is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError("Unexpected toolchain path")
+    if subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip() != "0.17.1":
+        raise RuntimeError("Expected Zig 0.17.1")
+    original = (root / HEADER).read_bytes()
+    replacement = (root / LLVM_HEADER).read_bytes()
+    if ((len(original), sha(original)) != ORIGINAL or (len(replacement), sha(replacement)) != REPLACEMENT
+            or sha((root / "std/Build/Cache.zig").read_bytes()) != CACHE_SOURCE):
+        raise RuntimeError("Unknown header or binary cache source")
+    initial = inventory(root)
+    try:
+        for variant in ("original", "llvm-header"):
+            run_build(work, out, args.arch, variant, root, original, replacement, initial)
+    finally:
+        (root / HEADER).write_bytes(original)
+        if inventory(root) != initial:
+            raise RuntimeError("Disposable library restoration mismatch")
+
+
+if __name__ == "__main__":
+    main()

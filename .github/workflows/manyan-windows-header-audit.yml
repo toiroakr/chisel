@@ -1,0 +1,133 @@
+name: Windows Manyan header audit (candidate evidence only)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/manyan-windows-header-audit.yml"
+      - "scripts/build-manyan-windows.py"
+      - "scripts/manyan_header_audit.py"
+      - "scripts/test_manyan_header_audit.py"
+      - "scripts/observe-manyan-stdarg.py"
+      - "scripts/test_manyan_stdarg_observation.py"
+      - "docs/audit/windows-manyan-observed-header-comments.txt"
+      - "licenses/mingw-w64.txt"
+      - "licenses/zig-libcxx.txt"
+      - "scripts/zig-requirements.txt"
+      - "src/manyan-windows.json"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Observe exact Manyan headers (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install hash-locked build tool
+        run: |
+          python -m venv "$RUNNER_TEMP/manyan-zig"
+          "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
+      - name: Test dependency parser
+        run: python -m unittest discover -s scripts -p test_manyan_header_audit.py
+      - name: Build exact candidate and capture preprocessor dependencies
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-cache"
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-cache"
+          "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --arch "$ARCH" --out-dir dist-manyan --header-audit-dir evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: manyan-header-audit-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+      # Keep attempt-specific raw evidence above. Use a separate successful
+      # observation alias for the comparison, including single-job retries.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-header-reviewed-${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: error
+          overwrite: true # Ephemeral successful observation only
+          retention-days: 30
+
+  compare:
+    name: Verify the checked-in observed comment index
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-header-reviewed-x64
+          path: evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-header-reviewed-arm64
+          path: evidence
+      - run: python scripts/manyan_header_audit.py --evidence-dir evidence --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA" --supplement manyan-header-notices.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-header-supplement
+          path: manyan-header-notices.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  stdarg:
+    name: Compare clean Manyan stdarg variants (${{ matrix.arch }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install disposable hash-locked toolchain
+        run: |
+          mkdir "$RUNNER_TEMP/manyan-stdarg"
+          python -m venv "$RUNNER_TEMP/manyan-stdarg/venv"
+          "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
+      - name: Test manifest and mutation gates
+        run: python -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
+      - name: Compare clean baseline and LLVM-header build
+        env:
+          ARCH: ${{ matrix.arch }}
+          CHISEL_MANYAN_STDARG_EXPERIMENT: disposable-candidate-only
+        run: |
+          "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" scripts/observe-manyan-stdarg.py --arch "$ARCH" --work-dir "$RUNNER_TEMP/manyan-stdarg" --out-dir stdarg-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: manyan-stdarg-observation-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: stdarg-evidence/
+          if-no-files-found: error
+          retention-days: 30

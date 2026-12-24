@@ -170,7 +170,7 @@ def capture_original_driver(command, work, target, output_dir):
     return result.stdout.decode("utf-8")
 
 
-def audit_link(driver_log, work, original, target, output_dir, verify):
+def audit_link(driver_log, work, original, target, output_dir, verify, *, build_identity=None):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     version = subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip()
     if version != INVENTORY["zigVersion"]:
@@ -212,6 +212,8 @@ def audit_link(driver_log, work, original, target, output_dir, verify):
         "selectedStaticMembers": actual,
         "runtimeMapSymbols": runtime_symbols,
     }
+    if build_identity is not None:
+        evidence["buildIdentity"] = build_identity
     (directory / "selected.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
     print(f"{arch}: audited {len(actual)} selected static archive members; exact executable and source pins verified")
 
