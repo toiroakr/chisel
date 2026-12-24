@@ -69,11 +69,19 @@ class NativeSBOMTests(unittest.TestCase):
         def identity(label, nonce):
             return {"replica": label, "execution": nonce * 32, "source": "a"*40, "run": "123", "attempt": "1"}
         a, b = identity("a", "1"), identity("b", "2")
-        def verify(*ids):
-            return sbom.verify_replicas([{"buildIdentity": value} for value in ids], "a"*40, "123")
+        def verify(*ids, attempt="1"):
+            return sbom.verify_replicas([{"buildIdentity": value} for value in ids], "a"*40, "123", attempt)
 
         self.assertEqual(verify(a, b), [a, b])
-        self.assertEqual(verify(a, {**b, "attempt": "2"})[0], a)
+        with self.assertRaises(ValueError):
+            verify(a, {**b, "attempt": "2"})
+        with self.assertRaises(ValueError):
+            verify({**a, "attempt": "2"}, {**b, "attempt": "2"})
+        rerun = [{**item, "attempt": "2"} for item in (a, b)]
+        self.assertEqual(verify(*rerun, attempt="2"), rerun)
+        for invalid in (None, "", "0", "01", 1):
+            with self.subTest(attempt=invalid), self.assertRaises(ValueError):
+                verify(a, b, attempt=invalid)
         for wrong in (a, {**a, "replica": "b"}, None, {}, {**b, "source": "b"*40},
                       {**b, "run": "456"}, {**b, "attempt": ""}, {**b, "execution": None}):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):

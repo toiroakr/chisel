@@ -170,14 +170,16 @@ def verify_predicate(results, expected, subject_sha):
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 
 
-def verify_replicas(records, source, run):
+def verify_replicas(records, source, run, attempt):
     identities = [record.get("buildIdentity") for record in records]
     if len(identities) != 2 or not isinstance(run, str) or not re.fullmatch(r"[1-9][0-9]*", run):
         raise ValueError("Expected two build identities from one workflow run")
+    if not isinstance(attempt, str) or not re.fullmatch(r"[1-9][0-9]*", attempt):
+        raise ValueError("Expected current workflow attempt")
     for label, value in zip(("a", "b"), identities):
         if (not isinstance(value, dict) or set(value) != {"replica", "execution", "source", "run", "attempt"}
                 or value["replica"] != label or value["run"] != run or value["source"] != source
-                or not isinstance(value["attempt"], str) or not re.fullmatch(r"[1-9][0-9]*", value["attempt"])
+                or value["attempt"] != attempt
                 or not isinstance(value["execution"], str) or not re.fullmatch(r"[0-9a-f]{32}", value["execution"])):
             raise ValueError("Missing or mismatched build identity")
     if identities[0]["execution"] == identities[1]["execution"]:
@@ -253,7 +255,8 @@ def main():
             verified.append(evidence)
         if args.audit_a.resolve() == args.audit_b.resolve():
             raise ValueError("Independent audit replica directories required")
-        identities = verify_replicas(verified, args.commit, os.environ.get("GITHUB_RUN_ID"))
+        identities = verify_replicas(verified, args.commit, os.environ.get("GITHUB_RUN_ID"),
+                                     os.environ.get("GITHUB_RUN_ATTEMPT"))
         if executions is not None and executions != identities:
             raise ValueError("Architecture evidence came from different executions")
         executions = identities

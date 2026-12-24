@@ -178,8 +178,9 @@ asset and does not change the downloader pins.
 Each CI replica records one random execution identifier across both architectures
 along with its matrix label, workflow run, attempt and source commit. The signed
 inventory records both identities. The check rejects copied evidence, swapped
-labels, mixed architectures and foreign runs. A retried job can have a later
-attempt number. These records detect assembly mistakes and depend on the
+labels, mixed architectures and foreign runs or attempts. When rerunning
+the SBOM job, rerun the full workflow so both build replicas come from
+that same attempt. These records detect assembly mistakes and depend on the
 integrity of the build workflow. Failed header diagnostics are retained for
 seven days in separate per-replica, per-attempt artifacts.
 

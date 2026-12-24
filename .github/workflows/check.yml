@@ -134,6 +134,7 @@ jobs:
         with:
           name: manyan-windows-verified
           path: dist-manyan/*.exe
+          overwrite: true # replace only the temporary CI output on full reruns
           if-no-files-found: error
           retention-days: 7
 
