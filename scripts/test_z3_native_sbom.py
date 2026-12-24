@@ -109,8 +109,10 @@ class NativeSBOM(unittest.TestCase):
                         sbom.document(b"changed", *args[1:])
                     with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
                         sbom.document(binary, "arm64" if arch == "x64" else "x64", *args[2:])
-                    with self.assertRaisesRegex(ValueError, "unexpected system DLL"):
-                        sbom.document(binary, arch, ["private.dll"], *args[3:])
+                    for imports in ([], ["private.dll"], ["kernel32.dll", "kernel32.dll"],
+                                    ["kernel32.dll", "advapi32.dll"]):
+                        with self.subTest(imports=imports), self.assertRaisesRegex(ValueError, "unexpected system DLL"):
+                            sbom.document(binary, arch, imports, *args[3:])
 
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
@@ -119,6 +121,11 @@ class NativeSBOM(unittest.TestCase):
             "predicateType": "https://spdx.dev/Document/v2.3", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
         sbom.verify_predicate(result, expected, sha)
         statement = result[0]["verificationResult"]["statement"]
+        for extra in ("b"*64, sha):
+            subjects = [*statement["subject"], {"digest": {"sha256": extra}}]
+            wrong = [{"verificationResult": {"statement": {**statement, "subject": subjects}}}]
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "subject SHA256"):
+                sbom.verify_predicate(wrong, expected, sha)
         for changed in ({**expected, "extra": True}, {**expected, "comment": "altered"}):
             wrong = [{"verificationResult": {"statement": {**statement, "predicate": changed}}}]
             with self.subTest(predicate=changed), self.assertRaisesRegex(ValueError, "exact SPDX document"):
