@@ -208,10 +208,25 @@ that same attempt. These records detect assembly mistakes and depend on the
 integrity of the build workflow. Failed header diagnostics are retained for
 seven days in separate per-replica, per-attempt artifacts.
 
+### Retrieve evidence from a specific publication attempt
+
+Record the successful publication workflow run ID, its attempt number N and
+its full source commit. Select that attempt in the Actions job history and
+check that both builds, comparison, native tests and attestation succeeded.
+Download `manyan-native-sbom-attempt-N` from that run for the two SPDX
+documents and verification results. The corresponding build inputs are
+`manyan-publication-{a,b}-attempt-N`, `manyan-link-evidence-{a,b}-attempt-N`
+and `manyan-header-evidence-{a,b}-attempt-N` (one per replica). The comparison
+also saves `manyan-publication-candidate-attempt-N`,
+`manyan-validated-sbom-attempt-N` and `manyan-header-supplement-attempt-N`.
+Check both identities embedded in the verified SPDX document against that
+run, attempt and commit. Archive the evidence before the 90-day retention
+period expires. A later attempt of the same run uses separate artifacts.
+
 ### Supplemental header notices for review
 
-Both the header audit and the publication comparison produce the
-`manyan-header-supplement` Actions artifact. Compare the SHA-256 of
+The standalone header audit produces `manyan-header-supplement` and the
+publication comparison produces `manyan-header-supplement-attempt-N`. Compare the SHA-256 of
 `manyan-header-notices.txt` with `headerSupplement.sha256` in the verified
 SPDX comment. Both architectures reference the same file. It includes
 the pinned MinGW-w64 COPYING text, the referenced upstream DISCLAIMER,
