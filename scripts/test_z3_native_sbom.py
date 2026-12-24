@@ -51,6 +51,27 @@ class NativeSBOM(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "independent audited pin"):
                         sbom.verify_notice_assets(missing, pins)
 
+    def assert_dependency_graph(self, result):
+        root = "SPDXRef-Binary"
+        self.assertEqual(result["SPDXID"], "SPDXRef-DOCUMENT")
+        self.assertEqual(result["documentDescribes"], [root])
+        self.assertEqual([f["SPDXID"] for f in result["files"]], ["SPDXRef-Executable"])
+        tools = ["SPDXRef-ZigToolchain", "SPDXRef-CMake", "SPDXRef-Ninja"]
+        dlls = {"SPDXRef-SystemDLL-0": "advapi32.dll", "SPDXRef-SystemDLL-1": "kernel32.dll"}
+        self.assertCountEqual([p["SPDXID"] for p in result["packages"]],
+                              [root, "SPDXRef-Z3Source", *tools, *dlls])
+        self.assertEqual({p["SPDXID"]: p["name"] for p in result["packages"] if p["SPDXID"] in dlls}, dlls)
+        # Build dependencies point toward the root. All other inputs point out from it.
+        self.assertCountEqual(
+            [(r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
+             for r in result["relationships"]],
+            [("SPDXRef-DOCUMENT", "DESCRIBES", root),
+             (root, "CONTAINS", "SPDXRef-Executable"),
+             (root, "GENERATED_FROM", "SPDXRef-Z3Source"),
+             *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
+             *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
+        )
+
     def test_scope_dependencies_binary_and_requirements_pin(self):
         requirements = pathlib.Path(__file__).with_name("z3-windows-build-requirements.txt").read_bytes()
         actual = hashlib.sha256(requirements).hexdigest()
@@ -64,12 +85,14 @@ class NativeSBOM(unittest.TestCase):
         ):
             with self.subTest(arch=arch):
                 with patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}):
-                    args = (binary, arch, ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", actual)
+                    args = (binary, arch, ["advapi32.dll", "kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", actual)
                     result = sbom.document(*args)
+                    self.assert_dependency_graph(result)
                     self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
                     self.assertEqual(result["files"][0]["fileName"], "./z3-5.5.0-windows-"+arch+".exe")
                     source = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Z3Source")
                     self.assertEqual(source["versionInfo"], "5.5.0")
+                    self.assertEqual(source["licenseDeclared"], "MIT")
                     self.assertEqual(source["downloadLocation"], "https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3-5.5.0-source.tar.gz")
                     self.assertEqual(source["checksums"], [{"algorithm": "SHA256", "checksumValue": "ae601820dab340a831df42f7d2f74ff13a523a2616dcec98002b0fb66db2c83d"}])
                     zig = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")
