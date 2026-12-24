@@ -1,9 +1,9 @@
 // A deliberately small, typed SMT fragment. Only supported trees are lowered;
 // a refusal or a solver failure never establishes a theorem. SMT Int is
 // mathematical (not a bitvector), so int64's bounds are explicit obligations.
-import { nodeOf } from "./model.js";
+import { nodeOf, type Node } from "./model.js";
 import { isTerm, termData } from "./rule.js";
-import type { Rule } from "./rule.js";
+import type { Rule, LinearTermData, PositionTermData } from "./rule.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { INT64_MIN, INT64_MAX } from "./exact.js";
 import { execFile } from "node:child_process";
@@ -13,8 +13,24 @@ import { localZ3, prepareZ3 } from "./z3-download.js";
 
 type Schema = { readonly kind: string; readonly [key: string]: any };
 type Kind = "integer" | "int64" | "boolean" | "text" | "null";
-type Scalar = { readonly kind: Kind; readonly text: string };
-type Value = Scalar | { readonly kind: "object"; readonly fields: ReadonlyMap<string, Value> } | { readonly kind: "array"; readonly length: string; readonly elements: readonly Value[] };
+type Presence = { readonly present?: string };
+type Scalar = Presence & { readonly kind: Kind; readonly text: string };
+type ObjectValue = Presence & {
+  readonly kind: "object";
+  readonly fields: ReadonlyMap<string, Value>;
+  // A raw object may have a key whose value is undefined. An unexpected
+  // key still fails object parsing, even when its value would be dropped.
+  readonly keys?: ReadonlyMap<string, string>;
+};
+type Value = Scalar
+  | { readonly kind: "absent"; readonly present: "false" }
+  | ObjectValue
+  | (Presence & { readonly kind: "array"; readonly length: string; readonly elements: readonly Value[] });
+const supplied = (value: ObjectValue, key: string) => value.keys?.get(key) ?? String(value.fields.has(key));
+const absent = { kind: "absent", present: "false" } as const;
+const present = (value: Value) => value.present ?? "true";
+const when = (guard: string, value: Value): Value => value.kind === "absent" || guard === "true" ? value
+  : { ...value, present: value.present === undefined ? guard : and([guard, value.present]) };
 type Plan = { readonly name: string; readonly query: string };
 type Result = { readonly status: "proved" | "undetermined"; readonly reason?: string };
 class Refusal extends Error {}
@@ -31,10 +47,12 @@ const integer = (value: number | bigint): string => {
 const range = (text: string, low: number | bigint, high: number | bigint) => and([call("<=", integer(low), text), call("<=", text, integer(high))]);
 const safe = (text: string) => range(text, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 const scalar = (kind: Kind, text: string): Scalar => ({ kind, text });
-const asScalar = (value: Value): Scalar => value.kind === "object" || value.kind === "array" ? refuse() : value;
+const asScalar = (value: Value): Scalar => value.kind === "object" || value.kind === "array" || value.kind === "absent" ? refuse() : value;
 const numeric = (value: Scalar) => value.kind === "integer" || value.kind === "int64";
 const shape = (schema: Schema): Readonly<Record<string, Schema>> => {
-  if (Object.hasOwn(schema.shape, "__proto__")) return refuse();
+  // A missing field named for an inherited member would be parsed from the prototype.
+  if (Object.hasOwn(schema.shape, "__proto__") ||
+      Object.keys(schema.shape).some(key => key in Object.prototype && schema.shape[key].kind === "optional")) return refuse();
   return schema.shape;
 };
 function arrayBound(schema: Schema): number {
@@ -59,8 +77,6 @@ function variantsOf(schema: Schema): readonly [string, Schema][] {
     ? Object.values(shape(schema)).every(scalarLayout)
     : ["integer", "int64", "boolean", "enum", "literal"].includes(schema.kind);
   if (variants.some(([, payload]) => !scalarLayout(payload))) return refuse();
-  const keys = Object.keys(shape(variants[0]![1]));
-  if (variants.some(([, payload]) => Object.keys(shape(payload)).length !== keys.length || keys.some(key => !Object.hasOwn(shape(payload), key)))) return refuse();
   return variants;
 }
 
@@ -68,10 +84,19 @@ class Lowering {
   readonly declarations: string[] = [];
   readonly strings = new Map<string, number>();
   private next = 0;
-  private variantTags = false;
   // These are runtime arithmetic safety conditions, not assumptions about the
   // output. A guarded branch contributes its own conditions to the theorem.
   safety: string[] = [];
+
+  // Conditions produced while reading a partial value only apply when it is read.
+  guarded<T>(guard: string, read: () => T): T {
+    const outer = this.safety;
+    this.safety = [];
+    const result = read();
+    if (this.safety.length) outer.push(implies(guard, and(this.safety)));
+    this.safety = outer;
+    return result;
+  }
 
   literal(value: unknown): Scalar {
     if (typeof value === "boolean") return scalar("boolean", String(value));
@@ -81,7 +106,7 @@ class Lowering {
       // Text is used only for enum/literal equality, never ordering or raw
       // strings. NFC equality of the known constants is exact.
       const key = value.normalize("NFC");
-      if (this.variantTags && key !== value) return refuse(); // variant tags use exact equality during parsing
+      if (key !== value) return refuse(); // A local variant parse may use exact tag equality.
       if (!this.strings.has(key)) this.strings.set(key, this.strings.size);
       return scalar("text", String(this.strings.get(key)));
     }
@@ -89,20 +114,29 @@ class Lowering {
     return refuse();
   }
 
-  fresh(schema: Schema): Value {
+  fresh(schema: Schema, field = false): Value {
+    if (field && schema.kind === "optional") {
+      const flag = asScalar(this.fresh({ kind: "boolean" }));
+      return when(flag.text, this.fresh(schema.schema));
+    }
     if (schema.kind === "array") {
       const bound = arrayBound(schema);
       const len = asScalar(this.fresh({ kind: "integer" })).text;
       return { kind: "array", length: len, elements: Array.from({ length: bound }, () => this.fresh(schema.element)) };
     }
     if (schema.kind === "variants") {
-      this.variantTags = true;
       const variants = variantsOf(schema);
-      const payload = this.fresh(variants[0]![1]);
+      const tag = asScalar(this.fresh({ kind: "enum" }));
+      let payload = this.fresh(variants[0]![1]);
+      // Each alternative has its own full domain. The tag contract excludes
+      // undeclared tags, so the first alternative may serve as the default.
+      for (const [name, variant] of variants.slice(1)) {
+        payload = this.choose(call("=", tag.text, this.literal(name).text), this.fresh(variant), payload);
+      }
       if (payload.kind !== "object") return refuse();
-      return { kind: "object", fields: new Map([[schema.discriminant, this.fresh({ kind: "enum" })], ...payload.fields]) };
+      return { ...payload, fields: new Map([[schema.discriminant, tag], ...payload.fields]) };
     }
-    if (schema.kind === "object") return { kind: "object", fields: new Map(Object.entries(shape(schema)).map(([key, child]) => [key, this.fresh(child)])) };
+    if (schema.kind === "object") return { kind: "object", fields: new Map(Object.entries(shape(schema)).map(([key, child]) => [key, this.fresh(child, true)])) };
     const kind: Kind = schema.kind === "literal" ? this.literal(schema.value).kind
       : schema.kind === "enum" ? "text"
       : schema.kind === "integer" || schema.kind === "int64" || schema.kind === "boolean" ? schema.kind : refuse();
@@ -114,47 +148,83 @@ class Lowering {
 
   place(scope: Value, path: readonly string[], measure: string): Value {
     for (const key of path) {
-      if (scope.kind !== "object") return refuse();
-      scope = scope.fields.get(key) ?? refuse();
+      if (scope.kind === "absent") return absent;
+      if (scope.kind === "array" && /^(0|[1-9][0-9]*)$/.test(key)) {
+        const index = Number(key);
+        if (index >= scope.elements.length) return absent;
+        scope = when(and([present(scope), call("<", key, scope.length)]), scope.elements[index]!);
+      } else if (scope.kind === "object") {
+        scope = when(present(scope), scope.fields.get(key) ?? absent);
+      } else return refuse();
     }
-    if (measure === "length" && scope.kind === "array") return scalar("integer", scope.length);
+    if (scope.kind === "absent") return absent;
+    if (measure === "length" && scope.kind === "array") return when(present(scope), scalar("integer", scope.length));
     return measure === "value" ? scope : refuse();
   }
 
+  term(data: PositionTermData | LinearTermData, scope: Value): Value {
+    if (data.kind === "position") return this.place(scope, data.path, data.measure);
+    if (typeof data.constant !== "number") return refuse();
+    const terms: string[] = [], required: string[] = [];
+    for (const part of data.parts) {
+      const operand = this.place(scope, part.path, part.measure);
+      if (operand.kind === "absent") return absent;
+      if (operand.kind !== "integer") return refuse();
+      if (operand.present) required.push(operand.present);
+      terms.push(call("*", integer(part.coefficient), operand.text));
+    }
+    const text = terms.length === 0 ? integer(data.constant) : call("+", ...terms, integer(data.constant));
+    this.safety.push(implies(and(required), safe(text)));
+    return when(and(required), scalar("integer", text));
+  }
+
+  bind(node: Extract<Node, { kind: "bind" }>, scope: Value): Value {
+    if (scope.kind !== "object") return refuse();
+    const value = this.expression(node.value, scope);
+    // Parsing the local is an obligation, including when its body ignores it.
+    this.safety.push(this.promise(node.schema as unknown as Schema, value));
+    return { kind: "object", fields: new Map([...scope.fields, [node.name, value]]) };
+  }
+
   expression(value: unknown, scope: Value): Value {
+    if (value === undefined) return absent;
     if (isTerm(value)) {
       const data = termData(value);
-      if (data.kind === "position") return this.place(scope, data.path, data.measure);
-      if (data.kind !== "linear" || typeof data.constant !== "number") return refuse();
-      const terms = data.parts.map(part => {
-        const operand = asScalar(this.place(scope, part.path, part.measure));
-        if (operand.kind !== "integer") return refuse();
-        return call("*", integer(part.coefficient), operand.text);
-      });
-      const text = terms.length === 0 ? integer(data.constant) : call("+", ...terms, integer(data.constant));
-      this.safety.push(safe(text));
-      return scalar("integer", text);
+      if (data.kind !== "at") return this.term(data, scope);
+      const list = this.place(scope, data.list, "value");
+      const index = this.term(data.index, scope);
+      if (list.kind === "absent" || index.kind === "absent") return absent;
+      if (list.kind !== "array" || index.kind !== "integer") return refuse();
+      let selected: Value = absent;
+      for (const [i, element] of list.elements.entries()) {
+        selected = this.choose(call("=", index.text, integer(i)), this.place(element, data.rest, data.measure), selected);
+      }
+      return when(and([present(list), present(index), call("<", index.text, list.length)]), selected);
     }
     const node = nodeOf(value);
+    if (node?.kind === "bind") return this.expression(node.body, this.bind(node, scope));
+    if (node?.kind === "construct") {
+      const local = this.expression(node.value, scope);
+      this.safety.push(this.promise(node.schema as unknown as Schema, local));
+      return local;
+    }
     if (node?.kind === "operation") {
-      const op = node.operator === "add" ? "+" : node.operator === "subtract" ? "-" : node.operator === "multiply" ? "*" : refuse();
+      const op = node.operator === "add" ? "+" : node.operator === "subtract" ? "-" : node.operator === "multiply" ? "*" : node.operator === "divide" ? "div" : refuse();
       const a = asScalar(this.expression(node.left, scope)), b = asScalar(this.expression(node.right, scope));
       if (!numeric(a) || a.kind !== b.kind) return refuse();
+      this.safety.push(present(a), present(b));
+      if (op === "div") {
+        if (a.kind !== "int64") return refuse();
+        this.safety.push(not(call("=", b.text, "0")), call("=", call("mod", a.text, b.text), "0"));
+      }
       const text = call(op, a.text, b.text);
       if (a.kind === "integer") this.safety.push(safe(text));
       return scalar(a.kind, text);
     }
     if (node?.kind === "choose") {
       const guard = this.rule(node.condition, scope);
-      const before = this.safety;
-      this.safety = [];
-      const yes = this.expression(node.yes, scope);
-      const yesSafety = this.safety;
-      this.safety = [];
-      const no = this.expression(node.no, scope);
-      const noSafety = this.safety;
-      this.safety = before;
-      this.safety.push(implies(guard, and(yesSafety)), implies(not(guard), and(noSafety)));
+      const yes = this.guarded(guard, () => this.expression(node.yes, scope));
+      const no = this.guarded(not(guard), () => this.expression(node.no, scope));
       return this.choose(guard, yes, no);
     }
     if (node !== undefined) return refuse();
@@ -169,6 +239,14 @@ class Lowering {
   }
 
   choose(guard: string, yes: Value, no: Value): Value {
+    if (yes.kind === "absent") return when(not(guard), no);
+    if (no.kind === "absent") return when(guard, yes);
+    const presence = yes.present || no.present ? call("ite", guard, present(yes), present(no)) : "true";
+    return when(presence, this.choosePresent(guard, yes, no));
+  }
+
+  private choosePresent(guard: string, yes: Value, no: Value): Value {
+    if (yes.kind === "absent") return refuse();
     if (yes.kind === "array") {
       if (no.kind !== "array") return refuse();
       return { kind: "array", length: call("ite", guard, yes.length, no.length),
@@ -176,11 +254,49 @@ class Lowering {
           yes.elements[i] === undefined ? no.elements[i]! : no.elements[i] === undefined ? yes.elements[i]! : this.choose(guard, yes.elements[i]!, no.elements[i]!)) };
     }
     if (yes.kind === "object") {
-      if (no.kind !== "object" || no.fields.size !== yes.fields.size) return refuse();
-      return { kind: "object", fields: new Map([...yes.fields].map(([key, item]) => [key, this.choose(guard, item, no.fields.get(key) ?? refuse())])) };
+      if (no.kind !== "object") return refuse();
+      const keys = new Set([...yes.fields.keys(), ...no.fields.keys()]);
+      const fields = new Map<string, Value>(), suppliedKeys = new Map<string, string>();
+      for (const key of keys) {
+        const a = supplied(yes, key), b = supplied(no, key);
+        if (a !== "true" || b !== "true") suppliedKeys.set(key, call("ite", guard, a, b));
+        fields.set(key, this.choose(guard, yes.fields.get(key) ?? absent, no.fields.get(key) ?? absent));
+      }
+      return { kind: "object", fields, keys: suppliedKeys };
     }
     if (no.kind !== yes.kind) return refuse();
     return scalar(yes.kind, call("ite", guard, yes.text, no.text));
+  }
+
+  // Structural equality gates transition predicates and both directions of
+  // requires. Number equality cannot distinguish +0 and -0 as Object.is does.
+  same(a: Value, b: Value): string {
+    if (a.kind === "absent") return not(present(b));
+    if (b.kind === "absent") return not(present(a));
+    if (a.kind !== b.kind || a.kind === "integer") return refuse();
+    const tests: string[] = [];
+    if (a.kind === "object" && b.kind === "object") {
+      for (const key of new Set([...a.fields.keys(), ...b.fields.keys()])) {
+        tests.push(this.same(a.fields.get(key) ?? absent, b.fields.get(key) ?? absent));
+      }
+    } else if (a.kind === "array" && b.kind === "array") {
+      tests.push(call("=", a.length, b.length));
+      for (let i = 0; i < Math.min(a.elements.length, b.elements.length); i++) {
+        tests.push(implies(call("<", integer(i), a.length), this.same(a.elements[i]!, b.elements[i]!)));
+      }
+    } else tests.push(call("=", asScalar(a).text, asScalar(b).text));
+    return and([call("=", present(a), present(b)), implies(present(a), and(tests))]);
+  }
+
+  check(predicate: unknown, scope: Value): string {
+    if (typeof predicate === "boolean") return String(predicate);
+    if (isTerm(predicate) || nodeOf(predicate) !== undefined) {
+      const result = this.expression(predicate, scope);
+      if (result.kind !== "boolean") return refuse();
+      this.safety.push(present(result));
+      return result.text;
+    }
+    return this.rule(predicate as Rule, scope);
   }
 
   rule(rule: Rule, scope: Value): string {
@@ -191,90 +307,86 @@ class Lowering {
         // must not narrow the induction hypotheses.
         const parts: string[] = [];
         for (const item of rule.rules) {
-          const outer = this.safety;
-          this.safety = [];
-          const term = this.rule(item, scope);
-          const guarded = this.safety;
-          this.safety = outer;
           const path = rule.kind === "and" ? and(parts) : not(or(parts));
-          this.safety.push(implies(path, and(guarded)));
-          parts.push(term);
+          parts.push(this.guarded(path, () => this.rule(item, scope)));
         }
         return rule.kind === "and" ? and(parts) : or(parts);
       }
       case "all": case "any": {
         if (!isTerm(rule.of)) return refuse();
         const array = this.expression(rule.of, scope);
+        if (array.kind === "absent") return String(rule.kind === "all");
         if (array.kind !== "array") return refuse();
         const parts: string[] = [];
         for (const [i, element] of array.elements.entries()) {
-          const outer = this.safety;
-          this.safety = [];
           const inner = { kind: "object" as const, fields: new Map([...(scope.kind === "object" ? scope.fields : []), [rule.element, element]]) };
-          const term = this.rule(rule.each, inner);
-          const guarded = this.safety;
-          this.safety = outer;
-          const present = call("<", integer(i), array.length);
+          const exists = and([present(array), call("<", integer(i), array.length)]);
           const path = rule.kind === "all" ? and(parts) : not(or(parts));
-          this.safety.push(implies(and([present, path]), and(guarded)));
-          parts.push(rule.kind === "all" ? implies(present, term) : and([present, term]));
+          const term = this.guarded(and([exists, path]), () => this.rule(rule.each, inner));
+          parts.push(rule.kind === "all" ? implies(exists, term) : and([exists, term]));
         }
         return rule.kind === "all" ? and(parts) : or(parts);
       }
       case "not": return not(this.rule(rule.rule, scope));
       case "compare": {
         // Rule operands are read as terms or literal values, not interpreted model expressions.
-        if (nodeOf(rule.left) !== undefined || nodeOf(rule.right) !== undefined) return refuse();
-        const a = asScalar(this.expression(rule.left, scope)), b = asScalar(this.expression(rule.right, scope));
+        if ([rule.left, rule.right].some(value => typeof value === "object" && value !== null && !isTerm(value))) return refuse();
+        const left = this.expression(rule.left, scope), right = this.expression(rule.right, scope);
+        // holds evaluates both operands and treats a comparison with an absent side as true.
+        if (left.kind === "absent" || right.kind === "absent") return "true";
+        const a = asScalar(left), b = asScalar(right);
         if (a.kind !== b.kind) return refuse();
-        if (rule.operator === "==") return call("=", a.text, b.text);
-        if (rule.operator === "!=") return not(call("=", a.text, b.text));
-        if (!numeric(a)) return refuse();
-        return call(rule.operator, a.text, b.text);
+        const both = and([present(a), present(b)]);
+        if (rule.operator === "==") return implies(both, call("=", a.text, b.text));
+        if (rule.operator === "!=") return implies(both, not(call("=", a.text, b.text)));
+        if (!numeric(a) || !["<", "<=", ">", ">="].includes(rule.operator)) return refuse();
+        return implies(both, call(rule.operator, a.text, b.text));
       }
       default: return refuse();
     }
   }
 
   promise(schema: Schema, value: Value): string {
+    if (schema.kind === "optional") {
+      if (schema.invariants?.length) return refuse();
+      if (value.kind === "absent") return "true";
+      const flag = present(value);
+      return implies(flag, this.guarded(flag, () => this.contract(schema.schema, value)));
+    }
+    if (value.kind === "absent") return "false";
+    return and([present(value), this.contract(schema, value)]);
+  }
+
+  private contract(schema: Schema, value: Value): string {
     const rules = (schema.invariants as readonly Rule[] | undefined ?? []).map(rule => this.rule(rule, value));
     if (schema.kind === "array") {
       if (value.kind !== "array") return refuse();
       arrayBound(schema);
       const elements = value.elements.map((element, i) => {
-        const outer = this.safety;
-        this.safety = [];
-        const contract = this.promise(schema.element, element);
-        const guarded = this.safety;
-        this.safety = outer;
-        const present = call("<", integer(i), value.length);
-        this.safety.push(implies(present, and(guarded)));
-        return implies(present, contract);
+        const exists = call("<", integer(i), value.length);
+        return implies(exists, this.guarded(exists, () => this.promise(schema.element, element)));
       });
       return and([...rules, range(value.length, 0, value.elements.length), ...elements]);
     }
     if (schema.kind === "variants") {
       if (value.kind !== "object") return refuse();
       const tag = asScalar(value.fields.get(schema.discriminant) ?? refuse());
-      if (tag.kind !== "text") return refuse();
+      if (tag.kind !== "text" || tag.present !== undefined) return refuse();
       const fields = new Map(value.fields);
       fields.delete(schema.discriminant);
-      const payload = { kind: "object" as const, fields };
+      const payload = { ...value, fields };
       const cases = variantsOf(schema).map(([name, variant]) => {
         const selected = call("=", tag.text, this.literal(name).text);
-        const outer = this.safety;
-        this.safety = [];
-        const contract = this.promise(variant, payload);
-        const guarded = this.safety;
-        this.safety = outer;
-        this.safety.push(implies(selected, and(guarded)));
-        return and([selected, contract]);
+        return and([selected, this.guarded(selected, () => this.promise(variant, payload))]);
       });
       return and([...rules, or(cases)]);
     }
     if (schema.kind === "object") {
-      if (value.kind !== "object" || value.fields.size !== Object.keys(shape(schema)).length) return refuse();
-      return and([...rules, ...Object.entries(shape(schema)).map(([key, child]) => this.promise(child, value.fields.get(key) ?? refuse()))]);
+      if (value.kind !== "object") return refuse();
+      const declared = shape(schema);
+      const extra = [...value.fields.keys()].filter(key => !Object.hasOwn(declared, key));
+      return and([...rules, ...extra.map(key => not(supplied(value, key))),
+        ...Object.entries(declared).map(([key, child]) => this.promise(child, value.fields.get(key) ?? absent))]);
     }
     const v = asScalar(value);
     switch (schema.kind) {
@@ -295,34 +407,46 @@ class Lowering {
 }
 
 function plansFor<State, Command>(specification: MachineSpecification<State, Command>): Plan[] {
-  // Transition comparisons and effect outcomes involve structural equality
-  // and failure semantics; leave those to Manyan or Lean, not a weaker SMT
-  // theorem. In particular JavaScript structural equality distinguishes -0.
-  if (specification.transitions.length !== 0 || Object.keys(specification.requires).length !== 0 || specification.invariants.some(item => ["initial", "state contract", "emitted commands"].includes(item.name))) return refuse();
+  if (specification.transitions.some(item => item.each !== undefined)) return refuse();
+  const requirements = Object.entries(specification.requires).map(([tag, condition]) => ({
+    tag, condition, allows: `${tag} precondition allows the change`, forces: `${tag} precondition forces the change`,
+  }));
+  const names = ["initial", "state contract", "emitted commands",
+    ...specification.invariants.map(item => item.name), ...specification.transitions.map(item => item.name),
+    ...requirements.flatMap(item => [item.allows, item.forces])];
+  if (new Set(names).size !== names.length) return refuse();
   const { machine } = specification;
   if (machine.initialFrom !== undefined || machine.initial.length === 0) return refuse();
   const lower = new Lowering();
   const stateSchema = machine.state as unknown as Schema, commandSchema = machine.command as unknown as Schema;
+  if (commandSchema.kind === "variants" && commandSchema.variantTags.some((tag: string) => tag in Object.prototype)) return refuse();
   const state = lower.fresh(stateSchema), command = lower.fresh(commandSchema);
   const scope: Value = { kind: "object", fields: new Map([["state", state], ["command", command]]) };
-  const invariant = (item: typeof specification.invariants[number], value: Value) => lower.rule(item.holds as Rule, value);
+  const invariant = (item: typeof specification.invariants[number], value: Value) => lower.check(item.holds, value);
   const assumptions = [lower.promise(stateSchema, state), lower.promise(commandSchema, command), ...specification.invariants.map(item => invariant(item, state)), ...lower.safety];
   lower.safety = [];
-  const goals = new Map<string, string[]>([["initial", []], ["state contract", []], ["emitted commands", []], ...specification.invariants.map(item => [item.name, []] as [string, string[]])]);
+  const goals = new Map<string, string[]>(names.map(name => [name, []]));
   for (const start of machine.initial) {
     const value = lower.expression(start, scope);
     const initial = [lower.promise(stateSchema, value), ...specification.invariants.map(item => invariant(item, value)), ...lower.safety];
     lower.safety = [];
     goals.get("initial")!.push(and(initial));
   }
-  const visit = (update: unknown, path: string): void => {
+  const visit = (update: unknown, path: string, current: Value): void => {
     const node = nodeOf(update);
+    if (node?.kind === "bind") {
+      lower.safety = [];
+      const inner = lower.bind(node, current);
+      goals.get("state contract")!.push(implies(path, and(lower.safety)));
+      visit(node.body, path, inner);
+      return;
+    }
     if (node?.kind === "choose") {
       lower.safety = [];
-      const guard = lower.rule(node.condition, scope);
+      const guard = lower.rule(node.condition, current);
       goals.get("state contract")!.push(implies(path, and(lower.safety)));
-      visit(node.yes, and([path, guard]));
-      visit(node.no, and([path, not(guard)]));
+      visit(node.yes, and([path, guard]), current);
+      visit(node.no, and([path, not(guard)]), current);
       return;
     }
     if (node !== undefined || typeof update !== "object" || update === null || Array.isArray(update) ||
@@ -331,21 +455,40 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
     // interpret evaluates all properties, even if the runtime ignores them.
     if (Object.keys(record).some(key => key !== "state" && key !== "commands")) return refuse();
     lower.safety = [];
-    const next = lower.expression(record.state, scope);
+    const next = lower.expression(record.state, current);
     const contract = lower.promise(stateSchema, next);
     goals.get("state contract")!.push(implies(path, and([contract, ...lower.safety])));
     lower.safety = [];
     const emits = record.commands === undefined ? [] : record.commands;
     if (!Array.isArray(emits)) return refuse();
-    const emitted = emits.map(value => lower.promise(commandSchema, lower.expression(value, scope)));
+    const emitted = Array.from(emits, value => lower.promise(commandSchema, lower.expression(value, current)));
     goals.get("emitted commands")!.push(implies(path, and([...emitted, ...lower.safety])));
     for (const item of specification.invariants) {
       lower.safety = [];
       const holds = invariant(item, next);
       goals.get(item.name)!.push(implies(path, and([holds, ...lower.safety])));
     }
+    if (!specification.transitions.length && !requirements.length) return;
+    const changed = not(lower.same(state, next));
+    const pair: Value = { kind: "object", fields: new Map([["before", state], ["after", next]]) };
+    for (const item of specification.transitions) {
+      // refusedBy skips the predicate (including its arithmetic) on a stutter.
+      lower.safety = [];
+      const holds = lower.check(item.holds, pair);
+      goals.get(item.name)!.push(implies(and([path, changed]), and([holds, ...lower.safety])));
+    }
+    for (const item of requirements) {
+      if (commandSchema.kind !== "variants" || command.kind !== "object") return refuse();
+      const tag = asScalar(command.fields.get(commandSchema.discriminant) ?? refuse());
+      const selected = and([path, call("=", tag.text, lower.literal(item.tag).text)]);
+      // A precondition is checked on the selected command, never assumed.
+      lower.safety = [];
+      const held = lower.check(item.condition, scope);
+      goals.get(item.allows)!.push(implies(selected, and([...lower.safety, implies(changed, held)])));
+      goals.get(item.forces)!.push(implies(selected, implies(held, changed)));
+    }
   };
-  visit(machine.update, "true");
+  visit(machine.update, "true", scope);
   const declarations = lower.declarations.join("\n");
   return [...goals].map(([name, items]) => ({
     name,
