@@ -240,7 +240,7 @@ def execute(ticket, toolchain, results):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--ticket", type=pathlib.Path, required=True)
     parser.add_argument("--approved-ticket-sha256", required=True)
     parser.add_argument("--allowed-signers", type=pathlib.Path, required=True)

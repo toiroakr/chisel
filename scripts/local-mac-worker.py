@@ -255,7 +255,7 @@ def current_merge(ticket):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--signed-envelope", type=pathlib.Path, required=True,
                         help="Canonical ticket and detached signature from independent approver")
     parser.add_argument("--allowed-signers", type=pathlib.Path, required=True,

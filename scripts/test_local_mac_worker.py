@@ -19,6 +19,27 @@ spec.loader.exec_module(worker)
 
 
 class WorkerTests(unittest.TestCase):
+    def test_cli_requires_literal_options_before_reading_a_ticket(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        broker_args = ["broker", "--signed-envelope", "ticket", "--allowed-signers", "keys", "--state-dir", "state"]
+        vm_args = ["runner", "--ticket", "ticket", "--approved-ticket-sha256", "a"*64,
+                   "--allowed-signers", "keys", "--toolchain-dir", "tools", "--results", "out"]
+        for cli, reader, argv in [
+            (worker, worker, [*broker_args, "--approve-comment", "123"]),
+            (worker, worker, [*broker_args, "--inspect", "results"]),
+            (runner, runner.queue, vm_args),
+            (runner, runner.queue, [*vm_args, "--confirm"]),
+            (runner, runner.queue, [*vm_args, "--confirm-disposable-mac"]),
+        ]:
+            with (self.subTest(argv=argv), patch.object(sys, "argv", argv), patch("sys.stderr"),
+                  patch.object(reader, "bounded_read", side_effect=AssertionError("read before approval")) as read):
+                with self.assertRaises(SystemExit) as error:
+                    cli.main()
+                self.assertEqual(error.exception.code, 2)
+                read.assert_not_called()
+
     def setUp(self):
         now = int(time.time())
         self.ticket = {"schema": 2, "repository": worker.REPO, "repository_id": worker.REPO_ID,
