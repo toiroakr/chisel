@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.9.2
+
+### Patch Changes
+
+- fc92df2: Include the observed Emscripten, musl, compiler-rt, and generated-JavaScript attribution corpus for the pinned Manyan WASM fallback. Verify the exact corpus and archive/source/header evidence during the read-only reproduction audit.
+- df37fbd: Include the observed Windows Manyan header notices and referenced MinGW-w64 terms in the npm package. Require both files and the Windows Z3 header supplement during package verification.
+- cccd973: Keep the packaged Manyan and toolchain notices alongside managed Windows executables. A verified existing installation can recover missing notices offline without replacing the executable.
+- 6b67134: Prepare managed Windows Z3 caches to preserve and validate all audited notices alongside the exact executable, including offline repair of missing notices without replacing a verified binary. This change does not enable an unpublished Windows target.
+
 ## 0.9.1
 
 ### Patch Changes
