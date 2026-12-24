@@ -20,7 +20,8 @@ permissions: {}
 jobs:
   observe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Six downloads at 130s and a 900s build leave 17 minutes for setup and evidence.
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:

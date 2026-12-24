@@ -24,6 +24,12 @@ PRODUCT = {
     "manyan.wasm": (2191262, "029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae"),
     "manyan.mjs": (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a"),
 }
+REQUIRED_SDK_PATHS = frozenset({
+    "emscripten-version.txt", "emscripten-revision.txt", "LICENSE",
+    "system/lib/libc/musl/COPYRIGHT", "system/lib/compiler-rt/LICENSE.TXT",
+    "system/lib/libcxx/LICENSE.TXT", "system/lib/libcxxabi/LICENSE.TXT",
+    "system/lib/libunwind/LICENSE.TXT",
+})
 SDK_FILES = {
     "emscripten-version.txt": (8, "f3a69123359a362e32dd3057564ecc2e77dfb5272e4d0b444d855395f56e919d"),
     "emscripten-revision.txt": (41, "1191809a1128d4bef456e42d3cddcd243fbab909fd411073f5ff2238dc8ee51f"),
@@ -92,6 +98,8 @@ def verify_tarball(path):
 
 
 def sdk_notices(root):
+    if SDK_FILES.keys() != REQUIRED_SDK_PATHS:
+        raise ValueError("Unexpected SDK inventory; retain all reviewed notices and version files")
     return {name: fingerprint(require_file(root / name, expected))
             for name, expected in SDK_FILES.items()}
 

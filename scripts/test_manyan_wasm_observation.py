@@ -34,6 +34,37 @@ class ObservationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.compiler_args("unknown", Path("/tmp/map"))
 
+    def test_reviewed_source_archive_and_sdk_inputs(self):
+        self.assertEqual(MODULE.SDK_REVISION, "777e6e5db7b4990bcaeb1b9998ed642cc84e6629")
+        self.assertEqual(MODULE.TARBALL, (694335, "35a16f10d318d8acdc1461797bdd90c09ac593cd9b7800d1384ab4baadd931e9"))
+        self.assertEqual(MODULE.SOURCE, {
+            "LICENSE": (1063, "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"),
+            "manyan-std.c": (89692, "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff"),
+            "manyan-std.h": (364, "f8c6dad6ccb8c16ea46104a8eb6b65eb8c16ad7d53924bbfd2d936b372e66cc9"),
+            "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
+            "manyan.h": (16324, "b1a980e6714224e0e03f8bde7cb66416ea7e9ed139d24c0259af60b1cdaa2596"),
+        })
+        self.assertEqual(MODULE.SDK_FILES, {
+            "LICENSE": (5093, "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"),
+            "emscripten-revision.txt": (41, "1191809a1128d4bef456e42d3cddcd243fbab909fd411073f5ff2238dc8ee51f"),
+            "emscripten-version.txt": (8, "f3a69123359a362e32dd3057564ecc2e77dfb5272e4d0b444d855395f56e919d"),
+            "system/lib/compiler-rt/LICENSE.TXT": (16708, "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"),
+            "system/lib/libc/musl/COPYRIGHT": (6196, "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"),
+            "system/lib/libcxx/LICENSE.TXT": (16703, "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"),
+            "system/lib/libcxxabi/LICENSE.TXT": (16706, "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"),
+            "system/lib/libunwind/LICENSE.TXT": (16706, "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"),
+        })
+
+    def test_sdk_inventory_rejects_each_missing_pin_before_reading_files(self):
+        for name in MODULE.SDK_FILES:
+            reduced = MODULE.SDK_FILES.copy()
+            del reduced[name]
+            with (self.subTest(name=name), patch.object(MODULE, "SDK_FILES", reduced),
+                  patch.object(MODULE, "require_file", return_value=b"fixture") as read):
+                with self.assertRaisesRegex(ValueError, "SDK inventory"):
+                    MODULE.sdk_notices(Path("/unused"))
+                read.assert_not_called()
+
     def test_file_pin_rejects_changed_same_size_and_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
