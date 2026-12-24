@@ -26,6 +26,21 @@
           ".data": 173
         }
       },
+      "directCrt": {
+        "distinctRvas": 38,
+        "entryFileOffset": 21179484,
+        "entryRva": 21182556,
+        "fileBacked": {
+          ".rdata": 20,
+          ".text": 11
+        },
+        "objectSha256": "9435f27d93cf8a50cf45890f78968b88238b21e246b92f258709a9d838825dbe",
+        "rows": 38,
+        "sha256": "1be1ec771f301ea452faeb2dfe8c276ea8747af2be47cfb27a5dbde1dfa55a30",
+        "zeroFilled": {
+          ".data": 7
+        }
+      },
       "headerCount": 1068,
       "headerNoticeCount": 45,
       "headerNoticesSha256": "dc91ba705e5d9069b798f1d4ac9aecbc1849d036d05a1db83a0c202847fca6b6",
@@ -165,6 +180,21 @@
           ".data": 173
         }
       },
+      "directCrt": {
+        "distinctRvas": 38,
+        "entryFileOffset": 22741664,
+        "entryRva": 22744736,
+        "fileBacked": {
+          ".rdata": 20,
+          ".text": 11
+        },
+        "objectSha256": "8dd003dea23a222736db889bcb10bdc5256a996105864e1bddd0bcb60750b52f",
+        "rows": 38,
+        "sha256": "66a9e029c7a7ad4fae950a550331926a37d48ddc7a47badf67631a269cb2be5e",
+        "zeroFilled": {
+          ".data": 7
+        }
+      },
       "headerCount": 1200,
       "headerNoticeCount": 177,
       "headerNoticesSha256": "fb2e0bb38e7ad383911f6d3462180d4bf258420f122abce23ee2ec60f9ac6cce",
@@ -283,6 +313,7 @@
     }
   },
   "archiveMapObservedRun": 51636054363,
+  "directCrtObservedRun": 51636054363,
   "headerNoticeObservedRun": 51425583504,
   "headersWithoutMatchedComments": [
     "libc/include/any-windows-any/_mingw_off_t.h",

@@ -152,6 +152,11 @@ class NativeSBOM(unittest.TestCase):
                                   evidence["headerCount"], evidence["headerNoticeCount"]), counts)
                 self.assertEqual(evidence["observedRun"], 51413914248)
                 self.assertEqual(evidence["archiveMapObservedRun"], 51636054363)
+                self.assertEqual(evidence["directCrtObservedRun"], 51636054363)
+                crt = evidence["directCrt"]
+                self.assertEqual(crt["entryRva"], 0x15B0EA0 if arch == "x64" else 0x143385C)
+                self.assertEqual(crt["fileBacked"], {".text": 11, ".rdata": 20})
+                self.assertEqual(crt["zeroFilled"], {".data": 7})
                 locations = evidence["archiveMap"]
                 self.assertEqual(locations["rows"], 3700 if arch == "x64" else 3678)
                 self.assertEqual(locations["zeroFilled"], {".data": 173})

@@ -131,19 +131,15 @@ def archive_members(trace):
     return sorted(records, key=lambda r: (r["archive"], r["member"]))
 
 
-def archive_map(binary, arch, members, link_map):
+def map_rows(binary, arch, link_map, marker, selected):
     pe = struct.unpack_from("<I", binary, 60)[0]
     signature, machine, count, size = struct.unpack_from("<4sHH12xH", binary, pe)
     optional = pe + 24
     magic, base = struct.unpack_from("<H22xQ", binary, optional)
     if (binary[:2] != b"MZ" or signature != b"PE\0\0" or magic != 0x20b or size != 240
             or machine != {"x64": 0x8664, "arm64": 0xaa64}[arch]):
-        raise RuntimeError("Unexpected candidate PE for archive map")
+        raise RuntimeError("Unexpected candidate PE for linker map")
     sections = [struct.unpack_from("<8sIIII", binary, optional + size + 40*i) for i in range(count)]
-    selected = {m["archive"].removesuffix(".lib") + ":" + m["member"]
-                for m in members if m["kind"] == "object"}
-    archives = {key.split(":")[0] for key in selected}
-    marker = re.compile(r"(?:^|\s)(?:" + "|".join(map(re.escape, archives)) + "):", re.I)
     rows = []
     for line in link_map.splitlines():
         if not marker.search(line):
@@ -151,7 +147,7 @@ def archive_map(binary, arch, members, link_map):
         match = re.fullmatch(r"\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+"
                              r"([0-9a-fA-F]{16})\s+(\S+)\s*", line)
         if not match or match[5] not in selected:
-            raise RuntimeError("Malformed or unselected archive map entry")
+            raise RuntimeError("Malformed or unselected linker map entry")
         index, offset = int(match[1], 16), int(match[2], 16)
         if not 1 <= index <= count:
             raise RuntimeError("Unknown PE section")
@@ -159,20 +155,52 @@ def archive_map(binary, arch, members, link_map):
         rva = va + offset
         if (offset >= length or base + rva != int(match[4], 16) or raw + raw_size > len(binary)
                 or sum(start <= rva < start + n for _, n, start, _, _ in sections) != 1):
-            raise RuntimeError("Archive symbol outside its PE section or at a different address")
+            raise RuntimeError("Symbol outside its PE section or at a different address")
         rows.append([match[5], match[3], index, name.rstrip(b"\0").decode("ascii"), offset,
                      rva, raw + offset if offset < raw_size else None])
     if not rows:
         raise RuntimeError("Missing implementation map entries")
-    mapped = {row[0] for row in rows}
+    return rows
+
+
+def map_summary(rows):
     return {
         "rows": len(rows), "distinctRvas": len({r[5] for r in rows}),
         "fileBacked": dict(Counter(r[3] for r in rows if r[6] is not None)),
         "zeroFilled": dict(Counter(r[3] for r in rows if r[6] is None)),
-        "byArchive": dict(Counter(r[0].split(":")[0] for r in rows)),
-        "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
         "sha256": canonical_sha256(sorted(rows)),
     }
+
+
+def archive_map(binary, arch, members, link_map):
+    selected = {m["archive"].removesuffix(".lib") + ":" + m["member"]
+                for m in members if m["kind"] == "object"}
+    archives = {key.split(":")[0] for key in selected}
+    marker = re.compile(r"(?:^|\s)(?:" + "|".join(map(re.escape, archives)) + "):", re.I)
+    rows = map_rows(binary, arch, link_map, marker, selected)
+    mapped = {row[0] for row in rows}
+    return {
+        **map_summary(rows),
+        "byArchive": dict(Counter(r[0].split(":")[0] for r in rows)),
+        "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
+    }
+
+
+def direct_crt_map(binary, arch, link_map, object_sha256):
+    rows = map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"})
+    startup = [r for r in rows if r[1] == "mainCRTStartup"]
+    entries = [line.split() for line in link_map.splitlines() if "entry point" in line.lower()]
+    if len(startup) != 1:
+        raise RuntimeError("Expected one direct CRT startup symbol")
+    _, _, index, section, offset, rva, position = startup[0]
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    entry = struct.unpack_from("<I", binary, optional + 16)[0]
+    flags = struct.unpack_from("<I", binary, optional + 240 + 40*(index-1) + 36)[0]
+    if (entries != [["entry", "point", "at", f"{index:04x}:{offset:08x}"]] or entry != rva
+            or position is None or section != ".text" or not flags & 0x20000000):
+        raise RuntimeError("Direct CRT startup differs from the executable entry point")
+    return {**map_summary(rows), "entryRva": rva, "entryFileOffset": position,
+            "objectSha256": object_sha256}
 
 
 def header_inventory(deps, root):
@@ -428,7 +456,14 @@ def main():
                 if path.is_file() and not path.is_symlink():
                     archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
-    locations = archive_map(original.read_bytes(), args.arch, members, (out / "link.map").read_text())
+    binary = original.read_bytes()
+    link_map = (out / "link.map").read_text()
+    direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
+    crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
+    startup = direct_crt_map(binary, args.arch, link_map, crt["sha256"])
+    if startup != pins["architectures"][args.arch]["directCrt"]:
+        raise RuntimeError("Direct CRT object or startup map differs from reviewed PE evidence")
+    locations = archive_map(binary, args.arch, members, link_map)
     if locations != pins["architectures"][args.arch]["archiveMap"]:
         raise RuntimeError("Implementation symbol locations differ from reviewed PE evidence")
     write_json(out / "observed-link.json", {
@@ -436,7 +471,7 @@ def main():
         "sourceCommit": os.environ.get("GITHUB_SHA"),
         "arch": args.arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
         "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
-        "directObjects": [{"path": p, "sha256": digest(build / p)} for p in objects],
+        "directObjects": direct, "directCrt": startup,
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": len(headers),
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})

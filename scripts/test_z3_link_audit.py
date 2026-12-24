@@ -35,6 +35,35 @@ def driver():
 
 
 class AuditTests(unittest.TestCase):
+    def test_direct_crt_requires_one_executable_file_backed_entry_matching_both_headers_and_map(self):
+        image = bytearray(1024)
+        image[:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 64)
+        struct.pack_into("<4sHH12xH", image, 64, b"PE\0\0", 0x8664, 1, 240)
+        struct.pack_into("<H14xI4xQ", image, 88, 0x20b, 4112, 0x140000000)
+        struct.pack_into("<8sIIII12xI", image, 328, b".text", 768, 4096, 512, 512, 0x60000020)
+        line = "0001:00000010 mainCRTStartup 0000000140001010 crt2.obj"
+        entry = " entry point at   0001:00000010"
+        text = line + "\n" + entry
+        def check(rows, data=image):
+            return audit.direct_crt_map(data, "x64", rows, "a"*64)
+        result = check(text)
+        self.assertEqual((result["entryRva"], result["entryFileOffset"], result["objectSha256"]),
+                         (4112, 528, "a"*64))
+        self.assertEqual(result["sha256"], audit.canonical_sha256([
+            ["crt2.obj", "mainCRTStartup", 1, ".text", 16, 4112, 528]]))
+        for change in [line, entry, text + "\n" + line, text + "\n" + entry,
+                       text.replace("mainCRTStartup", "WinMainCRTStartup"),
+                       text.replace("crt2.obj", "other.obj"), text.replace("1010", "1011"),
+                       text.replace(entry, "entry point at 0002:00000010"), text + "\n? crt2.obj"]:
+            with self.subTest(row=change), self.assertRaises(RuntimeError):
+                check(change)
+        for index, value in [(104, 4096), (364, 0x40000040), (344, 16)]:
+            changed = bytearray(image)
+            struct.pack_into("<I", changed, index, value)
+            with self.subTest(index=index), self.assertRaises(RuntimeError):
+                check(text, changed)
+
     def test_implementation_symbols_match_pe_offsets_and_preserve_aliases(self):
         image = bytearray(1024)
         image[:2] = b"MZ"

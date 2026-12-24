@@ -134,6 +134,27 @@ The candidate SPDX references this observation by digest. Locations
 alone do not establish symbol extents, retained inline code, complete
 attribution or publication clearance.
 
+## Which object supplies the Windows entry point?
+
+The linker takes `crt2.obj` directly, so it has no archive selection record.
+The audit matches its SHA-256 and all 38 symbol rows on each architecture
+against [the earlier main replay](https://github.com/toiroakr/chisel/actions/runs/51636054363).
+It requires the map's single entry point to identify `mainCRTStartup` in
+that object. The symbol must resolve to the PE header's `AddressOfEntryPoint`
+in an executable, file-backed part of `.text`.
+
+| Target | Entry RVA | File offset |
+| --- | ---: | ---: |
+| x64 | `0x15b0ea0` | `0x15b02a0` |
+| ARM64 | `0x143385c` | `0x1432c5c` |
+
+Both targets have 11 file-backed code rows, 20 file-backed read-only data
+rows and 7 zero-filled data rows. To reproduce `directCrt.sha256`, use the
+row format above with `crt2.obj` in the first field and only that object's
+rows. The candidate SPDX includes these observations separately from the
+archive totals. This identifies the startup location. Source-level boundaries
+and header attribution still require separate review.
+
 ## Header comment inventory and generated-source review
 
 The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)
