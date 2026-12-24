@@ -1,6 +1,8 @@
 import hashlib
 import importlib.util
+import io
 import json
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -95,6 +97,32 @@ class CombinedAuditTests(unittest.TestCase):
             result = omission.manifest_observation({"global": root}, set(), exact_path=True)
             self.assertEqual((result["recordCount"], result["manifestsWithMsxml"]), (2, 1))
 
+    def test_cache_archive_requires_exact_paired_stdarg_paths_and_fingerprints(self):
+        summary, _, _ = fixture()
+        arg = "2497 1 1 b2fdb090a7260fd9bb1ee13109f6f95f 1 "
+        pair = arg + omission.STDARG_HEADER + "\n" + arg + omission.LLVM_STDARG_HEADER + "\n"
+        xml = "72 1 1 0c513302da5238af820c787a0fbeffb2 1 " + omission.MSXML_HEADER + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "cache.tar.gz"
+
+            def write(first):
+                with tarfile.open(archive, "w:gz") as output:
+                    for i in range(417):
+                        record = (first if i == 0 else pair) + (xml if i < 173 else "")
+                        data = record.encode()
+                        entry = tarfile.TarInfo(f"global/h/{i}.txt")
+                        entry.size = len(data)
+                        output.addfile(entry, io.BytesIO(data))
+
+            write(pair)
+            combined.verify_cache_archive(archive, summary)
+            for broken in (pair + arg + "/unreviewed/stdarg.h\n", pair + arg + "stdarg.h\n",
+                           pair.replace("2497", "4456"), pair.replace("b2fd", "abcd"),
+                           pair.replace(" 1 include", " 2 include"), pair.splitlines(True)[0], pair * 2):
+                write(broken)
+                with self.subTest(record=broken), self.assertRaisesRegex(RuntimeError, "cache"):
+                    combined.verify_cache_archive(archive, summary)
+
     def test_ninja_rejects_extra_external_headers_and_binds_each_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             deps = Path(tmp) / "deps.txt"
@@ -132,6 +160,7 @@ class CombinedAuditTests(unittest.TestCase):
             sbom = combined.sbom
             with (patch.dict(sbom.BUILD.PINNED, {arch: (7, digest)}),
                   patch.dict(combined.GRAPH_PINS, {arch: graph}),
+                  patch.object(combined, "verify_cache_archive") as verify_archive,
                   patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
                   patch.object(sbom, "link_evidence", return_value=baseline),
                   patch.object(audit, "header_inventory", return_value=(headers, projected_comments(arch)))):
@@ -148,6 +177,7 @@ class CombinedAuditTests(unittest.TestCase):
                 with patch.dict(combined.GRAPH_PINS, {arch: "0" * 64}), self.assertRaisesRegex(RuntimeError, "dependency graph"):
                     combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+            verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])
             self.assertEqual(doc["files"][0]["checksums"][1]["checksumValue"], digest)

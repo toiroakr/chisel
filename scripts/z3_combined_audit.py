@@ -3,6 +3,7 @@ import datetime
 import importlib.util
 import json
 import re
+import tarfile
 from pathlib import Path
 
 import z3_link_audit as audit
@@ -47,6 +48,36 @@ GRAPH_PINS = {
     "x64": "ce0deceea6bb495c493e312391581ab95a00821669d29b117ce8e19e05d060bf",
     "arm64": "ff900a34ae53eebfb91f80d69602607724a3033c040a52359a7c3660eaf1f3e6",
 }
+
+
+def verify_cache_archive(path, summary):
+    xml = SUBSTITUTIONS["msxml"]["headerPath"]
+    stdarg = ("2497", "b2fdb090a7260fd9bb1ee13109f6f95f", "1")
+    allowed = {xml: ("72", "0c513302da5238af820c787a0fbeffb2", "1"),
+               WINDOWS_STDARG: stdarg, LLVM_STDARG: stdarg}
+    seen = set()
+    paths = {name: set() for name in allowed}
+    with tarfile.open(path, "r:gz") as archive:
+        for member in archive:
+            if not member.isfile() or member.name in seen:
+                raise RuntimeError("Unexpected cache archive member")
+            seen.add(member.name)
+            for line in archive.extractfile(member):
+                row = line.decode().split(maxsplit=5)
+                if not row or Path(row[-1].strip().replace("\\", "/")).name.lower() not in {"stdarg.h", "msxml.h"}:
+                    continue
+                if len(row) != 6:
+                    raise RuntimeError("Malformed cache header record")
+                size, _, _, digest, prefix, name = row
+                name = name.removesuffix("\n")
+                if allowed.get(name) != (size, digest, prefix) or member.name in paths[name]:
+                    raise RuntimeError("Unexpected cache header record")
+                paths[name].add(member.name)
+    for kind, pin in SUBSTITUTIONS.items():
+        if paths[pin["headerPath"]] != set(summary[kind]["cacheObservation"]["manifestPaths"]):
+            raise RuntimeError("Unexpected cache header manifest set")
+    if paths[WINDOWS_STDARG] != paths[LLVM_STDARG] or not paths[xml] <= paths[WINDOWS_STDARG]:
+        raise RuntimeError("Unexpected cache header pairing")
 
 
 def dependency_graph(deps, root, build_work, arch):
@@ -139,6 +170,7 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
     audit.write_json(out / "combined-headers.json", headers)
     audit.write_json(out / "combined-comments.json", comments)
     evidence = compare_headers(arch, root, report["headers"], headers, comments, historical)
+    verify_cache_archive(out / "variant-cache-manifests.tar.gz", report["headers"])
     evidence.update({"dependencyGraphSha256": graph, "ninjaDepsSha256": audit.digest(deps),
                      "cacheManifestsSha256": audit.digest(out / "variant-cache-manifests.tar.gz"),
                      "observationSha256": audit.digest(out / "observation.json")})

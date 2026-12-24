@@ -260,7 +260,9 @@ clean wheel. Before restoring the wheel, it checks the two changed files
 against the [historical combined run](https://github.com/toiroakr/chisel/actions/runs/51533251319).
 It requires 173 cache records for the 72-byte MSXML replacement and 417
 for the 2,497-byte LLVM replacement at the Windows stdarg path. Each
-replacement must appear exactly once per matching manifest. The
+replacement must appear exactly once per matching manifest. The raw
+cache archive must pair both stdarg paths in each of those 417 manifests
+and match the reviewed sizes, prefix IDs and Zig cache fingerprints. The
 remaining 18,098 library files must stay identical. The two single-header
 controls retain their separate observations.
 
