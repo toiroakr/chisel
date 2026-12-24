@@ -71,8 +71,13 @@ class NativeSBOM(unittest.TestCase):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
         sha = "a"*64
         result = [{"verificationResult": {"statement": {
-            "predicateType": "https://spdx.dev/Document", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
+            "predicateType": "https://spdx.dev/Document/v2.3", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
         sbom.verify_predicate(result, expected, sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            statement = result[0]["verificationResult"]["statement"]
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, expected, sha)
         with self.assertRaisesRegex(ValueError, "exact SPDX document"):
             sbom.verify_predicate(result, {**expected, "comment": "changed"}, sha)
         with self.assertRaisesRegex(ValueError, "subject SHA256"):

@@ -200,7 +200,7 @@ jobs:
         run: |
           for arch in x64 arm64; do
             name="z3-5.5.0-windows-$arch.exe"
-            gh attestation verify "release/$name" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document \
+            gh attestation verify "release/$name" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 \
               --source-digest "$GITHUB_SHA" --source-ref refs/heads/main \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-z3-windows.yml" \
               --deny-self-hosted-runners --format json > "z3-sbom/$name.verification.json"

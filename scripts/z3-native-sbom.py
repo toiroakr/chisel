@@ -126,7 +126,7 @@ def verify_predicate(results, expected, subject_sha):
             continue
         statement = result.get("verificationResult", {}).get("statement", {})
         subjects = statement.get("subject", [])
-        if (statement.get("predicateType") == "https://spdx.dev/Document"
+        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and statement.get("predicate") == expected
                 and isinstance(subjects, list)
                 and any(isinstance(item, dict) and item.get("digest", {}).get("sha256") == subject_sha for item in subjects)):
