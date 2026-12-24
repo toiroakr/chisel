@@ -12,12 +12,43 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ObservationTest(unittest.TestCase):
+    def assert_observation_image(self, text):
+        # The pinned build container uses only the Python standard library.
+        # Accept our two-space block layout and fail closed on a different
+        # layout. A container in another job cannot establish this job's pin.
+        lines = [line.rstrip() for line in text.splitlines()
+                 if line.strip() and not line.lstrip().startswith("#")]
+        for depth, key in enumerate(("jobs", "observe", "container")):
+            prefix = "  " * depth + key + ":"
+            matches = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+            self.assertEqual(len(matches), 1, f"Expected one {key} entry")
+            index = matches[0]
+            value = lines[index][len(prefix):].strip()
+            child = "  " * (depth + 1)
+            lines = lines[index + 1:]
+            end = next((i for i, line in enumerate(lines) if not line.startswith(child)), len(lines))
+            lines = lines[:end]
+            if key != "container":
+                self.assertEqual(value, "")
+        expected = f"emscripten/emsdk@{MODULE.IMAGE}"
+        if value:
+            self.assertEqual(value, expected)
+            self.assertEqual(lines, [])
+        else:
+            self.assertEqual(lines, [f"      image: {expected}"])
+
     def test_workflow_uses_the_image_recorded_in_the_observation(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/manyan-wasm-observation.yml"
-        images = [line.strip().removeprefix("image:").strip()
-                  for line in workflow.read_text(encoding="utf-8").splitlines()
-                  if line.strip().startswith("image:")]
-        self.assertEqual(images, [f"emscripten/emsdk@{MODULE.IMAGE}"])
+        self.assert_observation_image(workflow.read_text(encoding="utf-8"))
+
+    def test_another_jobs_image_is_not_evidence_for_observe(self):
+        expected = f"emscripten/emsdk@{MODULE.IMAGE}"
+        for declaration in (" {image}", "\n      image: {image}"):
+            workflow = ("jobs:\n  observe:\n    container:" + declaration
+                        + f"\n  other:\n    container:\n      image: {expected}")
+            self.assert_observation_image(workflow.format(image=expected))
+            with self.assertRaises(AssertionError):
+                self.assert_observation_image(workflow.format(image="other/image"))
 
     def test_literal_published_identity_and_command(self):
         self.assertEqual(MODULE.REVISION, "0f482cce8e8aba5f0dd517e79735b25f690c8a8f")
