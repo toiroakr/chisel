@@ -1,0 +1,92 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { link, lstat, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+type Solver = "Z3" | "Manyan";
+const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+export interface NoticePin {
+  readonly source: string;
+  readonly cacheName: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+function missing(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+async function checkedNotice(solver: Solver, path: string | URL, pin: NoticePin): Promise<Buffer | undefined> {
+  const invalid = (cause?: unknown) => new Error(`Invalid ${solver} source notice at ${path}; stop Chisel and replace only this notice with the exact packaged ${pin.source} (SHA-256 ${pin.sha256}); keep the verified executable`, { cause });
+  let before;
+  try { before = await lstat(path, { bigint: true }); }
+  catch (error) { if (missing(error)) return undefined; throw error; }
+  const size = BigInt(pin.size);
+  if (!before.isFile() || before.size !== size) throw invalid();
+  // On Unix, do not follow a replacement symlink or block on a FIFO.
+  // Windows pathname identity checks are a fallback, not a hostile-cache guarantee.
+  let file;
+  try { file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+  catch (error) { throw invalid(error); }
+  try {
+    const opened = await file.stat({ bigint: true });
+    const same = (info: typeof opened) => info.isFile() && info.dev === opened.dev && info.ino === opened.ino &&
+      info.size === size && info.mtimeNs === opened.mtimeNs;
+    if (!same(before) || !same(opened)) throw invalid();
+    const bytes = Buffer.alloc(pin.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length !== pin.size || sha(bytes.subarray(0, length)) !== pin.sha256 ||
+        !same(await file.stat({ bigint: true })) || !same(await lstat(path, { bigint: true }))) throw invalid();
+    return bytes.subarray(0, length);
+  } catch (error) { throw invalid(error); }
+  finally { await file.close(); }
+}
+export async function packagedNotices(solver: Solver, pins: readonly NoticePin[]): Promise<ReadonlyMap<string, Buffer>> {
+  const bytes = new Map<string, Buffer>();
+  for (const pin of pins) {
+    const path = new URL(`../${pin.source}`, import.meta.url);
+    const notice = await checkedNotice(solver, path, pin);
+    if (!notice) throw new Error(`Missing ${solver} packaged source notice: ${pin.source}`);
+    bytes.set(pin.cacheName, notice);
+  }
+  return bytes;
+}
+export async function ensureNotices(solver: Solver, directory: string, pins: readonly NoticePin[], signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  if (!(await lstat(directory)).isDirectory()) throw new Error(`Invalid ${solver} cache directory`);
+  // Validate every present notice before writing any missing one.
+  const absent: NoticePin[] = [];
+  for (const pin of pins) {
+    if (!await checkedNotice(solver, join(directory, pin.cacheName), pin)) absent.push(pin);
+  }
+  // For Windows, also validate the full packaged notice set even on cache hits.
+  if (absent.length === 0 && pins.length === 1) return;
+  const bytes = await packagedNotices(solver, pins);
+  if (absent.length === 0) return;
+  signal?.throwIfAborted();
+  let stage: string | undefined;
+  try {
+    stage = await mkdtemp(join(directory, ".notice-"));
+    for (const pin of absent) {
+      const temporary = join(stage, pin.cacheName);
+      const path = join(directory, pin.cacheName);
+      await writeFile(temporary, bytes.get(pin.cacheName)!, { mode: 0o644, signal });
+      signal?.throwIfAborted();
+      // Never overwrite a competing notice. A competing valid notice is fine;
+      // a corrupt one must be fixed explicitly without changing the binary.
+      try { await link(temporary, path); }
+      catch (error) { if (!await checkedNotice(solver, path, pin)) throw error; }
+    }
+    for (const pin of pins) {
+      if (!await checkedNotice(solver, join(directory, pin.cacheName), pin)) throw new Error(`${solver} source notice failed verification`);
+    }
+  } catch (error) {
+    signal?.throwIfAborted();
+    const recovery = absent.map(pin => `${pin.cacheName} from ${pin.source} (SHA-256 ${pin.sha256})`).join("; ");
+    throw new Error(`Cannot migrate verified ${solver} cache at ${directory}; a writable directory and hard-link support are required for automatic migration. Stop Chisel and prepopulate missing notices with the exact packaged files: ${recovery}. Or prepare on a writable hard-link-capable filesystem. Keep the verified executable.`, { cause: error });
+  } finally { if (stage !== undefined) await rm(stage, { recursive: true, force: true }); }
+}

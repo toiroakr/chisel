@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, access } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -39,17 +39,51 @@ it("selects distinct, DLL-free Windows executables for x64 and arm64", () => {
   expect(nativeTarget("win32", "ia32")).toBeUndefined();
 });
 
-it("installs only the verified Windows executable and reuses it offline", async () => {
+const windowsNotices = [
+  "manyan.txt", "mingw-w64.txt", "zig.txt", "zig-libcxx.txt",
+  "zig-0.17.1-manyan-crt-stdarg.txt", "zig-0.17.1-manyan-headers.txt",
+  "zig-0.17.1-manyan-mingw-references.txt", "zig-0.17.1-manyan-mingw-selected.txt",
+  "zig-0.17.1-manyan-musl.txt",
+];
+it.each(["arm64", "x64"] as const)("installs and repairs Windows %s notices offline without replacing the executable", async arch => {
   const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-exe-"));
   try {
     const bytes = Buffer.from("test exe bytes");
     const digest = createHash("sha256").update(bytes).digest("hex");
-    const target = { ...nativeTarget("win32", "arm64")!, archiveHash: digest, size: bytes.length, files: { "manyan.exe": digest } };
+    const target = { ...nativeTarget("win32", arch)!, archiveHash: digest, size: bytes.length, files: { "manyan.exe": digest } };
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes));
     const binary = (await prepareNativeManyan({ target, cache, fetcher }))!;
     expect(await readFile(binary)).toEqual(bytes);
-    expect(await readdir(dirname(binary))).toEqual(["manyan.exe"]);
-    expect(await prepareNativeManyan({ target, cache, fetcher })).toBe(binary);
+    const directory = dirname(binary);
+    const expected = ["manyan.exe", ...windowsNotices].sort();
+    expect((await readdir(directory)).sort()).toEqual(expected);
+    const prepare = () => prepareNativeManyan({ target, cache, fetcher });
+    for (const name of windowsNotices) {
+      const packaged = await readFile(new URL(`../licenses/${name}`, import.meta.url));
+      const notice = join(directory, name);
+      expect((await readFile(notice)).equals(packaged)).toBe(true);
+      await rm(notice);
+    }
+    expect(await Promise.all([prepare(), prepare()])).toEqual([binary, binary]);
+    expect((await readdir(directory)).sort()).toEqual(expected);
+    for (const name of windowsNotices) {
+      const notice = join(directory, name);
+      const packaged = await readFile(new URL(`../licenses/${name}`, import.meta.url));
+      expect((await readFile(notice)).equals(packaged)).toBe(true);
+      const altered = Buffer.from(packaged);
+      altered[0] = altered[0]! ^ 1;
+      await writeFile(notice, altered);
+      await expect(prepare()).rejects.toThrow("Invalid Manyan source notice");
+      expect((await readFile(notice)).equals(altered)).toBe(true);
+      await writeFile(notice, packaged);
+    }
+    if (process.platform !== "win32") {
+      const notice = join(directory, "manyan.txt");
+      await rm(notice);
+      await symlink(fileURLToPath(new URL("../licenses/manyan.txt", import.meta.url)), notice);
+      await expect(prepare()).rejects.toThrow("Invalid Manyan source notice");
+    }
+    expect(await readFile(binary)).toEqual(bytes);
     expect(fetcher).toHaveBeenCalledTimes(1);
   } finally { await rm(cache, { recursive: true, force: true }); }
 });

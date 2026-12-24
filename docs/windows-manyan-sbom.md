@@ -95,6 +95,22 @@ a network download; stop and recover it from trusted pinned bytes rather
 than weakening checks. Explicit Z3 overrides and executables found on
 PATH are user-managed, not established by Chisel's managed-download pins.
 
+For managed Windows Manyan, keep all nine files listed in
+[`src/manyan-notices.json`](../src/manyan-notices.json) beside `manyan.exe`.
+Under `CHISEL_MANYAN_CACHE`, the directory is
+`<releaseTag>/windows-<arch>` (`x64` or `arm64`). These supplemental
+notices come from the matching Chisel package, including its header
+attributions and MinGW references.
+
+When preparing an older verified cache, Chisel can restore missing notices
+offline on a writable filesystem with hard links. A conflicting notice or
+symlink fails verification. Stop Chisel, check the packaged file against
+the recorded size and SHA-256, then copy it under its listed `cacheName`
+and keep the verified executable. For read-only media, prepare and verify
+the complete directory before transfer. If managed preparation fails,
+Chisel warns and falls back to WASM. An explicit `CHISEL_MANYAN`
+executable path bypasses managed preparation and is user-maintained.
+
 For cryptographic artifact verification without network access, first
 download the signed bundles on the connected system and save the current
 trusted root from GitHub CLI. Keep the bundles for each predicate type
