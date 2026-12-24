@@ -290,7 +290,11 @@ class Lowering {
 
   check(predicate: unknown, scope: Value): string {
     if (typeof predicate === "boolean") return String(predicate);
-    if (isTerm(predicate) || nodeOf(predicate) !== undefined) {
+    // A model expression can reparse the entire input under a narrower local
+    // schema. Using raw output keys here could exclude valid induction states
+    // whose optional fields were dropped by parsing.
+    if (nodeOf(predicate) !== undefined) return refuse();
+    if (isTerm(predicate)) {
       const result = this.expression(predicate, scope);
       if (result.kind !== "boolean") return refuse();
       this.safety.push(present(result));

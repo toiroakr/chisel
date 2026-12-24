@@ -9,6 +9,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checks } from "../src/world.js";
 import { runIsolated } from "../src/isolated.js";
 
 const z3 = process.env.CHISEL_TEST_Z3;
@@ -241,6 +242,19 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
 });
 
 describe("SMT opt-in and fail-closed execution", () => {
+  it("cannot use a local parse of an optional field to erase all induction hypotheses", async () => {
+    const State = c.object({ ok: c.boolean(), x: c.int64().optional() });
+    const narrow = c.object({ ok: c.boolean() });
+    const machine = c.machine("optional input", { state: State, command: c.boolean(), initial: [{ ok: true }],
+      update: () => ({ state: { ok: true, x: 1n } }) });
+    const law = c.invariant<c.Infer<typeof State>>("valid", state => c.bind(narrow, state, () => true));
+    const spec = v.specifyMachine(machine, { invariants: [law] });
+    expect(checks(law.holds, machine.initial[0])).toBe(true);
+    const next = c.runMachine(machine, machine.initial[0]!, true).state;
+    expect(() => checks(law.holds, next)).toThrow(/Unexpected key/);
+    expect(await proveMachineSmt(spec, 1000, smt.z3)).toBeUndefined();
+  });
+
   it("does not omit paired-record transitions, effect outcomes or nested signed-zero distinctions", async () => {
     const Item = c.object({ id: c.int64() });
     const grouped = c.machine("groups", { state: c.object({ items: c.array(Item).max(2) }), command: c.boolean(),
