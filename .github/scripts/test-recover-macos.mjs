@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { recover } from "./recover-macos.mjs";
+import { recover, scan } from "./recover-macos.mjs";
 
 function fixture() {
   const repository = { full_name: "toiroakr/chisel" };
@@ -78,4 +78,18 @@ test("signal exhaustion without posting", async () => {
   for (const job of f.result.jobs) job.run_attempt = 5;
   await assert.rejects(f.execute(), /Retry limit/);
   assert.deepEqual(f.posts, []);
+});
+
+test("a newer run prevents stale recovery and a successful retry is reported", async () => {
+  const { run } = fixture();
+  const logs = [];
+  const api = async path => {
+    assert.match(path, /^actions\/workflows\/check\.yml\/runs\?/);
+    return { workflow_runs: [
+      { ...run, id: 125, conclusion: "success", run_attempt: 2 },
+      run, { ...run, head_repository: null, id: 126 },
+    ] };
+  };
+  await scan(api, line => logs.push(line));
+  assert.deepEqual(logs, ["Run 125 passed on attempt 2."]);
 });

@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const repo = "toiroakr/chisel";
@@ -67,8 +67,34 @@ export async function recover(trigger, api, log) {
   log("Requested job " + job.id + " and its dependents. Check the next attempt for the result.");
 }
 
+// Poll a bounded window, newest runs first. A newer run on the same
+// revision supersedes an older failure, including one still in our window.
+export async function scan(api, log, now = Date.now()) {
+  const since = new Date(now - 4 * 3600_000).toISOString();
+  const runs = await api("actions/workflows/check.yml/runs?per_page=100&created=" +
+    encodeURIComponent(">=" + since));
+  const seen = new Set();
+  const errors = [];
+  for (const run of runs.workflow_runs) {
+    if (run.head_repository?.full_name !== repo ||
+        !["push", "pull_request"].includes(run.event)) continue;
+    const key = JSON.stringify([run.event, run.head_branch, run.head_sha]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (run.status !== "completed") continue;
+    if (run.conclusion === "success" && run.run_attempt > 1)
+      log("Run " + run.id + " passed on attempt " + run.run_attempt + ".");
+    if (run.conclusion !== "failure") continue;
+    try {
+      await recover(run, api, log);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, "Inspect failed recoveries");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const log = line => {
     console.log(line);
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n\n");
@@ -82,7 +108,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (method === "GET") return response.json();
   };
   try {
-    await recover(event.workflow_run, api, log);
+    await scan(api, log);
   } catch (error) {
     log("Recovery stopped. Inspect the original check and docs/native-ci.md.");
     throw error;

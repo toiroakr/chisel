@@ -87,7 +87,8 @@ jobs:
         if: matrix.node == '24.15.0'
         run: |
           set -euo pipefail
-          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          export CHROME_PATH
           "$CHROME_PATH" --version
           node --import tsx --test scripts/test-check-render.mjs
       - run: node --test scripts/test-check-mise-node.mjs

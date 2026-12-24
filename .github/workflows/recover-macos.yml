@@ -1,22 +1,20 @@
 name: Recover macOS ARM64
 
 on:
-  workflow_run:
-    workflows: [check]
-    types: [completed]
+  schedule:
+    - cron: "8,28,48 * * * *"
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: recover-macos-${{ github.event.workflow_run.id }}
+  group: recover-macos
   cancel-in-progress: false
 
 jobs:
   recover:
-    if: >-
-      github.repository == 'toiroakr/chisel' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.run_attempt > 1)
+    name: Inspect recent native runs
+    if: github.repository == 'toiroakr/chisel' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -24,8 +22,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # workflow_run's github.sha is on the default branch. Never use the
-      # triggering revision, install dependencies or download its artifacts.
+      # Only the main revision. No PR checkout, dependencies or artifacts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
