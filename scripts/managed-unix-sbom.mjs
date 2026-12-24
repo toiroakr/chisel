@@ -45,7 +45,7 @@ function expectedNotices(solver, platform) {
     ...pins,
     packagedNoticeSha256: {
       ...pins.packagedNoticeSha256,
-      "licenses/manyan-linux-runtime.txt": "a2ecde51c801774701a3f0fd24ec159161f269b3ba64d7e314b3106c0adbc69c",
+      "licenses/manyan-linux-runtime.txt": "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
     },
   };
 }
@@ -254,7 +254,7 @@ export function elfRuntimeSymbols(buf, arch, names) {
   return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
 }
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "26f172cf890c16fdd6a6ec20307810f1d9ac7944659c94afb92ffd7c9f4cc947") {
+  if (hash(bytes) !== "7bbe30a11068c6f5a50f3b82d278417c686e38ac94301ed5a1cfa1e73378f728") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
