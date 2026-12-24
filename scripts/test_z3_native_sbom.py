@@ -11,9 +11,9 @@ spec.loader.exec_module(sbom)
 
 
 class NativeSBOM(unittest.TestCase):
-    def test_exact_audited_notice_pins(self):
+    def reviewed_notice_pins(self):
         # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
-        self.assertEqual(sbom.NOTICES.NOTICES, {
+        return {
             "licenses/zig-0.15.2-z3-header-notices.txt": "16302a313badd7a8ca92682c864309204abea5c0500e3e76f862120b5581c2ae",
             "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
             "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
@@ -27,19 +27,28 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
             "licenses/zig-windows-runtime.txt": "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff",
-        })
+        }
+
+    def test_exact_audited_notice_pins(self):
+        self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())
 
     def test_notice_rejects_coordinated_checksum_replacement(self):
+        pins = self.reviewed_notice_pins()
+        root = pathlib.Path(__file__).resolve().parents[1]
+        files = {pathlib.Path(name).name: root / name for name in pins}
+        self.assertEqual(len(files), 13)
+        sbom.verify_notice_assets(files, pins)
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "notice.txt"
-            path.write_bytes(b"audited notice")
-            expected = "0b1f3f6876ed6604f5b0a851b33cbe5e9ee34de99c1ccbd6fee20aa08271db5d"
-            sbom.verify_notice_assets({"notice.txt": path}, {"licenses/notice.txt": expected})
-            path.write_bytes(b"modified notice")
-            with self.assertRaisesRegex(ValueError, "independent audited pin"):
-                sbom.verify_notice_assets({"notice.txt": path}, {"licenses/notice.txt": expected})
-            with self.assertRaisesRegex(ValueError, "independent audited pin"):
-                sbom.verify_notice_assets({}, {"licenses/notice.txt": expected})
+            for name, original in files.items():
+                with self.subTest(name=name):
+                    modified = pathlib.Path(tmp) / name
+                    modified.write_bytes(original.read_bytes() + b"!")
+                    with self.assertRaisesRegex(ValueError, "independent audited pin"):
+                        sbom.verify_notice_assets({**files, name: modified}, pins)
+                    missing = files.copy()
+                    del missing[name]
+                    with self.assertRaisesRegex(ValueError, "independent audited pin"):
+                        sbom.verify_notice_assets(missing, pins)
 
     def test_scope_dependencies_binary_and_requirements_pin(self):
         self.assertEqual(sbom.BUILD.PINNED["x64"], (34695680, "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0"))
@@ -73,8 +82,12 @@ class NativeSBOM(unittest.TestCase):
         result = [{"verificationResult": {"statement": {
             "predicateType": "https://spdx.dev/Document/v2.3", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
         sbom.verify_predicate(result, expected, sha)
+        statement = result[0]["verificationResult"]["statement"]
+        for changed in ({**expected, "extra": True}, {**expected, "comment": "altered"}):
+            wrong = [{"verificationResult": {"statement": {**statement, "predicate": changed}}}]
+            with self.subTest(predicate=changed), self.assertRaisesRegex(ValueError, "exact SPDX document"):
+                sbom.verify_predicate(wrong, expected, sha)
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
-            statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
                 sbom.verify_predicate(wrong, expected, sha)
