@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.3
+
+### Patch Changes
+
+- 6e6de5c: Extend the optional Z3 backend to check whole-state transitions, tagged command preconditions, optional object fields, bounded array indexing, variant matches, local contracts and exact bigint division. Unsupported structural comparisons and partial arithmetic remain inconclusive.
+
 ## 0.9.2
 
 ### Patch Changes
