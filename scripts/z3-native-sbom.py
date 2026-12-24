@@ -109,6 +109,8 @@ def generate(candidate, out, commit, created=None):
     if created is None:
         created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     else:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created):
+            raise ValueError("Expected an SPDX UTC timestamp in YYYY-MM-DDTHH:MM:SSZ format")
         datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
     documents = {}
     for arch in ("x64", "arm64"):

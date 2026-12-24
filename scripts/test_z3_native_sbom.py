@@ -137,8 +137,12 @@ class NativeSBOM(unittest.TestCase):
                     unsigned = (candidate / "unsigned" / name).read_bytes()
                     self.assertEqual(json.loads(unsigned)["creationInfo"]["created"], created)
                     self.assertEqual(unsigned, (candidate / "signing" / name).read_bytes())
-                with self.assertRaises(ValueError):
-                    sbom.generate(candidate, candidate / "invalid", "a" * 40, "invalid")
+                for value in ("invalid", "2026-12-4T02:03:04Z", "2026-12-24T2:03:04Z",
+                              "2026-02-29T02:03:04Z", "2026-12-24T02:03:04+00:00",
+                              "2026-12-24T02:03:04Z\n"):
+                    with self.subTest(created=value), self.assertRaises(ValueError):
+                        sbom.generate(candidate, candidate / "invalid", "a" * 40, value)
+                    self.assertFalse((candidate / "invalid").exists())
 
     def test_verified_spdx_distinguishes_boolean_from_number(self):
         sha = "a" * 64
