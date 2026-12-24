@@ -1,0 +1,48 @@
+name: Verify release access
+
+on:
+  workflow_dispatch:
+
+# No checkout, publication, OIDC, or repository writes. Run only on trusted main.
+permissions: {}
+
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require this repository and its main branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'toiroakr/chisel'
+          test "$GITHUB_REF" = 'refs/heads/main'
+
+  access:
+    needs: target
+    name: Verify the release App can read the immutable release policy
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request a repository-scoped read-only token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: read
+      - name: Explain an unsuccessful token request
+        if: failure() && steps.app.outcome == 'failure'
+        run: |
+          echo "::error::Check the release environment's App credentials. For a permissions error, verify Administration (read) on the App and accept the updated installation permissions for this repository."
+      - name: Require the repository's immutable release policy
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          gh api --hostname github.com --method GET -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/immutable-releases" |
+            jq -es 'length == 1 and .[0].enabled == true' >/dev/null
+          echo "Immutable releases are enabled and the release App can read the policy."
