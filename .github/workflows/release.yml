@@ -105,11 +105,18 @@ jobs:
           directory="$(mktemp -d)"
           npm pack --offline --ignore-scripts --pack-destination "$directory"
           python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
+      - name: Check for a newer main before updating the release PR
+        id: versioning
+        if: ${{ steps.preverified-tag.outputs.tag != '' && hashFiles('.changeset/*.md', '!.changeset/README.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_pr.py
       - name: Create Release PR or Publish
         id: changesets
+        if: steps.versioning.outputs.superseded != 'true'
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
-          version-script: npm run version-packages
+          version-script: bash scripts/version-release-pr.sh
           publish-script: bash scripts/publish-ci.sh
           pr-title: "chore: release"
           commit-message: "chore: release"
@@ -119,6 +126,13 @@ jobs:
           NPM_CONFIG_PROVENANCE: "true"
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
+      - name: Check for a concurrent merge during the release PR update
+        if: ${{ !cancelled() && (steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR: ${{ steps.versioning.outputs.prior }}
+          NUMBER: ${{ steps.changesets.outputs.pr-number }}
+        run: python3 scripts/release_pr.py check
       - name: Verify the immutable package release if present
         id: postverified-tag
         env:

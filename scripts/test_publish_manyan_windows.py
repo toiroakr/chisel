@@ -11,6 +11,8 @@ import unittest
 import urllib.error
 from unittest import mock
 
+import release_pr
+
 spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-manyan-windows.py"))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -22,6 +24,99 @@ state_spec.loader.exec_module(state)
 
 
 class PackageReleaseVerificationTests(unittest.TestCase):
+    def test_only_superseded_release_pr_updates_are_suppressed(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        check = workflow.split("        id: versioning\n", 1)[1]
+        guard, remaining = check.split("      - name: Create Release PR or Publish", 1)
+        self.assertIn("steps.preverified-tag.outputs.tag != '' && hashFiles('.changeset/*.md', '!.changeset/README.md') != ''", guard)
+        self.assertIn("if: steps.versioning.outputs.superseded != 'true'", remaining.split("        uses:", 1)[0])
+        self.assertIn("run: python3 scripts/release_pr.py", guard)
+        for status in ("ahead", "identical", "behind", "diverged", ""):
+            with mock.patch.object(release_pr, "api", side_effect=[[], {"status": status}]), \
+                    mock.patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo"):
+                if status in ("ahead", "identical"):
+                    self.assertEqual(release_pr.preflight("sha")[0], status == "ahead")
+                else:
+                    with self.assertRaises(ValueError):
+                        release_pr.preflight("sha")[0]
+
+    def test_only_an_identical_recreation_is_reported_and_no_pr_is_closed(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "state": "open", "merged": False, "draft": False}
+        pr["head"]["sha"] = "b" * 40
+        ref = {"object": {"sha": "c" * 40}}
+        old = {**pr, "state": "closed", "merged": True, "merge_commit_sha": "c" * 40}
+        commit = {"parents": [{"sha": "original"}], "tree": {"sha": "same"}}
+        results = [ref, old, pr, commit, commit]
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = pathlib.Path(tmp) / "summary"
+            with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_STEP_SUMMARY=str(summary)):
+                with mock.patch.object(release_pr, "api", side_effect=results) as api:
+                    with self.assertRaisesRegex(ValueError, "duplicates the tree"):
+                        release_pr.reconcile("original", "100", "101")
+                    self.assertEqual(api.call_count, 5)
+                    self.assertIn("Release PR #101 at " + "b" * 40, summary.read_text())
+                summary.unlink()
+                for index, change in [(1, {"merged": False}), (1, {"merge_commit_sha": "other"}),
+                                      (2, {"draft": True}), (2, {"user": {"id": 5}}),
+                                      (3, {"parents": [{"sha": "other"}]}), (4, {"tree": {"sha": "new"}})]:
+                    changed = results.copy()
+                    changed[index] = {**changed[index], **change}
+                    with mock.patch.object(release_pr, "api", side_effect=changed):
+                        with self.assertRaises(ValueError):
+                            release_pr.reconcile("original", "100", "101")
+                        self.assertFalse(summary.exists())
+                with mock.patch.object(release_pr, "api", return_value=ref):
+                    with self.assertRaisesRegex(ValueError, "during the update"):
+                        release_pr.reconcile("original", "100", "100")
+                with mock.patch.object(release_pr, "api", return_value={"object": {"sha": "original"}}):
+                    release_pr.reconcile("original", "100", "100")
+                    release_pr.reconcile("original", "", "101")
+
+    def test_duplicate_is_reported_after_lost_creation_response_and_on_rerun(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "number": 101, "state": "open"}
+        commit = {"tree": {"sha": "same"}}
+        checks = [pr, {"object": {"sha": "main"}}, commit, commit]
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo):
+            with mock.patch.object(release_pr, "api", side_effect=[[pr], *checks]):
+                with self.assertRaisesRegex(ValueError, "already matches main"):
+                    release_pr.check_write("original", "100", "")
+            with mock.patch.object(release_pr, "api", side_effect=[[pr], {"status": "ahead"}, *checks]):
+                with self.assertRaisesRegex(ValueError, "already matches main"):
+                    release_pr.preflight("original")
+
+    def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
+        script = pathlib.Path(__file__).with_name("version-release-pr.sh")
+        workflow = (script.parents[1] / ".github/workflows/release.yml").read_text()
+        self.assertIn("version-script: bash scripts/version-release-pr.sh", workflow)
+        self.assertIn("steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != ''", workflow)
+        self.assertIn("run: python3 scripts/release_pr.py check", workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = pathlib.Path(tmp) / "ref"
+            mocks = r"""
+                npm() {
+                  test "$*" = "run version-packages"
+                  echo "$NEW_SHA" > "$REF"
+                }
+                gh() {
+                  test "$*" = "api repos/owner/repo/git/ref/heads/main --jq .object.sha"
+                  cat "$REF"
+                }
+                source "$1"
+            """
+            sha = "a" * 40
+            for updated in (sha, "b" * 40, ""):
+                state.write_text(sha)
+                env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": sha, "REF": str(state), "NEW_SHA": updated}
+                result = subprocess.run(["bash", "-c", mocks, "test", str(script)], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, sha == updated, updated)
+                self.assertEqual(state.read_text().strip(), updated)
+
     def test_workflow_verifies_saved_main_tag_before_changesets(self):
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
         determine = workflow.index('echo "tag=$tag" >> "$GITHUB_OUTPUT"')
