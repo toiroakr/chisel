@@ -60,7 +60,14 @@ After a successful main SBOM workflow run, select that run's exact commit
 and verify its signed SPDX predicate separately:
 
 ```sh
+set -eu
+repo=toiroakr/chisel
+asset=manyan-0.33.2-windows-x86_64.exe
 sbom_commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
+case "$sbom_commit" in
+  *[!0-9a-f]*|'') echo "Use the reviewed SBOM commit SHA" >&2; exit 1 ;;
+esac
+[ "${#sbom_commit}" -eq 40 ] || { echo "Expected a full commit SHA" >&2; exit 1; }
 gh attestation verify "$asset" --repo "$repo" \
   --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$sbom_commit" \
@@ -93,7 +100,11 @@ download the signed bundles on the connected system and save the current
 trusted root from GitHub CLI. Keep the bundles for each predicate type
 separately (the CLI writes a digest-named JSONL file; move it to the
 appropriate evidence directory before downloading another type).
+
 ```sh
+set -eu
+repo=toiroakr/chisel
+asset=manyan-0.33.2-windows-x86_64.exe
 gh attestation trusted-root > trusted_root.jsonl
 gh attestation download "$asset" --repo "$repo" \
   --predicate-type https://spdx.dev/Document/v2.3
@@ -101,15 +112,28 @@ gh attestation download "$asset" --repo "$repo" \
 
 Record the exact bundle filename printed by the CLI, retain it with
 the artifact and trusted root, and transfer this evidence securely.
-On the offline system, repeat the exact same workflow/source/predicate
-constraints and use the local files (replace the placeholder):
+On the offline system, start a fresh shell in the transferred directory.
+Use the reviewed full commit SHA from the successful main SBOM run.
+Set `bundle` to the saved SPDX bundle filename. The x64 example below
+uses the same published asset as the online check. For ARM64 use the
+reviewed ARM64 name and its matching bundle.
+
 ```sh
+set -eu
+repo=toiroakr/chisel
+asset=manyan-0.33.2-windows-x86_64.exe
+sbom_commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
+case "$sbom_commit" in
+  *[!0-9a-f]*|'') echo "Use the reviewed SBOM commit SHA" >&2; exit 1 ;;
+esac
+[ "${#sbom_commit}" -eq 40 ] || { echo "Expected a full commit SHA" >&2; exit 1; }
+bundle=PATH_TO_SAVED_BUNDLE.jsonl
 gh attestation verify "$asset" --repo "$repo" \
   --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$sbom_commit" \
   --signer-workflow "$repo/.github/workflows/publish-manyan-windows.yml" \
   --deny-self-hosted-runners \
-  --bundle PATH_TO_SAVED_BUNDLE.jsonl \
+  --bundle "$bundle" \
   --custom-trusted-root trusted_root.jsonl
 ```
 
