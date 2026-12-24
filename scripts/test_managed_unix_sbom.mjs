@@ -46,6 +46,12 @@ test("SPDX links exact executable, archive identity and external OS dependencies
     binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
   const result = document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z");
   assert.equal(result.spdxVersion, "SPDX-2.3");
+  const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
+  assert.equal(observation.noticeSha256, info.noticeSha256);
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].licenseConcluded, "NOASSERTION");
+  assert.deepEqual(result.files[0].licenseInfoInFiles, ["NOASSERTION"]);
+  assert.equal(result.files[0].copyrightText, "NOASSERTION");
   assert.equal(result.files[0].checksums[1].checksumValue, sha(binary));
   assert.equal(result.packages.find(p => p.SPDXID === "SPDXRef-Archive").checksums[0].checksumValue, info.archiveSha256);
   assert.equal(result.packages.find(p => p.SPDXID === "SPDXRef-library-0").name, "/usr/lib/libSystem.B.dylib");
