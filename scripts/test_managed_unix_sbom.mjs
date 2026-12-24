@@ -13,6 +13,13 @@ const manyanNotices = {
   noticeSha256: "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68",
   packagedNoticeSha256: { "licenses/manyan.txt": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68" },
 };
+const linuxManyanNotices = {
+  ...manyanNotices,
+  packagedNoticeSha256: {
+    ...manyanNotices.packagedNoticeSha256,
+    "licenses/manyan-linux-runtime.txt": "a2ecde51c801774701a3f0fd24ec159161f269b3ba64d7e314b3106c0adbc69c",
+  },
+};
 const z3Notices = {
   cachedNotice: "Z3-SOURCE-NOTICES.txt",
   noticeSha256: "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
@@ -23,13 +30,18 @@ const z3Notices = {
 };
 
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
-  for (const [solver, expected, source] of [["manyan", manyanNotices, "manyan.txt"], ["z3", z3Notices, "z3-windows-source.txt"]]) {
+  for (const [solver, platform, expected, source] of [
+    ["manyan", "darwin", manyanNotices, "manyan.txt"],
+    ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
+    ["z3", "linux", z3Notices, "z3-windows-source.txt"],
+    ["z3", "darwin", z3Notices, "z3-windows-source.txt"],
+  ]) {
     const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
     try {
       const cache = join(dir, expected.cachedNotice);
       const original = await readFile(new URL("../licenses/" + source, import.meta.url));
       await writeFile(cache, original);
-      assert.deepEqual(await observeNotices(solver, dir), expected);
+      assert.deepEqual(await observeNotices(solver, platform, dir), expected);
       const base = pathToFileURL(dir + "/");
       await mkdir(join(dir, "licenses"));
       for (const name of Object.keys(expected.packagedNoticeSha256)) {
@@ -40,12 +52,12 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
         const changed = Buffer.from(bytes);
         changed[0] ^= 1;
         await writeFile(path, changed);
-        await assert.rejects(observeNotices(solver, dir, base), /cached or packaged notice/);
+        await assert.rejects(observeNotices(solver, platform, dir, base), /cached or packaged notice/);
         await rm(path);
-        await assert.rejects(observeNotices(solver, dir, base), { code: "ENOENT" });
+        await assert.rejects(observeNotices(solver, platform, dir, base), { code: "ENOENT" });
         if (process.platform !== "win32") {
           await symlink(new URL("../licenses/" + source, import.meta.url), path);
-          await assert.rejects(observeNotices(solver, dir, base), { code: "ELOOP" });
+          await assert.rejects(observeNotices(solver, platform, dir, base), { code: "ELOOP" });
           await rm(path);
         }
         await writeFile(path, bytes);
@@ -53,7 +65,7 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       // Coordinated cache + package replacement must still fail.
       await writeFile(cache, "same replacement");
       await writeFile(join(dir, "licenses", source), "same replacement");
-      await assert.rejects(observeNotices(solver, dir, base), /cached or packaged notice/);
+      await assert.rejects(observeNotices(solver, platform, dir, base), /cached or packaged notice/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 });
@@ -106,6 +118,7 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.equal(result.spdxVersion, "SPDX-2.3");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
   assert.equal(observation.noticeSha256, info.noticeSha256);
+  assert.throws(() => document(binary, { ...info, ...linuxManyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
   assert.equal(result.files.length, 1);
   assert.equal(result.files[0].licenseConcluded, "NOASSERTION");
   assert.deepEqual(result.files[0].licenseInfoInFiles, ["NOASSERTION"]);
@@ -258,7 +271,8 @@ test("static evidence requires defined nonempty functions inside file-backed exe
     // historical upstream static-source identification based on names alone.
     const info = { solver: "manyan", platform: "linux", arch, version: "0.33.2", executable: "manyan",
       archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, ...manyanNotices };
+      binarySha256: sha(binary), binarySize: binary.length, ...linuxManyanNotices };
+    assert.throws(() => document(binary, { ...info, ...manyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
   }
 });
@@ -283,7 +297,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["licenses/manyan.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
+  for (const name of ["licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

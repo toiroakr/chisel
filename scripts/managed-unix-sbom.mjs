@@ -37,17 +37,29 @@ const noticePins = {
   },
 };
 
-function checkNotices(solver, { cachedNotice, noticeSha256, packagedNoticeSha256 }) {
+function expectedNotices(solver, platform) {
+  if (!solvers.includes(solver) || !platforms.includes(platform)) throw new Error("Unexpected solver or platform");
   const pins = noticePins[solver];
+  if (solver !== "manyan" || platform !== "linux") return pins;
+  return {
+    ...pins,
+    packagedNoticeSha256: {
+      ...pins.packagedNoticeSha256,
+      "licenses/manyan-linux-runtime.txt": "a2ecde51c801774701a3f0fd24ec159161f269b3ba64d7e314b3106c0adbc69c",
+    },
+  };
+}
+
+function checkNotices(solver, platform, { cachedNotice, noticeSha256, packagedNoticeSha256 }) {
+  const pins = expectedNotices(solver, platform);
   if (cachedNotice !== pins.cachedNotice || noticeSha256 !== pins.packagedNoticeSha256[pins.source] ||
       !isDeepStrictEqual(packagedNoticeSha256, pins.packagedNoticeSha256)) {
     throw new Error(`Unexpected ${solver} cached or packaged notice`);
   }
 }
 
-export async function observeNotices(solver, directory, root = new URL("../", import.meta.url)) {
-  if (!solvers.includes(solver)) throw new Error("Unexpected solver");
-  const { cachedNotice, packagedNoticeSha256 } = noticePins[solver];
+export async function observeNotices(solver, platform, directory, root = new URL("../", import.meta.url)) {
+  const { cachedNotice, packagedNoticeSha256 } = expectedNotices(solver, platform);
   const evidence = {
     cachedNotice,
     noticeSha256: hash(await readRegularBytes(join(directory, cachedNotice))),
@@ -56,7 +68,7 @@ export async function observeNotices(solver, directory, root = new URL("../", im
   for (const name of Object.keys(packagedNoticeSha256)) {
     evidence.packagedNoticeSha256[name] = hash(await readRegularBytes(new URL(name, root)));
   }
-  checkNotices(solver, evidence);
+  checkNotices(solver, platform, evidence);
   return evidence;
 }
 
@@ -271,7 +283,7 @@ export function document(binary, info, commit, created) {
       !/^[a-f0-9]{40}$/.test(commit) || ![archiveSha256, binarySha256, noticeSha256].every(s => /^[a-f0-9]{64}$/.test(s)) ||
       !Number.isSafeInteger(archiveSize) || archiveSize < 1 || binary.length !== binarySize || hash(binary) !== binarySha256 ||
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
-  checkNotices(solver, info);
+  checkNotices(solver, platform, info);
   const observed = imports(binary, platform, arch);
   const staticRuntime = selectedStaticRuntime(binary, info);
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
@@ -386,7 +398,7 @@ async function main() {
     if (!path) throw new Error("Managed executable missing");
     const binary = await readFile(path);
     const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length,
-      ...await observeNotices(solver, dirname(path)) };
+      ...await observeNotices(solver, platform, dirname(path)) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const sbom = expectedPath
       ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))
