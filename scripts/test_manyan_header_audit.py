@@ -10,6 +10,31 @@ from manyan_header_audit import TARGET, check_reviewed_observation, dependency_p
 
 
 class HeaderAuditTests(unittest.TestCase):
+    def test_pinned_supplement_preserves_header_attributions_and_terms(self):
+        from manyan_header_audit import header_supplement
+        root = Path(__file__).resolve().parents[1]
+        data = header_supplement(root)
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "60ebf98b42d5af8af933e0dc714d199e614b286fd04a7177995d24b40cfedb3e")
+        files = ["docs/audit/windows-manyan-observed-header-comments.txt",
+                 "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt"]
+        self.assertTrue(data.endswith((root / files[0]).read_bytes()))
+        for phrase in (b"ReactOS DDK", b"Wine project", b"Danny Smith", b"Lockless Inc.",
+                       b'CONTRIBUTORS "AS IS" AN\n', b"LLVM Exceptions to the Apache 2.0 License"):
+            self.assertIn(phrase, data)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in files:
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((root / name).read_bytes())
+            for name in files:
+                path = Path(tmp) / name
+                original = path.read_bytes()
+                path.write_bytes(original[:-1])
+                with self.subTest(file=name), self.assertRaisesRegex(RuntimeError, "Changed Manyan"):
+                    header_supplement(Path(tmp))
+                path.write_bytes(original)
+
     def test_make_paths(self):
         text = TARGET + ": manyan.c \\\n /tool/space\\ path.h /tool/hash\\#name.h /tool/price$$.h\n"
         self.assertEqual(dependency_paths(text), ["manyan.c", "/tool/space path.h",

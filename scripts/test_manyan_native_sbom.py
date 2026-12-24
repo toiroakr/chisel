@@ -68,6 +68,8 @@ class NativeSBOMTests(unittest.TestCase):
         self.assertEqual(doc["packages"][0]["checksums"], [{"algorithm": "SHA256", "checksumValue": self.sha}])
         self.assertEqual(doc["packages"][0]["packageVerificationCode"]["packageVerificationCodeValue"],
                          hashlib.sha1(hashlib.sha1(self.data).hexdigest().encode()).hexdigest())
+        self.assertIn("manyan-header-notices.txt", doc["comment"])
+        self.assertIn("60ebf98b42d5af8af933e0dc714d199e614b286fd04a7177995d24b40cfedb3e", doc["comment"])
         self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
         self.assertIn({"spdxElementId": "SPDXRef-Binary", "relationshipType": "DYNAMIC_LINK",
                        "relatedSpdxElement": "SPDXRef-External-0"}, doc["relationships"])

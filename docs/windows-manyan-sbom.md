@@ -175,6 +175,23 @@ separate redistribution review; it is not an additional historical release
 asset and does not change the downloader pins.
 
 
+### Supplemental header notices for review
+
+Both the header audit and the publication comparison produce the
+`manyan-header-supplement` Actions artifact. Compare the SHA-256 of
+`manyan-header-notices.txt` with `headerSupplement.sha256` in the verified
+SPDX comment. Both architectures reference the same file. It includes
+the pinned MinGW-w64 COPYING text, the Apache 2.0 and LLVM exception
+text from the repository's LLVM license copy, and the full observed
+index with all 160 comment blocks and source paths. The index preserves
+the original Lockless Inc. wording in pthread_compat.h, the MinGW-w64
+grants, and the ReactOS, Wine and Danny Smith credits.
+
+This candidate supplements the solver, selected runtime and toolchain
+notices. It does not establish which header expressions survived compilation
+or whether an exception applies. It leaves the historical release untouched
+and the new-tag publication block in place.
+
 ### Candidate-only stdarg counterfactual
 
 The PR/manual-only header audit also compares independent, clean, full

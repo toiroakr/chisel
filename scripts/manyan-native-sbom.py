@@ -103,6 +103,10 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
     expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
     if evidence["selectedStaticMembers"] != expected or evidence["runtimeMapSymbols"] != inventory["runtime"]["mapSymbols"][arch]:
         raise ValueError("Evidence differs from pinned audit")
+    from manyan_header_audit import header_supplement
+    supplement = {"name": "manyan-header-notices.txt", "sha256": digest(header_supplement(ROOT)),
+                  "scope": "Candidate supplemental attribution for observed headers on both architectures. "
+                           "Separate review artifact, not part of the historical release."}
     root = package("SPDXRef-Binary", target["name"], manifest["version"], SCOPE,
                    checksums=[{"algorithm": "SHA256", "checksumValue": sha}])
     root.update(filesAnalyzed=True, packageVerificationCode={"packageVerificationCodeValue": digest(digest(binary, "sha1").encode(), "sha1")})
@@ -141,7 +145,7 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                        "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
                        "copyrightText": "NOASSERTION", "fileTypes": ["BINARY"]}],
             "relationships": relations,
-            "comment": SCOPE + " Audit evidence: " + json.dumps({"traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}, sort_keys=True)}
+            "comment": SCOPE + " Audit evidence: " + json.dumps({"headerSupplement": supplement, "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}, sort_keys=True)}
 
 
 def verify_predicate(results, expected, subject_sha):

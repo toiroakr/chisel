@@ -211,10 +211,38 @@ def verify_observed_notices(evidence_dir, notice_file, expected_commit=None):
         raise RuntimeError("Checked-in observed header comment index differs from reviewed evidence")
 
 
+def header_supplement(root):
+    """Preserve exact observed header blocks and shared license texts for review."""
+    def pinned(path, expected):
+        data = (root / path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise RuntimeError(f"Changed Manyan supplement input: {path}")
+        return data
+
+    index = pinned("docs/audit/windows-manyan-observed-header-comments.txt",
+                   "78488d88f3850b721e7d26fdc4614f2c9caa56c3f31e94f08c765eb025c27cc4")
+    mingw = pinned("licenses/mingw-w64.txt",
+                   "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f")
+    llvm = pinned("licenses/zig-libcxx.txt",
+                  "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b")
+    # Reuse only the standard license and exceptions text. The libc++ source
+    # notices below that boundary refer to a different toolchain component.
+    llvm_terms, boundary, _ = llvm.partition(b"=" * 78 + b"\nSoftware from third parties")
+    if not boundary or b"LLVM Exceptions to the Apache 2.0 License" not in llvm_terms:
+        raise RuntimeError("Missing LLVM license or exceptions")
+    return (b"Supplemental header notices for Windows Manyan 0.33.2 (Zig 0.17.1)\n"
+            b"Candidate for review. Header observation does not establish retention.\n"
+            b"Keep the accompanying solver, toolchain and runtime notices.\n\n"
+            b"MinGW-w64 COPYING\n\n" + mingw + b"\n" + llvm_terms + index)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify the reviewed Manyan header comment index")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--notice-file", type=Path, required=True)
     parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--supplement", type=Path, required=True)
     args = parser.parse_args()
     verify_observed_notices(args.evidence_dir, args.notice_file, args.expected_commit)
+    with args.supplement.open("xb") as output:
+        output.write(header_supplement(Path(__file__).resolve().parents[1]))

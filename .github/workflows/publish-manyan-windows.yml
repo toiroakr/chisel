@@ -93,7 +93,14 @@ jobs:
           for arch in x64 arm64; do
             cmp "header-replicas/manyan-header-evidence-a/$arch/observed-headers.json" "header-replicas/manyan-header-evidence-b/$arch/observed-headers.json"
           done
-          python scripts/manyan_header_audit.py --evidence-dir header-replicas/manyan-header-evidence-a --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA"
+          python scripts/manyan_header_audit.py --evidence-dir header-replicas/manyan-header-evidence-a --notice-file docs/audit/windows-manyan-observed-header-comments.txt --expected-commit "$GITHUB_SHA" --supplement manyan-header-notices.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-header-supplement
+          path: manyan-header-notices.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
       - name: Verify both replicas and compare exact bytes
         run: |
           python scripts/build-manyan-windows.py --verify-only --out-dir replicas/manyan-publication-a
