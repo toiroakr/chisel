@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "dc018b735bbc897beb1ad178613764ebe4854e04572ef534c9c93c2e4591d3ef"
+LINK_INVENTORY_SHA = "cb9fcbfc2202f2ecce1464ef2924a1455576f0721674a28561c5e1db459dbd6b"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -86,12 +86,13 @@ def link_evidence(arch, digest):
         sources[path] = source_hash
     return {
         "scope": ("Historical exact-byte Zig 0.15.2 replay. Selected records include import members. "
-                  "Mapped archive sources describe selected implementation objects. Runtime candidates "
+                  "Archive map rows identify symbol locations for selected implementation objects. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
                   "retention, complete attribution or redistribution clearance."),
         "architecture": arch,
         "observedRun": pins["observedRun"],
         "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
+        "archiveMapObservedRun": pins["archiveMapObservedRun"],
         "linkInventoryCanonicalSha256": LINK_INVENTORY_SHA,
         "headerIndexCanonicalSha256": HEADER_INDEX_SHA,
         "zigSourceCommit": pins["zigSourceCommit"],

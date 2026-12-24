@@ -103,6 +103,37 @@ original observations. The aggregate has no fabricated archive checksum or
 license conclusion. The replay establishes selection and leaves final section
 retention and exception applicability open.
 
+### Implementation symbol locations
+
+The [PR audit](https://github.com/toiroakr/chisel/actions/runs/51625762114)
+and [main audit](https://github.com/toiroakr/chisel/actions/runs/51636054363)
+produced matching records for each unpublished candidate. The audit checks
+the preferred address of each symbol against the exact PE image base, its
+one-based section index and its offset within that section. It records
+addresses beyond the section's raw data but within its virtual size as
+zero-filled memory.
+
+| Target | Members with rows / selected objects | Rows | Distinct RVAs | File-backed | Zero-filled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 106 / 107 | 3,700 | 3,458 | 3,527 | 173 |
+| ARM64 | 103 / 104 | 3,678 | 3,440 | 3,505 | 173 |
+
+The totals cover libc++, libc++abi, MinGW, unwind and compiler_rt. The
+source mapping counts above exclude compiler_rt, which has a separate
+candidate source inventory. Neither target has a symbol row for
+`libmingw32:pseudo-reloc-list.obj`. Keep its source in the audit.
+A missing symbol cannot establish that a member was discarded.
+
+To reproduce `archiveMap.sha256` from `link.map`, keep each selected
+implementation row, including aliases, and exclude DLL imports and direct
+objects. Record `[archive:member, symbol, section number, section name, section offset, RVA, file offset]`
+with the literal map label, integer offsets and JSON `null` for a
+zero-filled location. Hash the UTF-8 bytes of Python
+`json.dumps(sorted(rows), separators=(",", ":"))` with SHA-256.
+The candidate SPDX references this observation by digest. Locations
+alone do not establish symbol extents, retained inline code, complete
+attribution or publication clearance.
+
 ## Header comment inventory and generated-source review
 
 The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)

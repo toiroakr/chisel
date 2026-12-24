@@ -4,6 +4,7 @@ import io
 import tarfile
 import json
 import pathlib
+import struct
 import tempfile
 import unittest
 import uuid
@@ -34,6 +35,39 @@ def driver():
 
 
 class AuditTests(unittest.TestCase):
+    def test_implementation_symbols_match_pe_offsets_and_preserve_aliases(self):
+        image = bytearray(1024)
+        image[:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 64)
+        struct.pack_into("<4sHH12xH", image, 64, b"PE\0\0", 0x8664, 1, 240)
+        struct.pack_into("<H22xQ", image, 88, 0x20b, 0x140000000)
+        struct.pack_into("<8sIIII", image, 328, b".data", 768, 4096, 512, 512)
+        members = audit.archive_members("lld-link: Loaded c++.lib(a.obj) for first\n"
+                                        "lld-link: Loaded c++.lib(b.obj) for second\n"
+                                        "lld-link: Loaded kernel32.lib(kernel32.dll) for ExitProcess")
+        line = "0001:00000010 first 0000000140001010 c++:a.obj"
+        text = "\n".join([line, line.replace("first", "alias"),
+                          "0001:00000200 bss 0000000140001200 c++:a.obj",
+                          "0001:00000010 ExitProcess 0000000140001010 kernel32:kernel32.dll"])
+        def check(rows, data=image, arch="x64"):
+            return audit.archive_map(data, arch, members, rows)
+        expected = [["c++:a.obj", symbol, 1, ".data", offset, 4096 + offset, file_offset]
+                    for symbol, offset, file_offset in (("alias", 16, 528), ("bss", 512, None), ("first", 16, 528))]
+        self.assertEqual(check(text), {
+            "rows": 3, "distinctRvas": 2, "fileBacked": {".data": 2}, "zeroFilled": {".data": 1},
+            "byArchive": {"c++": 3}, "mappedMembers": 1, "unmappedMembers": ["c++:b.obj"],
+            "sha256": audit.canonical_sha256(expected),
+        })
+        for change in ["", line.replace("a.obj", "wrong.obj"), line.replace("0001:", "0000:"),
+                       line.replace("1010", "1011"), line.replace("0001:", "0002:"),
+                       line.replace("00000010", "00000300").replace("1010", "1300"), line + " extra"]:
+            with self.subTest(row=change), self.assertRaises(RuntimeError):
+                check(change)
+        with self.assertRaises(RuntimeError):
+            check(text, image[:-1])
+        with self.assertRaises(RuntimeError):
+            check(text, arch="arm64")
+
     def setUp(self):
         # Synthetic fixture uses different direct paths from production.
         paths = sorted(f"src/lib/object-{n}.cpp.obj" for n in range(904))

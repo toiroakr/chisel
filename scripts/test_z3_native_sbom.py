@@ -151,6 +151,11 @@ class NativeSBOM(unittest.TestCase):
                 self.assertEqual((evidence["selectedMemberCount"], len(mapped), len(sources),
                                   evidence["headerCount"], evidence["headerNoticeCount"]), counts)
                 self.assertEqual(evidence["observedRun"], 51413914248)
+                self.assertEqual(evidence["archiveMapObservedRun"], 51636054363)
+                locations = evidence["archiveMap"]
+                self.assertEqual(locations["rows"], 3700 if arch == "x64" else 3678)
+                self.assertEqual(locations["zeroFilled"], {".data": 173})
+                self.assertEqual(locations["unmappedMembers"], ["libmingw32:pseudo-reloc-list.obj"])
                 self.assertEqual(evidence["headerNoticeObservedRun"], 51425583504)
                 self.assertEqual(len(evidence["headersWithoutMatchedComments"]), 6)
                 self.assertEqual(len(evidence["runtimeSourceCandidates"]), 234)
