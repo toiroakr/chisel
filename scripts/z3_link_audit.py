@@ -88,6 +88,18 @@ def link_arguments(log, arch, map_path):
     libs = [a for a in args if a.lower().endswith(".lib") and not a.startswith("-")]
     if len(libs) != 32 or {Path(a).name for a in libs} != EXPECTED_LIBRARIES:
         raise RuntimeError("Archive inventory differs from the pinned historical build")
+    # Both historical verbose driver invocations contain exactly these flags.
+    # Do not permit additional inputs, directives, or duplicated switches.
+    expected_options = [
+        "-lldmingw", "-ERRORLIMIT:0", "-NOLOGO", "-VERSION:0.0",
+        "-MLLVM:-float-abi=hard", "-STACK:8388608", "-BASE:5368709120",
+        "-BUILD-ID:NO", "-MACHINE:" + MACHINES[arch], "-BREPRO",
+        "-OUT:z3.exe", "-IMPLIB:libz3.dll.a",
+        "-ALTERNATENAME:__image_base__=__ImageBase",
+    ]
+    inputs = set(objects) | set(libs)
+    if sorted(a for a in args if a not in inputs) != sorted(expected_options):
+        raise RuntimeError("Linker options or untracked inputs differ from the historical build")
     replay = ["/verbose", "/map:" + str(map_path), *[
         "-OUT:audit-relink.exe" if a == "-OUT:z3.exe" else
         "-IMPLIB:audit-relink.lib" if a == "-IMPLIB:libz3.dll.a" else a

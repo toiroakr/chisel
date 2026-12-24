@@ -27,7 +27,10 @@ ntdll.lib ole32.lib oleaut32.lib shell32.lib unwind.lib user32.lib winspool.lib 
 def driver():
     objects = [f"src/lib/object-{n}.cpp.obj" for n in range(904)] + ["/cache/crt2.obj"]
     libs = sorted(REVIEWED_LIBRARIES)
-    return "lld-link -MACHINE:X64 -OUT:z3.exe -IMPLIB:libz3.dll.a " + " ".join(objects + libs)
+    return ("lld-link -MACHINE:X64 -OUT:z3.exe -IMPLIB:libz3.dll.a "
+            "-lldmingw -ERRORLIMIT:0 -NOLOGO -VERSION:0.0 -MLLVM:-float-abi=hard "
+            "-STACK:8388608 -BASE:5368709120 -BUILD-ID:NO -BREPRO "
+            "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
 class AuditTests(unittest.TestCase):
@@ -48,7 +51,10 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(set(libs), REVIEWED_LIBRARIES)
         self.assertEqual(audit.EXPECTED_LIBRARIES, REVIEWED_LIBRARIES)
         self.assertEqual(len(libs), 32)
-        self.assertEqual(args[5:], objects + libs)
+        self.assertEqual(args[15:], objects + libs)
+        self.assertEqual(args[5:15], ["-lldmingw", "-ERRORLIMIT:0", "-NOLOGO", "-VERSION:0.0",
+                         "-MLLVM:-float-abi=hard", "-STACK:8388608", "-BASE:5368709120",
+                         "-BUILD-ID:NO", "-BREPRO", "-ALTERNATENAME:__image_base__=__ImageBase"])
 
     def test_reject_changed_direct_objects_and_outputs(self):
         for changed in (driver() + " src/unexpected.cpp.obj",
@@ -57,6 +63,11 @@ class AuditTests(unittest.TestCase):
                         driver().replace("c++.lib", "other.lib"),
                         driver() + " -OUT:alternate.exe",
                         driver() + " @response",
+                        driver() + " /DEFAULTLIB:unknown",
+                        driver() + " extra.res",
+                        driver() + " -BREPRO",
+                        driver().replace("-STACK:8388608", "-STACK:8388609"),
+                        driver().replace("-BREPRO ", ""),
                         driver().replace("-MACHINE:X64", "-MACHINE:ARM64"),
                         driver().replace("crt2.obj", "crt1.obj")):
             with self.subTest(changed=changed[-80:]), self.assertRaises(RuntimeError):

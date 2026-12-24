@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("omission", Path(__file__).with_name("observe-z3-msxml-omission.py"))
 omission = importlib.util.module_from_spec(spec)
@@ -95,6 +96,13 @@ class MsxmlOmissionTests(unittest.TestCase):
                 path.write_bytes(b"wrong")
             with self.assertRaisesRegex(RuntimeError, "Windows stdarg"):
                 omission.reviewed_variant(root, "stdarg-llvm")
+            original = b"a" * 4456
+            (root / omission.STDARG_HEADER).write_bytes(original)
+            with patch.object(omission, "STDARG_HEADER_SHA256", omission.sha(original)):
+                for invalid in (b"short", b"b" * 2497):
+                    (root / omission.LLVM_STDARG_HEADER).write_bytes(invalid)
+                    with self.assertRaisesRegex(RuntimeError, "LLVM stdarg replacement"):
+                        omission.reviewed_variant(root, "stdarg-llvm")
             with self.assertRaisesRegex(RuntimeError, "Unknown reviewed"):
                 omission.reviewed_variant(root, "other")
 
@@ -105,6 +113,10 @@ class MsxmlOmissionTests(unittest.TestCase):
             candidate.write_bytes(b"abc")
             result.write_bytes(b"abc")
             self.assertEqual(omission.classify(0, candidate, result, p, "")["outcome"], "exact-byte-match")
+            candidate.write_bytes(b"def")
+            with self.assertRaises(RuntimeError):
+                omission.classify(0, candidate, result, p, "")
+            candidate.write_bytes(b"abc")
             result.write_bytes(b"def")
             with self.assertRaises(RuntimeError):
                 omission.classify(0, candidate, result, p, "")
