@@ -108,8 +108,16 @@ def reconcile(sha, prior, number):
     raise ValueError(message)
 
 
+def inspect_after_publication():
+    number = open_release()
+    if number:
+        inspect_existing(number)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["check"]:
+    if sys.argv[1:] == ["inspect"]:
+        inspect_after_publication()
+    elif sys.argv[1:] == ["check"]:
         check_write(os.environ["GITHUB_SHA"], os.environ["PRIOR"], os.environ["NUMBER"])
     else:
         skip, previous = preflight(os.environ["GITHUB_SHA"])

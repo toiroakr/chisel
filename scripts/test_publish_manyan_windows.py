@@ -90,6 +90,24 @@ class PackageReleaseVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already matches main"):
                     release_pr.preflight("original")
 
+    def test_following_publish_reports_a_duplicate_left_by_a_cancelled_version_job(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        start = workflow.index("Report any stale version PR after publication")
+        self.assertGreater(start, workflow.index("Verify the immutable package release if present"))
+        step = workflow[start:workflow.index("  package-sbom:", start)]
+        self.assertIn("if: steps.versioning.outcome == 'skipped'", step)
+        self.assertIn("if ! python3 scripts/release_pr.py inspect; then", step)
+        self.assertIn("::warning::", step)
+        with mock.patch.object(release_pr, "open_release", return_value="101"), \
+                mock.patch.object(release_pr, "inspect_existing", side_effect=ValueError("duplicate")) as inspect:
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                release_pr.inspect_after_publication()
+            inspect.assert_called_once_with("101")
+        with mock.patch.object(release_pr, "open_release", return_value=""), \
+                mock.patch.object(release_pr, "inspect_existing") as inspect:
+            release_pr.inspect_after_publication()
+            inspect.assert_not_called()
+
     def test_rerun_detects_the_squash_after_an_unrelated_main_commit(self):
         repo = "owner/repo"
         pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
