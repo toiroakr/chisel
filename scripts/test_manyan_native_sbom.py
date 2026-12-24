@@ -183,6 +183,11 @@ class NativeSBOMTests(unittest.TestCase):
             "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
             "subject": [{"digest": {"sha256": self.sha}}]}}}]
         sbom.verify_predicate(result, doc, self.sha)
+        for extra_sha in (self.sha, "0"*64):
+            extra = copy.deepcopy(result)
+            extra[0]["verificationResult"]["statement"]["subject"].append({"digest": {"sha256": extra_sha}})
+            with self.subTest(extra_sha=extra_sha), self.assertRaisesRegex(ValueError, "subject SHA256"):
+                sbom.verify_predicate(extra, doc, self.sha)
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]

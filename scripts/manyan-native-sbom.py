@@ -162,8 +162,9 @@ def verify_predicate(results, expected, subject_sha):
         if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and canonical(statement.get("predicate")) == canonical(expected)
                 and isinstance(subjects, list)
-                and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)
-                        and item["digest"].get("sha256") == subject_sha for item in subjects)):
+                and len(subjects) == 1
+                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
+                and subjects[0]["digest"].get("sha256") == subject_sha):
             return
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 
