@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import manifest from "./z3-assets.json" with { type: "json" };
+import noticeManifest from "./z3-notices.json" with { type: "json" };
 
 export const z3Version = manifest.version;
 export interface Z3Target {
@@ -29,82 +30,99 @@ export function z3Cache(): string {
 }
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-// This upstream source notice is shared by the managed Z3 5.5.0 CLI
-// targets. Keep the existing filename in the package (the Windows release
-// gate pins its exact bytes), but use a platform-neutral cache filename.
-const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
-const sourceNoticeVersion = "5.5.0";
-const sourceNoticeSize = 8061;
-const sourceNoticeHash = "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b";
-function checkSourceNoticeVersion(): void {
-  if (z3Version !== sourceNoticeVersion) throw new Error("Z3 source notice version must be updated");
+// Windows candidates need all thirteen audited notices; upstream Unix wheels
+// retain the existing source-notice migration. This does not enable a new
+// managed target: z3-assets.json is unchanged until publication is verified.
+interface NoticePin {
+  readonly source: string;
+  readonly cacheName: string;
+  readonly size: number;
+  readonly sha256: string;
 }
-async function sourceNotice(): Promise<Buffer> {
-  checkSourceNoticeVersion();
-  const bytes = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
-  if (bytes.length !== sourceNoticeSize || sha(bytes) !== sourceNoticeHash) throw new Error("Z3 packaged source notice checksum mismatch");
-  return bytes;
+const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
+function noticePins(key: string): readonly NoticePin[] {
+  if (z3Version !== noticeManifest.version) throw new Error("Z3 source notice version must be updated");
+  const windows = key === "win32-x64" || key === "win32-arm64";
+  return windows ? noticeManifest.windows : noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName);
 }
 function missing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
-async function hasSourceNotice(path: string): Promise<boolean> {
-  const invalid = (cause?: unknown) => new Error(`Invalid Z3 source notice at ${path}; stop Chisel and replace only this notice with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}); keep the verified executable`, { cause });
+async function checkedNotice(path: string | URL, pin: NoticePin): Promise<Buffer | undefined> {
+  const invalid = (cause?: unknown) => new Error(`Invalid Z3 source notice at ${path}; stop Chisel and replace only this notice with the exact packaged ${pin.source} (SHA-256 ${pin.sha256}); keep the verified executable`, { cause });
   let before;
   try { before = await lstat(path, { bigint: true }); }
-  catch (error) { if (missing(error)) return false; throw error; }
-  const size = BigInt(sourceNoticeSize);
+  catch (error) { if (missing(error)) return undefined; throw error; }
+  const size = BigInt(pin.size);
   if (!before.isFile() || before.size !== size) throw invalid();
-  // On Unix, never follow a replacement symlink and do not block on a
-  // replacement FIFO. Keep verification on a single handle and bound the
-  // read even if a concurrent writer grows the file after the first stat.
-  // Windows does not expose O_NOFOLLOW on all filesystems; the before/after
-  // pathname identity checks are a fallback, not a hostile-cache guarantee.
+  // On Unix, do not follow a replacement symlink or block on a FIFO.
+  // Windows pathname identity checks are a fallback, not a hostile-cache guarantee.
   let file;
   try { file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
   catch (error) { throw invalid(error); }
   try {
     const opened = await file.stat({ bigint: true });
-    const same = (info: typeof opened) => info.isFile() && info.dev === opened.dev && info.ino === opened.ino && info.size === size;
+    const same = (info: typeof opened) => info.isFile() && info.dev === opened.dev && info.ino === opened.ino &&
+      info.size === size && info.mtimeNs === opened.mtimeNs;
     if (!same(before) || !same(opened)) throw invalid();
-    const bytes = Buffer.alloc(sourceNoticeSize + 1);
+    const bytes = Buffer.alloc(pin.size + 1);
     let length = 0;
     while (length < bytes.length) {
       const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length !== sourceNoticeSize || sha(bytes.subarray(0, length)) !== sourceNoticeHash ||
+    if (length !== pin.size || sha(bytes.subarray(0, length)) !== pin.sha256 ||
         !same(await file.stat({ bigint: true })) || !same(await lstat(path, { bigint: true }))) throw invalid();
-    return true;
+    return bytes.subarray(0, length);
   } catch (error) { throw invalid(error); }
   finally { await file.close(); }
 }
-async function ensureSourceNotice(directory: string, signal?: AbortSignal): Promise<void> {
-  checkSourceNoticeVersion();
-  const path = join(directory, sourceNoticeName);
+async function packagedNotices(pins: readonly NoticePin[]): Promise<ReadonlyMap<string, Buffer>> {
+  const bytes = new Map<string, Buffer>();
+  for (const pin of pins) {
+    const path = new URL(`../${pin.source}`, import.meta.url);
+    const notice = await checkedNotice(path, pin);
+    if (!notice) throw new Error(`Missing Z3 packaged source notice: ${pin.source}`);
+    bytes.set(pin.cacheName, notice);
+  }
+  return bytes;
+}
+async function ensureNotices(directory: string, pins: readonly NoticePin[], signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
-  if (await hasSourceNotice(path)) return;
-  // Migrate a verified legacy binary-only cache without rewriting it,
-  // exposing partial notice bytes, or clobbering an existing file.
   if (!(await lstat(directory)).isDirectory()) throw new Error("Invalid Z3 cache directory");
-  const bytes = await sourceNotice();
+  // Validate every present notice before writing any missing one.
+  const absent: NoticePin[] = [];
+  for (const pin of pins) {
+    if (!await checkedNotice(join(directory, pin.cacheName), pin)) absent.push(pin);
+  }
+  // For Windows, also validate the full packaged notice set even on cache hits.
+  if (absent.length === 0 && pins.length === 1) return;
+  const bytes = await packagedNotices(pins);
+  if (absent.length === 0) return;
   signal?.throwIfAborted();
   let stage: string | undefined;
   try {
     stage = await mkdtemp(join(directory, ".notice-"));
-    const temporary = join(stage, sourceNoticeName);
-    await writeFile(temporary, bytes, { mode: 0o644, signal });
-    signal?.throwIfAborted();
-    try { await link(temporary, path); }
-    catch (error) { if (!await hasSourceNotice(path)) throw error; }
-    if (!await hasSourceNotice(path)) throw new Error("Z3 source notice failed verification");
+    for (const pin of absent) {
+      const temporary = join(stage, pin.cacheName);
+      const path = join(directory, pin.cacheName);
+      await writeFile(temporary, bytes.get(pin.cacheName)!, { mode: 0o644, signal });
+      signal?.throwIfAborted();
+      // Never overwrite a competing notice. A competing valid notice is fine;
+      // a corrupt one must be fixed explicitly without changing the binary.
+      try { await link(temporary, path); }
+      catch (error) { if (!await checkedNotice(path, pin)) throw error; }
+    }
+    for (const pin of pins) {
+      if (!await checkedNotice(join(directory, pin.cacheName), pin)) throw new Error("Z3 source notice failed verification");
+    }
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error(`Cannot migrate verified Z3 cache at ${directory}; a writable directory and hard-link support are required for automatic migration. Stop Chisel and prepopulate ${sourceNoticeName} with the exact packaged licenses/z3-windows-source.txt (SHA-256 ${sourceNoticeHash}), or prepare on a writable hard-link-capable filesystem. Keep the verified executable.`, { cause: error });
+    const recovery = absent.map(pin => `${pin.cacheName} from ${pin.source} (SHA-256 ${pin.sha256})`).join("; ");
+    throw new Error(`Cannot migrate verified Z3 cache at ${directory}; a writable directory and hard-link support are required for automatic migration. Stop Chisel and prepopulate missing notices with the exact packaged files: ${recovery}. Or prepare on a writable hard-link-capable filesystem. Keep the verified executable.`, { cause: error });
   } finally { if (stage !== undefined) await rm(stage, { recursive: true, force: true }); }
 }
-
 
 // Read a pinned raw executable or exactly one member of a digest-verified wheel.
 // Never extract archive paths or other contents (in particular, no Python code).
@@ -172,13 +190,14 @@ export async function prepareZ3(options: {
   const binary = binaryPath(target, cache, key);
   const root = join(cache, z3Version);
   const directory = join(root, key);
+  const pins = noticePins(key);
   options.signal?.throwIfAborted();
   if (await verified(binary, target)) {
-    await ensureSourceNotice(directory, options.signal);
+    await ensureNotices(directory, pins, options.signal);
     await chmod(binary, 0o755); options.signal?.throwIfAborted(); return binary;
   }
   options.signal?.throwIfAborted();
-  const notice = await sourceNotice();
+  const notices = await packagedNotices(pins);
   options.signal?.throwIfAborted();
   const response = await (options.fetcher ?? fetch)(target.url, { signal: options.signal ?? AbortSignal.timeout(30000) });
   if (!response.ok || !response.body) {
@@ -206,14 +225,14 @@ export async function prepareZ3(options: {
   try {
     options.signal?.throwIfAborted();
     await writeFile(join(stage, target.executable), bytes, { mode: 0o755, signal: options.signal });
-    await writeFile(join(stage, sourceNoticeName), notice, { mode: 0o644, signal: options.signal });
+    for (const [name, notice] of notices) await writeFile(join(stage, name), notice, { mode: 0o644, signal: options.signal });
     options.signal?.throwIfAborted();
     try { await rename(stage, directory); }
     catch (error) {
       if (!await verified(binary, target)) throw new Error(`Invalid Z3 cache at ${directory}; remove it and retry`, { cause: error });
     }
     if (!await verified(binary, target)) throw new Error("Z3 cache failed verification");
-    await ensureSourceNotice(directory, options.signal);
+    await ensureNotices(directory, pins, options.signal);
     await chmod(binary, 0o755);
     options.signal?.throwIfAborted();
     return binary;
@@ -234,7 +253,7 @@ export async function localZ3(): Promise<string | undefined> {
   if (target) {
     const binary = binaryPath(target, z3Cache(), `${process.platform}-${process.arch}`);
     if (await verified(binary, target)) {
-      await ensureSourceNotice(dirname(binary));
+      await ensureNotices(dirname(binary), noticePins(`${process.platform}-${process.arch}`));
       await chmod(binary, 0o755); return binary;
     }
   }

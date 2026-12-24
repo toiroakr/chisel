@@ -1,0 +1,83 @@
+{
+  "version": "5.5.0",
+  "windows": [
+    {
+      "source": "licenses/mingw-w64.txt",
+      "cacheName": "mingw-w64.txt",
+      "size": 2326,
+      "sha256": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f"
+    },
+    {
+      "source": "licenses/z3-windows-source.txt",
+      "cacheName": "Z3-SOURCE-NOTICES.txt",
+      "size": 8061,
+      "sha256": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b"
+    },
+    {
+      "source": "licenses/z3.txt",
+      "cacheName": "z3.txt",
+      "size": 1095,
+      "sha256": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567"
+    },
+    {
+      "source": "licenses/zig-0.15.2-z3-header-notices.txt",
+      "cacheName": "zig-0.15.2-z3-header-notices.txt",
+      "size": 9597,
+      "sha256": "517bbbec3ca329cb407cb0a63d703a6c770b3a9ec25a65359812e7a140694dc5"
+    },
+    {
+      "source": "licenses/zig-libcxx-ryu.txt",
+      "cacheName": "zig-libcxx-ryu.txt",
+      "size": 1631,
+      "sha256": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e"
+    },
+    {
+      "source": "licenses/zig-libcxx-unicode.txt",
+      "cacheName": "zig-libcxx-unicode.txt",
+      "size": 2619,
+      "sha256": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899"
+    },
+    {
+      "source": "licenses/zig-libcxx.txt",
+      "cacheName": "zig-libcxx.txt",
+      "size": 16703,
+      "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
+    },
+    {
+      "source": "licenses/zig-libcxxabi.txt",
+      "cacheName": "zig-libcxxabi.txt",
+      "size": 16706,
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"
+    },
+    {
+      "source": "licenses/zig-libunwind.txt",
+      "cacheName": "zig-libunwind.txt",
+      "size": 16706,
+      "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"
+    },
+    {
+      "source": "licenses/zig-mingw-pthread.txt",
+      "cacheName": "zig-mingw-pthread.txt",
+      "size": 4101,
+      "sha256": "1cde0843a857c8cd8e0cc46634d76286ae4536a16d1fabcc8344996573e25a52"
+    },
+    {
+      "source": "licenses/zig-mingw-stdarg.txt",
+      "cacheName": "zig-mingw-stdarg.txt",
+      "size": 1183,
+      "sha256": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39"
+    },
+    {
+      "source": "licenses/zig-windows-runtime.txt",
+      "cacheName": "zig-windows-runtime.txt",
+      "size": 56065,
+      "sha256": "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff"
+    },
+    {
+      "source": "licenses/zig.txt",
+      "cacheName": "zig.txt",
+      "size": 1080,
+      "sha256": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177"
+    }
+  ]
+}

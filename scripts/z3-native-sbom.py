@@ -1,0 +1,158 @@
+"""Observed SPDX for the exact Zig 0.15.2 Windows Z3 candidate, not clearance."""
+import argparse
+import datetime
+import hashlib
+import importlib.util
+import json
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parent
+REQUIREMENTS_SHA = "d428dcea0c1400066c678667a123794a117ba99385d75d33b36ca08ae42fa3fc"
+SCOPE = ("Exact candidate PE, pinned source archive, conservatively audited Zig/MinGW/LLVM "
+         "source inputs and full notice hashes, and observed system DLL imports. "
+         "Not a complete attribution of retained static code or headers, not legal clearance.")
+
+
+def module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, ROOT / filename)
+    if not spec or not spec.loader:
+        raise RuntimeError(f"Cannot load checked-in audit helper {filename}")
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+BUILD = module("z3_build", "build-z3-windows.py")
+PUBLISH = module("z3_publish", "publish-z3-windows.py")
+NOTICES = module("z3_notices", "verify-z3-windows-notices.py")
+
+
+def sha(data, algorithm="sha256"):
+    return hashlib.new(algorithm, data).hexdigest()
+
+
+def package(identifier, name, comment, version=None, digest=None, location="NOASSERTION"):
+    out = {"SPDXID": identifier, "name": name, "downloadLocation": location,
+           "filesAnalyzed": False, "licenseConcluded": "NOASSERTION", "licenseDeclared": "NOASSERTION",
+           "copyrightText": "NOASSERTION", "comment": comment}
+    if version:
+        out["versionInfo"] = version
+    if digest:
+        out["checksums"] = [{"algorithm": "SHA256", "checksumValue": digest}]
+    return out
+
+
+def verify_notice_assets(files, notice_pins):
+    for source_path, expected in notice_pins.items():
+        name = pathlib.PurePosixPath(source_path).name
+        if name not in files or sha(files[name].read_bytes()) != expected:
+            raise ValueError(f"Candidate notice differs from independent audited pin: {name}")
+
+
+def document(data, arch, imports, commit, created, requirements_digest):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or requirements_digest != REQUIREMENTS_SHA:
+        raise ValueError("Expected exact source commit and build requirements digest")
+    digest = sha(data)
+    if (len(data), digest) != BUILD.PINNED[arch]:
+        raise ValueError("Candidate size/hash differs from independently verified build")
+    name = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
+    if not imports or imports != sorted(set(imports)) or any(
+            entry not in BUILD.SYSTEM_DLLS and not entry.startswith(("api-ms-win-crt-", "api-ms-win-core-"))
+            for entry in imports):
+        raise ValueError("Missing or unexpected system DLL imports")
+    root = package("SPDXRef-Binary", name, SCOPE, BUILD.VERSION, digest)
+    root.update(filesAnalyzed=True, packageVerificationCode={"packageVerificationCodeValue": sha(sha(data, "sha1").encode(), "sha1")})
+    source = package("SPDXRef-Z3Source", "Z3 source archive", "Pinned upstream source archive; source licenses/attributions are separately preserved.",
+                     BUILD.VERSION, BUILD.SOURCE_SHA256, BUILD.SOURCE_URL)
+    source["licenseDeclared"] = "MIT"
+    zig = package("SPDXRef-ZigToolchain", "Zig 0.15.2 build and bundled runtime inputs",
+                  json.dumps({"requirementsSha256": requirements_digest, "auditedSourceSha256": NOTICES.SOURCES,
+                              "noticeSha256": NOTICES.NOTICES,
+                              "scope": "Conservatively audited inputs, not an exact retained archive-member or header attribution."}, sort_keys=True),
+                  "0.15.2")
+    cmake = package("SPDXRef-CMake", "CMake", "Pinned build tool, not shipped.", "4.5.1")
+    ninja = package("SPDXRef-Ninja", "Ninja", "Pinned build tool, not shipped.", "1.13.2")
+    packages = [root, source, zig, cmake, ninja]
+    relations = [
+        {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": root["SPDXID"]},
+        {"spdxElementId": root["SPDXID"], "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-Executable"},
+        {"spdxElementId": root["SPDXID"], "relationshipType": "GENERATED_FROM", "relatedSpdxElement": source["SPDXID"]},
+        {"spdxElementId": zig["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},
+        {"spdxElementId": cmake["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},
+        {"spdxElementId": ninja["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},
+    ]
+    for i, dll in enumerate(imports):
+        external = package(f"SPDXRef-SystemDLL-{i}", dll, "System DLL import, not a bundled copy or an asserted installed version.")
+        packages.append(external)
+        relations.append({"spdxElementId": root["SPDXID"], "relationshipType": "DYNAMIC_LINK", "relatedSpdxElement": external["SPDXID"]})
+    return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+            "name": name + " candidate observed inventory",
+            "documentNamespace": f"https://github.com/toiroakr/chisel/spdx/z3-candidate/{commit}/{arch}/{digest}/{sha(created.encode())}",
+            "creationInfo": {"created": created, "creators": ["Tool: Chisel-z3-native-sbom"]},
+            "documentDescribes": [root["SPDXID"]], "packages": packages, "relationships": relations,
+            "files": [{"SPDXID": "SPDXRef-Executable", "fileName": "./"+name,
+                       "checksums": [{"algorithm": "SHA1", "checksumValue": sha(data, "sha1")},
+                                     {"algorithm": "SHA256", "checksumValue": digest}],
+                       "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
+                       "copyrightText": "NOASSERTION", "fileTypes": ["BINARY"]}],
+            "comment": SCOPE}
+
+
+def generate(candidate, out, commit):
+    files = PUBLISH.verify_checksums(candidate)
+    verify_notice_assets(files, NOTICES.NOTICES)
+    requirements = ROOT / "z3-windows-build-requirements.txt"
+    requirements_bytes = requirements.read_bytes()
+    if sha(requirements_bytes) != REQUIREMENTS_SHA:
+        raise ValueError("Only the audited Zig 0.15.2 build is supported")
+    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    documents = {}
+    for arch in ("x64", "arm64"):
+        filename = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
+        path = files[filename]
+        imports = BUILD.verify(path, arch)
+        documents[filename + ".spdx.json"] = document(path.read_bytes(), arch, imports, commit, created, sha(requirements_bytes))
+    out.mkdir(parents=True, exist_ok=False)
+    for name, data in documents.items():
+        (out / name).write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
+
+
+def verify_predicate(results, expected, subject_sha):
+    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
+        raise ValueError("Invalid verified attestation result")
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        statement = result.get("verificationResult", {}).get("statement", {})
+        subjects = statement.get("subject", [])
+        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
+                and statement.get("predicate") == expected
+                and isinstance(subjects, list)
+                and len(subjects) == 1
+                and isinstance(subjects[0], dict)
+                and subjects[0].get("digest", {}).get("sha256") == subject_sha):
+            return
+    raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create")
+    create.add_argument("--candidate", type=pathlib.Path, required=True)
+    create.add_argument("--commit", required=True)
+    create.add_argument("--out", type=pathlib.Path, required=True)
+    verify = commands.add_parser("verify-predicate")
+    verify.add_argument("--binary", type=pathlib.Path, required=True)
+    verify.add_argument("--spdx", type=pathlib.Path, required=True)
+    verify.add_argument("--verification", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    if args.command == "create":
+        generate(args.candidate, args.out, args.commit)
+    else:
+        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), sha(args.binary.read_bytes()))
+
+
+if __name__ == "__main__":
+    main()

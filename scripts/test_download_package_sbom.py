@@ -1,0 +1,65 @@
+"""Run the actual registry fetch script without network access or real sleeps."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class DownloadTests(unittest.TestCase):
+    def fetch(self, responses):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "package-sbom"
+            output.mkdir()
+            (root / "responses").write_text("\n".join(responses) + "\n")
+            fake = root / "curl"
+            fake.write_text("""#!/bin/bash
+set -eu
+n=$(wc -l < calls)
+answer=$(sed -n "$((n+1))p" responses)
+echo "$*" >> calls
+while [[ $1 != --output ]]; do shift; done
+echo "$answer" > "$2"
+printf '%s' "${answer%:*}"
+exit "${answer#*:}"
+""")
+            fake.chmod(0o755)
+            (root / "calls").touch()
+            delay = root / "sleep"
+            delay.write_text('#!/bin/sh\necho "$1" >> delays\n')
+            delay.chmod(0o755)
+            script = Path(__file__).resolve().with_name("download-package-sbom.sh")
+            result = subprocess.run(["bash", str(script)], cwd=root, text=True,
+                                    env={"PATH": tmp + os.pathsep + os.defpath,
+                                         "VERSION": "0.9.1", "RUNNER_TEMP": tmp},
+                                    capture_output=True, timeout=5)
+            calls = (root / "calls").read_text().splitlines()
+            delays = (root / "delays").read_text().splitlines() if (root / "delays").exists() else []
+            self.assertFalse(list(output.glob("*.part")))
+            return result.returncode, calls, delays, {p.name: p.read_text().strip() for p in output.iterdir()}
+
+    def test_metadata_and_tarball_propagate_independently(self):
+        rc, calls, delays, files = self.fetch(["404:22", "200:0", "404:22", "200:0"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(delays, ["10", "10"])
+        self.assertEqual(files, {"registry.json": "200:0", "chisel-0.9.1.tgz": "200:0"})
+        self.assertEqual(len(calls), 4)
+        for call in calls[:2]:
+            self.assertIn("--max-filesize 1048576 ", call)
+            self.assertTrue(call.endswith("https://registry.npmjs.org/@toiroakr%2fchisel/0.9.1"))
+        for call in calls[2:]:
+            self.assertIn("--max-filesize 67108864 ", call)
+            self.assertTrue(call.endswith("https://registry.npmjs.org/@toiroakr/chisel/-/chisel-0.9.1.tgz"))
+
+    def test_persistent_404_stops(self):
+        rc, calls, delays, files = self.fetch(["404:22"] * 6)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual((len(calls), len(delays), files), (6, 5, {}))
+
+    def test_other_errors_never_publish_partial_bytes(self):
+        for status in ("403:22", "500:22", "302:0", "200:63", "404:28", "000:60"):
+            with self.subTest(status=status):
+                rc, calls, delays, files = self.fetch(["200:0", status])
+                self.assertNotEqual(rc, 0)
+                self.assertEqual((len(calls), delays, files), (2, [], {"registry.json": "200:0"}))

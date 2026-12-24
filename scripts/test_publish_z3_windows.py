@@ -1,5 +1,6 @@
 """Exercise publication/recovery gates without contacting GitHub or publishing."""
 import hashlib
+import json
 import importlib.util
 import pathlib
 import shutil
@@ -267,10 +268,46 @@ class PublishTests(unittest.TestCase):
 
 
 class NoticeTests(unittest.TestCase):
+    def test_supplement_preserves_exact_attribution_blocks_for_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        index = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_bytes())
+        supplement = (root / "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
+        for header, marker in [
+            ("driverspecs.h", "ReactOS DDK"), ("sdkddkver.h", "ReactOS PSDK/DDK"),
+            ("corecrt_stdio_config.h", "Wine project"), ("stdint.h", "Danny Smith"),
+            ("pthread_compat.h", "Lockless Inc."),
+        ]:
+            with self.subTest(header=header):
+                path = "libc/include/any-windows-any/" + header
+                matches = [item["comment"] for item in index["blocks"]
+                           if marker in item["comment"] and
+                           all(path in item["paths"].get(arch, []) for arch in ("x64", "arm64"))]
+                self.assertEqual(len(matches), 1)
+                self.assertIn(("lib/" + path + "\n" + matches[0] + "\n").encode(), supplement)
+
+    def test_supplement_preserves_referenced_upstream_notices(self):
+        supplement = (pathlib.Path(__file__).resolve().parents[1] /
+                      "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
+        # Independent exact v13/v14 upstream Git blobs, not the supplement hash.
+        for name, size, sha256 in (
+            ("DISCLAIMER", 2245, "039ed6b4f31bb7fb97e733170b58cc435335352e4745734fcfd113877fdaf340"),
+            ("DISCLAIMER.PD", 454, "87f33608570312a0f2a9745edcb2527275df813b13982e8c3b3f893d88a4141a"),
+            ("AUTHORS", 2398, "8f308316e7a94b8410f871868bd3948f126526dc1775aeee97a0e365f9a0fd9f"),
+        ):
+            with self.subTest(name=name):
+                start = f"--- BEGIN MinGW-w64 {name} ---\n".encode()
+                end = f"\n--- END MinGW-w64 {name} ---\n".encode()
+                self.assertEqual(supplement.count(start), 1)
+                self.assertEqual(supplement.count(end), 1)
+                data = supplement.split(start, 1)[1].split(end, 1)[0]
+                self.assertEqual(len(data), size)
+                self.assertEqual(hashlib.sha256(data).hexdigest(), sha256)
+
     def test_complete_notice_digests_reject_any_change(self):
         # Independent inventory: a removed pin must fail this test rather than
         # silently disappearing from the fixture and mutation loop.
         expected = {
+            "licenses/zig-0.15.2-z3-header-notices.txt",
             "licenses/z3-windows-source.txt", "licenses/z3.txt", "licenses/zig.txt",
             "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt",
             "licenses/zig-libunwind.txt", "licenses/zig-mingw-pthread.txt", "licenses/zig-mingw-stdarg.txt",

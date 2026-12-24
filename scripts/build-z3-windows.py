@@ -86,6 +86,7 @@ def verify(path, arch):
         raise RuntimeError(f"Z3 {arch} binary differs from the independently verified build: {len(data)} bytes SHA-256 {digest}")
     print(f"{path}: {len(data)} bytes SHA-256 {digest}")
     print("System DLL imports:", ", ".join(sorted(imports)))
+    return sorted(imports)
 
 
 def source_archive(path):
