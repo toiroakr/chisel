@@ -1,5 +1,6 @@
 """Reproduce Chisel's Cygwin-free Windows releases with the pinned Zig wheel."""
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -9,6 +10,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -42,6 +45,25 @@ def verify(path, target):
         raise RuntimeError(f'Non-system DLL imports: {imports}')
     print(f'{path.name}: {digest(data)}, {len(data)} bytes; Windows system DLLs only')
 
+@functools.cache
+def fetch_source(commit, name, expected):
+    url = f'https://raw.githubusercontent.com/soasme/manyan/{commit}/{name}'
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                content = response.read()
+            break
+        except urllib.error.HTTPError as error:
+            delay = error.headers.get('Retry-After', '30')
+            error.close()
+            if error.code != 429 or attempt or len(delay) > 3 or not delay.isdecimal() or int(delay) > 60:
+                raise
+            print(f'Manyan source rate limited. Waiting {delay}s before one retry.', file=sys.stderr)
+            time.sleep(int(delay))
+    if digest(content) != expected:
+        raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
+    return content
+
 def build(target, directory, source_dir, audit_dir=None, header_audit_dir=None, identity=None):
     output = directory / target['name']
     with tempfile.TemporaryDirectory(prefix='chisel-manyan-build-') as tmp:
@@ -49,12 +71,10 @@ def build(target, directory, source_dir, audit_dir=None, header_audit_dir=None, 
         for name, expected in MANIFEST['sources'].items():
             if source_dir:
                 content = (source_dir / name).read_bytes()
+                if digest(content) != expected:
+                    raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
             else:
-                url = f'https://raw.githubusercontent.com/soasme/manyan/{MANIFEST["sourceCommit"]}/{name}'
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    content = response.read()
-            if digest(content) != expected:
-                raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
+                content = fetch_source(MANIFEST["sourceCommit"], name, expected)
             (work / name).write_bytes(content)
         # MinGW in Zig 0.17 no longer exposes the old two-argument _setjmp on ARM64.
         # Preserve Manyan's non-SEH setjmp/longjmp semantics with the public macros.
