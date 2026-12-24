@@ -99,9 +99,14 @@ class NativeSBOMTests(unittest.TestCase):
     def test_signed_predicate_exactness(self):
         doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
         result = [{"verificationResult": {"statement": {
-            "predicateType": "https://spdx.dev/Document", "predicate": doc,
+            "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
             "subject": [{"digest": {"sha256": self.sha}}]}}}]
         sbom.verify_predicate(result, doc, self.sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            statement = result[0]["verificationResult"]["statement"]
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, doc, self.sha)
         wrong = copy.deepcopy(result)
         wrong[0]["verificationResult"]["statement"]["predicate"]["comment"] = "wrong"
         with self.assertRaisesRegex(ValueError, "exact SPDX"):

@@ -159,7 +159,7 @@ def verify_predicate(results, expected, subject_sha):
         if not isinstance(statement, dict):
             continue
         subjects = statement.get("subject")
-        if (statement.get("predicateType") == "https://spdx.dev/Document"
+        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and canonical(statement.get("predicate")) == canonical(expected)
                 and isinstance(subjects, list)
                 and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)

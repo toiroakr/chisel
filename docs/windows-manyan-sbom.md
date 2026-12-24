@@ -62,7 +62,7 @@ and verify its signed SPDX predicate separately:
 ```sh
 sbom_commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
 gh attestation verify "$asset" --repo "$repo" \
-  --predicate-type https://spdx.dev/Document \
+  --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$sbom_commit" \
   --signer-workflow "$repo/.github/workflows/publish-manyan-windows.yml" \
   --deny-self-hosted-runners --format json > verified-spdx.json
@@ -96,7 +96,7 @@ appropriate evidence directory before downloading another type).
 ```sh
 gh attestation trusted-root > trusted_root.jsonl
 gh attestation download "$asset" --repo "$repo" \
-  --predicate-type https://spdx.dev/Document
+  --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 Record the exact bundle filename printed by the CLI, retain it with
@@ -105,7 +105,7 @@ On the offline system, repeat the exact same workflow/source/predicate
 constraints and use the local files (replace the placeholder):
 ```sh
 gh attestation verify "$asset" --repo "$repo" \
-  --predicate-type https://spdx.dev/Document \
+  --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$sbom_commit" \
   --signer-workflow "$repo/.github/workflows/publish-manyan-windows.yml" \
   --deny-self-hosted-runners \

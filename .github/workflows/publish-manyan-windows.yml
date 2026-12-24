@@ -212,7 +212,7 @@ jobs:
         run: |
           for candidate in release-manyan/*.exe; do
             name="$(basename "$candidate")"
-            gh attestation verify "$candidate" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-manyan-windows.yml" --deny-self-hosted-runners --format json > "native-sbom/$name.verification.json"
+            gh attestation verify "$candidate" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 --source-digest "$GITHUB_SHA" --source-ref refs/heads/main --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-manyan-windows.yml" --deny-self-hosted-runners --format json > "native-sbom/$name.verification.json"
             python scripts/manyan-native-sbom.py verify-predicate --binary "$candidate" --spdx "native-sbom/$name.spdx.json" --verification "native-sbom/$name.verification.json"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
