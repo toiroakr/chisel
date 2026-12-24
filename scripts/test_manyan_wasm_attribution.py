@@ -291,13 +291,15 @@ class AuditTests(unittest.TestCase):
             work, evidence = root / "work", root / "evidence"
             work.mkdir()
             evidence.mkdir()
+            # The verifier resolves paths even when TMPDIR uses a symlink (macOS /var).
+            resolved = root.resolve()
             expected = [sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
-                        "--emsdk", "/emsdk", "--manyan", str(work),
+                        "--emsdk", "/emsdk", "--manyan", str(resolved / "work"),
                         "--inventory", str(repo / "docs/audit"),
                         "--notice", str(repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"),
-                        "--trace", str(evidence / "compiler.log"),
-                        "--link-map", str(evidence / "link.map"),
-                        "--glue", str(work / "javascript/manyan.mjs")]
+                        "--trace", str(resolved / "evidence/compiler.log"),
+                        "--link-map", str(resolved / "evidence/link.map"),
+                        "--glue", str(resolved / "work/javascript/manyan.mjs")]
             def fake(args, *, stdout, stderr, timeout, check):
                 self.assertEqual(args, expected)
                 self.assertEqual(stderr, subprocess.STDOUT)
