@@ -110,7 +110,12 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
     return ""
 
 
-def hash_managed_binary(path, max_bytes=128*1024*1024):
+def file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def observe_managed_binary(path, max_bytes=128*1024*1024):
     """A PR-controlled path is data; reject non-regular/symlink/oversized files."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -124,9 +129,23 @@ def hash_managed_binary(path, max_bytes=128*1024*1024):
             if count > max_bytes:
                 raise ValueError("Oversized managed binary file")
             digest.update(chunk)
-        if count != info.st_size:
-            raise ValueError("Managed binary size changed")
-    return digest.hexdigest()
+        if count != info.st_size or file_identity(os.fstat(stream.fileno())) != file_identity(info):
+            raise ValueError("Managed binary changed while hashing")
+        if file_identity(path.lstat()) != file_identity(info):
+            raise ValueError("Managed binary pathname changed while hashing")
+    return digest.hexdigest(), file_identity(info)
+
+
+def hash_managed_binary(path, max_bytes=128*1024*1024):
+    return observe_managed_binary(path, max_bytes)[0]
+
+
+def require_managed_binary(path, cache, expected):
+    # Before/after evidence checks are advisory, not an atomic exec-by-fd
+    # guarantee. Untrusted code inside the VM can still race a launch or
+    # change and restore bytes; the outer broker never asserts execution trust.
+    if not path.resolve().is_relative_to(cache.resolve()) or observe_managed_binary(path) != expected:
+        raise ValueError("Managed binary identity or bytes changed")
 
 
 def execute(ticket, toolchain, results):
@@ -174,14 +193,22 @@ def execute(ticket, toolchain, results):
                 binary = pathlib.Path(step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3"))
                 if not binary.is_absolute() or not binary.resolve().is_relative_to(home / "z3-cache"):
                     raise ValueError("Unexpected managed Z3 path")
-                report["z3_sha256"] = hash_managed_binary(binary)
-                step([str(binary), "-version"], "z3-version")
+                cache = home / "z3-cache"
+                observed = observe_managed_binary(binary)
+                report["z3_sha256"] = observed[0]
+
+                def binary_step(cmd, label):
+                    require_managed_binary(binary, cache, observed)
+                    step(cmd, label)
+                    require_managed_binary(binary, cache, observed)
+
+                binary_step([str(binary), "-version"], "z3-version")
                 env["CHISEL_TEST_Z3"] = str(binary)
-                step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
+                binary_step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
                 empty_path = home / "no-local-z3"
                 empty_path.mkdir()
                 env["PATH"] = str(empty_path)
-                step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
+                binary_step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
                       "examples/open-machine.spec.ts", "--backend", "smt"], "managed-z3-smoke")
             revalidate(ticket)
             report["status"] = "passed"

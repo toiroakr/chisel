@@ -280,6 +280,36 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.hash_managed_binary(fifo)
 
+    def test_managed_binary_replacement_during_read_and_between_steps(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            binary = root / "binary"
+            binary.write_bytes(b"exact")
+            observed = runner.observe_managed_binary(binary)
+            runner.require_managed_binary(binary, root, observed)
+            binary.write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "identity or bytes changed"):
+                runner.require_managed_binary(binary, root, observed)
+            binary.write_bytes(b"exact")
+            replacement = root / "replacement"
+            replacement.write_bytes(b"exact")
+            real_fstat = os.fstat
+            calls = 0
+
+            def rename_on_second_stat(fd):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    os.replace(replacement, binary)
+                return real_fstat(fd)
+
+            with patch.object(runner.os, "fstat", side_effect=rename_on_second_stat):
+                with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                    runner.observe_managed_binary(binary)
+
     def test_environment_allowlist_and_platform_guard(self):
         from unittest.mock import patch
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
