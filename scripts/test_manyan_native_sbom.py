@@ -43,7 +43,7 @@ def pe_fixture(machine=0x8664):
     optional = 88
     struct.pack_into("<H", data, optional, 0x20b)
     struct.pack_into("<II", data, optional+112+8, 0x1000, 20*(len(DLLS)+1))
-    struct.pack_into("<IIII", data, optional+240+8, 1536, 0x1000, 1536, 512)
+    struct.pack_into("<8sIIII", data, optional+240, b".rdata", 1536, 0x1000, 1536, 512)
     cursor = 512 + 20*(len(DLLS)+1)
     for i, dll in enumerate(DLLS):
         name = dll.encode() + b"\0"
@@ -66,7 +66,8 @@ class NativeSBOMTests(unittest.TestCase):
         members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar"}
         trace = (f"lld-link: Loaded libmingw32.lib({member}) for {symbol}\n"
                  "lld-link: Loaded compiler_rt.lib(rt.obj) for bar\n").encode()
-        link_map = (f"0001:{address} {symbol} {address.zfill(16)} crt2.obj\n").encode()
+        link_map = (f"0001:{address} {symbol} {address.zfill(16)} crt2.obj\n"
+                    f"0001:00000020 {symbol} 0000000000001020 libmingw32:{member}\n").encode()
         # Independently specified canonical map row and exact empty-runtime records.
         records = {"crt2.obj": [[f"0001:{address}", symbol, address.zfill(16)]],
                    "compiler_rt:compiler_rt_zcu.obj": [], "zigc:zigc_zcu.obj": []}
@@ -77,6 +78,12 @@ class NativeSBOMTests(unittest.TestCase):
             "compiler_rt.lib(rt.obj)": {"trigger": "bar"},
         }}, "runtime": {"mapSymbols": {arch: runtime},
                          "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
+        rows = [[member, symbol, 1, ".rdata", 32, 4128, 544]]
+        inv["mingwMap"] = {arch: {
+            "sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
+            "symbols": 1, "distinctRvas": 1, "fileBacked": {".rdata": 1}, "zeroFilled": {},
+            "mappedMembers": 1, "unmappedMembers": [],
+        }}
         evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
                     "runtimeMapSymbols": runtime}
@@ -118,7 +125,7 @@ class NativeSBOMTests(unittest.TestCase):
             with self.subTest(arch=arch):
                 data, sha, inv, evidence, manifest, trace, link_map = self.fixture(arch)
                 def verify(e, t=trace, m=link_map):
-                    sbom.verify_observed(arch, sha, inv, e, t, m,
+                    sbom.verify_observed(arch, data, inv, e, t, m,
                                          audit.parse_static_members, audit.runtime_map_fingerprint)
                 verify(evidence)
                 for field in evidence:
@@ -139,11 +146,42 @@ class NativeSBOMTests(unittest.TestCase):
                 self.assertEqual(doc["packages"][0]["name"], {
                     "x64": "manyan-0.33.2-windows-x86_64.exe", "arm64": "manyan-0.33.2-windows-arm64.exe"}[arch])
                 self.assertEqual(doc["packages"][0]["checksums"][0]["checksumValue"], sha)
+                self.assertEqual(json.loads(doc["comment"].split(" Audit evidence: ")[1])["mingwMap"],
+                                 inv["mingwMap"][arch])
                 self.assertIn("/" + arch + "/", doc["documentNamespace"])
                 self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
                 self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_mingw_pin_rejects_forged_maps_even_with_updated_raw_digests(self):
+        row = self.map.splitlines(keepends=True)[-1]
+        for replacement in [b"", row + row, row + row.upper(), row.replace(b"foo ", b"bar "), row.replace(b"foo.obj", b"other.obj"),
+                            row.replace(b"1020", b"1021"), row.replace(b"0001:", b"0000:"),
+                            row.replace(b"0001:", b"0002:"), row.replace(b"00000020", b"00000600").replace(b"1020", b"1600"),
+                            row.replace(b"00000020", b"00000021").replace(b"1020", b"1021")]:
+            changed = self.map.replace(row, replacement)
+            forged = {**self.evidence, "mapSha256": sbom.digest(changed)}
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                sbom.verify_observed("x64", self.data, self.inv, forged, self.trace, changed,
+                                     audit.parse_static_members, audit.runtime_map_fingerprint)
+
+    def test_mingw_records_aliases_zero_fill_and_members_without_a_symbol(self):
+        image = bytearray(self.data)
+        struct.pack_into("<Q", image, 88+24, 0x140000000)
+        struct.pack_into("<I", image, 88+240+8, 2048)
+        rows = ("0001:00000020 first 0000000140001020 libmingw32:foo.obj\n"
+                "0001:00000020 alias 0000000140001020 libmingw32:foo.obj\n"
+                "0001:00000600 zero 0000000140001600 libmingw32:foo.obj\n")
+        members = {"libmingw32.lib(foo.obj)", "libmingw32.lib(absent.obj)"}
+        result = sbom.mingw_map(image, "x64", members, rows)
+        self.assertEqual(result["distinctRvas"], 2)
+        self.assertEqual(result["symbols"], 3)
+        self.assertEqual(result["fileBacked"], {".rdata": 2})
+        self.assertEqual(result["zeroFilled"], {".rdata": 1})
+        self.assertEqual(result["unmappedMembers"], ["absent.obj"])
+        with self.assertRaises(ValueError):
+            sbom.mingw_map(image[:-1], "x64", members, rows)
 
     def test_raw_manifest_and_exact_candidate_set(self):
         manifest = copy.deepcopy(self.manifest)
