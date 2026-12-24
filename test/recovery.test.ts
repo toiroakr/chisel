@@ -184,4 +184,80 @@ describe("checkRecovery", () => {
 
     await expect(checkRecovery(refuses, { start: EMPTY, accepts: (() => undefined) as never })).rejects.toThrow("accepts must answer a boolean");
   });
+
+  it("throws for a write after the run ended, even where the command catches it", async () => {
+    let remote = { created: false, logged: false };
+    let logged = Promise.resolve();
+    const forgetsToWait = {
+      reset: async (state: typeof remote) => { await logged; remote = { ...state }; },
+      read: () => ({ ...remote }),
+      run: (wrote: (name: string) => void) => {
+        remote = { ...remote, created: true };
+        wrote("create");
+        logged = new Promise<void>(resolve => setTimeout(resolve, 1)).then(() => {
+          remote = { ...remote, logged: true };
+          try { wrote("log"); } catch { /* the command goes on */ }
+        });
+      },
+    };
+
+    await expect(checkRecovery(forgetsToWait, { start: remote })).rejects.toThrow("log was written after the run ended");
+  });
+
+  it("throws when reset leaves a part of the state of the run before", async () => {
+    let remote = { ...EMPTY };
+    const forgetful = {
+      reset: ({ table, done }: Remote) => { remote = { ...remote, table, done }; },
+      read: () => ({ ...remote }),
+      run: (wrote: (name: string) => void) => {
+        if (!remote.table) {
+          remote = { ...remote, table: true };
+          wrote("create table");
+          remote = { ...remote, permission: true };
+          wrote("create permission");
+        }
+      },
+    };
+
+    await expect(checkRecovery(forgetful, { start: EMPTY })).rejects.toThrow("reset did not put back the state it was given");
+  });
+
+  it("takes a write that leaves null", async () => {
+    let remote: number | null = 1;
+    const clears = {
+      reset: (state: number | null) => { remote = state; },
+      read: () => remote,
+      run: (wrote: (name: string) => void) => { remote = null; wrote("clear"); },
+    };
+
+    expect(await checkRecovery<number | null>(clears, { start: 1 })).toMatchObject({ status: "passed", settled: null });
+  });
+
+  it("refuses a field keyed by a symbol, which is not copied", async () => {
+    const start = { [Symbol("checkpoint")]: 1 };
+    const idle = { reset: () => {}, read: () => start, run: () => {} };
+
+    await expect(checkRecovery<object>(idle, { start })).rejects.toThrow("$ of the state has a field keyed by Symbol(checkpoint)");
+  });
+
+  it("writes both states whole, so the reason shows a difference far into them", async () => {
+    const tables = "x".repeat(2000);
+    let remote = { tables: "", checkpoint: 0 };
+    const forgetsCheckpoint = {
+      reset: (state: typeof remote) => { remote = state; },
+      read: () => remote,
+      run: (wrote: (name: string) => void) => {
+        if (remote.tables !== "") return;
+        remote = { ...remote, tables };
+        wrote("create tables");
+        remote = { ...remote, checkpoint: 1 };
+        wrote("record");
+      },
+    };
+
+    const report = await checkRecovery(forgetsCheckpoint, { start: remote });
+
+    expect(report.failure?.reason).toContain('","checkpoint":0}, not in {');
+    expect(report.failure?.reason).toMatch(/"checkpoint":1\}$/u);
+  });
 });

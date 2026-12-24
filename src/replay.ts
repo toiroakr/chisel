@@ -200,8 +200,8 @@ const kept = (value: unknown) => {
   catch { return value; }
 };
 const COMMAND_SHOWN = 120;
-export const ANSWER_SHOWN = 1000;
-export const cut = (text: string, limit: number) => {
+const ANSWER_SHOWN = 1000;
+const cut = (text: string, limit: number) => {
   if (text.length <= limit) return text;
   const prefix = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "");
   return `${prefix}…`;

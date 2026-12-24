@@ -5,7 +5,7 @@ import { SpecificationError } from "./behavior.js";
 import type { Carrying } from "./carrying.js";
 import { deepEqual } from "./equal.js";
 import { positiveLimit } from "./machine.js";
-import { ANSWER_SHOWN, bucketOf, cut, show } from "./replay.js";
+import { bucketOf, show } from "./replay.js";
 import { copyOf, isDecimal } from "./rule.js";
 
 export interface RecoverySubject<State> {
@@ -54,6 +54,8 @@ function assertData(value: unknown, path: string): void {
   if (typeof value === "function") throw new SpecificationError(`${path} of the state is a function: read answers plain data, which reset can put back`);
   if (value === null || typeof value !== "object" || value instanceof Date || isDecimal(value)) return;
   if (Array.isArray(value)) return value.forEach((item, index) => assertData(item, `${path}[${index}]`));
+  const symbol = Object.getOwnPropertySymbols(value)[0];
+  if (symbol !== undefined) throw new SpecificationError(`${path} of the state has a field keyed by ${String(symbol)}, which is not copied: read answers plain data`);
   const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype === Object.prototype || prototype === null) {
     for (const [key, item] of Object.entries(value)) assertData(item, `${path}.${key}`);
@@ -63,6 +65,14 @@ function assertData(value: unknown, path: string): void {
   if (typeof tag === "string" && tag.startsWith("Temporal.")) return;
   // A Map or an instance would be shared by every state kept, so a later write would change the earlier states too.
   throw new SpecificationError(`${path} of the state is a ${(value as object).constructor?.name ?? "value"}, which is not copied: read answers plain data, such as Object.fromEntries(map)`);
+}
+
+// A run that died after its write number `last`, and the one that died before it. A run's names are held once, not once for each death in it.
+interface Death { readonly names: readonly string[]; readonly last: number; readonly before?: Death }
+function writesOf(death: Death | undefined): string[][] {
+  const runs: string[][] = [];
+  for (let at = death; at !== undefined; at = at.before) runs.unshift(at.names.slice(0, at.last + 1));
+  return runs;
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -89,8 +99,12 @@ export async function checkRecovery<State>(subject: RecoverySubject<State>, opti
     assertData(state, "$");
     return copyOf(state);
   };
+  // Outlives the run that raised it, and is thrown from here, since the command may catch what its late write throws.
+  let late: SpecificationError | undefined;
   const execute = async (from: State) => {
     await subject.reset(copyOf(from));
+    const before = read();
+    if (!deepEqual(before, from)) throw new SpecificationError(`reset did not put back the state it was given: read answers ${show(before)}, not ${show(from)}`);
     const writes: { name: string; state: State }[] = [];
     let threw: { error: unknown } | undefined;
     let over = false;
@@ -98,31 +112,32 @@ export async function checkRecovery<State>(subject: RecoverySubject<State>, opti
     let misread: { error: unknown } | undefined;
     try {
       await subject.run(name => {
-        if (over) throw new SpecificationError(`${name} was written after the run ended: run must wait for its writes`);
+        if (over) throw late ??= new SpecificationError(`${name} was written after the run ended: run must wait for its writes`);
         try { writes.push({ name, state: read() }); }
         catch (error) { misread ??= { error }; }
       });
     } catch (error) { threw = { error }; }
     over = true;
     if (misread) throw misread.error;
+    if (late) throw late;
     const end = read();
     const last = writes.at(-1);
-    if (!deepEqual(end, last?.state ?? from)) {
+    if (!deepEqual(end, last ? last.state : from)) {
       throw new SpecificationError(`The state changed after ${last?.name ?? "the reset"} without a call of wrote, so a death there would not be tried`);
     }
     return { writes, end, threw };
   };
 
   assertData(options.start, "$");
-  const queue: { state: State; interrupted: readonly (readonly string[])[] }[] = [];
+  const queue: { state: State; death?: Death }[] = [];
   const known = new Map<string, State[]>();
-  const visit = (state: State, interrupted: readonly (readonly string[])[]) => {
+  const visit = (state: State, death?: Death) => {
     const bucket = known.get(bucketOf(state)) ?? [];
     if (bucket.some(other => deepEqual(other, state))) return;
     known.set(bucketOf(state), [...bucket, state]);
-    queue.push({ state, interrupted });
+    queue.push({ state, ...(death ? { death } : {}) });
   };
-  visit(copyOf(options.start), []);
+  visit(copyOf(options.start));
 
   let settled: { state: State } | undefined;
   let states = 0;
@@ -130,7 +145,7 @@ export async function checkRecovery<State>(subject: RecoverySubject<State>, opti
   let accepted = 0;
   const failures: RecoveryFailure<State>[] = [];
   let truncated = false;
-  for (const { state, interrupted } of queue) {
+  for (const { state, death } of queue) {
     if (states === maxStates) { truncated = true; break; }
     states++;
     const { writes, end, threw } = await execute(state);
@@ -139,20 +154,21 @@ export async function checkRecovery<State>(subject: RecoverySubject<State>, opti
       if (threw) throw Object.assign(new SpecificationError(`The run threw ${show(messageOf(threw.error))} without an interruption, so nothing says where a rerun should end`), { cause: threw.error });
       settled = { state: end };
     } else if (threw || !deepEqual(end, settled.state)) {
+      const interrupted = writesOf(death);
       const stop: RecoveryStop<State> = { interrupted, rerun, state, actual: end, ...(threw ? { threw: threw.error } : {}) };
       const answer: unknown = options.accepts === undefined ? false : options.accepts(copyOf(stop));
       if (typeof answer !== "boolean") throw new SpecificationError(`accepts must answer a boolean, but answered ${show(answer)}`);
       if (!answer) {
         const after = interrupted.map(names => names.at(-1)).join(", then after ");
         failures.push({ ...stop, reason: `Interrupted after ${after}, the rerun ${threw ? `threw ${show(messageOf(threw.error))}`
-          : `ends in ${cut(show(end), ANSWER_SHOWN)}, not in ${cut(show(settled.state), ANSWER_SHOWN)}`}` });
+          : `ends in ${show(end)}, not in ${show(settled.state)}`}` });
         if (failures.length === maxFailures) break;
         continue;
       }
       accepted++;
     }
     interruptions += writes.length;
-    writes.forEach((write, index) => visit(write.state, [...interrupted, rerun.slice(0, index + 1)]));
+    writes.forEach((write, index) => visit(write.state, { names: rerun, last: index, ...(death ? { before: death } : {}) }));
   }
   const found = { states, interruptions, accepted, settled: settled!.state };
   const limit = truncated ? { reason: `maxStates (${maxStates}) was reached with states left to rerun from` } : {};
