@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
@@ -107,10 +108,29 @@ def ar_members(data):
             yield name.decode("ascii"), entry
 
 
-def functions(data, machine, object_file):
+def readonly(section, segments):
+    flags = section["sh_flags"]
+    excluded = (SH_FLAGS.SHF_WRITE | SH_FLAGS.SHF_EXECINSTR | SH_FLAGS.SHF_TLS |
+                SH_FLAGS.SHF_COMPRESSED | SH_FLAGS.SHF_EXCLUDE)
+    if section["sh_type"] != "SHT_PROGBITS" or not flags & SH_FLAGS.SHF_ALLOC or flags & excluded:
+        return False
+    if segments is None:
+        return True
+    for segment in segments:
+        delta = section["sh_offset"] - segment["p_offset"]
+        if (segment["p_type"] == "PT_LOAD" and segment["p_flags"] & P_FLAGS.PF_R
+                and not segment["p_flags"] & P_FLAGS.PF_W
+                and delta >= 0 and delta + section["sh_size"] <= min(segment["p_filesz"], segment["p_memsz"])
+                and segment["p_vaddr"] + delta == section["sh_addr"]):
+            return True
+    return False
+
+
+def symbols(data, machine, object_file):
     elf = ELFFile(io.BytesIO(data))
     if elf["e_machine"] != machine:
         raise ValueError("Unexpected ELF architecture")
+    segments = None if object_file else list(elf.iter_segments())
     sections = {}
     relocations = defaultdict(list)
     if object_file:
@@ -128,7 +148,9 @@ def functions(data, machine, object_file):
         if kind == "STT_FILE":
             source = symbol.name
         index, length = symbol["st_shndx"], symbol["st_size"]
-        if kind != "STT_FUNC" or not isinstance(index, int) or not length:
+        if kind not in ("STT_FUNC", "STT_OBJECT") or not isinstance(index, int) or not length:
+            continue
+        if kind == "STT_OBJECT" and (not symbol.name or not readonly(elf.get_section(index), segments)):
             continue
         if index not in sections:
             section = elf.get_section(index)
@@ -137,11 +159,34 @@ def functions(data, machine, object_file):
         start = symbol["st_value"] - address
         window = code[start:start + length]
         if start < 0 or len(window) != length:
-            raise ValueError("Function lies outside its section")
+            raise ValueError("Symbol lies outside its section")
         attributed_source = source if symbol["st_info"]["bind"] == "STB_LOCAL" else object_source
-        yield symbol.name, length, attributed_source, window, any(
+        yield (kind, symbol.name, length), attributed_source, window, any(
             start - 8 < position < start + length for position in relocations[index]
         )
+
+
+def correlations(members, symbol_index, linked_sources):
+    matches = defaultdict(list)
+    for identity, candidates in members.items():
+        linked = symbol_index[identity]
+        if len(candidates) != 1 or len(linked) != 1:
+            continue
+        [(library, member, source, code, relocated)] = candidates
+        [(binary_source, binary_code)] = linked
+        kind, name, length = identity
+        if kind == "STT_OBJECT" and len(set(code)) < 4:
+            continue
+        matching_label = {source, member} & linked_sources
+        if (not relocated and matching_label and (binary_source is None or binary_source in matching_label)
+                and len(code) >= 16 and code == binary_code):
+            matches[kind].append({
+                "archive": library, "member": member, "source": source,
+                "symbol": name, "length": length, "sha256": digest(code),
+                "fileMarkers": sorted(matching_label),
+                "localFileContext": binary_source in matching_label,
+            })
+    return matches
 
 
 def correlate(spec, inputs, fetch):
@@ -157,8 +202,8 @@ def correlate(spec, inputs, fetch):
     linked_table = ELFFile(io.BytesIO(executable)).get_section_by_name(".symtab")
     linked_sources = {symbol.name for symbol in linked_table.iter_symbols() if symbol["st_info"]["type"] == "STT_FILE"}
     symbol_index = defaultdict(list)
-    for name, length, source, code, _ in functions(executable, spec["machine"], False):
-        symbol_index[name, length].append((source, code))
+    for key, source, code, _ in symbols(executable, spec["machine"], False):
+        symbol_index[key].append((source, code))
     members = defaultdict(list)
     inventory = {}
     for package, expected in spec["packages"].items():
@@ -172,25 +217,14 @@ def correlate(spec, inputs, fetch):
             for member, object_bytes in ar_members(archive):
                 if not object_bytes.startswith(b"\x7fELF"):
                     continue
-                for name, length, source, code, relocated in functions(object_bytes, spec["machine"], True):
-                    if (name, length) in symbol_index:
-                        members[name, length].append((library, member, source, code, relocated))
+                for key, source, code, relocated in symbols(object_bytes, spec["machine"], True):
+                    if key in symbol_index:
+                        members[key].append((library, member, source, code, relocated))
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
-    matches = []
-    for identity, candidates in members.items():
-        functions_in_binary = symbol_index[identity]
-        if len(candidates) != 1 or len(functions_in_binary) != 1:
-            continue
-        [(library, member, source, code, relocated)] = candidates
-        [(binary_source, binary_code)] = functions_in_binary
-        matching_label = {source, member} & linked_sources
-        if (not relocated and matching_label and (binary_source is None or binary_source in matching_label)
-                and len(code) >= 16 and code == binary_code):
-            matches.append({"archive": library, "member": member, "source": source,
-                            "symbol": identity[0], "length": identity[1], "sha256": digest(code),
-                            "fileMarkers": sorted(matching_label),
-                            "localFileContext": binary_source in matching_label})
+    observed = correlations(members, symbol_index, linked_sources)
+    matches = observed["STT_FUNC"]
+    objects = observed["STT_OBJECT"]
     counts = Counter(match["archive"] for match in matches)
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
@@ -201,6 +235,9 @@ def correlate(spec, inputs, fetch):
         "matchingFunctions": dict(counts),
         "matchingMembers": member_count,
         "matches": matches,
+        "readOnlyObjects": objects,
+        "matchingReadOnlyObjects": dict(Counter(row["archive"] for row in objects)),
+        "matchingDataMembers": len({(row["archive"], row["member"]) for row in objects}),
         "packageSha256": spec["packages"],
         "releaseSha256": release_hash,
         "snapshot": spec["snapshot"],
@@ -274,11 +311,14 @@ def source_payloads(spec, inputs, snapshot):
 
 
 def runtime_evidence(report):
-    fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers")
+    fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers",
+              "matchingReadOnlyObjects", "matchingDataMembers")
     summary = {key: report[key] for key in fields}
     summary["sourceDescriptorSha256"] = {name: source["sha256"] for name, source in report["sources"].items()}
-    ordered = sorted(report["matches"], key=lambda row: (row["archive"], row["member"], row["symbol"], row["length"]))
-    canonical = json.dumps({**report, "matches": ordered}, sort_keys=True, separators=(",", ":"))
+    ordered = report.copy()
+    for key in ("matches", "readOnlyObjects"):
+        ordered[key] = sorted(report[key], key=lambda row: (row["archive"], row["member"], row["symbol"], row["length"]))
+    canonical = json.dumps(ordered, sort_keys=True, separators=(",", ":"))
     summary["reportSha256"] = digest(canonical.encode())
     return summary
 

@@ -19,7 +19,34 @@ elsewhere in the executable's symbol table.
 | x64 | 70 | 2 | 0 | 12 | 29 |
 | ARM64 | 209 | 15 | 3 | 9 | 117 |
 
-The counts cover exact function byte matches. The report does not cover
+## Read-only data
+
+The same comparison also checks named ELF `STT_OBJECT` symbols, separately
+from functions. Both sections must be allocated, file-backed `SHT_PROGBITS`
+without write, instruction, TLS, compression or exclusion flags. In the
+executable the entire section must map at the corresponding file offset
+in a readable, non-writable load segment. Zero-filled storage is excluded.
+To filter out simple padding and low-diversity patterns, each candidate
+must contain at least four distinct byte values.
+
+The audit uses the same 16-byte minimum, file context, archive relocation
+exclusion and exact byte comparison as for functions. The name and length
+must identify a single eligible object on each side. The `readOnlyObjects`
+entries record the symbol, archive member, file markers and byte digest.
+The separate member counts can overlap with the function inventory.
+
+| Architecture | `libc.a` | `libm-2.39.a` | Distinct members | Objects with local file context |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 114 | 3 | 40 | 92 |
+| ARM64 | 121 | 7 | 47 | 92 |
+
+These matches include the C locale transliteration tables from
+`C-ctype.o` on both targets. No data objects from the other three archives
+met the criteria. This does not exclude other runtime contributions.
+
+## Limits and reproduction
+
+The counts cover exact function and data byte matches. The report does not cover
 unmatched code, establish the historical link command or source-to-object
 provenance, or determine redistribution terms. The descriptor checks use
 pinned hashes and the listed payload hashes. The audit does not verify the
@@ -63,11 +90,11 @@ which package the upstream build used.
 
 The read-only audit regenerates the [reviewed summary](../scripts/manyan-linux-runtime-evidence.json).
 For `reportSha256`, take the Python report before the workflow adds
-`architecture` and `sourceCommit`, sort the matches by archive, member,
-symbol and length, and serialize with Python's
+`architecture` and `sourceCommit`, sort `matches` and `readOnlyObjects` independently
+by archive, member, symbol and length, and serialize with Python's
 `json.dumps(report, sort_keys=True, separators=(",", ":"))`.
 Hash the resulting ASCII bytes without a trailing newline. The digest
-covers function identities, byte hashes, file context, static archives
+covers function and object identities, byte hashes, file context, static archives
 and source payloads, including the notice inventory. Changing just one
 match while retaining the same totals changes the digest.
 

@@ -254,7 +254,7 @@ export function elfRuntimeSymbols(buf, arch, names) {
   return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
 }
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "063a14e699ed535885e11c375403f7d001da2bb0dfa0e7da5b96171dfc09d262") {
+  if (hash(bytes) !== "26f172cf890c16fdd6a6ec20307810f1d9ac7944659c94afb92ffd7c9f4cc947") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];

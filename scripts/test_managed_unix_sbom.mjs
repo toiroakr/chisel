@@ -280,12 +280,14 @@ test("static evidence requires defined nonempty functions inside file-backed exe
 test("Linux Manyan archive comparisons are bound to both exact inputs and the full report", async () => {
   const bytes = await readFile(new URL("./manyan-linux-runtime-evidence.json", import.meta.url));
   const pins = JSON.parse(bytes);
-  for (const [arch, key, count] of [["x64", "amd64", 84], ["arm64", "arm64", 236]]) {
+  for (const [arch, key, count, objects, members] of [["x64", "amd64", 84, 117, 40], ["arm64", "arm64", 236, 128, 47]]) {
     const expected = pins[key];
     const info = { arch, binarySha256: expected.executableSha256, archiveSha256: expected.releaseSha256 };
     const evidence = archiveComparison(info, bytes);
     assert.deepEqual(evidence, expected);
     assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
+    assert.equal(Object.values(evidence.matchingReadOnlyObjects).reduce((a, b) => a + b), objects);
+    assert.equal(evidence.matchingDataMembers, members);
     assert.match(evidence.reportSha256, /^[a-f0-9]{64}$/);
     for (const field of ["archiveSha256", "binarySha256"]) {
       assert.throws(() => archiveComparison({ ...info, [field]: "0".repeat(64) }, bytes), /archive comparison/);
