@@ -29,9 +29,9 @@ class HeaderAuditTests(unittest.TestCase):
         data = header_supplement(root)
         self.assertEqual(hashlib.sha256(data).hexdigest(),
                          "dfe5b3722cda62a4fc1018bf4e3df19c333e78037d2289f3b34fe643146eff9c")
-        files = ["docs/audit/windows-manyan-observed-header-comments.txt",
+        files = ["licenses/zig-0.17.1-manyan-headers.txt",
                  "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt",
-                 "docs/audit/mingw-w64-referenced-notices.txt"]
+                 "licenses/zig-0.17.1-manyan-mingw-references.txt"]
         self.assertTrue(data.endswith((root / files[0]).read_bytes()))
         for phrase in (b"ReactOS DDK", b"Wine project", b"Danny Smith", b"Lockless Inc.",
                        b'CONTRIBUTORS "AS IS" AN\n', b"LLVM Exceptions to the Apache 2.0 License"):
