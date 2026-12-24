@@ -95,7 +95,7 @@ class PackageReleaseVerificationTests(unittest.TestCase):
         start = workflow.index("Report any stale version PR after publication")
         self.assertGreater(start, workflow.index("Verify the immutable package release if present"))
         step = workflow[start:workflow.index("  package-sbom:", start)]
-        self.assertIn("if: ${{ !cancelled() && steps.versioning.outcome == 'skipped' && steps.changesets.outcome == 'success' }}", step)
+        self.assertIn("if: ${{ !cancelled() && steps.changesets.outcome == 'success' && steps.changesets.outputs.pr-number == '' }}", step)
         self.assertIn("if ! python3 scripts/release_pr.py inspect; then", step)
         self.assertIn("::warning::", step)
         self.assertNotIn("continue-on-error", workflow)
@@ -145,6 +145,16 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             self.assertIn("::warning::", warning.call_args.args[0])
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
         self.assertIn("if: needs.release.outputs.verified_package_tag != ''", workflow)
+
+    def test_empty_note_only_success_still_checks_the_withdrawn_release(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("Report any stale version PR after publication", 1)[1].split("  package-sbom:", 1)[0]
+        self.assertNotIn("steps.versioning.outcome", step)
+        self.assertIn("steps.changesets.outputs.pr-number == ''", step)
+        notes = [{"feature.md": "patch"}, {}, {"empty.md": "empty"}]
+        with mock.patch.object(release_pr, "notes", side_effect=notes):
+            with self.assertRaisesRegex(ValueError, "Stale release PR"):
+                release_pr.verify_notes("parent", "version", "main")
 
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")
