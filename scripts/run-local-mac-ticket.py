@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
 spec = importlib.util.spec_from_file_location("queue", pathlib.Path(__file__).with_name("local-mac-worker.py"))
 queue = importlib.util.module_from_spec(spec)
@@ -28,14 +27,7 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def public_api(path):
-    url = f"https://api.github.com/repos/{queue.REPO}/{path}"
-    req = urllib.request.Request(url, headers={"User-Agent": "chisel-local-mac-ticket", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        return json.loads(response.read(10 * 1024 * 1024))
-
-
-def revalidate(ticket, api=public_api):
+def revalidate(ticket, api=queue.public_api):
     queue.validate_fresh(ticket)
     queue.validate_remote(ticket, api(f"pulls/{ticket['pr']}"),
                           api("git/ref/heads/main"), api(f"git/commits/{ticket['merge']}"))
@@ -250,11 +242,15 @@ def main():
     args = parser.parse_args()
     if not args.confirm_disposable_mac_vm:
         parser.error("Execution requires explicit disposable credential-free Mac VM confirmation")
-    raw = queue.bounded_read(args.ticket)
-    if queue.digest(raw) != args.approved_ticket_sha256:
-        parser.error("Ticket digest does not match independent approval")
-    ticket = queue.verify_envelope(raw, args.allowed_signers)
-    return 0 if execute(ticket, args.toolchain_dir.resolve(), args.results.resolve()) else 1
+    try:
+        raw = queue.bounded_read(args.ticket)
+        if queue.digest(raw) != args.approved_ticket_sha256:
+            parser.error("Ticket digest does not match independent approval")
+        ticket = queue.verify_envelope(raw, args.allowed_signers)
+        return 0 if execute(ticket, args.toolchain_dir.resolve(), args.results.resolve()) else 1
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        print("Local Mac runner refused request", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

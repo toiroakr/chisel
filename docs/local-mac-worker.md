@@ -21,9 +21,11 @@ it is not a VM isolation mechanism. The scripts cannot independently establish
 that the VM is isolated.
 
 On a separate trusted machine, install the reviewed broker and runner outside
-the PR checkout. Configure the broker's `gh` and trusted PATH for read-only
-repository access. The broker pins the API host to `github.com`, ignoring an
-inherited `GH_HOST`. The broker and VM require the trusted system OpenSSH
+the PR checkout. The broker and runner request public repository
+metadata directly from `api.github.com` over HTTPS. They use no GitHub credentials
+and reject redirects, API errors and oversized responses. A rate limit
+prevents verification and execution until fresh metadata can be obtained.
+The broker and VM require the trusted system OpenSSH
 `/usr/bin/ssh-keygen`; a missing tool fails ticket verification. Hosted CI
 explicitly requires this tool so the real crypto regression cannot be silently
 skipped (unprovisioned local test environments report an explicit skip).
@@ -91,12 +93,15 @@ withdrawn ticket, and use short validity windows.
 ## Run and inspect evidence
 
 Transfer the reviewed scripts (not from the PR), claimed signed envelope, and
-independently approved envelope digest to the isolated VM. Install CI-pinned
+independently approved envelope digest to the isolated VM. Save the exact
+claimed bytes as `signed-envelope.json` and use the broker's `sha256` output
+after independent confirmation. The unsigned `ticket.json` is insufficient.
+Install CI-pinned
 Node 26.15.1 in a trusted directory. Run from reviewed scripts:
 
 ```sh
 python3 scripts/run-local-mac-ticket.py \
-  --ticket ticket.json --approved-ticket-sha256 APPROVED_ENVELOPE_SHA256 \
+  --ticket signed-envelope.json --approved-ticket-sha256 APPROVED_ENVELOPE_SHA256 \
   --allowed-signers /trusted/allowed-signers \
   --toolchain-dir /path/to/node-26.15.1/bin \
   --results /path/to/new-result-directory --confirm-disposable-mac-vm

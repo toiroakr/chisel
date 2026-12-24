@@ -94,15 +94,47 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker.verify_envelope(encode(self.ticket, signature), trust, self.ticket["issued_at"]-1)
 
-    def test_broker_api_pins_public_host_and_ignores_enterprise_default(self):
-        with patch.dict(os.environ, {"GH_HOST": "untrusted.example.invalid"}), \
-                patch.object(worker.subprocess, "check_output", return_value='{"ok":true}') as call:
-            self.assertEqual(worker.gh("pulls/12"), {"ok": True})
-            args, kwargs = call.call_args
-            self.assertEqual(args[0], ["gh", "api", "--hostname", "github.com",
-                                       "repos/toiroakr/chisel/pulls/12"])
-            self.assertNotIn("GH_HOST", kwargs["env"])
-            self.assertEqual(kwargs["timeout"], 30)
+    def test_public_api_does_not_depend_on_inherited_cli_or_redirects(self):
+        with (patch.dict(os.environ, {"GH_HOST": "untrusted.invalid", "PATH": "/untrusted"}),
+              patch.object(worker.subprocess, "check_output") as command,
+              patch("http.client.HTTPSConnection") as https):
+            conn = https.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"ok":true}'
+            self.assertEqual(worker.public_api("pulls/12"), {"ok": True})
+            https.assert_called_once_with("api.github.com", timeout=30)
+            self.assertEqual(conn.request.call_args.args, ("GET", "/repos/toiroakr/chisel/pulls/12"))
+            self.assertNotIn("Authorization", conn.request.call_args.kwargs["headers"])
+            conn.close.assert_called_once()
+            for status, data in [(302, b'{}'), (403, b'{}'), (200, b'[]'), (200, b'{}' + b' ' * (10*1024*1024))]:
+                response.status, response.read.return_value = status, data
+                with self.subTest(status=status), self.assertRaises(ValueError):
+                    worker.public_api("pulls/12")
+            command.assert_not_called()
+
+    def test_runner_refuses_initial_revalidation_without_creating_evidence(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "out"
+            argv = ["runner", "--ticket", "signed-envelope.json", "--approved-ticket-sha256",
+                    worker.digest(b"fixture"), "--allowed-signers", "trust", "--toolchain-dir", tmp,
+                    "--results", str(out), "--confirm-disposable-mac-vm"]
+            for reason in (ValueError("expired"), ValueError("stale"), OSError("transport")):
+                with (self.subTest(reason=reason), patch.object(sys, "argv", argv),
+                      patch.object(runner.queue, "bounded_read", return_value=b"fixture"),
+                      patch.object(runner.queue, "verify_envelope", return_value=self.ticket),
+                      patch.object(runner.platform, "system", return_value="Darwin"),
+                      patch.object(runner.platform, "machine", return_value="arm64"),
+                      patch.object(runner, "revalidate", side_effect=reason) as gate,
+                      patch.object(runner, "run_step") as step, patch("builtins.print") as error):
+                    self.assertEqual(runner.main(), 1)
+                    error.assert_called_once_with("Local Mac runner refused request", file=sys.stderr)
+                    gate.assert_called_once_with(self.ticket)
+                    step.assert_not_called()
+                    self.assertFalse(out.exists())
 
     def test_missing_system_crypto_fails_closed(self):
         raw = worker.canonical({"ticket": self.ticket, "signature":
@@ -260,7 +292,7 @@ class WorkerTests(unittest.TestCase):
 
                 with (patch.object(sys, "argv", argv),
                       patch.object(worker, "verify_envelope", return_value=self.ticket),
-                      patch.object(worker, "gh", side_effect=refs.__getitem__),
+                      patch.object(worker, "public_api", side_effect=refs.__getitem__),
                       patch.object(worker, "inspect_result", side_effect=inspect) as observed,
                       patch("builtins.print") as output):
                     if changed is None:

@@ -7,6 +7,7 @@ check/merge/write access, or automatic dispatch.
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -125,15 +126,28 @@ def lease_key(ticket):
     return digest(canonical({k: ticket[k] for k in ("suite", "head", "base", "merge", "repository_id")}))
 
 
-def gh(path):
-    # The signed repository identity belongs to github.com, not an inherited
-    # GitHub Enterprise host. Keep the independently configured read-only gh
-    # authentication, but never allow GH_HOST to select a different server.
-    env = dict(os.environ)
-    env.pop("GH_HOST", None)
-    return json.loads(subprocess.check_output(
-        ["gh", "api", "--hostname", "github.com", "repos/" + REPO + "/" + path],
-        text=True, timeout=30, env=env))
+def public_api(path):
+    # Both processes need only public metadata at this exact origin. No CLI,
+    # credentials, proxy discovery or automatic redirect handling.
+    connection = http.client.HTTPSConnection("api.github.com", timeout=30)
+    try:
+        connection.request("GET", f"/repos/{REPO}/{path}",
+                           headers={"User-Agent": "chisel-local-mac-ticket", "Accept": "application/vnd.github+json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("GitHub metadata unavailable")
+        limit = 10 * 1024 * 1024
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("GitHub metadata too large")
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError("Unexpected GitHub metadata")
+        return result
+    except http.client.HTTPException as error:
+        raise ValueError("Invalid GitHub response") from error
+    finally:
+        connection.close()
 
 
 def publish_ticket(ticket, raw, directory):
@@ -248,8 +262,8 @@ def inspect_result(ticket, directory, expected_tree):
 
 
 def current_merge(ticket):
-    merge = gh(f"git/commits/{ticket['merge']}")
-    validate_remote(ticket, gh(f"pulls/{ticket['pr']}"), gh("git/ref/heads/main"), merge)
+    merge = public_api(f"git/commits/{ticket['merge']}")
+    validate_remote(ticket, public_api(f"pulls/{ticket['pr']}"), public_api("git/ref/heads/main"), merge)
     validate_fresh(ticket)
     return merge
 
