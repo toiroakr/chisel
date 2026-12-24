@@ -75,10 +75,15 @@ class NativeSBOMTests(unittest.TestCase):
                        "relatedSpdxElement": "SPDXRef-External-0"}, doc["relationships"])
         self.assertEqual(doc["packages"][2]["licenseConcluded"], "NOASSERTION")
         self.assertNotIn("versionInfo", doc["packages"][2])
+        self.assertEqual(doc["packages"][-1]["licenseConcluded"], "NOASSERTION")
+        self.assertNotIn("versionInfo", doc["packages"][-1])
 
     def test_bad_hash_and_import_fail_closed(self):
         with self.assertRaises(ValueError):
             sbom.document("x64", self.data+b"!", self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        same_size = self.data[:-1] + bytes([self.data[-1] ^ 1])
+        with self.assertRaisesRegex(ValueError, "size/hash"):
+            sbom.document("x64", same_size, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
         modified = bytearray(self.data)
         modified[576:589] = b"not-win.dll\0\0"
         with self.assertRaises(ValueError):

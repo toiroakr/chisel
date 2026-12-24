@@ -35,6 +35,17 @@ class HeaderAuditTests(unittest.TestCase):
                     header_supplement(Path(tmp))
                 path.write_bytes(original)
 
+    def test_published_subjects_and_full_translation_unit_pins(self):
+        from manyan_header_audit import REVIEWED_SUBJECTS, REVIEWED_TRANSLATION_UNITS
+        self.assertEqual(REVIEWED_SUBJECTS, {
+            "x64": "6886ad7067e68249eb80eafc53c2e907fa679c1ab80105264f68c26ed3a170ee",
+            "arm64": "1352fc909db8f6ea8b033b6abd3c06dd73136200603d6d4d0e1b0c49cd5ad5e1",
+        })
+        self.assertEqual(REVIEWED_TRANSLATION_UNITS, {
+            "x64": "f3d78c649b5803f1b39cd73bc1af6e52c579e9f866d9d15882310461b4daeb14",
+            "arm64": "696ce72d2f19538c1993a3bc3fe96520639f4c7a53cb6ca566a14b2d7ed4ed50",
+        })
+
     def test_make_paths(self):
         text = TARGET + ": manyan.c \\\n /tool/space\\ path.h /tool/hash\\#name.h /tool/price$$.h\n"
         self.assertEqual(dependency_paths(text), ["manyan.c", "/tool/space path.h",

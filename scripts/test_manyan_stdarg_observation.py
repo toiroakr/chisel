@@ -1,6 +1,7 @@
 import importlib.util
 import pathlib
 import struct
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("experiment", pathlib.Path(__file__).with_name("observe-manyan-stdarg.py"))
@@ -9,6 +10,32 @@ spec.loader.exec_module(experiment)
 
 
 class StdargEvidenceTests(unittest.TestCase):
+    def test_directories_must_be_disjoint(self):
+        work = pathlib.Path("/example/work")
+        experiment.require_separate_directories(work, work.parent / "output")
+        for output in (work, work.parent, work / "output"):
+            with self.subTest(output=output), self.assertRaisesRegex(RuntimeError, "separate"):
+                experiment.require_separate_directories(work, output)
+
+    def test_cache_selection_requires_exact_path_and_prefix_flags(self):
+        def entry(path, flags):
+            return struct.pack("<QQq16sB", 4456, 1, 2, bytes(range(16)), flags) + path.encode() + bytes(1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            manifests = root / "cache/h"
+            manifests.mkdir(parents=True)
+            header = "libc/include/any-windows-any/stdarg.h"
+            # Zig 0.17.1 uses packed records. The second starts immediately
+            # after the first path terminator, at an unaligned offset.
+            first = entry("include/stdarg.h", 4)
+            self.assertNotEqual(len(first) % 8, 0)
+            data = first + b"".join(entry(header, flag) for flag in (0, 1, 2, 3, 4, 5, 8))
+            (manifests / "fixture").write_bytes(data + bytes(1))
+            self.assertEqual(experiment.inspect_caches({"local": root / "cache"}, root), [
+                {"cache": "local", "manifest": "fixture", "size": 4456,
+                 "digest": "000102030405060708090a0b0c0d0e0f"}])
+
     def test_pinned_binary_manifest_format(self):
         def entry(size, path, flags):
             return struct.pack("<QQq16sB", size, 1, 2, bytes(range(16)), flags) + path.encode() + b"\0"
@@ -35,7 +62,11 @@ class StdargEvidenceTests(unittest.TestCase):
                 experiment.check_observation(entries, 2497)
 
     def test_only_one_expected_library_mutation(self):
-        original = {"libc/include/any-windows-any/stdarg.h": experiment.ORIGINAL[1], "other": "x"}
+        original_sha = "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b"
+        self.assertEqual(experiment.ORIGINAL, (4456, original_sha))
+        self.assertEqual(experiment.REPLACEMENT,
+                         (2497, "ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef"))
+        original = {"libc/include/any-windows-any/stdarg.h": original_sha, "other": "x"}
         changed = {**original, "libc/include/any-windows-any/stdarg.h": experiment.sha(b"replacement")}
         experiment.assert_inventory(original, changed, b"replacement")
         for mutant in (original, {**changed, "other": "y"}, {**changed, "extra": "x"}):

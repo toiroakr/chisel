@@ -149,6 +149,11 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
     check_observation(entries, len(selected))
 
 
+def require_separate_directories(work, out):
+    if out.is_relative_to(work) or work.is_relative_to(out):
+        raise RuntimeError("Evidence directory must be separate from build cache and candidates")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", choices=["x64", "arm64"], required=True)
@@ -162,8 +167,7 @@ def main():
             or os.environ.get("GITHUB_EVENT_NAME") == "push"
             or not sys.platform.startswith("linux") or os.uname().machine != "x86_64"):
         raise RuntimeError("Require a disposable Linux x64 venv and advisory event")
-    if out.is_relative_to(work):
-        raise RuntimeError("Evidence directory must be separate from build cache and candidates")
+    require_separate_directories(work, out)
     out.mkdir(parents=True, exist_ok=False)
     spec = importlib.util.find_spec("ziglang")
     if not spec or not spec.submodule_search_locations:
