@@ -30,7 +30,7 @@ jobs:
         variant: [baseline, link-map]
     # Exact AMD64 manifest under the index recorded in upstream job 157485389065.
     container:
-      image: emscripten/emsdk@sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f
+      image: emscripten/emsdk@sha256:a6f0feee5de8397aeec44ca9c01010e04b51dab9e78ac913db5f7a58750e99da
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
