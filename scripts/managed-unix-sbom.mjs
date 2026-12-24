@@ -166,7 +166,7 @@ export function document(binary, info, commit, created) {
 export function verifyPredicate(results, expected, subjectSha) {
   if (!Array.isArray(results) || !/^[0-9a-f]{64}$/.test(subjectSha) || !results.some(item => {
     const statement = item?.verificationResult?.statement;
-    return statement?.predicateType === "https://spdx.dev/Document" &&
+    return statement?.predicateType === "https://spdx.dev/Document/v2.3" &&
       Array.isArray(statement.subject) && statement.subject.some(subject => subject?.digest?.sha256 === subjectSha) &&
       isDeepStrictEqual(statement.predicate, expected);
   })) throw new Error("No verified statement contains the exact generated SPDX and subject SHA256");

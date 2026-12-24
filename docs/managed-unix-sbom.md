@@ -40,7 +40,7 @@ set -eu
 binary=PATH_TO_EXACT_MANAGED_SOLVER
 commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
 gh attestation verify "$binary" --repo toiroakr/chisel \
-  --predicate-type https://spdx.dev/Document \
+  --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$commit" \
   --signer-workflow toiroakr/chisel/.github/workflows/attest-managed-unix-sbom.yml \
   --deny-self-hosted-runners --format json > verified-spdx.json

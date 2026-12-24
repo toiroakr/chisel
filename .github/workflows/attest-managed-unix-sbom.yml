@@ -127,7 +127,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOLVER: ${{ matrix.solver }}
         run: |
-          gh attestation verify "out/subject/$SOLVER" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document \
+          gh attestation verify "out/subject/$SOLVER" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 \
             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/attest-managed-unix-sbom.yml" \
             --deny-self-hosted-runners --format json > out/verification.json
