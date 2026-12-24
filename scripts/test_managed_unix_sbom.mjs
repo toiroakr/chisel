@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { document, elfRuntimeSymbols, imports, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { document, elfRuntimeSymbols, imports, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 function macho(arch, names) {
   const commands = names.map(([type, name]) => {
@@ -66,6 +68,15 @@ test("SPDX links exact executable, archive identity and external OS dependencies
     { spdxElementId: "SPDXRef-Solver", relationshipType: "DYNAMIC_LINK", relatedSpdxElement: "SPDXRef-loader-0" },
   ]);
   assert.ok(result.packages.every(p => p.licenseConcluded === "NOASSERTION"));
+  assert.deepEqual(regenerateValidatedDocument(binary, info, "c".repeat(40), result), result);
+  const altered = structuredClone(result);
+  altered.packages[0].licenseConcluded = "MIT";
+  assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), altered), /differs/);
+  const forged = structuredClone(result);
+  forged.creationInfo.created = "2026-02-31T00:00:00Z";
+  assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), forged), /timestamp/);
+  assert.throws(() => regenerateValidatedDocument(binary, info, "d".repeat(40), result), /differs/);
+  assert.throws(() => regenerateValidatedDocument(binary, {...info, noticeSha256: "e".repeat(64)}, "c".repeat(40), result), /differs/);
   assert.throws(() => document(binary, { ...info, binarySha256: "0".repeat(64) }, "c".repeat(40), "2026-12-24T00:00:00Z"), /mismatched/);
   const verification = [{ verificationResult: { statement: { predicateType: "https://spdx.dev/Document/v2.3", subject: [{ digest: { sha256: sha(binary) } }], predicate: result } } }];
   verifyPredicate(verification, result, sha(binary));
@@ -144,4 +155,35 @@ test("static evidence requires defined nonempty functions inside file-backed exe
       binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
   }
+});
+
+test("signer reads only bounded regular observation JSON without following symlinks", async t => {
+  if (process.platform !== "linux") return t.skip("signer runs on Linux");
+  const dir = await mkdtemp(join(tmpdir(), "observation-fixture-"));
+  try {
+    const target = join(dir, "document.json"), alias = join(dir, "link.json");
+    await writeFile(target, '{"data":"fixture"}');
+    assert.deepEqual(await readObservation(target), { data: "fixture" });
+    await symlink(target, alias);
+    await assert.rejects(readObservation(alias), { code: "ELOOP" });
+    await assert.rejects(readObservation(dir), /Invalid observation artifact size/);
+    await writeFile(target, Buffer.alloc(1024 * 1024 + 1));
+    await assert.rejects(readObservation(target), /Invalid observation artifact size/);
+    await writeFile(target, "not JSON");
+    await assert.rejects(readObservation(target), /Invalid observation artifact JSON/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+test("schema validation cannot run in the OIDC signing job", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
+  const [, jobs] = workflow.split("\njobs:\n");
+  const [, observeAndSign] = jobs.split("\n  observe:\n");
+  const [observe, sign] = observeAndSign.split("\n  attest:\n");
+  assert.match(observe, /\n    permissions:\n      contents: read\n    strategy:/);
+  assert.match(observe, /run: bash scripts\/spdx\/check\.sh out\/sbom\.spdx\.json/);
+  assert.match(observe, /\n          path: out\/sbom\.spdx\.json\n/);
+  assert.match(sign, /needs: observe/);
+  assert.match(sign, /id-token: write\n      attestations: write/);
+  assert.doesNotMatch(sign, /scripts\/spdx\/|\bnpm (?:ci|install|exec)|\bnpx\b/);
+  assert.match(sign, /out validated\/sbom\.spdx\.json\n/);
+  assert.match(sign, /name: observed-unix-sbom-\$\{\{ matrix\.solver \}\}-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.arch \}\}/);
 });

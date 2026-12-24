@@ -1,7 +1,8 @@
 // Exact-byte observed SPDX for upstream managed Unix solvers. This does not
 // claim original build provenance or completeness of static/inlined licenses.
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -274,10 +275,43 @@ export function verifyPredicate(results, expected, subjectSha) {
       isDeepStrictEqual(statement.predicate, expected);
   })) throw new Error("No verified statement contains the exact generated SPDX and subject SHA256");
 }
+// The unprivileged schema validation job is not trusted to choose the
+// predicate to sign. In the signing job, reacquire the exact executable and
+// regenerate the entire document with the observation creation timestamp.
+// Compare every field to the validated artifact without executing its data.
+export function regenerateValidatedDocument(binary, info, commit, expected) {
+  const created = expected?.creationInfo?.created;
+  if (typeof created !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(created) ||
+      !Number.isFinite(Date.parse(created)) || new Date(created).toISOString().replace(/\.000Z$/, "Z") !== created) {
+    throw new Error("Invalid observation creation timestamp");
+  }
+  const regenerated = document(binary, info, commit, created);
+  if (!isDeepStrictEqual(regenerated, expected)) throw new Error("Validated observation differs from independently regenerated SPDX");
+  return regenerated;
+}
+export async function readObservation(path) {
+  // The signing job is Linux. Reject final-path symlinks and avoid blocking
+  // on a nonregular path before the descriptor type/size gate.
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size < 1 || info.size > 1024 * 1024) throw new Error("Invalid observation artifact size");
+    const bytes = Buffer.alloc(info.size + 1);
+    let at = 0;
+    while (at < bytes.length) {
+      const { bytesRead } = await file.read(bytes, at, bytes.length - at, at);
+      if (!bytesRead) break;
+      at += bytesRead;
+    }
+    if (at !== info.size) throw new Error("Observation artifact size changed");
+    try { return JSON.parse(bytes.subarray(0, at).toString("utf8")); }
+    catch { throw new Error("Invalid observation artifact JSON"); }
+  } finally { await file.close(); }
+}
 async function main() {
-  const [solver, platform, arch, commit, out, extra] = process.argv.slice(2);
+  const [solver, platform, arch, commit, out, expectedPath, extra] = process.argv.slice(2);
   if (extra !== undefined || !solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch) ||
-      !/^[a-f0-9]{40}$/.test(commit ?? "") || !out) throw new Error("Usage: managed-unix-sbom.mjs manyan|z3 linux|darwin x64|arm64 commit output-directory");
+      !/^[a-f0-9]{40}$/.test(commit ?? "") || !out) throw new Error("Usage: managed-unix-sbom.mjs manyan|z3 linux|darwin x64|arm64 commit output-directory [validated-observation]");
   const cache = await mkdtemp(join(tmpdir(), "managed-unix-sbom-"));
   try {
     let path, notice, info;
@@ -304,7 +338,9 @@ async function main() {
     const binary = await readFile(path);
     const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length, noticeSha256: hash(notice) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    const sbom = document(binary, metadata, commit, created);
+    const sbom = expectedPath
+      ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))
+      : document(binary, metadata, commit, created);
     await mkdir(out, { recursive: false });
     await mkdir(join(out, "subject"));
     await writeFile(join(out, "subject", info.executable), binary, { flag: "wx", mode: 0o600 });

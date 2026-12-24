@@ -25,7 +25,13 @@ remain `NOASSERTION` for license and copyright. This is not an exhaustive
 static inventory; runtime loading (for example through dlopen), exact
 source provenance and per-file notices remain outside this observation.
 
-PRs run read-only observation and tests. Main additionally uses GitHub
+PRs run read-only observation and tests. Main uses the same unprivileged
+observation job to generate and schema-validate the SPDX, retaining only
+the unsigned document. The separate signer does not install or execute
+the validator dependencies. It reacquires the exact upstream executable
+from the pinned downloader, regenerates the entire predicate with the
+observation creation timestamp, and requires exact semantic equality
+with the validated artifact before signing. Main additionally uses GitHub
 artifact attestations to sign each exact executable's SPDX 2.3 predicate
 and verifies the hosted workflow identity, exact source SHA, subject SHA
 and generated predicate. Only SPDX and verification evidence are uploaded
