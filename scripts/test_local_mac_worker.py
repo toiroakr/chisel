@@ -79,10 +79,18 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 worker.validate_ticket({**self.ticket, **extra})
 
+    def test_pr_must_explicitly_be_unmerged_and_ready(self):
+        for key in ("draft", "merged"):
+            for bad in ({}, {key: None}, {key: 0}, {key: ""}, {key: True}):
+                incomplete = {k: v for k, v in self.pr.items() if k != key}
+                with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, "Stale"):
+                    worker.validate_remote(self.ticket, {**incomplete, **bad}, self.main, self.merge)
+
     def test_current_refs_and_no_forks(self):
         worker.validate_remote(self.ticket, self.pr, self.main, self.merge)
         for change in [
             lambda p: p.update(state="closed"),
+            lambda p: p.update(number=12.0),
             lambda p: p.update(draft=True),
             lambda p: p.update(merge_commit_sha="d"*40),
             lambda p: p["head"].update(sha="d"*40),
@@ -182,7 +190,7 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(events, expected)
 
     def test_inspection_rechecks_remote_after_evidence_before_printing(self):
-        for changed in ("pr", "main", "merge", None):
+        for changed in ("before-pr", "before-main", "before-merge", "pr", "main", "merge", None):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
                 state = pathlib.Path(tmp)
                 raw = worker.canonical(self.ticket)
@@ -192,13 +200,20 @@ class WorkerTests(unittest.TestCase):
                 refs = {"pulls/12": self.pr, "git/ref/heads/main": self.main,
                         "git/commits/" + self.ticket["merge"]: self.merge}
 
-                def inspect(*args):
-                    if changed == "pr":
+                def invalidate(which):
+                    if which == "pr":
                         refs["pulls/12"] = {**self.pr, "state": "closed"}
-                    elif changed == "main":
+                    elif which == "main":
                         refs["git/ref/heads/main"] = {"object": {"sha": "d"*40}}
-                    elif changed == "merge":
+                    elif which == "merge":
                         refs["git/commits/" + self.ticket["merge"]] = {**self.merge, "parents": []}
+
+                before = changed is not None and changed.startswith("before-")
+                if before:
+                    invalidate(changed.removeprefix("before-"))
+
+                def inspect(*args):
+                    invalidate(changed)
                     return {"status": "advisory-evidence-consistent"}
 
                 with (patch.object(sys, "argv", argv),
@@ -213,7 +228,10 @@ class WorkerTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "Stale"):
                             worker.main()
                         output.assert_not_called()
-                    observed.assert_called_once()
+                    if before:
+                        observed.assert_not_called()
+                    else:
+                        observed.assert_called_once()
 
     def test_failed_second_link_burns_the_nonce(self):
         first_link = os.link

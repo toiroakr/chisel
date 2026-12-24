@@ -104,8 +104,9 @@ def verify_envelope(raw, allowed_signers, now=None):
 
 def validate_remote(ticket, pr, main, merge):
     validate_ticket(ticket)
-    if (pr.get("number") != ticket["pr"] or pr.get("state") != "open" or pr.get("draft")
-            or pr.get("merged") or pr.get("merge_commit_sha") != ticket["merge"]
+    if (type(pr.get("number")) is not int or pr.get("number") != ticket["pr"]
+            or pr.get("state") != "open" or pr.get("draft") is not False
+            or pr.get("merged") is not False or pr.get("merge_commit_sha") != ticket["merge"]
             or (pr.get("head") or {}).get("sha") != ticket["head"]
             or ((pr.get("head") or {}).get("repo") or {}).get("id") != REPO_ID
             or (pr.get("base") or {}).get("sha") != ticket["base"]
