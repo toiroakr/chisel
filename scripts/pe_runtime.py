@@ -36,10 +36,8 @@ def map_rows(binary, arch, link_map, marker, selected):
     return rows
 
 
-def unwind_ends(binary, arch):
+def interval_locator(binary):
     optional = struct.unpack_from("<I", binary, 60)[0] + 24
-    if struct.unpack_from("<I", binary, optional + 108)[0] < 4:
-        raise RuntimeError("Missing PE exception directory")
     count = struct.unpack_from("<H", binary, optional - 18)[0]
     sections = [struct.unpack_from("<8sIIII12xI", binary, optional + 240 + i*40)
                 for i in range(count)]
@@ -57,6 +55,14 @@ def unwind_ends(binary, arch):
             raise RuntimeError("Invalid file-backed PE interval")
         return raw + rva - start
 
+    return locate
+
+
+def unwind_ends(binary, arch):
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    if struct.unpack_from("<I", binary, optional + 108)[0] < 4:
+        raise RuntimeError("Missing PE exception directory")
+    locate = interval_locator(binary)
     table, size = struct.unpack_from("<II", binary, optional + 136)
     record = struct.Struct("<III" if arch == "x64" else "<II")
     if not size or table % 4 or size % record.size:

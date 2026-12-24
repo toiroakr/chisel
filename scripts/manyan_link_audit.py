@@ -12,6 +12,8 @@ import shlex
 import subprocess
 import sys
 
+import manyan_zig_text
+
 INVENTORY = json.loads(pathlib.Path(__file__).with_name("manyan-windows-link-inventory.json").read_text())
 LOADED = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
 
@@ -205,7 +207,11 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     map_text = map_path.read_text()
     (directory / "runtime-symbols.json").write_text(json.dumps(runtime_map_symbols(map_text), sort_keys=True, indent=2) + "\n")
     runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
+    zig_text = manyan_zig_text.observe(args, (work / original).read_bytes(), arch, map_text)
+    if zig_text != INVENTORY["zigText"][arch]:
+        raise RuntimeError("Zig runtime sections differ from the reviewed executable")
     evidence = {
+        "zigText": zig_text,
         "binarySha256": target["sha256"],
         "mapSha256": hashlib.sha256(map_path.read_bytes()).hexdigest(),
         "traceSha256": hashlib.sha256(result.stdout).hexdigest(),

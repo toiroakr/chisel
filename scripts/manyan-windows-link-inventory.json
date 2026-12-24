@@ -66,11 +66,16 @@
       "compiler_rt/cos.zig": "f626836ae2bf2ace132ef71a5db0b25038795f2612abc7de504c3d978f287a19",
       "compiler_rt/exp.zig": "929ee51e01922d9fad39248a45fd6b4ca9accbaee1a8a493b7afbdea41325d73",
       "compiler_rt/exp2.zig": "cdf61e8ff7b90ad2af1a15d164f3d1e7de0e6c1de66b63aee2f22bdfb41538a8",
+      "compiler_rt/extendf.zig": "f8ca70ceeca5f54a82d8e24ef4d94560537b642a6b6e7247f13afa0c40869ac6",
+      "compiler_rt/float_from_int.zig": "4b7b950ac0a5a6b25d1371abf9db75a44db16b3980a7f91fbb6e174b7a824c40",
       "compiler_rt/floor_ceil.zig": "bfcf479c987fbd6a8a4d8943a3126a0d2ffe3e9d9e4f65872b7e38d9a13d5eaa",
       "compiler_rt/fma.zig": "cf5393717f86deefe5b34b4f0b61a9167d6989e9fe581f48abe8cbe0e529ca34",
+      "compiler_rt/int_from_float.zig": "ace635d18ec5ffada0a003db49512330c062524f7ce56eacd8b5e3e257e48d10",
       "compiler_rt/log.zig": "bf4db02643d73a3c232f17308c7c4f5fdf9127fd2716f376b4a65527bc335b8a",
       "compiler_rt/log10.zig": "58189cc60abc2d568086a06a0218ac1017e5c52c4498b017a25429fde9ef7e07",
       "compiler_rt/log2.zig": "4a64910acee7b1da54ff878491db9bbbdbb9c34e2f39a1fa53801ff8e46b0ad4",
+      "compiler_rt/memcpy.zig": "22ba9918aad0d03710c31160407cd7906026e6a3d07ffcab1932858bc56a784d",
+      "compiler_rt/memmove.zig": "ed0bdd801cca3821870d943a4ce75d8bc6328ebb22d9236b27e7344e2373afc6",
       "compiler_rt/rem_pio2.zig": "908c7ee93fc246ce3405fa3a4303b8dbbc9a6c527f5e792fd59d6ab3cff79f27",
       "compiler_rt/rem_pio2_large.zig": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a",
       "compiler_rt/rem_pio2f.zig": "a41741ff67bf8def1d237d62ef07bb0ec7d5198459958eb1420028052727a17a",
@@ -78,13 +83,17 @@
       "compiler_rt/round.zig": "5bc0a956ca4f26c64671359d2699f8fc0764e79da1d3ffb3a3eb278af80cdf49",
       "compiler_rt/sin.zig": "f3e2acc67c2bf8f6a48cbfd41bdaf729f1133668be8f78cc9d138552307c6167",
       "compiler_rt/sqrt.zig": "1d8a83fa2c25ec4705623b4f0702ec1673aee8f7319cae2b3e28ca65efdc7a44",
+      "compiler_rt/stack_probe.zig": "8d45e440647f649ef9f7afde40607ff0f57fb012a22e36ccf7381bf120e4345e",
       "compiler_rt/tan.zig": "450a0d97a57d31c556d2b38f31d3527c72605b57cfd95d3e04f7b605151b7793",
       "compiler_rt/trig.zig": "1380cd41d9fa7a5ecd7d213f01ed007c98db2e7ab894ec87e552e2b2f0edb9dc",
       "compiler_rt/trunc.zig": "d753886ad7a00cf8229cc79635d5d6ac8eb1bb9d9cde191729c21d8c394d7698",
+      "compiler_rt/truncf.zig": "c2696b82ef4d0255ccec2b7a685b65f38da0d51457ce8bb1cc1a6b64ac8e7fb4",
+      "compiler_rt/udivmod.zig": "5693fd1faf613c21c1b26ce8f3cd2d22408c412dbdaa77b385974a01558af41d",
       "libc/include/any-windows-any/stdarg.h": "a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b",
       "libc/mingw/COPYING": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
       "libc/mingw/crt/crtexe.c": "139b3a2fd551cff69cfdcc1a322e619e79a2f3edd4094c35931ce07c3dc80211",
-      "libc/musl/COPYRIGHT": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+      "libc/musl/COPYRIGHT": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+      "std/math/ldexp.zig": "c2c65b54e3296da15fd535b426c94417374a40334d7f0db0c9c248b1324ae71e"
     },
     "zigLicenseSha256": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177"
   },
@@ -694,6 +703,32 @@
       },
       "zigc.lib(zigc_zcu.obj)": {
         "trigger": "__isnan"
+      }
+    }
+  },
+  "zigText": {
+    "arm64": {
+      "compiler_rt:compiler_rt_zcu.obj": {
+        "bytes": 2160,
+        "sections": 8,
+        "sha256": "d1d07c8634c348f1f8e29136628b78b0aaa0b6f0226da8316798c2504efeef7c"
+      },
+      "zigc:zigc_zcu.obj": {
+        "bytes": 152,
+        "sections": 3,
+        "sha256": "b8b1d7309ab98518eb1102b9e216b42d7a6af7a788213c6ef815e574570a5c5c"
+      }
+    },
+    "x64": {
+      "compiler_rt:compiler_rt_zcu.obj": {
+        "bytes": 7990,
+        "sections": 35,
+        "sha256": "1192629bf7fd3061b4d0eb07e62383d07777465005d909abe9965d677b50cf38"
+      },
+      "zigc:zigc_zcu.obj": {
+        "bytes": 88,
+        "sections": 3,
+        "sha256": "ab3f3473d1163f46da00b4eaf78af8f4e3d2abdb7b134ac0b48f938e3905f79f"
       }
     }
   },
