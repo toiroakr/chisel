@@ -9,6 +9,12 @@ import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
 export const manyanVersion = windowsManifest.version;
 const licenseHash = "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68";
+const linuxRuntime = {
+  source: "licenses/manyan-linux-runtime.txt",
+  cacheName: "manyan-linux-runtime-6ab9f65b5d05.txt",
+  size: 207392,
+  sha256: "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
+};
 interface Target {
   readonly suffix: string;
   readonly archiveHash: string;
@@ -125,7 +131,8 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
   const binary = join(directory, target.executable);
   const windows = target.format === "exe";
   if (windows && notices.releaseTag !== windowsManifest.releaseTag) throw new Error("Update the Manyan notice pins for this release");
-  const pins = windows ? reviewedNotices("Manyan Windows", notices.windows) : undefined;
+  const pins = windows ? reviewedNotices("Manyan Windows", notices.windows)
+    : target.suffix.startsWith("linux-") ? [linuxRuntime] : undefined;
   if (await valid(target, directory)) {
     if (pins) await ensureNotices("Manyan", directory, pins);
     await chmod(binary, 0o755);

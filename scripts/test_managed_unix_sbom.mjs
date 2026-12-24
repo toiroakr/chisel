@@ -15,6 +15,9 @@ const manyanNotices = {
 };
 const linuxManyanNotices = {
   ...manyanNotices,
+  cachedRuntimeNotices: {
+    "manyan-linux-runtime-6ab9f65b5d05.txt": "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
+  },
   packagedNoticeSha256: {
     ...manyanNotices.packagedNoticeSha256,
     "licenses/manyan-linux-runtime.txt": "6ab9f65b5d053932bae34543e3ae6cffdc4bdc0224dd38e781e0dc644690c185",
@@ -41,13 +44,17 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       const cache = join(dir, expected.cachedNotice);
       const original = await readFile(new URL("../licenses/" + source, import.meta.url));
       await writeFile(cache, original);
+      const runtimeFiles = Object.keys(expected.cachedRuntimeNotices ?? {});
+      for (const name of runtimeFiles) {
+        await writeFile(join(dir, name), await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)));
+      }
       assert.deepEqual(await observeNotices(solver, platform, dir), expected);
       const base = pathToFileURL(dir + "/");
       await mkdir(join(dir, "licenses"));
       for (const name of Object.keys(expected.packagedNoticeSha256)) {
         await writeFile(join(dir, name), await readFile(new URL("../" + name, import.meta.url)));
       }
-      for (const name of [expected.cachedNotice, ...Object.keys(expected.packagedNoticeSha256)]) {
+      for (const name of [expected.cachedNotice, ...runtimeFiles, ...Object.keys(expected.packagedNoticeSha256)]) {
         const path = join(dir, name), bytes = await readFile(path);
         const changed = Buffer.from(bytes);
         changed[0] ^= 1;

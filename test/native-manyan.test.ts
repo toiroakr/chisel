@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manyanBinary } from "../src/native-manyan.js";
-import { nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
+import { manyanVersion, nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
 import { check } from "../src/manyan-check.js";
 import { runIsolated } from "../src/isolated.js";
 
@@ -27,6 +27,10 @@ it("selects the native executable prepared for this platform, while allowing an 
       expect(binary).toBeDefined();
       expect(basename(binary!)).toBe(target.executable);
       if (process.platform === "win32") expect((await readdir(dirname(binary!))).sort()).toStrictEqual(windowsFiles);
+      if (process.platform === "linux") {
+        const runtime = await readFile(join(dirname(binary!), "manyan-linux-runtime-6ab9f65b5d05.txt"));
+        expect(runtime.equals(await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)))).toBe(true);
+      }
       const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
       expect(await prepareNativeManyan({ fetcher })).toBe(binary);
       expect(fetcher).not.toHaveBeenCalled();
@@ -45,6 +49,33 @@ it("selects distinct, DLL-free Windows executables for x64 and arm64", () => {
   expect(nativeTarget("darwin", "arm64")?.suffix).toBe("macos-arm64");
   expect(nativeTarget("linux", "x64")?.suffix).toBe("linux-x86_64");
   expect(nativeTarget("win32", "ia32")).toBeUndefined();
+});
+
+it.each(["arm64", "x64"] as const)("migrates Linux %s runtime notices offline and refuses a corrupt copy", async arch => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-linux-"));
+  const bytes = Buffer.from("fixture");
+  const files = { manyan: createHash("sha256").update(bytes).digest("hex"), LICENSE: nativeTarget("linux", arch)!.files.LICENSE! };
+  const linux = { ...nativeTarget("linux", arch)!, files };
+  const directory = join(cache, manyanVersion, linux.suffix);
+  const binary = join(directory, "manyan");
+  const notice = join(directory, "manyan-linux-runtime-6ab9f65b5d05.txt");
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+  const prepare = () => prepareNativeManyan({ target: linux, cache, fetcher });
+  try {
+    await mkdir(directory, { recursive: true });
+    await writeFile(binary, bytes);
+    await writeFile(join(directory, "LICENSE"), await readFile(new URL("../licenses/manyan.txt", import.meta.url)));
+    const initial = await stat(binary, { bigint: true });
+    expect(await Promise.all([prepare(), prepare()])).toEqual([binary, binary]);
+    const packaged = await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url));
+    expect((await readFile(notice)).equals(packaged)).toBe(true);
+    packaged[0] = packaged[0]! ^ 1;
+    await writeFile(notice, packaged);
+    await expect(prepare()).rejects.toThrow("Invalid Manyan source notice");
+    expect((await readFile(notice)).equals(packaged)).toBe(true);
+    expect(await stat(binary, { bigint: true })).toMatchObject({ dev: initial.dev, ino: initial.ino, mtimeNs: initial.mtimeNs });
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally { await rm(cache, { recursive: true, force: true }); }
 });
 
 it.each(["arm64", "x64"] as const)("installs and repairs Windows %s notices offline without replacing the executable", async arch => {
