@@ -21,6 +21,7 @@ class Tests(unittest.TestCase):
             ("runtime", "Z3 upstream", {"commit": "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c"}),
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.17.1"}),
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.15.2"}),
+            ("compiler-and-runtime", "Zig upstream", {"commit": "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe"}),
             ("compiler-and-runtime", "Zig upstream", {"commit": "e4cbd752c8c05f131051f8c873cff7823177d7d3"}),
             ("build-tool", "cmake", {"package": {"ecosystem": "PyPI", "name": "cmake"}, "version": "4.5.1"}),
             ("build-tool", "ninja", {"package": {"ecosystem": "PyPI", "name": "ninja"}, "version": "1.13.2"}),
@@ -32,7 +33,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "requirements.txt"
             path.write_text("ziglang==0.17.1 " + valid + "\n")
-            self.assertEqual(list(audit.pinned_requirements(path)), [("ziglang", "0.17.1")])
+            self.assertEqual(list(audit.pinned_requirements(path)), [("ziglang", "0.17.1", {"a" * 64})])
             for bad in ("ziglang==0.17.1", "ziglang==0.17.1 bogus " + valid,
                         "ziglang==0.17.1x " + valid, "ziglang==0.17.1 --hash=sha256:a",
                         "ziglang==0.17.1 " + valid + " " + valid,
@@ -42,6 +43,22 @@ class Tests(unittest.TestCase):
                     path.write_text(bad)
                     with self.assertRaises(ValueError):
                         list(audit.pinned_requirements(path))
+
+    def test_missing_zig_source_or_canonical_wheel_stops_scan(self):
+        parse = audit.pinned_requirements
+        for version in ("0.15.2", "0.17.1"):
+            for problem in ("source", "wheel"):
+                def altered(path):
+                    for name, pin, hashes in parse(path):
+                        if name == "ziglang" and pin == version and problem == "wheel":
+                            hashes = {"a" * 64}
+                        yield name, pin, hashes
+                with self.subTest(version=version, problem=problem), patch.dict(audit.SOURCE_COMMITS):
+                    if problem == "source":
+                        audit.SOURCE_COMMITS.pop(("zig", version), None)
+                    with patch.object(audit, "pinned_requirements", altered), self.assertRaisesRegex(
+                            ValueError, "reviewed Zig"):
+                        audit.identities(audit.ROOT)
 
     def test_malformed_manyan_version_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

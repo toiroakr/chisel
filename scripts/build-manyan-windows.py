@@ -56,9 +56,14 @@ def fetch_source(commit, name, expected):
         except urllib.error.HTTPError as error:
             delay = error.headers.get('Retry-After', '30')
             error.close()
-            if error.code != 429 or attempt or len(delay) > 3 or not delay.isdecimal() or int(delay) > 60:
+            if error.code not in (429, 503) or attempt or len(delay) > 3 or not delay.isdecimal() or int(delay) > 60:
                 raise
-            print(f'Manyan source rate limited. Waiting {delay}s before one retry.', file=sys.stderr)
+            if error.code == 503:
+                delay = max(5, int(delay))
+                url = urllib.request.Request(
+                    f'https://api.github.com/repos/soasme/manyan/contents/{name}?ref={commit}',
+                    headers={'Accept': 'application/vnd.github.raw+json'})
+            print(f'Manyan source returned HTTP {error.code}. Waiting {delay}s before one retry.', file=sys.stderr)
             time.sleep(int(delay))
     if digest(content) != expected:
         raise RuntimeError(f'Unexpected Manyan source checksum: {name}')
