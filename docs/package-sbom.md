@@ -16,7 +16,7 @@ npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @toiroakr/chise
 SBOM_COMMIT=REVIEWED_WORKFLOW_COMMIT_SHA
 gh attestation verify toiroakr-chisel-0.9.0.tgz \
   --repo toiroakr/chisel \
-  --predicate-type https://spdx.dev/Document \
+  --predicate-type https://spdx.dev/Document/v2.3 \
   --source-ref refs/heads/main --source-digest "$SBOM_COMMIT" \
   --signer-workflow toiroakr/chisel/.github/workflows/attest-package-sbom.yml \
   --deny-self-hosted-runners

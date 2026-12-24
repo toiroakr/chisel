@@ -230,10 +230,15 @@ class TestPackageSbom(unittest.TestCase):
     def test_signed_predicate_binding(self):
         expected = self.inventory()
         subject_sha = hashlib.sha256(b"tarball").hexdigest()
-        statement = {"predicateType": "https://spdx.dev/Document", "predicate": copy.deepcopy(expected),
+        statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
                      "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
         sbom.verify_predicate(result, expected, subject_sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            statement = result[0]["verificationResult"]["statement"]
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, expected, subject_sha)
         for mutation in ("predicate", "type", "digest", "unverified", "empty"):
             actual = copy.deepcopy(result)
             actual_statement = actual[0]["verificationResult"]["statement"]

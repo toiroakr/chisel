@@ -104,7 +104,7 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
         run: |
           gh attestation verify "$RUNNER_TEMP/package-sbom/chisel-$VERSION.tgz" \
-            --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document \
+            --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 \
             --source-digest "$GITHUB_SHA" --source-ref refs/heads/main \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/attest-package-sbom.yml" \
             --deny-self-hosted-runners --format json > "$RUNNER_TEMP/package-sbom/verification.json"
