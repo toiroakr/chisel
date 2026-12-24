@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
+import { checkArrowConnections } from "./check-render-arrows.mjs";
 
 const require = createRequire(import.meta.url);
 // MERMAID_JS points at another build, for example the 11.x one that mmdc ships, where the text of a `note right of` is drawn outside its box.
@@ -47,18 +48,9 @@ for (const file of files) {
       const over = Math.max(box.b.left - tb.left, tb.right - box.b.right, box.b.top - tb.top, tb.bottom - box.b.bottom);
       if (over > 1.5) found.push(`text sticks out by ${Math.round(over)}px: "${t.textContent.trim().slice(0, 60)}"`);
     }
-    // arrows: both ends of an edge path must touch some box
-    for (const p of root.querySelectorAll("path.transition, .edgePaths path, path.flowchart-link")) {
-      const len = p.getTotalLength?.();
-      if (!len) continue;
-      const ctm = p.getScreenCTM();
-      const at = (d) => { const pt = p.getPointAtLength(d); const q = root.createSVGPoint(); q.x = pt.x; q.y = pt.y; return q.matrixTransform(ctm); };
-      const touches = (pt) => rects.some((x) => pt.x >= x.b.left - 6 && pt.x <= x.b.right + 6 && pt.y >= x.b.top - 6 && pt.y <= x.b.bottom + 6) || [...root.querySelectorAll("circle")].some((c) => { const b = c.getBoundingClientRect(); return pt.x >= b.left - 6 && pt.x <= b.right + 6 && pt.y >= b.top - 6 && pt.y <= b.bottom + 6; });
-      const a = at(0), b = at(len);
-      if (!touches(a) || !touches(b)) found.push(`an arrow does not reach a box at ${!touches(a) ? "its start" : "its end"}`);
-    }
     return found;
   }, text, config);
+  problems.push(...await page.evaluate(checkArrowConnections, await page.$("#out svg")));
   console.log(`${file}: ${problems.length === 0 ? "ok" : problems.length + " problem(s)"}`);
   for (const p of problems) console.log("  - " + p);
   bad += problems.length;
