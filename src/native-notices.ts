@@ -12,6 +12,23 @@ export interface NoticePin {
   readonly sha256: string;
 }
 
+// File hashes alone cannot detect a deleted row. Bind the reviewed, ordered
+// [source, cacheName, size, sha256] tuples independently of the package JSON.
+// Recompute these only after reviewing a release's source and notice changes.
+const inventories = {
+  "Manyan Windows": "2544c981aed6c3a03baca7b43af8894c11f77efc12636bc3d71bed7de6d1cda1",
+  "Z3 Windows": "6628f492e4510d76247ede08d00ddbe348679159d2840ee3df1ebc56ba5977b0",
+  "Z3 Unix": "5dca28278a4292a2b7ca6f0327950801220e709fc7176bac33bbeba1a3952c91",
+};
+export function reviewedNotices(target: keyof typeof inventories, pins: readonly NoticePin[]): readonly NoticePin[] {
+  // Snapshot the selected rows before any asynchronous cache or network work.
+  const rows = pins.map(({ source, cacheName, size, sha256 }) => [source, cacheName, size, sha256] as const);
+  if (sha(Buffer.from(JSON.stringify(rows))) !== inventories[target]) {
+    throw new Error(`Invalid ${target} notice inventory. Restore the matching Chisel package and notice files.`);
+  }
+  return rows.map(([source, cacheName, size, sha256]) => ({ source, cacheName, size, sha256 }));
+}
+
 function missing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }

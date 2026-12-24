@@ -4,7 +4,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } 
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { ensureNotices, packagedNotices, type NoticePin } from "./native-notices.ts";
+import { ensureNotices, packagedNotices, reviewedNotices, type NoticePin } from "./native-notices.ts";
 import manifest from "./z3-assets.json" with { type: "json" };
 import noticeManifest from "./z3-notices.json" with { type: "json" };
 
@@ -38,7 +38,9 @@ const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
 function noticePins(key: string): readonly NoticePin[] {
   if (z3Version !== noticeManifest.version) throw new Error("Z3 source notice version must be updated");
   const windows = key === "win32-x64" || key === "win32-arm64";
-  return windows ? noticeManifest.windows : noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName);
+  return windows
+    ? reviewedNotices("Z3 Windows", noticeManifest.windows)
+    : reviewedNotices("Z3 Unix", noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName));
 }
 
 // Read a pinned raw executable or exactly one member of a digest-verified wheel.
