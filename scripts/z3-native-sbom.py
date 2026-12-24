@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "f45a8028193e350b9b4ad89ceb26ae2acb9ad44421d31d785226115d68fd7d54"
+LINK_INVENTORY_SHA = "d550b5491e35129328deb570cc4dea5cdd047ec6e1b7f8d836d936e985994826"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -87,6 +87,7 @@ def link_evidence(arch, digest):
     return {
         "scope": ("Historical exact-byte Zig 0.15.2 replay. Selected records include import members. "
                   "Archive map rows identify symbol locations for selected implementation objects. "
+                  "Runtime ranges cover exact matches to exception record starts only. "
                   "The direct CRT startup address matches the PE entry point. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
                   "retention, complete attribution or redistribution clearance."),
@@ -94,6 +95,7 @@ def link_evidence(arch, digest):
         "observedRun": pins["observedRun"],
         "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
         "directCrtObservedRun": pins["directCrtObservedRun"],
+        "runtimeRangesObservedRun": pins["runtimeRangesObservedRun"],
         "archiveMapObservedRun": pins["archiveMapObservedRun"],
         "linkInventoryCanonicalSha256": LINK_INVENTORY_SHA,
         "headerIndexCanonicalSha256": HEADER_INDEX_SHA,
