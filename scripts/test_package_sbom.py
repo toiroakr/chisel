@@ -46,7 +46,7 @@ class TestPackageSbom(unittest.TestCase):
     def setUp(self):
         self.pkg = {"name": "@toiroakr/chisel", "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
         self.lock = {"packages": {"": copy.deepcopy(self.pkg), "node_modules/dep": {
-            "version": "1.0.0", "license": "MIT", "integrity": integrity(b"dependency")},
+            "version": "1.0.0", "license": "MIT", "optionalDependencies": {"optional": "2"}, "integrity": integrity(b"dependency")},
             "node_modules/optional": {"version": "2.0.0", "license": "MIT", "optional": True,
                                       "integrity": integrity(b"platform optional")},
             "node_modules/dev": {"version": "1.0.0", "dev": True}}}
@@ -151,7 +151,7 @@ class TestPackageSbom(unittest.TestCase):
         for kind in ("DEV_DEPENDENCY_OF", "OTHER"):
             wrong = copy.deepcopy(self.full)
             wrong["relationships"][1]["relationshipType"] = kind
-            with self.assertRaisesRegex(ValueError, "Unreachable runtime"):
+            with self.assertRaisesRegex(ValueError, "Unreachable runtime|Unsupported runtime"):
                 self.inventory(full=wrong)
         wrong = copy.deepcopy(self.full)
         wrong["relationships"].pop(0)
@@ -167,6 +167,42 @@ class TestPackageSbom(unittest.TestCase):
                                       "relatedSpdxElement": "SPDXRef-dep"}
         self.inventory(full=forward)
 
+    def test_reachable_but_wrong_graph(self):
+        # Each mutation still leaves all package IDs reachable from the root.
+        for change in ("reparent", "extra", "wrong-kind", "duplicate"):
+            full = copy.deepcopy(self.full)
+            edges = full["relationships"]
+            if change == "reparent":
+                edges[2]["relatedSpdxElement"] = "SPDXRef-root"
+            elif change == "extra":
+                edges.append({**edges[2], "relatedSpdxElement": "SPDXRef-root"})
+            elif change == "wrong-kind":
+                edges[2]["relationshipType"] = "DEPENDENCY_OF"
+            else:
+                edges.append(edges[2])
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "lock edge"):
+                self.inventory(full=full)
+        lock = copy.deepcopy(self.lock)
+        lock["packages"]["node_modules/dep"]["dependencies"] = {"unresolved": "1"}
+        with self.assertRaisesRegex(ValueError, "Missing required"):
+            self.inventory(lock=lock)
+
+    def test_all_hoisted_peer_edges_are_required_even_if_already_reachable(self):
+        lock = copy.deepcopy(self.lock)
+        lock["packages"]["node_modules/optional"]["peerDependencies"] = {"dep": "1", "absent": "1"}
+        lock["packages"]["node_modules/optional"]["peerDependenciesMeta"] = {"absent": {"optional": True}}
+        with self.assertRaisesRegex(ValueError, "lock edge"):
+            self.inventory(lock=lock)
+        full = copy.deepcopy(self.full)
+        full["relationships"].append({"spdxElementId": "SPDXRef-dep", "relationshipType": "PREREQUISITE_FOR",
+                                      "relatedSpdxElement": "SPDXRef-optional"})
+        self.inventory(full=full, lock=lock)
+        lock["packages"]["node_modules/optional"]["peerDependenciesMeta"]["dep"] = {"optional": True}
+        full["relationships"][-1]["relationshipType"] = "DEPENDENCY_OF"
+        result = self.inventory(full=full, lock=lock)
+        self.assertIn({**full["relationships"][-1], "relationshipType": "OPTIONAL_DEPENDENCY_OF"},
+                      result["relationships"])
+
     def test_collapsed_duplicate_lock_paths_fail_closed(self):
         duplicate = copy.deepcopy(self.lock)
         duplicate["packages"]["node_modules/optional/node_modules/dep"] = copy.deepcopy(
@@ -176,7 +212,11 @@ class TestPackageSbom(unittest.TestCase):
         full = copy.deepcopy(self.full)
         distinct = copy.deepcopy(full["packages"][1])
         distinct.update(SPDXID="SPDXRef-nested-dep", packageFileName="node_modules/optional/node_modules/dep")
+        duplicate["packages"]["node_modules/optional"]["dependencies"] = {"dep": "1"}
         full["packages"].append(distinct)
+        full["relationships"].append({"spdxElementId": "SPDXRef-optional",
+                                      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+                                      "relatedSpdxElement": "SPDXRef-nested-dep"})
         full["relationships"].append({"spdxElementId": "SPDXRef-nested-dep",
                                       "relationshipType": "DEPENDENCY_OF",
                                       "relatedSpdxElement": "SPDXRef-optional"})

@@ -116,6 +116,46 @@ def inspect_tarball(path):
     return package, files
 
 
+def runtime_edges(selected, packages):
+    """Resolve exact lock paths, including scoped names and hoisted peers."""
+    edges = {}
+    for path, entry in selected.items():
+        dependencies = entry.get("dependencies", {})
+        optional = entry.get("optionalDependencies", {})
+        peers = entry.get("peerDependencies", {})
+        for name in sorted(dependencies.keys() | optional.keys() | peers.keys()):
+            peer = name in peers and name not in dependencies and name not in optional
+            peer_optional = peer and entry.get("peerDependenciesMeta", {}).get(name, {}).get("optional") is True
+            # A peer must be resolved beside or above the consumer, never
+            # from its private node_modules. Root peers use the project root.
+            prefix = path + "/" if path else ""
+            if peer:
+                prefix = prefix.rpartition("node_modules/")[0]
+            while True:
+                target = prefix + "node_modules/" + name
+                if target in selected:
+                    break
+                if not prefix:
+                    target = None
+                    break
+                prefix = prefix.rpartition("node_modules/")[0]
+            if target is None:
+                if name in optional or peer_optional:
+                    continue
+                raise ValueError(f"Missing required runtime dependency {name} from {path}")
+            if name in optional or peer_optional:
+                kind = "OPTIONAL_DEPENDENCY_OF"
+            elif peer:
+                kind = "PREREQUISITE_FOR"
+            else:
+                kind = "DEPENDENCY_OF"
+            pair = packages[target]["SPDXID"], packages[path]["SPDXID"]
+            # npm emits DEPENDENCY_OF for installed optional peers. Emit the
+            # optional classification from the lock in the signed document.
+            edges[pair] = (kind, peer_optional)
+    return edges
+
+
 def spdx_document(full, lock, package, files, tarball, filename, url, commit):
     # npm sbom --omit=dev has omitted direct shared dependencies in observed
     # npm v11 output. Generate from the complete lock and require exact coverage
@@ -128,7 +168,7 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
         raise ValueError("Missing runtime lock root")
     if selected[""].get("name") != NAME or selected[""].get("version") != package["version"]:
         raise ValueError("Wrong lock root identity")
-    for key in ("dependencies", "optionalDependencies", "peerDependencies"):
+    for key in ("dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta"):
         if selected[""].get(key, {}) != package.get(key, {}):
             raise ValueError("Source lock dependencies do not match package metadata")
     packages = {}
@@ -179,17 +219,21 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
                       "relatedSpdxElement": root_id}]:
         raise ValueError("Missing or ambiguous document-to-root relationship")
     graph["SPDXRef-DOCUMENT"].add(root_id)
-    reverse = {"DEPENDENCY_OF", "OPTIONAL_DEPENDENCY_OF", "PEER_DEPENDENCY_OF",
-               "RUNTIME_DEPENDENCY_OF", "PREREQUISITE_FOR"}
+    expected = runtime_edges(selected, packages)
+    observed = {}
     for relation in relations:
         a, b, kind = (relation["spdxElementId"], relation["relatedSpdxElement"],
                       relation["relationshipType"])
-        if "SPDXRef-DOCUMENT" in (a, b):
+        if kind in {"DESCRIBES", "DEV_DEPENDENCY_OF"}:
             continue
-        if kind in reverse:
-            graph[b].add(a)
-        elif kind == "DEPENDS_ON":
-            graph[a].add(b)
+        if kind == "DEPENDS_ON":
+            a, b, kind = b, a, "DEPENDENCY_OF"
+        if kind not in {"DEPENDENCY_OF", "OPTIONAL_DEPENDENCY_OF", "PREREQUISITE_FOR"}:
+            raise ValueError("Unsupported runtime relationship in SPDX")
+        if (a, b) in observed:
+            raise ValueError("Duplicate runtime lock edge in SPDX")
+        observed[a, b] = kind
+        graph[b].add(a)
     reached = {"SPDXRef-DOCUMENT"}
     frontier = ["SPDXRef-DOCUMENT"]
     while frontier:
@@ -198,6 +242,13 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
             frontier.append(dependency)
     if reached != ids:
         raise ValueError("Unreachable runtime lock entries in SPDX graph")
+    if observed.keys() != expected.keys():
+        raise ValueError("SPDX dependency graph differs from runtime lock edges")
+    relations = list(describes)
+    for (a, b), (kind, peer_optional) in expected.items():
+        if observed[a, b] != kind and not (peer_optional and observed[a, b] == "DEPENDENCY_OF"):
+            raise ValueError("Wrong runtime lock edge type in SPDX")
+        relations.append({"spdxElementId": a, "relationshipType": kind, "relatedSpdxElement": b})
     root.update(packageFileName=filename, downloadLocation=url, filesAnalyzed=True,
                 checksums=[{"algorithm": "SHA256", "checksumValue": sha(tarball, "sha256")},
                            {"algorithm": "SHA512", "checksumValue": sha(tarball, "sha512")}],
