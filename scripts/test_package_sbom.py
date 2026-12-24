@@ -256,7 +256,20 @@ class TestPackageSbom(unittest.TestCase):
                 sbom.verify_predicate(actual, expected, subject_sha)
 
     def test_notices_must_match_every_tagged_file(self):
-        notices = {name: "1" * 64 for name in sbom.REQUIRED_NOTICES}
+        legacy = {
+            "licenses/README.md", "licenses/manyan.txt", "licenses/mingw-w64.txt", "licenses/z3.txt",
+            "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt", "licenses/zig-libunwind.txt",
+            "licenses/zig.txt",
+        }
+        required = legacy | {
+            "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
+            "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
+            "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
+        }
+        self.assertEqual(sbom.LEGACY_COMMIT, "c548e8222a3a8477dade9e39b19cf0c8b126e331")
+        self.assertEqual(sbom.LEGACY_NOTICES, legacy)
+        self.assertEqual(sbom.REQUIRED_NOTICES, required)
+        notices = {name: "1" * 64 for name in required}
         notices["licenses/new-release-only.txt"] = "2" * 64
         files = {**self.files, **{"package/" + name: ("", value) for name, value in notices.items()}}
         sbom.verify_notices(files, notices, COMMIT)
@@ -270,13 +283,13 @@ class TestPackageSbom(unittest.TestCase):
                     else:
                         altered[path] = variant
                     sbom.verify_notices(altered, notices, COMMIT)
-        for name in sbom.REQUIRED_NOTICES:
+        for name in required:
             with self.subTest(missing_source=name), self.assertRaises(ValueError):
                 sbom.verify_notices({k: v for k, v in files.items() if k != "package/" + name},
                                     {k: v for k, v in notices.items() if k != name}, COMMIT)
         with self.assertRaises(ValueError):
             sbom.verify_notices({**files, "package/licenses/extra.txt": ("", "a" * 64)}, notices, COMMIT)
-        old = {k: v for k, v in notices.items() if k in sbom.LEGACY_NOTICES}
+        old = {k: v for k, v in notices.items() if k in legacy}
         legacy_files = {"package/" + k: ("", v) for k, v in old.items()}
         sbom.verify_notices(legacy_files, old, sbom.LEGACY_COMMIT)
         with self.assertRaises(ValueError):

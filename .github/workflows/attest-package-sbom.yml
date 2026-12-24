@@ -11,6 +11,7 @@ on:
       - "LICENSE"
       - "licenses/**"
       - "package.json"
+      - "package-lock.json"
       - ".npmignore"
   workflow_call: {}
   workflow_dispatch:
@@ -37,7 +38,9 @@ jobs:
           set -euo pipefail
           directory="$(mktemp -d)"
           npm pack --offline --ignore-scripts --pack-destination "$directory"
-          python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
+          npm sbom --offline --ignore-scripts --package-lock-only --sbom-format=spdx --sbom-type=library > "$directory/full.json"
+          python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA" \
+            --check-lock-graph "$directory/full.json"
 
   attest:
     needs: tests

@@ -349,13 +349,23 @@ def main():
         verify = argparse.ArgumentParser()
         verify.add_argument("--tarball", type=pathlib.Path, required=True)
         verify.add_argument("--commit", required=True)
+        verify.add_argument("--check-lock-graph", type=pathlib.Path)
         args = verify.parse_args(sys.argv[2:])
         if args.tarball.stat().st_size > MAX_BYTES:
             raise ValueError("Tarball exceeds inventory size limit")
-        _, files = inspect_tarball(args.tarball)
+        packed, files = inspect_tarball(args.tarball)
         notices = tagged_notices(args.commit)
         verify_notices(files, notices, args.commit)
         print(f"Verified {len(notices)} exact npm notices against {args.commit}")
+        if args.check_lock_graph:
+            package = json.loads(pathlib.Path("package.json").read_text())
+            matches_metadata(package, packed)
+            # Exercise the real lock graph on PRs without publishing a document.
+            model = spdx_document(json.loads(args.check_lock_graph.read_text()),
+                                  json.loads(pathlib.Path("package-lock.json").read_text()),
+                                  package, files, args.tarball.read_bytes(), args.tarball.name,
+                                  "NOASSERTION", args.commit)
+            print(f"Checked {len(model['packages'])} non-dev package entries against npm SPDX")
         return
     if len(sys.argv) > 1 and sys.argv[1] == "verify-predicate":
         verify = argparse.ArgumentParser()
