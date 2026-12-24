@@ -239,6 +239,101 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
       update: () => ({ state: c.arithmetic<bigint>("divide", -3n, 2n) }) });
     expect(await v.proveMachine(v.specifyMachine(rounded), smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
   }, 30_000);
+
+  it("checks every failure and crash endpoint while allowing transient writes", async () => {
+    const safe = c.invariant<bigint>("nonnegative", n => n.$gte(0n));
+    for (const [rollback, crashes] of [[true, false], [false, false], [true, true]] as const) {
+      const machine = c.machine("rollback", { state: c.int64(), command: c.boolean(), initial: [0n],
+        update: () => ({ effects: [
+          c.effect<bigint>("open", -1n),
+          c.effect<bigint>("close", 0n, rollback ? { failure: 0n } : {}),
+        ] }) });
+      const spec = v.specifyMachine(machine, { invariants: [safe], crashes });
+      const proof = await v.proveMachine(spec, smt);
+      if (rollback && !crashes) expect(proof).toMatchObject({ status: "proved", engine: "smt" });
+      else expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining("nonnegative: Z3 returned sat") });
+    }
+  }, 30_000);
+
+  it("validates the full plan including transient writes, failure states and emitted commands", async () => {
+    for (const invalid of ["transient", "failure", "emitted"]) {
+      const machine = c.machine("preflight", { state: c.int64().min(0n), command: c.int64().min(0n), initial: [0n],
+        update: () => ({ effects: [
+          c.effect<bigint>("open", invalid === "transient" ? -1n : 0n),
+          c.effect<bigint>("close", 0n, { failure: invalid === "failure" ? -1n : 0n }),
+        ], commands: invalid === "emitted" ? [-1n] : [] }) });
+      const goal = invalid === "emitted" ? "emitted commands" : "state contract";
+      const proof = await v.proveMachine(v.specifyMachine(machine), smt);
+      expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining(`${goal}: Z3 returned sat`) });
+    }
+  }, 30_000);
+
+  it("allows interruption before a required write but still forbids unauthorized failure writes", async () => {
+    const Command = c.variants("type", { enable: c.object({}) });
+    for (const forbidden of [false, true]) {
+      const machine = c.machine("enable", { state: c.boolean(), command: Command, initial: [false],
+        update: () => ({ effects: [c.effect<boolean>("enable", true, forbidden ? { failure: false } : {})] }) });
+      const spec = v.specifyMachine(machine, { crashes: true, requires: { enable: state => state.$eq(false) } });
+      const proof = await v.proveMachine(spec, smt);
+      if (forbidden) expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining("enable precondition allows the change: Z3 returned sat") });
+      else expect(proof).toMatchObject({ status: "proved", engine: "smt" });
+    }
+  }, 30_000);
+
+  it("checks each map output contract even when the destination schema is wider", async () => {
+    const machine = c.machine("map contract", { state: c.array(c.int64()).max(2), command: c.boolean(), initial: [[]],
+      update: state => ({ state: c.map(c.int64(), c.int64().min(0n), state, () => -1n) }) });
+    const proof = await v.proveMachine(v.specifyMachine(machine), smt);
+    expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
+  }, 30_000);
+
+  it("checks the selected effect list and skips unsafe writes in unselected branches", async () => {
+    const machine = c.machine("effect choice", { state: c.int64(), command: c.boolean(), initial: [max],
+      update: state => ({ effects: c.choose(state.$lt(max), [
+        c.effect<bigint>("increment", c.arithmetic("add", state, 1n)),
+      ], []) }) });
+    const proof = await v.proveMachine(v.specifyMachine(machine), smt);
+    expect(proof).toMatchObject({ status: "proved", engine: "smt" });
+  }, 30_000);
+
+  it("checks a keyed transition over every mapped row at all command endings", async () => {
+    const Item = c.object({ id: c.int64(), n: c.int64() });
+    const State = c.object({ items: c.array(Item).max(2) });
+    const machine = c.machine("bump", { state: State, command: c.boolean(), initial: [{ items: [{ id: 1n, n: 0n }] }],
+      update: state => ({ effects: [c.effect<c.Infer<typeof State>>("write", {
+        items: c.map(Item, Item, state.items, row => ({
+          id: row.id, n: c.choose(row.n.$lt(max), c.arithmetic("add", row.n, 1n), row.n),
+        })),
+      })] }) });
+    const law = c.transition<c.Infer<typeof Item>>("increases", { each: "items", by: "id" }, (before, after) => after.n.$gt(before.n));
+    const spec = v.specifyMachine(machine, { transitions: [law], crashes: true });
+    expect(await v.proveMachine(spec, smt)).toMatchObject({ status: "proved", engine: "smt" });
+  }, 30_000);
+
+  it("checks uniqueness at starts and endpoints, and matches by key across reordered rows", async () => {
+    const Item = c.object({ id: c.int64(), n: c.int64() });
+    const State = c.object({ items: c.array(Item).max(2) });
+    const rows = [{ id: 0n, n: 1n }, { id: 1n, n: 2n }];
+    // The duplicate writes never decrease any payload, so only the
+    // uniqueness check can reject them.
+    const duplicates = [{ id: 0n, n: max }, { id: 0n, n: max }];
+    const reordered = [{ id: 1n, n: 1n }, { id: 0n, n: 2n }];
+    const law = c.transition<c.Infer<typeof Item>>("never drops", { each: "items", by: "id" }, (before, after) => after.n.$gte(before.n));
+    for (const invalid of ["initial", "write", "failure", "reordered"]) {
+      const machine = c.machine("keyed", { state: State, command: c.boolean(), initial: [{ items: invalid === "initial" ? duplicates : rows }],
+        update: state => ({ effects: [c.effect<c.Infer<typeof State>>("replace",
+          invalid === "write" ? { items: duplicates } : invalid === "reordered" ? { items: reordered } : state,
+          invalid === "failure" ? { failure: { items: duplicates } } : {})] }) });
+      const goal = invalid === "initial" ? "initial" : "never drops";
+      // On the reordered step both positions keep their old quantities.
+      // Only pairing by id detects that id 1 lost one unit.
+      const positions = c.invariant<c.Infer<typeof State>>("positions", s =>
+        s.items.$at(0).n.$eq(1n).$and(s.items.$at(1).n.$eq(2n)));
+      const spec = v.specifyMachine(machine, { transitions: [law], invariants: invalid === "reordered" ? [positions] : [] });
+      const proof = await v.proveMachine(spec, smt);
+      expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining(`${goal}: Z3 returned sat`) });
+    }
+  }, 30_000);
 });
 
 describe("SMT opt-in and fail-closed execution", () => {
@@ -255,14 +350,14 @@ describe("SMT opt-in and fail-closed execution", () => {
     expect(await proveMachineSmt(spec, 1000, smt.z3)).toBeUndefined();
   });
 
-  it("does not omit paired-record transitions, effect outcomes or nested signed-zero distinctions", async () => {
-    const Item = c.object({ id: c.int64() });
+  it("refuses unsupported pairing keys, malformed effects and nested signed-zero distinctions", async () => {
+    const Item = c.object({ id: c.int() });
     const grouped = c.machine("groups", { state: c.object({ items: c.array(Item).max(2) }), command: c.boolean(),
       initial: [{ items: [] }], update: state => ({ state }) });
     const pairs = c.transition<c.Infer<typeof Item>>("pair", { each: "items", by: "id" }, (before, after) => before.id.$eq(after.id));
     expect(await proveMachineSmt(v.specifyMachine(grouped, { transitions: [pairs] }), 1000, smt.z3)).toBeUndefined();
     const effects = c.machine("stopped", { state: c.boolean(), command: c.boolean(), initial: [false],
-      update: () => ({ effects: [c.effect<boolean>("first", true, { failure: false })] }) });
+      update: () => ({ effects: [{ kind: "effect", name: "first", state: true, ifUnchanged: "yes" }] }) as never });
     expect(await proveMachineSmt(v.specifyMachine(effects), 1000, smt.z3)).toBeUndefined();
     const Command = c.variants("type", { swap: c.object({}) });
     const swap = c.machine("signed zero", { state: c.object({ a: c.int(), b: c.int() }), command: Command, initial: [{ a: 0, b: -0 }],
