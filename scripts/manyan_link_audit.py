@@ -1,0 +1,246 @@
+"""Audit-only exact relink and archive-member observations for Windows Manyan.
+
+The inventory is evidence of selected archive members under the pinned linker,
+not proof of all inlined/header attribution or a redistribution authorization.
+"""
+import hashlib
+import importlib.util
+import json
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+
+INVENTORY = json.loads(pathlib.Path(__file__).with_name("manyan-windows-link-inventory.json").read_text())
+LOADED = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
+
+
+def parse_static_members(trace):
+    selected = {}
+    for line in trace.splitlines():
+        if not line.startswith("lld-link: Loaded "):
+            continue
+        match = LOADED.fullmatch(line)
+        if not match:
+            raise RuntimeError(f"Unrecognized linker member record: {line}")
+        archive, member, trigger = match.groups()
+        if member.lower().endswith(".dll"):
+            # These are import-library entries, not copies of DLL code.
+            continue
+        if not member.lower().endswith(".obj"):
+            raise RuntimeError(f"Unrecognized linker member type: {member}")
+        key = f"{archive}({member})"
+        if key in selected:
+            raise RuntimeError(f"Ambiguous duplicate loaded archive member: {key}")
+        selected[key] = trigger
+    if not selected:
+        raise RuntimeError("No static archive selection evidence")
+    return selected
+
+
+def check_inventory(trace, arch, root):
+    actual = parse_static_members(trace)
+    expected = INVENTORY["targets"][arch]
+    if actual.keys() != expected.keys():
+        raise RuntimeError(f"Static link inventory changed: extra={sorted(actual.keys()-expected.keys())}, missing={sorted(expected.keys()-actual.keys())}")
+    for key, item in expected.items():
+        # Distinguish gdtoa/misc.c from the same-named winpthreads archive member;
+        # the full trigger inventory is also fixed to expose future selection changes.
+        if actual[key] != item["trigger"]:
+            raise RuntimeError(f"Archive selection changed: {key}")
+        if "source" in item:
+            path = root / item["source"]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+                raise RuntimeError(f"Audited source changed: {item['source']}")
+    return actual
+
+
+def relink_arguments(driver_log, original, replay_output, map_path):
+    lines = [line for line in driver_log.splitlines() if line.startswith("lld-link ")]
+    if len(lines) != 1:
+        raise RuntimeError("Expected exactly one lld-link driver invocation")
+    args = shlex.split(lines[0])[1:]
+    outputs = [arg for arg in args if arg.upper().startswith("-OUT:")]
+    if len(outputs) != 1 or outputs[0][5:] != original:
+        raise RuntimeError("Unexpected driver output filename")
+    direct = sorted(pathlib.Path(a).name for a in args if a.lower().endswith(".obj") and not a.startswith("-"))
+    if direct != ["crt2.obj", "manyan-std.obj", "manyan.obj"]:
+        raise RuntimeError(f"Unexpected direct object inputs: {sorted(direct)}")
+    return ["/verbose", "/map:" + str(map_path), *[
+        "-OUT:" + replay_output if arg == outputs[0] else arg for arg in args
+    ]]
+
+
+
+RUNTIME_OBJECTS = ("crt2.obj", "zigc:zigc_zcu.obj", "compiler_rt:compiler_rt_zcu.obj")
+
+
+def runtime_map_records(text):
+    """Parse all runtime map records, including aliases and addresses."""
+    records = {name: [] for name in RUNTIME_OBJECTS}
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[-1] in records:
+            if (len(parts) != 4 or
+                    not re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{8}", parts[0]) or
+                    not re.fullmatch(r"[0-9a-fA-F]{16}", parts[2])):
+                raise RuntimeError("Unrecognized runtime map record")
+            records[parts[-1]].append(parts[:3])
+    return records
+
+
+def runtime_map_symbols(text):
+    """Retain the raw names for diagnostic evidence, not a byte attribution."""
+    return {name: sorted(row[1] for row in rows)
+            for name, rows in runtime_map_records(text).items()}
+
+
+def runtime_map_fingerprint(text):
+    records = runtime_map_records(text)
+    namespaces = set()
+    for row in records["compiler_rt:compiler_rt_zcu.obj"]:
+        # Exact-byte CI and independent local maps observed a uniform namespace
+        # shift of 2**28 or 3 * 2**26 across every anonymous runtime identifier.
+        # Preserve the low 26 bits and reject nonuniform namespace changes.
+        # Both addresses, object identity, multiplicity and other names remain exact.
+        match = re.fullmatch(r"__anon_([0-9]+)", row[1])
+        if match:
+            value = int(match.group(1))
+            if not 0 <= value < 2**32 or str(value) != match.group(1):
+                raise RuntimeError("Unexpected anonymous runtime symbol identifier")
+            namespace, ordinal = divmod(value, 2**26)
+            namespaces.add(namespace)
+            row[1] = "__anon_" + str(ordinal)
+    if len(namespaces) > 1:
+        raise RuntimeError("Nonuniform anonymous runtime symbol namespace")
+    canonical = json.dumps({name: sorted(rows) for name, rows in records.items()},
+                           sort_keys=True, separators=(",", ":")).encode()
+    return {"counts": {name: len(rows) for name, rows in records.items()},
+            "sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def runtime_header_notice(root):
+    crt = (root / "libc/mingw/crt/crtexe.c").read_text()
+    stdarg = (root / "libc/include/any-windows-any/stdarg.h").read_text()
+    crt_notice = re.match(r"/\*.*?\*/", crt, re.S)
+    stdarg_notice = re.match(r"/\*.*?\*/\s*/\*.*?\*/", stdarg, re.S)
+    if not crt_notice or not stdarg_notice:
+        raise RuntimeError("Expected exact runtime source notice blocks")
+    return ("Observed direct CRT and GCC-derived header notices from pinned Zig 0.17.1\n"
+            "These are the exact source notices, not a legal conclusion. The header exception\n"
+            "explicitly refers to GCC; the observed driver is Clang. Cache membership does\n"
+            "not establish whether copyrightable header code survives in an executable.\n\n"
+            "lib/libc/mingw/crt/crtexe.c\n" + crt_notice[0] + "\n\n"
+            "lib/libc/include/any-windows-any/stdarg.h\n" + stdarg_notice[0] + "\n")
+
+
+def check_runtime_evidence(root, arch, map_text, notices):
+    """Check exact observed names and pinned runtime sources; preserve notices."""
+    runtime = INVENTORY["runtime"]
+    fingerprint = runtime_map_fingerprint(map_text)
+    if fingerprint != runtime["mapSymbols"][arch]:
+        raise RuntimeError(f"Direct CRT or Zig runtime map symbols changed: expected={runtime['mapSymbols'][arch]}, actual={fingerprint}")
+    for source, expected in runtime["sourceSha256"].items():
+        if hashlib.sha256((root / source).read_bytes()).hexdigest() != expected:
+            raise RuntimeError(f"Audited runtime source changed: {source}")
+    if hashlib.sha256((root.parent / "LICENSE").read_bytes()).hexdigest() != runtime["zigLicenseSha256"]:
+        raise RuntimeError("Pinned Zig license changed")
+    if (notices / "zig-0.17.1-manyan-musl.txt").read_bytes() != (root / "libc/musl/COPYRIGHT").read_bytes():
+        raise RuntimeError("Pinned musl copyright notice changed")
+    if (notices / "zig-0.17.1-manyan-crt-stdarg.txt").read_bytes() != runtime_header_notice(root).encode():
+        raise RuntimeError("Pinned direct CRT/header notices changed")
+    return fingerprint
+
+def evidence_directory(target, output_dir):
+    arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
+    return output_dir / arch
+
+
+def capture_original_driver(command, work, target, output_dir):
+    directory = evidence_directory(target, output_dir)
+    directory.mkdir(parents=True, exist_ok=False)
+    try:
+        result = subprocess.run([*command, "-v"], cwd=work, check=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        (directory / "driver.log").write_bytes(error.stdout or b"")
+        raise
+    (directory / "driver.log").write_bytes(result.stdout)
+    return result.stdout.decode("utf-8")
+
+
+def audit_link(driver_log, work, original, target, output_dir, verify):
+    arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
+    version = subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip()
+    if version != INVENTORY["zigVersion"]:
+        raise RuntimeError(f"Audit is pinned to Zig {INVENTORY['zigVersion']}, got {version}")
+    directory = evidence_directory(target, output_dir)
+    if (directory / "driver.log").read_bytes() != driver_log.encode("utf-8"):
+        raise RuntimeError("Original driver evidence changed")
+    map_path = directory / "link.map"
+    replay = "audit-relink.exe"
+    args = relink_arguments(driver_log, original, replay, map_path)
+    try:
+        result = subprocess.run([sys.executable, "-m", "ziglang", "lld-link", *args],
+                                cwd=work, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        (directory / "link.trace").write_bytes(error.stdout or b"")
+        raise
+    trace = result.stdout.decode("utf-8")
+    (directory / "link.trace").write_bytes(result.stdout)
+    verify(work / replay, target)
+    if (work / original).read_bytes() != (work / replay).read_bytes():
+        raise RuntimeError("Audited relink differs from original build")
+    spec = importlib.util.find_spec("ziglang")
+    if not spec or not spec.submodule_search_locations:
+        raise RuntimeError("Cannot locate pinned Zig wheel")
+    root = pathlib.Path(next(iter(spec.submodule_search_locations))) / "lib"
+    actual = check_inventory(trace, arch, root)
+    notice_path = pathlib.Path(__file__).resolve().parents[1] / "licenses/zig-0.17.1-manyan-mingw-selected.txt"
+    if notice_path.read_bytes() != selected_source_notices(root).encode("utf-8"):
+        raise RuntimeError("Selected-source notice file does not match pinned source blocks")
+    if not map_path.is_file() or not map_path.stat().st_size:
+        raise RuntimeError("Missing link map evidence")
+    map_text = map_path.read_text()
+    (directory / "runtime-symbols.json").write_text(json.dumps(runtime_map_symbols(map_text), sort_keys=True, indent=2) + "\n")
+    runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
+    evidence = {
+        "binarySha256": target["sha256"],
+        "mapSha256": hashlib.sha256(map_path.read_bytes()).hexdigest(),
+        "traceSha256": hashlib.sha256(result.stdout).hexdigest(),
+        "selectedStaticMembers": actual,
+        "runtimeMapSymbols": runtime_symbols,
+    }
+    (directory / "selected.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+    print(f"{arch}: audited {len(actual)} selected static archive members; exact executable and source pins verified")
+
+def selected_source_notices(root):
+    """Conservative full comment blocks from the pinned selected C/asm sources."""
+    sources = {}
+    for entries in INVENTORY["targets"].values():
+        for item in entries.values():
+            if "source" in item:
+                previous = sources.setdefault(item["source"], item["sha256"])
+                if previous != item["sha256"]:
+                    raise RuntimeError(f"Conflicting source pin: {item['source']}")
+    blocks = {}
+    for source, expected in sorted(sources.items()):
+        content = (root / source).read_bytes()
+        if hashlib.sha256(content).hexdigest() != expected:
+            raise RuntimeError(f"Audited source changed: {source}")
+        comments = re.findall(r"/\*.*?\*/|(?:^[ \t]*//[^\n]*(?:\n|$))+", content.decode("utf-8"), re.S | re.M)
+        for comment in comments:
+            if re.search(r"copyright|licen[cs]e|permission to|redistribut|public domain|no warranty", comment, re.I):
+                blocks.setdefault(comment.strip(), []).append(source)
+    if not blocks:
+        raise RuntimeError("No selected-source notice blocks found")
+    return (
+        "Supplemental source notices from selected Zig 0.17.1 MinGW archive members\n"
+        "This is a subset of the redistribution audit. It does not cover all headers,\n"
+        "direct CRT objects or Zig c/compiler_rt code, and is not release authorization.\n"
+        "The complete Zig LICENSE and MinGW COPYING accompany applicable distributions.\n"
+        "Identical full comment blocks are grouped with their source paths.\n\n"
+        + "\n\n".join("\n".join(f"lib/{path}" for path in sorted(set(paths))) + "\n\n" + block for block, paths in blocks.items())
+        + "\n"
+    )

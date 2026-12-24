@@ -66,6 +66,7 @@ jobs:
         run: bash scripts/setup-lean-ci.sh
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
       - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
+      - run: python3 -m unittest discover -s scripts -p test_manyan_link_audit.py
       - name: Verify pinned Windows Z3 notices and release safeguards
         if: matrix.node == '26.13.1'
         run: |
@@ -100,7 +101,23 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/manyan-zig"
           "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-link-audit-${{ matrix.replica }}
+          path: ${{ runner.temp }}/manyan-link-audit
+          if-no-files-found: error
+          overwrite: true # Actions artifacts only, not GitHub release assets
+          retention-days: 7
+      # Preserve audit diagnostics without treating failed evidence as verified.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: manyan-link-audit-failure-${{ matrix.replica }}
+          path: ${{ runner.temp }}/manyan-link-audit
+          if-no-files-found: warn
+          overwrite: true # Actions artifacts only
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.replica == 'a'
         with:
