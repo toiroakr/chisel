@@ -1,0 +1,264 @@
+import copy
+import hashlib
+import io
+import tarfile
+import json
+import pathlib
+import tempfile
+import unittest
+import uuid
+from unittest.mock import patch
+
+import z3_link_audit as audit
+
+
+# Independently observed in both exact candidate archives from run 51437937201.
+REVIEWED_LIBRARIES = set("""
+advapi32.lib api-ms-win-crt-conio-l1-1-0.lib api-ms-win-crt-convert-l1-1-0.lib api-ms-win-crt-environment-l1-1-0.lib
+api-ms-win-crt-filesystem-l1-1-0.lib api-ms-win-crt-heap-l1-1-0.lib api-ms-win-crt-locale-l1-1-0.lib
+api-ms-win-crt-math-l1-1-0.lib api-ms-win-crt-multibyte-l1-1-0.lib api-ms-win-crt-private-l1-1-0.lib
+api-ms-win-crt-process-l1-1-0.lib api-ms-win-crt-runtime-l1-1-0.lib api-ms-win-crt-stdio-l1-1-0.lib
+api-ms-win-crt-string-l1-1-0.lib api-ms-win-crt-time-l1-1-0.lib api-ms-win-crt-utility-l1-1-0.lib
+c++.lib c++abi.lib comdlg32.lib compiler_rt.lib dbghelp.lib gdi32.lib kernel32.lib libmingw32.lib
+ntdll.lib ole32.lib oleaut32.lib shell32.lib unwind.lib user32.lib winspool.lib zigc.lib
+""".split())
+
+
+def driver():
+    objects = [f"src/lib/object-{n}.cpp.obj" for n in range(904)] + ["/cache/crt2.obj"]
+    libs = sorted(REVIEWED_LIBRARIES)
+    return ("lld-link -MACHINE:X64 -OUT:z3.exe -IMPLIB:libz3.dll.a "
+            "-lldmingw -ERRORLIMIT:0 -NOLOGO -VERSION:0.0 -MLLVM:-float-abi=hard "
+            "-STACK:8388608 -BASE:5368709120 -BUILD-ID:NO -BREPRO "
+            "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
+
+
+class AuditTests(unittest.TestCase):
+    def setUp(self):
+        # Synthetic fixture uses different direct paths from production.
+        paths = sorted(f"src/lib/object-{n}.cpp.obj" for n in range(904))
+        fingerprint = hashlib.sha256(json.dumps(paths, separators=(",", ":")).encode()).hexdigest()
+        self.addCleanup(patch.stopall)
+        self.assertEqual(audit.EXPECTED_SOURCE_OBJECTS_SHA256,
+                         "91439b592b0c3b96e2170216360fab8f34bd07ecd8d9fe9c30611aebb25610d6")
+        patch.object(audit, "EXPECTED_SOURCE_OBJECTS_SHA256", fingerprint).start()
+
+    def test_replay_only_changes_outputs_and_diagnostics(self):
+        args, objects, libs = audit.link_arguments(driver(), "x64", pathlib.Path("/tmp/link.map"))
+        self.assertEqual(args[:5], ["/verbose", "/map:/tmp/link.map", "-MACHINE:X64",
+                                    "-OUT:audit-relink.exe", "-IMPLIB:audit-relink.lib"])
+        self.assertEqual(len(objects), 905)
+        self.assertEqual(set(libs), REVIEWED_LIBRARIES)
+        self.assertEqual(audit.EXPECTED_LIBRARIES, REVIEWED_LIBRARIES)
+        self.assertEqual(len(libs), 32)
+        self.assertEqual(args[15:], objects + libs)
+        self.assertEqual(args[5:15], ["-lldmingw", "-ERRORLIMIT:0", "-NOLOGO", "-VERSION:0.0",
+                         "-MLLVM:-float-abi=hard", "-STACK:8388608", "-BASE:5368709120",
+                         "-BUILD-ID:NO", "-BREPRO", "-ALTERNATENAME:__image_base__=__ImageBase"])
+
+    def test_reject_changed_direct_objects_and_outputs(self):
+        for changed in (driver() + " src/unexpected.cpp.obj",
+                        driver().replace("src/lib/object-0.cpp.obj", "src/lib/object-1.cpp.obj"),
+                        driver().replace("src/lib/object-0.cpp.obj", "src/lib/unexpected.cpp.obj"),
+                        driver().replace("c++.lib", "other.lib"),
+                        driver() + " -OUT:alternate.exe",
+                        driver() + " @response",
+                        driver() + " /DEFAULTLIB:unknown",
+                        driver() + " extra.res",
+                        driver() + " -BREPRO",
+                        driver().replace("-STACK:8388608", "-STACK:8388609"),
+                        driver().replace("-BREPRO ", ""),
+                        driver().replace("-MACHINE:X64", "-MACHINE:ARM64"),
+                        driver().replace("crt2.obj", "crt1.obj")):
+            with self.subTest(changed=changed[-80:]), self.assertRaises(RuntimeError):
+                audit.link_arguments(changed, "x64", pathlib.Path("map"))
+
+    def test_archive_member_types_and_duplicates(self):
+        trace = ("lld-link: Loaded libmingw32.lib(member.obj) for _symbol\n"
+                 "lld-link: Loaded kernel32.lib(KERNEL32.dll) for __imp_Sleep\n")
+        members = audit.archive_members(trace)
+        self.assertEqual({r["kind"] for r in members}, {"object", "import"})
+        for invalid in (trace + trace, trace + "lld-link: Loaded unexplained\n",
+                        "lld-link: Loaded kernel32.lib(KERNEL32.dll) for __imp_Sleep\n"):
+            with self.assertRaises(RuntimeError):
+                audit.archive_members(invalid)
+
+    def test_reviewed_production_inventory(self):
+        pins = json.loads(pathlib.Path(audit.__file__).with_name("z3-link-audit-pins.json").read_text())
+        self.assertEqual(pins["zigSourceCommit"], "e4cbd752c8c05f131051f8c873cff7823177d7d3")
+        self.assertEqual(pins["observedRun"], 51413914248)
+        self.assertEqual(len(pins["sources"]), 341)
+        self.assertEqual(len(pins["runtimeSourceCandidates"]), 234)
+        self.assertEqual(len(pins["zeroSizeCompilerRtTestPlaceholders"]), 66)
+        self.assertEqual(len({p for a in pins["architectures"].values()
+                              for p in a["mappedArchiveSources"].values()}), 107)
+        for arch, count, headers, mapped in (("x64", 110, 1200, 106), ("arm64", 107, 1068, 103)):
+            expected = pins["architectures"][arch]
+            self.assertEqual((expected["selectedMemberCount"], expected["headerCount"],
+                              len(expected["mappedArchiveSources"])), (count, headers, mapped))
+            self.assertEqual(expected["mappedArchiveSources"]["libmingw32.lib/misc.obj"],
+                             "libc/mingw/gdtoa/misc.c")
+        # Canonical fingerprints are literals from independently downloaded
+        # x64/ARM64 evidence, not calculated from the pins under test.
+        def fingerprint(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        self.assertEqual(fingerprint(pins["sources"]), "6a3d51c01366d442357b6b62f72c30cb2fb6b6909972c715671cc275f8ed97c7")
+        self.assertEqual(fingerprint(pins["runtimeSourceCandidates"]), "025e4cdb27047bbc679068eda7c0f220ddd15aeccd0a9f323731226401b22809")
+        self.assertEqual(fingerprint(pins["zeroSizeCompilerRtTestPlaceholders"]), "d90e659e8b89aa96714eb733d8c304427fe0b3addf9abdf2a7c8ab367e2e10d1")
+        self.assertEqual(fingerprint(pins["headersWithoutMatchedComments"]), "45796dc0fc9985643784abc65c049c0240dfda76d31b0d4dcbf8cc8d334a1efb")
+        self.assertEqual(set(pins["architectures"]), {"x64", "arm64"})
+        self.assertEqual(pins["headerNoticeObservedRun"], 51425583504)
+        expected_digests = {
+            "x64": ("eef519980fed4ccff1d3b65d6298bb48eca50283d4ccb13a0052b73e7076168a",
+                     "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0",
+                     "3a80ca00fe81a328bc93f2954564d67c6fe338b2c9828c93089a59a5976bd9da",
+                     "fb2e0bb38e7ad383911f6d3462180d4bf258420f122abce23ee2ec60f9ac6cce"),
+            "arm64": ("e58b81deeb81b03bd8957d8df6adfef31cb92be42e0cb578eb89438945c34bbd",
+                       "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d",
+                       "92b8b2813f8e7746a7c22aeecd6d15711046da62fcfe16df2f3936248be3d1ac",
+                       "dc91ba705e5d9069b798f1d4ac9aecbc1849d036d05a1db83a0c202847fca6b6"),
+        }
+        for arch, digests in expected_digests.items():
+            row = pins["architectures"][arch]
+            self.assertEqual((fingerprint(row["mappedArchiveSources"]), row["selectedMembersSha256"],
+                              row["headersSha256"], row["headerNoticesSha256"]), digests)
+        self.assertIn("compiler_rt/stack_probe.zig", pins["runtimeSourceCandidates"])
+        self.assertIn("libc/mingw/crt/crtexe.c", pins["runtimeSourceCandidates"])
+
+    def test_source_and_observation_pins_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "member.c").write_bytes(b"a")
+            (root / "runtime.zig").write_bytes(b"bc")
+            members = [{"archive": "libmingw32.lib", "member": "member.obj",
+                        "kind": "object", "trigger": "symbol"}]
+            headers = {"header.h": {"sha256": "1" * 64, "bytes": 2}}
+            pins = {"architectures": {"x64": {
+                "selectedMemberCount": 1, "selectedMembersSha256": audit.canonical_sha256(members),
+                "headerCount": 1, "headersSha256": audit.canonical_sha256(headers),
+                "mappedArchiveSources": {"libmingw32.lib/member.obj": "member.c"}}},
+                "runtimeSourceCandidates": ["runtime.zig"],
+                "zeroSizeCompilerRtTestPlaceholders": ["compiler_rt/example_test.zig"],
+                "sources": {name: {"sha256": audit.digest(root / name), "bytes": (root / name).stat().st_size}
+                            for name in ("member.c", "runtime.zig")}}
+            manifests = root / "cache.tar.gz"
+
+            def manifest(data, placeholder=b"0 1 1 hash 1 compiler_rt/example_test.zig\n"):
+                data += placeholder
+                with tarfile.open(manifests, "w:gz") as archive:
+                    entry = tarfile.TarInfo("cache/h/input.txt")
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+
+            manifest(b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n")
+            def check(m=members, h=headers, p=pins):
+                return audit.verify_observed_inputs("x64", m, h, root, manifests, p)
+            self.assertEqual(set(check()), {"member.c", "runtime.zig"})
+            fixture = b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n"
+            manifest(fixture, b"7 1 1 hash 1 compiler_rt/example_test.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "runtime cache inventory"):
+                check()
+            manifest(fixture, b"0 1 1 hash 1 compiler_rt/example_test.zig\n"
+                              b"1 1 1 hash 1 compiler_rt/unexpected.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "runtime cache inventory"):
+                check()
+            manifest(fixture)
+            with self.assertRaisesRegex(RuntimeError, "Selected member"):
+                check(m=[dict(members[0], trigger="different")])
+            with self.assertRaisesRegex(RuntimeError, "header inventory"):
+                check(h={"header.h": {"sha256": "2" * 64, "bytes": 2}})
+            broken = copy.deepcopy(pins)
+            broken["architectures"]["x64"]["mappedArchiveSources"].clear()
+            with self.assertRaisesRegex(RuntimeError, "mapping differs"):
+                check(p=broken)
+            broken = copy.deepcopy(pins)
+            del broken["sources"]["runtime.zig"]
+            with self.assertRaisesRegex(RuntimeError, "source inventory"):
+                check(p=broken)
+            manifest(b"1 1 1 hash 1 member.c\n")
+            with self.assertRaisesRegex(RuntimeError, "absent from cache"):
+                check()
+            manifest(b"1 1 1 hash 1 member.c\n3 1 1 hash 1 runtime.zig\n")
+            with self.assertRaisesRegex(RuntimeError, "pinned bytes"):
+                check()
+            manifest(b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n")
+            (root / "runtime.zig").write_bytes(b"bd")
+            with self.assertRaisesRegex(RuntimeError, "pinned bytes"):
+                check()
+
+    def test_header_full_hash_notice_and_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp) / "lib"
+            root.mkdir()
+            h = root / "header.h"
+            h.write_text("/* Copyright example\n * Permission to copy\n */\n#define A 1\n")
+            deps = pathlib.Path(temp) / "deps"
+            deps.write_text(f"  {h}\n  {h}\n")
+            hashes, notices = audit.header_inventory(deps, root)
+            self.assertEqual(hashes["header.h"]["sha256"], audit.digest(h))
+            self.assertEqual(notices[0]["paths"], ["header.h"])
+            self.assertIn("Permission to copy", notices[0]["comment"])
+            foreign = pathlib.Path(temp) / "foreign"
+            foreign.write_text("secret")
+            (root / "link.h").symlink_to(foreign)
+            deps.write_text(f"  {root / 'link.h'}\n")
+            with self.assertRaises(RuntimeError):
+                audit.header_inventory(deps, root)
+
+    def test_notice_comment_paths_and_unmatched_paths_are_pinned(self):
+        headers = {"example.h": {}, "unknown.h": {}}
+        notices = [{"comment": "/* Copyright X */", "paths": ["example.h"]}]
+        pins = {"architectures": {"x64": {"headerNoticeCount": 1,
+                  "headerNoticesSha256": audit.canonical_sha256(notices)}},
+                "headersWithoutMatchedComments": ["unknown.h"]}
+        audit.verify_header_notices("x64", headers, notices, pins)
+        for changed in ([], [{"comment": "changed", "paths": ["example.h"]}],
+                        [{"comment": "/* Copyright X */", "paths": ["unknown.h"]}]):
+            with self.subTest(changed=changed), self.assertRaisesRegex(RuntimeError, "comment blocks"):
+                audit.verify_header_notices("x64", headers, changed, pins)
+        with self.assertRaisesRegex(RuntimeError, "without matched"):
+            audit.verify_header_notices("x64", {**headers, "extra.h": {}}, notices, pins)
+        with self.assertRaisesRegex(RuntimeError, "outside"):
+            audit.verify_header_notices("x64", {"unknown.h": {}}, notices, pins)
+
+    def test_reviewed_comment_index_is_exact_for_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        pins = json.loads((root / "scripts/z3-link-audit-pins.json").read_text())
+        index = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_text())
+        self.assertEqual(len(index["blocks"]), 177)
+        self.assertEqual(sum("arm64" in b["paths"] for b in index["blocks"]), 45)
+        for arch in ("x64", "arm64"):
+            notices = [{"comment": b["comment"], "paths": b["paths"][arch]}
+                       for b in index["blocks"] if arch in b["paths"]]
+            audit.verify_reviewed_comment_index(arch, notices, pins, index)
+            for changed in ([], [{**notices[0], "comment": "different"}] + notices[1:],
+                            [{**notices[0], "paths": ["different.h"]}] + notices[1:]):
+                with self.subTest(arch=arch), self.assertRaises(RuntimeError):
+                    audit.verify_reviewed_comment_index(arch, changed, pins, index)
+            corrupt = copy.deepcopy(index)
+            other = "arm64" if arch == "x64" else "x64"
+            block = next(b for b in corrupt["blocks"] if other in b["paths"])
+            block["paths"][other] = ["corrupted-other-architecture.h"]
+            with self.assertRaisesRegex(RuntimeError, "historical pins"):
+                audit.verify_reviewed_comment_index(arch, notices, pins, corrupt)
+
+    def test_msxml_pattern_scan_detects_full_guid_and_named_map_matches(self):
+        value = "12345678-1234-abcd-ab00-123456789abc"
+        guid = uuid.UUID(value)
+        with patch.object(audit, "msxml_patterns", return_value=([value], ["WrapperName"])):
+            negative = audit.msxml_observation(b"header", b"other bytes", b"map")
+            self.assertEqual(negative["guidMatches"], [])
+            self.assertEqual(negative["mapWrapperSubstringMatches"], [])
+            for pattern in (guid.bytes, guid.bytes_le, str(guid).upper().encode()):
+                observed = audit.msxml_observation(b"header", b"prefix" + pattern + b"suffix",
+                                                   b"mangled_WrapperName_suffix")
+                self.assertEqual(observed["guidMatches"], [value])
+                self.assertEqual(observed["mapWrapperSubstringMatches"], ["WrapperName"])
+        with self.assertRaisesRegex(RuntimeError, "header changed"):
+            audit.msxml_patterns(b"wrong header")
+
+
+
+if __name__ == "__main__":
+    unittest.main()

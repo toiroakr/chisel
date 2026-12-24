@@ -1,0 +1,199 @@
+# Windows Z3 candidate SBOM
+
+The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
+Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
+207 audited Zig/runtime source inputs, 13 notice digests, pinned build tools, and observed PE system DLL imports. Neither
+CMake/Ninja nor external Windows system libraries are shipped components.
+The documents do not prove the complete retained static-link or header
+inventory or clear redistribution obligations.
+
+After independent reproduction and exact Windows native tests, the release
+workflow generates and verifies the per-executable signed SPDX predicates
+for the candidate. It checks exact source SHA and workflow identity, subject
+digest and predicate equality. Only evidence is uploaded in the SBOM artifact.
+
+The original 16-file candidate (artifact 17673322723) predates the
+supplement. New candidates require a seventeenth file,
+`zig-0.15.2-z3-header-notices.txt`, and updated `SHA256SUMS`. The supplement
+preserves the exact ReactOS, Wine, Danny Smith and Lockless attribution
+blocks shared by the two architectures, including the original Lockless
+disclaimer spelling. It also preserves the exact referenced upstream
+MinGW-w64 DISCLAIMER, DISCLAIMER.PD and AUTHORS texts (identical in v13.0.0
+and v14.0.0), independently hash-checked. The release inventory and SPDX inputs require the
+same pinned bytes. This change leaves the executable pins unchanged.
+
+New publication is explicitly blocked until the #543 notice audit and owner
+approval of release App permissions are complete. The owner has approved the
+release App Administration read permission and installation update; the
+[main diagnostic run](https://github.com/toiroakr/chisel/actions/runs/51494067405)
+on commit `b70b6fa0c28cb4752b254df56e14fc42321afa2d` successfully requested
+a repository-scoped read-only token and checked the immutable release policy.
+This resolves the Administration read diagnostic, not the remaining notice
+audit or the end-to-end release verification. Removing the blocker requires
+a separately reviewed change documenting the completed audit and authorization;
+a candidate SBOM is not authorization. Do not retry an old failed publication job or add
+a production manifest pin before actual immutable publication and downloaded
+asset/provenance verification. Zig 0.17.1 experiment bytes are not supported
+by this generator.
+
+## Exact link audit (unpublished candidate)
+
+The earlier Zig 0.15.2 inventory run [51248454566](https://github.com/toiroakr/chisel/actions/runs/51248454566) produced exact-hash verbose relinks. Re-downloading its two evidence artifacts verified the ZIP digests. Both driver logs enumerate 904 Z3 source objects, one direct CRT object and 32 archive inputs; 1,200 x64 and 1,068 ARM64 toolchain-header paths were inventoried. Link inputs alone do not establish which archive members were selected.
+
+The separate **Windows Z3 link audit (candidate evidence only)** PR workflow uses the same pinned build requirements, preserves the original executable, replays the exact verbose driver link with map/trace diagnostics and verifies the replay against the independently established binary hashes. Its evidence includes archive selection, full header file hashes, conservatively extracted header notice comments, raw map/trace and compiler-cache manifests. The added source-object-path fingerprint and archive-name constraints derive from both historical logs. The audit has read-only repository permission and no release or signing steps. Failed evidence is diagnostic, not a verified candidate; a successful replay still requires per-file attribution and review of the selected runtime/archive members and header exceptions. Do not use this workflow as a publication authorization or substitute the Zig 0.17.1 experiment for the pinned 0.15.2 candidate.
+
+The first complete selection run [51413914248](https://github.com/toiroakr/chisel/actions/runs/51413914248)
+recorded 110 x64 and 107 ARM64 selected archive-member records (including three
+observed import-member records per architecture), and full hashes for 1,200 and
+1,068 headers respectively. The two downloaded ZIP digests and raw map/trace
+digests are recorded in #532 and #543. The ARM64 header set is a subset of x64,
+with identical overlapping file hashes. The audited baseline now pins the
+canonical full selected records (including trigger symbols) and header
+inventories. It also maps 106/103 selected implementation archive members other
+than compiler_rt to 107 distinct reviewed sources: the ambiguous MinGW
+`misc.obj` is assigned to gdtoa based on the `__Balloc_D2A` trigger and link map,
+not merely the basename. The import-member observations are not the complete
+PE import table. Neither archive selection nor header presence proves all
+retained code.
+
+The 107 mapped files and 234 reviewed direct CRT/runtime source candidates are
+pinned from Zig commit `e4cbd752c8c05f131051f8c873cff7823177d7d3`. Their retrieved
+Git blob identities and historical cache input sizes were checked. The new
+audit verifies the reviewed paths in its own compiler-cache manifests and their
+exact SHA256 bytes in the installed hash-locked Zig wheel. It preserves the raw
+evidence before applying this gate and emits verified source metadata only
+after success. Of the 234 candidates, 231 are all the nonzero-size compiler_rt source inputs
+observed in both historical cache manifests; the other three are the two
+direct CRT source candidates and a standard-library math helper. Both histories
+also contain exactly 66 zero-size `*_test.zig` entries (not file-content size
+observations); the audit pins that distinct path set separately and does not
+claim those test bodies were read or linked. All nonzero compiler_rt source
+paths, sizes and upstream bytes were independently checked. This is not a
+complete standard-library or retained-code dependency closure. The publication blocker remains
+in place pending the broader per-file/exception review and owner approval.
+
+## Header comment inventory and generated-source review
+
+The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)
+observed 177 matched comment blocks on x64 and 45 on ARM64. Their exact
+canonical records, including path assignments, are now pinned; unmatched
+paths are also pinned. In each architecture there were six headers without
+a keyword-matched block. Independently retrieving all six at the pinned
+Zig source commit confirms their exact full-file hashes and sizes.
+A missing comment is not evidence of an absence of copyright or obligations.
+
+One of the six, `libc/include/any-windows-any/msxml.h`, is a WIDL-generated
+header (436210 bytes, SHA-256
+`de47b809f1239080b4d57ed9a1686d77f4cb91e0e6d5025c51f90ce363e4d0eb`).
+The three corresponding source IDLs (`msxml.idl`, `xmldom.idl`, `xmldso.idl`)
+from the [MinGW-w64 v12.0.0 source commit](https://github.com/mingw-w64/mingw-w64/tree/819a6ec2ea87c19814b287e21d65e0dc7f05abba/mingw-w64-headers/include)
+have copyright and LGPL-2.1-or-later statements. The independently obtained
+v11.0.0 and v13.0.0 IDL bytes also match those three files. Their combined
+35 distinct GUIDs exactly match the generated header. This is a source
+lineage observation, not proof of the exact generation commit or a
+determination of which terms apply to the resulting executable.
+
+The old exact candidate ZIP and both real maps were checked: none of the
+35 complete GUID byte patterns (little/big endian) or ASCII GUID strings,
+nor the 898 static-inline wrapper-name substrings in the maps, was found.
+The read-only audit now checks those fixed observations against the actual
+pinned header and candidate and retains diagnostic JSON before rejecting
+a change. These limited searches do not establish that arbitrary optimized
+or inlined expressions are absent. Review the generated IDL attribution
+and the previously identified stdarg exception before any publication.
+See [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8008768533)
+for source hashes, counts, candidate and map evidence. No release asset or
+manifest is changed and the publication blocker remains in force.
+
+### Whole-build omission counterfactual (candidate evidence only)
+
+The audit workflow also runs a separate matrix with a disposable, newly
+hash-installed Zig 0.15.2 venv and empty private global/local compiler caches.
+It checks the entire library file inventory, replaces only the reviewed
+generated MSXML header with a comment-only file, and invokes the unchanged
+pinned build script on a freshly extracted source tree. This covers the
+complete build (not just the three direct Z3 translation units); the
+ordinary exact audit matrix is unchanged and remains the control.
+
+The variant retains raw build logs and cache manifests when available; Ninja
+dependency evidence requires a generated build.ninja. Infrastructure or
+verification failures may abort before classification. A completed observation
+records the builder exit code and a narrowly classified result: exact pinned
+executable bytes, a completed PE that passed the original structural/import
+checks but differed at the original hash gate, or a failed build/verification.
+It records the replacement header size and observed reviewed source paths
+that co-occur with it in cache manifests. A failure is not a successful
+build, and a matching hash is not legal clearance. No resulting executable
+is uploaded, signed or published. The production wheel, pins, release assets
+and manifest remain unchanged. The publication blocker remains in place.
+
+The unchanged exact audit also runs on relevant pushes to main, recording the
+event, ref, workflow run and actual checkout commit. Only successful evidence
+from a push to refs/heads/main with the exact reviewed merged commit can serve
+as canonical post-merge audit evidence. PR and manual evidence is advisory;
+the omission experiment does not run on main pushes. Neither successful job
+authorizes publication or removes the separate audit/owner gates.
+
+### Completed MSXML counterfactual and separate stdarg substitution
+
+The candidate-only runs 51448786667 and 51450206652 both reproduced each
+original pinned executable byte-for-byte after replacing only the generated
+MSXML header. The latter run's artifacts 17715145774 (x64) and 17714327197
+(ARM64) contain the raw observation; all 173 cache manifests per architecture
+record the 72-byte replacement, rather than the 436210-byte original.
+See [the exact artifact and digest record](https://github.com/toiroakr/chisel/issues/543#issuecomment-8012030371).
+This is evidence of unchanged output, not a determination of license obligations.
+
+A separate disposable matrix now tests substitution of the bundled LLVM
+stdarg header (2497 bytes, SHA-256 ce6e43d79dc89b50208ecf259b1ffd519f5a78cd3a2c7fcaac6386f376b89fef)
+for the reviewed Windows GCC-derived stdarg header (4456 bytes,
+SHA-256 a8d9a1579cba5e022684e5b01b6a210a3939a6513f3a5edb7590bd3fb5b18f4b).
+The original LLVM header remains untouched. Cache observations distinguish
+the Windows header path from the bundled LLVM path because both are named
+stdarg.h. Exact pinned bytes, different verified PE, or incomplete build
+are separate outcomes; a successful variant must actually observe the
+replacement. These jobs are read-only PR/manual experiments, never main
+push or publication inputs. [Run 51480830522](https://github.com/toiroakr/chisel/actions/runs/51480830522)
+completed all six jobs on the synthetic PR merge
+`12f655a03055c1b6e1df60cb48707c5c66a3c902` (base `335e495bed4f97c451ec8c6a9e2b9911a122634d`,
+PR head `8278e58c7b72e20f561c911bce5a9d33ed5e51f1`). All six checkout logs identify
+that merge commit. The two independent substitutions
+each produced the original pinned executable on both architectures. These
+experiments did not apply both changes in the same build.
+
+| Target | Exact replay | LLVM stdarg substitution | MSXML omission |
+| --- | --- | --- | --- |
+| x64 | [110 selected members, 1,200 headers](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717000) | [417 Windows stdarg manifests](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717320) | [Exact bytes](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716579) |
+| ARM64 | [107 selected members, 1,068 headers](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717135) | [417 Windows stdarg manifests](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716949) | [Exact bytes](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716972) |
+
+These observations concern the exact executable bytes. Production build inputs,
+release assets and the manifest remain unchanged. The separate notice audit,
+release access checks and post-merge verification are still required.
+
+
+### Combined candidate build
+
+The combined PR and manual audit runs a fresh build for each architecture with
+both substitutions in the same disposable toolchain. The two single-header
+controls remain independent. The combined job requires the complete library
+inventory to differ only at the two reviewed paths, both replacements to
+appear at the expected paths and sizes in the fresh cache, and both output
+copies to match the original executable pin. Any other result fails the job.
+
+Each `z3-combined-<arch>-attempt-<n>` artifact records the checkout and observed
+binary digest in `observation.json`. For a successful run, compare the two entries
+under `headers` with the original source pins and retained cache manifests.
+This experiment produces no release assets. It cannot establish which code
+survived in the original build or settle the applicable license terms.
+
+### Reviewable header-comment evidence
+
+The checked-in [observed header comments](audit/windows-z3-observed-header-comments.json)
+preserve the complete keyword-matched comments and exact paths for both
+architectures (177 x64, 45 ARM64 blocks), independently downloaded from
+read-only audit run 51459527855. Both lists must match the previously pinned
+historical per-architecture fingerprints, and each strict build compares its
+observed list with the reviewed view. This is an audit index, not a substitute
+for individual retained-code/license analysis or the distribution notices.
+The exact full-header hashes, unmatched path list, and all other strict
+candidate pins remain mandatory. No experimental artifact is distributable.

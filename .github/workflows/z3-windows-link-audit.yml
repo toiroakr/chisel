@@ -1,0 +1,186 @@
+name: Windows Z3 link audit (candidate evidence only)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/z3-windows-link-audit.yml"
+      - "scripts/z3_link_audit.py"
+      - "scripts/z3-link-audit-pins.json"
+      - "docs/audit/windows-z3-observed-header-comments.json"
+      - "scripts/test_z3_link_audit.py"
+      - "scripts/observe-z3-msxml-omission.py"
+      - "scripts/test_z3_msxml_omission.py"
+      - "scripts/build-z3-windows.py"
+      - "scripts/z3-windows-build-requirements.txt"
+      - ".github/workflows/publish-z3-windows.yml"
+      - "scripts/verify-z3-windows-notices.py"
+      - "scripts/z3-native-sbom.py"
+      - "scripts/test_z3_native_sbom.py"
+      - "licenses/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/z3-windows-link-audit.yml"
+      - ".github/workflows/publish-z3-windows.yml"
+      - "scripts/z3_link_audit.py"
+      - "scripts/z3-link-audit-pins.json"
+      - "docs/audit/windows-z3-observed-header-comments.json"
+      - "scripts/test_z3_link_audit.py"
+      - "scripts/observe-z3-msxml-omission.py"
+      - "scripts/test_z3_msxml_omission.py"
+      - "scripts/build-z3-windows.py"
+      - "scripts/z3-windows-build-requirements.txt"
+      - "scripts/verify-z3-windows-notices.py"
+      - "scripts/z3-native-sbom.py"
+      - "scripts/test_z3_native_sbom.py"
+      - "licenses/**"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit exact Zig 0.15.2 Z3 (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record exact audit checkout identity
+        run: |
+          python - <<'PYTHON'
+          import json, os, pathlib, subprocess
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          event, ref = os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"]
+          if head != os.environ["GITHUB_SHA"] or (event == "push" and ref != "refs/heads/main"):
+              raise SystemExit("Unexpected audit commit or ref")
+          identity = {"event": event, "ref": ref, "commit": head,
+                      "runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+                      "repository": os.environ["GITHUB_REPOSITORY"],
+                      "scope": "post-merge audit" if event == "push" else "advisory"}
+          (pathlib.Path(os.environ["RUNNER_TEMP"]) / "audit-identity.json").write_text(json.dumps(identity, sort_keys=True) + "\n")
+          PYTHON
+      - name: Install pinned Z3 build tools
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-tools"
+          "$RUNNER_TEMP/z3-tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Test audit evidence parser
+        run: python -m unittest discover -s scripts -p test_z3_link_audit.py
+      - name: Build and replay exact candidate without publishing
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+        run: |
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig-global-cache"
+          export ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/zig-local-cache"
+          "$RUNNER_TEMP/z3-tools/bin/python" scripts/z3_link_audit.py             --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/z3-audit" --out-dir evidence
+      - name: Bind successful exact result to this checkout
+        run: |
+          python - <<'PYTHON'
+          import json, os, pathlib
+          identity = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "audit-identity.json").read_text())
+          observed = json.loads(pathlib.Path("evidence/observed-link.json").read_text())
+          if observed["sourceCommit"] != identity["commit"]:
+              raise SystemExit("Audit result does not identify the expected source")
+          PYTHON
+      - name: Retain exact checkout identity with evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/audit-identity.json" evidence/audit-identity.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: z3-0152-link-audit-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  omit-msxml:
+    if: github.event_name != 'push'
+    name: Candidate-only MSXML omission (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test omission evidence boundaries
+        run: python -m unittest discover -s scripts -p test_z3_msxml_omission.py
+      - name: Install separate hash-locked disposable toolchain
+        run: |
+          python -m venv "$RUNNER_TEMP/msxml-experiment/tools"
+          "$RUNNER_TEMP/msxml-experiment/tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Observe complete clean build with generated header omitted
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+          CHISEL_Z3_MSXML_EXPERIMENT: disposable-candidate-only
+        run: |
+          "$RUNNER_TEMP/msxml-experiment/tools/bin/python" scripts/observe-z3-msxml-omission.py \
+            --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/msxml-experiment" --out-dir experiment-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: z3-msxml-omission-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: experiment-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  replace-stdarg:
+    if: github.event_name != 'push'
+    name: Candidate-only ${{ matrix.variant }} (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        variant: [stdarg-llvm, combined]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test variant evidence boundaries
+        run: python -m unittest discover -s scripts -p test_z3_msxml_omission.py
+      - name: Install separate hash-locked disposable toolchain
+        run: |
+          python -m venv "$RUNNER_TEMP/stdarg-experiment/tools"
+          "$RUNNER_TEMP/stdarg-experiment/tools/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+      - name: Observe complete clean build with bundled LLVM stdarg
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$VARIANT" in
+            stdarg-llvm) export CHISEL_Z3_STDARG_EXPERIMENT=disposable-candidate-only ;;
+            combined) export CHISEL_Z3_COMBINED_EXPERIMENT=disposable-candidate-only ;;
+            *) exit 1 ;;
+          esac
+          "$RUNNER_TEMP/stdarg-experiment/tools/bin/python" scripts/observe-z3-msxml-omission.py \
+            --variant "$VARIANT" --arch "$AUDIT_ARCH" --work-dir "$RUNNER_TEMP/stdarg-experiment" --out-dir experiment-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: z3-${{ matrix.variant }}-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: experiment-evidence/
+          if-no-files-found: error
+          retention-days: 30

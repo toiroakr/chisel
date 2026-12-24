@@ -1,0 +1,145 @@
+import hashlib
+import importlib.util
+import json
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("z3_native_sbom", pathlib.Path(__file__).with_name("z3-native-sbom.py"))
+sbom = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sbom)
+
+
+class NativeSBOM(unittest.TestCase):
+    def reviewed_notice_pins(self):
+        # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
+        return {
+            "licenses/zig-0.15.2-z3-header-notices.txt": "517bbbec3ca329cb407cb0a63d703a6c770b3a9ec25a65359812e7a140694dc5",
+            "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
+            "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
+            "licenses/zig.txt": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177",
+            "licenses/mingw-w64.txt": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+            "licenses/zig-libcxx.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+            "licenses/zig-libcxxabi.txt": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+            "licenses/zig-libunwind.txt": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d",
+            "licenses/zig-mingw-pthread.txt": "1cde0843a857c8cd8e0cc46634d76286ae4536a16d1fabcc8344996573e25a52",
+            "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
+            "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
+            "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
+            "licenses/zig-windows-runtime.txt": "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff",
+        }
+
+    def test_exact_audited_notice_pins(self):
+        self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())
+
+    def test_notice_rejects_coordinated_checksum_replacement(self):
+        pins = self.reviewed_notice_pins()
+        root = pathlib.Path(__file__).resolve().parents[1]
+        files = {pathlib.Path(name).name: root / name for name in pins}
+        self.assertEqual(len(files), 13)
+        sbom.verify_notice_assets(files, pins)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, original in files.items():
+                with self.subTest(name=name):
+                    modified = pathlib.Path(tmp) / name
+                    modified.write_bytes(original.read_bytes() + b"!")
+                    with self.assertRaisesRegex(ValueError, "independent audited pin"):
+                        sbom.verify_notice_assets({**files, name: modified}, pins)
+                    missing = files.copy()
+                    del missing[name]
+                    with self.assertRaisesRegex(ValueError, "independent audited pin"):
+                        sbom.verify_notice_assets(missing, pins)
+
+    def assert_dependency_graph(self, result):
+        root = "SPDXRef-Binary"
+        self.assertEqual(result["SPDXID"], "SPDXRef-DOCUMENT")
+        self.assertEqual(result["documentDescribes"], [root])
+        self.assertEqual([f["SPDXID"] for f in result["files"]], ["SPDXRef-Executable"])
+        tools = ["SPDXRef-ZigToolchain", "SPDXRef-CMake", "SPDXRef-Ninja"]
+        dlls = {"SPDXRef-SystemDLL-0": "advapi32.dll", "SPDXRef-SystemDLL-1": "kernel32.dll"}
+        self.assertCountEqual([p["SPDXID"] for p in result["packages"]],
+                              [root, "SPDXRef-Z3Source", *tools, *dlls])
+        self.assertEqual({p["SPDXID"]: p["name"] for p in result["packages"] if p["SPDXID"] in dlls}, dlls)
+        # Build dependencies point toward the root. All other inputs point out from it.
+        self.assertCountEqual(
+            [(r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
+             for r in result["relationships"]],
+            [("SPDXRef-DOCUMENT", "DESCRIBES", root),
+             (root, "CONTAINS", "SPDXRef-Executable"),
+             (root, "GENERATED_FROM", "SPDXRef-Z3Source"),
+             *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
+             *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
+        )
+
+    def test_scope_dependencies_binary_and_requirements_pin(self):
+        requirements = pathlib.Path(__file__).with_name("z3-windows-build-requirements.txt").read_bytes()
+        actual = hashlib.sha256(requirements).hexdigest()
+        self.assertEqual(actual, "d428dcea0c1400066c678667a123794a117ba99385d75d33b36ca08ae42fa3fc")
+        self.assertEqual(sbom.REQUIREMENTS_SHA, actual)
+        self.assertEqual(sbom.BUILD.PINNED["x64"], (34695680, "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0"))
+        self.assertEqual(sbom.BUILD.PINNED["arm64"], (32656896, "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0"))
+        for arch, binary, digest in (
+            ("x64", b'fixture-x64', "d9185110e1e3e76d1397534f8af0e63b10e064d7bb2a121a56929ea2de3140f5"),
+            ("arm64", b'fixture-arm64', "554a93c77f0a4d50fabbdc3ed7bd01638f092ce082f2d54d866d659d662bfd77"),
+        ):
+            with self.subTest(arch=arch):
+                with patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}):
+                    args = (binary, arch, ["advapi32.dll", "kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", actual)
+                    result = sbom.document(*args)
+                    self.assert_dependency_graph(result)
+                    self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
+                    self.assertEqual(result["files"][0]["fileName"], "./z3-5.5.0-windows-"+arch+".exe")
+                    source = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Z3Source")
+                    self.assertEqual(source["versionInfo"], "5.5.0")
+                    self.assertEqual(source["licenseDeclared"], "MIT")
+                    self.assertEqual(source["downloadLocation"], "https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/z3-5.5.0-source.tar.gz")
+                    self.assertEqual(source["checksums"], [{"algorithm": "SHA256", "checksumValue": "ae601820dab340a831df42f7d2f74ff13a523a2616dcec98002b0fb66db2c83d"}])
+                    zig = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")
+                    self.assertEqual(zig["versionInfo"], "0.15.2")
+                    claims = json.loads(zig["comment"])
+                    self.assertEqual(claims["requirementsSha256"], actual)
+                    self.assertEqual(claims["noticeSha256"], self.reviewed_notice_pins())
+                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-CMake")["versionInfo"], "4.5.1")
+                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Ninja")["versionInfo"], "1.13.2")
+                    self.assertTrue(all(p["licenseConcluded"] == "NOASSERTION" for p in result["packages"]))
+                    with self.assertRaisesRegex(ValueError, "build requirements"):
+                        sbom.document(*args[:-1], hashlib.sha256(requirements + b"!").hexdigest())
+                    with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
+                        sbom.document(b"changed", *args[1:])
+                    with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
+                        sbom.document(binary, "arm64" if arch == "x64" else "x64", *args[2:])
+                    for imports in ([], ["private.dll"], ["kernel32.dll", "kernel32.dll"],
+                                    ["kernel32.dll", "advapi32.dll"]):
+                        with self.subTest(imports=imports), self.assertRaisesRegex(ValueError, "unexpected system DLL"):
+                            sbom.document(binary, arch, imports, *args[3:])
+
+    def test_exact_verified_predicate(self):
+        expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
+        sha = "a"*64
+        result = [{"verificationResult": {"statement": {
+            "predicateType": "https://spdx.dev/Document/v2.3", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
+        sbom.verify_predicate(result, expected, sha)
+        statement = result[0]["verificationResult"]["statement"]
+        for extra in ("b"*64, sha):
+            subjects = [*statement["subject"], {"digest": {"sha256": extra}}]
+            wrong = [{"verificationResult": {"statement": {**statement, "subject": subjects}}}]
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "subject SHA256"):
+                sbom.verify_predicate(wrong, expected, sha)
+        for changed in ({**expected, "extra": True}, {**expected, "comment": "altered"}):
+            wrong = [{"verificationResult": {"statement": {**statement, "predicate": changed}}}]
+            with self.subTest(predicate=changed), self.assertRaisesRegex(ValueError, "exact SPDX document"):
+                sbom.verify_predicate(wrong, expected, sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, expected, sha)
+        with self.assertRaisesRegex(ValueError, "exact SPDX document"):
+            sbom.verify_predicate(result, {**expected, "comment": "changed"}, sha)
+        with self.assertRaisesRegex(ValueError, "subject SHA256"):
+            sbom.verify_predicate(result, expected, "b"*64)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
