@@ -151,7 +151,7 @@ jobs:
           const expected = JSON.parse(await readFile("out/sbom.spdx.json", "utf8"));
           const verified = JSON.parse(await readFile("out/verification.json", "utf8"));
           const subject = createHash("sha256").update(await readFile("out/subject/" + process.env.SOLVER)).digest("hex");
-          verifyPredicate(verified, expected, subject);
+          verifyPredicate(verified, expected, subject, process.env.SOLVER);
           JS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
