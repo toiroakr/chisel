@@ -73,3 +73,25 @@ match while retaining the same totals changes the digest.
 
 The signing job reads the pinned summary from its own checkout and checks
 both input hashes. It does not consume the read-only audit job's artifacts.
+
+## Ubuntu archive signatures
+
+The hosted job also checks the historical `noble-updates` archive for
+each snapshot. It pins the entire InRelease file, verifies the signature
+with the runner's Ubuntu archive keyring and requires the
+[2018 Ubuntu Archive signing key](https://wiki.ubuntu.com/SecurityTeam/FAQ)
+(`F6ECB3762474EDA9D21B7022871920D1991BC93C`). It reads the authenticated
+text emitted by gpgv. From the SHA256 table it verifies both compressed
+indexes before reading their records.
+
+The binary package name, source, architecture, version and pool path
+must match the source record. The verifier compares the two binary
+packages, both source descriptors and every source payload against
+the indexed sizes and digests and the existing runtime observation.
+The artifact contains a separate `ubuntu-snapshot.json` with the archive
+and index digests. The original observation retains its canonical form.
+
+This verifies Ubuntu's publication of these files at a fixed time.
+The check does not authenticate individual uploaders, establish which
+compiler inputs produced the historical executable or determine which
+redistribution obligations apply.

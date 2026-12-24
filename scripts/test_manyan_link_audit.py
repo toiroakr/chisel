@@ -1,4 +1,6 @@
 import hashlib
+import io
+import urllib.error
 import importlib.util
 import json
 import pathlib
@@ -219,10 +221,40 @@ class LinkAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "map symbols changed"):
                 audit.check_runtime_evidence(root, "arm64", map_text, notices)
 
-    def test_build_verifies_original_replay_and_evidence_before_copy(self):
+    def load_builder(self):
         spec = importlib.util.spec_from_file_location("builder", pathlib.Path(__file__).with_name("build-manyan-windows.py"))
-        builder = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(builder)
+        b = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(b)
+        return b
+
+    def test_fetch_reuses_only_verified_source_bytes_within_one_replica(self):
+        b = self.load_builder()
+        args = ("a" * 40, "manyan.c", b.digest(b"source"))
+        limited = urllib.error.HTTPError("url", 429, "busy", {"Retry-After": "12"}, io.BytesIO())
+        with patch.object(b.urllib.request, "urlopen", side_effect=[limited, io.BytesIO(b"source")]) as get, \
+                patch.object(b.time, "sleep") as wait:
+            for _ in range(2):
+                self.assertEqual(b.fetch_source(*args), b"source")
+            wait.assert_called_once_with(12)
+            self.assertEqual(get.call_count, 2)
+        with patch.object(b.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong")) as get:
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                b.fetch_source("b" * 40, *args[1:])
+            get.assert_called_once()
+
+    def test_source_throttling_respects_long_waits_and_stops_on_repeated_failure(self):
+        b = self.load_builder()
+        for code, headers, count in [(429, {}, 2), (429, {"Retry-After": "120"}, 1),
+                                     (429, {"Retry-After": "bad"}, 1), (404, {}, 1)]:
+            errors = [urllib.error.HTTPError("url", code, "error", headers, io.BytesIO()) for _ in range(count)]
+            with patch.object(b.urllib.request, "urlopen", side_effect=errors) as get, patch.object(b.time, "sleep") as wait:
+                with self.assertRaises(urllib.error.HTTPError):
+                    b.fetch_source("a" * 40, "manyan.c", b.digest(b"source"))
+                self.assertEqual(get.call_count, count)
+                self.assertEqual(wait.call_count, count - 1)
+
+    def test_build_verifies_original_replay_and_evidence_before_copy(self):
+        builder = self.load_builder()
         source = b"#define sigsetjmp(env, savemask) _setjmp(env, NULL)   /* longjmp restores, as POSIX's, without unwinding */"
         patched = b"#define sigsetjmp(env, savemask) setjmp(env)   /* MinGW non-SEH setjmp/longjmp pair */"
         manifest = {"sources": {"manyan.c": builder.digest(source)}, "patchedManyanSha256": builder.digest(patched)}
