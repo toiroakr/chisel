@@ -275,6 +275,9 @@ jobs:
           echo "CHISEL_Z3_CACHE=$CHISEL_Z3_CACHE" >> "$GITHUB_ENV"
           echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
       - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
+      - name: Measure native SMT proofs and check solver verdicts
+        if: matrix.os == 'ubuntu-latest'
+        run: node --import tsx bench/proof-backends.mjs smt
       - name: Prove using the managed executable without configuring its path
         run: |
           node_binary=$(command -v node)
