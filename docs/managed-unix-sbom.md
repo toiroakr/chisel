@@ -16,8 +16,14 @@ independent pin. A coordinated cache and package replacement fails the check.
 
 | Solver | Cached notice | Matching package file | Additional package file |
 | --- | --- | --- | --- |
-| Manyan | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
+| Manyan (macOS) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
+| Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
 | Z3 | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
+
+The Linux Manyan supplement records the reviewed glibc and GCC notices
+distributed with Chisel. It is separate from the upstream archive license.
+The digest binds the packaged notice to the observation without asserting
+that every runtime input has been identified.
 
 The consolidated Z3 notice includes the upstream license and source
 attributions. The separate MIT copy stays in the package. These checks use

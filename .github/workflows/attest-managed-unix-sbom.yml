@@ -15,6 +15,7 @@ on:
       - "src/z3-download.ts"
       - "src/z3-assets.json"
       - "licenses/manyan.txt"
+      - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-windows-source.txt"
   push:
@@ -32,6 +33,7 @@ on:
       - "src/z3-download.ts"
       - "src/z3-assets.json"
       - "licenses/manyan.txt"
+      - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-windows-source.txt"
   workflow_dispatch:
