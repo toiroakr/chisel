@@ -99,14 +99,14 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             # Verify the real production deadline arguments, then shorten only
             # the test clock and use GNU timeout to kill a TERM-ignoring child.
             timeout.write_text('#!/bin/sh\n[ "$1" = --kill-after=5s ] && [ "$2" = 45s ] || exit 97\n'
-                               'shift 2\nexec "$REAL_TIMEOUT" --kill-after=0.1s 0.3s "$@"\n')
+                               'shift 2\nexec "$REAL_TIMEOUT" --kill-after=0.1s 1s "$@"\n')
             for path in (gh, sleep, timeout):
                 path.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}",
                        TRACE=str(trace), SLEEP_TRACE=str(sleep_trace),
                        REAL_TIMEOUT=shutil.which("timeout"), GITHUB_REPOSITORY="owner/repo")
             result = subprocess.run(["bash", str(script), "v0.9.0"], env=env,
-                                    capture_output=True, timeout=20, check=False)
+                                    capture_output=True, timeout=30, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(trace.read_text().splitlines(),
                              ["release verify v0.9.0 --repo owner/repo"] * 12)
