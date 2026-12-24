@@ -36,15 +36,17 @@ unchanged and never downloads it. Successful SMT results identify
 `engine: "smt"`.
 
 The SMT backend starts from explicit initial states. It checks initial
-validity, state and emitted-command contracts, invariants, whole-state
-transition predicates and tagged command preconditions. Each step ranges
+validity, state and emitted-command contracts, invariants, whole-state and
+keyed array transition predicates and tagged command preconditions. Each step ranges
 over every state satisfying the schema and invariants and every admissible
 command. A transition predicate applies only when the state changes.
 For a selected command with a precondition, the proof must show that a
-change is allowed and that a true precondition forces a change. The
-precondition itself must evaluate safely even if the state stays the same.
+change is allowed and that a true precondition forces a change when the
+command completes. The precondition itself must evaluate safely even if
+the state stays the same. Predicates can be rules, boolean literals or
+boolean terms. Model expressions in predicates are unsupported.
 
-Supported values and operations include
+The following values and operations are supported.
 
 - Safe integers, signed 64-bit bigint values, booleans and equality on NFC
   enum and literal values. Addition, subtraction and multiplication check
@@ -52,25 +54,35 @@ Supported values and operations include
   with explicit bounds at schema boundaries. Bigint division requires a
   nonzero divisor and zero remainder, including for negative operands.
 - Nested objects with optional fields and bounded arrays of up to 16
-  elements. Arrays support length, indexing and `all`/`any` rules. An
+  elements. Arrays support length, indexing, `map` and `all`/`any` rules. An
   out-of-range read is absent. A comparison with an absent operand holds
   as in the runtime, but a required field cannot receive an absent value.
 - Tagged variants with scalar or object payloads. Alternatives can have
   different keys when shared fields have compatible types. Each tag selects
   its own payload contract. A supplied unexpected key fails parsing even
   if its value is `undefined`.
-- Guarded choices, `matchValue`, `bind` and local constructions. The solver
+- Guarded choices, `matchValue`, `bind` and local constructions in updates. The solver
   checks local contracts even for unused values. Only evaluated branches
   contribute arithmetic obligations, including in short-circuited rules.
+- Explicit effect lists and choices between lists. The solver validates
+  every declared write and emitted command before the first effect.
+  Invariants, transitions and permissions apply to final success, every
+  failure and, with `crashes`, each interruption before or after an effect.
+  Failure leaves the last successful write in place unless a recovery
+  state is specified. A stopped command may leave the state unchanged.
+- Transitions over bounded arrays of objects with a scalar key
+  (`each` and `by`). The proof checks key uniqueness initially and at each
+  command endpoint. Only that transition uses the uniqueness hypothesis.
+  A changed pair must satisfy the predicate wherever its matching key
+  appears in the array. Additions and removals have no matching pair.
 
 Explicit SMT returns `undetermined` for unsupported cases. JavaScript
 structural equality distinguishes `-0` from `0`, so comparisons of
 number-valued state fields for transitions and preconditions are refused.
-Paired-record transitions (`each`) require matching and duplicate-key
-checks. Effects require reasoning about failure and crash outcomes. Both
-remain outside the SMT fragment, as do dynamic records, unbounded or
-larger arrays, nested variants or arrays in variant payloads,
-`initialFrom`, temporal and decimal operations.
+Dynamic records, unbounded or larger arrays, nested variants or arrays
+in variant payloads, `initialFrom`, temporal and decimal operations also
+remain outside this fragment. This one-command proof covers sequential
+effects. Use the interleaving checker to analyze concurrent writes.
 
 The default dispatcher and explicit Lean backend remain available.
 SMT results rely on Z3 and the typed lowering. They carry no Lean proof

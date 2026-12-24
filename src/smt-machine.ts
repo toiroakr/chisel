@@ -4,6 +4,8 @@
 import { nodeOf, type Node } from "./model.js";
 import { isTerm, termData } from "./rule.js";
 import type { Rule, LinearTermData, PositionTermData } from "./rule.js";
+import { isEffectRecord } from "./machine.js";
+import type { Transition } from "./world.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { INT64_MIN, INT64_MAX } from "./exact.js";
 import { execFile } from "node:child_process";
@@ -31,6 +33,8 @@ const absent = { kind: "absent", present: "false" } as const;
 const present = (value: Value) => value.present ?? "true";
 const when = (guard: string, value: Value): Value => value.kind === "absent" || guard === "true" ? value
   : { ...value, present: value.present === undefined ? guard : and([guard, value.present]) };
+type Ending = { readonly next: Value; readonly stopped: boolean };
+type Row = { readonly item: ObjectValue; readonly key: Scalar; readonly live: string };
 type Plan = { readonly name: string; readonly query: string };
 type Result = { readonly status: "proved" | "undetermined"; readonly reason?: string };
 class Refusal extends Error {}
@@ -203,6 +207,19 @@ class Lowering {
     }
     const node = nodeOf(value);
     if (node?.kind === "bind") return this.expression(node.body, this.bind(node, scope));
+    if (node?.kind === "map") {
+      const list = this.expression(node.values, scope);
+      if (list.kind !== "array" || scope.kind !== "object") return refuse();
+      this.safety.push(present(list));
+      const elements = list.elements.map((item, i) => this.guarded(call("<", integer(i), list.length), () => {
+        this.safety.push(this.promise(node.element as unknown as Schema, item));
+        const inner: ObjectValue = { kind: "object", fields: new Map([...scope.fields, [node.name, item]]) };
+        const output = this.expression(node.body, inner);
+        this.safety.push(this.promise(node.output as unknown as Schema, output));
+        return output;
+      }));
+      return { kind: "array", length: list.length, elements };
+    }
     if (node?.kind === "construct") {
       const local = this.expression(node.value, scope);
       this.safety.push(this.promise(node.schema as unknown as Schema, local));
@@ -286,6 +303,38 @@ class Lowering {
       }
     } else tests.push(call("=", asScalar(a).text, asScalar(b).text));
     return and([call("=", present(a), present(b)), implies(present(a), and(tests))]);
+  }
+
+  rows(state: Value, each: NonNullable<Transition["each"]>): Row[] {
+    const by = each.by;
+    if (by === undefined || by in Object.prototype || each.path.some(key => key in Object.prototype)) return refuse();
+    const list = this.place(state, each.path, "value");
+    if (list.kind !== "array") return refuse();
+    return list.elements.map((item, i) => {
+      if (item.kind !== "object") return refuse();
+      const key = asScalar(item.fields.get(by) ?? refuse());
+      if (key.kind === "integer") return refuse();
+      return { item, key, live: and([present(list), call("<", integer(i), list.length), present(item), present(key)]) };
+    });
+  }
+
+  distinct(rows: Row[]): string {
+    return and(rows.flatMap((a, i) => rows.slice(0, i).map(b =>
+      implies(and([a.live, b.live]), not(this.same(a.key, b.key))))));
+  }
+
+  // The caller includes safety in the same implication as the predicate.
+  transition(law: Transition, before: Value, after: Value): string {
+    const check = (a: Value, b: Value) => this.check(law.holds, {
+      kind: "object", fields: new Map([["before", a], ["after", b]]),
+    });
+    if (!law.each) return check(before, after);
+    const earlier = this.rows(before, law.each), later = this.rows(after, law.each);
+    const pairs = earlier.flatMap(a => later.map(b => {
+      const match = and([a.live, b.live, this.same(a.key, b.key), not(this.same(a.item, b.item))]);
+      return implies(match, this.guarded(match, () => check(a.item, b.item)));
+    }));
+    return and([this.distinct(later), ...pairs]);
   }
 
   check(predicate: unknown, scope: Value): string {
@@ -410,8 +459,36 @@ class Lowering {
   }
 }
 
+// Parsing happens before any effect runs. Every declared write must satisfy
+// the schema, even when no command can end there. Only actual endpoints are
+// checked against invariants, transitions and preconditions.
+function endings(lower: Lowering, schema: Schema, before: Value, scope: Value,
+  record: Record<string, unknown>, crashes: boolean): Ending[] {
+  const write = (raw: unknown): Value => {
+    const value = lower.expression(raw, scope);
+    lower.safety.push(lower.promise(schema, value));
+    return value;
+  };
+  if (Object.hasOwn(record, "state")) return [{ next: write(record.state), stopped: false }];
+  if (!Array.isArray(record.effects)) return refuse();
+  const stopped = new Set<Value>();
+  let next = before;
+  for (const effect of record.effects) {
+    // Metadata must be static. Unknown fields could carry expressions that
+    // interpret evaluates even though the runner ignores their results.
+    if (!isEffectRecord(effect) || effect.kind !== "effect" || typeof effect.name !== "string" ||
+        Object.keys(effect).some(key => !["kind", "name", "state", "failure", "ifUnchanged", "writes"].includes(key)) ||
+        (effect.ifUnchanged !== undefined && typeof effect.ifUnchanged !== "boolean") ||
+        (effect.writes !== undefined && (!Array.isArray(effect.writes) || Array.from(effect.writes).some(key => typeof key !== "string")))) return refuse();
+    if (crashes) stopped.add(next);
+    stopped.add(Object.hasOwn(effect, "failure") ? write(effect.failure) : next);
+    next = write(effect.state);
+  }
+  if (crashes && record.effects.length) stopped.add(next);
+  return [{ next, stopped: false }, ...Array.from(stopped, next => ({ next, stopped: true }))];
+}
+
 function plansFor<State, Command>(specification: MachineSpecification<State, Command>): Plan[] {
-  if (specification.transitions.some(item => item.each !== undefined)) return refuse();
   const requirements = Object.entries(specification.requires).map(([tag, condition]) => ({
     tag, condition, allows: `${tag} precondition allows the change`, forces: `${tag} precondition forces the change`,
   }));
@@ -434,8 +511,39 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
     const value = lower.expression(start, scope);
     const initial = [lower.promise(stateSchema, value), ...specification.invariants.map(item => invariant(item, value)), ...lower.safety];
     lower.safety = [];
+    for (const law of specification.transitions) {
+      if (law.each) initial.push(lower.distinct(lower.rows(value, law.each)));
+    }
     goals.get("initial")!.push(and(initial));
   }
+  const finish = ({ next, stopped }: Ending, path: string): void => {
+    for (const item of specification.invariants) {
+      lower.safety = [];
+      const holds = invariant(item, next);
+      goals.get(item.name)!.push(implies(path, and([holds, ...lower.safety])));
+    }
+    if (!specification.transitions.length && !requirements.length) return;
+    const changed = not(lower.same(state, next));
+    for (const item of specification.transitions) {
+      // Key uniqueness is inductive for this law alone. It was proved at
+      // every start and is preserved trivially on an unchanged endpoint.
+      const distinct = item.each ? lower.distinct(lower.rows(state, item.each)) : "true";
+      lower.safety = [];
+      const holds = lower.transition(item, state, next);
+      goals.get(item.name)!.push(implies(and([path, changed, distinct]), and([holds, ...lower.safety])));
+    }
+    for (const item of requirements) {
+      if (commandSchema.kind !== "variants" || command.kind !== "object") return refuse();
+      const tag = asScalar(command.fields.get(commandSchema.discriminant) ?? refuse());
+      const selected = and([path, call("=", tag.text, lower.literal(item.tag).text)]);
+      // A precondition is checked on the selected command, never assumed.
+      lower.safety = [];
+      const held = lower.check(item.condition, scope);
+      goals.get(item.allows)!.push(implies(selected, and([...lower.safety, implies(changed, held)])));
+      // Failure or process death can stop a permitted command before it writes.
+      if (!stopped) goals.get(item.forces)!.push(implies(selected, implies(held, changed)));
+    }
+  };
   const visit = (update: unknown, path: string, current: Value): void => {
     const node = nodeOf(update);
     if (node?.kind === "bind") {
@@ -454,43 +562,27 @@ function plansFor<State, Command>(specification: MachineSpecification<State, Com
       return;
     }
     if (node !== undefined || typeof update !== "object" || update === null || Array.isArray(update) ||
-        Object.getPrototypeOf(update) !== Object.prototype || !Object.hasOwn(update, "state") || Object.hasOwn(update, "effects")) return refuse();
+        Object.getPrototypeOf(update) !== Object.prototype || Object.hasOwn(update, "state") === Object.hasOwn(update, "effects")) return refuse();
     const record = update as Record<string, unknown>;
     // interpret evaluates all properties, even if the runtime ignores them.
-    if (Object.keys(record).some(key => key !== "state" && key !== "commands")) return refuse();
+    if (Object.keys(record).some(key => key !== "state" && key !== "effects" && key !== "commands")) return refuse();
     lower.safety = [];
-    const next = lower.expression(record.state, current);
-    const contract = lower.promise(stateSchema, next);
-    goals.get("state contract")!.push(implies(path, and([contract, ...lower.safety])));
+    const effects = nodeOf(record.effects);
+    if (effects?.kind === "choose") {
+      const guard = lower.rule(effects.condition, current);
+      goals.get("state contract")!.push(implies(path, and(lower.safety)));
+      visit({ ...record, effects: effects.yes }, and([path, guard]), current);
+      visit({ ...record, effects: effects.no }, and([path, not(guard)]), current);
+      return;
+    }
+    const outcomes = endings(lower, stateSchema, state, current, record, specification.crashes);
+    goals.get("state contract")!.push(implies(path, and(lower.safety)));
     lower.safety = [];
     const emits = record.commands === undefined ? [] : record.commands;
     if (!Array.isArray(emits)) return refuse();
     const emitted = Array.from(emits, value => lower.promise(commandSchema, lower.expression(value, current)));
     goals.get("emitted commands")!.push(implies(path, and([...emitted, ...lower.safety])));
-    for (const item of specification.invariants) {
-      lower.safety = [];
-      const holds = invariant(item, next);
-      goals.get(item.name)!.push(implies(path, and([holds, ...lower.safety])));
-    }
-    if (!specification.transitions.length && !requirements.length) return;
-    const changed = not(lower.same(state, next));
-    const pair: Value = { kind: "object", fields: new Map([["before", state], ["after", next]]) };
-    for (const item of specification.transitions) {
-      // refusedBy skips the predicate (including its arithmetic) on a stutter.
-      lower.safety = [];
-      const holds = lower.check(item.holds, pair);
-      goals.get(item.name)!.push(implies(and([path, changed]), and([holds, ...lower.safety])));
-    }
-    for (const item of requirements) {
-      if (commandSchema.kind !== "variants" || command.kind !== "object") return refuse();
-      const tag = asScalar(command.fields.get(commandSchema.discriminant) ?? refuse());
-      const selected = and([path, call("=", tag.text, lower.literal(item.tag).text)]);
-      // A precondition is checked on the selected command, never assumed.
-      lower.safety = [];
-      const held = lower.check(item.condition, scope);
-      goals.get(item.allows)!.push(implies(selected, and([...lower.safety, implies(changed, held)])));
-      goals.get(item.forces)!.push(implies(selected, implies(held, changed)));
-    }
+    for (const outcome of outcomes) finish(outcome, path);
   };
   visit(machine.update, "true", scope);
   const declarations = lower.declarations.join("\n");
