@@ -163,7 +163,7 @@ jobs:
           "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
-      - run: npx vitest run test/native-manyan.test.ts
+      - run: npx vitest run test/native-manyan.test.ts test/native-z3.test.ts
       - name: Exercise native Windows solver cancellation and timeout
         shell: pwsh
         run: |
