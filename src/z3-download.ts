@@ -4,7 +4,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } 
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { ensureNotices, packagedNotices, type NoticePin } from "./native-notices.js";
+import { ensureNotices, packagedNotices, type NoticePin } from "./native-notices.ts";
 import manifest from "./z3-assets.json" with { type: "json" };
 import noticeManifest from "./z3-notices.json" with { type: "json" };
 

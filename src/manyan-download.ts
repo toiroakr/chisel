@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { ensureNotices, packagedNotices } from "./native-notices.js";
+import { ensureNotices, packagedNotices } from "./native-notices.ts";
 import notices from "./manyan-notices.json" with { type: "json" };
 import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
