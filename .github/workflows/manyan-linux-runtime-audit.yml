@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/manyan-linux-runtime-audit.yml
       - scripts/observe-manyan-linux-runtime.py
+      - scripts/verify_ubuntu_snapshot.py
+      - scripts/test_verify_ubuntu_snapshot.py
       - scripts/manyan-linux-runtime-evidence.json
       - docs/manyan-linux-runtime-audit.md
       - licenses/manyan-linux-runtime.txt
@@ -27,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Exercise archive verification
+        run: python3 -m unittest discover -s scripts -p test_verify_ubuntu_snapshot.py
       - name: Install the ELF reader
         run: |
           python3 -m venv "$RUNNER_TEMP/elf-audit"
@@ -44,8 +48,18 @@ jobs:
             '. + {architecture: $architecture, sourceCommit: $commit}' \
             "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/manyan-runtime.json"
           jq '{architecture, matchingMembers, matchingFunctions}' "$RUNNER_TEMP/manyan-runtime.json"
+      - name: Bind package and source inputs to the Ubuntu archive signature
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+        run: |
+          python3 scripts/verify_ubuntu_snapshot.py "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" \
+            "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/ubuntu-archive.json"
+          jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ubuntu-archive.json" > "$RUNNER_TEMP/ubuntu-snapshot.json"
+          cat "$RUNNER_TEMP/ubuntu-snapshot.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: manyan-linux-runtime-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/manyan-runtime.json
+          path: |
+            ${{ runner.temp }}/manyan-runtime.json
+            ${{ runner.temp }}/ubuntu-snapshot.json
           if-no-files-found: error
