@@ -39,7 +39,16 @@ node --input-type=module -e '
   import { readFileSync } from "node:fs";
   const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
   const counts = result?.metadata?.vulnerabilities;
-  if (result?.error || !counts ||
+  const findings = result?.vulnerabilities;
+  const dependencies = result?.metadata?.dependencies;
+  const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+  const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (result?.auditReportVersion !== 2 || result?.error || !object(findings) ||
+      Object.keys(findings).length !== 0 || !object(counts) || !object(dependencies) ||
+      !["prod", "dev", "optional", "peer", "peerOptional", "total"].every(
+        key => Number.isSafeInteger(dependencies[key]) && dependencies[key] >= 0) ||
+      !object(lock.packages) || !Object.hasOwn(lock.packages, "") ||
+      dependencies.total <= 0 || dependencies.total !== Object.keys(lock.packages).length - 1 ||
       !["info", "low", "moderate", "high", "critical", "total"].every(key => counts[key] === 0))
     throw new Error("SPDX validator advisory audit was malformed or nonzero");
 ' "$report"
