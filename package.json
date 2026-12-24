@@ -113,7 +113,7 @@
     "esbuild": "0.28.2",
     "fast-check": "5.0.0",
     "jsdom": "31.3.0",
-    "mermaid": "12.4.1",
+    "mermaid": "13.0.0",
     "pkg-pr-new": "0.0.95",
     "puppeteer-core": "26.2.0",
     "temporal-polyfill": "1.0.9",
