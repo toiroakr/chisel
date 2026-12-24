@@ -1,5 +1,14 @@
 # @toiroakr/chisel
 
+## 0.9.1
+
+### Patch Changes
+
+- 8d531cc: Add `checkRecovery` to `@toiroakr/chisel/verification`: run a command again after its process died at any of its writes, any number of times, and report the fewest deaths after which a rerun does not end where the uninterrupted run does. It runs the code itself, with no machine to write.
+- 67251c4: Include the Chisel MIT license text in the repository and published npm package, alongside existing third-party notices.
+- edab598: Preserve the existing Z3 source copyright and license notice next to each verified managed Z3 executable, including safe migration of binary-only caches.
+- a847e6b: Preserve and verify the supplemental Zig 0.15.2 per-file notices identified for the reproducible Windows Z3 build. Add an immutable, attested release gate that leaves the production manifest unchanged until exact published assets pass independent verification.
+
 ## 0.9.0
 
 ### Minor Changes
