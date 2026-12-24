@@ -1,0 +1,21 @@
+[
+  {"anchors":["getHeapMax","growMemory","getUniqueRunDependency","removeRunDependency","stackAlloc"],"path":"src/lib/libcore.js","sha256":"e7d54ccf7882318195df62166f9c5284392e64283c988a8b9744b909cb425cb7","size":91118},
+  {"anchors":["ignorePermissions","FSStream","nodePermissions"],"path":"src/lib/libfs.js","sha256":"8e72441df7fc58cda26e12e8a0d6e365310bf52eb82060200d05ed975bcf5f90","size":65357},
+  {"anchors":["FS_getMode","FS_fileDataToTypedArray","FS_modeStringToFlags","FS_preloadFile"],"path":"src/lib/libfs_shared.js","sha256":"d7ead55b9cb25cb4392e6070e00b326b9a068a8ec0ed7b41ece557f1df96bdfd","size":6177},
+  {"anchors":["bigintToI53Checked"],"path":"src/lib/libint53.js","sha256":"15f26a3029cc5c6b16822fdb40606c21c0d65af4f8930565963843441429c239","size":5729},
+  {"anchors":["MEMFS","ops_table","createNode"],"path":"src/lib/libmemfs.js","sha256":"5b34d5b20502461a0329dd91638551bc7a40e374fc5bb7068a2d862ee2ce62eb","size":13554},
+  {"anchors":["normalizeArray","PATH_FS","Arguments to path.resolve must be strings"],"path":"src/lib/libpath.js","sha256":"008057dbb3884b6bcd67b771f094e08f84a38d78a8b239dddfca3e44f7f3f9ec","size":4462},
+  {"anchors":["PIPEFS","writerCount","readerCount"],"path":"src/lib/libpipefs.js","sha256":"3f71d9cf9f4d176282fd08a208ce687c16face5a51af2939d8756d8fc2a4f539","size":11444},
+  {"anchors":["UTF8ArrayToString","lengthBytesUTF8","stringToUTF8Array","UTF8ToString","stringToUTF8OnStack"],"path":"src/lib/libstrings.js","sha256":"9cc15044a6970406d9579d853f821fa0beabd8579ee15a77a2e64bd8914bc501","size":19609},
+  {"anchors":["SYSCALLS","calculateAt","syscallGetVarargI","pollOne"],"path":"src/lib/libsyscall.js","sha256":"f98a4bb6039b6a3a063e9f224e8c4b14b9224aeed28c05057135f92571ae4c6a","size":41765},
+  {"anchors":["isLeapYear","ydayFromDate","extractZone"],"path":"src/lib/libtime.js","sha256":"d4c5c1c24152465c5e7d1382f0f02219c6f16ecd4f8f61eed1f4794cb8c6b75a","size":23054},
+  {"anchors":["TTY","stream_ops","ttys"],"path":"src/lib/libtty.js","sha256":"50e48eb178662c6b651b0b7e09950eec0c0fcb0c137ea0cdef22038b28dc3c01","size":5499},
+  {"anchors":["checkWasiClock","doReadv","doWritev","getEnvStrings"],"path":"src/lib/libwasi.js","sha256":"bb5881f76172d6e98ef8a9d9751b4c839576100054708bbb0cad8d3e12bba2af","size":20483},
+  {"anchors":["moduleArg"],"path":"src/modularize.js","sha256":"0cb678ebc59cfba03a0b99f507abf6c942614dde84ec1ff0af345f1dcf918f42","size":3786},
+  {"anchors":["readBinary","readAsync","isFileURI","fs.readFileSync"],"path":"src/node_shell_read.js","sha256":"0458e79cf919c5678b76bf4eee6effa4f41780de0ad09bdc80f05c7a078dcd40","size":689},
+  {"anchors":["callMain"],"path":"src/postamble.js","sha256":"51f0c2c5488c88b0ab21ebcba4a1de94b468c4a4fb3603faf92a715cdcd4f42a","size":9625},
+  {"anchors":["instantiateArrayBuffer","instantiateAsync","findWasmBinary","getBinarySync","getWasmBinary"],"path":"src/preamble.js","sha256":"a260b18d31b63aeb9c6545fd7948a3141015696b6fb6502b68cf686c98493c5f","size":30845},
+  {"anchors":["getMemoryBuffer","updateMemoryViews"],"path":"src/runtime_common.js","sha256":"56ac730788dd1bdebac25b218930785a6f4849bc3cdafb24d0d6212291730178","size":6116},
+  {"anchors":["locateFile","scriptDirectory","ENVIRONMENT_IS_WEB","ENVIRONMENT_IS_NODE"],"path":"src/shell.js","sha256":"7ce24b00a82dfd0ce8b57bf237d5d0be2e3f9b706ea16225e6ef216da66680e8","size":14965},
+  {"anchors":["XMLHttpRequest","same-origin","response.arrayBuffer()"],"path":"src/web_or_worker_shell_read.js","sha256":"cd90708a2e1f9897f4d3827c37412d4821c9da0277ac7f30127edfac1f23cba0","size":1610}
+]

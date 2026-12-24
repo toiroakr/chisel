@@ -1,0 +1,128 @@
+# Manyan 0.33.2 WASM attribution observation
+
+This is read-only evidence for #543, separate from the Windows notice/package
+changes. It does not authorize publication, replace an installed notice,
+establish legal clearance, or prove complete post-optimization retention.
+
+## Exact subjects and independent observations
+
+The observed npm package is `@soasme/manyan@0.33.2` (694335-byte tarball,
+SHA-256 `35a16f10d318d8acdc1461797bdd90c09ac593cd9b7800d1384ab4baadd931e9`).
+Its actual 2191262-byte WASM and 72927-byte generated JS have SHA-256
+`029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae` and
+`8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a`.
+The package LICENSE is 1063 bytes, SHA-256
+`f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68`.
+
+Two independent hosted observations both reproduced the published WASM and JS:
+
+- [51514803770](https://github.com/toiroakr/chisel/actions/runs/51514803770),
+  map ZIP 17738662660, SHA-256
+  `8604590d1f3993ec84ea779c8c1602cf26a387a0d4a264366d7359764e0dd69a`.
+- [51516800127](https://github.com/toiroakr/chisel/actions/runs/51516800127),
+  map ZIP 17741350391, SHA-256
+  `cc9b8e9c64b14f980b85eef0a6889efff2b1643e3c728a633a8873ffa2cd7268`.
+  Baseline ZIP 17741040085, SHA-256
+  `68aa568ac54a0df5ad892c578588829469b67c1e032cc03b5d2bfeb5c6f58010`.
+
+The full trace (243 lines) and pre-Binaryen map (6198 lines) differ between
+map runs only in the Emscripten temporary directory name. Replacing just
+that component gives SHA-256
+`08382fb0bec9b2f8fa42eab0696cbd69f8ffb3c0392d9125ee82bdd58bdea253` and
+`bdf2fdca1ccb74e44156820679e9a29d9c046dc6e4f36ef663554bd67f23cea9`.
+The underlying archive selection is identical.
+
+## SDK and actual object evidence
+
+Emscripten SDK 7.0.0 AMD64 image manifest
+`sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f`,
+SDK revision `777e6e5db7b4990bcaeb1b9998ed642cc84e6629`.
+The independently retrieved 591987759-byte SDK layer has SHA-256
+`f93093ffbbcb749a0b045d66d1e5e7327e1c81b1e915171aeeb655b509713795`.
+The exact source archive at that revision has SHA-256
+`80dc86d6a15382f234688fd491bd30692dc1c9f019c67563ae701176b9964d16`.
+The source selection rules in `tools/system_libs.py` (SHA-256
+`73b216379190b18c2fbf43bdc5ee56ac74fa6ac826e0fc9f0ac8db8fd08afcae`)
+were inspected as data and independently transcribed, not executed.
+Full archive input name/multiplicity matching, and actual selected-object
+DWARF source identity provide separate corroboration.
+
+| Archive | Full members | Trace members | Map members |
+| --- | ---: | ---: | ---: |
+| libc.a | 1075 | 204 | 193 |
+| libclang_rt.builtins.a | 156 | 18 | 18 |
+| libdlmalloc.a | 2 | 2 | 2 |
+| libemcc-legacysjlj.a | 7 | 5 | 3 |
+| libstubs.a | 2 | 2 | 2 |
+| Total | 1242 | 231 | 218 |
+
+All 231 selected members have an exact archive member SHA-256 and corresponding
+SDK source SHA-256 in `docs/audit/manyan-wasm-runtime-members.json`.
+230 objects have the exact matching compile unit in actual DWARF; the
+`__c_longjmp.o` assembly object has no parsed compile unit but identifies
+its exact source in the line-file table. 191 sources are in musl, 18 in
+compiler-rt and 22 in the Emscripten/allocator portion. All 231 source bytes
+independently match the pinned Emscripten source archive. The inventory
+contains the actual pre-Binaryen map membership and line-table filenames;
+it is not a final binary symbol-to-source proof.
+
+## Headers and generated JS
+
+`docs/audit/manyan-wasm-observed-headers.json` records 138 unique
+header/include paths (85 from actual object line tables, of which 18 have a
+nonzero line reference; 61 from a separate dependency-only observation of
+the two upstream Manyan TUs with the same SDK Clang and direct target/source
+flags; overlap 8). The actual upstream Manyan source revision is
+`0f482cce8e8aba5f0dd517e79735b25f690c8a8f`.
+The direct dependency-only observation does not claim to be the historical
+Emscripten driver transcript, and the object line table does not capture
+all preprocessor dependencies. The 52 installed sysroot headers have exact
+byte-matching source candidates in the SDK; 19 Clang resource headers
+independently match `clang/lib/Headers` at LLVM revision
+`84ba7b37f02df5a5567e31a1bcfa0f607e578f12`.
+All 296 directly identified Emscripten SDK source/header files match
+the upstream source archive. The cached WASI header is a modified copy:
+the named wasi-libc revision `2c2fc9a2fddd0927a66f1c142e65c8dab6f5c5d7`
+upstream header SHA-256
+`cdc5d567c1cdd274e844d480b6a9d1595e465a10605a75aacde29d255dfd7705`
+differs from the observed SDK header SHA-256
+`ed9dd6b6c20a48aab7c4d2b3eb9e2444543c49d22ae625da80532427caae964b`.
+The SDK header explicitly records the origin and CC0 dedication.
+
+`docs/audit/manyan-wasm-observed-js.json` records 19 candidate source files
+with exact SHA and distinctive named/string anchors shared with the exact
+generated JS. 131 SDK JS source files were independently compared to the
+upstream archive. These shared anchors are evidence of corresponding code
+families, not an exhaustive attribution of every generated JS byte. The
+actual package glue has no copyright/license/SPDX token; the Emscripten
+LICENSE includes the Node/Joyent MIT notice for the path code, which is
+visibly present in the exact output.
+
+## Notice corpus and test boundary
+
+`docs/audit/manyan-wasm-observed-notices.txt` is the conservative corpus,
+not yet a packaged notice. It preserves original Emscripten LICENSE and
+AUTHORS, musl COPYRIGHT, compiler-rt license, LLVM/Clang license texts
+from the exact LLVM revision, CC0 legal text, and 90 distinct observed
+source/header/JS attribution comment groups covering 118 paths. The long
+dlmalloc design comment contributes its exact author/dedication/version
+paragraph, not the unrelated design discussion. The corpus includes Sun
+Microsystems math, Arm MIT math/data, Lynn Ochs smoothsort, Ville Laurikari
+TRE sources and header (two-clause BSD), LLVM Apache-2.0 with LLVM
+exceptions, Emscripten MIT/NCSA, the allocator CC0 origin and WASI CC0 origin.
+No source notice is inferred from a basename alone.
+
+The standalone verifier compares all archive/member/source/header/JS
+hashes, exact trace/map lists (independent fixed fingerprint), actual
+DWARF line files and direct dependency paths, and the pinned corpus bytes.
+The exact SDK Clang and llvm-dwarfdump binaries are digest-pinned. Local
+verification used the verified SDK layer and both exact upstream source
+and product bytes in a network-disabled Linux user/mount namespace with
+read-only inputs and no credentials. Six independent unit/negative tests
+passed. No Manyan source or generated WASM/glue was executed. The pinned
+SDK compiler only emitted dependencies; llvm-dwarfdump only inspected objects.
+
+A later reviewed integration of this evidence into the exact hosted
+observation and package notice policy is needed. This branch does not
+change the package allowlist, existing immutable releases, or any
+production publication gate.
