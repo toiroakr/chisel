@@ -265,6 +265,8 @@ class TestPackageSbom(unittest.TestCase):
             "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
             "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
             "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
+            "licenses/zig-0.17.1-manyan-crt-stdarg.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
+            "licenses/zig-0.17.1-manyan-musl.txt",
         }
         self.assertEqual(sbom.LEGACY_COMMIT, "c548e8222a3a8477dade9e39b19cf0c8b126e331")
         self.assertEqual(sbom.LEGACY_NOTICES, legacy)
