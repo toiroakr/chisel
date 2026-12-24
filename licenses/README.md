@@ -12,7 +12,7 @@ canonical release build host: two independent Linux builds must match the
 pinned digests, and native Windows CI executes those exact artifacts.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
-- The [Zig 0.17.1 Linux x64 wheel](https://pypi.org/project/ziglang/0.17.1/#files) is pinned by [the requirements file](../scripts/zig-requirements.txt). Its library sources were compared with [the upstream tag commit](https://codeberg.org/ziglang/zig/commit/be248cc1fdc3cc654f9ec8ba68514bcb93b204fe). The [comparison](../docs/security-verification.md#zig-advisory-identities) records omitted files and empty test placeholders. Compiler binary provenance remains unverified.
+- The [Zig 0.17.1 Linux x64 wheel](https://pypi.org/project/ziglang/0.17.1/#files) is pinned by [the requirements file](https://github.com/toiroakr/chisel/blob/main/scripts/zig-requirements.txt). Its library sources were compared with [the upstream tag commit](https://codeberg.org/ziglang/zig/commit/be248cc1fdc3cc654f9ec8ba68514bcb93b204fe). The [comparison](https://github.com/toiroakr/chisel/blob/main/docs/security-verification.md#zig-advisory-identities) records omitted files and empty test placeholders. Compiler binary provenance remains unverified.
 - MinGW-w64 sources and per-file notices shipped in that wheel: `lib/libc/mingw`.
 
 ### Supplemental audit notices (Zig 0.17.1)
@@ -23,7 +23,7 @@ compiler runtime math functions. Preserve the exact version-specific
 [selected-source notices](zig-0.17.1-manyan-mingw-selected.txt),
 [musl copyright](zig-0.17.1-manyan-musl.txt), and
 [direct CRT / GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt).
-See the [link audit](../docs/manyan-windows-link-audit.md) for the observed
+See the [link audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-windows-link-audit.md) for the observed
 map symbols and outstanding header review. The extra notices are repository
 and future package evidence; the existing immutable assets are not changed.
 Do not treat these supplemental notices as proof that the entire linked/header
@@ -34,7 +34,7 @@ license audit or authorization for a new release is complete.
 The [supplemental notices](manyan-linux-runtime.txt) accompany the Linux
 Manyan 0.33.2 downloads. They include glibc 2.39 and GCC 13.3.0 license
 texts, the GCC Runtime Library Exception and both source packages' copyright
-files. The [audit](../docs/manyan-linux-runtime-audit.md) records the Ubuntu
+files. The [audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-linux-runtime-audit.md) records the Ubuntu
 snapshots and the limits of the archive matches. The texts preserve upstream
 wording, including historical version references in the packaging files.
 Applicability of exceptions and source or relinking obligations remains open.
@@ -44,7 +44,7 @@ Applicability of exceptions and source or relinking obligations remains open.
 The fixed upstream Manyan 0.33.2 npm WASM and generated JavaScript were
 reproduced in the recorded Emscripten 7.0.0 SDK image. Preserve the
 [observed attribution corpus](emscripten-7.0.0-manyan-wasm.txt) in future
-Chisel packages. The [attribution audit](../docs/manyan-wasm-attribution.md)
+Chisel packages. The [attribution audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-wasm-attribution.md)
 records exact observed archive members, source and header evidence, and
 generated-JavaScript source candidates. This is a conservative notice set,
 not proof of complete code retention or legal clearance. It does not

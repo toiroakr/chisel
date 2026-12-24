@@ -44,9 +44,8 @@ execution of PR-controlled code is used. npm scans use only the package and
 lock metadata in a clean directory, no install scripts or PR npm config, and
 the explicit public npm registry.
 
-Inlined
-runtime code and headers require separate source/notice/advisory review. Adding
-or updating a Chisel-published Windows native artifact also requires the independent
+Inlined runtime code and headers require separate source, notice and advisory
+review. Adding or updating a Chisel-published Windows native artifact also requires the independent
 builds, native execution, release digest and attestation checks described in the
 notices. For upstream Unix downloads, check the pinned upstream release identity,
 archive and extracted binary digests, applicable notices and native execution;
