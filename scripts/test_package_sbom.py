@@ -1,0 +1,331 @@
+"""Offline negative cases for the metadata binding and artifact inventory."""
+import base64
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("package_sbom", pathlib.Path(__file__).with_name("package-sbom.py"))
+sbom = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sbom)
+VERSION = "0.9.0"
+COMMIT = "a" * 40
+URL = f"https://registry.npmjs.org/@toiroakr/chisel/-/chisel-{VERSION}.tgz"
+
+
+def integrity(data):
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+def report(data):
+    subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{VERSION}", "digest": {"sha512": hashlib.sha512(data).hexdigest()}}]
+    predicates = {
+        "https://github.com/npm/attestation/tree/main/specs/publish/v0.1": {"name": "@toiroakr/chisel", "version": VERSION, "registry": "https://registry.npmjs.org"},
+        "https://slsa.dev/provenance/v1": {"buildDefinition": {
+            "externalParameters": {"workflow": {"ref": "refs/heads/main", "repository": "https://github.com/toiroakr/chisel",
+                                                 "path": ".github/workflows/release.yml"}},
+            "internalParameters": {"github": {"event_name": "push"}},
+            "resolvedDependencies": [{"uri": "git+https://github.com/toiroakr/chisel@refs/heads/main", "digest": {"gitCommit": COMMIT}}],
+        }},
+    }
+    bundles = []
+    for kind, predicate in predicates.items():
+        statement = {"predicateType": kind, "subject": subject, "predicate": predicate}
+        bundles.append({"predicateType": kind, "bundle": {"dsseEnvelope": {
+            "payload": base64.b64encode(json.dumps(statement).encode()).decode()}}})
+    return {"invalid": [], "missing": [], "verified": [{"name": "@toiroakr/chisel", "version": VERSION,
+             "registry": "https://registry.npmjs.org/", "attestationBundles": bundles}]}
+
+
+class TestPackageSbom(unittest.TestCase):
+    def setUp(self):
+        self.pkg = {"name": "@toiroakr/chisel", "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
+        self.lock = {"packages": {"": copy.deepcopy(self.pkg), "node_modules/dep": {
+            "version": "1.0.0", "license": "MIT", "optionalDependencies": {"optional": "2"}, "integrity": integrity(b"dependency")},
+            "node_modules/optional": {"version": "2.0.0", "license": "MIT", "optional": True,
+                                      "integrity": integrity(b"platform optional")},
+            "node_modules/dev": {"version": "1.0.0", "dev": True}}}
+        self.full = {"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT",
+                     "documentDescribes": ["SPDXRef-root"], "packages": [
+            {"SPDXID": "SPDXRef-root", "packageFileName": "", "name": "@toiroakr/chisel", "versionInfo": VERSION},
+            {"SPDXID": "SPDXRef-dep", "packageFileName": "node_modules/dep", "name": "dep", "versionInfo": "1.0.0",
+             "licenseDeclared": "MIT", "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(b"dependency").hexdigest()}]},
+            {"SPDXID": "SPDXRef-optional", "packageFileName": "node_modules/optional", "name": "optional",
+             "versionInfo": "2.0.0", "licenseDeclared": "MIT",
+             "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(b"platform optional").hexdigest()}]},
+            {"SPDXID": "SPDXRef-dev", "packageFileName": "node_modules/dev", "name": "dev", "versionInfo": "1.0.0"},
+        ], "relationships": [
+            {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-root"},
+            {"spdxElementId": "SPDXRef-dep", "relationshipType": "DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
+            {"spdxElementId": "SPDXRef-optional", "relationshipType": "OPTIONAL_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-dep"},
+            {"spdxElementId": "SPDXRef-dev", "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
+        ]}
+        self.files = {"package/package.json": (hashlib.sha1(b"file").hexdigest(), hashlib.sha256(b"file").hexdigest())}
+
+    def inventory(self, full=None, lock=None):
+        return sbom.spdx_document(self.full if full is None else full,
+                                  self.lock if lock is None else lock, self.pkg, self.files,
+                                  b"tarball", "chisel.tgz", URL, COMMIT)
+
+    def test_exact_registry(self):
+        registry = {"name": "@toiroakr/chisel", "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
+        self.assertEqual(sbom.verify_registry(registry, VERSION, b"bytes"), URL)
+        with self.assertRaises(ValueError):
+            sbom.verify_registry(registry, VERSION, b"changed")
+        registry["dist"]["tarball"] = "https://example.com/chisel.tgz"
+        with self.assertRaises(ValueError):
+            sbom.verify_registry(registry, VERSION, b"bytes")
+
+    def test_verified_subject_and_source(self):
+        data = b"bytes"
+        sbom.verify_report(report(data), VERSION, COMMIT, data)
+        for commit, tarball in [("b" * 40, data), (COMMIT, b"changed")]:
+            with self.assertRaises(ValueError):
+                sbom.verify_report(report(data), VERSION, commit, tarball)
+        for i in (0, 1):
+            missing = report(data)
+            missing["verified"][0]["attestationBundles"].pop(i)
+            with self.assertRaises(ValueError):
+                sbom.verify_report(missing, VERSION, COMMIT, data)
+        for key, value in [("name", "wrong"), ("version", "9.9.9")]:
+            wrong = report(data)
+            wrong["verified"][0][key] = value
+            with self.assertRaises(ValueError):
+                sbom.verify_report(wrong, VERSION, COMMIT, data)
+        for kind in ("https://example.com/publish", "https://example.com/provenance"):
+            wrong = report(data)
+            index = int(kind.endswith("provenance"))
+            wrong["verified"][0]["attestationBundles"][index]["predicateType"] = kind
+            with self.assertRaises(ValueError):
+                sbom.verify_report(wrong, VERSION, COMMIT, data)
+        failed = report(data)
+        failed["invalid"] = ["invalid"]
+        with self.assertRaises(ValueError):
+            sbom.verify_report(failed, VERSION, COMMIT, data)
+
+    def test_exact_published_manifest(self):
+        sbom.matches_metadata(self.pkg, copy.deepcopy(self.pkg))
+        for key, value in (("license", "ISC"), ("dependencies", {}), ("bin", {"chisel": "changed.js"}),
+                           ("exports", "./other.js"), ("type", "commonjs"), ("scripts", {"postinstall": "unexpected"})):
+            changed = copy.deepcopy(self.pkg)
+            changed[key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                sbom.matches_metadata(self.pkg, changed)
+
+    def test_runtime_lock_coverage(self):
+        result = self.inventory()
+        self.assertEqual([p["name"] for p in result["packages"]], ["@toiroakr/chisel", "dep", "optional"])
+        self.assertEqual(result["files"][0]["fileName"], "./package/package.json")
+        self.assertEqual(result["packages"][0]["checksums"][0]["checksumValue"], hashlib.sha256(b"tarball").hexdigest())
+        for field, value in [("name", "wrong"), ("versionInfo", "2.0.0"),
+                             ("licenseDeclared", "ISC"), ("checksums", [])]:
+            changed = copy.deepcopy(self.full)
+            changed["packages"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.inventory(full=changed)
+        for i in (1, 2):
+            missing = copy.deepcopy(self.full)
+            missing["packages"].pop(i)
+            with self.assertRaises(ValueError):
+                self.inventory(full=missing)
+        mismatch = copy.deepcopy(self.lock)
+        mismatch["packages"][""]["dependencies"] = {"dep": "^2.0.0"}
+        with self.assertRaisesRegex(ValueError, "Source lock dependencies"):
+            self.inventory(lock=mismatch)
+        missing = copy.deepcopy(self.lock)
+        del missing["packages"]["node_modules/dep"]["integrity"]
+        with self.assertRaises(ValueError):
+            self.inventory(lock=missing)
+
+    def test_runtime_graph_requires_directed_reachability_from_document_root(self):
+        # Every selected package still has an edge in this disconnected cycle.
+        cycle = copy.deepcopy(self.full)
+        cycle["relationships"][1]["relatedSpdxElement"] = "SPDXRef-optional"
+        with self.assertRaisesRegex(ValueError, "Unreachable runtime"):
+            self.inventory(full=cycle)
+        for kind in ("DEV_DEPENDENCY_OF", "OTHER"):
+            wrong = copy.deepcopy(self.full)
+            wrong["relationships"][1]["relationshipType"] = kind
+            with self.assertRaisesRegex(ValueError, "Unreachable runtime|Unsupported runtime"):
+                self.inventory(full=wrong)
+        wrong = copy.deepcopy(self.full)
+        wrong["relationships"].pop(0)
+        with self.assertRaisesRegex(ValueError, "document-to-root"):
+            self.inventory(full=wrong)
+        wrong = copy.deepcopy(self.full)
+        wrong["relationships"][0]["relatedSpdxElement"] = "SPDXRef-dep"
+        with self.assertRaisesRegex(ValueError, "document-to-root"):
+            self.inventory(full=wrong)
+        forward = copy.deepcopy(self.full)
+        forward["relationships"][1] = {"spdxElementId": "SPDXRef-root",
+                                      "relationshipType": "DEPENDS_ON",
+                                      "relatedSpdxElement": "SPDXRef-dep"}
+        self.inventory(full=forward)
+
+    def test_reachable_but_wrong_graph(self):
+        # Each mutation still leaves all package IDs reachable from the root.
+        for change in ("reparent", "extra", "wrong-kind", "duplicate"):
+            full = copy.deepcopy(self.full)
+            edges = full["relationships"]
+            if change == "reparent":
+                edges[2]["relatedSpdxElement"] = "SPDXRef-root"
+            elif change == "extra":
+                edges.append({**edges[2], "relatedSpdxElement": "SPDXRef-root"})
+            elif change == "wrong-kind":
+                edges[2]["relationshipType"] = "DEPENDENCY_OF"
+            else:
+                edges.append(edges[2])
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "lock edge"):
+                self.inventory(full=full)
+        lock = copy.deepcopy(self.lock)
+        lock["packages"]["node_modules/dep"]["dependencies"] = {"unresolved": "1"}
+        with self.assertRaisesRegex(ValueError, "Missing required"):
+            self.inventory(lock=lock)
+
+    def test_all_hoisted_peer_edges_are_required_even_if_already_reachable(self):
+        lock = copy.deepcopy(self.lock)
+        lock["packages"]["node_modules/optional"]["peerDependencies"] = {"dep": "1", "absent": "1"}
+        lock["packages"]["node_modules/optional"]["peerDependenciesMeta"] = {"absent": {"optional": True}}
+        with self.assertRaisesRegex(ValueError, "lock edge"):
+            self.inventory(lock=lock)
+        full = copy.deepcopy(self.full)
+        full["relationships"].append({"spdxElementId": "SPDXRef-dep", "relationshipType": "PREREQUISITE_FOR",
+                                      "relatedSpdxElement": "SPDXRef-optional"})
+        self.inventory(full=full, lock=lock)
+        lock["packages"]["node_modules/optional"]["peerDependenciesMeta"]["dep"] = {"optional": True}
+        full["relationships"][-1]["relationshipType"] = "DEPENDENCY_OF"
+        result = self.inventory(full=full, lock=lock)
+        self.assertIn({**full["relationships"][-1], "relationshipType": "OPTIONAL_DEPENDENCY_OF"},
+                      result["relationships"])
+
+    def test_collapsed_duplicate_lock_paths_fail_closed(self):
+        duplicate = copy.deepcopy(self.lock)
+        duplicate["packages"]["node_modules/optional/node_modules/dep"] = copy.deepcopy(
+            duplicate["packages"]["node_modules/dep"])
+        with self.assertRaisesRegex(ValueError, "npm SPDX may collapse identical name/version paths"):
+            self.inventory(lock=duplicate)
+        full = copy.deepcopy(self.full)
+        distinct = copy.deepcopy(full["packages"][1])
+        distinct.update(SPDXID="SPDXRef-nested-dep", packageFileName="node_modules/optional/node_modules/dep")
+        duplicate["packages"]["node_modules/optional"]["dependencies"] = {"dep": "1"}
+        full["packages"].append(distinct)
+        full["relationships"].append({"spdxElementId": "SPDXRef-optional",
+                                      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+                                      "relatedSpdxElement": "SPDXRef-nested-dep"})
+        full["relationships"].append({"spdxElementId": "SPDXRef-nested-dep",
+                                      "relationshipType": "DEPENDENCY_OF",
+                                      "relatedSpdxElement": "SPDXRef-optional"})
+        result = self.inventory(full=full, lock=duplicate)
+        self.assertIn("node_modules/optional/node_modules/dep",
+                      [p["packageFileName"] for p in result["packages"]])
+        distinct["SPDXID"] = "SPDXRef-dep"
+        with self.assertRaisesRegex(ValueError, "Ambiguous runtime SPDX IDs"):
+            self.inventory(full=full, lock=duplicate)
+
+    def test_signed_predicate_binding(self):
+        expected = self.inventory()
+        subject_sha = hashlib.sha256(b"tarball").hexdigest()
+        statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
+                     "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
+        result = [{"verificationResult": {"statement": statement}}]
+        sbom.verify_predicate(result, expected, subject_sha)
+        for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
+            statement = result[0]["verificationResult"]["statement"]
+            wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
+            with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
+                sbom.verify_predicate(wrong, expected, subject_sha)
+        for mutation in ("predicate", "type", "digest", "unverified", "empty"):
+            actual = copy.deepcopy(result)
+            actual_statement = actual[0]["verificationResult"]["statement"]
+            if mutation == "predicate":
+                actual_statement["predicate"]["packages"][0]["name"] = "unexpected"
+            elif mutation == "type":
+                actual_statement["predicateType"] = "https://example.com"
+            elif mutation == "digest":
+                actual_statement["subject"][0]["digest"]["sha256"] = "f" * 64
+            elif mutation == "unverified":
+                actual = [{"statement": actual_statement}]
+            else:
+                actual = []
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                sbom.verify_predicate(actual, expected, subject_sha)
+
+    def test_notices_must_match_every_tagged_file(self):
+        legacy = {
+            "licenses/README.md", "licenses/manyan.txt", "licenses/mingw-w64.txt", "licenses/z3.txt",
+            "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt", "licenses/zig-libunwind.txt",
+            "licenses/zig.txt",
+        }
+        required = legacy | {
+            "LICENSE", "licenses/z3-windows-source.txt", "licenses/zig-libcxx-ryu.txt",
+            "licenses/zig-libcxx-unicode.txt", "licenses/zig-mingw-pthread.txt",
+            "licenses/zig-mingw-stdarg.txt", "licenses/zig-windows-runtime.txt",
+            "licenses/zig-0.17.1-manyan-crt-stdarg.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
+            "licenses/zig-0.17.1-manyan-musl.txt",
+        }
+        self.assertEqual(sbom.LEGACY_COMMIT, "c548e8222a3a8477dade9e39b19cf0c8b126e331")
+        self.assertEqual(sbom.LEGACY_NOTICES, legacy)
+        self.assertEqual(sbom.REQUIRED_NOTICES, required)
+        notices = {name: "1" * 64 for name in required}
+        notices["licenses/new-release-only.txt"] = "2" * 64
+        files = {**self.files, **{"package/" + name: ("", value) for name, value in notices.items()}}
+        sbom.verify_notices(files, notices, COMMIT)
+        for name in notices:
+            path = "package/" + name
+            for variant in (None, ("", "0" * 64)):
+                with self.subTest(path=path, variant=variant), self.assertRaises(ValueError):
+                    altered = dict(files)
+                    if variant is None:
+                        del altered[path]
+                    else:
+                        altered[path] = variant
+                    sbom.verify_notices(altered, notices, COMMIT)
+        for name in required:
+            with self.subTest(missing_source=name), self.assertRaises(ValueError):
+                sbom.verify_notices({k: v for k, v in files.items() if k != "package/" + name},
+                                    {k: v for k, v in notices.items() if k != name}, COMMIT)
+        with self.assertRaises(ValueError):
+            sbom.verify_notices({**files, "package/licenses/extra.txt": ("", "a" * 64)}, notices, COMMIT)
+        old = {k: v for k, v in notices.items() if k in legacy}
+        legacy_files = {"package/" + k: ("", v) for k, v in old.items()}
+        sbom.verify_notices(legacy_files, old, sbom.LEGACY_COMMIT)
+        with self.assertRaises(ValueError):
+            sbom.verify_notices(legacy_files, old, COMMIT)
+        with self.assertRaises(ValueError):
+            sbom.verify_notices({}, {}, sbom.LEGACY_COMMIT)
+
+    def test_tar_member_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "package.tgz"
+            def write(extra=None):
+                with tarfile.open(path, "w:gz") as tar:
+                    data = json.dumps(self.pkg).encode()
+                    header = tarfile.TarInfo("package/package.json")
+                    header.size = len(data)
+                    tar.addfile(header, io.BytesIO(data))
+                    if extra is not None:
+                        tar.addfile(extra)
+            write()
+            metadata, files = sbom.inspect_tarball(path)
+            self.assertEqual(metadata, self.pkg)
+            self.assertEqual(set(files), {"package/package.json"})
+            for name in ("../escape", "package/../escape", "package/package.json"):
+                with self.subTest(name=name):
+                    write(tarfile.TarInfo(name))
+                    with self.assertRaises(ValueError):
+                        sbom.inspect_tarball(path)
+            link = tarfile.TarInfo("package/link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../../outside"
+            write(link)
+            with self.assertRaises(ValueError):
+                sbom.inspect_tarball(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

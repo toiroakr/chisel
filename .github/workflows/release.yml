@@ -29,6 +29,8 @@ jobs:
     # Keep room for release discovery, installation, and Changesets as well.
     timeout-minutes: 40
     environment: release
+    outputs:
+      verified_package_tag: ${{ steps.preverified-tag.outputs.tag || steps.postverified-tag.outputs.tag }}
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
       pull-requests: write # changesets/action opens/updates the release PR
@@ -71,10 +73,15 @@ jobs:
       # Verify the already-published main version before that can happen.
       - name: Verify the existing immutable package release before versioning
         if: steps.package-release.outputs.present == 'true'
+        id: preverified-tag
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.package-release.outputs.tag }}
-        run: bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"
+        run: |
+          bash scripts/verify-immutable-package-release.sh "$RELEASE_TAG"
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          fi
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -92,6 +99,12 @@ jobs:
           gh api -H 'X-GitHub-Api-Version: 2026-03-10' "repos/$GITHUB_REPOSITORY/immutable-releases" | python -c 'import json,sys; sys.exit(json.load(sys.stdin).get("enabled") is not True)'
       - name: Install dependencies
         run: npm ci
+      - name: Compare packed notices with the exact checkout
+        run: |
+          set -euo pipefail
+          directory="$(mktemp -d)"
+          npm pack --offline --ignore-scripts --pack-destination "$directory"
+          python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
       - name: Create Release PR or Publish
         id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
@@ -107,7 +120,9 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
       - name: Verify the immutable package release if present
+        id: postverified-tag
         env:
+          MAIN_TAG: ${{ steps.package-release.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           PACKAGE_PUBLISHED: ${{ steps.changesets.outputs.published }}
         run: |
@@ -116,7 +131,11 @@ jobs:
           for lookup in {1..12}; do
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/package-releases.json"
             if python scripts/package-release-state.py "$tag" "$RUNNER_TEMP/package-releases.json"; then
-              exec bash scripts/verify-immutable-package-release.sh "$tag"
+              bash scripts/verify-immutable-package-release.sh "$tag"
+              if [ "$tag" = "$MAIN_TAG" ] && [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              fi
+              exit 0
             else
               status=$?
               if [ "$status" -ne 10 ]; then exit "$status"; fi
@@ -136,3 +155,12 @@ jobs:
             fi
           done
           exit 1
+
+  package-sbom:
+    needs: release
+    if: needs.release.outputs.verified_package_tag != ''
+    uses: ./.github/workflows/attest-package-sbom.yml
+    permissions:
+      contents: read
+      attestations: write # issue the SPDX predicate
+      id-token: write # sign using GitHub Actions OIDC identity
