@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/z3-windows-link-audit.yml"
+      - "scripts/pe_runtime.py"
       - "scripts/z3_link_audit.py"
       - "scripts/z3-link-audit-pins.json"
       - "docs/audit/windows-z3-observed-header-comments.json"
@@ -25,6 +26,7 @@ on:
     paths:
       - ".github/workflows/z3-windows-link-audit.yml"
       - ".github/workflows/publish-z3-windows.yml"
+      - "scripts/pe_runtime.py"
       - "scripts/z3_link_audit.py"
       - "scripts/z3-link-audit-pins.json"
       - "docs/audit/windows-z3-observed-header-comments.json"
