@@ -236,6 +236,7 @@ class LinkAuditTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(b.fetch_source(*args), b"source")
             wait.assert_called_once_with(12)
+            self.assertEqual(get.call_args_list[0], get.call_args_list[1])
             self.assertEqual(get.call_count, 2)
         with patch.object(b.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong")) as get:
             with self.assertRaisesRegex(RuntimeError, "checksum"):
@@ -245,8 +246,9 @@ class LinkAuditTests(unittest.TestCase):
     def test_manyan_source_unavailable_retries_once_and_checks_replacement(self):
         b = self.load_builder()
         args = ("a" * 40, "manyan.c", b.digest(b"source"))
-        for payload in (b"wrong", b"source"):
-            error = urllib.error.HTTPError("url", 503, "Backend.max_conn reached", {}, io.BytesIO())
+        for payload, headers, delay in ((b"wrong", {}, 30), (b"wrong", {"Retry-After": "43"}, 43),
+                                        (b"source", {"Retry-After": "0"}, 5)):
+            error = urllib.error.HTTPError("url", 503, "Backend.max_conn reached", headers, io.BytesIO())
             with patch.object(b.urllib.request, "urlopen", side_effect=[error, io.BytesIO(payload)]) as get, \
                     patch.object(b.time, "sleep") as wait:
                 if payload == b"wrong":
@@ -254,9 +256,13 @@ class LinkAuditTests(unittest.TestCase):
                         b.fetch_source(*args)
                 else:
                     self.assertEqual(b.fetch_source(*args), payload)
-                wait.assert_called_once_with(30)
+                wait.assert_called_once_with(delay)
                 self.assertEqual(get.call_count, 2)
-                self.assertEqual(get.call_args_list[0], get.call_args_list[1])
+                raw, fallback = (call.args[0] for call in get.call_args_list)
+                self.assertEqual(raw, f"https://raw.githubusercontent.com/soasme/manyan/{args[0]}/manyan.c")
+                self.assertEqual(fallback.full_url,
+                                 f"https://api.github.com/repos/soasme/manyan/contents/manyan.c?ref={args[0]}")
+                self.assertEqual(fallback.headers, {"Accept": "application/vnd.github.raw+json"})
 
     def test_source_throttling_respects_long_waits_and_stops_on_repeated_failure(self):
         b = self.load_builder()

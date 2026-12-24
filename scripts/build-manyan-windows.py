@@ -58,6 +58,11 @@ def fetch_source(commit, name, expected):
             error.close()
             if error.code not in (429, 503) or attempt or len(delay) > 3 or not delay.isdecimal() or int(delay) > 60:
                 raise
+            if error.code == 503:
+                delay = max(5, int(delay))
+                url = urllib.request.Request(
+                    f'https://api.github.com/repos/soasme/manyan/contents/{name}?ref={commit}',
+                    headers={'Accept': 'application/vnd.github.raw+json'})
             print(f'Manyan source returned HTTP {error.code}. Waiting {delay}s before one retry.', file=sys.stderr)
             time.sleep(int(delay))
     if digest(content) != expected:
