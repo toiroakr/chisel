@@ -252,3 +252,52 @@ The regression test compares all six grants and disclaimers with the text
 already present in the candidate, allowing comment decoration and whitespace.
 The comparison establishes text coverage only. It gives no basis for
 attributing the intrinsics to the pthread authors.
+
+### Compare the combined build with the unmodified toolchain
+
+The read-only combined job first verifies the source and notice pins in its
+clean wheel. Before restoring the wheel, it checks the two changed files
+against the [historical combined run](https://github.com/toiroakr/chisel/actions/runs/51533251319).
+It requires 173 cache records for the 72-byte MSXML replacement and 417
+for the 2,497-byte LLVM replacement at the Windows stdarg path. Each
+replacement must appear exactly once per matching manifest. The raw
+cache archive must pair both stdarg paths in each of those 417 manifests
+and match the reviewed sizes, prefix IDs and Zig cache fingerprints.
+The archive contains one empty entry and 1,209 nonempty manifests for x64
+or 1,109 for ARM64. The digest covers all compilation records, including
+the compiler runtime. It preserves the first input, the sorted
+remaining dependencies and the multiplicity of each compilation record.
+Only inode numbers and timestamps are excluded from these records. The
+remaining 18,098 library files must stay identical. The two single-header
+controls retain their separate observations.
+
+The job checks each of the 904 Ninja targets against the
+[combined build](https://github.com/toiroakr/chisel/actions/runs/51607046865).
+It normalizes only the Zig, pinned Z3 source and generated build roots,
+rejects external paths and hashes each target's sorted dependency list.
+This binds the input paths independently of build order and timestamps.
+
+For the Zig header inventory the job changes only the two
+digest and size pairs in a copy of the observed inventory back to their
+original values. The result must match the original per-architecture
+fingerprint. The expected comment index drops the two original Windows
+stdarg comments and adds the Windows path to the existing LLVM stdarg
+comment. This gives 175 expected blocks on x64 and 43 on ARM64. Any other
+change, including a change in transitive headers, requires investigation.
+
+For each architecture, check the successful job and the exact checkout in
+`observation.json`. The artifact includes `combined-headers.json`,
+`combined-comments.json` and an unsigned, schema-checked `combined.spdx.json`
+in the `z3-combined-audit` namespace. In the Zig package's JSON comment,
+`originalWheelSourceSha256` describes the unmodified wheel and
+`combinedHeaderAudit` records the two substitutions, canonical header and
+comment fingerprints, and digests of the raw Ninja dependencies, compressed
+cache manifests and observation. The separate static runtime package
+refers to the original link replay for the byte-identical executable.
+Failed jobs retain diagnostics that may be incomplete or unvalidated.
+
+This audit leaves the publication workflow, required native tests,
+production build inputs and all thirteen candidate notices unchanged.
+It grants no release authorization. Adoption of the changed inputs would
+require independent clean candidate builds, review of the new evidence,
+native execution, and the existing signed and immutable release checks.
