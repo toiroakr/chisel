@@ -88,6 +88,22 @@
     },
     "zigLicenseSha256": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177"
   },
+  "runtimeRanges": {
+    "arm64": {
+      "bytes": 50400,
+      "exceptionRecords": 1494,
+      "matchedStarts": 70,
+      "sha256": "fd2ae9ec4a18ff287744e042396c03d5d35b735cf601fdf2c3c47072d9187a8d",
+      "textStarts": 122
+    },
+    "x64": {
+      "bytes": 55557,
+      "exceptionRecords": 1670,
+      "matchedStarts": 98,
+      "sha256": "6d0b03b42b5de4d588a33c9598a6ea8995364fc420796ab4832050d891623823",
+      "textStarts": 192
+    }
+  },
   "targets": {
     "arm64": {
       "compiler_rt.lib(compiler_rt_zcu.obj)": {

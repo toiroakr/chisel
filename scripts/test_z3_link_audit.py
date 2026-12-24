@@ -10,6 +10,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+import pe_runtime
 import z3_link_audit as audit
 
 
@@ -64,7 +65,7 @@ class AuditTests(unittest.TestCase):
 
     def test_arm64_lengths_use_words_in_both_encodings(self):
         image = self.unwind_image("arm64", [4096, 13, 4108, 8448])
-        self.assertEqual(audit.unwind_ends(image, "arm64"), {4096: 4108, 4108: 4128})
+        self.assertEqual(pe_runtime.unwind_ends(image, "arm64"), {4096: 4108, 4108: 4128})
 
     def test_reject_bad_unwind_tables_and_non_file_backed_text(self):
         for arch, records in [
@@ -74,12 +75,12 @@ class AuditTests(unittest.TestCase):
             ("x64", [4096, 4112, 8448, 4111, 4113, 8448]), ("x64", [8192, 8200, 8448]),
         ]:
             with self.subTest(records=records), self.assertRaises(RuntimeError):
-                audit.unwind_ends(self.unwind_image(arch, records), arch)
+                pe_runtime.unwind_ends(self.unwind_image(arch, records), arch)
         for offset, value in [(196, 3), (224, 8700), (228, 0), (364, 0), (1280, 1 << 18)]:
             image = self.unwind_image("arm64", [4096, 8448])
             struct.pack_into("<I", image, offset, value)
             with self.subTest(offset=offset), self.assertRaises(RuntimeError):
-                audit.unwind_ends(image, "arm64")
+                pe_runtime.unwind_ends(image, "arm64")
 
     def test_direct_crt_requires_one_executable_file_backed_entry_matching_both_headers_and_map(self):
         image = bytearray(1024)

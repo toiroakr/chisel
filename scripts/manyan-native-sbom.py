@@ -16,7 +16,7 @@ import stat
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCOPE = ("Observed exact-byte relink, selected static archive members, direct CRT "
-         "and Zig runtime map records. Source hash inventory is conservative; "
+         "and Zig runtime map records. Unwind ranges cover exact starts only. Source hash inventory is conservative; "
          "it does not prove every listed source survives or all inline/header "
          "attribution is covered. License conclusions are not asserted.")
 
@@ -37,6 +37,17 @@ def package(identifier, name, version, comment, declared="NOASSERTION", checksum
     return result
 
 
+def runtime_ranges(binary, arch, members, link_map):
+    import pe_runtime
+
+    selected = {key.removesuffix(")").replace(".lib(", ":") for key in members
+                if key.startswith("libmingw32.lib(")}
+    selected.update(("crt2.obj", "zigc:zigc_zcu.obj", "compiler_rt:compiler_rt_zcu.obj"))
+    marker = re.compile(r"(?:^|\s)(?:libmingw32:|compiler_rt:|zigc:|crt2\.obj\b)", re.I)
+    rows = pe_runtime.map_rows(binary, arch, link_map, marker, selected)
+    return pe_runtime.runtime_ranges(binary, arch, rows)
+
+
 def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, fingerprint):
     expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
     expected_runtime = inventory["runtime"]["mapSymbols"][arch]
@@ -49,6 +60,9 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
             or fingerprint(link_map.decode()) != expected_runtime
             or mingw_map(binary, arch, expected, link_map.decode()) != inventory["mingwMap"][arch]):
         raise ValueError("Binary, selected archive evidence or runtime map does not match audited pins")
+    summary, _ = runtime_ranges(binary, arch, expected, link_map.decode())
+    if summary != inventory["runtimeRanges"][arch]:
+        raise ValueError("Unwind intervals differ from the reviewed runtime evidence")
 
 
 def pe_layout(binary, machine):
@@ -180,9 +194,10 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
     relations.extend({"spdxElementId": "SPDXRef-Binary", "relationshipType": "DYNAMIC_LINK", "relatedSpdxElement": p["SPDXID"]}
                      for p in external)
     mingw_summary = inventory["mingwMap"][arch]
-    audit = {"headerSupplement": supplement, "mingwMap": mingw_summary,
+    ranges = inventory["runtimeRanges"][arch]
+    audit = {"headerSupplement": supplement, "mingwMap": mingw_summary, "runtimeRanges": ranges,
              "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
-    identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary},
+    identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary, "runtimeRanges": ranges},
                                  sort_keys=True).encode())
     return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
             "name": target["name"] + " observed native inventory",

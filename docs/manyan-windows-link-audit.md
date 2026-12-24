@@ -80,6 +80,36 @@ Use integers for addresses and offsets and JSON `null` for a zero-filled
 location. Hash the UTF-8 bytes of Python
 `json.dumps(sorted(rows), separators=(",", ":"))` with SHA-256.
 
+## Runtime ranges in the Windows binaries
+
+Both build replicas must reproduce the same ranges as the released
+executables. The audit groups selected MinGW, direct CRT, Zig c and
+compiler runtime text labels by address. It uses the
+[same unwind rules as the Z3 audit](z3-native-sbom.md#runtime-byte-ranges-with-unwind-metadata)
+to hash only file-backed intervals whose first byte has a matching label.
+
+| Target | Exception records | Distinct runtime text addresses | MinGW matches | Direct CRT matches | Matched bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 1,670 | 192 | 91 | 7 | 55,557 |
+| ARM64 | 1,494 | 122 | 69 | 1 | 50,400 |
+
+These counts were reproduced from both maps in
+[51645361016](https://github.com/toiroakr/chisel/actions/runs/51645361016),
+[51647444356](https://github.com/toiroakr/chisel/actions/runs/51647444356),
+[51649586318](https://github.com/toiroakr/chisel/actions/runs/51649586318)
+and [51651180446](https://github.com/toiroakr/chisel/actions/runs/51651180446).
+No Zig c or compiler runtime label matched an exception record start.
+That leaves those byte extents unknown. In particular, the musl source
+and notice inventory still applies to the audit.
+
+To reconstruct the `runtimeRanges` summary in a new SPDX document,
+use the matching replica's `link.map` and the exact executable with
+`runtime_ranges` in `scripts/manyan-native-sbom.py`. Pass the binary bytes, architecture,
+architecture’s `targets` entry from the link inventory and decoded map
+in that order. The second return value gives the intervals
+in the order used for the digest. These observations preserve aliases and
+do not settle source attribution for inlined or shared code.
+
 ## Direct CRT and Zig runtime evidence
 
 The second fresh hash-pinned build/relink observed the same exact binary
