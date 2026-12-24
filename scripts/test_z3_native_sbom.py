@@ -114,6 +114,25 @@ class NativeSBOM(unittest.TestCase):
                         with self.subTest(imports=imports), self.assertRaisesRegex(ValueError, "unexpected system DLL"):
                             sbom.document(binary, arch, imports, *args[3:])
 
+    def test_verified_spdx_distinguishes_boolean_from_number(self):
+        sha = "a" * 64
+
+        def verified(predicate):
+            return {"verificationResult": {"statement": {
+                "predicateType": "https://spdx.dev/Document/v2.3",
+                "subject": [{"digest": {"sha256": sha}}], "predicate": predicate}}}
+
+        for flag in (True, False):
+            expected = {"spdxVersion": "SPDX-2.3", "packages": [{"filesAnalyzed": flag}]}
+            reordered = {"packages": expected["packages"], "spdxVersion": "SPDX-2.3"}
+            sbom.verify_predicate([verified(reordered)], expected, sha)
+            wrong = {**expected, "packages": [{"filesAnalyzed": int(flag)}]}
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                sbom.verify_predicate([verified(wrong)], expected, sha)
+        for invalid in (None, {}, {"spdxVersion": "SPDX-2.2"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                sbom.verify_predicate([verified(invalid)], invalid, sha)
+
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
         sha = "a"*64

@@ -119,19 +119,24 @@ def generate(candidate, out, commit):
 
 
 def verify_predicate(results, expected, subject_sha):
+    """Bind successful gh verification output to the exact local SPDX document."""
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
         raise ValueError("Invalid verified attestation result")
+    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Invalid expected SPDX document")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     for result in results:
-        if not isinstance(result, dict):
+        verified = result.get("verificationResult") if isinstance(result, dict) else None
+        statement = verified.get("statement") if isinstance(verified, dict) else None
+        if not isinstance(statement, dict):
             continue
-        statement = result.get("verificationResult", {}).get("statement", {})
-        subjects = statement.get("subject", [])
+        subjects = statement.get("subject")
         if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
-                and statement.get("predicate") == expected
+                and canonical(statement.get("predicate")) == canonical(expected)
                 and isinstance(subjects, list)
                 and len(subjects) == 1
-                and isinstance(subjects[0], dict)
-                and subjects[0].get("digest", {}).get("sha256") == subject_sha):
+                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
+                and subjects[0]["digest"].get("sha256") == subject_sha):
             return
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 

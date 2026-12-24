@@ -234,6 +234,11 @@ class TestPackageSbom(unittest.TestCase):
                      "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
         sbom.verify_predicate(result, expected, subject_sha)
+        for extra_digest in (subject_sha, "b" * 64):
+            extra = {"name": "other.tgz", "digest": {"sha256": extra_digest}}
+            mixed = {**statement, "subject": [*statement["subject"], extra]}
+            with self.subTest(extra_digest=extra_digest), self.assertRaises(ValueError):
+                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha)
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
