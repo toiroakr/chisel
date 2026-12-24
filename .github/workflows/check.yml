@@ -307,10 +307,16 @@ jobs:
           node-version: "26.15.0"
       - run: npm ci
       - name: Apply changesets
+        env:
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' }}
         run: |
           if [ -z "$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md)" ]; then
             echo "No changesets to validate"
             exit 0
+          fi
+          if [[ "$RELEASE_PR" == true ]]; then
+            echo "::error::This release PR leaves pending changesets. Wait for updated release metadata."
+            exit 1
           fi
           npm run version-packages
 

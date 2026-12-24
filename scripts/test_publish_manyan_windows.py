@@ -156,6 +156,44 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Stale release PR"):
                 release_pr.verify_notes("parent", "version", "main")
 
+    def test_old_version_merge_cannot_skip_an_unpublished_version_with_pending_notes(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/release.yml").read_text()
+        step = workflow.split("        id: changesets", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("VERIFIED_TAG: ${{ steps.preverified-tag.outputs.tag }}", step)
+        self.assertIn("CURRENT_TAG: ${{ steps.package-release.outputs.tag }}", step)
+        self.assertIn("publish-script: bash scripts/publish-ci.sh", step)
+        script = root / "scripts/version-release-pr.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            guard = pathlib.Path(tmp) / "calls"
+            for tag in ("", "v0.9.4", "invalid"):
+                env = {"VERIFIED_TAG": tag, "CURRENT_TAG": "v0.9.5", "TRACE": str(guard)}
+                result = subprocess.run(["bash", "-c", 'npm() { touch "$TRACE"; }; source "$1"', "test", script],
+                                        env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"unverified", result.stderr)
+                self.assertFalse(guard.exists())
+
+    def test_release_pr_merge_with_an_extra_note_stops_before_versioning(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/check.yml").read_text()
+        step = workflow.split("      - name: Apply changesets", 1)[1].split("  lean:", 1)[0]
+        self.assertIn("github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main'", step)
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("notes")
+            (notes / "additional.md").write_text("pending")
+            for release, expected in (("true", 1), ("false", 0)):
+                result = subprocess.run(["bash", "-ec", "npm() { echo version; }\n" + script],
+                                        cwd=tmp, env={"RELEASE_PR": release}, capture_output=True)
+                self.assertEqual(result.returncode, expected)
+                self.assertEqual(b"version" in result.stdout, release == "false")
+            (notes / "additional.md").unlink()
+            result = subprocess.run(["bash", "-ec", script], cwd=tmp, env={"RELEASE_PR": "true"}, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")
         workflow = (script.parents[1] / ".github/workflows/release.yml").read_text()
@@ -178,7 +216,8 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             sha = "a" * 40
             for updated in (sha, "b" * 40, ""):
                 state.write_text(sha)
-                env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": sha, "REF": str(state), "NEW_SHA": updated}
+                env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": sha, "REF": str(state), "NEW_SHA": updated,
+                       "VERIFIED_TAG": "v0.9.4", "CURRENT_TAG": "v0.9.4"}
                 result = subprocess.run(["bash", "-c", mocks, "test", str(script)], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, sha == updated, updated)
                 self.assertEqual(state.read_text().strip(), updated)

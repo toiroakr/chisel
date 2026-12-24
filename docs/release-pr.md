@@ -28,3 +28,20 @@ reported PR before merging. A failed release run is not a publication receipt.
 The workflow only reports duplicates. GitHub's PR state update does not
 take an expected head SHA, so a branch update between inspection and an
 automatic close could otherwise discard a legitimate release PR.
+
+## Pending notes on a release merge
+
+The required changeset job checks the simulated merge for pending notes
+on a release PR. Before merging, also compare the notes on current main
+with the release PR's parent in case main advanced after that check.
+If a stale version PR nevertheless lands with new notes, Changesets can
+select version generation instead of publication. The version script
+requires the current package tag to have passed immutable release
+verification before it can generate another version.
+
+If this guard stops a release, inspect npm and GitHub for the current
+version first. Preserve the unconsumed notes. When the current version
+has never been published, separate the pending notes in a reviewed fix
+so that the intended version publishes first. Restore the pending notes
+after verifying that publication. Resolve any partial publication before
+proceeding. Never change the contents of a published version.
