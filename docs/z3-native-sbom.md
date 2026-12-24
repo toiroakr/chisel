@@ -172,9 +172,53 @@ The three corresponding source IDLs (`msxml.idl`, `xmldom.idl`, `xmldso.idl`)
 from the [MinGW-w64 v12.0.0 source commit](https://github.com/mingw-w64/mingw-w64/tree/819a6ec2ea87c19814b287e21d65e0dc7f05abba/mingw-w64-headers/include)
 have copyright and LGPL-2.1-or-later statements. The independently obtained
 v11.0.0 and v13.0.0 IDL bytes also match those three files. Their combined
-35 distinct GUIDs exactly match the generated header. This is a source
-lineage observation, not proof of the exact generation commit or a
-determination of which terms apply to the resulting executable.
+35 distinct GUIDs exactly match the generated header.
+
+### Reproducing the MSXML header
+
+The [Zig import](https://github.com/ziglang/zig/commit/0979e56bd284adf161e1765200785a376fd7bb53)
+identifies [MinGW-w64 38c8142f](https://github.com/mingw-w64/mingw-w64/tree/38c8142f660b6ba11e7c408f2de1e9f8bfaf839e).
+At that revision the last change to `msxml.h` was
+[the April 2025 regeneration](https://github.com/mingw-w64/mingw-w64/commit/cd0300c4993c18c0eeaac17aeed7da1b870e51bf).
+All four copies match byte for byte, including the one in
+[Zig 0.15.2](https://github.com/ziglang/zig/blob/e4cbd752c8c05f131051f8c873cff7823177d7d3/lib/libc/include/any-windows-any/msxml.h).
+
+An offline run on macOS ARM64 reproduced those 436,210 bytes. To repeat the
+experiment, use the April commit for both WIDL and the input tree.
+
+1. Build `mingw-w64-tools/widl` out of tree with
+   `configure --target=x86_64-w64-mingw32` and `make`. Check that
+   `widl -V` reports version 10.4.
+2. Configure `mingw-w64-headers` separately with
+   `--host=x86_64-w64-mingw32 --with-default-msvcrt=ucrt`.
+   From its build directory take `crt/_mingw.h`. The substitutions for
+   `DEFAULT_MSVCRT_VERSION` and `DEFAULT_WIN32_WINNT` are `0xE00` and `0xa00`.
+3. In an empty directory place that file and the other 20 files listed
+   in the [input manifest](audit/windows-z3-widl-inputs.sha256), keeping
+   paths relative to `mingw-w64-headers`. Take those 20 files from source.
+   Keep the existing generated header outside this directory.
+4. Set `CHISEL` to the repository root and `WIDL` to the built executable.
+   Run the following commands from the directory containing the 21 inputs.
+
+```sh
+shasum -a 256 -c "$CHISEL/docs/audit/windows-z3-widl-inputs.sha256"
+"$WIDL" --nostdinc -DBOOL=WINBOOL -Iinclude -Icrt -h -o msxml.h include/msxml.idl
+shasum -a 256 msxml.h
+```
+
+The 20 source inputs also match the May snapshot. Its `_mingw.h.in` differs
+under `#ifndef __WIDL__`. Applying the same substitutions to that template
+and repeating the run produced the same header.
+
+Removing any one input failed generation. Replacing one file at a time
+with an empty file failed in 11 cases, changed the output for the three
+MSXML IDLs and left it unchanged for seven inputs, including
+`include/msxml2did.h`. That file credits Vijay Kiran Kamuju and Alistair
+Leslie-Hughes. The [notice supplement](../licenses/zig-0.15.2-z3-header-notices.txt)
+preserves all four LGPL input comments, the LGPL 2.1 text and the shared
+disclaimers. The experiment establishes a reproducible source path. It
+cannot determine which expressions survived compilation into Z3 or which
+terms apply to the executable.
 
 The old exact candidate ZIP and both real maps were checked: none of the
 35 complete GUID byte patterns (little/big endian) or ASCII GUID strings,

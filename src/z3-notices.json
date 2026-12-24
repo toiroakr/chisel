@@ -22,8 +22,8 @@
     {
       "source": "licenses/zig-0.15.2-z3-header-notices.txt",
       "cacheName": "zig-0.15.2-z3-header-notices.txt",
-      "size": 9597,
-      "sha256": "517bbbec3ca329cb407cb0a63d703a6c770b3a9ec25a65359812e7a140694dc5"
+      "size": 41202,
+      "sha256": "fade86d06627449e5f6cf3773931f7a4c76c8eab2276c51374333ee2ef7166f9"
     },
     {
       "source": "licenses/zig-libcxx-ryu.txt",

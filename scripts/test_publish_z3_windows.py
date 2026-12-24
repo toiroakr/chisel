@@ -285,6 +285,25 @@ class NoticeTests(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
                 self.assertIn(("lib/" + path + "\n" + matches[0] + "\n").encode(), supplement)
 
+    def test_msxml_generation_input_attributions(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        supplement = (root / "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
+        for name, expected in (
+            ("include/msxml.idl", "19ac3b303c49f316f5521de6607e4f3fae647762522f8f4a11bd23ed3258ab51"),
+            ("include/msxml2did.h", "161cdd2843dba90571bf14b2e2981d85a81dc241cfd9d2fc05755f7d09fa0ab2"),
+            ("include/xmldom.idl", "8e1e1311f73d95f35a9d8d6dbf651cd775311238694951c57edca0c4fd343188"),
+            ("include/xmldso.idl", "06b7ac95c011ad0c2afbdcb3a0ce884bf8c98679cc73c899a88228fa103c6a82"),
+            ("LGPL-2.1", "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"),
+        ):
+            with self.subTest(name=name):
+                start = f"--- BEGIN WIDL input notice {name} ---\n".encode()
+                end = f"\n--- END WIDL input notice {name} ---\n".encode()
+                self.assertEqual(supplement.count(start), 1)
+                self.assertEqual(supplement.count(end), 1)
+                content, separator, _ = supplement.split(start, 1)[1].partition(end)
+                self.assertTrue(separator)
+                self.assertEqual(hashlib.sha256(content).hexdigest(), expected)
+
     def test_supplement_preserves_referenced_upstream_notices(self):
         supplement = (pathlib.Path(__file__).resolve().parents[1] /
                       "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
