@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+
+beforeAll(() => {
+  vi.stubEnv("CHISEL_Z3", undefined);
+  return () => { vi.unstubAllEnvs(); };
+});
 
 const noLean = { lean: "/nonexistent/lean" };
 

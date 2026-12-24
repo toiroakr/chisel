@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+
+beforeAll(() => {
+  vi.stubEnv("CHISEL_Z3", undefined);
+  return () => { vi.unstubAllEnvs(); };
+});
 
 const refused = (proof: v.InductiveProof) => {
   expect(proof.status).toBe("undetermined");
@@ -95,7 +100,7 @@ describe("an inductive proof of a state with an array of objects", () => {
     expect((await prove("rows deep bad", (() => ({ state: { rows: [{ at: { x: 7 }, ids: [], pay: { kind: "cash", n: 2 } }] } })) as never, Deep, [{ rows: [] }])).status).toBe("undetermined");
   }, 300_000);
 
-  it("keeps naming an array of objects with an optional field as outside the proof", async () => {
+  it("reports the unsupported optional row field without a configured SMT solver", async () => {
     const Loose = c.object({ rows: c.array(c.object({ n: c.int().optional() })).max(3) });
     const proof = await prove("rows optional", ((state: { rows: unknown }) => ({ state: { rows: state.rows } })) as never, Loose, [{ rows: [] }]);
     expect(proof.status).toBe("undetermined");
