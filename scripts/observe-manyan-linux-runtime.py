@@ -208,7 +208,40 @@ def correlate(spec, inputs, fetch):
     }
 
 
+def notice_files(data, names):
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r|*") as archive:
+        found = {}
+        for entry in archive:
+            if entry.name not in names:
+                continue
+            if not entry.isfile() or entry.name in found:
+                raise ValueError(f"Invalid notice member {entry.name}")
+            found[entry.name] = archive.extractfile(entry).read()
+    if set(found) != set(names):
+        raise ValueError(f"Missing archive members: {sorted(set(names) - found.keys())}")
+    return found
+
+
+def source_notices(package, name, data):
+    if name.endswith(".debian.tar.xz"):
+        text = notice_files(data, {"debian/copyright"})["debian/copyright"]
+        return {package + "/debian/copyright": text}
+    if name == "glibc_2.39.orig.tar.xz":
+        return notice_files(data, {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"})
+    if name == "gcc-13_13.3.0.orig.tar.gz":
+        nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
+        gcc = notice_files(data, {nested})[nested]
+        return notice_files(gcc, {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+    return {}
+
+
+def notice_corpus(notices):
+    return b"".join(b"===== " + path.encode("ascii") + b" =====\n" + text + b"\n"
+                    for path, text in sorted(notices.items()))
+
+
 def source_payloads(spec, inputs, snapshot):
+    notices = {}
     records = {}
     for descriptor, expected in spec["sources"].items():
         package = descriptor.split("_", 1)[0]
@@ -221,12 +254,22 @@ def source_payloads(spec, inputs, snapshot):
             if Path(name).name != name or not name.startswith(package + "_") or name in files:
                 raise ValueError(f"Invalid source payload name in {descriptor}")
             size = int(size)
-            if len(pinned_file(inputs / "sources" / name, sha256, origin)) != size:
+            payload = pinned_file(inputs / "sources" / name, sha256, origin)
+            if len(payload) != size:
                 raise ValueError(f"Unexpected source payload size for {name}")
+            texts = source_notices(package, name, payload)
+            if notices.keys() & texts.keys():
+                raise ValueError(f"Duplicate attribution source in {name}")
+            notices.update(texts)
             files[name] = {"sha256": sha256, "size": size}
+            if texts:
+                files[name]["notices"] = {path: digest(text) for path, text in texts.items()}
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
+    notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
+    if len(notices) != 7 or notice.read_bytes() != notice_corpus(notices):
+        raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records
 
 

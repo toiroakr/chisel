@@ -131,12 +131,15 @@ V091_NOTICES = LEGACY_NOTICES | {
     "licenses/zig-0.17.1-manyan-crt-stdarg.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
     "licenses/zig-0.17.1-manyan-musl.txt",
 }
-REQUIRED_NOTICES = V091_NOTICES | {
+V092_COMMIT = "84929a2c85ff53c0a929df207a1b663d2df4b32b"
+V093_COMMIT = "6b74b718143cbd962862cf455359acd79185cf74"
+V092_NOTICES = V091_NOTICES | {
     "licenses/zig-0.15.2-z3-header-notices.txt",
     "licenses/zig-0.17.1-manyan-headers.txt",
     "licenses/zig-0.17.1-manyan-mingw-references.txt",
     "licenses/emscripten-7.0.0-manyan-wasm.txt",
 }
+REQUIRED_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
 
 
 def tagged_notices(commit):
@@ -161,7 +164,12 @@ def tagged_notices(commit):
 
 
 def verify_notices(files, expected, commit):
-    historical = {LEGACY_COMMIT: LEGACY_NOTICES, V091_COMMIT: V091_NOTICES}
+    historical = {
+        LEGACY_COMMIT: LEGACY_NOTICES,
+        V091_COMMIT: V091_NOTICES,
+        V092_COMMIT: V092_NOTICES,
+        V093_COMMIT: V092_NOTICES,
+    }
     required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)
     if missing:
