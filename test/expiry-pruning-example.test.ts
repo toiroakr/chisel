@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import * as c from "../src/index.js";
 import { baselineDecide, baselineImplementation } from "../examples/expiry-pruning/baseline.js";
 import { decideExpiry, Read, expiryDecision, expiryImplementation, type Verdict } from "../examples/expiry-pruning/decision.js";
