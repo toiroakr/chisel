@@ -90,6 +90,21 @@ class PackageReleaseVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already matches main"):
                     release_pr.preflight("original")
 
+    def test_rerun_detects_the_squash_after_an_unrelated_main_commit(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "number": 101, "state": "open"}
+        commit = {"parents": [{"sha": "original"}], "tree": {"sha": "same"}}
+        first = {"parents": commit["parents"], "commit": {"tree": {"sha": "same"}}}
+        checks = [[pr], {"status": "ahead"}, pr, {"object": {"sha": "newer"}}, commit,
+                  {"tree": {"sha": "different"}}, {"status": "ahead", "commits": [first]}]
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo):
+            with mock.patch.object(release_pr, "api", side_effect=checks) as api:
+                with self.assertRaisesRegex(ValueError, "duplicates an earlier"):
+                    release_pr.preflight("original")
+                api.assert_called_with("compare/original...newer?per_page=1")
+
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")
         workflow = (script.parents[1] / ".github/workflows/release.yml").read_text()

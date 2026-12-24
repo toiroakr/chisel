@@ -46,8 +46,21 @@ def inspect_existing(number):
     current = api("git/ref/heads/main")["object"]["sha"]
     candidate = api("git/commits/" + pr["head"]["sha"])
     main = api("git/commits/" + current)
-    if candidate["tree"]["sha"] == main["tree"]["sha"]:
+    tree = candidate["tree"]["sha"]
+    if tree == main["tree"]["sha"]:
         raise ValueError(f"Release PR #{number} already matches main. Inspect the duplicate before merging")
+    if len(candidate["parents"]) != 1:
+        raise ValueError("Review release PR ancestry")
+    parent = candidate["parents"][0]["sha"]
+    comparison = api(f"compare/{parent}...{current}?per_page=1")
+    if comparison["status"] == "identical":
+        return
+    if comparison["status"] != "ahead" or not comparison["commits"]:
+        raise ValueError("Review divergent release PR history")
+    first = comparison["commits"][0]
+    if ([item["sha"] for item in first["parents"]] == [parent]
+            and first["commit"]["tree"]["sha"] == tree):
+        raise ValueError(f"Release PR #{number} duplicates an earlier main commit. Inspect before merging")
 
 
 def check_write(sha, prior, number):
