@@ -72,6 +72,37 @@ paths, sizes and upstream bytes were independently checked. This is not a
 complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
 
+## Static archive evidence in the candidate SPDX
+
+The generator now separates Zig as a build tool from the aggregate
+`SPDXRef-StaticRuntime` package. Follow the executable's `STATIC_LINK`
+relationship and parse the destination package's JSON comment. The evidence
+comes from historical exact-byte replays. The generator checks each PE
+against an independent audit digest before attaching that architecture's
+records. A future executable needs a new audit even if the toolchain is
+unchanged. Earlier signed predicates stay unchanged.
+
+| Observation | x64 | ARM64 |
+| --- | ---: | ---: |
+| Selected member records including imports | 110 | 107 |
+| Mapped implementation objects in libc++, libc++abi, MinGW and libunwind | 106 | 103 |
+| Additional runtime source candidates | 234 | 234 |
+| Distinct source hashes relative to the Zig `lib/` directory | 340 | 337 |
+| Observed headers | 1,200 | 1,068 |
+| Distinct matched comment blocks | 177 | 45 |
+
+The package records the mapped paths separately from the runtime candidates.
+The 66 zero-size test placeholders contribute no source digests. The notice
+inventory uses wheel-relative paths. The generator cross-checks overlapping
+hashes after adding the `lib/` prefix. It also checks canonical SHA-256
+fingerprints of the [replay inventory](../scripts/z3-link-audit-pins.json)
+and [header index](audit/windows-z3-observed-header-comments.json) using
+sorted JSON keys, compact separators and ASCII escaping. The selected-member
+and header fingerprints in each architecture record still refer to the
+original observations. The aggregate has no fabricated archive checksum or
+license conclusion. The replay establishes selection and leaves final section
+retention and exception applicability open.
+
 ## Header comment inventory and generated-source review
 
 The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)
@@ -197,3 +228,27 @@ observed list with the reviewed view. This is an audit index, not a substitute
 for individual retained-code/license analysis or the distribution notices.
 The exact full-header hashes, unmatched path list, and all other strict
 candidate pins remain mandatory. No experimental artifact is distributable.
+
+### Header review by observed text
+
+These counts partition the pinned comment blocks. A single block can name
+multiple files and one file can contain several blocks. The six unmatched
+headers per architecture require separate inspection.
+
+| Text in the header index | x64 | ARM64 | Corresponding evidence |
+| --- | ---: | ---: | --- |
+| Apache-2.0 WITH LLVM-exception | 158 | 30 | [LLVM terms](../licenses/zig-libcxx.txt) and the additional [NTESS attribution](../licenses/zig-windows-runtime.txt) in `atomic_ref.h` |
+| MinGW pthread permission grants | 2 | 2 | [Copyright lines and grant](../licenses/zig-mingw-pthread.txt) |
+| Clang intrinsics permission grants | 4 | 0 | Same grant text, no copyright line in these four observed blocks |
+| ReactOS, Wine, Danny Smith and Lockless | 5 | 5 | [Verbatim supplement](../licenses/zig-0.15.2-z3-header-notices.txt) |
+| Other MinGW disclaimer references | 4 | 4 | [DISCLAIMER and DISCLAIMER.PD](../licenses/zig-0.15.2-z3-header-notices.txt) |
+| GCC-derived `stdarg.h` | 2 | 2 | [Terms and exception](../licenses/zig-mingw-stdarg.txt), applicability pending |
+| Unicode tables | 1 | 1 | [Unicode terms](../licenses/zig-libcxx-unicode.txt) |
+| One-sided binary search | 1 | 1 | Algorithm discussion in `__algorithm/lower_bound.h` |
+
+The four x64-only grants occur in `avx512vlvp2intersectintrin.h`,
+`avx512vp2intersectintrin.h`, `avxvnniintrin.h` and `keylockerintrin.h`.
+The regression test compares all six grants and disclaimers with the text
+already present in the candidate, allowing comment decoration and whitespace.
+The comparison establishes text coverage only. It gives no basis for
+attributing the intrinsics to the pthread authors.

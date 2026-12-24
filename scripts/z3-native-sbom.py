@@ -50,6 +50,58 @@ def verify_notice_assets(files, notice_pins):
             raise ValueError(f"Candidate notice differs from independent audited pin: {name}")
 
 
+# These are the subjects of the historical link audit. A new production pin
+# needs a new observation even if the toolchain and notice names are unchanged.
+LINK_SUBJECTS = {
+    "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
+    "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
+}
+LINK_INVENTORY_SHA = "dc018b735bbc897beb1ad178613764ebe4854e04572ef534c9c93c2e4591d3ef"
+HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
+
+
+def reviewed_json(path, expected):
+    value = load_unique_json(path.read_bytes())
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    if sha(canonical) != expected:
+        raise ValueError(f"Changed reviewed link-audit evidence: {path.name}")
+    return value
+
+
+def link_evidence(arch, digest):
+    """Project the independent, historical replay onto its exact PE subject."""
+    if LINK_SUBJECTS.get(arch) != digest:
+        raise ValueError("No reviewed link audit for this candidate")
+    pins = reviewed_json(ROOT / "z3-link-audit-pins.json", LINK_INVENTORY_SHA)
+    reviewed_json(ROOT.parent / "docs/audit/windows-z3-observed-header-comments.json", HEADER_INDEX_SHA)
+    target = pins["architectures"][arch]
+    mapped = target["mappedArchiveSources"]
+    inputs = set(mapped.values()) | set(pins["runtimeSourceCandidates"])
+    sources = {}
+    for path in sorted(inputs):
+        source_hash = pins["sources"][path]["sha256"]
+        # The notice inventory is wheel-relative. The replay is lib/-relative.
+        if NOTICES.SOURCES.get("lib/" + path, source_hash) != source_hash:
+            raise ValueError(f"Inconsistent source digest for {path}")
+        sources[path] = source_hash
+    return {
+        "scope": ("Historical exact-byte Zig 0.15.2 replay. Selected records include import members. "
+                  "Mapped archive sources describe selected implementation objects. Runtime candidates "
+                  "and headers are conservative inputs. Selection does not establish final section "
+                  "retention, complete attribution or redistribution clearance."),
+        "architecture": arch,
+        "observedRun": pins["observedRun"],
+        "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
+        "linkInventoryCanonicalSha256": LINK_INVENTORY_SHA,
+        "headerIndexCanonicalSha256": HEADER_INDEX_SHA,
+        "zigSourceCommit": pins["zigSourceCommit"],
+        "runtimeSourceCandidates": pins["runtimeSourceCandidates"],
+        "sourceSha256RelativeToZigLib": sources,
+        "headersWithoutMatchedComments": pins["headersWithoutMatchedComments"],
+        **target,
+    }
+
+
 def document(data, arch, imports, commit, created, requirements_digest):
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or requirements_digest != REQUIREMENTS_SHA:
         raise ValueError("Expected exact source commit and build requirements digest")
@@ -73,11 +125,14 @@ def document(data, arch, imports, commit, created, requirements_digest):
                   "0.15.2")
     cmake = package("SPDXRef-CMake", "CMake", "Pinned build tool, not shipped.", "4.5.1")
     ninja = package("SPDXRef-Ninja", "Ninja", "Pinned build tool, not shipped.", "1.13.2")
-    packages = [root, source, zig, cmake, ninja]
+    runtime = package("SPDXRef-StaticRuntime", "Windows Z3 static runtime archive inputs",
+                      json.dumps(link_evidence(arch, digest), sort_keys=True))
+    packages = [root, source, zig, cmake, ninja, runtime]
     relations = [
         {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": root["SPDXID"]},
         {"spdxElementId": root["SPDXID"], "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-Executable"},
         {"spdxElementId": root["SPDXID"], "relationshipType": "GENERATED_FROM", "relatedSpdxElement": source["SPDXID"]},
+        {"spdxElementId": root["SPDXID"], "relationshipType": "STATIC_LINK", "relatedSpdxElement": runtime["SPDXID"]},
         {"spdxElementId": zig["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},
         {"spdxElementId": cmake["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},
         {"spdxElementId": ninja["SPDXID"], "relationshipType": "BUILD_DEPENDENCY_OF", "relatedSpdxElement": root["SPDXID"]},

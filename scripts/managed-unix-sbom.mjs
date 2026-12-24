@@ -14,7 +14,51 @@ const hash = (bytes, algorithm = "sha256") => createHash(algorithm).update(bytes
 const platforms = ["linux", "darwin"];
 const arches = ["x64", "arm64"];
 const solvers = ["manyan", "z3"];
-const scope = "Observed exact managed executable, verified upstream archive identity and declared dynamic loader imports, and selected evidence of static runtime code in reviewed Linux Manyan executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
+const scope = "Observed exact managed executable, verified upstream archive identity, cached and packaged notices, declared dynamic loader imports, and selected evidence of static runtime code in reviewed Linux Manyan executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
+
+// Keep independent audit pins. The Unix Z3 cache uses the consolidated
+// source notice, which includes the upstream license. Its separate MIT copy
+// accompanies Chisel in the package, not in the upstream wheel extraction.
+const noticePins = {
+  manyan: {
+    cachedNotice: "LICENSE",
+    source: "licenses/manyan.txt",
+    packagedNoticeSha256: {
+      "licenses/manyan.txt": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68",
+    },
+  },
+  z3: {
+    cachedNotice: "Z3-SOURCE-NOTICES.txt",
+    source: "licenses/z3-windows-source.txt",
+    packagedNoticeSha256: {
+      "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
+      "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
+    },
+  },
+};
+
+function checkNotices(solver, { cachedNotice, noticeSha256, packagedNoticeSha256 }) {
+  const pins = noticePins[solver];
+  if (cachedNotice !== pins.cachedNotice || noticeSha256 !== pins.packagedNoticeSha256[pins.source] ||
+      !isDeepStrictEqual(packagedNoticeSha256, pins.packagedNoticeSha256)) {
+    throw new Error(`Unexpected ${solver} cached or packaged notice`);
+  }
+}
+
+export async function observeNotices(solver, directory, root = new URL("../", import.meta.url)) {
+  if (!solvers.includes(solver)) throw new Error("Unexpected solver");
+  const { cachedNotice, packagedNoticeSha256 } = noticePins[solver];
+  const evidence = {
+    cachedNotice,
+    noticeSha256: hash(await readRegularBytes(join(directory, cachedNotice))),
+    packagedNoticeSha256: {},
+  };
+  for (const name of Object.keys(packagedNoticeSha256)) {
+    evidence.packagedNoticeSha256[name] = hash(await readRegularBytes(new URL(name, root)));
+  }
+  checkNotices(solver, evidence);
+  return evidence;
+}
 
 function bounded(buf, offset, size) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 0 ||
@@ -227,6 +271,7 @@ export function document(binary, info, commit, created) {
       !/^[a-f0-9]{40}$/.test(commit) || ![archiveSha256, binarySha256, noticeSha256].every(s => /^[a-f0-9]{64}$/.test(s)) ||
       !Number.isSafeInteger(archiveSize) || archiveSize < 1 || binary.length !== binarySize || hash(binary) !== binarySha256 ||
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
+  checkNotices(solver, info);
   const observed = imports(binary, platform, arch);
   const staticRuntime = selectedStaticRuntime(binary, info);
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
@@ -292,7 +337,7 @@ export function regenerateValidatedDocument(binary, info, commit, expected) {
   if (!isDeepStrictEqual(regenerated, expected)) throw new Error("Validated observation differs from independently regenerated SPDX");
   return regenerated;
 }
-export async function readObservation(path) {
+async function readRegularBytes(path) {
   // The signing job is Linux. Reject final-path symlinks and avoid blocking
   // on a nonregular path before the descriptor type/size gate.
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -307,9 +352,13 @@ export async function readObservation(path) {
       at += bytesRead;
     }
     if (at !== info.size) throw new Error("Observation artifact size changed");
-    try { return JSON.parse(bytes.subarray(0, at).toString("utf8")); }
-    catch { throw new Error("Invalid observation artifact JSON"); }
+    return bytes.subarray(0, at);
   } finally { await file.close(); }
+}
+export async function readObservation(path) {
+  const bytes = await readRegularBytes(path);
+  try { return JSON.parse(bytes.toString("utf8")); }
+  catch { throw new Error("Invalid observation artifact JSON"); }
 }
 async function main() {
   const [solver, platform, arch, commit, out, expectedPath, extra] = process.argv.slice(2);
@@ -317,14 +366,13 @@ async function main() {
       !/^[a-f0-9]{40}$/.test(commit ?? "") || !out) throw new Error("Usage: managed-unix-sbom.mjs manyan|z3 linux|darwin x64|arm64 commit output-directory [validated-observation]");
   const cache = await mkdtemp(join(tmpdir(), "managed-unix-sbom-"));
   try {
-    let path, notice, info;
+    let path, info;
     if (solver === "manyan") {
       if (manyanVersion !== "0.33.2") throw new Error("Review the new Manyan source/notice version first");
       const target = nativeTarget(platform, arch);
       if (!target || target.format !== "tar.gz" || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
       path = await prepareNativeManyan({ target, cache, timeout: 120000 });
-      notice = await readFile(join(dirname(path), "LICENSE"));
-      if (hash(notice) !== target.files.LICENSE) throw new Error("Unexpected Manyan notice");
+      if (target.files.LICENSE !== noticePins.manyan.packagedNoticeSha256["licenses/manyan.txt"]) throw new Error("Unexpected Manyan notice pin");
       info = { version: manyanVersion, executable: target.executable, archiveUrl: assetURL(target),
         archiveSha256: target.archiveHash, archiveSize: target.size, binarySha256: target.files.manyan };
     } else {
@@ -332,14 +380,13 @@ async function main() {
       const target = z3Target(platform, arch);
       if (!target || !target.member || target.executable !== "z3") throw new Error("Expected pinned upstream Unix Z3 wheel");
       path = await prepareZ3({ target, key: `${platform}-${arch}`, cache, signal: AbortSignal.timeout(120000) });
-      notice = await readFile(new URL("../licenses/z3-windows-source.txt", import.meta.url));
-      if (hash(notice) !== "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b") throw new Error("Unexpected Z3 source notice");
       info = { version: z3Version, executable: target.executable, archiveUrl: target.url,
         archiveSha256: target.archiveHash, archiveSize: target.archiveSize, binarySha256: target.binaryHash, binarySize: target.binarySize };
     }
     if (!path) throw new Error("Managed executable missing");
     const binary = await readFile(path);
-    const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length, noticeSha256: hash(notice) };
+    const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length,
+      ...await observeNotices(solver, dirname(path)) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const sbom = expectedPath
       ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))

@@ -101,7 +101,7 @@ class NativeSBOM(unittest.TestCase):
         tools = ["SPDXRef-ZigToolchain", "SPDXRef-CMake", "SPDXRef-Ninja"]
         dlls = {"SPDXRef-SystemDLL-0": "advapi32.dll", "SPDXRef-SystemDLL-1": "kernel32.dll"}
         self.assertCountEqual([p["SPDXID"] for p in result["packages"]],
-                              [root, "SPDXRef-Z3Source", *tools, *dlls])
+                              [root, "SPDXRef-Z3Source", "SPDXRef-StaticRuntime", *tools, *dlls])
         self.assertEqual({p["SPDXID"]: p["name"] for p in result["packages"] if p["SPDXID"] in dlls}, dlls)
         # Build dependencies point toward the root. All other inputs point out from it.
         self.assertCountEqual(
@@ -110,9 +110,77 @@ class NativeSBOM(unittest.TestCase):
             [("SPDXRef-DOCUMENT", "DESCRIBES", root),
              (root, "CONTAINS", "SPDXRef-Executable"),
              (root, "GENERATED_FROM", "SPDXRef-Z3Source"),
+             (root, "STATIC_LINK", "SPDXRef-StaticRuntime"),
              *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
              *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
         )
+
+    def test_observed_header_grants_and_attribution_in_candidate_notices(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        blocks = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_bytes())["blocks"]
+        pthread = (root / "licenses/zig-mingw-pthread.txt").read_text()
+        runtime = (root / "licenses/zig-windows-runtime.txt").read_text()
+        grants = [block for block in blocks if "Permission is hereby granted" in block["comment"]
+                  and "UNICODE, INC." not in block["comment"]]
+        self.assertEqual(len(grants), 6)
+        self.assertEqual(sum("arm64" in b["paths"] for b in grants), 2)
+        for block in grants:
+            text = block["comment"]
+            # Compare the full grant and disclaimer, removing only C comment
+            # decoration and wrapping. Four Clang intrinsics have no author line.
+            start = text.index("Permission is hereby granted")
+            end = text.rindex("THE SOFTWARE.") + len("THE SOFTWARE.")
+            terms = " ".join(line.lstrip().removeprefix("*") for line in text[start:end].splitlines())
+            self.assertIn(" ".join(terms.split()), " ".join(pthread.split()))
+            for line in text[:start].splitlines():
+                if "Copyright" in line:
+                    self.assertIn(" ".join(line.split()), pthread)
+        ntess, = [b["comment"] for b in blocks if "NTESS" in b["comment"]]
+        self.assertIn(ntess[ntess.index("//       Copyright"):ntess.index("software.") + len("software.")], runtime)
+
+    def test_link_evidence_binds_exact_architecture_and_historical_sources(self):
+        pins = json.loads(pathlib.Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+        for arch, counts in (("x64", (110, 106, 340, 1200, 177)), ("arm64", (107, 103, 337, 1068, 45))):
+            with self.subTest(arch=arch):
+                digest = sbom.BUILD.PINNED[arch][1]
+                evidence = sbom.link_evidence(arch, digest)
+                for key, value in pins["architectures"][arch].items():
+                    self.assertEqual(evidence[key], value)
+                sources = evidence["sourceSha256RelativeToZigLib"]
+                mapped = evidence["mappedArchiveSources"]
+                self.assertEqual((evidence["selectedMemberCount"], len(mapped), len(sources),
+                                  evidence["headerCount"], evidence["headerNoticeCount"]), counts)
+                self.assertEqual(evidence["observedRun"], 51413914248)
+                self.assertEqual(evidence["headerNoticeObservedRun"], 51425583504)
+                self.assertEqual(len(evidence["headersWithoutMatchedComments"]), 6)
+                self.assertEqual(len(evidence["runtimeSourceCandidates"]), 234)
+                self.assertEqual(set(sources), set(mapped.values()) | set(pins["runtimeSourceCandidates"]))
+                self.assertEqual(sources, {p: pins["sources"][p]["sha256"] for p in sources})
+                self.assertFalse(set(sources) & set(pins["zeroSizeCompilerRtTestPlaceholders"]))
+                for other in ("0" * 64, sbom.BUILD.PINNED["arm64" if arch == "x64" else "x64"][1]):
+                    with self.assertRaisesRegex(ValueError, "No reviewed link audit"):
+                        sbom.link_evidence(arch, other)
+                with patch.dict(sbom.NOTICES.SOURCES, {"lib/libc/mingw/gdtoa/misc.c": "0" * 64}):
+                    with self.assertRaisesRegex(ValueError, "Inconsistent source digest"):
+                        sbom.link_evidence(arch, digest)
+
+    def test_link_evidence_rejects_changed_or_ambiguous_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (root / "docs/audit").mkdir(parents=True)
+            for relative in ("scripts/z3-link-audit-pins.json", "docs/audit/windows-z3-observed-header-comments.json"):
+                path = root / relative
+                original = (sbom.ROOT.parent / relative).read_bytes()
+                path.write_bytes(original)
+                with patch.object(sbom, "ROOT", scripts):
+                    for mutant in (b'{}', b'{"x":true,"x":false}'):
+                        path.write_bytes(mutant)
+                        with self.subTest(path=relative, mutant=mutant), self.assertRaisesRegex(
+                                ValueError, "Changed reviewed link-audit evidence|Duplicate JSON key"):
+                            sbom.link_evidence("x64", sbom.BUILD.PINNED["x64"][1])
+                path.write_bytes(original)
 
     def test_scope_dependencies_binary_and_requirements_pin(self):
         requirements = pathlib.Path(__file__).with_name("z3-windows-build-requirements.txt").read_bytes()
@@ -126,10 +194,14 @@ class NativeSBOM(unittest.TestCase):
             ("arm64", b'fixture-arm64', "554a93c77f0a4d50fabbdc3ed7bd01638f092ce082f2d54d866d659d662bfd77"),
         ):
             with self.subTest(arch=arch):
-                with patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}):
+                with (patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}),
+                      patch.dict(sbom.LINK_SUBJECTS, {arch: digest})):
                     args = (binary, arch, ["advapi32.dll", "kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", actual)
                     result = sbom.document(*args)
                     self.assert_dependency_graph(result)
+                    runtime = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-StaticRuntime")
+                    self.assertEqual(json.loads(runtime["comment"]), sbom.link_evidence(arch, digest))
+                    self.assertNotIn("checksums", runtime)
                     self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
                     self.assertEqual(result["files"][0]["fileName"], "./z3-5.5.0-windows-"+arch+".exe")
                     source = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Z3Source")
@@ -170,7 +242,8 @@ class NativeSBOM(unittest.TestCase):
                 pins[arch] = (len(data), hashlib.sha256(data).hexdigest())
             with (patch.object(sbom.PUBLISH, "verify_checksums", return_value=files),
                   patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
-                  patch.dict(sbom.BUILD.PINNED, pins)):
+                  patch.dict(sbom.BUILD.PINNED, pins),
+                  patch.dict(sbom.LINK_SUBJECTS, {k: v[1] for k, v in pins.items()})):
                 created = "2026-12-24T02:03:04Z"
                 for directory in ("unsigned", "signing"):
                     sbom.generate(candidate, candidate / directory, "a" * 40, created)

@@ -14,6 +14,8 @@ on:
       - "src/manyan-windows.json"
       - "src/z3-download.ts"
       - "src/z3-assets.json"
+      - "licenses/manyan.txt"
+      - "licenses/z3.txt"
       - "licenses/z3-windows-source.txt"
   push:
     branches: [main]
@@ -29,6 +31,8 @@ on:
       - "src/manyan-windows.json"
       - "src/z3-download.ts"
       - "src/z3-assets.json"
+      - "licenses/manyan.txt"
+      - "licenses/z3.txt"
       - "licenses/z3-windows-source.txt"
   workflow_dispatch:
 

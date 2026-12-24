@@ -4,9 +4,25 @@ The managed Unix solvers are downloaded from upstream, not built or
 redistributed by Chisel. The dedicated workflow observes each of the
 Linux/macOS x64/ARM64 Manyan and Z3 executable bytes through the existing
 checksum-verifying downloaders. It records the upstream archive identity,
-executable SHA-256, known notice digest, and the dynamic library and loader
+executable SHA-256, notice digests, and the dynamic library and loader
 names from the ELF64 or Mach-O64 executable. These libraries are external;
 the workflow does not package or establish their installed versions.
+
+Both observation and signing read the actual notice next to the executable.
+The document comment records its basename in `cachedNotice`, its SHA-256 in
+`noticeSha256` and the package source paths and digests in
+`packagedNoticeSha256`. Each file must be regular, bounded and match an
+independent pin. A coordinated cache and package replacement fails the check.
+
+| Solver | Cached notice | Matching package file | Additional package file |
+| --- | --- | --- | --- |
+| Manyan | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
+| Z3 | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
+
+The consolidated Z3 notice includes the upstream license and source
+attributions. The separate MIT copy stays in the package. These checks use
+the files in the signed workflow's source checkout. Verify an actual npm
+tarball separately against its [package SBOM](package-sbom.md).
 
 For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
 the inventory additionally records two selected static-runtime components:
@@ -24,6 +40,16 @@ does not establish an exact libc or runtime package version; the packages
 remain `NOASSERTION` for license and copyright. This is not an exhaustive
 static inventory; runtime loading (for example through dlopen), exact
 source provenance and per-file notices remain outside this observation.
+
+The [runner image records](https://github.com/toiroakr/chisel/issues/543#issuecomment-8025939604)
+and [Ubuntu snapshot comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8026101017)
+identify candidate inputs for the Linux build. The comparison reports 226
+candidate archive members on x64 and 647 on ARM64 using file names and
+matching defined function names, types and sizes. The candidates include
+members of `libm-2.39.a`, which the `libm.a` linker script references.
+Matching this metadata leaves the original link selection, source and patch
+mapping, and any attribution or relinking obligations unresolved. The SPDX
+keeps exact runtime package versions unset pending stronger evidence.
 
 PRs run read-only observation and tests. Main uses the same unprivileged
 observation job to generate and schema-validate the SPDX, retaining only
@@ -71,8 +97,8 @@ gh attestation verify "$binary" --repo toiroakr/chisel \
 
 Use the signed predicate in that result and compare it with the SPDX
 JSON produced by the successful run. Confirm the observed archive URL,
-size and checksum, executable checksum and platform, and the notice
-digest against the reviewed downloader and notice files. The SBOM
+size and checksum, executable checksum and platform, and the cached and packaged
+notice digests against the reviewed downloader and notice files. The SBOM
 signature is from Chisel's observation workflow, not a signature from
 the original solver build.
 
