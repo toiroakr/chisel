@@ -48,15 +48,15 @@ sys.exit(int(os.environ['AUDIT_STATUS']))
         self.env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
                         TRACE=str(self.trace))
 
-    def run_audit(self, report=None, status=0):
+    def run_audit(self, report=None, status=0, report_path=None):
         if report is None:
             report = json.dumps(REPORT)
-        return subprocess.run(["bash", str(SCRIPT), str(self.report)], cwd=self.root,
+        return subprocess.run(["bash", str(SCRIPT), str(report_path or self.report)], cwd=self.root,
                               env=dict(self.env, AUDIT_REPORT=report, AUDIT_STATUS=str(status)),
                               capture_output=True, text=True)
 
     def test_exact_metadata_isolated_and_all_dependencies_audited(self):
-        self.assertEqual(self.run_audit().returncode, 0)
+        self.assertEqual(self.run_audit(report_path=self.report.relative_to(self.root)).returncode, 0)
         trace = json.loads(self.trace.read_text())
         self.assertEqual(trace["args"], [
             "audit", "--package-lock-only", "--ignore-scripts",
