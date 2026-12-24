@@ -302,6 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26.15.0"
@@ -311,6 +312,10 @@ jobs:
           RELEASE_PR: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' }}
         run: |
           if [ -z "$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md)" ]; then
+            if [[ "$RELEASE_PR" == true ]] && ! git diff --quiet "$GITHUB_SHA^1" "$GITHUB_SHA^2^" -- ':(glob).changeset/*.md' ':(exclude).changeset/README.md'; then
+              echo "::error::The proposed changesets changed on main. Regenerate this release PR."
+              exit 1
+            fi
             echo "No changesets to validate"
             exit 0
           fi

@@ -190,9 +190,40 @@ class PackageReleaseVerificationTests(unittest.TestCase):
                                         cwd=tmp, env={"RELEASE_PR": release}, capture_output=True)
                 self.assertEqual(result.returncode, expected)
                 self.assertEqual(b"version" in result.stdout, release == "false")
-            (notes / "additional.md").unlink()
-            result = subprocess.run(["bash", "-ec", script], cwd=tmp, env={"RELEASE_PR": "true"}, capture_output=True)
-            self.assertEqual(result.returncode, 0)
+
+    def test_release_pr_rejects_a_note_removed_on_both_branches(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/check.yml").read_text()
+        step = workflow.split("      - name: Apply changesets", 1)[1].split("  lean:", 1)[0]
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", *args],
+                    cwd=tmp, text=True).strip()
+
+            git("init", "-q")
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("notes")
+            note = notes / "release.md"
+            note.write_text("patch")
+            git("add", ".")
+            git("commit", "-qm", "Propose release")
+            original = git("rev-parse", "HEAD")
+            note.unlink()
+            git("commit", "-qam", "Consume note")
+            release = git("rev-parse", "HEAD")
+            tree = git("rev-parse", "HEAD^{tree}")
+            withdrawn = git("commit-tree", tree, "-p", original, "-m", "Withdraw note")
+            for base, expected in ((original, 0), (withdrawn, 1)):
+                merge = git("commit-tree", tree, "-p", base, "-p", release, "-m", "Merge")
+                result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True,
+                                        env={"RELEASE_PR": "true", "GITHUB_SHA": merge})
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn(b"changed", result.stdout)
 
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")
