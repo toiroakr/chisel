@@ -32,6 +32,8 @@ class WorkerTests(unittest.TestCase):
         self.main = {"object": {"sha": "b"*40}}
         self.merge = {"sha": "c"*40, "parents": [{"sha": "b"*40}, {"sha": "a"*40}]}
 
+    @unittest.skipUnless(os.access("/usr/bin/ssh-keygen", os.X_OK),
+                         "requires system OpenSSH ssh-keygen; hosted CI explicitly checks it")
     def test_signed_ticket_real_crypto_and_no_owner_laundering(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -70,6 +72,25 @@ class WorkerTests(unittest.TestCase):
                 worker.verify_envelope(encode(self.ticket, signature), trust, self.ticket["expires_at"])
             with self.assertRaises(ValueError):
                 worker.verify_envelope(encode(self.ticket, signature), trust, self.ticket["issued_at"]-1)
+
+    def test_broker_api_pins_public_host_and_ignores_enterprise_default(self):
+        with patch.dict(os.environ, {"GH_HOST": "untrusted.example.invalid"}), \
+                patch.object(worker.subprocess, "check_output", return_value='{"ok":true}') as call:
+            self.assertEqual(worker.gh("pulls/12"), {"ok": True})
+            args, kwargs = call.call_args
+            self.assertEqual(args[0], ["gh", "api", "--hostname", "github.com",
+                                       "repos/toiroakr/chisel/pulls/12"])
+            self.assertNotIn("GH_HOST", kwargs["env"])
+            self.assertEqual(kwargs["timeout"], 30)
+
+    def test_missing_system_crypto_fails_closed(self):
+        raw = worker.canonical({"ticket": self.ticket, "signature":
+                                "-----BEGIN SSH SIGNATURE-----\nfixture\n-----END SSH SIGNATURE-----\n"})
+        with patch.object(worker.os, "access", return_value=False), \
+                patch.object(worker.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Trusted OpenSSH"):
+                worker.verify_envelope(raw, pathlib.Path("not-used"))
+            run.assert_not_called()
 
     def test_exact_schema(self):
         for extra in [{"pr": 0}, {"pr": True}, {"schema": 1}, {"suite": "arbitrary"},

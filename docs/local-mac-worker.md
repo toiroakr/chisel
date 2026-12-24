@@ -22,7 +22,12 @@ that the VM is isolated.
 
 On a separate trusted machine, install the reviewed broker and runner outside
 the PR checkout. Configure the broker's `gh` and trusted PATH for read-only
-repository access. Independently install an OpenSSH allowed-signers file with
+repository access. The broker pins the API host to `github.com`, ignoring an
+inherited `GH_HOST`. The broker and VM require the trusted system OpenSSH
+`/usr/bin/ssh-keygen`; a missing tool fails ticket verification. Hosted CI
+explicitly requires this tool so the real crypto regression cannot be silently
+skipped (unprovisioned local test environments report an explicit skip).
+Independently install an OpenSSH allowed-signers file with
 only a specifically trusted approval key and principal
 `chisel-mac-approver`; protect the configuration and state from the cloud
 agent, repository code, PR and VM. Install the same public-key trust on the

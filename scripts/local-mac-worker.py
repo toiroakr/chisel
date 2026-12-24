@@ -85,6 +85,8 @@ def verify_envelope(raw, allowed_signers, now=None):
     sig = envelope["signature"].encode("ascii")
     if not sig.startswith(b"-----BEGIN SSH SIGNATURE-----\n") or not sig.endswith(b"-----END SSH SIGNATURE-----\n"):
         raise ValueError("Invalid SSH signature format")
+    if not os.access("/usr/bin/ssh-keygen", os.X_OK):
+        raise ValueError("Trusted OpenSSH ssh-keygen is required at /usr/bin/ssh-keygen")
     # Copy the independently configured trust store and signature into a
     # private temporary directory. No PR/issue text, SSH agent, or PATH lookup.
     trust = bounded_read(allowed_signers)
@@ -124,8 +126,14 @@ def lease_key(ticket):
 
 
 def gh(path):
-    return json.loads(subprocess.check_output(["gh", "api", "repos/" + REPO + "/" + path],
-                                             text=True, timeout=30))
+    # The signed repository identity belongs to github.com, not an inherited
+    # GitHub Enterprise host. Keep the independently configured read-only gh
+    # authentication, but never allow GH_HOST to select a different server.
+    env = dict(os.environ)
+    env.pop("GH_HOST", None)
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", "repos/" + REPO + "/" + path],
+        text=True, timeout=30, env=env))
 
 
 def publish_ticket(ticket, raw, directory):
