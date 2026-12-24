@@ -54,7 +54,8 @@ jobs:
     # Waiting out registry 404s takes up to 30 * 30s = 15 minutes across both
     # reads. Assuming those 404s return promptly, the successful reads add up to
     # 90 + 120s. Reserve another 12 minutes for verification, signing and upload.
-    timeout-minutes: 35
+    # Four npm audits with three waits add at most 330 seconds.
+    timeout-minutes: 40
     permissions:
       contents: read
       attestations: write # publish and verify the SPDX predicate
@@ -104,13 +105,13 @@ jobs:
             cd "$RUNNER_TEMP/package-consumer"
             printf '{"name":"sbom-consumer","version":"1.0.0","private":true}\n' > package.json
             npm install --ignore-scripts --no-audit --save-exact --omit=dev "@toiroakr/chisel@$VERSION"
-            npm audit signatures --json --include-attestations > "$output/npm-signatures.json"
           )
           (
             cd "$source"
             npm sbom --package-lock-only --sbom-format=spdx --sbom-type=library > "$output/full-spdx.json"
           )
           python3 scripts/package-sbom.py --source-dir "$source" --commit "$SOURCE_COMMIT" \
+            --audit-consumer "$RUNNER_TEMP/package-consumer" \
             --registry "$output/registry.json" --signatures "$output/npm-signatures.json" \
             --tarball "$output/chisel-$VERSION.tgz" --full-spdx "$output/full-spdx.json" \
             --out "$output/chisel.spdx.json"
