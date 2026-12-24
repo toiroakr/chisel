@@ -1,0 +1,110 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { recover, scan } from "./recover-macos.mjs";
+
+function fixture() {
+  const repository = { full_name: "toiroakr/chisel" };
+  const run = { id: 123, workflow_id: 1, path: ".github/workflows/check.yml", repository,
+    head_repository: repository, head_sha: "a".repeat(40), head_branch: "main", event: "push",
+    run_attempt: 1, status: "completed", conclusion: "failure" };
+  const job = { run_id: run.id, head_sha: run.head_sha, status: "completed", run_attempt: 1 };
+  const arm = { ...job, name: "Native Manyan and Z3 (macos-26)", id: 456,
+    labels: ["macos-26"], conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "",
+    created_at: "2026-12-24T09:01:02Z", completed_at: "2026-12-24T09:16:06Z" };
+  const result = { total_count: 2, jobs: [arm, { ...job, name: "check", conclusion: "failure" }] };
+  const pull = { state: "open", base: { ref: "main" },
+    head: { repo: repository, ref: "feature/x", sha: run.head_sha } };
+  const posts = [], calls = [];
+  const annotations = [{ annotation_level: "failure",
+    message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
+  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls, annotations };
+  const api = async (path, method) => {
+    calls.push(path);
+    if (method === "POST") return posts.push(path);
+    if (path === "actions/workflows/check.yml") return { id: 1 };
+    if (path === "actions/runs/123") return calls.length === 1 ? run : f.after;
+    if (path === "branches/main") return { commit: { sha: f.main } };
+    if (path === "pulls?state=open&base=main&head=toiroakr%3Afeature%2Fx") return [pull];
+    if (path === "actions/runs/123/attempts/" + run.run_attempt + "/jobs?per_page=100") return result;
+    if (path === "check-runs/456/annotations?per_page=100") return f.annotations;
+    assert.fail(path);
+  };
+  f.execute = () => recover({ ...run }, api, () => {});
+  return f;
+}
+
+test("retry the isolated job, including the historical label, on current main or PR", async () => {
+  for (const pr of [false, true]) {
+    const f = fixture();
+    if (pr) {
+      Object.assign(f.run, { event: "pull_request", head_branch: "feature/x" });
+      Object.assign(f.arm, { labels: ["macos-15"], name: "Native Manyan and Z3 (macos-15)" });
+    }
+    await f.execute();
+    assert.deepEqual(f.posts, ["actions/jobs/456/rerun"]);
+  }
+});
+
+test("ignore cancelled workflow, other failures, assigned jobs and ambiguous or stale data", async () => {
+  for (const change of [
+    f => f.run.conclusion = "cancelled",
+    f => f.run.conclusion = "success",
+    f => f.run.path = ".github/workflows/other.yml",
+    f => f.run.event = "workflow_dispatch",
+    f => f.run.head_repository = { full_name: "fork/chisel" },
+    f => f.main = "b".repeat(40),
+    f => { Object.assign(f.run, { event: "pull_request", head_branch: "feature/x" }); f.pull.state = "closed"; },
+    f => { Object.assign(f.run, { event: "pull_request", head_branch: "feature/x" }); f.pull.head.sha = "b".repeat(40); },
+    f => f.after = { ...f.run, run_attempt: 2 },
+    f => f.after = { ...f.run, status: "in_progress" },
+    f => f.arm.conclusion = "failure",
+    f => f.arm.runner_id = 42,
+    f => f.arm.runner_name = "Mac",
+    f => f.arm.labels = ["macos-15-intel"],
+    f => f.arm.steps = [{}],
+    f => f.annotations = [],
+    f => delete f.arm.steps,
+    f => f.arm.completed_at = f.arm.created_at,
+    f => f.arm.run_attempt = 2,
+    f => f.result.total_count++,
+    f => { f.result.total_count++; f.result.jobs.push({ ...f.arm, conclusion: "failure" }); },
+  ]) {
+    const f = fixture();
+    change(f);
+    await f.execute();
+    assert.deepEqual(f.posts, [], change.toString());
+  }
+});
+
+test("signal exhaustion without posting", async () => {
+  const f = fixture();
+  f.run.run_attempt = 5;
+  for (const job of f.result.jobs) job.run_attempt = 5;
+  await assert.rejects(f.execute(), /Retry limit/);
+  assert.deepEqual(f.posts, []);
+});
+
+test("a newer run prevents stale recovery and a successful retry is reported", async () => {
+  const { run } = fixture();
+  const logs = [];
+  const api = async path => {
+    assert.match(path, /^actions\/workflows\/check\.yml\/runs\?/);
+    return { total_count: 3, workflow_runs: [
+      { ...run, run_number: 3 },
+      { ...run, run_number: 4, id: 125, conclusion: "success", run_attempt: 2 },
+      { ...run, run_number: 5, head_repository: null, id: 126 },
+    ] };
+  };
+  await scan(api, line => logs.push(line));
+  assert.deepEqual(logs, ["Run 125 aggregate passed on attempt 2."]);
+});
+
+test("fail before talking to individual runs when GitHub truncates the window", async () => {
+  const calls = [];
+  const api = async path => {
+    calls.push(path);
+    return { total_count: 101, workflow_runs: [fixture().run] };
+  };
+  await assert.rejects(scan(api, () => {}), /truncated/);
+  assert.equal(calls.length, 1);
+});

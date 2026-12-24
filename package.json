@@ -1,6 +1,6 @@
 {
   "name": "@toiroakr/chisel",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Progressive executable specifications for TypeScript",
   "type": "module",
   "bin": {
@@ -115,7 +115,7 @@
     "jsdom": "31.3.0",
     "mermaid": "13.0.0",
     "pkg-pr-new": "0.0.95",
-    "puppeteer-core": "26.2.0",
+    "puppeteer-core": "26.3.0",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -24,7 +28,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26.15.0"
-      - run: node --test .github/scripts/test-native-plan.mjs
+      - run: node --test .github/scripts/test-native-plan.mjs .github/scripts/test-recover-macos.mjs
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -87,7 +91,8 @@ jobs:
         if: matrix.node == '24.15.0'
         run: |
           set -euo pipefail
-          export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          export CHROME_PATH
           "$CHROME_PATH" --version
           node --import tsx --test scripts/test-check-render.mjs
       - run: node --test scripts/test-check-mise-node.mjs
@@ -255,7 +260,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26, macos-15-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -264,6 +269,11 @@ jobs:
         with:
           node-version-file: "mise.toml"
       - run: node scripts/check-mise-node.mjs
+      - name: Require native Apple Silicon
+        if: matrix.os == 'macos-26'
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
       - run: npm ci
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
@@ -275,6 +285,9 @@ jobs:
           echo "CHISEL_Z3_CACHE=$CHISEL_Z3_CACHE" >> "$GITHUB_ENV"
           echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
       - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
+      - name: Measure native SMT proofs and check solver verdicts
+        if: matrix.os == 'ubuntu-latest'
+        run: node --import tsx bench/proof-backends.mjs smt
       - name: Prove using the managed executable without configuring its path
         run: |
           node_binary=$(command -v node)

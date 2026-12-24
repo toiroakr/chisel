@@ -47,6 +47,12 @@ def Stable (m : Machine) (region : List Rec) (s : Rec) (w : Rec × IEff) : Prop 
     let t := patched m.keys now w.1 w.2.state w.2.writes
     t ∈ region ∧ (wrote m.keys w.1 w.2.state w.2.writes = false → t = now)
 
+instance (m s) : Decidable (Holds m s) := by unfold Holds; infer_instance
+
+instance (m region s w) : Decidable (Stable m region s w) := by
+  unfold Stable
+  infer_instance
+
 def Valid (m : Machine) (env : Environment) (region : List Rec) : Prop :=
   m.initial ≠ [] ∧ m.commands ≠ [] ∧ m.invariants ≠ [] ∧
   (∀ s ∈ m.initial, s ∈ m.states ∧ s ∈ region) ∧ m.checkBegins true = true ∧
@@ -56,7 +62,7 @@ def Valid (m : Machine) (env : Environment) (region : List Rec) : Prop :=
       ∀ w ∈ writes m s c, Stable m region s w
 
 instance (m env region) : Decidable (Valid m env region) := by
-  unfold Valid Holds Stable
+  unfold Valid
   infer_instance
 
 variable {m : Machine} {env : Environment} {region : List Rec} {s t : Rec}

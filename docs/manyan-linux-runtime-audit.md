@@ -1,0 +1,37 @@
+# Manyan 0.33.2 Linux runtime audit
+
+The read-only audit compares the Linux Manyan executables pinned by Chisel
+with selected static archives from the x64 and ARM64 Ubuntu runner package
+versions investigated in [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8026101017).
+It checks the bytes of the executable, release archive, Ubuntu binary packages,
+source descriptors, and all source payloads named by those descriptors.
+The audit reads the packages without installing them or running their binaries.
+
+For each function of at least 16 bytes, the audit requires a unique symbol name
+and size across the five inspected archives and in the executable. It also
+requires a corresponding ELF file marker, a relocation-free range in the
+candidate function, and exact function bytes. The report distinguishes local
+symbols with matching file context from matches supported by a file marker
+elsewhere in the executable's symbol table.
+
+| Architecture | `libc.a` | `libm-2.39.a` | `libgcc.a` | `libgcc_eh.a` | Distinct archive members |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 70 | 2 | 0 | 12 | 29 |
+| ARM64 | 209 | 15 | 3 | 9 | 117 |
+
+The counts cover exact function byte matches. The report does not cover
+unmatched code, establish the historical link command or source-to-object
+provenance, or determine redistribution terms. The descriptor checks use
+pinned hashes and the listed payload hashes. The audit does not verify the
+descriptors' OpenPGP signatures.
+
+The [Manyan Linux runtime audit workflow](../.github/workflows/manyan-linux-runtime-audit.yml)
+downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
+and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
+It retains the JSON evidence for each architecture. Reproduction from the
+repository root requires Python with pyelftools 0.32, `zstd`, and `curl`.
+
+```sh
+python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
+python3 scripts/observe-manyan-linux-runtime.py arm64 ./audit-inputs --fetch
+```

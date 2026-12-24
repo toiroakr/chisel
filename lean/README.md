@@ -364,6 +364,6 @@ the forms the model has.
 
 ```sh
 cd lean
-mise install     # Lean 4.36.0, pinned in mise.toml for Apple Silicon macOS (elsewhere use elan: lean-toolchain pins the same version)
+mise install     # Lean 4.37.1, pinned in mise.toml and lean-toolchain
 mise exec -- lake build
 ```

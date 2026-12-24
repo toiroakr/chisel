@@ -35,23 +35,48 @@ fall back to Lean. With no configured Z3, automatic proof selection is
 unchanged and never downloads it. Successful SMT results identify
 `engine: "smt"`.
 
-This backend requires explicit initial states and supports safe integers,
-signed 64-bit bigint values, booleans, enum and literal equality, nested
-fixed-shape objects, bounded arrays (at most 16 elements, length and all/any rules), tagged variants with shared scalar/object payload layouts, guarded choices, and integer addition, subtraction
-and multiplication. The lowering proves initial-state validity, state and
-emitted-command contracts, and invariant preservation over all admissible
-states and commands. Int64 bounds are explicit; bigint intermediates
-remain mathematical integers, and safe-number intermediate operations
-are checked. Short-circuited branches do not constrain the hypotheses.
+The SMT backend starts from explicit initial states. It checks initial
+validity, state and emitted-command contracts, invariants, whole-state
+transition predicates and tagged command preconditions. Each step ranges
+over every state satisfying the schema and invariants and every admissible
+command. A transition predicate applies only when the state changes.
+For a selected command with a precondition, the proof must show that a
+change is allowed and that a true precondition forces a change. The
+precondition itself must evaluate safely even if the state stays the same.
 
-Unbounded or larger arrays, indexing, dynamic records, optional fields, variants with different payload layouts, effects,
-transition predicates, command preconditions, initialFrom, temporal and
-decimal operations are outside this fragment and return undetermined.
-The caller can use the default or explicitly select Lean for other
-constructs. SMT results rely on Z3 and the typed lowering, not a Lean
-proof certificate. SAT, unknown, malformed solver output, missing
-executable or timeout cannot count as a proof. The configured timeout
-covers downloading and all solver obligations of one specification.
+Supported values and operations include
+
+- Safe integers, signed 64-bit bigint values, booleans and equality on NFC
+  enum and literal values. Addition, subtraction and multiplication check
+  safe-number intermediates. Bigint intermediates are mathematical integers
+  with explicit bounds at schema boundaries. Bigint division requires a
+  nonzero divisor and zero remainder, including for negative operands.
+- Nested objects with optional fields and bounded arrays of up to 16
+  elements. Arrays support length, indexing and `all`/`any` rules. An
+  out-of-range read is absent. A comparison with an absent operand holds
+  as in the runtime, but a required field cannot receive an absent value.
+- Tagged variants with scalar or object payloads. Alternatives can have
+  different keys when shared fields have compatible types. Each tag selects
+  its own payload contract. A supplied unexpected key fails parsing even
+  if its value is `undefined`.
+- Guarded choices, `matchValue`, `bind` and local constructions. The solver
+  checks local contracts even for unused values. Only evaluated branches
+  contribute arithmetic obligations, including in short-circuited rules.
+
+Explicit SMT returns `undetermined` for unsupported cases. JavaScript
+structural equality distinguishes `-0` from `0`, so comparisons of
+number-valued state fields for transitions and preconditions are refused.
+Paired-record transitions (`each`) require matching and duplicate-key
+checks. Effects require reasoning about failure and crash outcomes. Both
+remain outside the SMT fragment, as do dynamic records, unbounded or
+larger arrays, nested variants or arrays in variant payloads,
+`initialFrom`, temporal and decimal operations.
+
+The default dispatcher and explicit Lean backend remain available.
+SMT results rely on Z3 and the typed lowering. They carry no Lean proof
+certificate. SAT, unknown, malformed solver output, a missing executable
+or a timeout cannot count as a proof. The configured timeout covers
+downloading and all solver obligations of one specification.
 
 ## What constitutes a proof?
 

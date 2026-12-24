@@ -884,7 +884,7 @@ A crash preserves the last committed state. Effects outside the model, torn writ
 to these assumptions require separate checks. The region can include unreachable states, so `undetermined` is
 inconclusive. Use `checkInterleavings` to look for a concrete counterexample.
 
-This API requires Lean 4.36.0 and small exhaustive domains (`domainLimit` defaults to 32 per domain). Use nonempty
+Use the version in [lean/lean-toolchain](lean/lean-toolchain) and small exhaustive domains (`domainLimit` defaults to 32 per domain). Use nonempty
 flat state records with all fields present in every state, and flat record commands. Fields may hold
 booleans, strings, null or safe integers. A command field that preserves `-0` cannot be encoded safely because
 `-0` and `0` can cause different writes. The check also rejects negative zero in states or schema-generated starts.
@@ -919,7 +919,7 @@ if (proof.status === "proved") console.log(proof.axioms);
 else console.log(proof.reason);
 ```
 
-Use Lean 4.36.0 on PATH, `CHISEL_LEAN` or the `lean` option. Save `proof.source` when present to recheck with
+Use the version in [lean/lean-toolchain](lean/lean-toolchain) on PATH, `CHISEL_LEAN` or the `lean` option. Save `proof.source` when present to recheck with
 `lean Proof.lean` without a project. With `allowRefusal: true`, a copy may also terminate by explicitly refusing a stale guarded write.
 The default rejects guarded plans. As with `checkInterleavings`, effects succeed unless refused. Crashes, external effects and
 application invariants are outside this theorem. Keep checking the laws separately.

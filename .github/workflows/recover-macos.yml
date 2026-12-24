@@ -1,0 +1,35 @@
+name: Recover macOS ARM64
+
+on:
+  schedule:
+    - cron: "8,28,48 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: recover-macos
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    name: Inspect recent native runs
+    if: github.repository == 'toiroakr/chisel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      # Only the main revision. No PR checkout, dependencies or artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/recover-macos.mjs
+          sparse-checkout-cone-mode: false
+      - run: node .github/scripts/recover-macos.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
