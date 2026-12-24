@@ -103,6 +103,18 @@ def checked_headers(rows):
                 or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
                 or row["path"] in paths):
             raise ValueError("Invalid or unverified reviewed header record")
+        for key in ("actualObjectLineTable", "actualObjectNonzeroLine"):
+            if key in row and type(row[key]) is not bool:
+                raise ValueError("Invalid reviewed header boolean")
+        for key in ("directDependencyUnits", "byteMatchingSourcePaths"):
+            if key in row:
+                values = row[key]
+                if (not isinstance(values, list) or not values
+                        or any(not isinstance(value, str) or not value for value in values)
+                        or len(set(values)) != len(values)):
+                    raise ValueError("Invalid reviewed header string array")
+        if not set(row.get("directDependencyUnits", ())) <= {"manyan.c", "manyan-std.c"}:
+            raise ValueError("Unknown reviewed header dependency unit")
         paths.add(row["path"])
     return rows
 

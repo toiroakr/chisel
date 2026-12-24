@@ -384,6 +384,28 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.checked_headers(wrong)
 
+    def test_header_inventory_rejects_malformed_optional_claims(self):
+        root = Path(__file__).resolve().parents[1] / "docs/audit"
+        _, headers, _, _ = audit.checked_inventory(root)
+        self.assertEqual(len(audit.checked_headers(headers)), 138)
+        for key, value in (
+            ("actualObjectLineTable", 1), ("actualObjectNonzeroLine", "true"),
+            ("actualObjectNonzeroLine", None),
+            ("directDependencyUnits", "manyan.c"), ("directDependencyUnits", []),
+            ("directDependencyUnits", ["manyan.c", 1]),
+            ("directDependencyUnits", ["manyan.c", "manyan.c"]),
+            ("directDependencyUnits", ["unreviewed.c"]),
+            ("byteMatchingSourcePaths", "system/include/stdio.h"),
+            ("byteMatchingSourcePaths", [None]),
+            ("byteMatchingSourcePaths", [""]),
+            ("byteMatchingSourcePaths", ["a.h", "a.h"]),
+        ):
+            with self.subTest(key=key, value=value):
+                mutated = copy.deepcopy(headers)
+                mutated[0][key] = value
+                with self.assertRaises(ValueError):
+                    audit.checked_headers(mutated)
+
     def test_packaged_notice_exact_bytes_and_negative_cases(self):
         self.assertEqual(audit.NOTICE_PIN, (
             151454, "166bc9646ff20bd20c957aa507eb4a06f4bae4e8cd8c936ae279dcc8d55b1788"))
