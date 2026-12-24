@@ -30,8 +30,8 @@ it.each(["linux-x64", "win32-x64", "win32-arm64"] as const)(
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, executable), binary);
       await expect(prepare()).rejects.toThrow(/notice inventory/);
-      expect(await readdir(directory)).toEqual([executable]);
-      expect(await readFile(join(directory, executable))).toEqual(binary);
+      expect(await readdir(directory)).toStrictEqual([executable]);
+      expect(await readFile(join(directory, executable))).toStrictEqual(binary);
     } finally {
       z3.windows.splice(0, z3.windows.length, ...original);
       await rm(cache, { recursive: true, force: true });
@@ -54,13 +54,13 @@ it("rejects an empty, duplicated, redirected or rewritten Manyan inventory befor
       await expect(prepare()).rejects.toThrow(/notice inventory/);
     }
     expect(fetcher).not.toHaveBeenCalled();
-    expect(await readdir(cache)).toEqual([]);
+    expect(await readdir(cache)).toStrictEqual([]);
     const directory = join(cache, manyan.releaseTag, target.suffix);
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "manyan.exe"), binary);
     manyan.windows.length = 0;
     await expect(prepare()).rejects.toThrow(/notice inventory/);
-    expect(await readdir(directory)).toEqual(["manyan.exe"]);
+    expect(await readdir(directory)).toStrictEqual(["manyan.exe"]);
   } finally {
     manyan.windows.splice(0, manyan.windows.length, ...original);
     await rm(cache, { recursive: true, force: true });
