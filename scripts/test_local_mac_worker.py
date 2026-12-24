@@ -110,6 +110,9 @@ class WorkerTests(unittest.TestCase):
             "git/commits/" + "c"*40: self.merge,
         }
         runner.revalidate(self.ticket, api=paths.__getitem__)
+        with patch.object(runner.time, "time", side_effect=[self.ticket["issued_at"], self.ticket["expires_at"]]):
+            with self.assertRaisesRegex(ValueError, "validity window"):
+                runner.revalidate(self.ticket, api=paths.__getitem__)
         for path, replacement in [
             ("pulls/12", {**self.pr, "state": "closed"}),
             ("git/ref/heads/main", {"object": {"sha": "d"*40}}),
@@ -123,7 +126,7 @@ class WorkerTests(unittest.TestCase):
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
         ticket = {**self.ticket, "suite": "native-manyan-macos-arm64"}
-        for stale_at in (1, 2, 3, None):
+        for stale_at in (1, 2, 3, "npm-ci", "finish", None):
             events = []
 
             def check(current):
@@ -133,6 +136,9 @@ class WorkerTests(unittest.TestCase):
 
             def step(cmd, checkout, env, results, entries, label, timeout):
                 events.append(label)
+                if stale_at == label:
+                    self.assertEqual(timeout, 15)
+                    clock.return_value = ticket["expires_at"]
                 return {"node": runner.NODE_VERSION, "git-head": ticket["merge"],
                         "git-parents": ticket["base"] + " " + ticket["head"],
                         "git-tree": "f"*40}.get(label, "")
@@ -141,6 +147,7 @@ class WorkerTests(unittest.TestCase):
                 patch.object(runner.platform, "system", return_value="Darwin"),
                 patch.object(runner.platform, "machine", return_value="arm64"),
                 patch.object(runner.platform, "platform", return_value="test"),
+                patch.object(runner.time, "time", return_value=ticket["expires_at"]-15) as clock,
                 patch.object(runner, "revalidate", side_effect=check),
                 patch.object(runner, "run_step", side_effect=step),
             ):
@@ -152,12 +159,17 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(events, ["check"])
                     self.assertFalse(results.exists())
                     continue
-                self.assertEqual(runner.execute(ticket, root, results), stale_at is None)
+                finish = ticket["expires_at"] if stale_at == "finish" else ticket["expires_at"] - 1
+                with patch.object(runner, "now", return_value=datetime.datetime.fromtimestamp(
+                        finish, datetime.timezone.utc).isoformat()):
+                    self.assertEqual(runner.execute(ticket, root, results), stale_at is None)
                 report = json.loads((results / "result.json").read_bytes())
                 self.assertEqual(report["status"], "passed" if stale_at is None else "failed")
                 expected = ["check", "node", "npm", "git-init", "git-no-hooks", "git-fetch",
                             "git-head", "git-parents", "git-checkout", "git-tree", "check"]
-                if stale_at != 2:
+                if stale_at == "npm-ci":
+                    expected.append("npm-ci")
+                elif stale_at != 2:
                     expected += ["npm-ci", "prepare-manyan", "native-manyan", "check"]
                 self.assertEqual(events, expected)
 

@@ -39,6 +39,7 @@ def revalidate(ticket, api=public_api):
     queue.validate_fresh(ticket)
     queue.validate_remote(ticket, api(f"pulls/{ticket['pr']}"),
                           api("git/ref/heads/main"), api(f"git/commits/{ticket['merge']}"))
+    queue.validate_fresh(ticket)
 
 
 def sandbox_env(home, toolchain):
@@ -169,7 +170,16 @@ def execute(ticket, toolchain, results):
             git = "/usr/bin/git"
             node = str(toolchain / "node")
             npm = str(toolchain / "npm")
-            step = lambda cmd, label, timeout=1200: run_step(cmd, checkout, env, results, entries, label, timeout)
+
+            def step(cmd, label, timeout=1200):
+                queue.validate_fresh(ticket)
+                remaining = ticket["expires_at"] - time.time()
+                if remaining <= 0:
+                    raise ValueError("Ticket expired before step")
+                result = run_step(cmd, checkout, env, results, entries, label, min(timeout, remaining))
+                queue.validate_fresh(ticket)
+                return result
+
             if step([node, "-v"], "node", 30) != NODE_VERSION:
                 raise ValueError("Wrong Node version")
             report["node"] = NODE_VERSION
@@ -210,12 +220,18 @@ def execute(ticket, toolchain, results):
                 env["PATH"] = str(empty_path)
                 binary_step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
                       "examples/open-machine.spec.ts", "--backend", "smt"], "managed-z3-smoke")
-            revalidate(ticket)
-            report["status"] = "passed"
+        # Include cleanup time in the final validity check.
+        revalidate(ticket)
+        report["status"] = "passed"
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         report["error"] = type(error).__name__
     finally:
         report["finished"] = now()
+        if report["status"] == "passed":
+            try:
+                queue.validate_fresh(ticket, datetime.datetime.fromisoformat(report["finished"]).timestamp())
+            except ValueError:
+                report.update(status="failed", error="ValueError")
         (results / "result.json").write_bytes(queue.canonical(report))
     return report["status"] == "passed"
 
