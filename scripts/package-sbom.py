@@ -13,6 +13,7 @@ import pathlib
 import re
 import subprocess
 import tarfile
+import tempfile
 import time
 import sys
 
@@ -55,9 +56,11 @@ class IncompleteAttestation(ValueError):
 
 def audit_consumer(directory, version, commit, tarball):
     for attempt in range(4):
-        raw = subprocess.check_output(
-            ["npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online"],
-            cwd=directory, timeout=60)
+        with tempfile.TemporaryDirectory(prefix="chisel-npm-audit-") as cache:
+            raw = subprocess.check_output(
+                ["npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online",
+                 "--cache", cache],
+                cwd=directory, timeout=60)
         try:
             verify_report(load_unique_json(raw), version, commit, tarball)
             return raw

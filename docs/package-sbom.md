@@ -1,7 +1,9 @@
 # Published npm package SBOM
 
-The Package SBOM workflow is called after the successful main-branch Release
-publishing job has verified the original main package tag, or on a manually requested main-branch run. It verifies an immutable GitHub source
+The Package SBOM workflow runs after Release verifies the main package
+tag, or on a manually requested main-branch run. A separate release PR
+inspection can fail while a verified package remains eligible for these
+checks. The workflow verifies an immutable GitHub source
 tag and the actual npm registry tarball's integrity, publish attestation and
 SLSA provenance before issuing an SPDX attestation for those exact bytes.
 It checks the issued SBOM attestation before reporting success. Attestations
@@ -25,7 +27,26 @@ required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.
 
-After a successful run for your version, download and verify the artifact:
+## Recovering an incomplete npm verification
+
+Each online signature audit uses a fresh temporary npm cache. This prevents
+a partial local response from being reused between attempts. An upstream
+registry or intermediary may still return an incomplete response. If only
+one required predicate is present and verified, the job waits 30 seconds
+and checks again, up to four attempts in total. Both publish and provenance
+must verify together in a single report. An invalid signature, mismatched
+subject or failed npm command stops the job immediately.
+
+If the job still reports a missing predicate, inspect the exact version,
+immutable release, npm metadata and previous signing runs. When main still
+identifies that version and no signing run is pending, use the dedicated
+Package SBOM workflow on main to repeat verification on a fresh hosted
+runner. This cannot publish the package. Check the new run's source SHA
+and artifact, and record the original failure separately.
+
+## Verify the signed artifact
+
+After a successful run for your version, download and verify the artifact
 
 ```sh
 npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @toiroakr/chisel@0.9.0
