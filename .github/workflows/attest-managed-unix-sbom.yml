@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
+      - "scripts/manyan-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
       - "src/native-notices.ts"
@@ -23,6 +24,7 @@ on:
     paths:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
+      - "scripts/manyan-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
       - "src/native-notices.ts"

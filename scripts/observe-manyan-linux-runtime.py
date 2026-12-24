@@ -273,6 +273,16 @@ def source_payloads(spec, inputs, snapshot):
     return records
 
 
+def runtime_evidence(report):
+    fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers")
+    summary = {key: report[key] for key in fields}
+    summary["sourceDescriptorSha256"] = {name: source["sha256"] for name, source in report["sources"].items()}
+    ordered = sorted(report["matches"], key=lambda row: (row["archive"], row["member"], row["symbol"], row["length"]))
+    canonical = json.dumps({**report, "matches": ordered}, sort_keys=True, separators=(",", ":"))
+    summary["reportSha256"] = digest(canonical.encode())
+    return summary
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Read-only Linux Manyan archive-member observation")
     parser.add_argument("arch", choices=PINS)
@@ -281,4 +291,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.fetch:
         (args.inputs / "sources").mkdir(parents=True, exist_ok=True)
-    print(json.dumps(correlate(PINS[args.arch], args.inputs, args.fetch), indent=2, sort_keys=True))
+    report = correlate(PINS[args.arch], args.inputs, args.fetch)
+    pins = Path(__file__).with_name("manyan-linux-runtime-evidence.json")
+    if runtime_evidence(report) != json.loads(pins.read_bytes())[args.arch]:
+        raise ValueError("Linux Manyan observation differs from the SPDX evidence")
+    print(json.dumps(report, indent=2, sort_keys=True))

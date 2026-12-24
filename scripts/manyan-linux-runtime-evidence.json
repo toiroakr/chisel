@@ -1,0 +1,43 @@
+{
+  "amd64": {
+    "executableSha256": "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
+    "matchingFunctions": {
+      "libc.a": 70,
+      "libgcc_eh.a": 12,
+      "libm-2.39.a": 2
+    },
+    "matchingMembers": 29,
+    "packageSha256": {
+      "libc6-dev_2.39-0ubuntu8.12_amd64.deb": "d81dd6dc9d515762cc93f338efa6219252acf3e2e87b5b89dd7dc517741e6eed",
+      "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
+    },
+    "releaseSha256": "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
+    "reportSha256": "5652fa6d6ad10bd193299cc8b5547f09eca8349496d4c55e66cad568dbf0a71b",
+    "snapshot": "20261204T125219Z",
+    "sourceDescriptorSha256": {
+      "gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
+      "glibc_2.39-0ubuntu8.12.dsc": "2dd63e1aef4623627bd67c1b8479baa585a68e98f27d2d4fe60d7cde57bcf7fc"
+    }
+  },
+  "arm64": {
+    "executableSha256": "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
+    "matchingFunctions": {
+      "libc.a": 209,
+      "libgcc.a": 3,
+      "libgcc_eh.a": 9,
+      "libm-2.39.a": 15
+    },
+    "matchingMembers": 117,
+    "packageSha256": {
+      "libc6-dev_2.39-0ubuntu8.13_arm64.deb": "36fa41ee151b706365f87075c58a531d80dded104d453d1c4d1d759a2ccbf667",
+      "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb"
+    },
+    "releaseSha256": "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
+    "reportSha256": "71591c189e06fd9b3dbc43858b1b39cf726e8e52160ff1a8ae436136e9485296",
+    "snapshot": "20261218T115810Z",
+    "sourceDescriptorSha256": {
+      "gcc-13_13.3.0-6ubuntu2~24.04.2.dsc": "ecb2742f6afe4629ea8302c7d7def886c43104bd452005b612cd141cba9096c4",
+      "glibc_2.39-0ubuntu8.13.dsc": "94247f84ef4e06270320dfffbc608d7fefa5f3afa5426a1699e87ca9aedbe28b"
+    }
+  }
+}

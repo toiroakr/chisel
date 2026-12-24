@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { document, elfRuntimeSymbols, imports, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { archiveComparison, document, elfRuntimeSymbols, imports, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
@@ -277,6 +277,24 @@ test("static evidence requires defined nonempty functions inside file-backed exe
   }
 });
 
+test("Linux Manyan archive comparisons are bound to both exact inputs and the full report", async () => {
+  const bytes = await readFile(new URL("./manyan-linux-runtime-evidence.json", import.meta.url));
+  const pins = JSON.parse(bytes);
+  for (const [arch, key, count] of [["x64", "amd64", 84], ["arm64", "arm64", 236]]) {
+    const expected = pins[key];
+    const info = { arch, binarySha256: expected.executableSha256, archiveSha256: expected.releaseSha256 };
+    const evidence = archiveComparison(info, bytes);
+    assert.deepEqual(evidence, expected);
+    assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
+    assert.match(evidence.reportSha256, /^[a-f0-9]{64}$/);
+    for (const field of ["archiveSha256", "binarySha256"]) {
+      assert.throws(() => archiveComparison({ ...info, [field]: "0".repeat(64) }, bytes), /archive comparison/);
+    }
+    const changed = bytes.toString().replace(expected.reportSha256, "0".repeat(64));
+    assert.throws(() => archiveComparison(info, changed), /archive comparison/);
+  }
+});
+
 test("signer reads only bounded regular observation JSON without following symlinks", async t => {
   if (process.platform === "win32") return t.skip("Unix signer uses O_NOFOLLOW");
   const dir = await mkdtemp(join(tmpdir(), "observation-fixture-"));
@@ -297,7 +315,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");
