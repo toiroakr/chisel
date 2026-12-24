@@ -217,8 +217,11 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             release = git("rev-parse", "HEAD")
             tree = git("rev-parse", "HEAD^{tree}")
             withdrawn = git("commit-tree", tree, "-p", original, "-m", "Withdraw note")
-            for base, expected in ((original, 0), (withdrawn, 1)):
-                merge = git("commit-tree", tree, "-p", base, "-p", release, "-m", "Merge")
+            updated = git("commit-tree", tree, "-p", release, "-p", withdrawn, "-m", "Update PR")
+            amended = git("commit-tree", tree, "-p", withdrawn, "-m", "Bump without notes")
+            for base, head, expected in ((original, release, 0), (withdrawn, release, 1),
+                                         (withdrawn, updated, 1), (withdrawn, amended, 1)):
+                merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "Merge")
                 result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True,
                                         env={"RELEASE_PR": "true", "GITHUB_SHA": merge})
                 self.assertEqual(result.returncode, expected, result.stderr)

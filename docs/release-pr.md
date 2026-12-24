@@ -32,9 +32,12 @@ automatic close could otherwise discard a legitimate release PR.
 ## Pending notes on a release merge
 
 The required changeset job checks the simulated merge for pending notes
-on a release PR. It compares the notes on both the base and the release
-commit's parent to detect changes withdrawn on main, even when both
-branches deleted the same file. Before merging, also compare current main
+on a release PR. Require a single-parent release commit that consumes
+notes. Regenerate it through Changesets if the inputs change. Merging
+main into the PR would hide the original parent. The check compares
+the notes and package.json on the base and the release commit's parent
+to detect changes withdrawn on main, even when both branches deleted
+the same file. Before merging, also compare current main
 with the release PR's parent in case main advanced after that check.
 If a stale version PR nevertheless lands with new notes, Changesets can
 select version generation instead of publication. The version script
