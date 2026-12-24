@@ -1,9 +1,11 @@
 import hashlib
+import importlib.util
 import json
 import pathlib
 import tempfile
 import subprocess
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import manyan_link_audit as audit
@@ -216,6 +218,72 @@ class LinkAuditTests(unittest.TestCase):
                     crt.write_bytes(source_blobs["libc/mingw/crt/crtexe.c"])
             with self.assertRaisesRegex(RuntimeError, "map symbols changed"):
                 audit.check_runtime_evidence(root, "arm64", map_text, notices)
+
+    def test_build_verifies_original_replay_and_evidence_before_copy(self):
+        spec = importlib.util.spec_from_file_location("builder", pathlib.Path(__file__).with_name("build-manyan-windows.py"))
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        source = b"#define sigsetjmp(env, savemask) _setjmp(env, NULL)   /* longjmp restores, as POSIX's, without unwinding */"
+        patched = b"#define sigsetjmp(env, savemask) setjmp(env)   /* MinGW non-SEH setjmp/longjmp pair */"
+        manifest = {"sources": {"manyan.c": builder.digest(source)}, "patchedManyanSha256": builder.digest(patched)}
+        target = {"arch": "x86_64", "name": "out.exe", "sha256": builder.digest(b"original")}
+        exe = "manyan-x86_64.exe"
+        driver = b"lld-link -OUT:manyan-x86_64.exe manyan.obj manyan-std.obj crt2.obj libmingw32.lib"
+        trace = b"lld-link: Loaded libmingw32.lib(misc.obj) for __Balloc_D2A\n"
+        link_map = b"0001:00000001 mainCRTStartup 0000000000000001 crt2.obj\n"
+        members = {"libmingw32.lib(misc.obj)": "__Balloc_D2A"}
+        runtime = audit.INVENTORY["runtime"]["mapSymbols"]["x64"]
+        notices = pathlib.Path(__file__).resolve().parents[1] / "licenses"
+        selected = (notices / "zig-0.17.1-manyan-mingw-selected.txt").read_text()
+        for replay in (b"original", b"modified"):
+            with self.subTest(replay=replay), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / "manyan.c").write_bytes(source)
+                evidence = root / "audit/x64"
+
+                def link(cmd, *, cwd, **kwargs):
+                    if cmd[3] == "cc":
+                        (cwd / exe).write_bytes(b"original")
+                        return subprocess.CompletedProcess(cmd, 0, driver)
+                    self.assertEqual(cmd[3], "lld-link")
+                    self.assertIn("/map:" + str(evidence / "link.map"), cmd)
+                    self.assertIn("-OUT:audit-relink.exe", cmd)
+                    (cwd / "audit-relink.exe").write_bytes(replay)
+                    (evidence / "link.map").write_bytes(link_map)
+                    return subprocess.CompletedProcess(cmd, 0, trace)
+
+                wheel = SimpleNamespace(submodule_search_locations=[str(root)])
+                with (patch.object(builder, "MANIFEST", manifest),
+                      patch.object(builder, "verify") as verify,
+                      patch.object(subprocess, "run", side_effect=link),
+                      patch.object(subprocess, "check_output", return_value="0.17.1"),
+                      patch.object(importlib.util, "find_spec", return_value=wheel),
+                      patch.object(audit, "check_inventory", return_value=members) as inventory,
+                      patch.object(audit, "selected_source_notices", return_value=selected) as notice,
+                      patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
+                    if replay != b"original":
+                        with self.assertRaisesRegex(RuntimeError, "relink differs"):
+                            builder.build(target, root, root, audit_dir=root / "audit")
+                        self.assertFalse((evidence / "selected.json").exists())
+                        self.assertFalse((root / "out.exe").exists())
+                        continue
+                    builder.build(target, root, root, audit_dir=root / "audit")
+                    self.assertEqual([(call.args[0].name, call.args[1]) for call in verify.call_args_list],
+                                     [(name, target) for name in (exe, "audit-relink.exe", exe, "out.exe")])
+                    inventory.assert_called_once_with(trace.decode(), "x64", root / "lib")
+                    notice.assert_called_once_with(root / "lib")
+                    checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
+                self.assertEqual((root / "out.exe").read_bytes(), b"original")
+                self.assertEqual((evidence / "driver.log").read_bytes(), driver)
+                self.assertEqual((evidence / "link.trace").read_bytes(), trace)
+                self.assertEqual(json.loads((evidence / "runtime-symbols.json").read_text()), {
+                    "crt2.obj": ["mainCRTStartup"], "zigc:zigc_zcu.obj": [], "compiler_rt:compiler_rt_zcu.obj": [],
+                })
+                self.assertEqual(json.loads((evidence / "selected.json").read_text()), {
+                    "binarySha256": hashlib.sha256(b"original").hexdigest(),
+                    "mapSha256": hashlib.sha256(link_map).hexdigest(), "traceSha256": hashlib.sha256(trace).hexdigest(),
+                    "selectedStaticMembers": members, "runtimeMapSymbols": runtime,
+                })
 
     def test_replay_failure_preserves_driver_and_linker_output(self):
         driver = 'lld-link -BREPRO -OUT:manyan.exe cache/manyan.obj cache/manyan-std.obj cache/crt2.obj libmingw32.lib'
