@@ -3,6 +3,7 @@ import importlib.util
 import json
 import pathlib
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,32 @@ spec.loader.exec_module(sbom)
 
 
 class NativeSBOM(unittest.TestCase):
+    def test_predicate_cli_rejects_ambiguous_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            subject, spdx, verification = (root / name for name in ("subject", "spdx", "verified"))
+            subject.write_bytes(b"fixture")
+            doc = '{"spdxVersion":"SPDX-2.3"}'
+            ambiguous = '{"spdxVersion":"SPDX-2.2","spdxVersion":"SPDX-2.3"}'
+            statement = {"predicateType": "https://spdx.dev/Document/v2.3",
+                         "predicate": json.loads(doc),
+                         "subject": [{"digest": {"sha256": hashlib.sha256(b"fixture").hexdigest()}}]}
+            result = json.dumps([{"verificationResult": {"statement": statement}}], separators=(",", ":"))
+            args = ["sbom", "verify-predicate", "--binary", str(subject),
+                    "--spdx", str(spdx), "--verification", str(verification)]
+            with patch.object(sys, "argv", args):
+                spdx.write_text(doc)
+                verification.write_text(result)
+                sbom.main()
+                for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
+                    spdx.write_text(local)
+                    verification.write_text(report)
+                    with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                        sbom.main()
+            for value in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=value), self.assertRaisesRegex(ValueError, "Invalid JSON constant"):
+                    sbom.load_unique_json('{"value":' + value + '}')
+
     def reviewed_notice_pins(self):
         # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
         return {

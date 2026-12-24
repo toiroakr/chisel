@@ -123,6 +123,22 @@ def generate(candidate, out, commit, created=None):
         (out / name).write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
 
 
+def load_unique_json(raw):
+    """Reject ambiguous objects and non-standard numeric constants at the JSON boundary."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+
+
 def verify_predicate(results, expected, subject_sha):
     """Bind successful gh verification output to the exact local SPDX document."""
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
@@ -162,7 +178,7 @@ def main():
     if args.command == "create":
         generate(args.candidate, args.out, args.commit, args.created)
     else:
-        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), sha(args.binary.read_bytes()))
+        verify_predicate(load_unique_json(args.verification.read_text()), load_unique_json(args.spdx.read_text()), sha(args.binary.read_bytes()))
 
 
 if __name__ == "__main__":
