@@ -128,10 +128,15 @@ class LinkAuditTests(unittest.TestCase):
                       "sha256": "81d865f68876570bdc7ef35ed81016e27f067946a379e7cd8aaf7511e68c4808"},
         })
 
-    def test_committed_crt_stdarg_notice_exact_digest(self):
-        notice = pathlib.Path(__file__).parents[1] / "licenses/zig-0.17.1-manyan-crt-stdarg.txt"
-        self.assertEqual(hashlib.sha256(notice.read_bytes()).hexdigest(),
-                         "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104")
+    def test_committed_notice_bytes(self):
+        notices = pathlib.Path(__file__).parents[1] / "licenses"
+        for filename, expected in {
+            "zig-0.17.1-manyan-crt-stdarg.txt": "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104",
+            "zig-0.17.1-manyan-mingw-selected.txt": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045",
+            "zig-0.17.1-manyan-musl.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+        }.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(hashlib.sha256((notices / filename).read_bytes()).hexdigest(), expected)
 
     def test_runtime_maps_and_notices_fail_closed(self):
         map_text = "\n".join([
@@ -153,10 +158,14 @@ class LinkAuditTests(unittest.TestCase):
         content = b"Zig license"
         arm_map = map_text.replace("sqrt", "sqrt_arm")
         maps = {"x64": map_text, "arm64": arm_map}
+        counts = {"crt2.obj": 1, "zigc:zigc_zcu.obj": 1, "compiler_rt:compiler_rt_zcu.obj": 1}
         inventory = {"runtime": {
             "sourceSha256": {name: hashlib.sha256(blob).hexdigest() for name, blob in source_blobs.items()},
             "zigLicenseSha256": hashlib.sha256(content).hexdigest(),
-            "mapSymbols": {arch: audit.runtime_map_fingerprint(value) for arch, value in maps.items()},
+            "mapSymbols": {
+                "x64": {"counts": counts, "sha256": "7d914c9259f0fdcbcbd982124886896ee575da7a03e41089643790acdf1e6e5f"},
+                "arm64": {"counts": counts, "sha256": "27dcb4baa8cf54d6a8174e82b8a9a94c8bd89f73f46677f60cc86989d2f70342"},
+            },
         }}
         with tempfile.TemporaryDirectory() as tmp, patch.object(audit, "INVENTORY", inventory):
             root = pathlib.Path(tmp) / "lib"
