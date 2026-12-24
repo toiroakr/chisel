@@ -9,7 +9,11 @@ current pinned sources and audit obligations.
 ## Dependency advisories
 
 The Security Audit workflow scans both the complete locked npm graph and the
-production graph with the public npm advisory service. It also submits exact
+production graph with the public npm advisory service. It separately scans the
+full locked SPDX schema validator graph under `scripts/spdx` as build-only
+tooling, retained as `npm-spdx-validator.json` in the npm audit artifact.
+Those dependencies are not runtime dependencies of the published package.
+It also submits exact
 Manyan, Z3 and pinned Python build-tool versions to OSV, and exact upstream commit
 queries where those commits have been recorded. Each reported advisory, invalid
 response, or unavailable service fails its corresponding job; review findings

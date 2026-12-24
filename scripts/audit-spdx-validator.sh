@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The SPDX validator is a separate, build-only npm project. Audit its entire
+# locked graph without running repository npm configuration or package scripts.
+if [ "$#" -ne 1 ]; then
+  echo "Expected one report path" >&2
+  exit 2
+fi
+report="$(realpath -m -- "$1")"
+mkdir -p "$(dirname "$report")"
+if [ ! -d scripts/spdx ] || [ -L scripts/spdx ] ||
+   [ ! -f scripts/spdx/package.json ] || [ -L scripts/spdx/package.json ] ||
+   [ ! -f scripts/spdx/package-lock.json ] || [ -L scripts/spdx/package-lock.json ]; then
+  printf '{"error":"Missing or non-regular SPDX validator lock metadata"}\n' > "$report"
+  exit 1
+fi
+
+audit_dir="$(mktemp -d)"
+trap 'rm -rf -- "$audit_dir"' EXIT
+cp -- scripts/spdx/package.json scripts/spdx/package-lock.json "$audit_dir/"
+cd "$audit_dir"
+export NPM_CONFIG_USERCONFIG="$audit_dir/user.npmrc"
+export NPM_CONFIG_GLOBALCONFIG="$audit_dir/global.npmrc"
+touch "$NPM_CONFIG_USERCONFIG" "$NPM_CONFIG_GLOBALCONFIG"
+
+status=0
+npm audit --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org/ \
+  --audit-level=low --json > "$report" || status=$?
+if [ ! -s "$report" ]; then
+  printf '{"error":"SPDX validator audit produced no report","exitCode":%s}\n' "$status" > "$report"
+  exit 1
+fi
+if [ "$status" -ne 0 ]; then
+  exit "$status"
+fi
+# A successful process without a valid zero-advisory report is not a pass.
+node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
+  const counts = result?.metadata?.vulnerabilities;
+  if (result?.error || !counts ||
+      !["info", "low", "moderate", "high", "critical", "total"].every(key => counts[key] === 0))
+    throw new Error("SPDX validator advisory audit was malformed or nonzero");
+' "$report"

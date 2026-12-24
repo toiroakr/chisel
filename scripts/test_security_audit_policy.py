@@ -16,6 +16,8 @@ EXPECTED_POLICY = (
     "scripts/test_audit_native_advisories.py",
     "scripts/security-audit-policy.py",
     "scripts/test_security_audit_policy.py",
+    "scripts/audit-spdx-validator.sh",
+    "scripts/test_audit_spdx_validator.py",
 )
 
 
