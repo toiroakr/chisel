@@ -30,6 +30,9 @@ jobs:
     timeout-minutes: 40
     environment: release
     outputs:
+      inspection_failure: >-
+        ${{ steps.preverified-tag.outputs.tag != '' && (steps.versioning.outcome == 'failure' ||
+        (steps.changesets.outcome == 'success' && steps.reconcile.outcome == 'failure')) }}
       verified_package_tag: ${{ steps.preverified-tag.outputs.tag || steps.postverified-tag.outputs.tag }}
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
@@ -82,6 +85,14 @@ jobs:
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require a clean publication input
+        if: steps.preverified-tag.outputs.tag == ''
+        run: |
+          pending=$(find .changeset -mindepth 1 -maxdepth 1 ! -name README.md ! -name config.json -print -quit)
+          if [[ -n "$pending" ]]; then
+            echo "::error::Pending changesets may prevent publication of the unverified main version. See docs/release-pr.md."
+            exit 1
+          fi
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -105,20 +116,42 @@ jobs:
           directory="$(mktemp -d)"
           npm pack --offline --ignore-scripts --pack-destination "$directory"
           python3 scripts/package-sbom.py verify-notices --tarball "$directory"/*.tgz --commit "$GITHUB_SHA"
+      - name: Check for a newer main before updating the release PR
+        id: versioning
+        if: ${{ steps.preverified-tag.outputs.tag != '' && hashFiles('.changeset/*.md', '!.changeset/README.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_pr.py
+      - name: Flag deferred versioning
+        if: steps.versioning.outputs.superseded == 'true'
+        run: |
+          echo "::notice::Track the current main Release until the pending notes are accounted for."
+          echo "Track the current main Release. If it fails, restore versioning on current main. See docs/release-pr.md." >> "$GITHUB_STEP_SUMMARY"
       - name: Create Release PR or Publish
         id: changesets
+        if: steps.versioning.outputs.superseded != 'true'
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
-          version-script: npm run version-packages
+          version-script: bash scripts/version-release-pr.sh
           publish-script: bash scripts/publish-ci.sh
           pr-title: "chore: release"
           commit-message: "chore: release"
           create-github-releases: true
           github-token: ${{ steps.app-token.outputs.token }}
         env:
+          VERIFIED_TAG: ${{ steps.preverified-tag.outputs.tag }}
+          CURRENT_TAG: ${{ steps.package-release.outputs.tag }}
           NPM_CONFIG_PROVENANCE: "true"
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ATTESTATION_TOKEN: ${{ github.token }}
+      - name: Check for a concurrent merge during the release PR update
+        id: reconcile
+        if: ${{ !cancelled() && (steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR: ${{ steps.versioning.outputs.prior }}
+          NUMBER: ${{ steps.changesets.outputs.pr-number }}
+        run: python3 scripts/release_pr.py check
       - name: Verify the immutable package release if present
         id: postverified-tag
         env:
@@ -146,6 +179,10 @@ jobs:
                 else
                   npm_status=$?
                   if [ "$npm_status" -ne 10 ]; then exit "$npm_status"; fi
+                  if [ "$tag" = "$MAIN_TAG" ]; then
+                    echo "::error::The main package version is still unpublished"
+                    exit 1
+                  fi
                   echo "Neither npm nor GitHub has published $tag yet"
                   exit 0
                 fi
@@ -156,9 +193,21 @@ jobs:
           done
           exit 1
 
+      - name: Report any stale version PR after publication
+        if: ${{ !cancelled() && steps.changesets.outcome == 'success' && steps.changesets.outputs.pr-number == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 scripts/release_pr.py inspect; then
+            echo "::warning::Inspect the remaining version PR and the release history. See docs/release-pr.md."
+            echo "Check for a stale version PR after publication. See docs/release-pr.md." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   package-sbom:
     needs: release
-    if: needs.release.outputs.verified_package_tag != ''
+    if: >-
+      !cancelled() && needs.release.outputs.verified_package_tag != '' &&
+      (needs.release.result == 'success' || needs.release.outputs.inspection_failure == 'true')
     uses: ./.github/workflows/attest-package-sbom.yml
     permissions:
       contents: read

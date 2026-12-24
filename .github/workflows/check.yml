@@ -302,15 +302,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26.15.0"
       - run: npm ci
       - name: Apply changesets
+        env:
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main' }}
         run: |
           if [ -z "$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md)" ]; then
+            if [[ "$RELEASE_PR" == true ]]; then
+              notes=(':(glob).changeset/*.md' ':(exclude).changeset/README.md')
+              parents=$(git log -1 --format=%P "$GITHUB_SHA^2")
+              if [[ ! "$parents" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::Release ancestry changed. Regenerate this release PR."
+                exit 1
+              fi
+              removed=$(git diff --name-only --no-renames --diff-filter=D "$parents" "$GITHUB_SHA^2" -- "${notes[@]}")
+              if [[ -z "$removed" ]] || ! git diff --quiet "$GITHUB_SHA^1" "$parents" -- "${notes[@]}" package.json; then
+                echo "::error::The release inputs changed on main. Regenerate this release PR."
+                exit 1
+              fi
+            fi
             echo "No changesets to validate"
             exit 0
+          fi
+          if [[ "$RELEASE_PR" == true ]]; then
+            echo "::error::This release PR leaves pending changesets. Wait for updated release metadata."
+            exit 1
           fi
           npm run version-packages
 

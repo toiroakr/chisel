@@ -11,6 +11,8 @@ import unittest
 import urllib.error
 from unittest import mock
 
+import release_pr
+
 spec = importlib.util.spec_from_file_location("publisher", pathlib.Path(__file__).with_name("publish-manyan-windows.py"))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -22,6 +24,269 @@ state_spec.loader.exec_module(state)
 
 
 class PackageReleaseVerificationTests(unittest.TestCase):
+    def test_only_superseded_release_pr_updates_are_suppressed(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        check = workflow.split("        id: versioning\n", 1)[1]
+        guard, remaining = check.split("      - name: Create Release PR or Publish", 1)
+        self.assertIn("steps.preverified-tag.outputs.tag != '' && hashFiles('.changeset/*.md', '!.changeset/README.md') != ''", guard)
+        self.assertIn("if: steps.versioning.outputs.superseded != 'true'", remaining.split("        uses:", 1)[0])
+        self.assertIn("run: python3 scripts/release_pr.py", guard)
+        for status in ("ahead", "identical", "behind", "diverged", ""):
+            with mock.patch.object(release_pr, "api", side_effect=[[], {"status": status}]), \
+                    mock.patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo"):
+                if status in ("ahead", "identical"):
+                    self.assertEqual(release_pr.preflight("sha")[0], status == "ahead")
+                else:
+                    with self.assertRaises(ValueError):
+                        release_pr.preflight("sha")[0]
+
+    def test_only_an_identical_recreation_is_reported_and_no_pr_is_closed(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "state": "open", "merged": False, "draft": False}
+        pr["head"]["sha"] = "b" * 40
+        ref = {"object": {"sha": "c" * 40}}
+        old = {**pr, "state": "closed", "merged": True, "merge_commit_sha": "c" * 40}
+        commit = {"parents": [{"sha": "original"}], "tree": {"sha": "same"}}
+        results = [ref, old, pr, commit, commit]
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = pathlib.Path(tmp) / "summary"
+            with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_STEP_SUMMARY=str(summary)):
+                with mock.patch.object(release_pr, "api", side_effect=results) as api:
+                    with self.assertRaisesRegex(ValueError, "duplicates the tree"):
+                        release_pr.reconcile("original", "100", "101")
+                    self.assertEqual(api.call_count, 5)
+                    self.assertIn("Release PR #101 at " + "b" * 40, summary.read_text())
+                summary.unlink()
+                for index, change in [(1, {"merged": False}), (1, {"merge_commit_sha": "other"}),
+                                      (2, {"draft": True}), (2, {"user": {"id": 5}}),
+                                      (3, {"parents": [{"sha": "other"}]}), (4, {"tree": {"sha": "new"}})]:
+                    changed = results.copy()
+                    changed[index] = {**changed[index], **change}
+                    with mock.patch.object(release_pr, "api", side_effect=changed):
+                        with self.assertRaises(ValueError):
+                            release_pr.reconcile("original", "100", "101")
+                        self.assertFalse(summary.exists())
+                with mock.patch.object(release_pr, "api", return_value=ref):
+                    with self.assertRaisesRegex(ValueError, "during the update"):
+                        release_pr.reconcile("original", "100", "100")
+                with mock.patch.object(release_pr, "api", return_value={"object": {"sha": "original"}}):
+                    release_pr.reconcile("original", "100", "100")
+                    release_pr.reconcile("original", "", "101")
+
+    def test_duplicate_is_reported_after_lost_creation_response_and_on_rerun(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "number": 101, "state": "open"}
+        commit = {"tree": {"sha": "same"}}
+        checks = [pr, {"object": {"sha": "main"}}, commit, commit]
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo):
+            with mock.patch.object(release_pr, "api", side_effect=[[pr], *checks]):
+                with self.assertRaisesRegex(ValueError, "already matches main"):
+                    release_pr.check_write("original", "100", "")
+            with mock.patch.object(release_pr, "api", side_effect=[[pr], {"status": "ahead"}, *checks]):
+                with self.assertRaisesRegex(ValueError, "already matches main"):
+                    release_pr.preflight("original")
+
+    def test_following_publish_reports_a_duplicate_left_by_a_cancelled_version_job(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        start = workflow.index("Report any stale version PR after publication")
+        self.assertGreater(start, workflow.index("Verify the immutable package release if present"))
+        step = workflow[start:workflow.index("  package-sbom:", start)]
+        self.assertIn("if: ${{ !cancelled() && steps.changesets.outcome == 'success' && steps.changesets.outputs.pr-number == '' }}", step)
+        self.assertIn("if ! python3 scripts/release_pr.py inspect; then", step)
+        self.assertIn("::warning::", step)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("success()", step)
+        with mock.patch.object(release_pr, "open_release", return_value="101"), \
+                mock.patch.object(release_pr, "inspect_existing", side_effect=ValueError("duplicate")) as inspect:
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                release_pr.inspect_after_publication()
+            inspect.assert_called_once_with("101")
+        with mock.patch.object(release_pr, "open_release", return_value=""), \
+                mock.patch.object(release_pr, "inspect_existing") as inspect:
+            release_pr.inspect_after_publication()
+            inspect.assert_not_called()
+
+    def test_rerun_detects_the_squash_after_an_unrelated_main_commit(self):
+        repo = "owner/repo"
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "changeset-release/main", "sha": "version"},
+              "base": {"ref": "main", "repo": {"full_name": repo}}, "user": {"id": 271965483, "type": "Bot"},
+              "number": 101, "state": "open"}
+        commit = {"parents": [{"sha": "original"}], "tree": {"sha": "same"}}
+        checks = [[pr], {"status": "ahead"}, pr, {"object": {"sha": "newer"}}, commit,
+                  {"tree": {"sha": "different"}}]
+        with mock.patch.dict(os.environ, GITHUB_REPOSITORY=repo):
+            for history in (["unrelated", "squash"], ["squash", "unrelated"], ["unrelated"]):
+                latest = "0.9.5" if "squash" in history else "0.9.4"
+                with mock.patch.object(release_pr, "api", side_effect=checks), \
+                        mock.patch.object(release_pr, "package_version", side_effect=["0.9.4", latest]) as versions, \
+                        mock.patch.object(release_pr, "notes", side_effect=[{"a.md": "one"}, {}, {"a.md": "one"}]):
+                    if latest == "0.9.4":
+                        self.assertEqual(release_pr.preflight("original"), (True, "101"))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "earlier main release"):
+                            release_pr.preflight("original")
+                    self.assertEqual(versions.call_args_list, [mock.call("original"), mock.call("newer")])
+
+    def test_reverted_or_edited_changeset_is_stale_even_if_package_version_did_not_change(self):
+        original = {"a.md": "one"}
+        for head, current in [({}, {}), ({}, {"a.md": "two"}), (original, original)]:
+            with mock.patch.object(release_pr, "notes", side_effect=[original, head, current]):
+                with self.assertRaisesRegex(ValueError, "Stale release PR"):
+                    release_pr.verify_notes("before", "candidate", "main")
+
+    def test_new_notes_leave_the_superseded_job_free_to_verify_the_published_package(self):
+        with mock.patch.object(release_pr, "notes", side_effect=[{"a.md": "one"}, {}, {"a.md": "one", "b.md": "two"}]), \
+                mock.patch("builtins.print") as warning:
+            release_pr.verify_notes("parent", "head", "main")
+            self.assertIn("::warning::", warning.call_args.args[0])
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        self.assertIn("!cancelled() && needs.release.outputs.verified_package_tag != '' &&", workflow)
+        self.assertIn("(needs.release.result == 'success' || needs.release.outputs.inspection_failure == 'true')", workflow)
+        self.assertIn("steps.preverified-tag.outputs.tag != '' && (steps.versioning.outcome == 'failure' ||", workflow)
+        self.assertIn("(steps.changesets.outcome == 'success' && steps.reconcile.outcome == 'failure'))", workflow)
+        self.assertIn("id: reconcile", workflow)
+        self.assertIn("Track the current main Release", workflow)
+
+    def test_empty_note_only_success_still_checks_the_withdrawn_release(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("Report any stale version PR after publication", 1)[1].split("  package-sbom:", 1)[0]
+        self.assertNotIn("steps.versioning.outcome", step)
+        self.assertIn("steps.changesets.outputs.pr-number == ''", step)
+        notes = [{"feature.md": "patch"}, {}, {"empty.md": "empty"}]
+        with mock.patch.object(release_pr, "notes", side_effect=notes):
+            with self.assertRaisesRegex(ValueError, "Stale release PR"):
+                release_pr.verify_notes("parent", "version", "main")
+
+    def test_unverified_version_rejects_even_an_empty_changeset_before_the_action(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        before = workflow.split("      - name: Create Release PR or Publish", 1)[0]
+        step = before.split("      - name: Require a clean publication input", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: steps.preverified-tag.outputs.tag == ''", step)
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("docs")
+            (notes / "config.json").write_text("{}")
+            subprocess.run(["bash", "-ec", script], cwd=tmp, check=True)
+            (notes / "empty.md").write_text("---\n---\n")
+            self.assertEqual(subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True).returncode, 1)
+
+    def test_missing_main_publication_fails_even_if_changesets_reports_no_publication(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("        id: postverified-tag", 1)[1].split("      - name:", 1)[0]
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            for tag, expected in (("v0.9.5", 1), ("v0.9.6", 0)):
+                env = {"MAIN_TAG": "v0.9.5", "TAG": tag, "RUNNER_TEMP": tmp, "PACKAGE_PUBLISHED": "false"}
+                result = subprocess.run(["bash", "-ec", 'node() { echo "${TAG#v}"; }; gh() { :; }; python() { return 10; }\n' + script],
+                                        cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_old_version_merge_cannot_skip_an_unpublished_version_with_pending_notes(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/release.yml").read_text()
+        step = workflow.split("        id: changesets", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("VERIFIED_TAG: ${{ steps.preverified-tag.outputs.tag }}", step)
+        self.assertIn("CURRENT_TAG: ${{ steps.package-release.outputs.tag }}", step)
+        self.assertIn("publish-script: bash scripts/publish-ci.sh", step)
+        script = root / "scripts/version-release-pr.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            guard = pathlib.Path(tmp) / "calls"
+            for tag in ("", "v0.9.4", "invalid"):
+                env = {"VERIFIED_TAG": tag, "CURRENT_TAG": "v0.9.5", "TRACE": str(guard)}
+                result = subprocess.run(["bash", "-c", 'npm() { touch "$TRACE"; }; source "$1"', "test", script],
+                                        env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"unverified", result.stderr)
+                self.assertFalse(guard.exists())
+
+    def test_release_pr_merge_with_an_extra_note_stops_before_versioning(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/check.yml").read_text()
+        step = workflow.split("      - name: Apply changesets", 1)[1].split("  lean:", 1)[0]
+        self.assertIn("github.event_name == 'pull_request' && github.head_ref == 'changeset-release/main'", step)
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("notes")
+            (notes / "additional.md").write_text("pending")
+            for release, expected in (("true", 1), ("false", 0)):
+                result = subprocess.run(["bash", "-ec", "npm() { echo version; }\n" + script],
+                                        cwd=tmp, env={"RELEASE_PR": release}, capture_output=True)
+                self.assertEqual(result.returncode, expected)
+                self.assertEqual(b"version" in result.stdout, release == "false")
+
+    def test_release_pr_rejects_a_note_removed_on_both_branches(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/check.yml").read_text()
+        step = workflow.split("      - name: Apply changesets", 1)[1].split("  lean:", 1)[0]
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", *args],
+                    cwd=tmp, text=True).strip()
+
+            git("init", "-q")
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("notes")
+            note = notes / "release.md"
+            note.write_text("patch")
+            git("add", ".")
+            git("commit", "-qm", "Propose release")
+            original = git("rev-parse", "HEAD")
+            note.unlink()
+            git("commit", "-qam", "Consume note")
+            release = git("rev-parse", "HEAD")
+            tree = git("rev-parse", "HEAD^{tree}")
+            withdrawn = git("commit-tree", tree, "-p", original, "-m", "Withdraw note")
+            updated = git("commit-tree", tree, "-p", release, "-p", withdrawn, "-m", "Update PR")
+            amended = git("commit-tree", tree, "-p", withdrawn, "-m", "Bump without notes")
+            for base, head, expected in ((original, release, 0), (withdrawn, release, 1),
+                                         (withdrawn, updated, 1), (withdrawn, amended, 1)):
+                merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "Merge")
+                result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True,
+                                        env={"RELEASE_PR": "true", "GITHUB_SHA": merge})
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected:
+                    self.assertIn(b"changed", result.stdout)
+
+    def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
+        script = pathlib.Path(__file__).with_name("version-release-pr.sh")
+        workflow = (script.parents[1] / ".github/workflows/release.yml").read_text()
+        self.assertIn("version-script: bash scripts/version-release-pr.sh", workflow)
+        self.assertIn("steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != ''", workflow)
+        self.assertIn("run: python3 scripts/release_pr.py check", workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = pathlib.Path(tmp) / "ref"
+            mocks = r"""
+                npm() {
+                  test "$*" = "run version-packages"
+                  echo "$NEW_SHA" > "$REF"
+                }
+                gh() {
+                  test "$*" = "api repos/owner/repo/git/ref/heads/main --jq .object.sha"
+                  cat "$REF"
+                }
+                source "$1"
+            """
+            sha = "a" * 40
+            for updated in (sha, "b" * 40, ""):
+                state.write_text(sha)
+                env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": sha, "REF": str(state), "NEW_SHA": updated,
+                       "VERIFIED_TAG": "v0.9.4", "CURRENT_TAG": "v0.9.4"}
+                result = subprocess.run(["bash", "-c", mocks, "test", str(script)], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, sha == updated, updated)
+                self.assertEqual(state.read_text().strip(), updated)
+
     def test_workflow_verifies_saved_main_tag_before_changesets(self):
         workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
         determine = workflow.index('echo "tag=$tag" >> "$GITHUB_OUTPUT"')
