@@ -75,7 +75,8 @@ export async function scan(api, log, now = Date.now()) {
     encodeURIComponent(">=" + since));
   const seen = new Set();
   const errors = [];
-  for (const run of runs.workflow_runs) {
+  const ordered = runs.workflow_runs.sort((a, b) => b.run_number - a.run_number || b.id - a.id);
+  for (const run of ordered) {
     if (run.head_repository?.full_name !== repo ||
         !["push", "pull_request"].includes(run.event)) continue;
     const key = JSON.stringify([run.event, run.head_branch, run.head_sha]);
@@ -83,7 +84,7 @@ export async function scan(api, log, now = Date.now()) {
     seen.add(key);
     if (run.status !== "completed") continue;
     if (run.conclusion === "success" && run.run_attempt > 1)
-      log("Run " + run.id + " passed on attempt " + run.run_attempt + ".");
+      log("Run " + run.id + " aggregate passed on attempt " + run.run_attempt + ".");
     if (run.conclusion !== "failure") continue;
     try {
       await recover(run, api, log);

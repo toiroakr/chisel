@@ -86,10 +86,11 @@ test("a newer run prevents stale recovery and a successful retry is reported", a
   const api = async path => {
     assert.match(path, /^actions\/workflows\/check\.yml\/runs\?/);
     return { workflow_runs: [
-      { ...run, id: 125, conclusion: "success", run_attempt: 2 },
-      run, { ...run, head_repository: null, id: 126 },
+      { ...run, run_number: 3 },
+      { ...run, run_number: 4, id: 125, conclusion: "success", run_attempt: 2 },
+      { ...run, run_number: 5, head_repository: null, id: 126 },
     ] };
   };
   await scan(api, line => logs.push(line));
-  assert.deepEqual(logs, ["Run 125 passed on attempt 2."]);
+  assert.deepEqual(logs, ["Run 125 aggregate passed on attempt 2."]);
 });
