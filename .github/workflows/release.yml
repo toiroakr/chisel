@@ -82,6 +82,14 @@ jobs:
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require a clean publication input
+        if: steps.preverified-tag.outputs.tag == ''
+        run: |
+          pending=$(find .changeset -mindepth 1 -maxdepth 1 ! -name README.md ! -name config.json -print -quit)
+          if [[ -n "$pending" ]]; then
+            echo "::error::Pending changesets may prevent publication of the unverified main version. See docs/release-pr.md."
+            exit 1
+          fi
       - name: Generate admin-read token for a new package release
         if: steps.package-release.outputs.present == 'false'
         id: administration-token
@@ -162,6 +170,10 @@ jobs:
                 else
                   npm_status=$?
                   if [ "$npm_status" -ne 10 ]; then exit "$npm_status"; fi
+                  if [ "$tag" = "$MAIN_TAG" ]; then
+                    echo "::error::The main package version is still unpublished"
+                    exit 1
+                  fi
                   echo "Neither npm nor GitHub has published $tag yet"
                   exit 0
                 fi

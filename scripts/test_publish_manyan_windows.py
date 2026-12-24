@@ -156,6 +156,32 @@ class PackageReleaseVerificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Stale release PR"):
                 release_pr.verify_notes("parent", "version", "main")
 
+    def test_unverified_version_rejects_even_an_empty_changeset_before_the_action(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        before = workflow.split("      - name: Create Release PR or Publish", 1)[0]
+        step = before.split("      - name: Require a clean publication input", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: steps.preverified-tag.outputs.tag == ''", step)
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            notes = pathlib.Path(tmp) / ".changeset"
+            notes.mkdir()
+            (notes / "README.md").write_text("docs")
+            (notes / "config.json").write_text("{}")
+            subprocess.run(["bash", "-ec", script], cwd=tmp, check=True)
+            (notes / "empty.md").write_text("---\n---\n")
+            self.assertEqual(subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True).returncode, 1)
+
+    def test_missing_main_publication_fails_even_if_changesets_reports_no_publication(self):
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("        id: postverified-tag", 1)[1].split("      - name:", 1)[0]
+        script = step.split("        run: |\n", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            for tag, expected in (("v0.9.5", 1), ("v0.9.6", 0)):
+                env = {"MAIN_TAG": "v0.9.5", "TAG": tag, "RUNNER_TEMP": tmp, "PACKAGE_PUBLISHED": "false"}
+                result = subprocess.run(["bash", "-ec", 'node() { echo "${TAG#v}"; }; gh() { :; }; python() { return 10; }\n' + script],
+                                        cwd=tmp, env=env, capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_old_version_merge_cannot_skip_an_unpublished_version_with_pending_notes(self):
         root = pathlib.Path(__file__).parents[1]
         workflow = (root / ".github/workflows/release.yml").read_text()

@@ -40,7 +40,10 @@ to detect changes withdrawn on main, even when both branches deleted
 the same file. Before merging, also compare current main
 with the release PR's parent in case main advanced after that check.
 If a stale version PR nevertheless lands with new notes, Changesets can
-select version generation instead of publication. The version script
+select version generation or do nothing for empty notes. Before running
+Changesets on an unpublished version, require only README.md and
+config.json in .changeset. A missing publication of the current main
+version also fails post-publication verification. The version script
 requires the current package tag to have passed immutable release
 verification before it can generate another version.
 
