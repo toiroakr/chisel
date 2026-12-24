@@ -14,18 +14,40 @@ sbom = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sbom)
 
 
+# Exact 13 DLL names independently observed in both pinned PE files.
+DLLS = (
+    "api-ms-win-crt-convert-l1-1-0.dll",
+    "api-ms-win-crt-environment-l1-1-0.dll",
+    "api-ms-win-crt-filesystem-l1-1-0.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll",
+    "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-math-l1-1-0.dll",
+    "api-ms-win-crt-private-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "api-ms-win-crt-string-l1-1-0.dll",
+    "api-ms-win-crt-time-l1-1-0.dll",
+    "api-ms-win-crt-utility-l1-1-0.dll",
+    "kernel32.dll",
+)
+
+
 def pe_fixture(machine=0x8664):
-    data = bytearray(1024)
+    data = bytearray(2048)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 60, 64)
     data[64:68] = b"PE\0\0"
     struct.pack_into("<HHIIIHH", data, 68, machine, 1, 0, 0, 0, 240, 0)
     optional = 88
     struct.pack_into("<H", data, optional, 0x20b)
-    struct.pack_into("<II", data, optional+112+8, 0x1000, 40)
-    struct.pack_into("<IIII", data, optional+240+8, 512, 0x1000, 512, 512)
-    struct.pack_into("<I", data, 512+12, 0x1040)
-    data[576:589] = b"kernel32.dll\0"
+    struct.pack_into("<II", data, optional+112+8, 0x1000, 20*(len(DLLS)+1))
+    struct.pack_into("<IIII", data, optional+240+8, 1536, 0x1000, 1536, 512)
+    cursor = 512 + 20*(len(DLLS)+1)
+    for i, dll in enumerate(DLLS):
+        name = dll.encode() + b"\0"
+        struct.pack_into("<I", data, 512+20*i+12, 0x1000+cursor-512)
+        data[cursor:cursor+len(name)] = name
+        cursor += len(name)
     return bytes(data)
 
 
@@ -116,7 +138,8 @@ class NativeSBOMTests(unittest.TestCase):
                     "x64": "manyan-0.33.2-windows-x86_64.exe", "arm64": "manyan-0.33.2-windows-arm64.exe"}[arch])
                 self.assertEqual(doc["packages"][0]["checksums"][0]["checksumValue"], sha)
                 self.assertIn("/" + arch + "/", doc["documentNamespace"])
-                self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
+                self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
+                self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
 
@@ -161,12 +184,12 @@ class NativeSBOMTests(unittest.TestCase):
                          hashlib.sha1(hashlib.sha1(self.data).hexdigest().encode()).hexdigest())
         self.assertIn("manyan-header-notices.txt", doc["comment"])
         self.assertIn("dfe5b3722cda62a4fc1018bf4e3df19c333e78037d2289f3b34fe643146eff9c", doc["comment"])
-        self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
+        self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
         binary = "SPDXRef-Binary"
         self.assertEqual(doc["SPDXID"], "SPDXRef-DOCUMENT")
         self.assertEqual(doc["documentDescribes"], [binary])
         self.assertCountEqual([p["SPDXID"] for p in doc["packages"]],
-                              [binary, "SPDXRef-Manyan", "SPDXRef-MinGW", "SPDXRef-ZigRuntime", "SPDXRef-External-0"])
+                              [binary, "SPDXRef-Manyan", "SPDXRef-MinGW", "SPDXRef-ZigRuntime"] + [f"SPDXRef-External-{i}" for i in range(13)])
         self.assertEqual([f["SPDXID"] for f in doc["files"]], ["SPDXRef-Executable"])
         self.assertCountEqual(
             [(r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
@@ -176,7 +199,7 @@ class NativeSBOMTests(unittest.TestCase):
              (binary, "GENERATED_FROM", "SPDXRef-Manyan"),
              (binary, "STATIC_LINK", "SPDXRef-MinGW"),
              (binary, "STATIC_LINK", "SPDXRef-ZigRuntime"),
-             (binary, "DYNAMIC_LINK", "SPDXRef-External-0")],
+             ] + [(binary, "DYNAMIC_LINK", f"SPDXRef-External-{i}") for i in range(13)],
         )
         self.assertEqual(doc["packages"][2]["licenseConcluded"], "NOASSERTION")
         self.assertNotIn("versionInfo", doc["packages"][2])
@@ -190,7 +213,8 @@ class NativeSBOMTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "size/hash"):
             sbom.document("x64", same_size, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
         modified = bytearray(self.data)
-        modified[576:589] = b"not-win.dll\0\0"
+        first = 512 + 20*(len(DLLS)+1)
+        modified[first:first+12] = b"not-win.dll\0"
         with self.assertRaises(ValueError):
             sbom.system_imports(modified, 0x8664)
         modified = bytearray(self.data)
@@ -207,6 +231,11 @@ class NativeSBOMTests(unittest.TestCase):
             "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
             "subject": [{"digest": {"sha256": self.sha}}]}}}]
         sbom.verify_predicate(result, doc, self.sha)
+        for invalid in (None, [], "SPDX-2.3", {}, {"spdxVersion": "SPDX-2.2"}):
+            matching = copy.deepcopy(result)
+            matching[0]["verificationResult"]["statement"]["predicate"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "SPDX-2.3"):
+                sbom.verify_predicate(matching, invalid, self.sha)
         for extra_sha in (self.sha, "0"*64):
             extra = copy.deepcopy(result)
             extra[0]["verificationResult"]["statement"]["subject"].append({"digest": {"sha256": extra_sha}})
@@ -226,6 +255,37 @@ class NativeSBOMTests(unittest.TestCase):
         for malformed in ([], [None], [{"verificationResult": None}], [{"verificationResult": {"statement": None}}]):
             with self.assertRaisesRegex(ValueError, "exact SPDX"):
                 sbom.verify_predicate(malformed, doc, self.sha)
+
+    def test_validated_artifact_regeneration(self):
+        doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        raw = (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "fixture.json"
+            path.write_bytes(raw)
+            created, validated = sbom.read_validated(path)
+            self.assertEqual(created, "2026-12-24T00:00:00Z")
+            sbom.require_validated_exact(validated, doc)
+            for field in ("comment", "documentNamespace"):
+                forged = {**doc, field: "forged"}
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    sbom.require_validated_exact(validated, forged)
+            path.write_bytes(b" " * (1024 * 1024 + 1))
+            with self.assertRaises(ValueError):
+                sbom.read_validated(path)
+            path.unlink()
+            target = pathlib.Path(tmp) / "real"
+            target.write_bytes(raw)
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                sbom.read_validated(path)
+
+
+def write_schema_fixtures(out):
+    out.mkdir(parents=True, exist_ok=False)
+    for arch in ("x64", "arm64"):
+        data, _, inv, evidence, manifest, _, _ = NativeSBOMTests().fixture(arch)
+        doc = sbom.document(arch, data, manifest, inv, evidence, "a"*40, "2026-12-24T00:00:00Z")
+        (out / (arch + ".spdx.json")).write_text(json.dumps(doc, sort_keys=True, indent=2) + "\n")
 
 
 if __name__ == "__main__":

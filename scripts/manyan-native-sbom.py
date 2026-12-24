@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import struct
+import stat
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCOPE = ("Observed exact-byte relink, selected static archive members, direct CRT "
@@ -151,6 +152,8 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
 
 def verify_predicate(results, expected, subject_sha):
     """Require the actual cryptographically verified predicate, not merely its type."""
+    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Expected an SPDX-2.3 document")
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
         raise ValueError("Invalid verified attestation result")
     canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -221,6 +224,30 @@ def check_candidate(candidate, manifest):
         raise ValueError("Unexpected candidate asset set")
 
 
+def read_validated(path):
+    """Read only a bounded regular schema-validated artifact, never execute it."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024 * 1024:
+            raise ValueError("Invalid validated SPDX artifact")
+        raw = stream.read(1024 * 1024 + 1)
+        if len(raw) != info.st_size:
+            raise ValueError("Validated SPDX artifact size changed")
+    doc = json.loads(raw)
+    if not isinstance(doc, dict) or doc.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Invalid validated SPDX version")
+    created = doc.get("creationInfo", {}).get("created")
+    if not isinstance(created, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created):
+        raise ValueError("Invalid validated SPDX timestamp")
+    datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+    return created, raw
+
+
+def require_validated_exact(raw, result):
+    if raw != (json.dumps(result, sort_keys=True, indent=2) + "\n").encode():
+        raise ValueError("Regenerated SPDX differs from schema-validated document")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -230,6 +257,7 @@ def main():
     create.add_argument("--audit-b", required=True, type=pathlib.Path)
     create.add_argument("--commit", required=True)
     create.add_argument("--out", required=True, type=pathlib.Path)
+    create.add_argument("--validated-dir", type=pathlib.Path, help="Regenerate and byte-compare both schema-validated documents")
     verify = commands.add_parser("verify-predicate")
     verify.add_argument("--binary", required=True, type=pathlib.Path)
     verify.add_argument("--spdx", required=True, type=pathlib.Path)
@@ -244,6 +272,10 @@ def main():
     check_candidate(args.candidate, manifest)
     outputs = {}
     executions = None
+    if args.validated_dir is not None:
+        names = {target["name"] + ".spdx.json" for target in manifest["targets"].values()}
+        if args.validated_dir.is_symlink() or {p.name for p in args.validated_dir.iterdir()} != names:
+            raise ValueError("Unexpected validated SPDX artifact set")
     for arch, target in manifest["targets"].items():
         data = (args.candidate / target["name"]).read_bytes()
         verified = []
@@ -260,11 +292,17 @@ def main():
         if executions is not None and executions != identities:
             raise ValueError("Architecture evidence came from different executions")
         executions = identities
-        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        filename = target["name"] + ".spdx.json"
+        if args.validated_dir is not None:
+            created, validated = read_validated(args.validated_dir / filename)
+        else:
+            created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = document(arch, data, manifest, inv, verified[0], args.commit, created)
         result["comment"] += " Independent replica B: " + json.dumps({"traceSha256": verified[1]["traceSha256"], "mapSha256": verified[1]["mapSha256"]}, sort_keys=True)
         result["comment"] += " Build identities: " + json.dumps(identities, sort_keys=True)
-        outputs[target["name"] + ".spdx.json"] = result
+        if args.validated_dir is not None:
+            require_validated_exact(validated, result)
+        outputs[filename] = result
     args.out.mkdir(parents=True, exist_ok=False)
     for filename, result in outputs.items():
         (args.out / filename).write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")

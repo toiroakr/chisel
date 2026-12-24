@@ -80,7 +80,7 @@ jobs:
     name: Compare exact independent builds
     needs: reproduce
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -119,6 +119,34 @@ jobs:
           path: replicas/manyan-publication-a/*.exe
           if-no-files-found: error
           overwrite: true # Actions artifacts only, not GitHub release assets
+          retention-days: 90
+
+      # The schema validator and its dependencies run without signing credentials.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: "mise.toml"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-link-evidence-a
+          path: link-evidence-a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-link-evidence-b
+          path: link-evidence-b
+      - name: Generate and schema-validate both exact unsigned SBOMs
+        run: |
+          set -euo pipefail
+          python scripts/manyan-native-sbom.py create --candidate replicas/manyan-publication-a --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --out validated-sbom
+          for doc in validated-sbom/*.spdx.json; do
+            bash scripts/spdx/check.sh "$doc"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manyan-validated-sbom
+          path: validated-sbom/*.spdx.json
+          if-no-files-found: error
+          overwrite: true # per-run Actions evidence only
           retention-days: 90
 
   native:
@@ -180,6 +208,10 @@ jobs:
         with:
           name: manyan-link-evidence-b
           path: link-evidence-b
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manyan-validated-sbom
+          path: validated-sbom
       - name: Verify rebuilt bytes against existing immutable assets if published
         id: preflight
         env:
@@ -189,10 +221,10 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release-manyan/*.exe
-      - name: Create per-architecture SPDX from both exact link audits
+      - name: Independently regenerate and match both schema-validated SPDX documents
         id: sbom
         run: |
-          python scripts/manyan-native-sbom.py create --candidate release-manyan --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --out native-sbom
+          python scripts/manyan-native-sbom.py create --candidate release-manyan --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --validated-dir validated-sbom --out native-sbom
           python - <<'PYTHON'
           import json, os, pathlib, re
           manifest = json.loads(pathlib.Path("src/manyan-windows.json").read_text())
