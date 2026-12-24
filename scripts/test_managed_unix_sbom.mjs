@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { archiveComparison, document, elfRuntimeSymbols, imports, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { archiveComparison, document, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
@@ -288,6 +288,11 @@ test("Linux Manyan archive comparisons are bound to both exact inputs and the fu
     assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
     assert.equal(Object.values(evidence.matchingReadOnlyObjects).reduce((a, b) => a + b), objects);
     assert.equal(evidence.matchingDataMembers, members);
+    const comment = observationComment({ ubuntuArchiveComparison: evidence });
+    const [scope, record] = comment.split(" Observation: ");
+    assert.match(scope, /functions and read-only data objects/);
+    assert.deepEqual(JSON.parse(record).ubuntuArchiveComparison, evidence);
+    assert.doesNotMatch(observationComment({}), /Ubuntu archive comparison/);
     assert.match(evidence.reportSha256, /^[a-f0-9]{64}$/);
     for (const field of ["archiveSha256", "binarySha256"]) {
       assert.throws(() => archiveComparison({ ...info, [field]: "0".repeat(64) }, bytes), /archive comparison/);

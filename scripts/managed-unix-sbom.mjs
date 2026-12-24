@@ -288,6 +288,13 @@ function pkg(id, name, comment, checksum, version, url) {
   if (version) result.versionInfo = version;
   return result;
 }
+export function observationComment(observation) {
+  const comparison = observation.ubuntuArchiveComparison
+    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Historical package identity is unknown."
+    : "";
+  return scope + comparison + " Observation: " + JSON.stringify(observation);
+}
+
 export function document(binary, info, commit, created) {
   const { solver, platform, arch, version, executable, archiveUrl, archiveSha256, archiveSize, binarySha256, binarySize, noticeSha256 } = info;
   if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch) ||
@@ -332,8 +339,7 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: scope + (comparison ? " Ubuntu archive comparison records matching function bytes only. Historical package identity is unknown." : "") +
-      " Observation: " + JSON.stringify({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
