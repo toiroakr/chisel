@@ -7,6 +7,7 @@ on:
       - scripts/observe-manyan-linux-runtime.py
       - scripts/verify_ubuntu_snapshot.py
       - scripts/test_verify_ubuntu_snapshot.py
+      - scripts/test_linux_rodata.py
       - scripts/manyan-linux-runtime-evidence.json
       - docs/manyan-linux-runtime-audit.md
       - licenses/manyan-linux-runtime.txt
@@ -36,6 +37,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/elf-audit"
           printf '%s\n' 'pyelftools==0.32 --hash=sha256:013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738' |
             "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
+      - name: Test read-only data matching
+        run: '"$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py'
       - name: Compare the pinned inputs and verify source payloads
         env:
           AUDIT_ARCH: ${{ matrix.arch }}
@@ -47,7 +50,7 @@ jobs:
           jq --arg architecture "$AUDIT_ARCH" --arg commit "$GITHUB_SHA" \
             '. + {architecture: $architecture, sourceCommit: $commit}' \
             "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/manyan-runtime.json"
-          jq '{architecture, matchingMembers, matchingFunctions}' "$RUNNER_TEMP/manyan-runtime.json"
+          jq '{architecture, matchingMembers, matchingFunctions, matchingDataMembers, matchingReadOnlyObjects}' "$RUNNER_TEMP/manyan-runtime.json"
       - name: Bind package and source inputs to the Ubuntu archive signature
         env:
           AUDIT_ARCH: ${{ matrix.arch }}

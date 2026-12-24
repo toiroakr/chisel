@@ -57,6 +57,11 @@ Matching this metadata leaves the original link selection, source and patch
 mapping, and any attribution or relinking obligations unresolved. The SPDX
 keeps exact runtime package versions unset pending stronger evidence.
 
+The [byte comparison](manyan-linux-runtime-audit.md) goes beyond those
+metadata candidates. The signed observation includes separate counts for
+functions and read-only data objects, plus a digest covering their exact
+matches in the reviewed Ubuntu archives. The two sets of members can overlap.
+
 PRs run read-only observation and tests. Main uses the same unprivileged
 observation job to generate and schema-validate the SPDX, retaining only
 the unsigned document. The separate signer does not install or execute

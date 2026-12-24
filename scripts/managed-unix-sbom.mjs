@@ -254,7 +254,7 @@ export function elfRuntimeSymbols(buf, arch, names) {
   return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
 }
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "063a14e699ed535885e11c375403f7d001da2bb0dfa0e7da5b96171dfc09d262") {
+  if (hash(bytes) !== "26f172cf890c16fdd6a6ec20307810f1d9ac7944659c94afb92ffd7c9f4cc947") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
@@ -288,6 +288,13 @@ function pkg(id, name, comment, checksum, version, url) {
   if (version) result.versionInfo = version;
   return result;
 }
+export function observationComment(observation) {
+  const comparison = observation.ubuntuArchiveComparison
+    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Historical package identity is unknown."
+    : "";
+  return scope + comparison + " Observation: " + JSON.stringify(observation);
+}
+
 export function document(binary, info, commit, created) {
   const { solver, platform, arch, version, executable, archiveUrl, archiveSha256, archiveSize, binarySha256, binarySize, noticeSha256 } = info;
   if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch) ||
@@ -332,8 +339,7 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: scope + (comparison ? " Ubuntu archive comparison records matching function bytes only. Historical package identity is unknown." : "") +
-      " Observation: " + JSON.stringify({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
