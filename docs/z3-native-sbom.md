@@ -146,7 +146,10 @@ stdarg.h. Exact pinned bytes, different verified PE, or incomplete build
 are separate outcomes; a successful variant must actually observe the
 replacement. These jobs are read-only PR/manual experiments, never main
 push or publication inputs. [Run 51480830522](https://github.com/toiroakr/chisel/actions/runs/51480830522)
-completed all six jobs for PR head `8278e58`. The two independent substitutions
+completed all six jobs on the synthetic PR merge
+`12f655a03055c1b6e1df60cb48707c5c66a3c902` (base `335e495bed4f97c451ec8c6a9e2b9911a122634d`,
+PR head `8278e58c7b72e20f561c911bce5a9d33ed5e51f1`). All six checkout logs identify
+that merge commit. The two independent substitutions
 each produced the original pinned executable on both architectures. These
 experiments did not apply both changes in the same build.
 
