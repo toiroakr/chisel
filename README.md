@@ -23,7 +23,7 @@ Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, 
 | `@toiroakr/chisel` | the function-based runtime: schemas, rules, `model`, `behavior`, `implement`, `perform`, `performSync` | production code that decides and validates |
 | `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
 | `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
-| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
+| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
 | `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
 | `@toiroakr/chisel/temporal` | side-effect import that lets the root compare Temporal values (`Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`); it needs no `Temporal` global until a value exists | production code holding Temporal values |
 | `@toiroakr/chisel/checks` | side-effect import that runs the declaration checks | a test setup file, so a bad declaration still throws where it is written |
@@ -979,6 +979,27 @@ The report is `failed` when the machine does not take the trace (the named comma
 
 When the machine declares `reaches`, `replayMachine` also adds `report.reached`, one `{ name, status, trace?, step? }` per goal, read from the states the subject was read back to after each command (the state it was reset to is not read back, so a goal that holds only there is not counted). A goal some read-back state held is `reached`, with the `trace` (its place in `traces`; absent without `traces`, where the replayed sequences are explored instead) and the `step` (how many commands in) where it first held; one no read-back state held is `unreached` when the replay ran to its end, so a suite of traces that passes without ever touching the situation a goal names is visible. A replay that failed or is `undetermined`, or a goal that could not be evaluated, leaves an unfound goal `undetermined`, since a later step might have entered it. `report.status` never changes, and a machine that declares no goal gets the same report as before.
 
+
+### Rerunning a command after its process died
+
+`replayMachine` needs a machine that holds the same state as the code. Where the only question is whether a command can be run again after it was killed (a deploy, a migration, a sync), that machine would restate the command write by write. `checkRecovery(subject, { start })` needs none: it runs the code itself, and where the uninterrupted run ends is what every rerun is held to.
+
+```ts
+import { checkRecovery } from "@toiroakr/chisel/verification";
+
+const cloud = fakeCloud(); // calls `cloud.wrote(name)` right after each write it applies
+const report = await checkRecovery({
+  reset: state => { cloud.state = state; },     // what outlives the process; forget everything else
+  run: wrote => { cloud.wrote = wrote; return deploy(cloud); },
+  read: () => cloud.state,                      // plain data, answered at once
+}, { start: { tables: {}, checkpoint: 0 } });
+```
+
+One run gives the state left by a death after each of its writes. Each state not seen before is rerun, and the deaths of that rerun are tried in turn, so a state is run from once however many deaths and whichever writes lead to it. When the search ends, `passed` holds for any number of deaths in a row. A failure after the fewest deaths comes first: `failure.interrupted` lists the writes of each run that died, `failure.rerun` those of the last run, and `reason` says it in one line (`Interrupted after create table, then after record, the rerun threw "drift"`). `maxFailures: 20` lists more of them in `failures`; the writes of a rerun that failed are not interrupted.
+
+`accepts: ({ interrupted, state, rerun, actual, threw }) => boolean` takes a rerun that ends elsewhere as intended, such as one that refuses to go on until a person has looked; `report.accepted` counts them. Keep it narrow, since it hides whatever it answers `true` for. `maxStates` (10000 by default) bounds the search, and reaching it is `undetermined`, never `passed`.
+
+It assumes that a death falls between two writes, that a write is applied whole or not at all, and that nothing else writes meanwhile. It does not try a single write that fails while the process lives on, whose handlers then run. A state that changed without a call of `wrote`, a write after `run` ended and a state that is not plain data (a `Map`, an instance) throw, since the deaths there would be missed.
 
 ### Checking a machine against an independent implementation
 
