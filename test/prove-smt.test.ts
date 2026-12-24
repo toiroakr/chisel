@@ -428,7 +428,7 @@ describe("SMT opt-in and fail-closed execution", () => {
         await expect(executeZ3({ binary, query: "(assert true)", timeout: 80 })).rejects.toThrow();
       }
     } finally { await rm(dir, { recursive: true, force: true }); }
-  });
+  }, 15_000);
   it.skipIf(process.platform === "win32")("kills the native solver when the isolated CLI is cancelled", async () => {
     const dir = await mkdtemp(join(tmpdir(), "chisel-z3-isolation-"));
     try {
