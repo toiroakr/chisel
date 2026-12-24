@@ -9,6 +9,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checks } from "../src/world.js";
 import { runIsolated } from "../src/isolated.js";
 
 const z3 = process.env.CHISEL_TEST_Z3;
@@ -140,14 +141,141 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
     expect(JSON.parse(stdout)).toMatchObject([{ name: "open counter", status: "proved", engine: "smt" }]);
   }, 20000);
 
+  it("checks a transition on changed steps and both sides of a tagged precondition", async () => {
+    const Command = c.variants("type", { raise: c.object({ to: c.int64() }), idle: c.object({}) });
+    const machine = c.machine("raise", { state: c.int64(), command: Command, initial: [min],
+      update: (state, command) => c.matchValue(Command, command, {
+        raise: input => ({ state: c.choose(state.$lt(input.to), input.to, state) }),
+        idle: () => ({ state }),
+      }) });
+    const spec = v.specifyMachine(machine, {
+      transitions: [c.transition<bigint>("increases", (before, after) => after.$gt(before))],
+      requires: { raise: (state, command) => state.$lt(command.to), idle: () => false },
+    });
+    const proof = await v.proveMachine(spec, smt);
+    expect(proof).toMatchObject({ status: "proved", engine: "smt" });
+    expect(proof.obligations.map(item => item.name)).toContain("increases");
+    expect(proof.obligations.map(item => item.name)).toContain("raise precondition allows the change");
+    expect(proof.obligations.map(item => item.name)).toContain("raise precondition forces the change");
+  }, 30_000);
+
+  it("distinguishes forbidden changes from missing required changes", async () => {
+    const Command = c.variants("type", { reset: c.object({}) });
+    const machine = c.machine("reset", { state: c.int64(), command: Command, initial: [0n], update: () => ({ state: 0n }) });
+    for (const direction of ["allows", "forces"]) {
+      const spec = v.specifyMachine(machine, { requires: { reset: state => direction === "allows" ? state.$ne(1n).$and(state.$ne(0n)) : state.$gte(min) } });
+      const proof = await v.proveMachine(spec, smt);
+      expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining(`reset precondition ${direction} the change: Z3 returned sat`) });
+    }
+  }, 30_000);
+
+  it("detects removal of an optional field while the other fields stay unchanged", async () => {
+    const State = c.object({ marker: c.boolean(), value: c.int64().optional() });
+    const machine = c.machine("drop", { state: State, command: c.boolean(), initial: [{ marker: false }],
+      update: state => ({ state: { marker: state.marker } }) });
+    const spec = v.specifyMachine(machine, { transitions: [
+      c.transition<c.Infer<typeof State>>("marker changes", (before, after) => before.marker.$ne(after.marker)),
+    ] });
+    expect(await v.proveMachine(spec, smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("marker changes: Z3 returned sat") });
+  }, 30_000);
+
+  it("treats an out-of-range selection as absent and validates every present optional field", async () => {
+    const State = c.object({ value: c.int64().min(0n).optional() });
+    const command = c.object({ items: c.array(c.int64().min(0n)).max(3), index: c.int() });
+    const pick = c.machine("pick", { state: State, command, initial: [{}],
+      update: (_state, input) => ({ state: { value: input.items.$at(input.index) } }) });
+    expect(await v.proveMachine(v.specifyMachine(pick), smt)).toMatchObject({ status: "proved", engine: "smt" });
+    const required = c.machine("required", { state: c.int64(), command, initial: [0n],
+      update: (_state, input) => ({ state: input.items.$at(input.index) }) });
+    const invalid = c.machine("invalid", { state: State, command, initial: [{}],
+      update: (state, input) => ({ state: c.choose(input.index.$eq(0), { value: -1n }, state) }) });
+    const failure = { status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") };
+    expect(await v.proveMachine(v.specifyMachine(required), smt)).toMatchObject(failure);
+    expect(await v.proveMachine(v.specifyMachine(invalid), smt)).toMatchObject(failure);
+  }, 30_000);
+
+  it("retains exact wide intermediates and checks divisibility, nonzero divisors and destination bounds", async () => {
+    const exact = c.machine("exact", { state: c.int64(), command: c.boolean(), initial: [min],
+      update: state => ({ state: c.arithmetic("divide", c.arithmetic("multiply", state, -2n), -2n) }) });
+    expect(await v.proveMachine(v.specifyMachine(exact), smt)).toMatchObject({ status: "proved", engine: "smt" });
+    for (const divisor of [2n, 0n, -1n]) {
+      const invalid = c.machine("divide", { state: c.int64(), command: c.boolean(), initial: [0n],
+        update: state => ({ state: c.arithmetic("divide", state, divisor) }) });
+      expect(await v.proveMachine(v.specifyMachine(invalid), smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
+    }
+  }, 30_000);
+
+  it("checks local contracts even when the body ignores the binding", async () => {
+    const machine = c.machine("local", { state: c.int64(), command: c.boolean(), initial: [0n],
+      update: state => ({ state: c.bind<bigint, bigint>(c.int64().min(0n), state, () => state) }) });
+    expect(await v.proveMachine(v.specifyMachine(machine), smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
+  }, 30_000);
+
+  it("distinguishes an unexpected undefined key from an omitted variant field", async () => {
+    const Command = c.variants("type", { put: c.object({ n: c.int64() }), clear: c.object({}) });
+    const machine = c.machine("extra field", { state: c.int64(), command: Command, initial: [0n],
+      update: state => ({ state, commands: [{ type: "clear", n: undefined }] }) as never });
+    expect(await v.proveMachine(v.specifyMachine(machine), smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("emitted commands: Z3 returned sat") });
+  }, 30_000);
+
+  it("guards arithmetic by tag and requires safe evaluation even on a stuttering command", async () => {
+    const limit = Number.MAX_SAFE_INTEGER;
+    for (const bound of [limit - 1, limit]) {
+      const Command = c.variants("type", { raise: c.object({ n: c.int().min(0).max(bound) }), idle: c.object({ n: c.literal(limit) }) });
+      const machine = c.machine("guarded precondition", { state: c.boolean(), command: Command, initial: [false],
+        update: (state, command) => ({ state: c.choose(command.type.$eq("raise"), true, state) }) });
+      const spec = v.specifyMachine(machine, { requires: { raise: (state, command) => command.n.$plus(1).$gt(0).$and(state.$eq(false)) } });
+      const proof = await v.proveMachine(spec, smt);
+      if (bound < limit) expect(proof).toMatchObject({ status: "proved", engine: "smt" });
+      else expect(proof).toMatchObject({ status: "undetermined", reason: expect.stringContaining("raise precondition allows the change: Z3 returned sat") });
+    }
+  }, 30_000);
+
+  it("guards division and refuses to round a negative, nonintegral bigint quotient", async () => {
+    const guarded = c.machine("guarded division", { state: c.int64(), command: c.int64().min(0n).max(1n), initial: [min],
+      update: (state, command) => ({ state: c.choose(command.$eq(0n), state, c.arithmetic("divide", state, command)) }) });
+    expect(await v.proveMachine(v.specifyMachine(guarded), smt)).toMatchObject({ status: "proved", engine: "smt" });
+    const rounded = c.machine("no rounding", { state: c.int64(), command: c.boolean(), initial: [0n],
+      update: () => ({ state: c.arithmetic<bigint>("divide", -3n, 2n) }) });
+    expect(await v.proveMachine(v.specifyMachine(rounded), smt)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat") });
+  }, 30_000);
+});
+
+describe("SMT opt-in and fail-closed execution", () => {
+  it("cannot use a local parse of an optional field to erase all induction hypotheses", async () => {
+    const State = c.object({ ok: c.boolean(), x: c.int64().optional() });
+    const narrow = c.object({ ok: c.boolean() });
+    const machine = c.machine("optional input", { state: State, command: c.boolean(), initial: [{ ok: true }],
+      update: () => ({ state: { ok: true, x: 1n } }) });
+    const law = c.invariant<c.Infer<typeof State>>("valid", state => c.bind(narrow, state, () => true));
+    const spec = v.specifyMachine(machine, { invariants: [law] });
+    expect(checks(law.holds, machine.initial[0])).toBe(true);
+    const next = c.runMachine(machine, machine.initial[0]!, true).state;
+    expect(() => checks(law.holds, next)).toThrow(/Unexpected key/);
+    expect(await proveMachineSmt(spec, 1000, smt.z3)).toBeUndefined();
+  });
+
+  it("does not omit paired-record transitions, effect outcomes or nested signed-zero distinctions", async () => {
+    const Item = c.object({ id: c.int64() });
+    const grouped = c.machine("groups", { state: c.object({ items: c.array(Item).max(2) }), command: c.boolean(),
+      initial: [{ items: [] }], update: state => ({ state }) });
+    const pairs = c.transition<c.Infer<typeof Item>>("pair", { each: "items", by: "id" }, (before, after) => before.id.$eq(after.id));
+    expect(await proveMachineSmt(v.specifyMachine(grouped, { transitions: [pairs] }), 1000, smt.z3)).toBeUndefined();
+    const effects = c.machine("stopped", { state: c.boolean(), command: c.boolean(), initial: [false],
+      update: () => ({ effects: [c.effect<boolean>("first", true, { failure: false })] }) });
+    expect(await proveMachineSmt(v.specifyMachine(effects), 1000, smt.z3)).toBeUndefined();
+    const Command = c.variants("type", { swap: c.object({}) });
+    const swap = c.machine("signed zero", { state: c.object({ a: c.int(), b: c.int() }), command: Command, initial: [{ a: 0, b: -0 }],
+      update: state => ({ state: { a: state.b, b: state.a } }) });
+    expect(await proveMachineSmt(v.specifyMachine(swap, { requires: { swap: state => state.a.$ne(0) } }), 1000, smt.z3)).toBeUndefined();
+  });
+
   it("refuses transitions whose structural equality could distinguish signed zero", async () => {
     const machine = c.machine("zero", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state }) });
     const spec = v.specifyMachine(machine, { transitions: [c.transition<number>("unchanged", (before, after) => before.$eq(after))] });
     expect(await proveMachineSmt(spec, 30000, z3)).toBeUndefined();
   });
-});
 
-describe("SMT opt-in and fail-closed execution", () => {
   it("caps the auto SMT timeout even for invalid requested values", async () => {
     const machine = c.machine("auto timeout", { state: c.int64(), command: c.boolean(), initial: [0n], update: state => ({ state }) });
     const spec = v.specifyMachine(machine);
