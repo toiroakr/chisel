@@ -133,11 +133,18 @@ class PackageReleaseVerificationTests(unittest.TestCase):
 
     def test_reverted_or_edited_changeset_is_stale_even_if_package_version_did_not_change(self):
         original = {"a.md": "one"}
-        for head, current in [({}, {}), ({}, {"a.md": "two"}), (original, original),
-                              ({}, {"a.md": "one", "b.md": "two"})]:
+        for head, current in [({}, {}), ({}, {"a.md": "two"}), (original, original)]:
             with mock.patch.object(release_pr, "notes", side_effect=[original, head, current]):
                 with self.assertRaisesRegex(ValueError, "Stale release PR"):
                     release_pr.verify_notes("before", "candidate", "main")
+
+    def test_new_notes_leave_the_superseded_job_free_to_verify_the_published_package(self):
+        with mock.patch.object(release_pr, "notes", side_effect=[{"a.md": "one"}, {}, {"a.md": "one", "b.md": "two"}]), \
+                mock.patch("builtins.print") as warning:
+            release_pr.verify_notes("parent", "head", "main")
+            self.assertIn("::warning::", warning.call_args.args[0])
+        workflow = (pathlib.Path(__file__).parents[1] / ".github/workflows/release.yml").read_text()
+        self.assertIn("if: needs.release.outputs.verified_package_tag != ''", workflow)
 
     def test_concurrent_main_update_stops_generation_and_is_checked_after_the_write(self):
         script = pathlib.Path(__file__).with_name("version-release-pr.sh")

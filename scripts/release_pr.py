@@ -70,8 +70,12 @@ def notes(sha):
 
 def verify_notes(parent, head, current):
     original = notes(parent)
-    if not original or notes(head) or notes(current) != original:
+    remaining = notes(head)
+    latest = notes(current)
+    if not original or remaining or not original.items() <= latest.items():
         raise ValueError("Stale release PR. Review removed, changed or outstanding changesets")
+    if latest != original:
+        print("::warning::New changesets are waiting for the latest main release job")
 
 
 def package_version(sha):
