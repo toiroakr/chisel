@@ -95,9 +95,11 @@ class PackageReleaseVerificationTests(unittest.TestCase):
         start = workflow.index("Report any stale version PR after publication")
         self.assertGreater(start, workflow.index("Verify the immutable package release if present"))
         step = workflow[start:workflow.index("  package-sbom:", start)]
-        self.assertIn("if: steps.versioning.outcome == 'skipped'", step)
+        self.assertIn("if: ${{ !cancelled() && steps.versioning.outcome == 'skipped' && steps.changesets.outcome == 'success' }}", step)
         self.assertIn("if ! python3 scripts/release_pr.py inspect; then", step)
         self.assertIn("::warning::", step)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("success()", step)
         with mock.patch.object(release_pr, "open_release", return_value="101"), \
                 mock.patch.object(release_pr, "inspect_existing", side_effect=ValueError("duplicate")) as inspect:
             with self.assertRaisesRegex(ValueError, "duplicate"):
