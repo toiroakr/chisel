@@ -2,6 +2,7 @@
 import datetime
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import z3_link_audit as audit
@@ -42,6 +43,39 @@ COMMENT_PINS = {
 }
 
 
+GRAPH_PINS = {
+    "x64": "ce0deceea6bb495c493e312391581ab95a00821669d29b117ce8e19e05d060bf",
+    "arm64": "ff900a34ae53eebfb91f80d69602607724a3033c040a52359a7c3660eaf1f3e6",
+}
+
+
+def dependency_graph(deps, root, build_work, arch):
+    prefixes = {
+        f"{root}/": "zig/",
+        f"{build_work}/z3-z3-{sbom.BUILD.VERSION}/": "source/",
+        f"{build_work}/{arch}/build/": "generated/",
+    }
+    targets = {}
+    with deps.open(encoding="utf-8") as stream:
+        for line in stream:
+            if line == "\n":
+                continue
+            match = re.fullmatch(r"([^: ]+): #deps ([0-9]+), deps mtime [0-9]+ \(VALID\)\n", line)
+            if not match or match[1] in targets:
+                raise RuntimeError("Unexpected Ninja dependency target")
+            inputs = []
+            for _ in range(int(match[2])):
+                entry = stream.readline().removesuffix("\n")
+                for prefix, kind in prefixes.items():
+                    if entry.startswith("    " + prefix):
+                        inputs.append(kind + entry[len(prefix) + 4:])
+                        break
+                else:
+                    raise RuntimeError("Unexpected Ninja dependency path")
+            targets[match[1]] = audit.canonical_sha256(sorted(inputs))
+    return audit.canonical_sha256(targets)
+
+
 def compare_headers(arch, root, summary, headers, comments, baseline):
     """Accept exactly two reviewed substitutions across the entire dependency set."""
     if set(summary) != set(SUBSTITUTIONS):
@@ -79,7 +113,7 @@ def compare_headers(arch, root, summary, headers, comments, baseline):
             "baselineHeadersSha256": baseline["headersSha256"]}
 
 
-def audit_candidate(arch, root, candidate, out, report, commit):
+def audit_candidate(arch, root, candidate, out, report, commit, build_work):
     """Build a distinct unsigned predicate while the disposable headers are installed."""
     data = candidate.read_bytes()
     if (audit.canonical_sha256(sbom.load_unique_json((out / "observation.json").read_bytes()))
@@ -98,11 +132,14 @@ def audit_candidate(arch, root, candidate, out, report, commit):
     packages = {p["SPDXID"]: p for p in doc["packages"]}
     historical = json.loads(packages["SPDXRef-StaticRuntime"]["comment"])
     deps = out / "variant-ninja-deps.txt"
+    graph = dependency_graph(deps, root, build_work, arch)
+    if graph != GRAPH_PINS[arch]:
+        raise RuntimeError("Unexpected Ninja dependency graph")
     headers, comments = audit.header_inventory(deps, root)
     audit.write_json(out / "combined-headers.json", headers)
     audit.write_json(out / "combined-comments.json", comments)
     evidence = compare_headers(arch, root, report["headers"], headers, comments, historical)
-    evidence.update({"ninjaDepsSha256": audit.digest(deps),
+    evidence.update({"dependencyGraphSha256": graph, "ninjaDepsSha256": audit.digest(deps),
                      "cacheManifestsSha256": audit.digest(out / "variant-cache-manifests.tar.gz"),
                      "observationSha256": audit.digest(out / "observation.json")})
     # The historical replay and unmodified wheel stay separate from the

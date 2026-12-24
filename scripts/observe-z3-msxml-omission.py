@@ -256,7 +256,7 @@ def main():
         if args.variant == "combined":
             from z3_combined_audit import audit_candidate
             commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-            audit_candidate(args.arch, root, candidate, out, report, commit)
+            audit_candidate(args.arch, root, candidate, out, report, commit, build_work)
             check_inventory(before, file_inventory(root), changes)
         print(json.dumps(report, indent=2))
     finally:

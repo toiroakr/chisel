@@ -95,6 +95,24 @@ class CombinedAuditTests(unittest.TestCase):
             result = omission.manifest_observation({"global": root}, set(), exact_path=True)
             self.assertEqual((result["recordCount"], result["manifestsWithMsxml"]), (2, 1))
 
+    def test_ninja_rejects_extra_external_headers_and_binds_each_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deps = Path(tmp) / "deps.txt"
+            target = "a.obj: #deps 1, deps mtime 1 (VALID)\n    /zig/input.h\n"
+            deps.write_text(target)
+            expected = combined.dependency_graph(deps, Path("/zig"), Path("/work"), "x64")
+            for path in ("/unreviewed/include/stdarg.h", "/zig2/input.h"):
+                deps.write_text(target.replace("#deps 1", "#deps 2") + f"    {path}\n")
+                with self.assertRaisesRegex(RuntimeError, "dependency path"):
+                    combined.dependency_graph(deps, Path("/zig"), Path("/work"), "x64")
+            for mutant in (target.replace("a.obj", "b.obj"), target.replace("input.h", "another.h")):
+                deps.write_text(mutant)
+                self.assertNotEqual(combined.dependency_graph(deps, Path("/zig"), Path("/work"), "x64"), expected)
+            for mutant in (target + target, target.replace("VALID", "STALE"), target.replace("#deps 1", "#deps 2")):
+                deps.write_text(mutant)
+                with self.assertRaises(RuntimeError):
+                    combined.dependency_graph(deps, Path("/zig"), Path("/work"), "x64")
+
     def test_distinct_unsigned_predicate_binds_raw_records_and_historical_scope(self):
         summary, headers, baseline = fixture()
         arch = "arm64"
@@ -107,10 +125,13 @@ class CombinedAuditTests(unittest.TestCase):
                       "builderExitCode": 0, "outcome": "exact-byte-match", "unchangedLibraryFileCount": 18098,
                       "bytes": 7, "sha256": digest, "headers": summary}
             audit.write_json(root / "observation.json", report)
-            (root / "variant-ninja-deps.txt").write_bytes(b"fixture dependencies")
+            deps = root / "variant-ninja-deps.txt"
+            deps.write_text(f"a.obj: #deps 1, deps mtime 1 (VALID)\n    {root}/input.h\n")
+            graph = combined.dependency_graph(deps, root, root, arch)
             (root / "variant-cache-manifests.tar.gz").write_bytes(b"fixture archive")
             sbom = combined.sbom
             with (patch.dict(sbom.BUILD.PINNED, {arch: (7, digest)}),
+                  patch.dict(combined.GRAPH_PINS, {arch: graph}),
                   patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
                   patch.object(sbom, "link_evidence", return_value=baseline),
                   patch.object(audit, "header_inventory", return_value=(headers, projected_comments(arch)))):
@@ -119,12 +140,14 @@ class CombinedAuditTests(unittest.TestCase):
                     mutant = {**report, key: changed}
                     audit.write_json(root / "observation.json", mutant)
                     with self.assertRaisesRegex(RuntimeError, "Combined report.*expected candidate"):
-                        combined.audit_candidate(arch, root, candidate, root, mutant, "c" * 40)
+                        combined.audit_candidate(arch, root, candidate, root, mutant, "c" * 40, root)
                     self.assertFalse((root / "combined.spdx.json").exists())
                 with self.assertRaisesRegex(RuntimeError, "recorded observation"):
-                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40)
+                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
                 audit.write_json(root / "observation.json", report)
-                combined.audit_candidate(arch, root, candidate, root, report, "c" * 40)
+                with patch.dict(combined.GRAPH_PINS, {arch: "0" * 64}), self.assertRaisesRegex(RuntimeError, "dependency graph"):
+                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+                combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])
             self.assertEqual(doc["files"][0]["checksums"][1]["checksumValue"], digest)

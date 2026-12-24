@@ -264,7 +264,13 @@ replacement must appear exactly once per matching manifest. The
 remaining 18,098 library files must stay identical. The two single-header
 controls retain their separate observations.
 
-To check the entire Ninja dependency list, the job changes only the two
+The job checks each of the 904 Ninja targets against the
+[combined build](https://github.com/toiroakr/chisel/actions/runs/51607046865).
+It normalizes only the Zig, pinned Z3 source and generated build roots,
+rejects external paths and hashes each target's sorted dependency list.
+This binds the input paths independently of build order and timestamps.
+
+For the Zig header inventory the job changes only the two
 digest and size pairs in a copy of the observed inventory back to their
 original values. The result must match the original per-architecture
 fingerprint. The expected comment index drops the two original Windows
