@@ -71,8 +71,22 @@ class NativeSBOMTests(unittest.TestCase):
         self.assertIn("manyan-header-notices.txt", doc["comment"])
         self.assertIn("60ebf98b42d5af8af933e0dc714d199e614b286fd04a7177995d24b40cfedb3e", doc["comment"])
         self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
-        self.assertIn({"spdxElementId": "SPDXRef-Binary", "relationshipType": "DYNAMIC_LINK",
-                       "relatedSpdxElement": "SPDXRef-External-0"}, doc["relationships"])
+        binary = "SPDXRef-Binary"
+        self.assertEqual(doc["SPDXID"], "SPDXRef-DOCUMENT")
+        self.assertEqual(doc["documentDescribes"], [binary])
+        self.assertCountEqual([p["SPDXID"] for p in doc["packages"]],
+                              [binary, "SPDXRef-Manyan", "SPDXRef-MinGW", "SPDXRef-ZigRuntime", "SPDXRef-External-0"])
+        self.assertEqual([f["SPDXID"] for f in doc["files"]], ["SPDXRef-Executable"])
+        self.assertCountEqual(
+            [(r["spdxElementId"], r["relationshipType"], r["relatedSpdxElement"])
+             for r in doc["relationships"]],
+            [("SPDXRef-DOCUMENT", "DESCRIBES", binary),
+             (binary, "CONTAINS", "SPDXRef-Executable"),
+             (binary, "GENERATED_FROM", "SPDXRef-Manyan"),
+             (binary, "STATIC_LINK", "SPDXRef-MinGW"),
+             (binary, "STATIC_LINK", "SPDXRef-ZigRuntime"),
+             (binary, "DYNAMIC_LINK", "SPDXRef-External-0")],
+        )
         self.assertEqual(doc["packages"][2]["licenseConcluded"], "NOASSERTION")
         self.assertNotIn("versionInfo", doc["packages"][2])
         self.assertEqual(doc["packages"][-1]["licenseConcluded"], "NOASSERTION")
