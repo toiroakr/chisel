@@ -80,6 +80,23 @@ class ObservationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 MODULE.require_file(original, expected)
 
+    def test_archive_observation_pairs_extraction_and_pre_optimization_map(self):
+        trace = b"/sdk/libc.a(z.o)\n/sdk/libc.a(a.o)\n/sdk/libc.a(a.o)\n"
+        link_map = b"   0  10  0 /sdk/libc.a(a.o):(.text)\n"
+        with patch.object(MODULE, "MEMBER_COUNTS", {"libc.a": (2, 1)}):
+            self.assertEqual(MODULE.archive_observation(trace, link_map),
+                             {"libc.a": {"trace": ["a.o", "z.o"], "map": ["a.o"]}})
+            for log, mapping in [
+                (b"", link_map), (trace, b"not a map"),
+                (trace.replace(b"z.o", b"a.o"), link_map),
+                (trace, link_map.replace(b"a.o", b"b.o")),
+                (trace + b"/sdk/libother.a(a.o)\n", link_map),
+                (trace, link_map + b" /sdk/libother.a(a.o):(.text)\n"),
+                (trace + b"/sdk/libc.a(x.o)\n", link_map),
+            ]:
+                with self.subTest(log=log, mapping=mapping), self.assertRaises(ValueError):
+                    MODULE.archive_observation(log, mapping)
+
     def test_package_requires_members_independent_of_archive_digest(self):
         files = {"manyan.wasm": b"wasm", "manyan.mjs": b"glue", "LICENSE": b"notice"}
         product = {name: MODULE.fingerprint(files[name]) for name in ("manyan.wasm", "manyan.mjs")}

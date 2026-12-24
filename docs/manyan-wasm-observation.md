@@ -22,3 +22,16 @@ Only structured observations, compile logs and the linker map are uploaded.
 No rebuilt executable or package is distributed, attested, or added to the
 production manifest. This experiment does not establish upstream provenance,
 complete attribution or legal clearance.
+
+## Reading the linker evidence
+
+The [first matching run](https://github.com/toiroakr/chisel/actions/runs/51514803770)
+observed 231 distinct archive members in the linker trace and 218 in the
+pre-Binaryen map. A link-map observation records both sorted lists per archive
+and hashes the raw compiler log and map. It rejects an empty or unexpected
+archive set, a change in either count per archive, or mapped members outside
+the trace. The job log gives the SHA-256 of compact, key-sorted JSON for
+the member lists so two runs can be compared directly. The observed archive names and counts are specific to these fixed
+inputs. Compare the member names too when reviewing subsequent runs.
+A same-count substitution can pass the count check. Neither list determines
+which bytes survive optimization or which headers contributed inline code.

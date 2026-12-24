@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tarfile
@@ -104,6 +105,37 @@ def sdk_notices(root):
             for name, expected in SDK_FILES.items()}
 
 
+# Distinct members in the trace and pre-Binaryen map from the first
+# byte-identical hosted observation. Record names too: matching counts
+# alone cannot show that two builds selected the same inputs.
+MEMBER_COUNTS = {
+    "libc.a": (204, 193),
+    "libclang_rt.builtins.a": (18, 18),
+    "libdlmalloc.a": (2, 2),
+    "libemcc-legacysjlj.a": (5, 3),
+    "libstubs.a": (2, 2),
+}
+
+
+def archive_observation(trace, link_map):
+    def members(data):
+        by_archive = {}
+        for archive, member in re.findall(rb"(?<![\w.+-])([\w.+-]+\.a)\(([^()\r\n]+)\)", data):
+            by_archive.setdefault(archive.decode("ascii"), set()).add(member.decode("ascii"))
+        return by_archive
+
+    selected, mapped = members(trace), members(link_map)
+    if selected.keys() != MEMBER_COUNTS.keys() or mapped.keys() != MEMBER_COUNTS.keys():
+        raise ValueError("Unexpected set of traced or mapped archives")
+    result = {}
+    for archive, counts in MEMBER_COUNTS.items():
+        found, used = selected[archive], mapped[archive]
+        if (len(found), len(used)) != counts or not used <= found:
+            raise ValueError(f"Unexpected archive member counts or map outside trace for {archive}")
+        result[archive] = {"trace": sorted(found), "map": sorted(used)}
+    return result
+
+
 def compiler_args(variant, map_path):
     args = [str(SDK / "emcc"), *FLAGS]
     if variant == "link-map":
@@ -151,7 +183,14 @@ def observe(variant, evidence):
             if variant == "link-map":
                 if not map_path.is_file() or map_path.is_symlink() or not map_path.stat().st_size:
                     raise ValueError("Link map missing or invalid")
-                report["linkMap"] = fingerprint(map_path.read_bytes())
+                trace = (evidence / "compiler.log").read_bytes()
+                link_map = map_path.read_bytes()
+                report["compilerLog"] = fingerprint(trace)
+                report["linkMap"] = fingerprint(link_map)
+                members = archive_observation(trace, link_map)
+                report["archiveMembers"] = members
+                digest = fingerprint(json.dumps(members, sort_keys=True, separators=(",", ":")).encode())[1]
+                print(f"Archive member lists (compact sorted JSON) SHA-256 {digest}")
             report["result"] = "exact-match"
     except Exception as error:
         report["result"] = "failed"
