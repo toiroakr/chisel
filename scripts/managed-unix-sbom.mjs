@@ -1,7 +1,7 @@
 // Exact-byte observed SPDX for upstream managed Unix solvers. This does not
 // claim original build provenance or completeness of static/inlined licenses.
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -253,6 +253,17 @@ export function elfRuntimeSymbols(buf, arch, names) {
   if (names.some(n => !found.has(n))) throw new Error("Missing defined ELF runtime functions");
   return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
 }
+export function archiveComparison(info, bytes) {
+  if (hash(bytes) !== "063a14e699ed535885e11c375403f7d001da2bb0dfa0e7da5b96171dfc09d262") {
+    throw new Error("Review changed Linux Manyan archive comparison");
+  }
+  const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
+  if (!evidence || evidence.executableSha256 !== info.binarySha256 || evidence.releaseSha256 !== info.archiveSha256) {
+    throw new Error("Linux Manyan archive comparison has different inputs");
+  }
+  return evidence;
+}
+
 function selectedStaticRuntime(binary, info) {
   if (info.solver !== "manyan" || info.platform !== "linux") return [];
   const pin = linuxManyan[info.arch];
@@ -286,6 +297,9 @@ export function document(binary, info, commit, created) {
   checkNotices(solver, platform, info);
   const observed = imports(binary, platform, arch);
   const staticRuntime = selectedStaticRuntime(binary, info);
+  const comparison = staticRuntime.length
+    ? archiveComparison(info, readFileSync(new URL("./manyan-linux-runtime-evidence.json", import.meta.url)))
+    : undefined;
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
   root.filesAnalyzed = true;
   root.packageVerificationCode = { packageVerificationCodeValue: hash(hash(binary, "sha1"), "sha1") };
@@ -318,7 +332,8 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: scope + " Observation: " + JSON.stringify({ ...info, ...observed, staticRuntime }),
+    comment: scope + (comparison ? " Ubuntu archive comparison records matching function bytes only. Historical package identity is unknown." : "") +
+      " Observation: " + JSON.stringify({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh

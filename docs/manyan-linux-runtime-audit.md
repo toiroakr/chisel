@@ -52,3 +52,24 @@ Both snapshots supply identical texts despite their different package revisions.
 The packaging files describe a broader set of components than the observed
 archive members. The audit preserves the supplied terms without deciding which
 exceptions apply, or whether further source or relinking materials are needed.
+
+## Comparing the signed SPDX observation
+
+The Linux Manyan SPDX document records `ubuntuArchiveComparison` in its
+observation. It identifies the executable, upstream archive, snapshot,
+Ubuntu packages and source descriptors by their names or hashes. These
+packages are comparison inputs. Matching bytes alone cannot establish
+which package the upstream build used.
+
+The read-only audit regenerates the [reviewed summary](../scripts/manyan-linux-runtime-evidence.json).
+For `reportSha256`, take the Python report before the workflow adds
+`architecture` and `sourceCommit`, sort the matches by archive, member,
+symbol and length, and serialize with Python's
+`json.dumps(report, sort_keys=True, separators=(",", ":"))`.
+Hash the resulting ASCII bytes without a trailing newline. The digest
+covers function identities, byte hashes, file context, static archives
+and source payloads, including the notice inventory. Changing just one
+match while retaining the same totals changes the digest.
+
+The signing job reads the pinned summary from its own checkout and checks
+both input hashes. It does not consume the read-only audit job's artifacts.

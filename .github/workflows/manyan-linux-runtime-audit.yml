@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/manyan-linux-runtime-audit.yml
       - scripts/observe-manyan-linux-runtime.py
+      - scripts/manyan-linux-runtime-evidence.json
       - docs/manyan-linux-runtime-audit.md
       - licenses/manyan-linux-runtime.txt
   workflow_dispatch:
