@@ -33,6 +33,21 @@ class NativeSBOM(unittest.TestCase):
     def test_exact_audited_notice_pins(self):
         self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())
 
+    def test_managed_cache_notice_manifest_matches_independent_audited_pins(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        manifest = json.loads((root / "src/z3-notices.json").read_text())
+        self.assertEqual(set(manifest), {"version", "windows"})
+        self.assertEqual(manifest["version"], "5.5.0")
+        pins = self.reviewed_notice_pins()
+        self.assertEqual(len(manifest["windows"]), 13)
+        expected = []
+        for source, digest in sorted(pins.items()):
+            original = (root / source).read_bytes()
+            self.assertEqual(hashlib.sha256(original).hexdigest(), digest)
+            name = "Z3-SOURCE-NOTICES.txt" if source == "licenses/z3-windows-source.txt" else pathlib.Path(source).name
+            expected.append({"source": source, "cacheName": name, "size": len(original), "sha256": digest})
+        self.assertEqual(manifest["windows"], expected)
+
     def test_notice_rejects_coordinated_checksum_replacement(self):
         pins = self.reviewed_notice_pins()
         root = pathlib.Path(__file__).resolve().parents[1]
