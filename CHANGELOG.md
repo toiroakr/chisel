@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.4
+
+### Patch Changes
+
+- 51c84d5: Include supplemental glibc and GCC notices for the Linux Manyan 0.33.2 executables and verify them against the pinned Ubuntu source archives.
+- 493e1cc: Check effect plans, failure and crash endpoints, bounded array maps and keyed array transitions with the optional Z3 prover. The prover checks every declared write against its schema and verifies key uniqueness before relying on it.
+
 ## 0.9.3
 
 ### Patch Changes
