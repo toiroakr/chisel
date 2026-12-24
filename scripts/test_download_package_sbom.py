@@ -42,7 +42,7 @@ exit "${answer#*:}"
     def test_metadata_and_tarball_propagate_independently(self):
         rc, calls, delays, files = self.fetch(["404:22", "200:0", "404:22", "200:0"])
         self.assertEqual(rc, 0)
-        self.assertEqual(delays, ["10", "10"])
+        self.assertEqual(delays, ["30", "30"])
         self.assertEqual(files, {"registry.json": "200:0", "chisel-0.9.1.tgz": "200:0"})
         self.assertEqual(len(calls), 4)
         for call in calls[:2]:
@@ -52,10 +52,21 @@ exit "${answer#*:}"
             self.assertIn("--max-filesize 67108864 ", call)
             self.assertTrue(call.endswith("https://registry.npmjs.org/@toiroakr/chisel/-/chisel-0.9.1.tgz"))
 
+    def test_waits_for_a_publication_that_takes_minutes_to_appear(self):
+        rc, calls, delays, files = self.fetch(["404:22"] * 10 + ["200:0", "200:0"])
+        self.assertEqual(rc, 0)
+        self.assertGreaterEqual(sum(map(int, delays)), 300)
+        self.assertEqual(set(files), {"registry.json", "chisel-0.9.1.tgz"})
+
     def test_persistent_404_stops(self):
-        rc, calls, delays, files = self.fetch(["404:22"] * 6)
+        rc, calls, delays, files = self.fetch(["404:22"] * 40)
         self.assertNotEqual(rc, 0)
-        self.assertEqual((len(calls), len(delays), files), (6, 5, {}))
+        self.assertEqual((len(calls), sum(map(int, delays)), files), (31, 900, {}))
+
+    def test_both_downloads_share_one_wait_limit(self):
+        rc, calls, delays, files = self.fetch(["404:22"] * 20 + ["200:0"] + ["404:22"] * 40)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual((len(calls), sum(map(int, delays)), files), (32, 900, {"registry.json": "200:0"}))
 
     def test_other_errors_never_publish_partial_bytes(self):
         for status in ("403:22", "500:22", "302:0", "200:63", "404:28", "000:60"):
