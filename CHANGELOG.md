@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.5
+
+### Patch Changes
+
+- b979b47: Check the entire selected notice list before downloading or reusing a managed Z3 or Windows Manyan executable. Missing or changed notice entries now stop preparation and leave the cache untouched.
+
 ## 0.9.4
 
 ### Patch Changes
