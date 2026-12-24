@@ -12,6 +12,13 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ObservationTest(unittest.TestCase):
+    def test_workflow_uses_the_image_recorded_in_the_observation(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/manyan-wasm-observation.yml"
+        images = [line.strip().removeprefix("image:").strip()
+                  for line in workflow.read_text(encoding="utf-8").splitlines()
+                  if line.strip().startswith("image:")]
+        self.assertEqual(images, [f"emscripten/emsdk@{MODULE.IMAGE}"])
+
     def test_literal_published_identity_and_command(self):
         self.assertEqual(MODULE.REVISION, "0f482cce8e8aba5f0dd517e79735b25f690c8a8f")
         self.assertEqual(MODULE.IMAGE, "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f")
