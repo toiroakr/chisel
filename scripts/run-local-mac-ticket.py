@@ -137,7 +137,7 @@ def require_managed_binary(path, cache, expected):
     # Before/after evidence checks are advisory, not an atomic exec-by-fd
     # guarantee. Untrusted code inside the VM can still race a launch or
     # change and restore bytes; the outer broker never asserts execution trust.
-    if not path.resolve().is_relative_to(cache.resolve()) or observe_managed_binary(path) != expected:
+    if not path.resolve().is_relative_to(cache) or observe_managed_binary(path) != expected:
         raise ValueError("Managed binary identity or bytes changed")
 
 
@@ -153,7 +153,9 @@ def execute(ticket, toolchain, results):
               "isolation": "operator-confirmed disposable credential-free VM; not independently attested"}
     try:
         with tempfile.TemporaryDirectory(prefix="chisel-mac-ticket-") as tmp:
-            root = pathlib.Path(tmp)
+            # Capture the physical /private/... path before any guest code.
+            # Never follow a later replacement of the cache to set the boundary.
+            root = pathlib.Path(tmp).resolve(strict=True)
             home = root / "home"
             home.mkdir()
             checkout = root / "checkout"

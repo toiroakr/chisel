@@ -263,6 +263,47 @@ class WorkerTests(unittest.TestCase):
                     expected += ["npm-ci", "prepare-manyan", "native-manyan", "check"]
                 self.assertEqual(events, expected)
 
+    def test_full_suite_accepts_aliased_temp_parent_but_not_replaced_cache_or_wrong_z3(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for mode in ("valid", "wrong", "redirect"):
+            events = []
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp).resolve(strict=True)
+                alias = root / "alias"
+                alias.symlink_to(root, target_is_directory=True)
+                guest = tempfile.TemporaryDirectory(dir=alias)
+
+                def step(cmd, checkout, env, results, entries, label, timeout):
+                    events.append(label)
+                    if label == "prepare-z3":
+                        cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
+                        cache.mkdir()
+                        (cache / "z3").write_bytes(b"wrong" if mode == "wrong" else b"verified")
+                        return str(cache / "z3")
+                    if label == "z3-version" and mode == "redirect":
+                        cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
+                        cache.rename(root / "other")
+                        cache.symlink_to(root / "other", target_is_directory=True)
+                    return {"node": runner.NODE_VERSION, "node-arch": "arm64", "macos": "26.6.2",
+                            "npm": "11.21.3", "git-head": self.ticket["merge"],
+                            "git-parents": self.ticket["base"] + " " + self.ticket["head"],
+                            "git-tree": "f"*40}.get(label, "")
+
+                with (patch.object(runner.platform, "system", return_value="Darwin"),
+                      patch.object(runner.platform, "machine", return_value="arm64"),
+                      patch.object(runner.platform, "platform", return_value="test"),
+                      patch.object(runner.tempfile, "TemporaryDirectory", return_value=guest),
+                      patch.object(runner, "revalidate"),
+                      patch.object(runner.queue, "Z3_ARM64_SHA256", worker.digest(b"verified")),
+                      patch.object(runner, "run_step", side_effect=step)):
+                    self.assertEqual(runner.execute(self.ticket, root, root / "results"), mode == "valid")
+                self.assertIn("prepare-z3", events)
+                self.assertEqual("z3-version" in events, mode != "wrong")
+                self.assertEqual("native-z3" in events, mode == "valid")
+                self.assertEqual("managed-z3-smoke" in events, mode == "valid")
+
     def test_inspection_rechecks_remote_after_evidence_before_printing(self):
         for changed in ("before-pr", "before-main", "before-merge", "pr", "main", "merge", None):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
@@ -517,7 +558,7 @@ class RunnerTests(unittest.TestCase):
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve(strict=True)
             binary = root / "binary"
             binary.write_bytes(b"exact")
             self.assertEqual(runner.hash_managed_binary(binary, 5), hashlib.sha256(b"exact").hexdigest())
@@ -537,7 +578,7 @@ class RunnerTests(unittest.TestCase):
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve(strict=True)
             binary = root / "binary"
             binary.write_bytes(b"exact")
             observed = runner.observe_managed_binary(binary)
