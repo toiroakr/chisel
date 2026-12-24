@@ -46,24 +46,43 @@ and artifact, and record the original failure separately.
 
 ## Verify the signed artifact
 
-After a successful run for your version, download and verify the artifact
+Run this example from the root of a reviewed Chisel checkout with Python 3,
+npm and an authenticated GitHub CLI. It uses [the v0.9.5 release run](https://github.com/toiroakr/chisel/actions/runs/51645361016).
+For another version, choose the run and exact main commit together. Check that
+the package SBOM job succeeded for that version. A later verification can
+sign the same tarball from a different commit.
 
 ```sh
-npm pack --ignore-scripts --registry=https://registry.npmjs.org/ @toiroakr/chisel@0.9.0
-# Replace with the reviewed workflow run commit (not necessarily the release tag).
-SBOM_COMMIT=REVIEWED_WORKFLOW_COMMIT_SHA
-gh attestation verify toiroakr-chisel-0.9.0.tgz \
-  --repo toiroakr/chisel \
+set -eu
+repo=toiroakr/chisel
+version=0.9.5
+run=51645361016
+commit=52a6eb51a916a6ad5b0acb383cf8960721cdb126
+out=$(mktemp -d)
+npm pack --ignore-scripts --registry=https://registry.npmjs.org/ \
+  --pack-destination "$out" "@toiroakr/chisel@$version"
+tarball="$out/toiroakr-chisel-$version.tgz"
+gh run download "$run" --repo "$repo" --name "package-sbom-$version" \
+  --dir "$out/artifact"
+gh attestation verify "$tarball" --repo "$repo" \
   --predicate-type https://spdx.dev/Document/v2.3 \
-  --source-ref refs/heads/main --source-digest "$SBOM_COMMIT" \
-  --signer-workflow toiroakr/chisel/.github/workflows/attest-package-sbom.yml \
-  --deny-self-hosted-runners
+  --source-ref refs/heads/main --source-digest "$commit" \
+  --signer-workflow "$repo/.github/workflows/attest-package-sbom.yml" \
+  --deny-self-hosted-runners --format json > "$out/verified.json"
+python3 scripts/package-sbom.py verify-predicate --tarball "$tarball" \
+  --spdx "$out/artifact/chisel.spdx.json" --verification "$out/verified.json"
 ```
 
-Use your installed version rather than the example version. A recent GitHub CLI
-and authenticated GitHub access are required. The signed predicate can be
-retrieved with GitHub's artifact attestation APIs; the Actions workflow also
-retains the SPDX JSON and npm signature report for 90 days.
+The final command compares the signed SPDX document and its sole subject's
+SHA-256 against the downloaded JSON and tarball. It expects fresh output
+from the successful `gh attestation verify` command. Never use an untrusted
+verification JSON file as evidence of signature validity.
+
+The workflow retains the SPDX JSON and npm signature report for 90 days.
+Copy the inventory and tarball from `$out` to durable storage to repeat
+the comparison after the artifact expires. If the artifact is unavailable, you can still verify
+the signed predicate with GitHub CLI while the attestation remains available.
+That alone does not compare it with a separately retained inventory.
 
 The SPDX document lists every regular file in the published tarball with
 SHA-1/SHA-256, the tarball digest, and the non-dev package entries (including
