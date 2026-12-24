@@ -41,6 +41,15 @@ class MsxmlOmissionTests(unittest.TestCase):
                 with self.subTest(contents=contents), self.assertRaises(RuntimeError):
                     record.write_text(contents)
                     omission.validate_observations("exact-byte-match", changes, {"global": cache}, set())
+            record.write_text(xml + arg.replace("2497", "4456") + "72 1 1 hash 1 other/msxml.h\n")
+            failed = {}
+            with self.assertRaisesRegex(RuntimeError, "Unexpected MSXML header path"):
+                omission.validate_observations("exact-byte-match", changes, {"global": cache}, set(), failed)
+            self.assertEqual(failed["msxml"]["unexpectedHeaderPaths"], ["other/msxml.h"])
+            self.assertIn({"path": "other/msxml.h", "bytes": 72}, failed["msxml"]["headerRecords"])
+            self.assertEqual(failed["stdarg-llvm"]["windowsStdargRecordedSizes"], [4456])
+            self.assertEqual(failed["stdarg-llvm"]["headerRecords"],
+                             [{"path": "libc/include/any-windows-any/stdarg.h", "bytes": 4456}])
             record.write_text(xml + arg)
             observed = omission.validate_observations("exact-byte-match", changes, {"global": cache}, set())
             self.assertEqual(observed["msxml"]["manifestsWithMsxml"], 1)

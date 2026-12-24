@@ -75,6 +75,8 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
     coobserved = set()
     sizes = set()
     manifest_paths = []
+    header_records = set()
+    unexpected_paths = set()
     is_msxml = header_path == MSXML_HEADER
     count_key = "manifestsWithMsxml" if is_msxml else "manifestsWithWindowsStdarg"
     size_key = "msxmlRecordedSizes" if is_msxml else "windowsStdargRecordedSizes"
@@ -83,7 +85,7 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
         reviewed = normalized == header_path or normalized.endswith("/" + header_path)
         if is_msxml and (normalized.endswith("/msxml.h") or normalized == "msxml.h"):
             if exact_path and not reviewed:
-                raise RuntimeError("Unexpected MSXML header path in joint experiment")
+                unexpected_paths.add(normalized)
             return True
         return reviewed
     for label, cache in caches.items():
@@ -91,8 +93,9 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
             fields = [line.split(maxsplit=5) for line in path.read_text(errors="replace").splitlines()]
             records = [(int(f[0]), f[5]) for f in fields if len(f) == 6 and f[0].isdigit()]
             inputs = {name for _, name in records}
-            header_sizes = {size for size, name in records
-                            if matches(name)}
+            matching = [(size, name) for size, name in records if matches(name)]
+            header_records.update(matching)
+            header_sizes = {size for size, _ in matching}
             if header_sizes:
                 count += 1
                 sizes.update(header_sizes)
@@ -101,7 +104,9 @@ def manifest_observation(caches, required, header_path=MSXML_HEADER, *, exact_pa
     return {count_key: count, size_key: sorted(sizes),
             "reviewedSourcePathsCoobserved": sorted(coobserved),
             "reviewedSourcePathsNotCoobserved": sorted(required - coobserved),
-            "manifestPaths": manifest_paths}
+            "manifestPaths": manifest_paths,
+            "headerRecords": [{"path": name, "bytes": size} for size, name in sorted(header_records)],
+            "unexpectedHeaderPaths": sorted(unexpected_paths)}
 
 
 def classify(exit_code, candidate, build_result, pinned, log):
@@ -127,6 +132,8 @@ def check_variant_evidence(report, variant, replacement_size):
     size_key = "msxmlRecordedSizes" if variant == "msxml" else "windowsStdargRecordedSizes"
     count_key = "manifestsWithMsxml" if variant == "msxml" else "manifestsWithWindowsStdarg"
     observation = report["cacheObservation"]
+    if observation.get("unexpectedHeaderPaths"):
+        raise RuntimeError("Unexpected MSXML header path in joint experiment")
     if any(size != replacement_size for size in observation[size_key]):
         raise RuntimeError("Unexpected original or alternate replaced-header cache evidence")
     if report["outcome"] in ("exact-byte-match", "different-verified-PE") and (
@@ -136,13 +143,17 @@ def check_variant_evidence(report, variant, replacement_size):
         raise RuntimeError("Variant did not establish a completed PE result; inspect raw diagnostic")
 
 
-def validate_observations(outcome, changes, caches, required):
+def validate_observations(outcome, changes, caches, required, observed=None):
+    if observed is None:
+        observed = {}
     combined = len(changes) > 1
+    # Collect both headers before enforcing either gate, so failed builds
+    # retain the actual path and size evidence for diagnosis.
+    for name, (path, _, _) in changes.items():
+        observed[name] = manifest_observation(caches, required, path, exact_path=combined)
     if combined and outcome != "exact-byte-match":
         raise RuntimeError("Joint substitution did not reproduce the exact pinned executable")
-    observed = {}
-    for name, (path, _, replacement) in changes.items():
-        observed[name] = manifest_observation(caches, required, path, exact_path=combined)
+    for name, (_, _, replacement) in changes.items():
         check_variant_evidence({"outcome": outcome, "cacheObservation": observed[name]}, name, len(replacement))
     return observed
 
@@ -225,9 +236,12 @@ def main():
                           "originalHeaderBytes": len(originals[path]), "replacementHeaderSha256": sha(replacement),
                           "replacementHeaderBytes": len(replacement)}
                    for name, (path, original_sha, replacement) in changes.items()}
+        observations = {}
         try:
-            observations = validate_observations(report["outcome"], changes, caches, required)
+            validate_observations(report["outcome"], changes, caches, required, observations)
         except RuntimeError as error:
+            for name, observation in observations.items():
+                headers[name]["cacheObservation"] = observation
             report.update({"validationError": str(error), "headers": headers})
             write_json(out / "observation.json", report)
             raise
