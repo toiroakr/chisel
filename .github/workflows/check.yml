@@ -67,6 +67,9 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
       - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
       - run: python3 -m unittest discover -s scripts -p test_manyan_link_audit.py
+      - name: Require system OpenSSH for real ticket signature tests
+        run: test -x /usr/bin/ssh-keygen
+      - run: python3 -m unittest discover -s scripts -p test_local_mac_worker.py
       - name: Verify pinned Windows Z3 notices and release safeguards
         if: matrix.node == '26.13.1'
         run: |
