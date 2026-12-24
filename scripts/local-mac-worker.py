@@ -238,6 +238,13 @@ def inspect_result(ticket, directory, expected_tree):
             "ticket_sha256": digest(canonical(ticket)), "steps": evidence}
 
 
+def current_merge(ticket):
+    merge = gh(f"git/commits/{ticket['merge']}")
+    validate_remote(ticket, gh(f"pulls/{ticket['pr']}"), gh("git/ref/heads/main"), merge)
+    validate_fresh(ticket)
+    return merge
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--signed-envelope", type=pathlib.Path, required=True,
@@ -251,8 +258,7 @@ def main():
     args = parser.parse_args()
     raw = bounded_read(args.signed_envelope)
     ticket = verify_envelope(raw, args.allowed_signers)
-    merge = gh(f"git/commits/{ticket['merge']}")
-    validate_remote(ticket, gh(f"pulls/{ticket['pr']}"), gh("git/ref/heads/main"), merge)
+    merge = current_merge(ticket)
     if args.inspect_results is not None:
         # Require both persistent claims; never implicitly claim or dispatch.
         info = args.state_dir.lstat()
@@ -265,7 +271,7 @@ def main():
         validate_fresh(ticket)
         summary = inspect_result(ticket, args.inspect_results, (merge.get("tree") or {}).get("sha"))
         summary["envelope_sha256"] = digest(raw)
-        validate_fresh(ticket)
+        current_merge(ticket)
         print(json.dumps(summary))
         return
     path = publish_ticket(ticket, raw, args.state_dir)

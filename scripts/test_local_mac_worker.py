@@ -1,6 +1,7 @@
 import copy
 import datetime
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -116,6 +117,102 @@ class WorkerTests(unittest.TestCase):
         ]:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 runner.revalidate(self.ticket, api={**paths, path: replacement}.__getitem__)
+
+    def test_execute_rechecks_before_steps_before_install_and_after_tests(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        ticket = {**self.ticket, "suite": "native-manyan-macos-arm64"}
+        for stale_at in (1, 2, 3, None):
+            events = []
+
+            def check(current):
+                events.append("check")
+                main = {"object": {"sha": "d"*40}} if events.count("check") == stale_at else self.main
+                worker.validate_remote(current, self.pr, main, self.merge)
+
+            def step(cmd, checkout, env, results, entries, label, timeout):
+                events.append(label)
+                return {"node": runner.NODE_VERSION, "git-head": ticket["merge"],
+                        "git-parents": ticket["base"] + " " + ticket["head"],
+                        "git-tree": "f"*40}.get(label, "")
+
+            with (self.subTest(stale_at=stale_at), tempfile.TemporaryDirectory() as tmp,
+                patch.object(runner.platform, "system", return_value="Darwin"),
+                patch.object(runner.platform, "machine", return_value="arm64"),
+                patch.object(runner.platform, "platform", return_value="test"),
+                patch.object(runner, "revalidate", side_effect=check),
+                patch.object(runner, "run_step", side_effect=step),
+            ):
+                root = pathlib.Path(tmp)
+                results = root / "results"
+                if stale_at == 1:
+                    with self.assertRaisesRegex(ValueError, "Stale"):
+                        runner.execute(ticket, root, results)
+                    self.assertEqual(events, ["check"])
+                    self.assertFalse(results.exists())
+                    continue
+                self.assertEqual(runner.execute(ticket, root, results), stale_at is None)
+                report = json.loads((results / "result.json").read_bytes())
+                self.assertEqual(report["status"], "passed" if stale_at is None else "failed")
+                expected = ["check", "node", "npm", "git-init", "git-no-hooks", "git-fetch",
+                            "git-head", "git-parents", "git-checkout", "git-tree", "check"]
+                if stale_at != 2:
+                    expected += ["npm-ci", "prepare-manyan", "native-manyan", "check"]
+                self.assertEqual(events, expected)
+
+    def test_inspection_rechecks_remote_after_evidence_before_printing(self):
+        for changed in ("pr", "main", "merge", None):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                state = pathlib.Path(tmp)
+                raw = worker.canonical(self.ticket)
+                envelope = worker.publish_ticket(self.ticket, raw, state)
+                argv = ["broker", "--signed-envelope", str(envelope), "--allowed-signers", "fixture",
+                        "--state-dir", str(state), "--inspect-results", "results"]
+                refs = {"pulls/12": self.pr, "git/ref/heads/main": self.main,
+                        "git/commits/" + self.ticket["merge"]: self.merge}
+
+                def inspect(*args):
+                    if changed == "pr":
+                        refs["pulls/12"] = {**self.pr, "state": "closed"}
+                    elif changed == "main":
+                        refs["git/ref/heads/main"] = {"object": {"sha": "d"*40}}
+                    elif changed == "merge":
+                        refs["git/commits/" + self.ticket["merge"]] = {**self.merge, "parents": []}
+                    return {"status": "advisory-evidence-consistent"}
+
+                with (patch.object(sys, "argv", argv),
+                      patch.object(worker, "verify_envelope", return_value=self.ticket),
+                      patch.object(worker, "gh", side_effect=refs.__getitem__),
+                      patch.object(worker, "inspect_result", side_effect=inspect) as observed,
+                      patch("builtins.print") as output):
+                    if changed is None:
+                        worker.main()
+                        output.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Stale"):
+                            worker.main()
+                        output.assert_not_called()
+                    observed.assert_called_once()
+
+    def test_failed_second_link_burns_the_nonce(self):
+        first_link = os.link
+        raw = worker.canonical(self.ticket)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = pathlib.Path(tmp)
+            def fail_tuple(src, dst, **kwargs):
+                if dst.startswith("nonce-"):
+                    return first_link(src, dst, **kwargs)
+                raise OSError("interrupted after nonce")
+            with patch.object(worker.os, "link", side_effect=fail_tuple):
+                with self.assertRaisesRegex(OSError, "after nonce"):
+                    worker.publish_ticket(self.ticket, raw, state)
+            nonce = state / ("nonce-" + self.ticket["nonce"] + ".json")
+            self.assertEqual(list(state.iterdir()), [nonce])
+            self.assertEqual(nonce.read_bytes(), raw)
+            with self.assertRaises(FileExistsError):
+                worker.publish_ticket(self.ticket, raw, state)
+            self.assertEqual(list(state.iterdir()), [nonce])
 
     def test_dedup_nonce_and_tuple(self):
         raw = worker.canonical(self.ticket)
