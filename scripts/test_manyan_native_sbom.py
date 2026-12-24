@@ -136,7 +136,7 @@ class NativeSBOMTests(unittest.TestCase):
         self.assertEqual(doc["packages"][0]["packageVerificationCode"]["packageVerificationCodeValue"],
                          hashlib.sha1(hashlib.sha1(self.data).hexdigest().encode()).hexdigest())
         self.assertIn("manyan-header-notices.txt", doc["comment"])
-        self.assertIn("60ebf98b42d5af8af933e0dc714d199e614b286fd04a7177995d24b40cfedb3e", doc["comment"])
+        self.assertIn("dfe5b3722cda62a4fc1018bf4e3df19c333e78037d2289f3b34fe643146eff9c", doc["comment"])
         self.assertEqual(doc["packages"][-1]["name"], "kernel32.dll")
         binary = "SPDXRef-Binary"
         self.assertEqual(doc["SPDXID"], "SPDXRef-DOCUMENT")

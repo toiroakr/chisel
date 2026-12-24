@@ -181,7 +181,9 @@ Both the header audit and the publication comparison produce the
 `manyan-header-supplement` Actions artifact. Compare the SHA-256 of
 `manyan-header-notices.txt` with `headerSupplement.sha256` in the verified
 SPDX comment. Both architectures reference the same file. It includes
-the pinned MinGW-w64 COPYING text, the Apache 2.0 and LLVM exception
+the pinned MinGW-w64 COPYING text, the referenced upstream DISCLAIMER,
+DISCLAIMER.PD and AUTHORS (exact shared v13.0.0/v14.0.0 source texts),
+the Apache 2.0 and LLVM exception
 text from the repository's LLVM license copy, and the full observed
 index with all 160 comment blocks and source paths. The index preserves
 the original Lockless Inc. wording in pthread_compat.h, the MinGW-w64

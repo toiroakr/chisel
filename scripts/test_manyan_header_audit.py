@@ -15,13 +15,27 @@ class HeaderAuditTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         data = header_supplement(root)
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "60ebf98b42d5af8af933e0dc714d199e614b286fd04a7177995d24b40cfedb3e")
+                         "dfe5b3722cda62a4fc1018bf4e3df19c333e78037d2289f3b34fe643146eff9c")
         files = ["docs/audit/windows-manyan-observed-header-comments.txt",
-                 "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt"]
+                 "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt",
+                 "docs/audit/mingw-w64-referenced-notices.txt"]
         self.assertTrue(data.endswith((root / files[0]).read_bytes()))
         for phrase in (b"ReactOS DDK", b"Wine project", b"Danny Smith", b"Lockless Inc.",
                        b'CONTRIBUTORS "AS IS" AN\n', b"LLVM Exceptions to the Apache 2.0 License"):
             self.assertIn(phrase, data)
+        # Independently verified v13/v14 Git objects for the referenced texts.
+        for name, size, sha256 in (
+            ("DISCLAIMER", 2245, "039ed6b4f31bb7fb97e733170b58cc435335352e4745734fcfd113877fdaf340"),
+            ("DISCLAIMER.PD", 454, "87f33608570312a0f2a9745edcb2527275df813b13982e8c3b3f893d88a4141a"),
+            ("AUTHORS", 2398, "8f308316e7a94b8410f871868bd3948f126526dc1775aeee97a0e365f9a0fd9f"),
+        ):
+            start = f"--- BEGIN MinGW-w64 {name} ---\n".encode()
+            end = f"\n--- END MinGW-w64 {name} ---\n".encode()
+            self.assertEqual(data.count(start), 1)
+            self.assertEqual(data.count(end), 1)
+            block = data.split(start, 1)[1].split(end, 1)[0]
+            self.assertEqual(len(block), size)
+            self.assertEqual(hashlib.sha256(block).hexdigest(), sha256)
         with tempfile.TemporaryDirectory() as tmp:
             for name in files:
                 path = Path(tmp) / name
