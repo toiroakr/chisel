@@ -135,6 +135,7 @@ REQUIRED_NOTICES = V091_NOTICES | {
     "licenses/zig-0.15.2-z3-header-notices.txt",
     "licenses/zig-0.17.1-manyan-headers.txt",
     "licenses/zig-0.17.1-manyan-mingw-references.txt",
+    "licenses/emscripten-7.0.0-manyan-wasm.txt",
 }
 
 

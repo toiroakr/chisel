@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -162,6 +163,22 @@ def compiler_args(variant, map_path):
     return [*args, "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"]
 
 
+def verify_attribution(work, evidence):
+    repo = Path(__file__).resolve().parents[1]
+    args = [
+        sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
+        "--emsdk", "/emsdk", "--manyan", str(work.resolve()),
+        "--inventory", str(repo / "docs/audit"),
+        "--notice", str(repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"),
+        "--trace", str(evidence.resolve() / "compiler.log"),
+        "--link-map", str(evidence.resolve() / "link.map"),
+        "--glue", str(work.resolve() / "javascript/manyan.mjs"),
+    ]
+    # Retain a distinct diagnostic log even if verification fails or times out.
+    with (evidence / "attribution.log").open("wb") as log:
+        subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True)
+
+
 def observe(variant, evidence):
     evidence.mkdir(parents=True, exist_ok=False)
     report = {
@@ -208,6 +225,9 @@ def observe(variant, evidence):
                 report["archiveMembers"] = members
                 digest = verify_members(members)
                 print(f"Archive member lists (compact sorted JSON) SHA-256 {digest}")
+                verify_attribution(work, evidence)
+                report["attribution"] = "exact-observed-attribution"
+                report["attributionLog"] = fingerprint((evidence / "attribution.log").read_bytes())
             report["result"] = "exact-match"
     except Exception as error:
         report["result"] = "failed"
