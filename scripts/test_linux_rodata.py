@@ -8,6 +8,19 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_glibc_table_notices_preserve_the_first_complete_block(self):
+        credit = b"Copyright (C) Free Software Foundation"
+        terms = b"GNU Lesser General Public License <https://www.gnu.org/licenses/>."
+        c = b"/* IBM Accurate Mathematical Library\n * " + credit + b"\n * " + terms + b"\n */"
+        script = b"#!/usr/bin/python3\n# " + credit + b"\n# " + terms
+        self.assertEqual(audit.glibc_notice(c + b"\n/* module */"), c)
+        self.assertEqual(audit.glibc_notice(script + b"\n\nimport re"), script)
+        for broken in (c[:-2], c.replace(credit, b""), b"/* */" + c,
+                       script + b"\nimport re\n\n", script.replace(b"Lesser", b""),
+                       script.replace(b"licenses/", b""), b"int x;" + c):
+            with self.assertRaisesRegex(ValueError, "glibc"):
+                audit.glibc_notice(broken)
+
     def test_libgcc_notice_keeps_the_whole_comment_and_its_credit(self):
         notice = (b"/* Copyright (C) Free Software Foundation\n"
                   b"   Contributed by Example\n"

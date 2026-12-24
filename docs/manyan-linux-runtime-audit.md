@@ -69,9 +69,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records each text's SHA-256 under
-its originating payload. The 15 sections cover the following sources.
+its originating payload. The 27 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- Twelve glibc locale and math table notices listed below
 - Eight GCC runtime copyright comments listed below
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -80,6 +81,27 @@ Both snapshots supply identical texts despite their different package revisions.
 The packaging files describe a broader set of components than the observed
 archive members. The audit preserves the supplied terms without deciding which
 exceptions apply, or whether further source or relinking materials are needed.
+
+### glibc table notices
+
+The [locale comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8045797475)
+reconstructed six tables totaling 51,400 bytes on each architecture. The
+input files are `C-translit.h.in` and `C-collate-seq.c` under `locale/`.
+The notice set also covers the generator `gen-translit.py` and the two
+consumers `C-ctype.c` and `C-collate.c`.
+
+The [math comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8046210001)
+matched seven sequences from `sysdeps/ieee754/dbl-64/` in both executables.
+The notices cover `lgamma_neg.c`, `branred.h`, `sincostab.c`, `e_exp_data.c`
+and `e_log_data.c`, plus the related `branred.c` and `math_config.h`.
+The x64 comparison includes four sequences that lack the symbol or file
+markers required by the stricter archive check. Its counts stay unchanged.
+
+The audit extracts each leading notice from the pinned glibc source
+archive, including the IBM Accurate Mathematical Library credits.
+The twelve files include build inputs. Reproducing these comments does
+not establish the historical compiler configuration or resolve the
+source and relinking questions.
 
 ### GCC runtime source comments
 
