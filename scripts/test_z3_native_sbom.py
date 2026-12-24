@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -51,6 +52,10 @@ class NativeSBOM(unittest.TestCase):
                         sbom.verify_notice_assets(missing, pins)
 
     def test_scope_dependencies_binary_and_requirements_pin(self):
+        requirements = pathlib.Path(__file__).with_name("z3-windows-build-requirements.txt").read_bytes()
+        actual = hashlib.sha256(requirements).hexdigest()
+        self.assertEqual(actual, "d428dcea0c1400066c678667a123794a117ba99385d75d33b36ca08ae42fa3fc")
+        self.assertEqual(sbom.REQUIREMENTS_SHA, actual)
         self.assertEqual(sbom.BUILD.PINNED["x64"], (34695680, "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0"))
         self.assertEqual(sbom.BUILD.PINNED["arm64"], (32656896, "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0"))
         for arch, binary, digest in (
@@ -59,16 +64,20 @@ class NativeSBOM(unittest.TestCase):
         ):
             with self.subTest(arch=arch):
                 with patch.dict(sbom.BUILD.PINNED, {arch: (len(binary), digest)}):
-                    args = (binary, arch, ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", sbom.REQUIREMENTS_SHA)
+                    args = (binary, arch, ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", actual)
                     result = sbom.document(*args)
                     self.assertEqual(result["files"][0]["checksums"][1]["checksumValue"], digest)
                     self.assertEqual(result["files"][0]["fileName"], "./z3-5.5.0-windows-"+arch+".exe")
-                    self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")["versionInfo"], "0.15.2")
+                    zig = next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-ZigToolchain")
+                    self.assertEqual(zig["versionInfo"], "0.15.2")
+                    claims = json.loads(zig["comment"])
+                    self.assertEqual(claims["requirementsSha256"], actual)
+                    self.assertEqual(claims["noticeSha256"], self.reviewed_notice_pins())
                     self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-CMake")["versionInfo"], "4.5.1")
                     self.assertEqual(next(p for p in result["packages"] if p["SPDXID"] == "SPDXRef-Ninja")["versionInfo"], "1.13.2")
                     self.assertTrue(all(p["licenseConcluded"] == "NOASSERTION" for p in result["packages"]))
                     with self.assertRaisesRegex(ValueError, "build requirements"):
-                        sbom.document(*args[:-1], "0"*64)
+                        sbom.document(*args[:-1], hashlib.sha256(requirements + b"!").hexdigest())
                     with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
                         sbom.document(b"changed", *args[1:])
                     with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
