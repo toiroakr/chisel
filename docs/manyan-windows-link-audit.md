@@ -77,7 +77,7 @@ the observed direct CRT source, Zig c and compiler_rt entry points and
 conservative set of 18 musl port sources, without claiming every one is
 linked or all inlined dependencies are identified.
 
-The GCC-derived stdarg header appears in the Zig cache. It contains a
+The GCC-derived stdarg header is included in the pinned Zig 0.17.1 wheel (under the installed ziglang library). It contains a
 special exception referring specifically to GCC; the actual driver
 reported Clang 22.1.8. Its exact notice and the direct CRT public-domain
 comment are preserved, but no legal inference that the exception applies

@@ -128,6 +128,11 @@ class LinkAuditTests(unittest.TestCase):
                       "sha256": "81d865f68876570bdc7ef35ed81016e27f067946a379e7cd8aaf7511e68c4808"},
         })
 
+    def test_committed_crt_stdarg_notice_exact_digest(self):
+        notice = pathlib.Path(__file__).parents[1] / "licenses/zig-0.17.1-manyan-crt-stdarg.txt"
+        self.assertEqual(hashlib.sha256(notice.read_bytes()).hexdigest(),
+                         "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104")
+
     def test_runtime_maps_and_notices_fail_closed(self):
         map_text = "\n".join([
             "0001:00000001 mainCRTStartup 0000000000000001 crt2.obj",
@@ -165,7 +170,18 @@ class LinkAuditTests(unittest.TestCase):
             musl = notices / "zig-0.17.1-manyan-musl.txt"
             musl.write_bytes(source_blobs["libc/musl/COPYRIGHT"])
             header = notices / "zig-0.17.1-manyan-crt-stdarg.txt"
-            header.write_text(audit.runtime_header_notice(root))
+            # Independent literal: do not derive the expectation using the
+            # extraction implementation, even if it is stable.
+            expected_notice = (
+                "Observed direct CRT and GCC-derived header notices from pinned Zig 0.17.1\n"
+                "These are the exact source notices, not a legal conclusion. The header exception\n"
+                "explicitly refers to GCC; the observed driver is Clang. Cache membership does\n"
+                "not establish whether copyrightable header code survives in an executable.\n\n"
+                "lib/libc/mingw/crt/crtexe.c\n/* PD notice */\n\n"
+                "lib/libc/include/any-windows-any/stdarg.h\n/* copyright */\n/* exception */\n"
+            )
+            self.assertEqual(audit.runtime_header_notice(root), expected_notice)
+            header.write_text(expected_notice)
             for arch, value in maps.items():
                 with self.subTest(arch=arch):
                     self.assertEqual(audit.check_runtime_evidence(root, arch, value, notices),
@@ -183,7 +199,7 @@ class LinkAuditTests(unittest.TestCase):
                     header.write_bytes(b"wrong")
                     with self.assertRaisesRegex(RuntimeError, "CRT/header"):
                         audit.check_runtime_evidence(root, arch, value, notices)
-                    header.write_text(audit.runtime_header_notice(root))
+                    header.write_text(expected_notice)
                     crt = root / "libc/mingw/crt/crtexe.c"
                     crt.write_bytes(b"changed")
                     with self.assertRaisesRegex(RuntimeError, "runtime source changed"):
