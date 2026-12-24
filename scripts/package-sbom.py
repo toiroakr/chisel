@@ -13,6 +13,7 @@ import pathlib
 import re
 import subprocess
 import tarfile
+import time
 import sys
 
 NAME = "@toiroakr/chisel"
@@ -48,6 +49,25 @@ def verify_registry(registry, version, tarball):
     return expected_url
 
 
+class IncompleteAttestation(ValueError):
+    pass
+
+
+def audit_consumer(directory, version, commit, tarball):
+    for attempt in range(4):
+        raw = subprocess.check_output(
+            ["npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online"],
+            cwd=directory, timeout=60)
+        try:
+            verify_report(load_unique_json(raw), version, commit, tarball)
+            return raw
+        except IncompleteAttestation as error:
+            if attempt == 3:
+                raise
+            print(f"{error}. Rechecking both predicates in 30 seconds", file=sys.stderr)
+            time.sleep(30)
+
+
 def verify_report(report, version, commit, tarball):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid source commit")
@@ -74,12 +94,20 @@ def verify_report(report, version, commit, tarball):
         if statement.get("predicateType") != kind or statement.get("subject") != subject:
             raise ValueError("Verified attestation subject does not match exact tarball")
         predicates[kind] = statement["predicate"]
+    if PUBLISH in predicates:
+        pub = predicates[PUBLISH]
+        if pub.get("name") != NAME or pub.get("version") != version or pub.get("registry") != "https://registry.npmjs.org":
+            raise ValueError("Wrong publish predicate identity")
+    if PROVENANCE in predicates:
+        verify_source(predicates[PROVENANCE]["buildDefinition"], commit)
+    if len(predicates) == 1 and len(entry["attestationBundles"]) == 1:
+        missing = "publish" if PUBLISH not in predicates else "provenance"
+        raise IncompleteAttestation(f"Missing verified {missing} predicate")
     if predicates.keys() != {PUBLISH, PROVENANCE}:
         raise ValueError("Missing verified publish or provenance predicate")
-    pub = predicates[PUBLISH]
-    if pub.get("name") != NAME or pub.get("version") != version or pub.get("registry") != "https://registry.npmjs.org":
-        raise ValueError("Wrong publish predicate identity")
-    definition = predicates[PROVENANCE]["buildDefinition"]
+
+
+def verify_source(definition, commit):
     workflow = definition["externalParameters"]["workflow"]
     if workflow != {"ref": "refs/heads/main", "repository": REPO, "path": ".github/workflows/release.yml"}:
         raise ValueError("Unexpected source workflow")
@@ -419,6 +447,7 @@ def main():
     parser.add_argument("--commit", required=True)
     parser.add_argument("--registry", type=pathlib.Path, required=True)
     parser.add_argument("--signatures", type=pathlib.Path, required=True)
+    parser.add_argument("--audit-consumer", type=pathlib.Path)
     parser.add_argument("--tarball", type=pathlib.Path, required=True)
     parser.add_argument("--full-spdx", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
@@ -431,7 +460,10 @@ def main():
         raise ValueError("Tarball exceeds inventory size limit")
     tarball = args.tarball.read_bytes()
     url = verify_registry(load_unique_json(args.registry.read_text()), version, tarball)
-    verify_report(load_unique_json(args.signatures.read_text()), version, args.commit, tarball)
+    if args.audit_consumer is not None:
+        args.signatures.write_bytes(audit_consumer(args.audit_consumer, version, args.commit, tarball))
+    else:
+        verify_report(load_unique_json(args.signatures.read_text()), version, args.commit, tarball)
     published, files = inspect_tarball(args.tarball)
     matches_metadata(package, published)
     verify_notices(files, tagged_notices(args.commit), args.commit)

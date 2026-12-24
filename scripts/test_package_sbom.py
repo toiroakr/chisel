@@ -9,6 +9,7 @@ import pathlib
 import tarfile
 import tempfile
 import sys
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -135,6 +136,53 @@ class TestPackageSbom(unittest.TestCase):
         failed["invalid"] = ["invalid"]
         with self.assertRaises(ValueError):
             sbom.verify_report(failed, VERSION, COMMIT, data)
+
+    def test_incomplete_audit_repeats_the_entire_verification_without_combining_reports(self):
+        complete = report(b"bytes")
+        partial = []
+        for index in (0, 1):
+            one = copy.deepcopy(complete)
+            one["verified"][0]["attestationBundles"].pop(index)
+            partial.append(json.dumps(one).encode())
+        with patch.object(sbom.subprocess, "check_output", side_effect=partial + [json.dumps(complete).encode()]) as audit, \
+                patch.object(sbom.time, "sleep") as sleep:
+            actual = sbom.audit_consumer("consumer", VERSION, COMMIT, b"bytes")
+        self.assertEqual(json.loads(actual), complete)
+        self.assertEqual(audit.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(audit.call_args.args[0], [
+            "npm", "audit", "signatures", "--json", "--include-attestations", "--prefer-online"])
+        self.assertEqual(audit.call_args.kwargs["cwd"], "consumer")
+
+    def test_persistently_incomplete_audit_fails_closed(self):
+        one = report(b"bytes")
+        one["verified"][0]["attestationBundles"].pop()
+        with patch.object(sbom.subprocess, "check_output", return_value=json.dumps(one).encode()) as audit, \
+                patch.object(sbom.time, "sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "Missing verified"):
+                sbom.audit_consumer("consumer", VERSION, COMMIT, b"bytes")
+        self.assertEqual(audit.call_count, 4)
+        self.assertEqual(sleep.call_count, 3)
+
+    def test_failed_or_invalid_audit_is_never_retried(self):
+        incomplete = report(b"bytes")
+        incomplete["verified"][0]["attestationBundles"].pop(0)
+        invalid = report(b"bytes")
+        invalid["invalid"] = ["bad"]
+        empty = report(b"bytes")
+        empty["verified"][0]["attestationBundles"] = []
+        for bad, commit, data in [(incomplete, "b" * 40, b"bytes"), (incomplete, COMMIT, b"changed"),
+                                  (empty, COMMIT, b"bytes"), (invalid, COMMIT, b"bytes")]:
+            with patch.object(sbom.subprocess, "check_output", return_value=json.dumps(bad).encode()) as audit, \
+                    patch.object(sbom.time, "sleep") as sleep:
+                with self.assertRaises(ValueError):
+                    sbom.audit_consumer("consumer", VERSION, commit, data)
+                audit.assert_called_once()
+                sleep.assert_not_called()
+        with patch.object(sbom.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "npm")) as audit:
+            with self.assertRaises(subprocess.CalledProcessError):
+                sbom.audit_consumer("consumer", VERSION, COMMIT, b"bytes")
+            audit.assert_called_once()
 
     def test_exact_published_manifest(self):
         sbom.matches_metadata(self.pkg, copy.deepcopy(self.pkg))
