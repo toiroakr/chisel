@@ -266,14 +266,17 @@ export function document(binary, info, commit, created) {
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
 // attestation verify. Require the actual generated document, not just another
-// signed statement for the same subject and predicate type.
-export function verifyPredicate(results, expected, subjectSha) {
-  if (!Array.isArray(results) || !/^[0-9a-f]{64}$/.test(subjectSha) || !results.some(item => {
+// signed statement for the same subject and predicate type. The exact
+// managed executable must be the sole named subject of the statement.
+export function verifyPredicate(results, expected, subjectSha, subjectName) {
+  if (!Array.isArray(results) || typeof subjectSha !== "string" || !/^[0-9a-f]{64}$/.test(subjectSha) ||
+      !solvers.includes(subjectName) || expected?.spdxVersion !== "SPDX-2.3" || !results.some(item => {
     const statement = item?.verificationResult?.statement;
-    return statement?.predicateType === "https://spdx.dev/Document/v2.3" &&
-      Array.isArray(statement.subject) && statement.subject.some(subject => subject?.digest?.sha256 === subjectSha) &&
+    return statement?._type === "https://in-toto.io/Statement/v1" &&
+      statement.predicateType === "https://spdx.dev/Document/v2.3" &&
+      isDeepStrictEqual(statement.subject, [{ name: subjectName, digest: { sha256: subjectSha } }]) &&
       isDeepStrictEqual(statement.predicate, expected);
-  })) throw new Error("No verified statement contains the exact generated SPDX and subject SHA256");
+  })) throw new Error("No verified statement contains the exact generated SPDX and sole named subject SHA256");
 }
 // The unprivileged schema validation job is not trusted to choose the
 // predicate to sign. In the signing job, reacquire the exact executable and

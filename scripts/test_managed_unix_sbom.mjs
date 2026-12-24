@@ -78,13 +78,50 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.throws(() => regenerateValidatedDocument(binary, info, "d".repeat(40), result), /differs/);
   assert.throws(() => regenerateValidatedDocument(binary, {...info, noticeSha256: "e".repeat(64)}, "c".repeat(40), result), /differs/);
   assert.throws(() => document(binary, { ...info, binarySha256: "0".repeat(64) }, "c".repeat(40), "2026-12-24T00:00:00Z"), /mismatched/);
-  const verification = [{ verificationResult: { statement: { predicateType: "https://spdx.dev/Document/v2.3", subject: [{ digest: { sha256: sha(binary) } }], predicate: result } } }];
-  verifyPredicate(verification, result, sha(binary));
-  const unversioned = structuredClone(verification);
-  unversioned[0].verificationResult.statement.predicateType = "https://spdx.dev/Document";
-  assert.throws(() => verifyPredicate(unversioned, result, sha(binary)), /exact generated SPDX/);
-  assert.throws(() => verifyPredicate(verification, { ...result, comment: "changed" }, sha(binary)), /exact generated SPDX/);
-  assert.throws(() => verifyPredicate(verification, result, "0".repeat(64)), /exact generated SPDX/);
+  const verification = [{ verificationResult: { statement: {
+    _type: "https://in-toto.io/Statement/v1", predicateType: "https://spdx.dev/Document/v2.3",
+    subject: [{ name: "manyan", digest: { sha256: sha(binary) } }], predicate: result,
+  } } }];
+  verifyPredicate(verification, result, sha(binary), "manyan");
+  assert.throws(() => verifyPredicate(verification, { ...result, comment: "changed" }, sha(binary), "manyan"), /exact generated SPDX/);
+  assert.throws(() => verifyPredicate(verification, result, "0".repeat(64), "manyan"), /exact generated SPDX/);
+
+});
+
+test("each Unix SPDX attestation has exactly one correctly named subject", () => {
+  // Independent literal statement fixtures, not values copied from the verifier.
+  const digest = "0123456789abcdef".repeat(4);
+  for (const solver of ["z3", "manyan"]) {
+    const expected = { spdxVersion: "SPDX-2.3", name: solver + " observed executable inventory" };
+    const statement = {
+      _type: "https://in-toto.io/Statement/v1", predicateType: "https://spdx.dev/Document/v2.3",
+      subject: [{ name: solver, digest: { sha256: digest } }], predicate: expected,
+    };
+    const result = [{ verificationResult: { statement } }];
+    verifyPredicate(result, expected, digest, solver);
+    for (const mutate of [
+      s => s.subject.push({ name: "other", digest: { sha256: "f".repeat(64) } }),
+      s => s.subject.push(structuredClone(s.subject[0])),
+      s => s.subject[0].name = solver === "z3" ? "manyan" : "z3",
+      s => delete s.subject[0].name,
+      s => s.subject[0].name = "./" + solver,
+      s => s.subject[0].digest.sha512 = "f".repeat(128),
+      s => s.subject[0].digest.sha256 = "f".repeat(64),
+      s => s.subject = [],
+      s => s._type = "https://in-toto.io/Statement/v0.1",
+      s => delete s._type,
+      s => s.predicateType = "https://spdx.dev/Document",
+      s => s.predicate = { ...s.predicate, name: "changed" },
+    ]) {
+      const altered = structuredClone(result);
+      mutate(altered[0].verificationResult.statement);
+      assert.throws(() => verifyPredicate(altered, expected, digest, solver), /exact generated SPDX/);
+    }
+    assert.throws(() => verifyPredicate(result, expected, digest), /exact generated SPDX/);
+    assert.throws(() => verifyPredicate(result, expected, digest, "unrelated"), /exact generated SPDX/);
+    const wrongVersion = { spdxVersion: "SPDX-2.2" };
+    assert.throws(() => verifyPredicate([{ verificationResult: { statement: { ...statement, predicate: wrongVersion } } }], wrongVersion, digest, solver), /exact generated SPDX/);
+  }
 });
 
 // Minimal ELF64 section table: null, section-name strings, code, compiler
@@ -184,6 +221,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   assert.match(sign, /needs: observe/);
   assert.match(sign, /id-token: write\n      attestations: write/);
   assert.doesNotMatch(sign, /scripts\/spdx\/|\bnpm (?:ci|install|exec)|\bnpx\b/);
+  assert.match(sign, /verifyPredicate\(verified, expected, subject, process\.env\.SOLVER\);/);
   assert.match(sign, /out validated\/sbom\.spdx\.json\n/);
   assert.match(sign, /name: observed-unix-sbom-\$\{\{ matrix\.solver \}\}-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.arch \}\}/);
 });
