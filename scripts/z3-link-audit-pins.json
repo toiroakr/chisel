@@ -1,6 +1,31 @@
 {
   "architectures": {
     "arm64": {
+      "archiveMap": {
+        "byArchive": {
+          "c++": 2291,
+          "c++abi": 1122,
+          "compiler_rt": 43,
+          "libmingw32": 161,
+          "unwind": 61
+        },
+        "distinctRvas": 3440,
+        "fileBacked": {
+          ".data": 38,
+          ".rdata": 1215,
+          ".text": 2249,
+          ".tls": 3
+        },
+        "mappedMembers": 103,
+        "rows": 3678,
+        "sha256": "46966b984eb969555de126e7b7636f5d4aebae7006ba5a4e7e78a68674b0a546",
+        "unmappedMembers": [
+          "libmingw32:pseudo-reloc-list.obj"
+        ],
+        "zeroFilled": {
+          ".data": 173
+        }
+      },
       "headerCount": 1068,
       "headerNoticeCount": 45,
       "headerNoticesSha256": "dc91ba705e5d9069b798f1d4ac9aecbc1849d036d05a1db83a0c202847fca6b6",
@@ -115,6 +140,31 @@
       "selectedMembersSha256": "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d"
     },
     "x64": {
+      "archiveMap": {
+        "byArchive": {
+          "c++": 2290,
+          "c++abi": 1122,
+          "compiler_rt": 50,
+          "libmingw32": 178,
+          "unwind": 60
+        },
+        "distinctRvas": 3458,
+        "fileBacked": {
+          ".data": 45,
+          ".rdata": 1217,
+          ".text": 2262,
+          ".tls": 3
+        },
+        "mappedMembers": 106,
+        "rows": 3700,
+        "sha256": "97b9749a552301d955b5a247042248521089b1ad68ddfb8af7d5dddc7c3a02f1",
+        "unmappedMembers": [
+          "libmingw32:pseudo-reloc-list.obj"
+        ],
+        "zeroFilled": {
+          ".data": 173
+        }
+      },
       "headerCount": 1200,
       "headerNoticeCount": 177,
       "headerNoticesSha256": "fb2e0bb38e7ad383911f6d3462180d4bf258420f122abce23ee2ec60f9ac6cce",
@@ -232,6 +282,7 @@
       "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0"
     }
   },
+  "archiveMapObservedRun": 51636054363,
   "headerNoticeObservedRun": 51425583504,
   "headersWithoutMatchedComments": [
     "libc/include/any-windows-any/_mingw_off_t.h",

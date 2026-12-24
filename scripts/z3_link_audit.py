@@ -5,6 +5,7 @@ and notice blocks. These do not establish complete source attribution or authori
 publication. The original and replay executable must both match the production pin.
 """
 import argparse
+from collections import Counter
 import hashlib
 import importlib.util
 import json
@@ -128,6 +129,50 @@ def archive_members(trace):
     if not any(r["kind"] == "object" for r in records):
         raise RuntimeError("No selected implementation archive members observed")
     return sorted(records, key=lambda r: (r["archive"], r["member"]))
+
+
+def archive_map(binary, arch, members, link_map):
+    pe = struct.unpack_from("<I", binary, 60)[0]
+    signature, machine, count, size = struct.unpack_from("<4sHH12xH", binary, pe)
+    optional = pe + 24
+    magic, base = struct.unpack_from("<H22xQ", binary, optional)
+    if (binary[:2] != b"MZ" or signature != b"PE\0\0" or magic != 0x20b or size != 240
+            or machine != {"x64": 0x8664, "arm64": 0xaa64}[arch]):
+        raise RuntimeError("Unexpected candidate PE for archive map")
+    sections = [struct.unpack_from("<8sIIII", binary, optional + size + 40*i) for i in range(count)]
+    selected = {m["archive"].removesuffix(".lib") + ":" + m["member"]
+                for m in members if m["kind"] == "object"}
+    archives = {key.split(":")[0] for key in selected}
+    marker = re.compile(r"(?:^|\s)(?:" + "|".join(map(re.escape, archives)) + "):", re.I)
+    rows = []
+    for line in link_map.splitlines():
+        if not marker.search(line):
+            continue
+        match = re.fullmatch(r"\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+"
+                             r"([0-9a-fA-F]{16})\s+(\S+)\s*", line)
+        if not match or match[5] not in selected:
+            raise RuntimeError("Malformed or unselected archive map entry")
+        index, offset = int(match[1], 16), int(match[2], 16)
+        if not 1 <= index <= count:
+            raise RuntimeError("Unknown PE section")
+        name, length, va, raw_size, raw = sections[index-1]
+        rva = va + offset
+        if (offset >= length or base + rva != int(match[4], 16) or raw + raw_size > len(binary)
+                or sum(start <= rva < start + n for _, n, start, _, _ in sections) != 1):
+            raise RuntimeError("Archive symbol outside its PE section or at a different address")
+        rows.append([match[5], match[3], index, name.rstrip(b"\0").decode("ascii"), offset,
+                     rva, raw + offset if offset < raw_size else None])
+    if not rows:
+        raise RuntimeError("Missing implementation map entries")
+    mapped = {row[0] for row in rows}
+    return {
+        "rows": len(rows), "distinctRvas": len({r[5] for r in rows}),
+        "fileBacked": dict(Counter(r[3] for r in rows if r[6] is not None)),
+        "zeroFilled": dict(Counter(r[3] for r in rows if r[6] is None)),
+        "byArchive": dict(Counter(r[0].split(":")[0] for r in rows)),
+        "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
+        "sha256": canonical_sha256(sorted(rows)),
+    }
 
 
 def header_inventory(deps, root):
@@ -382,7 +427,12 @@ def main():
             for path in sorted(cache.glob("**/h/*.txt")):
                 if path.is_file() and not path.is_symlink():
                     archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
+    pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+    locations = archive_map(original.read_bytes(), args.arch, members, (out / "link.map").read_text())
+    if locations != pins["architectures"][args.arch]["archiveMap"]:
+        raise RuntimeError("Implementation symbol locations differ from reviewed PE evidence")
     write_json(out / "observed-link.json", {
+        "archiveMap": locations,
         "sourceCommit": os.environ.get("GITHUB_SHA"),
         "arch": args.arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
         "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
@@ -390,7 +440,6 @@ def main():
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": len(headers),
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
-    pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
