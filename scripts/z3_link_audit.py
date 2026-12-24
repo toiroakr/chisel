@@ -172,12 +172,87 @@ def map_summary(rows):
     }
 
 
-def archive_map(binary, arch, members, link_map):
+def unwind_ends(binary, arch):
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    if struct.unpack_from("<I", binary, optional + 108)[0] < 4:
+        raise RuntimeError("Missing PE exception directory")
+    count = struct.unpack_from("<H", binary, optional - 18)[0]
+    sections = [struct.unpack_from("<8sIIII12xI", binary, optional + 240 + i*40)
+                for i in range(count)]
+
+    def locate(rva, size, code=False):
+        matches = [(name, start, length, raw_size, raw, flags)
+                   for name, length, start, raw_size, raw, flags in sections
+                   if start < rva + size and rva < start + length]
+        if len(matches) != 1:
+            raise RuntimeError("Ambiguous or missing PE interval")
+        name, start, length, raw_size, raw, flags = matches[0]
+        if (rva < start or rva + size > start + min(length, raw_size)
+                or raw + raw_size > len(binary) or
+                (code and (name.rstrip(b"\0") != b".text" or not flags & 0x20000000))):
+            raise RuntimeError("Invalid file-backed PE interval")
+        return raw + rva - start
+
+    table, size = struct.unpack_from("<II", binary, optional + 136)
+    record = struct.Struct("<III" if arch == "x64" else "<II")
+    if not size or table % 4 or size % record.size:
+        raise RuntimeError("Malformed PE exception directory")
+    offset = locate(table, size)
+    ends = {}
+    last = 0
+    for start, value, *rest in record.iter_unpack(binary[offset:offset + size]):
+        if arch == "x64":
+            end = value
+        else:
+            flag = value & 3
+            if start % 4 or flag not in (0, 1):
+                raise RuntimeError("Unexpected ARM64 unwind encoding")
+            if flag == 1:
+                words = (value >> 2) & 0x7ff
+            else:
+                header = struct.unpack_from("<I", binary, locate(value, 4))[0]
+                if (header >> 18) & 3:
+                    raise RuntimeError("Unsupported ARM64 xdata version")
+                words = header & 0x3ffff
+            end = start + 4 * words
+        if start < last or end <= start:
+            raise RuntimeError("Overlapping or invalid unwind intervals")
+        locate(start, end - start, code=True)
+        ends[start] = end
+        last = end
+    return ends
+
+
+def runtime_ranges(binary, arch, rows):
+    ends = unwind_ends(binary, arch)
+    labels, offsets = {}, {}
+    for member, symbol, _, section, _, rva, offset in rows:
+        if section == ".text":
+            labels.setdefault(rva, []).append([member, symbol])
+            offsets[rva] = offset
+    ranges = []
+    for start in sorted(labels.keys() & ends.keys()):
+        end = ends[start]
+        offset = offsets[start]
+        data = binary[offset:offset + end - start]
+        ranges.append([start, end, offset, hashlib.sha256(data).hexdigest(), sorted(labels[start])])
+    return {
+        "exceptionRecords": len(ends), "textStarts": len(labels), "matchedStarts": len(ranges),
+        "bytes": sum(row[1] - row[0] for row in ranges), "sha256": canonical_sha256(ranges),
+    }, ranges
+
+
+def archive_rows(binary, arch, members, link_map):
     selected = {m["archive"].removesuffix(".lib") + ":" + m["member"]
                 for m in members if m["kind"] == "object"}
     archives = {key.split(":")[0] for key in selected}
     marker = re.compile(r"(?:^|\s)(?:" + "|".join(map(re.escape, archives)) + "):", re.I)
     rows = map_rows(binary, arch, link_map, marker, selected)
+    return selected, rows
+
+
+def archive_map(binary, arch, members, link_map):
+    selected, rows = archive_rows(binary, arch, members, link_map)
     mapped = {row[0] for row in rows}
     return {
         **map_summary(rows),
@@ -466,7 +541,14 @@ def main():
     locations = archive_map(binary, args.arch, members, link_map)
     if locations != pins["architectures"][args.arch]["archiveMap"]:
         raise RuntimeError("Implementation symbol locations differ from reviewed PE evidence")
+    _, rows = archive_rows(binary, args.arch, members, link_map)
+    rows.extend(map_rows(binary, args.arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
+    summary, ranges = runtime_ranges(binary, args.arch, rows)
+    write_json(out / "runtime-ranges.json", ranges)
+    if summary != pins["architectures"][args.arch]["runtimeRanges"]:
+        raise RuntimeError("Runtime unwind ranges differ from reviewed PE evidence")
     write_json(out / "observed-link.json", {
+        "runtimeRanges": summary,
         "archiveMap": locations,
         "sourceCommit": os.environ.get("GITHUB_SHA"),
         "arch": args.arch, "zigVersion": "0.15.2", "binarySha256": digest(original),

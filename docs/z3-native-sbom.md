@@ -155,6 +155,36 @@ rows. The candidate SPDX includes these observations separately from the
 archive totals. This identifies the startup location. Source-level boundaries
 and header attribution still require separate review.
 
+### Runtime byte ranges with unwind metadata
+
+The [main replay](https://github.com/toiroakr/chisel/actions/runs/51670448794)
+provides the linker maps for the pinned candidate executables. For the
+selected implementation archive members and direct CRT, group code labels
+by their starting RVA. Only count an interval when its PE exception record
+starts at exactly that address. Aliases share one interval.
+
+| Target | Exception records in PE | Distinct runtime text addresses | Exact starts | Bytes in matching intervals |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 61,029 | 2,035 | 2,029 | 508,124 |
+| ARM64 | 49,437 | 2,026 | 1,313 | 468,540 |
+
+The [x64 records](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
+give the exclusive end directly. For these [ARM64 images](https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling),
+the length in instructions comes from a packed record (flag 1) or the
+version 0 extended header (flag 0). The audit rejects other formats,
+overlaps and ranges outside file-backed executable text.
+
+Each exact replay saves `runtime-ranges.json` in ascending RVA order.
+Rows contain start RVA, exclusive end RVA, file offset, SHA-256 of those
+bytes and sorted pairs of object label and symbol. Serialize this array
+as ASCII JSON with compact separators and no trailing newline to reproduce
+`runtimeRanges.sha256` in the candidate SPDX observation.
+
+Some leaf functions have no unwind information. A record can cover only
+part of a function. These totals do not measure all linked code or identify
+the origin of inline expressions. Unmatched symbols stay in the audit,
+and the publication gate remains in place.
+
 ## Header comment inventory and generated-source review
 
 The successful follow-up audit [51425583504](https://github.com/toiroakr/chisel/actions/runs/51425583504)

@@ -151,6 +151,13 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17699511191,
+      "runtimeRanges": {
+        "bytes": 468540,
+        "exceptionRecords": 49437,
+        "matchedStarts": 1313,
+        "sha256": "a33696c94e029a37732b9d1670e535edad5eeb8b302241cf40cf598f3cd3c551",
+        "textStarts": 2026
+      },
       "selectedMemberCount": 107,
       "selectedMembersSha256": "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d"
     },
@@ -308,6 +315,13 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17698072362,
+      "runtimeRanges": {
+        "bytes": 508124,
+        "exceptionRecords": 61029,
+        "matchedStarts": 2029,
+        "sha256": "c387fb5020253335a6d18c8daf8ad200fa28de27207b15a360aac390ee96262f",
+        "textStarts": 2035
+      },
       "selectedMemberCount": 110,
       "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0"
     }
@@ -324,6 +338,7 @@
     "libc/include/any-windows-any/sdks/_mingw_ddk.h"
   ],
   "observedRun": 51413914248,
+  "runtimeRangesObservedRun": 51670448794,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",
     "compiler_rt/aarch64_outline_atomics.zig",

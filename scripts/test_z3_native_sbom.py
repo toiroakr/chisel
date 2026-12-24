@@ -153,6 +153,10 @@ class NativeSBOM(unittest.TestCase):
                 self.assertEqual(evidence["observedRun"], 51413914248)
                 self.assertEqual(evidence["archiveMapObservedRun"], 51636054363)
                 self.assertEqual(evidence["directCrtObservedRun"], 51636054363)
+                self.assertEqual(evidence["runtimeRangesObservedRun"], 51670448794)
+                ranges = evidence["runtimeRanges"]
+                self.assertEqual((ranges["textStarts"], ranges["matchedStarts"], ranges["bytes"]),
+                                 (2035, 2029, 508124) if arch == "x64" else (2026, 1313, 468540))
                 crt = evidence["directCrt"]
                 self.assertEqual(crt["entryRva"], 0x15B0EA0 if arch == "x64" else 0x143385C)
                 self.assertEqual(crt["fileBacked"], {".text": 11, ".rdata": 20})
