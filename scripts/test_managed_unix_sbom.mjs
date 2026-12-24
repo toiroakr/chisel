@@ -1,12 +1,63 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { document, elfRuntimeSymbols, imports, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { document, elfRuntimeSymbols, imports, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const manyanNotices = {
+  cachedNotice: "LICENSE",
+  noticeSha256: "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68",
+  packagedNoticeSha256: { "licenses/manyan.txt": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68" },
+};
+const z3Notices = {
+  cachedNotice: "Z3-SOURCE-NOTICES.txt",
+  noticeSha256: "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
+  packagedNoticeSha256: {
+    "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
+    "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
+  },
+};
+
+test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
+  for (const [solver, expected, source] of [["manyan", manyanNotices, "manyan.txt"], ["z3", z3Notices, "z3-windows-source.txt"]]) {
+    const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
+    try {
+      const cache = join(dir, expected.cachedNotice);
+      const original = await readFile(new URL("../licenses/" + source, import.meta.url));
+      await writeFile(cache, original);
+      assert.deepEqual(await observeNotices(solver, dir), expected);
+      const base = pathToFileURL(dir + "/");
+      await mkdir(join(dir, "licenses"));
+      for (const name of Object.keys(expected.packagedNoticeSha256)) {
+        await writeFile(join(dir, name), await readFile(new URL("../" + name, import.meta.url)));
+      }
+      for (const name of [expected.cachedNotice, ...Object.keys(expected.packagedNoticeSha256)]) {
+        const path = join(dir, name), bytes = await readFile(path);
+        const changed = Buffer.from(bytes);
+        changed[0] ^= 1;
+        await writeFile(path, changed);
+        await assert.rejects(observeNotices(solver, dir, base), /cached or packaged notice/);
+        await rm(path);
+        await assert.rejects(observeNotices(solver, dir, base), { code: "ENOENT" });
+        if (process.platform !== "win32") {
+          await symlink(new URL("../licenses/" + source, import.meta.url), path);
+          await assert.rejects(observeNotices(solver, dir, base), { code: "ELOOP" });
+          await rm(path);
+        }
+        await writeFile(path, bytes);
+      }
+      // Coordinated cache + package replacement must still fail.
+      await writeFile(cache, "same replacement");
+      await writeFile(join(dir, "licenses", source), "same replacement");
+      await assert.rejects(observeNotices(solver, dir, base), /cached or packaged notice/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+});
+
 function macho(arch, names) {
   const commands = names.map(([type, name]) => {
     const payload = Buffer.from(name + "\0"), min = type === 0xe ? 12 : 24;
@@ -50,7 +101,7 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   const binary = macho("arm64", [[0xc, "/usr/lib/libSystem.B.dylib"], [0xe, "/usr/lib/dyld"]]);
   const info = { solver: "manyan", platform: "darwin", arch: "arm64", version: "0.33.2", executable: "manyan",
     archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
-    binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
+    binarySha256: sha(binary), binarySize: binary.length, ...manyanNotices };
   const result = document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z");
   assert.equal(result.spdxVersion, "SPDX-2.3");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
@@ -76,7 +127,7 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   forged.creationInfo.created = "2026-02-31T00:00:00Z";
   assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), forged), /timestamp/);
   assert.throws(() => regenerateValidatedDocument(binary, info, "d".repeat(40), result), /differs/);
-  assert.throws(() => regenerateValidatedDocument(binary, {...info, noticeSha256: "e".repeat(64)}, "c".repeat(40), result), /differs/);
+  assert.throws(() => regenerateValidatedDocument(binary, {...info, noticeSha256: "e".repeat(64)}, "c".repeat(40), result), /cached or packaged notice/);
   assert.throws(() => document(binary, { ...info, binarySha256: "0".repeat(64) }, "c".repeat(40), "2026-12-24T00:00:00Z"), /mismatched/);
   const verification = [{ verificationResult: { statement: {
     _type: "https://in-toto.io/Statement/v1", predicateType: "https://spdx.dev/Document/v2.3",
@@ -86,6 +137,24 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.throws(() => verifyPredicate(verification, { ...result, comment: "changed" }, sha(binary), "manyan"), /exact generated SPDX/);
   assert.throws(() => verifyPredicate(verification, result, "0".repeat(64), "manyan"), /exact generated SPDX/);
 
+});
+
+test("Unix Z3 observation includes the cached supplement and both package notices", () => {
+  const binary = macho("x64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
+  const info = { solver: "z3", platform: "darwin", arch: "x64", version: "5.5.0", executable: "z3",
+    archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
+    binarySha256: sha(binary), binarySize: binary.length, ...z3Notices };
+  const commit = "c".repeat(40);
+  const result = document(binary, info, commit, "2026-12-24T00:00:00Z");
+  const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
+  for (const [key, value] of Object.entries(z3Notices)) assert.deepEqual(observation[key], value);
+  for (const wrong of [{...manyanNotices}, { cachedNotice: "LICENSE" }, { packagedNoticeSha256: {} },
+    { packagedNoticeSha256: { ...info.packagedNoticeSha256, "licenses/z3.txt": "b".repeat(64) } }]) {
+    assert.throws(() => document(binary, { ...info, ...wrong }, commit, result.creationInfo.created), /cached or packaged notice/);
+  }
+  const forged = structuredClone(result);
+  forged.comment = forged.comment.replace(info.packagedNoticeSha256["licenses/z3.txt"], "b".repeat(64));
+  assert.throws(() => regenerateValidatedDocument(binary, info, commit, forged), /differs/);
 });
 
 test("each Unix SPDX attestation has exactly one correctly named subject", () => {
@@ -189,13 +258,13 @@ test("static evidence requires defined nonempty functions inside file-backed exe
     // historical upstream static-source identification based on names alone.
     const info = { solver: "manyan", platform: "linux", arch, version: "0.33.2", executable: "manyan",
       archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, noticeSha256: "b".repeat(64) };
+      binarySha256: sha(binary), binarySize: binary.length, ...manyanNotices };
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
   }
 });
 
 test("signer reads only bounded regular observation JSON without following symlinks", async t => {
-  if (process.platform !== "linux") return t.skip("signer runs on Linux");
+  if (process.platform === "win32") return t.skip("Unix signer uses O_NOFOLLOW");
   const dir = await mkdtemp(join(tmpdir(), "observation-fixture-"));
   try {
     const target = join(dir, "document.json"), alias = join(dir, "link.json");
@@ -212,7 +281,11 @@ test("signer reads only bounded regular observation JSON without following symli
 });
 test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
-  const [, jobs] = workflow.split("\njobs:\n");
+  const [events, jobs] = workflow.split("\njobs:\n");
+  const [pr, push] = events.split("\n  push:\n");
+  for (const name of ["licenses/manyan.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
+    for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
+  }
   const [, observeAndSign] = jobs.split("\n  observe:\n");
   const [observe, sign] = observeAndSign.split("\n  attest:\n");
   assert.match(observe, /\n    permissions:\n      contents: read\n    strategy:/);
