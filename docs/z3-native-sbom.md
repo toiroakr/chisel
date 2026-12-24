@@ -145,9 +145,19 @@ the Windows header path from the bundled LLVM path because both are named
 stdarg.h. Exact pinned bytes, different verified PE, or incomplete build
 are separate outcomes; a successful variant must actually observe the
 replacement. These jobs are read-only PR/manual experiments, never main
-push or publication inputs. No full stdarg substitution result is claimed
-before the fresh run completes. Production inputs, release assets, manifest
-and the audit and permission blockers remain unchanged.
+push or publication inputs. [Run 51480830522](https://github.com/toiroakr/chisel/actions/runs/51480830522)
+completed all six jobs for PR head `8278e58`. The two independent substitutions
+each produced the original pinned executable on both architectures. These
+experiments did not apply both changes in the same build.
+
+| Target | Exact replay | LLVM stdarg substitution | MSXML omission |
+| --- | --- | --- | --- |
+| x64 | [110 selected members, 1,200 headers](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717000) | [417 Windows stdarg manifests](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717320) | [Exact bytes](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716579) |
+| ARM64 | [107 selected members, 1,068 headers](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092717135) | [417 Windows stdarg manifests](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716949) | [Exact bytes](https://github.com/toiroakr/chisel/actions/runs/51480830522/job/159092716972) |
+
+These observations concern the exact executable bytes. Production build inputs,
+release assets and the manifest remain unchanged. The separate notice audit,
+release access checks and post-merge verification are still required.
 
 
 ### Reviewable header-comment evidence
