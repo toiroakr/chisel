@@ -190,15 +190,19 @@ def verify_replicas(records, source, run, attempt):
     return identities
 
 
-def load_manifest(raw):
+def load_unique_json(raw, label="JSON"):
     def unique_pairs(pairs):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError(f"Duplicate manifest key: {key}")
+                raise ValueError(f"Duplicate {label} key: {key}")
             result[key] = value
         return result
-    manifest = json.loads(raw, object_pairs_hook=unique_pairs)
+    return json.loads(raw, object_pairs_hook=unique_pairs)
+
+
+def load_manifest(raw):
+    manifest = load_unique_json(raw, "manifest")
     targets = manifest.get("targets") if isinstance(manifest, dict) else None
     if not isinstance(targets, dict) or set(targets) != {"x64", "arm64"}:
         raise ValueError("Expected exact Windows architecture set")
@@ -233,7 +237,7 @@ def read_validated(path):
         raw = stream.read(1024 * 1024 + 1)
         if len(raw) != info.st_size:
             raise ValueError("Validated SPDX artifact size changed")
-    doc = json.loads(raw)
+    doc = load_unique_json(raw)
     if not isinstance(doc, dict) or doc.get("spdxVersion") != "SPDX-2.3":
         raise ValueError("Invalid validated SPDX version")
     created = doc.get("creationInfo", {}).get("created")
@@ -264,7 +268,8 @@ def main():
     verify.add_argument("--verification", required=True, type=pathlib.Path)
     args = parser.parse_args()
     if args.command == "verify-predicate":
-        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), digest(args.binary.read_bytes()))
+        verify_predicate(load_unique_json(args.verification.read_text()),
+                         load_unique_json(args.spdx.read_text()), digest(args.binary.read_bytes()))
         return
     import manyan_link_audit as audit
     manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
@@ -281,7 +286,7 @@ def main():
         verified = []
         for replica in (args.audit_a, args.audit_b):
             path = replica / arch
-            evidence = json.loads((path / "selected.json").read_text())
+            evidence = load_unique_json((path / "selected.json").read_text())
             verify_observed(arch, digest(data), inv, evidence, (path / "link.trace").read_bytes(),
                             (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint)
             verified.append(evidence)

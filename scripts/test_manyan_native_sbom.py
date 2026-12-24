@@ -5,7 +5,9 @@ import tempfile
 import importlib.util
 import pathlib
 import struct
+import sys
 import unittest
+from unittest.mock import patch
 
 import manyan_link_audit as audit
 
@@ -255,6 +257,28 @@ class NativeSBOMTests(unittest.TestCase):
         for malformed in ([], [None], [{"verificationResult": None}], [{"verificationResult": {"statement": None}}]):
             with self.assertRaisesRegex(ValueError, "exact SPDX"):
                 sbom.verify_predicate(malformed, doc, self.sha)
+
+    def test_reject_ambiguous_verified_or_local_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            binary, spdx, verified = (root / name for name in ("binary", "spdx", "verified"))
+            binary.write_bytes(self.data)
+            doc = '{"spdxVersion":"SPDX-2.3"}'
+            ambiguous = '{"spdxVersion":"SPDX-2.2","spdxVersion":"SPDX-2.3"}'
+            statement = {"predicateType": "https://spdx.dev/Document/v2.3",
+                         "predicate": json.loads(doc), "subject": [{"digest": {"sha256": self.sha}}]}
+            result = json.dumps([{"verificationResult": {"statement": statement}}], separators=(",", ":"))
+            args = ["sbom", "verify-predicate", "--binary", str(binary),
+                    "--spdx", str(spdx), "--verification", str(verified)]
+            with patch.object(sys, "argv", args):
+                spdx.write_text(doc)
+                verified.write_text(result)
+                sbom.main()
+                for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
+                    spdx.write_text(local)
+                    verified.write_text(report)
+                    with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                        sbom.main()
 
     def test_validated_artifact_regeneration(self):
         doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
