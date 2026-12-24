@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.6
+
+### Patch Changes
+
+- 97f75c8: Keep the packaged glibc and GCC notices beside managed Linux Manyan executables. Existing verified caches can acquire the notices offline without replacing the binary.
+- 155193c: Include the original copyright and exception notices from eight GCC runtime source files associated with Linux Manyan and verify them against the pinned Ubuntu source archives.
+- 16eff75: Fix links in the packaged native solver notices and document which Zig 0.17.1 library sources match the Windows Manyan build wheel.
+
 ## 0.9.5
 
 ### Patch Changes
