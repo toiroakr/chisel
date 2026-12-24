@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import struct
 import tempfile
@@ -11,6 +12,77 @@ spec.loader.exec_module(experiment)
 
 
 class StdargEvidenceTests(unittest.TestCase):
+    def test_guid_manifest_is_bound_to_the_first_source_and_header_mapping(self):
+        header = "libc/include/any-windows-any/ddraw.h"
+        rows = [("unit.c", 1, "a", 4), (header, 2, "b", 4)]
+        expected = [["unit.c", 1, [header]]]
+        pin = experiment.sha(b'[["unit.c",1,["libc/include/any-windows-any/ddraw.h"]]]')
+        with patch.dict(experiment.GUID_REFERENCES, {"x64": pin}):
+            self.assertEqual(experiment.guid_references([("global", rows)], "x64"), expected)
+            for altered in [rows[:1], rows[::-1], [*rows, rows[0]], [("other.c", 1, "a", 4), rows[1]]]:
+                with self.subTest(rows=altered), self.assertRaises(RuntimeError):
+                    experiment.guid_references([("global", altered)], "x64")
+
+    def test_constant_pin_preserves_boundaries_and_order_is_irrelevant(self):
+        data = bytes(range(36))
+        a, b = data[:16], data[16:]
+        self.assertEqual(experiment.constant_digest([a, b]), experiment.constant_digest([b, a]))
+        self.assertNotEqual(experiment.constant_digest([a, b]),
+                            experiment.constant_digest([data[:20], data[20:]]))
+
+    def test_missing_or_ambiguous_guid_objects_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(experiment, "guid_references", return_value=[]):
+            cache = pathlib.Path(tmp)
+            for copies in (0, 2):
+                for i in range(copies):
+                    path = cache / "o" / str(i)
+                    path.mkdir(parents=True)
+                    (path / "amstrmid.obj").write_bytes(b"")
+                with self.assertRaisesRegex(RuntimeError, "one regular"):
+                    experiment.guid_observation(cache, [], "x64", b"")
+
+    def test_corrupt_object_never_leaves_a_successful_observation(self):
+        self.assert_failed_observation(False, struct.error)
+
+    def test_truncated_manifest_leaves_a_failed_observation(self):
+        report = self.assert_failed_observation(True, ValueError)
+        self.assertEqual(report["validationError"], "Truncated cache manifest")
+
+    def assert_failed_observation(self, truncated_manifest, error):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            work, evidence, root = (base / path for path in ("work", "evidence", "lib"))
+            for folder in (work, evidence, root):
+                folder.mkdir()
+            target = {"name": "fixture.exe", "size": 3, "sha256": experiment.sha(b"exe")}
+            (root / experiment.HEADER).parent.mkdir(parents=True)
+            initial = {experiment.HEADER: experiment.ORIGINAL[1]}
+
+            def build(args, **kwargs):
+                destination = pathlib.Path(args[-1])
+                destination.mkdir()
+                (destination / target["name"]).write_bytes(b"exe")
+                for cache in ("global", "local"):
+                    (destination.parent / cache / "h").mkdir()
+                if truncated_manifest:
+                    (destination.parent / "global/h/test").write_bytes(b"bad")
+                obj = destination.parent / "global/o/key/amstrmid.obj"
+                obj.parent.mkdir(parents=True)
+                obj.write_bytes(b"")
+                return experiment.subprocess.CompletedProcess(args, 0)
+
+            with (patch.dict(experiment.MANIFEST["targets"], {"x64": target}),
+                  patch.object(experiment.subprocess, "run", side_effect=build),
+                  patch.object(experiment, "check_observation"),
+                  patch.object(experiment, "verify_inputs", return_value="digest"),
+                  patch.object(experiment, "guid_references", return_value=[]),
+                  patch("builtins.print"), self.assertRaises(error)):
+                experiment.run_build(work, evidence, "x64", "original", root, b"header", b"", initial)
+            report = json.loads((evidence / "original/observation.json").read_text())
+            self.assertEqual(report["outcome"], "build-or-verification-failed")
+            self.assertNotIn("guidExclusion", report)
+            return report
+
     def test_directories_must_be_disjoint(self):
         work = pathlib.Path("/example/work")
         experiment.require_separate_directories(work, work.parent / "output")

@@ -116,3 +116,31 @@ comment are preserved, but no legal inference that the exception applies
 to every output is made. Header use/retention and all other applicable
 per-file notices remain under review. Existing immutable assets must not
 be modified; any corrected release requires the full publication gate.
+
+## Checking Wine-derived GUID and property-key values
+
+The read-only Windows header audit inspects the object cache of each clean
+build before discarding the working directory. It checks the same 14
+reviewed Wine headers in the raw manifests from the
+[baseline and alternate stdarg builds](https://github.com/toiroakr/chisel/actions/runs/51645426098).
+They occur in six single-source records and one aggregate record. The
+aggregate starts with `crtexewin.c` and includes 427 C inputs on x64 or
+386 on ARM64. Its first filename does not identify a seventh direct use.
+
+For `amstrmid`, `dxguid`, `strmiids`, `uuid`, `wia-uuid` and
+`wmcodecdspuuid`, the audit requires a single COFF object per stem. Only
+the Manyan observation accepts the pinned 72-byte, discardable and
+relocation-free CodeView section. The Z3 check still rejects that section.
+The audit checks the logical section sizes and collects nonzero
+16-byte GUIDs and 20-byte property keys from read-only data.
+
+In each variant, see `guidExclusion` in `observation.json` for the header
+references and object digests. To reproduce a value digest, sort the
+distinct byte strings lexicographically, prefix each with its one-byte
+length and hash the concatenation with SHA-256. The six objects yield
+4,755 distinct 16-byte values and 1,299 distinct 20-byte values. A match
+at any byte offset in the exact executable fails the audit.
+
+This checks those full byte strings. It cannot rule out transformed or
+partial constants, other headers or inlined code. No cached object or
+experimental executable is uploaded.
