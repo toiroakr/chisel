@@ -1,0 +1,158 @@
+name: Managed Unix solver SBOM
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/attest-managed-unix-sbom.yml"
+      - "scripts/managed-unix-sbom.mjs"
+      - "scripts/spdx/**"
+      - "scripts/test_managed_unix_sbom.mjs"
+      - "src/manyan-download.ts"
+      - "src/manyan-windows.json"
+      - "src/z3-download.ts"
+      - "src/z3-assets.json"
+      - "licenses/z3-windows-source.txt"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/attest-managed-unix-sbom.yml"
+      - "scripts/managed-unix-sbom.mjs"
+      - "scripts/spdx/**"
+      - "scripts/test_managed_unix_sbom.mjs"
+      - "src/manyan-download.ts"
+      - "src/manyan-windows.json"
+      - "src/z3-download.ts"
+      - "src/z3-assets.json"
+      - "licenses/z3-windows-source.txt"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - run: node --experimental-strip-types --test scripts/test_managed_unix_sbom.mjs
+
+  observe:
+    needs: tests
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+    name: Observe upstream ${{ matrix.solver }} ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        solver: [manyan, z3]
+        platform: [linux, darwin]
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Download, verify and inspect upstream bytes without executing them
+        env:
+          SOLVER: ${{ matrix.solver }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --experimental-strip-types scripts/managed-unix-sbom.mjs "$SOLVER" "$PLATFORM" "$ARCH" "$GITHUB_SHA" out
+      - name: Validate the exact observed document against pinned SPDX 2.3
+        run: bash scripts/spdx/check.sh out/sbom.spdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: observed-unix-sbom-${{ matrix.solver }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: out/sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  attest:
+    needs: observe
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    name: Attest observed upstream ${{ matrix.solver }} ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        solver: [manyan, z3]
+        platform: [linux, darwin]
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      # Only the unprivileged observe job installs or executes the external
+      # schema validator. The signer reacquires the subject and regenerates
+      # every predicate field independently with built-in Node code.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: observed-unix-sbom-${{ matrix.solver }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: validated
+      - name: Download and independently regenerate the validated observation
+        env:
+          SOLVER: ${{ matrix.solver }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --experimental-strip-types scripts/managed-unix-sbom.mjs "$SOLVER" "$PLATFORM" "$ARCH" "$GITHUB_SHA" out validated/sbom.spdx.json
+      # Sign the observed SBOM only; this is not upstream build provenance.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/subject/${{ matrix.solver }}
+          sbom-path: out/sbom.spdx.json
+      - name: Verify signature, source, subject and exact generated predicate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLVER: ${{ matrix.solver }}
+        run: |
+          gh attestation verify "out/subject/$SOLVER" --repo "$GITHUB_REPOSITORY" --predicate-type https://spdx.dev/Document/v2.3 \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/attest-managed-unix-sbom.yml" \
+            --deny-self-hosted-runners --format json > out/verification.json
+          node --experimental-strip-types --input-type=module <<'JS'
+          import { readFile } from "node:fs/promises";
+          import { createHash } from "node:crypto";
+          import { verifyPredicate } from "./scripts/managed-unix-sbom.mjs";
+          const expected = JSON.parse(await readFile("out/sbom.spdx.json", "utf8"));
+          const verified = JSON.parse(await readFile("out/verification.json", "utf8"));
+          const subject = createHash("sha256").update(await readFile("out/subject/" + process.env.SOLVER)).digest("hex");
+          verifyPredicate(verified, expected, subject);
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-unix-sbom-${{ matrix.solver }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            out/sbom.spdx.json
+            out/verification.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
