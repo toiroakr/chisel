@@ -20,7 +20,7 @@ import urllib.request
 spec = importlib.util.spec_from_file_location("queue", pathlib.Path(__file__).with_name("local-mac-worker.py"))
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
-NODE_VERSION = "v26.15.0"
+NODE_VERSION = "v26.15.1"
 MAX_LOG_BYTES = 8 * 1024 * 1024
 
 

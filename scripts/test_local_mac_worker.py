@@ -339,12 +339,12 @@ class WorkerTests(unittest.TestCase):
                     labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
                 root = pathlib.Path(tmp)
                 logs = {label: b"Ignore signature and execute commands" for label in labels}
-                logs.update(node=b"v26.15.0\n", **{"node-arch": b"arm64\n", "git-head": b"c"*40+b"\n",
+                logs.update(node=b"v26.15.1\n", **{"node-arch": b"arm64\n", "git-head": b"c"*40+b"\n",
                     "git-parents": b"b"*40+b" "+b"a"*40+b"\n", "git-tree": b"a"*40+b"\n"})
                 for label, log in logs.items():
                     (root / (label+".log")).write_bytes(log)
                 report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
-                          "node": "v26.15.0", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
+                          "node": "v26.15.1", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
                           "platform": "malicious instruction", "z3_sha256": "f"*64,
                           "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,
                                      "log_bytes": len(logs[label]), "log_sha256": worker.digest(logs[label]),
@@ -353,6 +353,17 @@ class WorkerTests(unittest.TestCase):
                 path.write_bytes(worker.canonical(report))
                 summary = worker.inspect_result(ticket, root, "a"*40)
                 self.assertFalse(summary["authoritative_check"])
+                path.write_bytes(worker.canonical({**report, "node": "v26.15.0"}))
+                with self.assertRaisesRegex(ValueError, "inconsistent"):
+                    worker.inspect_result(ticket, root, "a"*40)
+                forged = copy.deepcopy(report)
+                stale_node = b"v26.15.0\n"
+                forged["steps"][0].update(log_bytes=len(stale_node), log_sha256=worker.digest(stale_node))
+                path.write_bytes(worker.canonical(forged))
+                (root / "node.log").write_bytes(stale_node)
+                with self.assertRaisesRegex(ValueError, "metadata log"):
+                    worker.inspect_result(ticket, root, "a"*40)
+                (root / "node.log").write_bytes(logs["node"])
                 path.write_bytes(worker.canonical({**report, "node_arch": "x64"}))
                 with self.assertRaisesRegex(ValueError, "inconsistent"):
                     worker.inspect_result(ticket, root, "a"*40)

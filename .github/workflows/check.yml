@@ -84,6 +84,7 @@ jobs:
           export CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
           "$CHROME_PATH" --version
           node --import tsx --test scripts/test-check-render.mjs
+      - run: node --test scripts/test-check-mise-node.mjs
       - run: npm run check
 
   manyan-windows-build:
@@ -145,7 +146,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "26.15.0"
+          node-version-file: "mise.toml"
+      - run: node scripts/check-mise-node.mjs
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -191,7 +193,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "26.15.0"
+          node-version-file: "mise.toml"
+      - run: node scripts/check-mise-node.mjs
       - run: npm ci
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts

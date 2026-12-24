@@ -1,0 +1,89 @@
+# Observed upstream Unix solver SBOMs
+
+The managed Unix solvers are downloaded from upstream, not built or
+redistributed by Chisel. The dedicated workflow observes each of the
+Linux/macOS x64/ARM64 Manyan and Z3 executable bytes through the existing
+checksum-verifying downloaders. It records the upstream archive identity,
+executable SHA-256, known notice digest, and the dynamic library and loader
+names from the ELF64 or Mach-O64 executable. These libraries are external;
+the workflow does not package or establish their installed versions.
+
+For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
+the inventory additionally records two selected static-runtime components:
+glibc and GCC runtime. The upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389153)
+and [ARM64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389195)
+build logs show `make LDFLAGS=-static` and glibc linker warnings.
+The pinned binaries have no ELF interpreter or dynamic segment and
+contain defined, nonzero-size functions in executable file-backed
+sections, including `__libc_start_main`, `__libc_malloc`, `__libc_free`,
+`__pthread_create`, `_Unwind_Resume`, `__gcc_personality_v0`, `__divti3`
+and `__unordtf2`. The parser checks all eight exact symbol sizes,
+the GCC compiler comment and reviewed executable hash per architecture
+before emitting the two `STATIC_LINK` relationships. The compiler comment
+does not establish an exact libc or runtime package version; the packages
+remain `NOASSERTION` for license and copyright. This is not an exhaustive
+static inventory; runtime loading (for example through dlopen), exact
+source provenance and per-file notices remain outside this observation.
+
+PRs run read-only observation and tests. Main uses the same unprivileged
+observation job to generate and schema-validate the SPDX, retaining only
+the unsigned document. The separate signer does not install or execute
+the validator dependencies. It reacquires the exact upstream executable
+from the pinned downloader, regenerates the entire predicate with the
+observation creation timestamp, and requires exact semantic equality
+with the validated artifact before signing. Main additionally uses GitHub
+artifact attestations to sign each exact executable's SPDX 2.3 predicate
+and verifies the hosted workflow identity, exact source SHA, subject SHA
+and generated predicate. Only SPDX and verification evidence are uploaded
+as per-run Actions artifacts, never the executable bytes. Neither the
+upstream releases nor Chisel's immutable release assets are modified.
+A future upstream solver version needs a reviewed notice/source update.
+
+This is an observed inventory, not the original upstream build's SLSA
+provenance, an inventory of every statically linked or inlined component,
+or legal clearance. Source-specific attribution and binary redistribution
+review remain tracked by #543. Windows Manyan/Z3 have separate audited
+build, native test, immutable publication and attestation gates.
+
+## Consumer verification
+
+Use the exact local managed executable corresponding to the installed
+Chisel version and architecture, not the upstream archive, a downloaded
+installer, or a different solver found on PATH. Compare the binary SHA-256
+with that version's reviewed `src/manyan-download.ts` or
+`src/z3-assets.json` pin. The downloader also validates the upstream archive
+digest; the signed observed SBOM specifically identifies the extracted
+executable bytes.
+
+After the main attestation workflow succeeds, take the exact commit from
+the reviewed successful run. With a recent authenticated GitHub CLI:
+
+```sh
+set -eu
+binary=PATH_TO_EXACT_MANAGED_SOLVER
+commit=REPLACE_WITH_REVIEWED_SUCCESSFUL_SBOM_RUN_COMMIT
+gh attestation verify "$binary" --repo toiroakr/chisel \
+  --predicate-type https://spdx.dev/Document/v2.3 \
+  --source-ref refs/heads/main --source-digest "$commit" \
+  --signer-workflow toiroakr/chisel/.github/workflows/attest-managed-unix-sbom.yml \
+  --deny-self-hosted-runners --format json > verified-spdx.json
+```
+
+Use the signed predicate in that result and compare it with the SPDX
+JSON produced by the successful run. Confirm the observed archive URL,
+size and checksum, executable checksum and platform, and the notice
+digest against the reviewed downloader and notice files. The SBOM
+signature is from Chisel's observation workflow, not a signature from
+the original solver build.
+
+For offline use, prepare and verify the exact managed cache and retain its
+notice files before disconnecting, as well as the signed bundle and trusted
+root if cryptographic verification is required. Missing or invalid bytes
+may need a connected download. A manually selected Z3 executable is
+outside the managed-download pin checks. Follow GitHub CLI's
+[offline bundle download](https://cli.github.com/manual/gh_attestation_download),
+[trusted root](https://cli.github.com/manual/gh_attestation_trusted-root) and
+[verification](https://cli.github.com/manual/gh_attestation_verify) instructions;
+keep the same workflow, ref, commit and predicate restrictions when adding
+`--bundle` and `--custom-trusted-root`. A local hash check, unsigned SPDX,
+or a cached log is not a cryptographic attestation result.

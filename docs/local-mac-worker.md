@@ -92,13 +92,13 @@ withdrawn ticket, and use short validity windows.
 
 Transfer the reviewed scripts (not from the PR), claimed signed envelope, and
 independently approved envelope digest to the isolated VM. Install CI-pinned
-Node 26.15.0 in a trusted directory. Run from reviewed scripts:
+Node 26.15.1 in a trusted directory. Run from reviewed scripts:
 
 ```sh
 python3 scripts/run-local-mac-ticket.py \
   --ticket ticket.json --approved-ticket-sha256 APPROVED_ENVELOPE_SHA256 \
   --allowed-signers /trusted/allowed-signers \
-  --toolchain-dir /path/to/node-26.15.0/bin \
+  --toolchain-dir /path/to/node-26.15.1/bin \
   --results /path/to/new-result-directory --confirm-disposable-mac-vm
 ```
 

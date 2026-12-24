@@ -184,7 +184,7 @@ def inspect_result(ticket, directory, expected_tree):
     report = json.loads(bounded_read(directory / "result.json", 65536))
     if (not isinstance(report, dict) or canonical(report.get("ticket")) != canonical(ticket)
             or report.get("status") != "passed" or report.get("architecture") != "arm64"
-            or report.get("node") != "v26.15.0" or report.get("node_arch") != "arm64"
+            or report.get("node") != "v26.15.1" or report.get("node_arch") != "arm64"
             or not isinstance(expected_tree, str) or not re.fullmatch(SHA, expected_tree)
             or report.get("tree") != expected_tree):
         raise ValueError("Missing or inconsistent advisory result")
@@ -219,7 +219,7 @@ def inspect_result(ticket, directory, expected_tree):
     previous = start
     evidence = []
     known_logs = {
-        "node": b"v26.15.0", "node-arch": b"arm64", "git-head": ticket["merge"].encode(),
+        "node": b"v26.15.1", "node-arch": b"arm64", "git-head": ticket["merge"].encode(),
         "git-parents": (ticket["base"]+" "+ticket["head"]).encode(),
         "git-tree": expected_tree.encode(),
     }
