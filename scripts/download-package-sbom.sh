@@ -10,7 +10,7 @@ fetch() {
   local url=$1 target=$2 limit=$3 timeout=$4 status rc
   while true; do
     rc=0
-    status=$(curl -q --fail --silent --show-error --proto '=https' --connect-timeout 20 \
+    status=$(curl -q --fail-with-body --silent --show-error --proto '=https' --connect-timeout 20 \
       --max-time "$timeout" --max-filesize "$limit" --write-out '%{http_code}' \
       --output "$target.part" "$url") || rc=$?
     if [[ $rc == 0 && $status == 200 ]]; then
