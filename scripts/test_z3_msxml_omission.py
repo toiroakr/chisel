@@ -19,6 +19,30 @@ class MsxmlOmissionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 omission.check_changed(base, wrong)
 
+    def test_msxml_variant_independent_replacement_and_original_gate(self):
+        self.assertEqual(omission.REPLACEMENT,
+                         b"/* Candidate-only experiment: omit the generated MSXML declarations. */\n")
+        self.assertEqual(omission.sha(omission.REPLACEMENT),
+                         "704d206620dd198e85a855a914a930258cfa60097f7351fd7c574a14786d7260")
+        self.assertEqual(omission.MSXML_HEADER_SHA256,
+                         "de47b809f1239080b4d57ed9a1686d77f4cb91e0e6d5025c51f90ce363e4d0eb")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = root / omission.MSXML_HEADER
+            original.parent.mkdir(parents=True)
+            original.write_bytes(b"invalid")
+            with self.assertRaisesRegex(RuntimeError, "MSXML header changed"):
+                omission.reviewed_variant(root, "msxml")
+            # Model a reviewed original accepted by the independently tested
+            # real header parser; the dispatch must actually invoke it.
+            reviewed = b"reviewed synthetic original"
+            original.write_bytes(reviewed)
+            with patch.object(omission, "msxml_patterns", return_value=([], [])) as validate:
+                self.assertEqual(omission.reviewed_variant(root, "msxml"),
+                                 (omission.MSXML_HEADER, omission.MSXML_HEADER_SHA256,
+                                  omission.REPLACEMENT))
+                validate.assert_called_once_with(reviewed)
+
     def test_manifest_observations_report_uncovered_and_alternate_header(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
