@@ -162,6 +162,41 @@ def verify_header_notices(arch, headers, notices, pins):
         raise RuntimeError("Header paths without matched comment blocks changed")
 
 
+def verify_reviewed_comment_index(arch, notices, pins, index):
+    """The checked-in audit view must preserve both historical inventories.
+
+    Not a complete attribution or retention assertion. The independent
+    per-architecture fingerprints are unchanged by adding the index.
+    """
+    if (not isinstance(index, dict) or set(index) != {"schema", "blocks"}
+            or type(index["schema"]) is not int or index["schema"] != 1
+            or not isinstance(index["blocks"], list)):
+        raise RuntimeError("Malformed reviewed header comment index")
+    reconstructed = {"x64": [], "arm64": []}
+    previous = None
+    for block in index["blocks"]:
+        if (not isinstance(block, dict) or set(block) != {"comment", "paths"}
+                or not isinstance(block["comment"], str) or not block["comment"]
+                or (previous is not None and previous >= block["comment"])
+                or not isinstance(block["paths"], dict) or not block["paths"]
+                or not set(block["paths"]) <= set(reconstructed)):
+            raise RuntimeError("Malformed reviewed header comment block")
+        previous = block["comment"]
+        for target, paths in block["paths"].items():
+            if (not isinstance(paths, list) or not paths
+                    or any(not isinstance(path, str) for path in paths)
+                    or paths != sorted(set(paths))):
+                raise RuntimeError("Malformed reviewed header comment paths")
+            reconstructed[target].append({"comment": block["comment"], "paths": paths})
+    for target, items in reconstructed.items():
+        expected = pins["architectures"][target]
+        if (len(items) != expected["headerNoticeCount"]
+                or canonical_sha256(items) != expected["headerNoticesSha256"]):
+            raise RuntimeError("Reviewed header comment index differs from historical pins")
+    if reconstructed[arch] != notices:
+        raise RuntimeError("Current header comments differ from reviewed index")
+
+
 MSXML_HEADER = "libc/include/any-windows-any/msxml.h"
 MSXML_HEADER_SHA256 = "de47b809f1239080b4d57ed9a1686d77f4cb91e0e6d5025c51f90ce363e4d0eb"
 MSXML_GUIDS_SHA256 = "bd7630ad143c220ff4593ad7e0040b24fe3dd9c2035e7f853e06b1dc3c0f5de4"
@@ -345,6 +380,9 @@ def main():
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     verify_header_notices(args.arch, headers, notices, pins)
+    index = json.loads((Path(__file__).resolve().parents[1] /
+                        "docs/audit/windows-z3-observed-header-comments.json").read_text())
+    verify_reviewed_comment_index(args.arch, notices, pins, index)
     verified = verify_observed_inputs(args.arch, members, headers, root,
                                       out / "zig-cache-manifests.tar.gz", pins)
     write_json(out / "verified-reviewed-sources.json", {

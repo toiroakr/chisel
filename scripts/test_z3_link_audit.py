@@ -211,6 +211,27 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "outside"):
             audit.verify_header_notices("x64", {"unknown.h": {}}, notices, pins)
 
+    def test_reviewed_comment_index_is_exact_for_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        pins = json.loads((root / "scripts/z3-link-audit-pins.json").read_text())
+        index = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_text())
+        self.assertEqual(len(index["blocks"]), 177)
+        self.assertEqual(sum("arm64" in b["paths"] for b in index["blocks"]), 45)
+        for arch in ("x64", "arm64"):
+            notices = [{"comment": b["comment"], "paths": b["paths"][arch]}
+                       for b in index["blocks"] if arch in b["paths"]]
+            audit.verify_reviewed_comment_index(arch, notices, pins, index)
+            for changed in ([], [{**notices[0], "comment": "different"}] + notices[1:],
+                            [{**notices[0], "paths": ["different.h"]}] + notices[1:]):
+                with self.subTest(arch=arch), self.assertRaises(RuntimeError):
+                    audit.verify_reviewed_comment_index(arch, changed, pins, index)
+            corrupt = copy.deepcopy(index)
+            other = "arm64" if arch == "x64" else "x64"
+            block = next(b for b in corrupt["blocks"] if other in b["paths"])
+            block["paths"][other] = ["corrupted-other-architecture.h"]
+            with self.assertRaisesRegex(RuntimeError, "historical pins"):
+                audit.verify_reviewed_comment_index(arch, notices, pins, corrupt)
+
     def test_msxml_pattern_scan_detects_full_guid_and_named_map_matches(self):
         value = "12345678-1234-abcd-ab00-123456789abc"
         guid = uuid.UUID(value)

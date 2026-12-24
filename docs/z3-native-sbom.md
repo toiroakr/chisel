@@ -142,3 +142,16 @@ replacement. These jobs are read-only PR/manual experiments, never main
 push or publication inputs. No full stdarg substitution result is claimed
 before the fresh run completes. Production inputs, release assets, manifest
 and the audit and permission blockers remain unchanged.
+
+
+### Reviewable header-comment evidence
+
+The checked-in [observed header comments](audit/windows-z3-observed-header-comments.json)
+preserve the complete keyword-matched comments and exact paths for both
+architectures (177 x64, 45 ARM64 blocks), independently downloaded from
+read-only audit run 51459527855. Both lists must match the previously pinned
+historical per-architecture fingerprints, and each strict build compares its
+observed list with the reviewed view. This is an audit index, not a substitute
+for individual retained-code/license analysis or the distribution notices.
+The exact full-header hashes, unmatched path list, and all other strict
+candidate pins remain mandatory. No experimental artifact is distributable.
