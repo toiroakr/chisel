@@ -263,7 +263,9 @@ for the 2,497-byte LLVM replacement at the Windows stdarg path. Each
 replacement must appear exactly once per matching manifest. The raw
 cache archive must pair both stdarg paths in each of those 417 manifests
 and match the reviewed sizes, prefix IDs and Zig cache fingerprints.
-The architecture-specific digest preserves the first input, the sorted
+The archive contains one empty entry and 1,209 nonempty manifests for x64
+or 1,109 for ARM64. The digest covers all compilation records, including
+the compiler runtime. It preserves the first input, the sorted
 remaining dependencies and the multiplicity of each compilation record.
 Only inode numbers and timestamps are excluded from these records. The
 remaining 18,098 library files must stay identical. The two single-header

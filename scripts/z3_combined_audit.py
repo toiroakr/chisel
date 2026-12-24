@@ -51,8 +51,8 @@ GRAPH_PINS = {
 
 
 CACHE_PINS = {
-    "x64": "7524877e7743a7ad79a51687e9b8926adf0246b516bca8a9eeed6a1ba0cdec07",
-    "arm64": "51a4bde07a0342175b5ef6b47c7eb5cca38b2071e67d59d716c64bd8024c5e49",
+    "x64": "773cc5bfcc242e46e5e0074196626182852533252e28efe5f074a7585a34b584",
+    "arm64": "854866b6b17f00255c008e810745c9ff923dbadd7813482ed2751f3abf0da70d",
 }
 
 
@@ -84,9 +84,9 @@ def verify_cache_archive(path, summary, arch):
                 paths[name].add(member.name)
             if lines and lines[0] != "0":
                 raise RuntimeError("Unexpected Zig cache format")
-            if member.name in paths[WINDOWS_STDARG]:
+            if inputs:
                 fingerprints.append(audit.canonical_sha256([inputs[0], sorted(inputs[1:])]))
-    if audit.canonical_sha256(sorted(fingerprints)) != CACHE_PINS[arch]:
+    if len(seen) != len(fingerprints) + 1 or audit.canonical_sha256(sorted(fingerprints)) != CACHE_PINS[arch]:
         raise RuntimeError("Unexpected cache compilation inputs")
     for kind, pin in SUBSTITUTIONS.items():
         if paths[pin["headerPath"]] != set(summary[kind]["cacheObservation"]["manifestPaths"]):

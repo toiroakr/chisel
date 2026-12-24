@@ -105,13 +105,20 @@ class CombinedAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "cache.tar.gz"
 
-            def write(first, duplicate=False):
+            def write(first, duplicate=False, extra=False):
                 with tarfile.open(archive, "w:gz") as output:
                     for i in range(417):
                         record = (first if i == 0 else pair) + (xml if i < 173 else "")
                         index = 1 if duplicate and i == 0 else i
                         data = (f"0\n88 1 1 digest 1 src/{index}.c\n" + record).encode()
                         entry = tarfile.TarInfo(f"global/h/{i}.txt")
+                        entry.size = len(data)
+                        output.addfile(entry, io.BytesIO(data))
+
+                    output.addfile(tarfile.TarInfo("global/h/empty.txt"))
+                    if extra:
+                        data = b"0\n1 1 1 digest 1 compiler_rt.zig\n1 1 1 digest 0 /unreviewed/extra.h\n"
+                        entry = tarfile.TarInfo("global/h/extra.txt")
                         entry.size = len(data)
                         output.addfile(entry, io.BytesIO(data))
 
@@ -125,6 +132,9 @@ class CombinedAuditTests(unittest.TestCase):
             self.enterContext(patch.dict(combined.CACHE_PINS, {"x64": audit.canonical_sha256(sorted(pins))}))
             write(pair)
             combined.verify_cache_archive(archive, summary, "x64")
+            write(pair, extra=True)
+            with self.assertRaisesRegex(RuntimeError, "cache"):
+                combined.verify_cache_archive(archive, summary, "x64")
             write(pair, duplicate=True)
             with self.assertRaisesRegex(RuntimeError, "cache"):
                 combined.verify_cache_archive(archive, summary, "x64")
