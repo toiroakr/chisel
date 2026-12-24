@@ -86,7 +86,7 @@ jobs:
             licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
             licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
             licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt \
-            licenses/zig-windows-runtime.txt release/
+            licenses/zig-windows-runtime.txt licenses/zig-0.15.2-z3-header-notices.txt release/
           (cd release && sha256sum -- *.exe *.md *.txt > SHA256SUMS)
           (cd release && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

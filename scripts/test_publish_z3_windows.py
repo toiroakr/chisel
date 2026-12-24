@@ -1,5 +1,6 @@
 """Exercise publication/recovery gates without contacting GitHub or publishing."""
 import hashlib
+import json
 import importlib.util
 import pathlib
 import shutil
@@ -267,10 +268,28 @@ class PublishTests(unittest.TestCase):
 
 
 class NoticeTests(unittest.TestCase):
+    def test_supplement_preserves_exact_attribution_blocks_for_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        index = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_bytes())
+        supplement = (root / "licenses/zig-0.15.2-z3-header-notices.txt").read_bytes()
+        for header, marker in [
+            ("driverspecs.h", "ReactOS DDK"), ("sdkddkver.h", "ReactOS PSDK/DDK"),
+            ("corecrt_stdio_config.h", "Wine project"), ("stdint.h", "Danny Smith"),
+            ("pthread_compat.h", "Lockless Inc."),
+        ]:
+            with self.subTest(header=header):
+                path = "libc/include/any-windows-any/" + header
+                matches = [item["comment"] for item in index["blocks"]
+                           if marker in item["comment"] and
+                           all(path in item["paths"].get(arch, []) for arch in ("x64", "arm64"))]
+                self.assertEqual(len(matches), 1)
+                self.assertIn(("lib/" + path + "\n" + matches[0] + "\n").encode(), supplement)
+
     def test_complete_notice_digests_reject_any_change(self):
         # Independent inventory: a removed pin must fail this test rather than
         # silently disappearing from the fixture and mutation loop.
         expected = {
+            "licenses/zig-0.15.2-z3-header-notices.txt",
             "licenses/z3-windows-source.txt", "licenses/z3.txt", "licenses/zig.txt",
             "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt",
             "licenses/zig-libunwind.txt", "licenses/zig-mingw-pthread.txt", "licenses/zig-mingw-stdarg.txt",

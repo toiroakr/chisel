@@ -2,8 +2,7 @@
 
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
-conservatively audited 207 Zig/runtime source inputs and 12 original notice
-digests, pinned build tools, and observed PE system DLL imports. Neither
+207 audited Zig/runtime source inputs, 13 notice digests, pinned build tools, and observed PE system DLL imports. Neither
 CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
@@ -11,8 +10,15 @@ inventory or clear redistribution obligations.
 After independent reproduction and exact Windows native tests, the release
 workflow generates and verifies the per-executable signed SPDX predicates
 for the candidate. It checks exact source SHA and workflow identity, subject
-digest and predicate equality; the candidate's 16 existing release assets
-are unchanged. Only evidence is uploaded in the SBOM artifact.
+digest and predicate equality. Only evidence is uploaded in the SBOM artifact.
+
+The original 16-file candidate (artifact 17673322723) predates the
+supplement. New candidates require a seventeenth file,
+`zig-0.15.2-z3-header-notices.txt`, and updated `SHA256SUMS`. The supplement
+preserves the exact ReactOS, Wine, Danny Smith and Lockless attribution
+blocks shared by the two architectures, including the original Lockless
+disclaimer spelling. The release inventory and SPDX inputs require the
+same pinned bytes. This change leaves the executable pins unchanged.
 
 New publication is explicitly blocked until the #543 notice audit and owner
 approval of release App permissions are complete. Removing this blocker
