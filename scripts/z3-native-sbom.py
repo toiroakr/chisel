@@ -99,14 +99,19 @@ def document(data, arch, imports, commit, created, requirements_digest):
             "comment": SCOPE}
 
 
-def generate(candidate, out, commit):
+def generate(candidate, out, commit, created=None):
     files = PUBLISH.verify_checksums(candidate)
     verify_notice_assets(files, NOTICES.NOTICES)
     requirements = ROOT / "z3-windows-build-requirements.txt"
     requirements_bytes = requirements.read_bytes()
     if sha(requirements_bytes) != REQUIREMENTS_SHA:
         raise ValueError("Only the audited Zig 0.15.2 build is supported")
-    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if created is None:
+        created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created):
+            raise ValueError("Expected an SPDX UTC timestamp in YYYY-MM-DDTHH:MM:SSZ format")
+        datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
     documents = {}
     for arch in ("x64", "arm64"):
         filename = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
@@ -118,20 +123,41 @@ def generate(candidate, out, commit):
         (out / name).write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
 
 
+def load_unique_json(raw):
+    """Reject ambiguous objects and non-standard numeric constants at the JSON boundary."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+
+
 def verify_predicate(results, expected, subject_sha):
+    """Bind successful gh verification output to the exact local SPDX document."""
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
         raise ValueError("Invalid verified attestation result")
+    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
+        raise ValueError("Invalid expected SPDX document")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     for result in results:
-        if not isinstance(result, dict):
+        verified = result.get("verificationResult") if isinstance(result, dict) else None
+        statement = verified.get("statement") if isinstance(verified, dict) else None
+        if not isinstance(statement, dict):
             continue
-        statement = result.get("verificationResult", {}).get("statement", {})
-        subjects = statement.get("subject", [])
+        subjects = statement.get("subject")
         if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
-                and statement.get("predicate") == expected
+                and canonical(statement.get("predicate")) == canonical(expected)
                 and isinstance(subjects, list)
                 and len(subjects) == 1
-                and isinstance(subjects[0], dict)
-                and subjects[0].get("digest", {}).get("sha256") == subject_sha):
+                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
+                and subjects[0]["digest"].get("sha256") == subject_sha):
             return
     raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
 
@@ -143,15 +169,16 @@ def main():
     create.add_argument("--candidate", type=pathlib.Path, required=True)
     create.add_argument("--commit", required=True)
     create.add_argument("--out", type=pathlib.Path, required=True)
+    create.add_argument("--created", help="UTC timestamp of the unsigned schema-validated inventory")
     verify = commands.add_parser("verify-predicate")
     verify.add_argument("--binary", type=pathlib.Path, required=True)
     verify.add_argument("--spdx", type=pathlib.Path, required=True)
     verify.add_argument("--verification", type=pathlib.Path, required=True)
     args = parser.parse_args()
     if args.command == "create":
-        generate(args.candidate, args.out, args.commit)
+        generate(args.candidate, args.out, args.commit, args.created)
     else:
-        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()), sha(args.binary.read_bytes()))
+        verify_predicate(load_unique_json(args.verification.read_text()), load_unique_json(args.spdx.read_text()), sha(args.binary.read_bytes()))
 
 
 if __name__ == "__main__":

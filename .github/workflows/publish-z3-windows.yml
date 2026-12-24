@@ -64,6 +64,10 @@ jobs:
   compare:
     name: Compare independent builds
     needs: reproduce
+    outputs:
+      created: ${{ steps.spdx.outputs.created }}
+      x64: ${{ steps.spdx.outputs.x64 }}
+      arm64: ${{ steps.spdx.outputs.arm64 }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -90,6 +94,23 @@ jobs:
             licenses/zig-windows-runtime.txt licenses/zig-0.15.2-z3-header-notices.txt release/
           (cd release && sha256sum -- *.exe *.md *.txt > SHA256SUMS)
           (cd release && sha256sum --check SHA256SUMS)
+      # Keep third-party schema validation out of the job with OIDC access.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: "mise.toml"
+          package-manager-cache: false
+      - name: Validate both candidate inventories against the pinned SPDX 2.3 schema
+        id: spdx
+        run: |
+          set -euo pipefail
+          created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          python scripts/z3-native-sbom.py create --candidate release --commit "$GITHUB_SHA" --created "$created" --out unsigned
+          echo "created=$created" >> "$GITHUB_OUTPUT"
+          for arch in x64 arm64; do
+            doc="unsigned/z3-5.5.0-windows-$arch.exe.spdx.json"
+            bash scripts/spdx/check.sh "$doc"
+            echo "$arch=$(sha256sum "$doc" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: z3-windows-release-candidate
@@ -162,7 +183,7 @@ jobs:
 
   publish:
     name: Attest and publish immutable release
-    needs: native
+    needs: [compare, native]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -183,8 +204,17 @@ jobs:
         with:
           name: z3-windows-release-candidate
           path: release
-      - name: Generate per-executable candidate SPDX
-        run: python scripts/z3-native-sbom.py create --candidate release --commit "$GITHUB_SHA" --out z3-sbom
+      - name: Rebuild and match both schema-validated inventories before signing
+        env:
+          CREATED: ${{ needs.compare.outputs.created }}
+          X64_SHA: ${{ needs.compare.outputs.x64 }}
+          ARM64_SHA: ${{ needs.compare.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          python scripts/z3-native-sbom.py create --candidate release --commit "$GITHUB_SHA" --created "$CREATED" --out z3-sbom
+          [[ "$X64_SHA" =~ ^[0-9a-f]{64}$ && "$ARM64_SHA" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$X64_SHA" z3-sbom/z3-5.5.0-windows-x64.exe.spdx.json \
+            "$ARM64_SHA" z3-sbom/z3-5.5.0-windows-arm64.exe.spdx.json | sha256sum --check --strict
       - name: Attest the exact x64 candidate SPDX
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -210,10 +240,9 @@ jobs:
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: z3-windows-candidate-sbom
+          name: z3-windows-candidate-sbom-attempt-${{ github.run_attempt }}
           path: z3-sbom/*.json
           if-no-files-found: error
-          overwrite: true # candidate evidence only; never release assets
           retention-days: 90
       - name: Block new publication pending completed notice audit and owner approval
         if: steps.inspection.outputs.state != 'published'

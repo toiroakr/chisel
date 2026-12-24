@@ -70,7 +70,7 @@ def verify_report(report, version, commit, tarball):
         if kind in predicates:
             raise ValueError("Ambiguous verified attestation predicate")
         payload = item["bundle"]["dsseEnvelope"]["payload"]
-        statement = json.loads(base64.b64decode(payload, validate=True))
+        statement = load_unique_json(base64.b64decode(payload, validate=True))
         if statement.get("predicateType") != kind or statement.get("subject") != subject:
             raise ValueError("Verified attestation subject does not match exact tarball")
         predicates[kind] = statement["predicate"]
@@ -111,7 +111,7 @@ def inspect_tarball(path):
                 raise ValueError("Truncated npm member")
             files[member.name] = (sha(data, "sha1"), sha(data, "sha256"))
             if member.name == "package/package.json":
-                package = json.loads(data)
+                package = load_unique_json(data)
     if not files or not isinstance(package, dict):
         raise ValueError("Missing package.json or file inventory")
     return package, files
@@ -324,6 +324,22 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
     return document
 
 
+def load_unique_json(raw):
+    """Reject ambiguous objects and non-standard numeric constants at the JSON boundary."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+
+    return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+
+
 def verify_predicate(results, expected, subject_sha):
     """Bind successful gh verification output to the exact local SPDX document."""
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
@@ -340,8 +356,9 @@ def verify_predicate(results, expected, subject_sha):
         if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and canonical(statement.get("predicate")) == canonical(expected)
                 and isinstance(subjects, list)
-                and any(isinstance(item, dict) and isinstance(item.get("digest"), dict)
-                        and item["digest"].get("sha256") == subject_sha for item in subjects)):
+                and len(subjects) == 1
+                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
+                and subjects[0]["digest"].get("sha256") == subject_sha):
             return
     raise ValueError("No verified attestation contains the exact SPDX document and tarball SHA256")
 
@@ -360,11 +377,11 @@ def main():
         verify_notices(files, notices, args.commit)
         print(f"Verified {len(notices)} exact npm notices against {args.commit}")
         if args.check_lock_graph:
-            package = json.loads(pathlib.Path("package.json").read_text())
+            package = load_unique_json(pathlib.Path("package.json").read_text())
             matches_metadata(package, packed)
             # Exercise the real lock graph on PRs without publishing a document.
-            model = spdx_document(json.loads(args.check_lock_graph.read_text()),
-                                  json.loads(pathlib.Path("package-lock.json").read_text()),
+            model = spdx_document(load_unique_json(args.check_lock_graph.read_text()),
+                                  load_unique_json(pathlib.Path("package-lock.json").read_text()),
                                   package, files, args.tarball.read_bytes(), args.tarball.name,
                                   "NOASSERTION", args.commit)
             print(f"Checked {len(model['packages'])} non-dev package entries against npm SPDX")
@@ -377,7 +394,7 @@ def main():
         args = verify.parse_args(sys.argv[2:])
         if args.tarball.stat().st_size > MAX_BYTES:
             raise ValueError("Tarball exceeds inventory size limit")
-        verify_predicate(json.loads(args.verification.read_text()), json.loads(args.spdx.read_text()),
+        verify_predicate(load_unique_json(args.verification.read_text()), load_unique_json(args.spdx.read_text()),
                          sha(args.tarball.read_bytes(), "sha256"))
         print("Verified signed exact SPDX predicate and tarball SHA-256")
         return
@@ -390,20 +407,20 @@ def main():
     parser.add_argument("--full-spdx", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     args = parser.parse_args()
-    package = json.loads((args.source_dir / "package.json").read_text())
+    package = load_unique_json((args.source_dir / "package.json").read_text())
     version = package["version"]
     if package["name"] != NAME or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Unexpected stable package identity")
     if args.tarball.stat().st_size > MAX_BYTES:
         raise ValueError("Tarball exceeds inventory size limit")
     tarball = args.tarball.read_bytes()
-    url = verify_registry(json.loads(args.registry.read_text()), version, tarball)
-    verify_report(json.loads(args.signatures.read_text()), version, args.commit, tarball)
+    url = verify_registry(load_unique_json(args.registry.read_text()), version, tarball)
+    verify_report(load_unique_json(args.signatures.read_text()), version, args.commit, tarball)
     published, files = inspect_tarball(args.tarball)
     matches_metadata(package, published)
     verify_notices(files, tagged_notices(args.commit), args.commit)
-    document = spdx_document(json.loads(args.full_spdx.read_text()),
-                             json.loads((args.source_dir / "package-lock.json").read_text()),
+    document = spdx_document(load_unique_json(args.full_spdx.read_text()),
+                             load_unique_json((args.source_dir / "package-lock.json").read_text()),
                              package, files, tarball, args.tarball.name, url, args.commit)
     args.out.write_text(json.dumps(document, indent=2) + "\n")
     print(f"Verified exact tarball SHA-256 {sha(tarball, 'sha256')}; {len(files)} files, "

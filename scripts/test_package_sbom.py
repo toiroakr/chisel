@@ -8,7 +8,9 @@ import json
 import pathlib
 import tarfile
 import tempfile
+import sys
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("package_sbom", pathlib.Path(__file__).with_name("package-sbom.py"))
 sbom = importlib.util.module_from_spec(spec)
@@ -43,6 +45,32 @@ def report(data):
 
 
 class TestPackageSbom(unittest.TestCase):
+    def test_predicate_cli_rejects_ambiguous_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            subject, spdx, verification = (root / name for name in ("subject", "spdx", "verified"))
+            subject.write_bytes(b"fixture")
+            doc = '{"spdxVersion":"SPDX-2.3"}'
+            ambiguous = '{"spdxVersion":"SPDX-2.2","spdxVersion":"SPDX-2.3"}'
+            statement = {"predicateType": "https://spdx.dev/Document/v2.3",
+                         "predicate": json.loads(doc),
+                         "subject": [{"digest": {"sha256": hashlib.sha256(b"fixture").hexdigest()}}]}
+            result = json.dumps([{"verificationResult": {"statement": statement}}], separators=(",", ":"))
+            args = ["sbom", "verify-predicate", "--tarball", str(subject),
+                    "--spdx", str(spdx), "--verification", str(verification)]
+            with patch.object(sys, "argv", args):
+                spdx.write_text(doc)
+                verification.write_text(result)
+                sbom.main()
+                for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
+                    spdx.write_text(local)
+                    verification.write_text(report)
+                    with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                        sbom.main()
+            for value in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=value), self.assertRaisesRegex(ValueError, "Invalid JSON constant"):
+                    sbom.load_unique_json('{"value":' + value + '}')
+
     def setUp(self):
         self.pkg = {"name": "@toiroakr/chisel", "version": VERSION, "license": "MIT", "dependencies": {"dep": "^1.0.0"}}
         self.lock = {"packages": {"": copy.deepcopy(self.pkg), "node_modules/dep": {
@@ -234,6 +262,11 @@ class TestPackageSbom(unittest.TestCase):
                      "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
         sbom.verify_predicate(result, expected, subject_sha)
+        for extra_digest in (subject_sha, "b" * 64):
+            extra = {"name": "other.tgz", "digest": {"sha256": extra_digest}}
+            mixed = {**statement, "subject": [*statement["subject"], extra]}
+            with self.subTest(extra_digest=extra_digest), self.assertRaises(ValueError):
+                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha)
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]

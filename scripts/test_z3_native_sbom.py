@@ -3,6 +3,7 @@ import importlib.util
 import json
 import pathlib
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,32 @@ spec.loader.exec_module(sbom)
 
 
 class NativeSBOM(unittest.TestCase):
+    def test_predicate_cli_rejects_ambiguous_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            subject, spdx, verification = (root / name for name in ("subject", "spdx", "verified"))
+            subject.write_bytes(b"fixture")
+            doc = '{"spdxVersion":"SPDX-2.3"}'
+            ambiguous = '{"spdxVersion":"SPDX-2.2","spdxVersion":"SPDX-2.3"}'
+            statement = {"predicateType": "https://spdx.dev/Document/v2.3",
+                         "predicate": json.loads(doc),
+                         "subject": [{"digest": {"sha256": hashlib.sha256(b"fixture").hexdigest()}}]}
+            result = json.dumps([{"verificationResult": {"statement": statement}}], separators=(",", ":"))
+            args = ["sbom", "verify-predicate", "--binary", str(subject),
+                    "--spdx", str(spdx), "--verification", str(verification)]
+            with patch.object(sys, "argv", args):
+                spdx.write_text(doc)
+                verification.write_text(result)
+                sbom.main()
+                for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
+                    spdx.write_text(local)
+                    verification.write_text(report)
+                    with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                        sbom.main()
+            for value in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(constant=value), self.assertRaisesRegex(ValueError, "Invalid JSON constant"):
+                    sbom.load_unique_json('{"value":' + value + '}')
+
     def reviewed_notice_pins(self):
         # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
         return {
@@ -128,6 +155,58 @@ class NativeSBOM(unittest.TestCase):
                                     ["kernel32.dll", "advapi32.dll"]):
                         with self.subTest(imports=imports), self.assertRaisesRegex(ValueError, "unexpected system DLL"):
                             sbom.document(binary, arch, imports, *args[3:])
+
+    def test_signing_job_reproduces_the_unsigned_inventory(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        files = {pathlib.Path(name).name: root / name for name in self.reviewed_notice_pins()}
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = pathlib.Path(tmp)
+            pins = {}
+            for arch in ("x64", "arm64"):
+                binary = candidate / f"z3-5.5.0-windows-{arch}.exe"
+                data = f"fixture-{arch}".encode()
+                binary.write_bytes(data)
+                files[binary.name] = binary
+                pins[arch] = (len(data), hashlib.sha256(data).hexdigest())
+            with (patch.object(sbom.PUBLISH, "verify_checksums", return_value=files),
+                  patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
+                  patch.dict(sbom.BUILD.PINNED, pins)):
+                created = "2026-12-24T02:03:04Z"
+                for directory in ("unsigned", "signing"):
+                    sbom.generate(candidate, candidate / directory, "a" * 40, created)
+                for arch in pins:
+                    name = f"z3-5.5.0-windows-{arch}.exe.spdx.json"
+                    unsigned = (candidate / "unsigned" / name).read_bytes()
+                    self.assertEqual(json.loads(unsigned)["creationInfo"]["created"], created)
+                    self.assertEqual(unsigned, (candidate / "signing" / name).read_bytes())
+                for value in ("invalid", "2026-12-4T02:03:04Z", "2026-12-24T2:03:04Z",
+                              "2026-02-29T02:03:04Z", "2026-12-24T02:03:04+00:00",
+                              "2026-12-24T02:03:04Z\n"):
+                    with self.subTest(created=value), self.assertRaises(ValueError):
+                        sbom.generate(candidate, candidate / "invalid", "a" * 40, value)
+                    self.assertFalse((candidate / "invalid").exists())
+
+    def test_verified_spdx_distinguishes_boolean_from_number(self):
+        sha = "a" * 64
+
+        def verified(predicate):
+            return {"verificationResult": {"statement": {
+                "predicateType": "https://spdx.dev/Document/v2.3",
+                "subject": [{"digest": {"sha256": sha}}], "predicate": predicate}}}
+
+        for flag in (True, False):
+            expected = {"spdxVersion": "SPDX-2.3", "packages": [{"filesAnalyzed": flag}]}
+            reordered = {"packages": expected["packages"], "spdxVersion": "SPDX-2.3"}
+            sbom.verify_predicate([verified(reordered)], expected, sha)
+            wrong = {**expected, "packages": [{"filesAnalyzed": int(flag)}]}
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                sbom.verify_predicate([verified(wrong)], expected, sha)
+        for invalid in (None, {}, {"spdxVersion": "SPDX-2.2"}):
+            valid = {"spdxVersion": "SPDX-2.3"}
+            with self.subTest(predicate=invalid), self.assertRaises(ValueError):
+                sbom.verify_predicate([verified(invalid)], valid, sha)
+            with self.subTest(local=invalid), self.assertRaisesRegex(ValueError, "Invalid expected SPDX"):
+                sbom.verify_predicate([verified(valid)], invalid, sha)
 
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
