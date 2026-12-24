@@ -53,9 +53,9 @@ export interface RecoveryReportFields<State> {
 function assertData(value: unknown, path: string): void {
   if (typeof value === "function") throw new SpecificationError(`${path} of the state is a function: read answers plain data, which reset can put back`);
   if (value === null || typeof value !== "object" || value instanceof Date || isDecimal(value)) return;
-  if (Array.isArray(value)) return value.forEach((item, index) => assertData(item, `${path}[${index}]`));
   const symbol = Object.getOwnPropertySymbols(value)[0];
   if (symbol !== undefined) throw new SpecificationError(`${path} of the state has a field keyed by ${String(symbol)}, which is not copied: read answers plain data`);
+  if (Array.isArray(value)) return value.forEach((item, index) => assertData(item, `${path}[${index}]`));
   const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype === Object.prototype || prototype === null) {
     for (const [key, item] of Object.entries(value)) assertData(item, `${path}.${key}`);

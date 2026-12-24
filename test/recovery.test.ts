@@ -233,8 +233,10 @@ describe("checkRecovery", () => {
     expect(await checkRecovery<number | null>(clears, { start: 1 })).toMatchObject({ status: "passed", settled: null });
   });
 
-  it("refuses a field keyed by a symbol, which is not copied", async () => {
-    const start = { [Symbol("checkpoint")]: 1 };
+  it.each([
+    ["an object", { [Symbol("checkpoint")]: 1 }],
+    ["an array", Object.assign([], { [Symbol("checkpoint")]: 1 })],
+  ])("refuses a field of %s keyed by a symbol, which is not copied", async (_holder, start) => {
     const idle = { reset: () => {}, read: () => start, run: () => {} };
 
     await expect(checkRecovery<object>(idle, { start })).rejects.toThrow("$ of the state has a field keyed by Symbol(checkpoint)");
