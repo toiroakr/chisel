@@ -25,6 +25,21 @@ describe.skipIf(!z3)("the independent SMT induction backend", () => {
     expect(await v.proveMachine(v.specifyMachine(machine), smt)).toMatchObject({ status: "proved", engine: "smt" });
   }, 30_000);
 
+  it("uses CHISEL_Z3 for optional rows and still refuses an unsafe intermediate number", async () => {
+    vi.stubEnv("CHISEL_Z3", z3);
+    try {
+      const state = c.object({ rows: c.array(c.object({ n: c.int().optional() })).max(3) });
+      const copy = c.machine("optional rows", { state, command: c.boolean(), initial: [{ rows: [{}] }],
+        update: s => ({ state: { rows: s.rows } }) });
+      expect(await v.proveMachine(v.specifyMachine(copy), noLean)).toMatchObject({ status: "proved", engine: "smt" });
+      const unsafe = c.machine("unsafe intermediate", { state: c.int(), command: c.boolean(), initial: [1],
+        update: s => ({ state: c.arithmetic("subtract", c.arithmetic("multiply", s, 2), s) }) });
+      expect(await v.proveMachine(v.specifyMachine(unsafe), noLean)).toMatchObject({
+        status: "undetermined", reason: expect.stringContaining("state contract: Z3 returned sat"),
+      });
+    } finally { vi.unstubAllEnvs(); }
+  }, 30_000);
+
   it("auto selects configured Z3 only after finite Manyan", async () => {
     const machine = c.machine("open auto", { state: c.int64(), command: c.boolean(), initial: [0n],
       update: state => ({ state: c.choose(state.$lt(max), c.arithmetic("add", state, 1n), state) }) });

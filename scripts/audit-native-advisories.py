@@ -18,7 +18,12 @@ PYPI_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # Do not guess an upstream source commit for a new compiler/package release.
 SOURCE_COMMITS = {
     ("z3", "5.5.0"): "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c",
+    ("zig", "0.17.1"): "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe",
     ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
+}
+LINUX_X64_WHEELS = {
+    "0.17.1": "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
+    "0.15.2": "806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130",
 }
 
 
@@ -42,7 +47,7 @@ def pinned_requirements(path):
         hashes = match[3].split()
         if len(hashes) != len(set(hashes)):
             raise ValueError(f"Duplicate build tool hash: {path.name}")
-        yield match[1], match[2]
+        yield match[1], match[2], {item.removeprefix("--hash=sha256:") for item in hashes}
     if pending:
         raise ValueError(f"Unterminated build tool continuation: {path.name}")
 
@@ -92,16 +97,18 @@ def identities(root):
         raise ValueError("Windows Z3 builder version differs from the scanned Z3 pin")
     for requirements in ("zig-requirements.txt", "z3-windows-build-requirements.txt"):
         seen = set()
-        for name, version in pinned_requirements(root / "scripts" / requirements):
+        for name, version, hashes in pinned_requirements(root / "scripts" / requirements):
             if name in seen:
                 raise ValueError(f"Duplicate build tool pin: {name}")
             seen.add(name)
             if requirements == "zig-requirements.txt" and name == "ziglang" and version != manyan["zigVersion"]:
                 raise ValueError("Manyan compiler pin differs from scanned requirements")
             package("build-tool", "PyPI", name, version)
-            if name == "ziglang" and ("zig", version) in SOURCE_COMMITS:
-                # Compiler/runtime source is distinct from the packaging project.
-                commit("compiler-and-runtime", "Zig upstream", SOURCE_COMMITS[("zig", version)])
+            if name == "ziglang":
+                source = SOURCE_COMMITS.get(("zig", version))
+                if not source or LINUX_X64_WHEELS.get(version) not in hashes:
+                    raise ValueError(f"Missing reviewed Zig source or Linux x64 wheel pin for {version}")
+                commit("compiler-and-runtime", "Zig upstream", source)
         required = {"ziglang"} if requirements == "zig-requirements.txt" else {"ziglang", "cmake", "ninja"}
         if seen != required:
             raise ValueError(f"Build tool inventory changed: {requirements}")
