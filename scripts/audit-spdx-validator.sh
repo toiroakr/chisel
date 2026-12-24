@@ -7,8 +7,9 @@ if [ "$#" -ne 1 ]; then
   echo "Expected one report path" >&2
   exit 2
 fi
-report="$(realpath -m -- "$1")"
-mkdir -p "$(dirname "$report")"
+report_dir="$(dirname -- "$1")"
+mkdir -p -- "$report_dir"
+report="$(cd -P -- "$report_dir" && pwd -P)/$(basename -- "$1")"
 if [ ! -d scripts/spdx ] || [ -L scripts/spdx ] ||
    [ ! -f scripts/spdx/package.json ] || [ -L scripts/spdx/package.json ] ||
    [ ! -f scripts/spdx/package-lock.json ] || [ -L scripts/spdx/package-lock.json ]; then
