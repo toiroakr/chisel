@@ -316,6 +316,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(importlib.util, "find_spec", return_value=wheel),
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
+                      patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
                     if replay != b"original":
@@ -340,6 +341,7 @@ class LinkAuditTests(unittest.TestCase):
                     "binarySha256": hashlib.sha256(b"original").hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "selectedStaticMembers": members, "runtimeMapSymbols": runtime,
+                    "mingwText": audit.INVENTORY["mingwText"]["x64"],
                     "zigText": audit.INVENTORY["zigText"]["x64"],
                 })
 

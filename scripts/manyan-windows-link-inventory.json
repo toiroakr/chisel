@@ -706,6 +706,26 @@
       }
     }
   },
+  "mingwText": {
+    "x64": [
+      ["libmingw32:CRT_fp10.obj", 1337632, 8, "c110b6ac321ca8764198e0a427423371aacce573aa97bc43034079124bce032e", ["_fpreset", "fpreset"]],
+      ["libmingw32:dllargv.obj", 1339056, 8, "5b1ee01dedea0fcb3ecce46b2207fda587d289c2e69a0afdb9d54f2595762f2e", ["_setargv"]],
+      ["libmingw32:fpclassify.obj", 1336192, 86, "2d35fb1bada89afb6ec9d60449da7b0a11ac656ca331c3e8deff19e9f2aefa23", ["__fpclassify"]],
+      ["libmingw32:gmisc.obj", 1441808, 356, "38304be69636fa36bdde1668f0a6ad46db722213ceb7b3a311fd45b647292148", ["__rshift_D2A"]],
+      ["libmingw32:gmisc.obj", 1442176, 67, "91c47b0a8162f798b34d0d8b6fc84a8cfbfb0f08490ab0d03e1be56f8b2ada00", ["__trailz_D2A"]],
+      ["libmingw32:smisc.obj", 1437968, 75, "8275a5c46f60bc281b6889ce3300ddc326fd58f154f7c537ff4dcfb5e3d641d7", ["__match_D2A"]],
+      ["libmingw32:smisc.obj", 1438304, 124, "b471a5809cbd9f356f57e06e9d1de464fb40ef8df3a3deb5813d36db2036efbd", ["__any_on_D2A"]]
+    ],
+    "arm64": [
+      ["libmingw32:dllargv.obj", 1242464, 8, "2b59db05426e0f313d72b30f3398c65721de2562a59dc46ceeba224f98d0b876", ["_setargv"]],
+      ["libmingw32:fpclassify.obj", 1239580, 88, "c4c82b9b669c76b9d78211bd380a1de8c41c77ed5f84e06c7a5131ebd7e18149", ["__fpclassify"]],
+      ["libmingw32:gmisc.obj", 1298880, 340, "daa67dc718c4bbeb0400031f93e525a89fa5fbb1caf8f766571df74c17b49db7", ["__rshift_D2A"]],
+      ["libmingw32:gmisc.obj", 1299220, 72, "1a0ab83b570a1eeb0e9ca795c7259bcf84cf655d50258405902dce42d443adcc", ["__trailz_D2A"]],
+      ["libmingw32:mingw_longjmp.obj", 1240248, 148, "6e73f3a37dd486cc6e6a6fea0f356e603f50d4a5fc6cd047461b713e60c7dd51", ["__mingw_setjmp"]],
+      ["libmingw32:smisc.obj", 1297456, 68, "68155660ba001c95d4685def823f07e78da1b43c3d93e94cfd3b2d4e93dd6b24", ["__match_D2A"]],
+      ["libmingw32:smisc.obj", 1297780, 116, "b574c6607793229806ec13af7b923fb8dfeb1af34246a854f40baebe2057d369", ["__any_on_D2A"]]
+    ]
+  },
   "zigText": {
     "arm64": {
       "compiler_rt:compiler_rt_zcu.obj": {

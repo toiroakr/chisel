@@ -49,6 +49,8 @@ def runtime_ranges(binary, arch, members, link_map):
 
 
 def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, fingerprint):
+    import manyan_zig_text
+
     expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
     expected_runtime = inventory["runtime"]["mapSymbols"][arch]
     if (evidence.get("binarySha256") != digest(binary)
@@ -56,11 +58,14 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
             or evidence.get("mapSha256") != digest(link_map)
             or evidence.get("selectedStaticMembers") != expected
             or parse(trace.decode()) != expected
+            or evidence.get("mingwText") != inventory["mingwText"][arch]
             or evidence.get("zigText") != inventory["zigText"][arch]
             or evidence.get("runtimeMapSymbols") != expected_runtime
             or fingerprint(link_map.decode()) != expected_runtime
             or mingw_map(binary, arch, expected, link_map.decode()) != inventory["mingwMap"][arch]):
         raise ValueError("Binary, selected archive evidence or runtime map does not match audited pins")
+    _, rows = manyan_zig_text.mingw_rows(binary, arch, link_map.decode(), expected)
+    manyan_zig_text.verify_mingw(binary, rows, evidence["mingwText"])
     summary, _ = runtime_ranges(binary, arch, expected, link_map.decode())
     if summary != inventory["runtimeRanges"][arch]:
         raise ValueError("Unwind intervals differ from the reviewed runtime evidence")
@@ -197,7 +202,8 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                      for p in external)
     mingw_summary = inventory["mingwMap"][arch]
     ranges = inventory["runtimeRanges"][arch]
-    audit = {"headerSupplement": supplement, "mingwMap": mingw_summary, "runtimeRanges": ranges,
+    audit = {"mingwText": evidence["mingwText"], "headerSupplement": supplement,
+             "mingwMap": mingw_summary, "runtimeRanges": ranges,
              "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
     identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary, "runtimeRanges": ranges},
                                  sort_keys=True).encode())
