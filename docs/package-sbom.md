@@ -32,6 +32,12 @@ the separately published executable assets.
 
 ## Recovering an incomplete npm verification
 
+The version metadata, tarball and npm attestation endpoint can become
+available at different times. Before the audit, the downloader waits only
+for HTTP 404 responses, sharing 30 waits of 30 seconds across those three
+requests. It discards the attestation response. The signature audit fetches
+and verifies the bundles independently.
+
 Each online signature audit uses a fresh temporary npm cache. This prevents
 a partial local response from being reused between attempts. An upstream
 registry or intermediary may still return an incomplete response. If only
