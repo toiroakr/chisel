@@ -1,5 +1,5 @@
 import { compileRule, describe, gte, length, lte, term } from "./rule.js";
-import type { Ref } from "./rule.js";
+import type { CheckFields, Ref, Terms } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
 import { SINGLE_INPUT, reserved } from "../single-input.js";
@@ -143,8 +143,9 @@ export function record<T>(value: Schema<T>): RecordSchema<T> {
 
 export const self = term() as Ref<never>;
 
-export function check<T>(name: string, build: (self: Ref<T>) => Rule): Rule;
-export function check<T>(build: (self: Ref<T>) => Rule): Rule;
+export type RuleOn<T> = Rule & { readonly "~on"?: (value: T, fields: NoInfer<CheckFields<T>>) => void };
+export function check<T>(name: string, build: (self: Terms<T>) => Rule): RuleOn<T>;
+export function check<T>(build: (self: Terms<T>) => Rule): RuleOn<T>;
 export function check(...args: readonly unknown[]): Rule {
   const [name, build] = (args.length === 2 ? args : [undefined, args[0]]) as [string | undefined, (self: Ref<never>) => Rule];
   const rule = build(self);
@@ -155,6 +156,7 @@ export const max = <T>(bound: T): Rule => lte(self as Ref<T>, bound);
 export const minLength = (bound: number): Rule => gte(length(self), bound);
 export const maxLength = (bound: number): Rule => lte(length(self), bound);
 
+export function pipe<S extends Schema<any>>(schema: S, ...rules: readonly NoInfer<RuleOn<S extends Schema<infer T> ? T : never>>[]): S;
 export function pipe<S extends Schema<any>>(schema: S, ...rules: readonly Rule[]): S {
   return {
     ...schema,

@@ -1,4 +1,4 @@
-import { SpecificationError } from "./behavior.js";
+import { SpecificationError, unrelatedClause } from "./behavior.js";
 import type { AnyBehavior, EnsuresClause, ImplementationCases, ModelBody } from "./behavior.js";
 import { DATA } from "./data.js";
 import { declarationChecks } from "./hooks.js";
@@ -131,7 +131,7 @@ function optionalAlong(schema: Schema<unknown>, keys: readonly string[]): readon
 
 function ensuresIssue(clause: EnsuresClause, definition: Pick<AnyBehavior, "input" | "result">): string | undefined {
   const roots = rootsRead(clause.rule);
-  if (!roots.has("input") || !roots.has("value")) return "must relate the input to the answer";
+  if (!roots.has("input") || !roots.has("value")) return unrelatedClause(roots, "c.pipe(schema, c.check(...))");
   const resolve = ([root, ...keys]: readonly string[]) =>
     scopesOf(root, clause, definition)
       .map(scope => schemaAtPath(scope, keys))

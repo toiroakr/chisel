@@ -1,26 +1,35 @@
 import { TERM, compileRule, isTerm, reader, registry, ruleOf, term, withLocal } from "./rule.js";
-import type { Choice } from "./rule.js";
+import type { Choice, KeysOfEvery } from "./rule.js";
 import { formatIssues } from "../errors.js";
 import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
 import { declarationChecks } from "../hooks.js";
 import type { Execution, ModelAnswer, ModelBody } from "../behavior.js";
-import type { Built as Expression } from "../model.js";
+import type { Built as Expression, WrittenFor } from "../model.js";
 import type { Rule } from "../rule.js";
 
 const EXPRESSION = Symbol.for("chisel.expression");
 const DEPS = "#deps";
 
-export type Template<T> = Ref<T> | Expression<T> | (T extends readonly (infer E)[]
+export type Template<T, Whole = T> = Ref<T> | Expression<T> | (T extends readonly (infer E)[]
   ? readonly Template<E>[]
-  : T extends Date ? T : T extends object ? { readonly [K in keyof T]: Template<T[K]> } : T);
+  : T extends Date ? T : T extends object
+    ? { readonly [K in keyof T]: Template<T[K]> } & { readonly [K in Exclude<KeysOfEvery<Whole>, keyof T>]?: never }
+    : T);
 
 const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null ? (value as Record<symbol, never>)[EXPRESSION] : undefined;
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
-export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
+type Branch = boolean | Rule | Choice;
+type ResultOf<T> = T extends Choice<infer V> ? V : T;
+// Contextual typing as a condition would also admit boolean references.
+type ModelContext<T> = [T] extends [Rule | boolean] ? [never] : WrittenFor<T>;
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Expression<Yes | No>;
+export function choose<Yes extends Branch, No extends Branch = Yes>(condition: Rule | Choice, yes: Yes, no: No): Choice<ResultOf<Yes | No>>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes | Choice<Yes>, no: No | Choice<No>): Choice<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Template<Yes | No>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
 export function choose(given: boolean | Rule | Choice, yes: unknown, no: unknown): unknown {
