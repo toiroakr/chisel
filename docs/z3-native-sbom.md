@@ -517,8 +517,19 @@ in the `z3-combined-audit` namespace. In the Zig package's JSON comment,
 `originalWheelSourceSha256` describes the unmodified wheel and
 `combinedHeaderAudit` records the two substitutions, canonical header and
 comment fingerprints, and digests of the raw Ninja dependencies, compressed
-cache manifests and observation. The separate static runtime package
-refers to the original link replay for the byte-identical executable.
+cache manifests and observation.
+
+While both substitutions are still installed, the combined job relinks
+the candidate through the verbose driver and replays the linker with a
+map and trace. Both results must match the pinned executable. The selected
+archive members and triggers, direct CRT object and entry point, mapped
+symbols and unwind ranges must match the original audit pins.
+`combinedHeaderAudit.linkReplaySha256` binds the five additional files
+`driver.log`, `link.trace`, `link.map`, `observed-link.json` and
+`runtime-ranges.json`. The first build's cache and Ninja observations are
+captured before the two relinks. The separate static runtime package still
+describes the original replay. Agreement between replays does not establish
+which inline code or header terms apply.
 Failed jobs retain diagnostics that may be incomplete or unvalidated.
 
 This audit leaves the publication workflow, required native tests,

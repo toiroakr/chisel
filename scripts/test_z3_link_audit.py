@@ -154,6 +154,51 @@ class AuditTests(unittest.TestCase):
                          "91439b592b0c3b96e2170216360fab8f34bd07ecd8d9fe9c30611aebb25610d6")
         patch.object(audit, "EXPECTED_SOURCE_OBJECTS_SHA256", fingerprint).start()
 
+    def test_replay_requires_all_reviewed_link_observations(self):
+        members = [{"member": "source.obj"}]
+        pins = {"selectedMemberCount": 1, "selectedMembersSha256": audit.canonical_sha256(members),
+                "directCrt": {"rows": 3}, "archiveMap": {"rows": 7}, "runtimeRanges": {"bytes": 100}}
+        with (patch.object(audit, "direct_crt_map", return_value={"rows": 3}),
+              patch.object(audit, "archive_map", return_value={"rows": 7}),
+              patch.object(audit, "archive_rows", return_value=(None, [])),
+              patch.object(audit, "map_rows", return_value=[]),
+              patch.object(audit, "runtime_ranges", return_value=({"bytes": 100}, ["range"]))):
+            args = ("x64", b"binary", members, "map", "a" * 64)
+            self.assertEqual(audit.verify_link_map(*args, pins),
+                             (pins["directCrt"], pins["archiveMap"], pins["runtimeRanges"], ["range"]))
+            for key in pins:
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    audit.verify_link_map(*args, pins | {key: None})
+            with tempfile.TemporaryDirectory() as folder:
+                path = pathlib.Path(folder) / "runtime-ranges.json"
+                with self.assertRaisesRegex(RuntimeError, "Runtime unwind ranges"):
+                    audit.verify_link_map(*args, pins | {"runtimeRanges": None}, ranges_path=path)
+                self.assertEqual(json.loads(path.read_bytes()), ["range"])
+
+    def test_cache_manifests_include_replay_inputs_even_on_failure(self):
+        for fail in (True, False):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                env = {f"ZIG_{kind}_CACHE_DIR": str(root / kind) for kind in ("GLOBAL", "LOCAL")}
+                with patch.dict(audit.os.environ, env):
+                    def replay():
+                        with audit.capture_replay_manifests(root):
+                            for cache in env.values():
+                                path = pathlib.Path(cache) / "h" / "build.txt"
+                                path.parent.mkdir(parents=True)
+                                path.write_bytes(b"input")
+                            if fail:
+                                raise RuntimeError("invalid map")
+
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "invalid map"):
+                            replay()
+                    else:
+                        replay()
+                with tarfile.open(root / "zig-cache-manifests.tar.gz") as archive:
+                    for key in env:
+                        self.assertEqual(archive.extractfile(f"{key}/h/build.txt").read(), b"input")
+
     def test_replay_only_changes_outputs_and_diagnostics(self):
         args, objects, libs = audit.link_arguments(driver(), "x64", pathlib.Path("/tmp/link.map"))
         self.assertEqual(args[:5], ["/verbose", "/map:/tmp/link.map", "-MACHINE:X64",
