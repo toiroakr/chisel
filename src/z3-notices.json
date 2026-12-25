@@ -70,8 +70,8 @@
     {
       "source": "licenses/zig-windows-runtime.txt",
       "cacheName": "zig-windows-runtime.txt",
-      "size": 60567,
-      "sha256": "ad73b19a390917eb8f7710cdb617acfacfbc4cd324f878119749388a1a3ac5be"
+      "size": 65158,
+      "sha256": "14c496517fa51eb2b351f33735ad06bed0366efe7fa300a1279ffe296144ed36"
     },
     {
       "source": "licenses/zig.txt",
