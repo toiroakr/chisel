@@ -430,6 +430,14 @@ test("signer reads only bounded regular observation JSON without following symli
     await assert.rejects(readObservation(target), /Invalid observation artifact JSON/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+test("Changesets release diffs trigger Unix observations on PRs and signing on main", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
+  const [pr, push] = workflow.split("\njobs:\n")[0].split("\n  push:\n");
+  assert.match(pr, /\n  pull_request:\n    paths:\n/);
+  assert.match(push, /^    branches: \[main\]\n    paths:\n/);
+  for (const event of [pr, push]) assert.ok(event.split("\n").includes('      - "CHANGELOG.md"'));
+});
+
 test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");

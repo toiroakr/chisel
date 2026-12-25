@@ -149,6 +149,13 @@ metadata candidates. The signed observation includes separate counts for
 functions and read-only data objects, plus a digest covering their exact
 matches in the reviewed Ubuntu archives. The two sets of members can overlap.
 
+Changesets updates the root `CHANGELOG.md` in the version PR. That path
+triggers this workflow even when the solver pins stay unchanged. Check
+all eight read-only observations on the PR. After merging, verify the
+eight signed predicates against the exact release commit alongside the
+separate npm Release workflow. The two workflows run independently.
+This trigger does not backfill attestations for older release commits.
+
 PRs run read-only observation and tests. Main uses the same unprivileged
 observation job to generate and schema-validate the SPDX, retaining only
 the unsigned document. The separate signer does not install or execute

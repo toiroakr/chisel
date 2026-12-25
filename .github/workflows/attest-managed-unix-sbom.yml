@@ -21,6 +21,7 @@ on:
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
+      - "CHANGELOG.md"
   push:
     branches: [main]
     paths:
@@ -42,6 +43,7 @@ on:
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
+      - "CHANGELOG.md"
   workflow_dispatch:
 
 permissions: {}
