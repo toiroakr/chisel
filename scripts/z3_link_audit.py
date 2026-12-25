@@ -502,6 +502,40 @@ COMPILER_RT_MAP_SHA256 = {
 }
 
 
+def match_compiler_data(binary, sections, root, verified):
+    inputs = [item for item in sections if item["member"] == "compiler_rt:compiler_rt_zcu.obj"
+              and item["section"] == ".rdata" and item["labels"]]
+    tables = [("rem_pio2_large", "init_jk", "i32", 4), ("rem_pio2_large", "ipio2", "i32", 690),
+              ("rem_pio2_large", "PIo2", "f64", 8), ("exp", "half", "f64", 2), ("exp2", "exp2dt", "f64", 512)]
+    if len(inputs) != len(tables):
+        raise RuntimeError("Unexpected compiler runtime data inputs")
+    records = []
+    for item, (module, name, kind, count) in zip(inputs, tables):
+        source = f"compiler_rt/{module}.zig"
+        raw = (root / source).read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if verified.get(source, {}).get("sha256") != sha:
+            raise RuntimeError("Unverified compiler runtime data source: " + source)
+        text = re.sub(r"//[^\n]*", "", raw.decode())
+        decl = f"const {name} = [_]{kind}" + "{"
+        if text.count(decl) != 1:
+            raise RuntimeError("Expected one compiler runtime table: " + name)
+        values = text.split(decl)[1].split("};", 1)[0].strip().rstrip(",").split(",")
+        if kind == "i32":
+            data = struct.pack(f"<{count}i", *(int(v, 0) for v in values))
+        else:
+            data = struct.pack(f"<{count}d", *(float.fromhex(v) if "0x" in v else float(v) for v in values))
+        labels = item["labels"]
+        offset = item["offset"]
+        if (len(labels) != 1 or labels[0][0] != item["rva"] or not re.fullmatch(r"__unnamed_\d+", labels[0][1])
+                or offset is None or item["bytes"] != len(data) or binary[offset:offset + len(data)] != data):
+            raise RuntimeError("Compiler runtime data differs from source: " + name)
+        records.append({"source": source, "sourceSha256": sha, "array": name, "label": labels[0][1],
+                        "rva": item["rva"], "offset": offset, "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest()})
+    return records
+
+
 def match_mingw_data(binary, sections, root, verified, mapped):
     records = []
 
@@ -859,6 +893,7 @@ def main():
     if canonical_sha256(symbols) != COMPILER_RT_MAP_SHA256[args.arch]:
         raise RuntimeError("Compiler runtime symbol and source evidence changed")
     write_json(out / "verified-reviewed-sources.json", {
+        "compilerRuntimeData": match_compiler_data(binary, data, root, verified),
         "mingwData": match_mingw_data(binary, data, root, verified, pins["architectures"][args.arch]["mappedArchiveSources"]),
         "contextSave": match_context(rows, binary, assemble_context(args.arch, root, work)),
         "compilerRuntimeSymbols": symbols,

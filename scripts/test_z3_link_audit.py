@@ -178,6 +178,51 @@ class CompilerRuntime(unittest.TestCase):
             self.report()
 
 
+class CompilerDataTest(unittest.TestCase):
+    def test_exact_arrays_require_the_reviewed_contribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "compiler_rt").mkdir()
+            verified = {}
+            inputs = []
+            binary = bytearray()
+            for module, name, kind, size, literal, encoded in (
+                ("rem_pio2_large", "init_jk", "i32", 4, "3", struct.pack("<i", 3)),
+                ("rem_pio2_large", "ipio2", "i32", 690, "0x123", struct.pack("<i", 291)),
+                ("rem_pio2_large", "PIo2", "f64", 8, "1.25e-1", struct.pack("<d", 0.125)),
+                ("exp", "half", "f64", 2, "-0.5", struct.pack("<d", -0.5)),
+                ("exp2", "exp2dt", "f64", 512, "-0x1.8p-2", struct.pack("<d", -0.375)),
+            ):
+                path = f"compiler_rt/{module}.zig"
+                with (root / path).open("a") as f:
+                    f.write(f"const {name} = [_]{kind}{{ // 0, 1\n" + (literal + ", ") * size + "};\n")
+                verified[path] = {"sha256": audit.digest(root / path)}
+                offset = len(binary)
+                inputs.append({"member": "compiler_rt:compiler_rt_zcu.obj", "section": ".rdata",
+                               "rva": offset + 4096, "labels": [[offset + 4096, f"__unnamed_{len(inputs)}"]],
+                               "offset": offset, "bytes": len(encoded) * size})
+                binary.extend(encoded * size)
+
+            def compare():
+                return audit.match_compiler_data(binary, inputs, root, verified)
+
+            records = compare()
+            self.assertEqual([r["bytes"] for r in records], [16, 2760, 64, 16, 4096])
+            self.assertEqual(records[-1]["array"], "exp2dt")
+            binary.extend(binary)
+            for item in inputs:
+                start = item["offset"]
+                binary[start] ^= 1
+                with self.assertRaises(RuntimeError):
+                    compare()
+                binary[start] ^= 1
+            for key, value in (("bytes", 17), ("labels", []), ("labels", [[4097, "__unnamed_2"]])):
+                with patch.dict(inputs[0], {key: value}), self.assertRaises(RuntimeError):
+                    compare()
+            with patch.dict(verified, {}, clear=True), self.assertRaises(RuntimeError):
+                compare()
+
+
 class MingwDataTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

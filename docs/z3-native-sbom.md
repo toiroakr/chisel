@@ -239,6 +239,26 @@ bytes of the math error input are outside these matches. The [runtime
 notice](../licenses/zig-windows-runtime.txt) includes the three source
 attributions. These matches leave other data and inline code unaudited.
 
+### Compiler runtime data compared with source
+
+The same report records five more ranges under `compilerRuntimeData`.
+The exact replay packs the source literals as little-endian integers or
+binary64 values and checks each complete labeled read-only contribution
+from `compiler_rt_zcu.obj`. The five arrays occupy 6,952 bytes per target.
+
+| Source under `compiler_rt` | Arrays | Bytes |
+| --- | --- | ---: |
+| `rem_pio2_large.zig` | `init_jk`, `ipio2`, `PIo2` | 16, 2,760, 64 |
+| `exp.zig` | `half` | 16 |
+| `exp2.zig` | `exp2dt` | 4,096 |
+
+The first two anonymous label numbers are reversed between architectures.
+The x64 PE contains two copies of the bytes for `half`. The comparison uses
+the range from the input map and records the matching label and address.
+It leaves unlabeled inputs and the origin of the second copy unresolved.
+All three files identify musl ports. The [runtime notice](../licenses/zig-windows-runtime.txt)
+preserves the wheel's musl copyright text.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in
