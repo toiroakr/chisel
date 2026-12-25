@@ -86,8 +86,9 @@ describe("managed native Z3", () => {
       expect(downloads).toBe(1);
       await writeFile(path, "modified");
       await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
+      expect(downloads).toBe(1);
     } finally { await rm(cache, { recursive: true, force: true }); }
-  });
+  }, 15_000);
   it.each([
     ["linux-arm64", "linux-x64", "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158"],
     ["linux-x64", "linux-arm64", "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"],

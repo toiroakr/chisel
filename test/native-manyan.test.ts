@@ -51,6 +51,21 @@ it("selects distinct, DLL-free Windows executables for x64 and arm64", () => {
   expect(nativeTarget("win32", "ia32")).toBeUndefined();
 });
 
+it("rejects an incomplete Manyan installation offline without replacing its contents", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-partial-"));
+  const target = nativeTarget("linux", "x64")!;
+  const directory = join(cache, manyanVersion, target.suffix);
+  const license = join(directory, "LICENSE");
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+  try {
+    await mkdir(directory, { recursive: true });
+    await writeFile(license, "partial");
+    await expect(prepareNativeManyan({ cache, target, fetcher })).rejects.toThrow("Invalid Manyan cache");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await readFile(license, "utf8")).toBe("partial");
+  } finally { await rm(cache, { recursive: true, force: true }); }
+});
+
 it.each(["arm64", "x64"] as const)("migrates Linux %s runtime notices offline and refuses a corrupt copy", async arch => {
   const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-linux-"));
   const bytes = Buffer.from("fixture");

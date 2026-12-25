@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices } from "./native-notices.ts";
+import { cachedInstallation, ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices } from "./native-notices.ts";
 import notices from "./manyan-notices.json" with { type: "json" };
 import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
@@ -133,7 +133,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
   if (windows && notices.releaseTag !== windowsManifest.releaseTag) throw new Error("Update the Manyan notice pins for this release");
   const pins = windows ? reviewedNotices("Manyan Windows", notices.windows)
     : target.suffix.startsWith("linux-") ? [linuxRuntime] : undefined;
-  if (await valid(target, directory)) {
+  if (await cachedInstallation("Manyan", directory, () => valid(target, directory))) {
     if (pins) await ensureNotices("Manyan", directory, pins);
     await ensureExecutableMode(binary);
     return binary;

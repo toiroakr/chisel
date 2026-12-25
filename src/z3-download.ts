@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "n
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices, type NoticePin } from "./native-notices.ts";
+import { cachedInstallation, ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices, type NoticePin } from "./native-notices.ts";
 import manifest from "./z3-assets.json" with { type: "json" };
 import noticeManifest from "./z3-notices.json" with { type: "json" };
 
@@ -119,7 +119,7 @@ export async function prepareZ3(options: {
   const directory = join(root, key);
   const pins = noticePins(key);
   options.signal?.throwIfAborted();
-  if (await verified(binary, target)) {
+  if (await cachedInstallation("Z3", directory, () => verified(binary, target))) {
     await ensureNotices("Z3", directory, pins, options.signal);
     await ensureExecutableMode(binary); options.signal?.throwIfAborted(); return binary;
   }

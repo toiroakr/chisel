@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import manyan from "../src/manyan-notices.json" with { type: "json" };
 import z3 from "../src/z3-notices.json" with { type: "json" };
 import { nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
+import { cachedInstallation } from "../src/native-notices.js";
 import { prepareZ3 } from "../src/z3-download.js";
 
 const binary = Buffer.from("fixture");
@@ -73,4 +74,21 @@ it("links each Windows Manyan cache notice in the packaged recovery guide", asyn
   expect(windows).toContain(manyan.releaseTag);
   const links = Array.from(windows?.matchAll(/\]\(([^()\s/]+\.txt)\)/g) ?? [], match => match[1]);
   expect(links.sort()).toStrictEqual(manyan.windows.map(pin => pin.cacheName).sort());
+});
+
+it("accepts a concurrent installation only after rechecking its files", async () => {
+  const cache = await mkdtemp(join(tmpdir(), "chisel-concurrent-install-"));
+  const directory = join(cache, "install");
+  const path = join(directory, "solver");
+  try {
+    await expect(cachedInstallation("Z3", directory, async () => false)).resolves.toBe(false);
+    await mkdir(directory);
+    await expect(cachedInstallation("Z3", directory, async () => false)).resolves.toBe(false);
+    const verify = vi.fn(async () => (await readFile(path)).equals(binary)).mockImplementationOnce(async () => {
+      await writeFile(path, binary);
+      return false;
+    });
+    await expect(cachedInstallation("Z3", directory, verify)).resolves.toBe(true);
+    expect(verify).toHaveBeenCalledTimes(2);
+  } finally { await rm(cache, { recursive: true, force: true }); }
 });

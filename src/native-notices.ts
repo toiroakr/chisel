@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, link, lstat, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdtemp, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 type Solver = "Z3" | "Manyan";
@@ -34,6 +34,22 @@ export function reviewedNotices(target: keyof typeof inventories, pins: readonly
 function missing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
+
+export async function cachedInstallation(
+  solver: Solver, directory: string, verify: () => Promise<boolean>,
+): Promise<boolean> {
+  if (await verify()) return true;
+  try {
+    if ((await readdir(directory)).length === 0) return false;
+  } catch (error) {
+    if (missing(error)) return false;
+    throw error;
+  }
+  // A concurrent installer may have published a complete directory since the first check.
+  if (await verify()) return true;
+  throw new Error(`Invalid ${solver} cache at ${directory}; remove it and retry`);
+}
+
 async function checkedNotice(solver: Solver, path: string | URL, pin: NoticePin): Promise<Buffer | undefined> {
   const invalid = (cause?: unknown) => new Error(`Invalid ${solver} source notice at ${path}; stop Chisel and replace only this notice with the exact packaged ${pin.source} (SHA-256 ${pin.sha256}); keep the verified executable`, { cause });
   let before;
