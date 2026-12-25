@@ -164,3 +164,15 @@ it("accepts generic numbers and fields declared by one variant", () => {
   expect(checked.parse({ kind: "a", n: 0 }).success).toBe(false);
   expect(checked.parse({ kind: "b", foo: 1 }).success).toBe(true);
 });
+
+it("checks field names through two levels of objects and arrays", () => {
+  const Base = c.object({ n: c.int() });
+  type Wrong = { n: number; typo?: number };
+  // @ts-expect-error The nested object has no typo.
+  c.pipe(c.object({ a: c.object({ b: Base }) }), c.check<{ a: { b: Wrong } }>(x => c.gt(x.a.b.typo, 0)));
+  // @ts-expect-error The inner array element has no typo.
+  c.pipe(c.array(c.array(Base)), c.check<readonly (readonly Wrong[])[]>(xs => c.all(xs, ys => c.all(ys, y => c.gt(y.typo, 0)))));
+  const p = c.check<{ n: number; optional?: number }>(s => c.gt(s.optional, 0));
+  const f = <T extends { n: number; optional?: number }>(s: c.Schema<T>) => c.pipe(s, p);
+  expect(f(c.object({ n: c.int(), optional: c.optional(c.int()) })).parse({ n: 0, optional: 0 }).success).toBe(false);
+});
