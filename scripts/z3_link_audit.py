@@ -303,6 +303,23 @@ def msxml_observation(header, binary, link_map):
             "scope": "fixed GUID byte/ASCII and map-name observations; no claim of no retained inline code or license clearance"}
 
 
+STD_INPUT_SHA256 = "0d0421a9ab28d13b36c754203bc5f1f6a9fd99387bef46bd32692d07ef967db3"
+
+
+def verify_std_inputs(root, inputs):
+    inventory = {}
+    directory = (root / "std").resolve()
+    if not directory.is_relative_to(root.resolve()):
+        raise RuntimeError("Invalid standard library directory")
+    for name, sizes in inputs.items():
+        path = (root / name).resolve()
+        if (not path.is_relative_to(directory) or not path.is_file() or sizes != {path.stat().st_size}):
+            raise RuntimeError(f"Unexpected standard library input: {name}")
+        inventory[name] = [path.stat().st_size, digest(path)]
+    if canonical_sha256(inventory) != STD_INPUT_SHA256:
+        raise RuntimeError("Zig standard library cache inventory differs from reviewed inputs")
+
+
 def verify_observed_inputs(arch, members, headers, root, manifests, pins):
     expected = pins["architectures"][arch]
     if (len(members) != expected["selectedMemberCount"] or
@@ -334,6 +351,7 @@ def verify_observed_inputs(arch, members, headers, root, manifests, pins):
     expected_compiler_paths.update({p: {0} for p in zero_tests})
     # Manifests describe observed compiler inputs, not a complete retained-code
     # or attribution inventory. Require the reviewed paths and their lengths.
+    std_inputs = {}
     with tarfile.open(manifests, "r:gz") as archive:
         for entry in archive:
             if not entry.isfile():
@@ -344,10 +362,13 @@ def verify_observed_inputs(arch, members, headers, root, manifests, pins):
                     if len(fields) != 6 or not fields[0].isdigit():
                         continue
                     name, size = fields[5], int(fields[0])
+                    if name.startswith("std/"):
+                        std_inputs.setdefault(name, set()).add(size)
                     if name in required:
                         observed.setdefault(name, set()).add(size)
                     if name == "compiler_rt.zig" or name.startswith("compiler_rt/"):
                         compiler_paths.setdefault(name, set()).add(size)
+    verify_std_inputs(root, std_inputs)
     if compiler_paths != expected_compiler_paths:
         raise RuntimeError("Compiler runtime cache inventory differs from reviewed inputs")
     if set(observed) != required:

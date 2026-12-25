@@ -366,9 +366,10 @@ class NoticeTests(unittest.TestCase):
     def test_z3_runtime_includes_the_reviewed_mingw_source_groups(self):
         root = pathlib.Path(__file__).resolve().parents[1]
         data = (root / "licenses/zig-windows-runtime.txt").read_bytes()
-        self.assertEqual(hashlib.sha256(data[:56065]).hexdigest(),
-                         "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff")
-        supplement, _ = data[56065:].split(b"\nLLVM compiler-rt release_80 terms referenced")
+        prefix, marker, rest = data.partition(b"\nSelected MinGW-w64 sources from the Windows Z3 link audit")
+        self.assertEqual(hashlib.sha256(prefix).hexdigest(),
+                         "cc34bba87e87929072307677a25eb5687fcdb4a407f109ea06f64c7e4248a948")
+        supplement, _ = (marker + rest).split(b"\nLLVM compiler-rt release_80 terms referenced")
         self.assertEqual(supplement.count(b"Source files:\n"), 8)
         self.assertEqual(len(set(re.findall(rb"^ - lib/libc/mingw/.*", supplement, re.M))), 43)
         self.assertEqual(hashlib.sha256(supplement).hexdigest(),

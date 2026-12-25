@@ -54,11 +54,23 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "14c496517fa51eb2b351f33735ad06bed0366efe7fa300a1279ffe296144ed36",
+            "licenses/zig-windows-runtime.txt": "bf32a85464ec325537efdb5f0d8adb9f8c16b75ae1ea672d901702bef9fa5ca6",
         }
 
     def test_exact_audited_notice_pins(self):
         self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())
+
+    def test_rust_notice_covers_both_standard_library_ports(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        runtime = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        _, section = runtime.split(b"Zig standard-library ports (rust)\nSource files:\n")
+        paths, text = section.split(b"Upstream license:", 1)
+        self.assertEqual(paths, b" - lib/std/math/log10.zig\n - lib/std/math/powi.zig\n")
+        start = text.index(b"Permission is hereby granted")
+        self.assertEqual(hashlib.sha256(text[start:start + 1023]).hexdigest(),
+                         "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3")
+        self.assertEqual(sbom.NOTICES.SOURCES["lib/std/math/powi.zig"],
+                         "81931a13d057ec60b7f91bac57b4bc6d23d8fa85884be610ad17c97232b55ff3")
 
     def test_winpthreads_includes_verbatim_upstream_copying(self):
         root = pathlib.Path(__file__).resolve().parents[1]

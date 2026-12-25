@@ -255,8 +255,12 @@ class AuditTests(unittest.TestCase):
                             for name in ("member.c", "runtime.zig")}}
             manifests = root / "cache.tar.gz"
 
+            (root / "std").mkdir()
+            port = root / "std" / "powi.zig"
+            port.write_bytes(b"std")
+            fingerprint = audit.canonical_sha256({"std/powi.zig": [3, hashlib.sha256(b"std").hexdigest()]})
             def manifest(data, placeholder=b"0 1 1 hash 1 compiler_rt/example_test.zig\n"):
-                data += placeholder
+                data += placeholder + b"3 1 1 hash 1 std/powi.zig\n"
                 with tarfile.open(manifests, "w:gz") as archive:
                     entry = tarfile.TarInfo("cache/h/input.txt")
                     entry.size = len(data)
@@ -264,9 +268,23 @@ class AuditTests(unittest.TestCase):
 
             manifest(b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n")
             def check(m=members, h=headers, p=pins):
-                return audit.verify_observed_inputs("x64", m, h, root, manifests, p)
+                with patch.object(audit, "STD_INPUT_SHA256", fingerprint):
+                    return audit.verify_observed_inputs("x64", m, h, root, manifests, p)
             self.assertEqual(set(check()), {"member.c", "runtime.zig"})
             fixture = b"1 1 1 hash 1 member.c\n2 1 1 hash 1 runtime.zig\n"
+            with patch.object(audit, "STD_INPUT_SHA256", fingerprint):
+                with self.assertRaisesRegex(RuntimeError, "standard library"):
+                    audit.verify_std_inputs(root, {})
+            (root / "std" / "test.zig").write_bytes(b"")
+            for extra in (b"4 1 1 hash 1 std/powi.zig\n", b"0 1 1 hash 1 std/test.zig\n"):
+                manifest(fixture + extra)
+                with self.subTest(extra=extra), self.assertRaisesRegex(RuntimeError, "standard library"):
+                    check()
+            manifest(fixture)
+            port.write_bytes(b"bad")
+            with self.assertRaisesRegex(RuntimeError, "standard library"):
+                check()
+            port.write_bytes(b"std")
             manifest(fixture, b"7 1 1 hash 1 compiler_rt/example_test.zig\n")
             with self.assertRaisesRegex(RuntimeError, "runtime cache inventory"):
                 check()
