@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import io
 import json
 import struct
@@ -7,7 +6,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from elftools.elf.elffile import ELFFile
+from z3_linux_runtime import compare_ranges, read, sha, symbol
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,31 +31,16 @@ FUNCTIONS = {
 }
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
 def read_inputs(directory, fetch):
-    def read(name, url, expected):
-        path = directory / name
-        if fetch and not path.exists():
-            subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
-                            "-fsSL", "--retry", "2", "--max-time", "120", "--max-filesize", "64000000",
-                            "-o", str(path), url], check=True)
-        data = path.read_bytes()
-        if sha(data) != expected:
-            raise ValueError(f"Unexpected digest for {name}")
-        return data
-
     manifest = json.loads((ROOT / "src/z3-assets.json").read_bytes())["targets"]["linux-x64"]
     if manifest["archiveHash"] != WHEEL:
         raise ValueError("Review the comparison against the new wheel")
-    wheel = read("z3.whl", manifest["url"], WHEEL)
+    wheel = read(directory, "z3.whl", manifest["url"], WHEEL, fetch)
     with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
         binary = archive.read(manifest["member"])
     if sha(binary) != CLI or manifest["binaryHash"] != CLI:
         raise ValueError("Unexpected Linux x64 CLI")
-    packages = {name: read(name, BASE + url, digest) for name, (url, digest) in PACKAGES.items()}
+    packages = {name: read(directory, name, BASE + url, digest, fetch) for name, (url, digest) in PACKAGES.items()}
 
     def extract(data, member):
         return subprocess.check_output(["bsdtar", "-xOf", "-", member], input=data)
@@ -69,13 +53,6 @@ def read_inputs(directory, fetch):
     objects["eh_call.o"] = extract(extract(packages["gcc.rpm"], GCC + "libstdc++_nonshared.a"), "eh_call.o")
     objects["crtbegin.o"] = extract(packages["gcc14.rpm"], GCC + "crtbegin.o")
     return binary, objects
-
-
-def symbol(elf, name):
-    entry, = elf.get_section_by_name(".symtab").get_symbol_by_name(name)
-    if entry["st_shndx"] == "SHN_UNDEF":
-        raise ValueError(f"Undefined symbol {name}")
-    return entry
 
 
 def dynamic_slot(elf, name, plt):
@@ -119,74 +96,8 @@ def relocate(elf, body, offset, base, kind, name, addend):
     struct.pack_into("<i", body, offset, value)
 
 
-def compare_range(elf, obj, section, start, size, address):
-    body = bytearray(section.data()[start:start + size])
-    index = obj.get_section_index(section.name)
-    fixes = []
-    for table in obj.iter_sections():
-        if table["sh_type"] != "SHT_RELA" or table["sh_info"] != index:
-            continue
-        for r in table.iter_relocations():
-            offset = r["r_offset"] - start
-            if not 0 <= offset < size:
-                continue
-            sym = obj.get_section(table["sh_link"]).get_symbol(r["r_info_sym"])
-            name = sym.name or obj.get_section(sym["st_shndx"]).name
-            relocate(elf, body, offset, address, r["r_info_type"], name, r["r_addend"])
-            fixes.append([offset, r["r_info_type"], name, r["r_addend"]])
-    segment, = [s for s in elf.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_flags"] & 1
-                and s["p_vaddr"] <= address <= s["p_vaddr"] + s["p_filesz"] - size]
-    file_offset = segment["p_offset"] + address - segment["p_vaddr"]
-    elf.stream.seek(file_offset)
-    if len(body) != size or body != elf.stream.read(size):
-        raise ValueError(f"Different executable bytes at {address:#x}")
-    return {"address": address, "offset": file_offset, "size": size, "sha256": sha(body), "fixes": fixes}
-
-
 def compare(binary, objects):
-    elf = ELFFile(io.BytesIO(binary))
-    ranges = []
-    for filename, names in FUNCTIONS.items():
-        obj = ELFFile(io.BytesIO(objects[filename]))
-        for name in names:
-            source, dest = symbol(obj, name), symbol(elf, name)
-            size = source["st_size"]
-            if not size or size != dest["st_size"]:
-                raise ValueError(f"Unexpected function size for {name}")
-            row = compare_range(elf, obj, obj.get_section(source["st_shndx"]), source["st_value"],
-                                size, dest["st_value"])
-            ranges.append(dict(row, object=filename, function=name))
-
-    for filename in ("crtbegin.o", "crti.o", "crtn.o"):
-        obj = ELFFile(io.BytesIO(objects[filename]))
-        for index, section in enumerate(obj.iter_sections()):
-            size = section["sh_size"]
-            if not section["sh_flags"] & 4 or not size:
-                continue
-            if section.name == ".text" and filename == "crtbegin.o":
-                if obj.get_section_by_name(".tm_clone_table")["sh_size"]:
-                    raise ValueError("Expected an empty clone table")
-                address = symbol(elf, "deregister_tm_clones")["st_value"]
-                for sym in obj.get_section_by_name(".symtab").iter_symbols():
-                    if sym["st_shndx"] == index and sym["st_info"]["type"] == "STT_FUNC":
-                        if address + sym["st_value"] != symbol(elf, sym.name)["st_value"]:
-                            raise ValueError(f"Different linked address for {sym.name}")
-            elif section.name in (".init", ".fini") and filename in ("crti.o", "crtn.o"):
-                target = elf.get_section_by_name(section.name)
-                address = target["sh_addr"]
-                if filename == "crtn.o":
-                    address += target["sh_size"] - size
-            else:
-                raise ValueError(f"Unexpected executable section in {filename}")
-            row = compare_range(elf, obj, section, 0, size, address)
-            ranges.append(dict(row, object=filename, section=section.name))
-    for section in (".init", ".fini"):
-        pieces = [r for r in ranges if r.get("section") == section]
-        if len(pieces) != 2 or sum(r["size"] for r in pieces) != elf.get_section_by_name(section)["sh_size"]:
-            raise ValueError(f"Incomplete {section} comparison")
-    if (len(ranges), sum(r["size"] for r in ranges), sum(len(r["fixes"]) for r in ranges)) != (11, 431, 21):
-        raise ValueError("Incomplete comparison")
-    return ranges
+    return compare_ranges(binary, objects, FUNCTIONS, relocate, (11, 431, 21))
 
 
 def report(binary, objects):

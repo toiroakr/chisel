@@ -8,7 +8,7 @@ for a comparison against AlmaLinux 8.10 objects.
 
 ## Reproduce the comparison
 
-The [read-only workflow](../.github/workflows/z3-linux-x64-runtime.yml)
+The [read-only workflow](../.github/workflows/z3-linux-runtime.yml)
 replays the binary comparisons below on relevant pull requests or manual
 dispatch. It checks the pinned wheel, executable, three binary RPMs and
 packaged notice. It extracts selected members to memory without running
