@@ -13,7 +13,7 @@ export interface Ref<T> {
 }
 type KeysOfEvery<T> = T extends unknown ? keyof T : never;
 type ValueAt<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
-export type CheckFields<T> = { readonly [K in keyof T]-?: T[K] & CheckFields<T[K]> };
+export type CheckFields<T> = T & { readonly [K in KeysOfEvery<T>]-?: CheckFields<Exclude<ValueAt<T, K>, undefined>> };
 export type Terms<T> = [T] extends [Date | bigint | string | number | boolean | null | undefined | readonly unknown[]]
   ? Ref<T>
   : [T] extends [object]

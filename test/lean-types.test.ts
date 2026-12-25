@@ -155,3 +155,12 @@ it("accepts a rule on a required field of a generic schema", () => {
   expect(one(schema).parse(value).success).toBe(false);
   expect(many(schema).parse([value]).success).toBe(false);
 });
+
+it("accepts generic numbers and fields declared by one variant", () => {
+  const positive = <T extends number>(schema: c.Schema<T>) => c.pipe(schema, c.check<number>(x => c.gt(x, 0)));
+  expect(positive(c.int()).parse(0).success).toBe(false);
+  const Either = c.variants("kind", { a: c.object({ n: c.int() }), b: c.object({ foo: c.int() }) });
+  const checked = c.pipe(Either, c.check<{ kind: string; n?: number }>(self => c.gt(self.n, 0)));
+  expect(checked.parse({ kind: "a", n: 0 }).success).toBe(false);
+  expect(checked.parse({ kind: "b", foo: 1 }).success).toBe(true);
+});
