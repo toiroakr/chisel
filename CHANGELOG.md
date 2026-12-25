@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.15
+
+### Patch Changes
+
+- 1997a8f: Report invalid nonempty Manyan and Z3 caches before downloading a replacement. This keeps the recovery instructions available offline and leaves the existing files untouched.
+
 ## 0.9.14
 
 ### Patch Changes
