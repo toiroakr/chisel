@@ -14,7 +14,10 @@ curl() {
     *) return 2 ;;
   esac
   [[ "$*" == *"--max-time 12 "* ]] || return 3
-  [[ "$*" == *"--retry 2 "* || "$*" == *"--retry 1 "* ]] || return 3
+  case "$source" in
+    primary) [[ "$*" == *"--retry 2 --retry-max-time 27 "* ]] || return 3 ;;
+    blob) [[ "$*" == *"--retry 1 --retry-max-time 13 "* ]] || return 3 ;;
+  esac
   echo "$source" >> "$trace"
   printf '%s' "$value" > "${!#}"
   [[ "$value" != unavailable ]]
