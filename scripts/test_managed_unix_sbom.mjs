@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { archiveComparison, document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { archiveComparison, document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate, verifyZ3Ranges, z3ObjectComparison } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
@@ -389,6 +389,43 @@ test("static evidence requires defined nonempty functions inside file-backed exe
   }
 });
 
+test("Linux Z3 comparisons check section bytes and every named ELF address", () => {
+  const binary = Buffer.from("abc");
+  const range = { function: "_start", address: 4096, offset: 0, size: 2, sha256: sha("ab") };
+  const section = { section: ".init", address: 4098, offset: 2, size: 1, sha256: sha("c") };
+  const { function: name, ...fields } = range;
+  const functions = [{ name, ...fields }];
+  const report = { ranges: [range, section] };
+  assert.equal(verifyZ3Ranges(binary, functions, report), report);
+  assert.throws(() => verifyZ3Ranges(Buffer.from("abd"), functions, report), /comparison bytes/);
+  for (const ranges of [[section], [range, range], [{ ...range, address: 4097 }], [{ ...range, function: "other" }]]) {
+    assert.throws(() => verifyZ3Ranges(binary, functions, { ranges }), /ELF functions/);
+  }
+});
+
+test("Linux Z3 comparisons bind the CLI, wheel, notice and every relocated range", async () => {
+  const bytes = await readFile(new URL("./z3-linux-runtime-evidence.json", import.meta.url));
+  for (const [arch, expected] of [["x64", [11, 431, 21]], ["arm64", [13, 480, 36]]]) {
+    const report = JSON.parse(bytes)[arch];
+    const notices = arch === "x64" ? linuxX64Z3Notices : linuxArmZ3Notices;
+    const info = { arch, binarySha256: report.binarySha256, archiveSha256: report.wheelSha256, ...notices };
+    const evidence = z3ObjectComparison(info, bytes);
+    const { ranges } = evidence;
+    assert.deepEqual([ranges.length, ranges.reduce((n, r) => n + r.size, 0),
+      ranges.reduce((n, r) => n + r.fixes.length, 0)], expected);
+    const [scope, record] = observationComment({ z3ObjectComparison: evidence }).split(" Observation: ");
+    assert.match(scope, /Historical build inputs are unknown/);
+    assert.deepEqual(JSON.parse(record).z3ObjectComparison, report);
+    for (const field of ["binarySha256", "archiveSha256", "arch"]) {
+      assert.throws(() => z3ObjectComparison({ ...info, [field]: "0".repeat(64) }, bytes), /different inputs/);
+    }
+    assert.throws(() => z3ObjectComparison({ ...info, packagedNoticeSha256: {} }, bytes), /different inputs/);
+    const changed = Buffer.from(bytes.toString().replace(ranges.at(-1).sha256, "0".repeat(64)));
+    assert.throws(() => z3ObjectComparison(info, changed), /Review changed/);
+  }
+  assert.doesNotMatch(observationComment({}), /Linux Z3 object comparison/);
+});
+
 test("Linux Manyan archive comparisons are bound to both exact inputs and the full report", async () => {
   const bytes = await readFile(new URL("./manyan-linux-runtime-evidence.json", import.meta.url));
   const pins = JSON.parse(bytes);
@@ -442,7 +479,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

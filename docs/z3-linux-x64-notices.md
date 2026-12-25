@@ -29,8 +29,9 @@ Omit `--fetch` to repeat the comparison offline. Expect 11 ranges covering
 431 bytes and 21 relocations, including three relaxed loads. For each of
 the six functions, compare the name, address, offset, size and digest
 with the corresponding `unattributedFunctions` record in the managed
-Unix SPDX observation. The comparison report is separate from that
-observation. The source RPM review below remains a separate manual step.
+Unix SPDX observation. Compare the entire report before adding the
+workflow commit with `z3ObjectComparison` in that observation.
+The source RPM review below remains a separate manual step.
 
 Check the binary RPMs against the respective BaseOS and AppStream
 primary metadata. Extract the objects without installing either RPM.

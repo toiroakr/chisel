@@ -83,12 +83,28 @@ and high PC, using the range list for `lse-init.c`. The workflow pins this
 manual mapping to the exact executable and recalculates the function
 ranges from its symbol table. It does not parse DWARF during signing.
 
-On x64, six defined functions totaling 225 bytes appear only under
+On x64, six defined functions totaling 225 bytes remain under
 `unattributedFunctions` in the document observation. The executable lacks
 equivalent compilation-unit evidence. A separate [comparison](z3-linux-x64-notices.md)
-reproduced all 225 bytes using AlmaLinux objects. Neither architecture establishes
-the full list of linked sources, exact runtime package versions, source
-revisions or license exceptions.
+reproduced all 225 bytes using AlmaLinux objects.
+
+The `z3ObjectComparison` field records the object hashes, relocations and
+matched ranges from [run 51762894303](https://github.com/toiroakr/chisel/actions/runs/51762894303).
+It includes the functions above and additional startup and finalization sections.
+
+| Comparison inputs | Ranges | Bytes | Relocations |
+| --- | ---: | ---: | ---: |
+| [AlmaLinux x64](z3-linux-x64-notices.md) | 11 | 431 | 21 |
+| [Arm GNU Toolchain](z3-linux-arm64-notices.md) | 13 | 480 | 36 |
+
+The read-only Linux workflow compares a fresh replay with the
+[reviewed records](../scripts/z3-linux-runtime-evidence.json). Observation
+and signing read the pinned records from their own checkout. Both verify
+the wheel, executable and packaged runtime notice digests, hash each byte
+range and check the named functions against ELF symbols. The object
+comparison adds no static dependency relationships. Neither architecture
+establishes the full list of linked sources, historical package versions,
+source revisions or license exceptions.
 
 ## macOS external runtime symbols
 

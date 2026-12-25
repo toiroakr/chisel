@@ -83,8 +83,9 @@ from the startup directory above. Resolve the empty clone table to
 `__TMC_END__`, BSS to `completed.0` and the local call to `call_weak_fn`.
 Use the GOT slots for the ITM and profiling hooks, and the PLT stub
 for the branch to `__gmon_start__`. The 19 relocations reproduced
-228 additional bytes, including all of .init and .fini. This comparison
-is separate from the seven function ranges in the signed observation.
+228 additional bytes, including all of .init and .fini. The signed
+`z3ObjectComparison` observation includes these ranges alongside the
+seven functions. Only the functions have the reviewed DWARF mapping.
 
 ## Source references
 
