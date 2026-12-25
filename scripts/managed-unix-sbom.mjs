@@ -14,7 +14,7 @@ const hash = (bytes, algorithm = "sha256") => createHash(algorithm).update(bytes
 const platforms = ["linux", "darwin"];
 const arches = ["x64", "arm64"];
 const solvers = ["manyan", "z3"];
-const scope = "Observed exact managed executable, verified upstream archive identity, cached and packaged notices, declared dynamic loader imports, and selected evidence of static runtime code in reviewed Linux Manyan executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
+const scope = "Observed exact managed executable, verified upstream archive identity, cached and packaged notices, declared dynamic loader imports, and selected evidence of runtime code in reviewed Linux executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
 
 // Keep independent audit pins. The Unix Z3 cache uses the consolidated
 // source notice, which includes the upstream license. Its separate MIT copy
@@ -218,6 +218,25 @@ export function elfRuntimeSymbols(buf, arch, names) {
       Array.from({ length: phCount }, (_, i) => buf.readUInt32LE(ph + 56 * i)).some(type => type === 2 || type === 3)) {
     throw new Error("Expected static ELF");
   }
+  const { comments, functions } = definedFunctions(buf, names);
+  if (comments.length !== 1) throw new Error("Unexpected ELF compiler comment");
+  return { compiler: comments[0], functions: functions.map(({ name, size }) => ({ name, size })) };
+}
+
+export function elfFunctionRanges(buf, arch, names) {
+  imports(buf, "linux", arch);
+  return definedFunctions(buf, names).functions;
+}
+
+function definedFunctions(buf, names) {
+  const loads = [];
+  const ph = U64(buf, 32), phCount = buf.readUInt16LE(56);
+  for (let i = 0; i < phCount; ++i) {
+    const at = ph + i * 56;
+    if (buf.readUInt32LE(at) !== 1) continue;
+    loads.push({ address: U64(buf, at + 16), offset: U64(buf, at + 8), size: U64(buf, at + 32),
+      memory: U64(buf, at + 40), executable: (buf.readUInt32LE(at + 4) & 1) !== 0 });
+  }
   const start = U64(buf, 40), stride = buf.readUInt16LE(58), count = buf.readUInt16LE(60), namesIndex = buf.readUInt16LE(62);
   if (stride !== 64 || !count || namesIndex === 0 || namesIndex >= count) throw new Error("Unexpected ELF section table");
   bounded(buf, start, stride * count);
@@ -238,8 +257,13 @@ export function elfRuntimeSymbols(buf, arch, names) {
   const tables = sections.filter(s => s.type === 2);
   if (comments.length !== 1 || comments[0].type !== 1 || tables.length !== 1) throw new Error("Missing/duplicate ELF runtime evidence sections");
   const comment = comments[0];
-  const compiler = cString(buf, comment.offset, comment.size);
-  if (comment.size !== Buffer.byteLength(compiler) + 1) throw new Error("Unexpected ELF compiler comment");
+  const compilers = [];
+  bounded(buf, comment.offset, comment.size);
+  for (let off = 0; off < comment.size;) {
+    const text = cString(buf, comment.offset + off, comment.size - off);
+    compilers.push(text);
+    off += text.length + 1;
+  }
   const table = tables[0];
   if (table.entry !== 24 || !table.size || table.size % table.entry || table.link >= count) throw new Error("Invalid ELF symbol table");
   bounded(buf, table.offset, table.size);
@@ -257,11 +281,61 @@ export function elfRuntimeSymbols(buf, arch, names) {
         address - section.address > section.size || size > section.size - (address - section.address)) continue;
     bounded(buf, section.offset, section.size);
     if (found.has(name)) throw new Error("Ambiguous ELF runtime function " + name);
-    found.set(name, size);
+    const offset = section.offset + (address - section.address);
+    const matching = loads.filter(l => l.memory && l.address - address < size && address - l.address < l.memory);
+    const [load] = matching;
+    if (matching.length !== 1 || !load.executable || address < load.address || load.size > load.memory ||
+        offset - load.offset !== address - load.address || address - load.address > load.size - size) {
+      throw new Error("Unexpected ELF load segment for " + name);
+    }
+    found.set(name, { name, address, offset, size, sha256: hash(buf.subarray(offset, offset + size)) });
   }
   if (names.some(n => !found.has(n))) throw new Error("Missing defined ELF runtime functions");
-  return { compiler, functions: names.map(name => ({ name, size: found.get(name) })) };
+  return { comments: compilers, functions: names.map(name => found.get(name)) };
 }
+
+const linuxZ3 = {
+  x64: {
+    binary: "da6ff4e0768c4deb4fff02b9feb77d7f0a300fcef85dccb96dff896330e874fa",
+    archive: "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060",
+    ranges: "5ad58950c06f9c743bb998f27f64aac9b00e7b6da4e85d103b775899a3de83f8",
+  },
+  arm64: {
+    binary: "61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a",
+    archive: "c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4",
+    ranges: "bd7a87b6141912aea48579fa0d5709858a907901208b53741c9e4f7430781c1f",
+  },
+};
+const glibcSources = {
+  _start: "sysdeps/aarch64/start.S",
+  _dl_relocate_static_pie: "csu/static-reloc.c",
+  __pthread_atfork: "sysdeps/pthread/pthread_atfork.c",
+};
+const libgccSources = {
+  init_have_lse_atomics: "libgcc/config/aarch64/lse-init.c",
+  __aarch64_ldadd4_rel: "libgcc/config/aarch64/lse.S",
+  __aarch64_swp1_acq_rel: "libgcc/config/aarch64/lse.S",
+  __aarch64_ldadd4_acq_rel: "libgcc/config/aarch64/lse.S",
+};
+
+function z3Evidence(binary, info) {
+  const pin = linuxZ3[info.arch];
+  if (info.version !== "5.5.0" || info.binarySha256 !== pin.binary || info.archiveSha256 !== pin.archive) {
+    throw new Error("Review new Linux Z3 runtime evidence");
+  }
+  const helpers = info.arch === "arm64"
+    ? Object.keys(libgccSources) : ["__libc_csu_init", "__libc_csu_fini", "__cxa_call_terminate"];
+  const names = [...Object.keys(glibcSources), ...helpers];
+  const functions = elfFunctionRanges(binary, info.arch, names);
+  if (hash(JSON.stringify(functions)) !== pin.ranges) throw new Error("Unexpected Linux Z3 runtime ranges");
+  if (info.arch === "x64") return { staticRuntime: [], unattributedFunctions: functions };
+  // Only the pinned ARM64 executable has the reviewed DWARF compilation-unit ranges.
+  const staticRuntime = Object.entries({ glibc: glibcSources, libgcc: libgccSources }).map(([name, sources]) => ({
+    name, functions: functions.filter(f => Object.hasOwn(sources, f.name)).map(f => ({ ...f, source: sources[f.name] })),
+  }));
+  return { staticRuntime };
+}
+
 export function archiveComparison(info, bytes) {
   if (hash(bytes) !== "115ebac48875cfb8c9fd128bcb67c7c3ef8c1f9e53d39098bbf34439930ccb53") {
     throw new Error("Review changed Linux Manyan archive comparison");
@@ -312,8 +386,9 @@ export function document(binary, info, commit, created) {
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
   checkNotices(solver, platform, info);
   const observed = imports(binary, platform, arch);
-  const staticRuntime = selectedStaticRuntime(binary, info);
-  const comparison = staticRuntime.length
+  const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
+    ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
+  const comparison = solver === "manyan" && staticRuntime.length
     ? archiveComparison(info, readFileSync(new URL("./manyan-linux-runtime-evidence.json", import.meta.url)))
     : undefined;
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
@@ -335,8 +410,9 @@ export function document(binary, info, commit, created) {
     }
   }
   for (const [index, evidence] of staticRuntime.entries()) {
+    const basis = solver === "z3" ? "reviewed DWARF compilation-unit ranges" : "static upstream build log";
     const runtime = pkg(`SPDXRef-static-runtime-${index}`, evidence.name,
-      "Selected defined executable function evidence and static upstream build log; not exhaustive or exact source/package/license attribution. " + JSON.stringify(evidence));
+      `Selected defined executable function evidence and ${basis}; not exhaustive or exact source/package/license attribution. ` + JSON.stringify(evidence));
     packages.push(runtime);
     relationships.push({ spdxElementId: root.SPDXID, relationshipType: "STATIC_LINK", relatedSpdxElement: runtime.SPDXID });
   }
@@ -348,7 +424,7 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: observationComment({ ...info, ...observed, staticRuntime, ubuntuArchiveComparison: comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions, ubuntuArchiveComparison: comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
