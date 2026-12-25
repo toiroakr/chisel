@@ -28,6 +28,7 @@ ARCHIVES = {
     "libemcc-legacysjlj.a": (10164, "f8a72c42a45bf94920aed12441cd6e9c53b9c8d8a97bbeb287bac91407578487", 7, 5, 3),
     "libstubs.a": (20964, "8d69e289dc147e4029403f4b313726e4dac71ceca7d8a00707685014ecaff4f0", 2, 2, 2),
 }
+ATTRIBUTION_DIGEST = "9369802f6e7c3d0f6deffeaa2e3c03e8cb8941e0a9f49367aa696fe6070459b1"
 MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
 INVENTORIES = {
     "manyan-wasm-runtime-members.json": (136741, "3bc2269d7993bf2aa4c19d4d6c53aaa550c7fce02b17c9c8d10ff885ced624f2"),
@@ -129,6 +130,44 @@ def checked_inventory(directory, notice=NOTICE_PATH):
     headers = checked_headers(strict_json(blobs["manyan-wasm-observed-headers.json"]))
     js = strict_json(blobs["manyan-wasm-observed-js.json"])
     return members, headers, js, checked_file(notice, NOTICE_PIN)
+
+
+def attribution_blocks(notices):
+    marker = b"===== Observed source/header/JS attribution comment blocks =====\n\n"
+    if notices.count(marker) != 1:
+        raise ValueError("Missing or ambiguous attribution section")
+    section = notices.split(marker)[1]
+    if not section.startswith(b"SHA256 ") or not section.endswith(b"\n"):
+        raise ValueError("Malformed attribution section")
+    blocks = {}
+    digests = set()
+    bindings = []
+    for group in section.removeprefix(b"SHA256 ").removesuffix(b"\n").split(b"\n\nSHA256 "):
+        match = re.match(rb"([0-9a-f]{64}); ([1-9][0-9]*) bytes; paths:\n((?:  [^\n]+\n)+)", group)
+        if not match:
+            raise ValueError("Invalid attribution record")
+        digest, size, paths = match.groups()
+        block = group[match.end():]
+        if digest in digests or fingerprint(block) != (int(size), digest.decode()):
+            raise ValueError("Duplicate or incorrect attribution block")
+        digests.add(digest)
+        for line in paths.splitlines():
+            path = line[2:].decode()
+            if path in blocks:
+                raise ValueError(f"Repeated attribution path: {path}")
+            blocks[path] = block
+            bindings.append(digest + b" " + line[2:] + b"\n")
+    if hashlib.sha256(b"".join(sorted(bindings))).hexdigest() != ATTRIBUTION_DIGEST:
+        raise ValueError("Attribution paths or block assignments changed")
+    return blocks
+
+
+def verify_attribution_blocks(blocks, sources):
+    for path, block in blocks.items():
+        if path not in sources or block not in sources[path]:
+            raise ValueError(f"Attribution absent from observed source: {path}")
+    print(f"Verified {len(set(blocks.values()))} attribution groups across {len(blocks)} observed paths.")
+
 
 def upstream_files(members, headers, js):
     pins = {name: pin for name, pin in SDK_FILES.items()
@@ -337,6 +376,7 @@ def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PAT
         if len(objects)!=pin[2]:
             raise ValueError("Unexpected full archive member count")
         inventories[name]=objects
+    sources = {}
     actual_headers=set()
     actual_nonzero=set()
     with tempfile.TemporaryDirectory(prefix="manyan-dwarf-") as tmp:
@@ -345,7 +385,7 @@ def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PAT
             member=inventories[r["archive"]][r["member"]]
             if fingerprint(member)!=(r["memberSize"],r["memberSha256"]):
                 raise ValueError("Wrong exact selected object bytes")
-            checked_file(safe_path(sdk,r["source"]),(r["sourceSize"],r["sourceSha256"]))
+            sources[r["source"]] = checked_file(safe_path(sdk,r["source"]),(r["sourceSize"],r["sourceSha256"]))
             path.write_bytes(member)
             dump=subprocess.run([str(dwarf),"--debug-info","--debug-line",str(path)],
                 check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20).stdout.decode("utf-8")
@@ -362,7 +402,7 @@ def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PAT
         raise ValueError("Actual header line-file membership changed")
     for h in headers:
         p=resolve_observed_path(emsdk,manyan,h["path"])
-        checked_file(p,(h["size"],h["sha256"]))
+        sources[h["path"]] = checked_file(p,(h["size"],h["sha256"]))
         for candidate in h.get("byteMatchingSourcePaths",[]):
             checked_file(safe_path(sdk,candidate),(h["size"],h["sha256"]))
     for name in SOURCE_TUS:
@@ -371,8 +411,10 @@ def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PAT
             raise ValueError(f"Direct dependency-only observation changed: {name}")
     for j in js:
         data=checked_file(safe_path(sdk,j["path"]),(j["size"],j["sha256"]))
+        sources[j["path"]] = data
         if not j["anchors"] or any(k.encode() not in data or k.encode() not in glue_data for k in j["anchors"]):
             raise ValueError("Generated JS source anchor differs")
+    verify_attribution_blocks(attribution_blocks(notices), sources)
     print(f"Verified {len(selected)} selected objects, {len(headers)} observed header paths, {len(js)} generated-JS source candidates; exact notice corpus.")
 
 if __name__=="__main__":

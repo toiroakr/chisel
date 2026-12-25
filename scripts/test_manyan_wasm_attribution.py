@@ -335,6 +335,38 @@ class UpstreamSourceTests(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [archive])
 
 
+class NoticeAttributionTests(unittest.TestCase):
+    def test_exact_groups_and_independent_path_bindings(self):
+        raw = audit.NOTICE_PATH.read_bytes()
+        blocks = audit.attribution_blocks(raw)
+        self.assertEqual(len(blocks), 118)
+        self.assertEqual(len(set(blocks.values())), 90)
+        first = b"/emsdk/upstream/lib/clang/24/include/__stdarg___gnuc_va_list.h"
+        other = b"/emsdk/upstream/lib/clang/24/include/__stdarg___va_copy.h"
+        self.assertTrue(blocks[first.decode()].startswith(b"/*===---- __stdarg___gnuc_va_list.h "))
+        self.assertIn(b"Doug Lea", blocks["system/lib/dlmalloc.c"])
+        for case in (
+            raw.replace(first, other),
+            raw.replace(first, b"SWAP").replace(other, first).replace(b"SWAP", other),
+            raw.replace(first, first + b"\n  " + first),
+            raw.replace(first, first + b".bak"),
+            raw.replace(b"370 bytes; paths:", b"369 bytes; paths:", 1),
+            raw.replace(b"/*===---- __stdarg___gnuc_va_list", b"/*===---- __stdarg___gnuc_va_lists", 1),
+            raw[:raw.rindex(b"\n\nSHA256 ")] + b"\n",
+            raw + b"unreviewed\n",
+        ):
+            with self.assertRaises(ValueError):
+                audit.attribution_blocks(case)
+
+    def test_each_named_file_must_contain_the_block(self):
+        sources = {"a": b"/* shared */", "b": b"start /* shared */", "c": b"unrelated"}
+        blocks = {"a": b"/* shared */", "b": b"/* shared */"}
+        audit.verify_attribution_blocks(blocks, sources)
+        for changed in ({"a": sources["a"]}, {**sources, "b": b"/* changed */"}):
+            with self.assertRaisesRegex(ValueError, r"^Attribution absent from observed source: b\Z"):
+                audit.verify_attribution_blocks(blocks, changed)
+
+
 class AuditTests(unittest.TestCase):
     def test_attribution_command_and_failure_diagnostics(self):
         repo = Path(__file__).resolve().parents[1]

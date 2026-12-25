@@ -148,7 +148,19 @@ paragraph, not the unrelated design discussion. The corpus includes Sun
 Microsystems math, Arm MIT math/data, Lynn Ochs smoothsort, Ville Laurikari
 TRE sources and header (two-clause BSD), LLVM Apache-2.0 with LLVM
 exceptions, Emscripten MIT/NCSA, the allocator CC0 origin and WASI CC0 origin.
-No source notice is inferred from a basename alone.
+The verifier compares each of the 90 blocks with the bytes of every
+listed source, header or JS file. It uses the files already checked against
+the inventories, including the 19 Clang resource headers in the SDK. It
+never opens a path from the notice text. For dlmalloc the comparison covers
+only the excerpt above.
+
+The separate SHA-256 pin covers all 118 assignments. To reproduce it,
+write one line per path containing the block's lowercase SHA-256, one
+space, the exact UTF-8 path and LF. Sort the lines by byte value and hash
+their concatenation. Reordering groups preserves these assignments.
+Dropping a path or moving it to another group changes the digest even
+if the package notice pin is updated. This checks the reviewed assignments
+and cannot detect an attribution that was never inventoried.
 
 The standalone verifier compares all archive/member/source/header/JS
 hashes, exact trace/map lists (independent fixed fingerprint), actual
