@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 type Solver = "Z3" | "Manyan";
@@ -106,4 +106,11 @@ export async function ensureNotices(solver: Solver, directory: string, pins: rea
     const recovery = absent.map(pin => `${pin.cacheName} from ${pin.source} (SHA-256 ${pin.sha256})`).join("; ");
     throw new Error(`Cannot migrate verified ${solver} cache at ${directory}; a writable directory and hard-link support are required for automatic migration. Stop Chisel and prepopulate missing notices with the exact packaged files: ${recovery}. Or prepare on a writable hard-link-capable filesystem. Keep the verified executable.`, { cause: error });
   } finally { if (stage !== undefined) await rm(stage, { recursive: true, force: true }); }
+}
+
+export async function ensureExecutableMode(binary: string): Promise<void> {
+  // Even chmod with the existing mode can invalidate a running advisory check's ctime snapshot.
+  if (process.platform === "win32" || ((await stat(binary)).mode & 0o7777) !== 0o755) {
+    await chmod(binary, 0o755);
+  }
 }

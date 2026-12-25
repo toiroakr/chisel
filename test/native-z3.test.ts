@@ -73,7 +73,15 @@ describe("managed native Z3", () => {
       const path = (await prepareZ3(options))!;
       expect(await readFile(path)).toStrictEqual(binary);
       expect(hash(await readFile(join(dirname(path), "Z3-SOURCE-NOTICES.txt")))).toBe("2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b");
-      if (process.platform !== "win32") expect((await stat(path)).mode & 0o111).toBe(0o111);
+      if (process.platform !== "win32") {
+        expect((await stat(path)).mode & 0o111).toBe(0o111);
+        await chmod(path, 0o600);
+        await prepareZ3(options);
+        const ready = await stat(path, { bigint: true });
+        expect(ready.mode & 0o7777n).toBe(0o755n);
+        await prepareZ3(options);
+        expect((await stat(path, { bigint: true })).ctimeNs).toBe(ready.ctimeNs);
+      }
       expect(await prepareZ3(options)).toBe(path);
       expect(downloads).toBe(1);
       await writeFile(path, "modified");

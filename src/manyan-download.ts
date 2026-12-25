@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { ensureNotices, packagedNotices, reviewedNotices } from "./native-notices.ts";
+import { ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices } from "./native-notices.ts";
 import notices from "./manyan-notices.json" with { type: "json" };
 import windowsManifest from "./manyan-windows.json" with { type: "json" };
 
@@ -135,7 +135,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
     : target.suffix.startsWith("linux-") ? [linuxRuntime] : undefined;
   if (await valid(target, directory)) {
     if (pins) await ensureNotices("Manyan", directory, pins);
-    await chmod(binary, 0o755);
+    await ensureExecutableMode(binary);
     return binary;
   }
   const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 10000));
@@ -154,7 +154,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
     }
     if (!await valid(target, directory)) throw new Error("Manyan cache failed verification after extraction");
     if (pins) await ensureNotices("Manyan", directory, pins);
-    await chmod(binary, 0o755);
+    await ensureExecutableMode(binary);
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
