@@ -142,6 +142,33 @@ JSON array with comma and colon separators. Both replicas must match the
 reviewed summaries. The Zig runtime package in the SPDX document records
 them under `mappedRelocationFreeText`.
 
+## Relocation-free MinGW code
+
+Both Windows builds read the actual `libmingw32.lib` passed to LLD. For a
+selected, unambiguous archive member, the audit matches a function symbol
+at offset zero in an executable `.text` or `.text$…` input section to the
+same member and label in the map. The section definition must agree with
+the header. Each match covers the full nonempty section without COFF
+relocations. The two `misc.obj` members share a basename, so the byte
+comparison excludes them. Their existing selection and source checks remain.
+
+| Target | Matched sections | Bytes | Of which gdtoa |
+| --- | ---: | ---: | ---: |
+| x64 | 7 | 724 | 622 |
+| ARM64 | 7 | 840 | 596 |
+
+The gdtoa matches are `__rshift_D2A` and `__trailz_D2A` in `gmisc.obj`,
+and `__match_D2A` and `__any_on_D2A` in `smisc.obj`. The selected-source
+notice file preserves the corresponding source credit and permission
+blocks. Unmatched sections may still contribute code after linking.
+
+The inventory, each replica's `selected.json` and the SPDX audit comment
+carry `mingwText` rows of member, RVA, length, SHA-256 and sorted aliases.
+The SPDX verifier checks the pinned rows against each map and rehashes
+the disjoint, file-backed executable ranges. The archive comparison takes
+place at build time while the original objects are available. This evidence
+does not establish complete source coverage or redistribution clearance.
+
 ## Direct CRT and Zig runtime evidence
 
 The second fresh hash-pinned build/relink observed the same exact binary
