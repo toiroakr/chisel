@@ -25,7 +25,7 @@ on:
 
 concurrency:
   group: publish-z3-v5.5.0-zig.1
-  cancel-in-progress: false
+  queue: max
 
 permissions: {}
 

@@ -80,6 +80,11 @@ class GuidExclusionTests(unittest.TestCase):
 
 
 class PublicationWorkflowTests(unittest.TestCase):
+    def test_pending_candidate_runs_keep_their_place_in_the_tag_queue(self):
+        workflow = pathlib.Path(__file__).parents[1] / ".github/workflows/publish-z3-windows.yml"
+        policy = workflow.read_text().split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(policy.splitlines(), ["  group: publish-z3-v5.5.0-zig.1", "  queue: max"])
+
     def test_main_push_refreshes_candidate_when_a_shipped_notice_changes(self):
         root = pathlib.Path(__file__).parents[1]
         workflow = (root / ".github/workflows/publish-z3-windows.yml").read_text()
