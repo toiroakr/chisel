@@ -178,11 +178,18 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
   }
   const external = buf.readUInt32LE(dysymtab + 16), defined = buf.readUInt32LE(dysymtab + 20);
   if (fixups && external + defined !== first) throw new Error("Invalid Mach-O defined symbol range");
+  if (fixups && (buf.readUInt32LE(dysymtab + 8) !== 0 || buf.readUInt32LE(dysymtab + 12) !== external)) {
+    throw new Error("Invalid Mach-O local symbol range");
+  }
+  const records = [], addresses = new Set();
   const symbols = [], weakDefinitions = new Set(), seen = new Set();
-  function symbolName(at) {
+  function readName(at) {
     const index = buf.readUInt32LE(at);
     if (!index || index >= size) throw new Error("Invalid Mach-O import name offset");
-    const name = cString(buf, strings + index, size - index);
+    return cString(buf, strings + index, size - index);
+  }
+  function symbolName(at) {
+    const name = readName(at);
     if (seen.has(name)) throw new Error("Duplicate Mach-O import");
     seen.add(name);
     return name;
@@ -191,6 +198,14 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
     const at = start + i * 16, type = buf[at + 4];
     if (i < first) {
       if ((type & 0xef) === 1) throw new Error("Mach-O undefined symbol outside declared range");
+      if (fixups && i < external && (type === 0xe || type === 0x1e) && buf[at + 5] === 1) {
+        const name = readName(at);
+        if (/^__ZNK?St3__1/.test(name)) {
+          const address = buf.readBigUInt64LE(at + 8).toString(16).padStart(16, "0");
+          addresses.add(address);
+          records.push(name + " " + address + "\n");
+        }
+      }
       if (fixups && i >= external && type === 0xf && buf.readUInt16LE(at + 6) === 0x80) {
         if (!buf[at + 5]) throw new Error("Missing Mach-O weak definition section");
         weakDefinitions.add(symbolName(at));
@@ -211,7 +226,13 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
     throw new Error("Invalid Mach-O chained fixups range");
   }
   const data = buf.subarray(offset, offset + lengthFixups);
-  return { undefinedSymbols: symbols, chainedImports: chainedImports(data, libraries, symbols, weakDefinitions) };
+  const localStdSymbols = {
+    count: records.length,
+    distinctAddresses: addresses.size,
+    taggedNe190102: records.filter(row => row.includes("B8ne190102")).length,
+    sha256: hash(records.sort().join("")),
+  };
+  return { undefinedSymbols: symbols, chainedImports: chainedImports(data, libraries, symbols, weakDefinitions), localStdSymbols };
 }
 
 function chainedImports(data, libraries, symbols, weakDefinitions) {
@@ -646,6 +667,16 @@ async function main() {
     const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length,
       ...await observeNotices(solver, platform, arch, dirname(path)) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    const observed = imports(binary, platform, arch);
+    if (platform === "darwin" && solver === "z3") {
+      const expected = {
+        arm64: { count: 5992, distinctAddresses: 5628, taggedNe190102: 1662,
+          sha256: "2241ab4a8c1fc5d92882ad71b672da8cb9ca4f772cfc9da4248522101c2604ec" },
+        x64: { count: 5988, distinctAddresses: 5745, taggedNe190102: 1662,
+          sha256: "0f0b0216f6be15b23d806a2e1d7497979596a56505d2dd8ca093b04a709fb644" },
+      };
+      if (!isDeepStrictEqual(observed.localStdSymbols, expected[arch])) throw new Error("Unexpected Z3 local std symbols");
+    }
     const sbom = expectedPath
       ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))
       : document(binary, metadata, commit, created);
@@ -653,7 +684,7 @@ async function main() {
     await mkdir(join(out, "subject"));
     await writeFile(join(out, "subject", info.executable), binary, { flag: "wx", mode: 0o600 });
     await writeFile(join(out, "sbom.spdx.json"), JSON.stringify(sbom, null, 2) + "\n", { flag: "wx" });
-    console.log(JSON.stringify({ ...metadata, imports: imports(binary, platform, arch) }));
+    console.log(JSON.stringify({ ...metadata, imports: observed }));
   } finally { await rm(cache, { recursive: true, force: true }); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
