@@ -4,6 +4,7 @@ import urllib.error
 import importlib.util
 import json
 import pathlib
+import struct
 import tempfile
 import subprocess
 import unittest
@@ -128,6 +129,69 @@ class MathTableTests(unittest.TestCase):
         (root / "compiler_rt/rem_pio2_large.zig").write_text("const init_jk = [_]i32{ 3, 4, 4, 6 };")
         with self.assertRaisesRegex(RuntimeError, "source"):
             audit.math_tables(root)
+
+
+class ComparisonDataTests(unittest.TestCase):
+    def setUp(self):
+        self.binary = bytearray(0x44000)
+        self.rows = []
+        self.labels = []
+        self.locate = lambda rva, length, code=False: rva - 0x14e600
+        for i, value in enumerate(((0, 0), (0, 1), (-1, 1), (1, 1))):
+            rva = 0x18f898 + i * 16
+            offset = self.locate(rva, 9)
+            self.labels.append((rva, offset, ".rdata"))
+            struct.pack_into("<qB", self.binary, offset, *value)
+        for name, start, sites in (
+            ("__getf2", 0x14e6a0, (0x52, 0x79, 0x82, 0x9f, 0xa6)),
+            ("__cmptf2", 0x14e770, (0x52, 0x84, 0x98, 0xc5, 0xcc)),
+        ):
+            self.rows.append(["obj", "compiler_rt.comparef." + name, 1, ".text", 0,
+                              start, self.locate(start, 1)])
+            for site, slot, reg in zip(sites, (0, 2, 1, 1, 3), (13, 13, 13, 5, 13)):
+                addr = start + site
+                struct.pack_into("<BBBi", self.binary, self.locate(addr, 7),
+                                 0x48, 0x8d, reg, self.labels[slot][0] - addr - 7)
+
+    def verify(self):
+        audit.verify_comparison_data(self.binary, self.rows, self.labels, self.locate)
+
+    def test_checks_nine_bytes_at_each_label_but_excludes_padding(self):
+        for _, offset, _ in self.labels:
+            self.binary[offset + 9] = 0xff
+        self.verify()
+        for _, offset, _ in self.labels:
+            for index in (0, 8):
+                self.binary[offset + index] ^= 1
+                with self.assertRaisesRegex(RuntimeError, "comparison data"):
+                    self.verify()
+                self.binary[offset + index] ^= 1
+
+    def test_rejects_wrong_opcode_register_or_destination_in_either_function(self):
+        for addr in (0x14e6f2, 0x14e83c):
+            for index in (1, 2, 3):
+                offset = self.locate(addr, 7) + index
+                self.binary[offset] ^= 1
+                with self.assertRaisesRegex(RuntimeError, "comparison reference"):
+                    self.verify()
+                self.binary[offset] ^= 1
+
+    def test_rejects_duplicate_or_displaced_function_label(self):
+        self.rows.append(self.rows[0])
+        with self.assertRaisesRegex(RuntimeError, "comparison function"):
+            self.verify()
+        self.rows.pop()
+        self.rows[1][5] += 1
+        with self.assertRaisesRegex(RuntimeError, "comparison function"):
+            self.verify()
+
+    def test_rejects_missing_or_misplaced_data(self):
+        self.labels[0] = (*self.labels[0][:2], ".text")
+        with self.assertRaisesRegex(RuntimeError, "comparison data"):
+            self.verify()
+        self.labels.pop()
+        with self.assertRaisesRegex(RuntimeError, "comparison data"):
+            self.verify()
 
 
 class LinkAuditTests(unittest.TestCase):

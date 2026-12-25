@@ -283,10 +283,28 @@ and two other builds. To reproduce them, pass the pinned wheel's `lib`
 directory, architecture, executable bytes and link map text to
 `verify_math_tables` in `scripts/manyan_link_audit.py`.
 
-Four later x64 labels have no assignment here. The x64 executable also
-contains a second copy of the 16 bytes encoding 0.5 and −0.5. Matching
-data at a mapped address does not identify a unique source or establish
-all notice obligations.
+### x64 comparison data
+
+The remaining four anonymous x64 labels are targets of RIP-relative
+`lea` instructions in the code mapped to `compiler_rt.comparef.__getf2`
+(RVA `0x14e6a0`) and `compiler_rt.comparef.__cmptf2` (RVA `0x14e770`).
+The link audit checks both function labels, all ten instruction encodings
+and destinations, and the first nine bytes at each destination. The
+offsets below are relative to the respective function labels.
+
+| Target RVA | Signed little-endian i64 | Next byte | `__getf2` offsets | `__cmptf2` offsets |
+| --- | ---: | ---: | --- | --- |
+| `0x18f898` | 0 | 0 | `0x52` | `0x52` |
+| `0x18f8a8` | 0 | 1 | `0x82`, `0x9f` | `0x98`, `0xc5` |
+| `0x18f8b8` | −1 | 1 | `0x79` | `0x84` |
+| `0x18f8c8` | 1 | 1 | `0xa6` | `0xcc` |
+
+These observations are consistent with the optional comparison results
+in the pinned `compiler_rt/comparef.zig`. They leave the bytes between
+the nine-byte ranges unassigned. The x64 executable also contains a second
+copy of the 16 bytes encoding 0.5 and −0.5. Neither the references nor the
+matching math tables establish unique authorship or resolve the remaining
+notice obligations.
 
 ### Header review
 
