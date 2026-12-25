@@ -339,6 +339,16 @@ class NativeSBOM(unittest.TestCase):
                         sbom.generate(candidate, pathlib.Path(tmp) / "invalid", "a" * 40, value)
                     self.assertFalse((pathlib.Path(tmp) / "invalid").exists())
 
+                for arch in pins:
+                    exe = candidate / f"z3-5.5.0-windows-{arch}.exe"
+                    original = exe.read_bytes()
+                    with self.subTest(arch=arch):
+                        exe.write_bytes(original[:-1] + b"!")
+                        seal()
+                        with self.assertRaisesRegex(ValueError, "Candidate size/hash"):
+                            sbom.candidate_hashes(sbom.PUBLISH.verify_checksums(candidate))
+                        exe.write_bytes(original)
+
                 readme.write_bytes(readme.read_bytes() + b"!")
                 seal()
                 sbom.PUBLISH.verify_checksums(candidate)

@@ -111,7 +111,12 @@ def candidate_hashes(files):
     verify_notice_assets(files, NOTICES.NOTICES)
     if files["README-licenses.md"].read_bytes() != (ROOT.parent / "licenses/README.md").read_bytes():
         raise ValueError("Candidate README-licenses.md differs from the source checkout")
-    return {name: sha(path.read_bytes()) for name, path in files.items()}
+    assets = {name: sha(path.read_bytes()) for name, path in files.items()}
+    for arch, pin in BUILD.PINNED.items():
+        name = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
+        if (files[name].stat().st_size, assets[name]) != pin:
+            raise ValueError(f"Candidate size/hash differs from independently verified build: {name}")
+    return assets
 
 
 def document(data, arch, imports, commit, created, requirements_digest, *, candidate_assets=None):
