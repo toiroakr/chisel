@@ -10,8 +10,8 @@ for a comparison against AlmaLinux 8.10 objects.
 
 The [read-only workflow](../.github/workflows/z3-linux-runtime.yml)
 replays the binary comparisons below on relevant pull requests or manual
-dispatch. It checks the pinned wheel, executable, three binary RPMs and
-packaged notice. It extracts selected members to memory without running
+dispatch. It checks the pinned wheel, executable, three binary RPMs, two source RPMs
+and packaged notice. It extracts selected members to memory without running
 the CLI or installing any RPM. The JSON artifact records the source commit,
 input hashes, addresses, offsets, relocation fields and resulting digests.
 It contains no executable bytes.
@@ -31,7 +31,20 @@ the six functions, compare the name, address, offset, size and digest
 with the corresponding `unattributedFunctions` record in the managed
 Unix SPDX observation. Compare the entire report before adding the
 workflow commit with `z3ObjectComparison` in that observation.
-The source RPM review below remains a separate manual step.
+The x64 command also replays the source comparison before emitting the
+same object report. An existing offline cache needs one run with
+`--fetch` to obtain `glibc.src.rpm` and `gcc.src.rpm`.
+
+The comparison reconstructs all 13 sections of the supplement. It reads
+seven leading glibc comments, the GCC startup comment, both C++ preambles
+and the three complete license texts. The source of the nonshared C++
+wrapper is the new-file hunk for `libstdc++-v3/src/nonshared17/eh_call.cc`
+in `gcc14-libstdc++-compat.patch`. The check requires its include of
+`../../libsupc++/eh_call.cc` and reads the included file from the GCC
+tarball. It compares the two source URLs and ordered section bytes with
+the packaged supplement. The audit does not install packages or run RPM
+specs, patches or extracted code. It cannot establish which distribution
+patches were applied in the original build.
 
 Check the binary RPMs against the respective BaseOS and AppStream
 primary metadata. Extract the objects without installing either RPM.
