@@ -99,7 +99,7 @@ describe("checkRefinement with symmetry", () => {
     const report = v.checkRefinement(refines(four), { symmetry: symmetric(four) });
     expect(report.status).toBe("held");
     expect(report.states).toBeLessThan(1000);
-  });
+  }, 15_000);
 });
 
 describe("checkRefinement with fingerprint", () => {

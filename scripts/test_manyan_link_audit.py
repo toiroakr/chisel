@@ -90,14 +90,34 @@ class SourceDataTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
         numbers = ",".join(str(n) for n in range(256))
         self.hd.write_text("#else\n unsigned char hexdig[256] = {" + numbers + "};\n#endif\n")
-        self.merr.write_text("\n".join(f'type = "{i}";' for i in range(7)) + '\nfprintf(stderr, "err\\n");')
+        names = ["_DOMAIN", "_SING", "_OVERFLOW", "_PLOSS", "_TLOSS", "_UNDERFLOW"]
+        self.merr.write_text("\n".join(f'case {name}: type = "{i}";' for i, name in enumerate(names)) +
+                             '\ndefault: type = "6";\nfprintf(stderr, "err\\n");')
+        self.math = self.root / "libc/include/any-windows-any/math.h"
+        self.math.parent.mkdir(parents=True)
+        self.math.write_text("\n".join(f"#define {names[i]} {n}" for n, i in enumerate([0, 1, 2, 5, 4, 3], 1)))
+        header = patch.object(audit, "MATH_HEADER_SHA256", hashlib.sha256(self.math.read_bytes()).hexdigest())
+        header.start()
+        self.addCleanup(header.stop)
+        self.strtodg = self.hd.with_name("strtodg.c")
+        self.strtodg.write_text("static const int\nfivesbits[] = {" + ",".join(map(str, range(23))) +
+                                '};\nmatch(&s,"nf"); match(&s,"inity"); match(&s, "an");')
+        self.binary = bytearray(256)
+        struct.pack_into("<I", self.binary, 60, 64)
+        struct.pack_into("<H", self.binary, 88, 0x20b)
+        struct.pack_into("<Q", self.binary, 112, 0x140000000)
 
-        def row(member, section, data):
-            return [member, section, 0, len(data), 0, hashlib.sha256(data).hexdigest()]
+        def row(member, section, data, rva=0):
+            return [member, section, rva, len(data), 0, hashlib.sha256(data).hexdigest()]
 
         self.rows = [row("hd_init.obj", ".data$__hexdig_D2A", bytes(range(256)))]
-        messages = [f"{i}\0".encode() for i in range(7)] + [b"err\n\0", bytes(24)]
-        self.rows.extend(row("merr.obj", ".rdata", data) for data in messages)
+        messages = [f"{i}\0".encode() for i in range(7)] + [b"err\n\0", struct.pack("<6i", -20, -18, -16, -10, -12, -14)]
+        for addr, data in zip([80, 82, 84, 86, 88, 90, 92, 94, 100], messages):
+            self.rows.append(row("merr.obj", ".rdata", data, addr))
+        self.rows.extend(row("strtodg.obj", ".rdata", data) for data in (bytes(8), b"nf\0", b"inity\0", b"an\0"))
+        self.rows.append(row("strtodg.obj", ".rdata$fivesbits", struct.pack("<23i", *range(23))))
+        for name, addr in [("bigtens", 300), ("tens", 400), ("tinytens", 350)]:
+            self.rows.append(row("strtodg.obj", f".rdata$.refptr.__{name}_D2A", struct.pack("<Q", 0x140000000 + addr)))
         self.misc = self.hd.with_name("misc.c")
         source = ["static int p05[3] = { 5, 25, 125 };"]
         self.rows.append(row("misc.obj", ".rdata$__pow5mult_D2A.p05", struct.pack("<3i", 5, 25, 125)))
@@ -106,8 +126,40 @@ class SourceDataTests(unittest.TestCase):
             values = ", ".join(f"1e{n}" for n in powers)
             source.append(f"const double\n{name}[] = {{ {values} }};")
             data = b"".join(struct.pack("<d", float(f"1e{n}")) for n in powers)
-            self.rows.append(row("misc.obj", f".rdata$__{name}_D2A", data))
+            address = {"bigtens": 300, "tinytens": 350, "tens": 400}[name]
+            self.rows.append(row("misc.obj", f".rdata$__{name}_D2A", data, address))
         self.misc.write_text("\n".join(source))
+
+    def verify(self, arch, rows):
+        if arch == "x64":
+            rows = rows + [["strtodg.obj", ".rdata", 700, 184, 0, hashlib.sha256(bytes(184)).hexdigest()]]
+        audit.verify_source_data(self.root, arch, rows, self.binary)
+
+    def test_rejects_wrong_error_offsets_gdtoa_data_and_table_references(self):
+        for index, field in [(1, 2), (9, 2), (9, 5), (11, 5), (13, 5), (14, 5), (15, 5),
+                             (16, 1), (17, 0), (-1, 2)]:
+            changed = [row.copy() for row in self.rows]
+            changed[index][field] = 7 if field == 2 else "bad"
+            with self.subTest(index=index, field=field), self.assertRaises(RuntimeError):
+                self.verify("x64", changed)
+        for index in (11, 14, 15):
+            with self.assertRaises(RuntimeError):
+                self.verify("arm64", self.rows + [self.rows[index]])
+        with patch.object(audit, "MATH_HEADER_SHA256", "0"*64), self.assertRaisesRegex(RuntimeError, "header"):
+            self.verify("x64", self.rows)
+        self.binary[112] ^= 1
+        with self.assertRaises(RuntimeError):
+            self.verify("x64", self.rows)
+
+    def test_rejects_changed_case_numbers_and_source_values(self):
+        for path, before, after in [(self.math, "_SING 2", "_SING 4"), (self.merr, "_SING", "_DOMAIN"),
+                                    (self.strtodg, "21,22", "21"), (self.strtodg, '"nf"', '"nF"')]:
+            original = path.read_text()
+            path.write_text(original.replace(before, after))
+            with patch.object(audit, "MATH_HEADER_SHA256", hashlib.sha256(self.math.read_bytes()).hexdigest()):
+                with self.subTest(before=before), self.assertRaises(RuntimeError):
+                    self.verify("arm64", self.rows)
+            path.write_text(original)
 
     def test_misc_tables_require_the_selected_member_and_their_own_input_sections(self):
         for index in range(-4, 0):
@@ -115,29 +167,29 @@ class SourceDataTests(unittest.TestCase):
                 changed = [row.copy() for row in self.rows]
                 changed[index][field] = value
                 with self.subTest(index=index, field=field), self.assertRaises(RuntimeError):
-                    audit.verify_source_data(self.root, "x64", changed)
+                    self.verify("x64", changed)
             with self.assertRaises(RuntimeError):
-                audit.verify_source_data(self.root, "arm64", self.rows + [self.rows[index]])
+                self.verify("arm64", self.rows + [self.rows[index]])
 
     def test_changed_or_short_misc_initializers_are_rejected(self):
         source = self.misc.read_text()
         for before, after in [("25, 125", "25, 126"), ("1e-256", "1e256"), ("1e64, ", ""), ("1e22", "1e23")]:
             self.misc.write_text(source.replace(before, after))
             with self.subTest(before=before), self.assertRaises(RuntimeError):
-                audit.verify_source_data(self.root, "arm64", self.rows)
+                self.verify("arm64", self.rows)
 
     def test_source_bytes_must_match_their_own_contributions(self):
-        for arch in ("x64", "arm64"):
-            audit.verify_source_data(self.root, arch, self.rows)
+        self.verify("arm64", self.rows)
+        self.verify("x64", self.rows)
         for index, field, value in [(0, 0, "other.obj"), (0, 1, ".data"), (0, 5, "bad"),
                                     (1, 5, "bad"), (8, 3, 4), (9, 3, 25)]:
             changed = [row.copy() for row in self.rows]
             changed[index][field] = value
             with self.subTest(index=index, field=field), self.assertRaises(RuntimeError):
-                audit.verify_source_data(self.root, "x64", changed)
+                self.verify("x64", changed)
         for rows in (self.rows[:-1], self.rows + [self.rows[0]], self.rows[:1] + self.rows[2:]):
             with self.assertRaises(RuntimeError):
-                audit.verify_source_data(self.root, "arm64", rows)
+                self.verify("arm64", rows)
 
     def test_changed_and_truncated_source_initializers_are_rejected(self):
         for file, original, replacement in [(self.hd, "254,255", "254,0"), (self.hd, "254,255", "254"),
@@ -145,7 +197,7 @@ class SourceDataTests(unittest.TestCase):
             text = file.read_text()
             file.write_text(text.replace(original, replacement))
             with self.subTest(file=file, replacement=replacement), self.assertRaises(RuntimeError):
-                audit.verify_source_data(self.root, "x64", self.rows)
+                self.verify("x64", self.rows)
             file.write_text(text)
 
 
@@ -572,7 +624,7 @@ class LinkAuditTests(unittest.TestCase):
                     notice.assert_called_once_with(root / "lib")
                     math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
                     rows.assert_called_once_with(b"original", b"table", {})
-                    source_data.assert_called_once_with(root / "lib", "x64", [])
+                    source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")
                 self.assertEqual((evidence / "driver.log").read_bytes(), driver)

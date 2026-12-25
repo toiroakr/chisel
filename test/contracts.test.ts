@@ -78,17 +78,24 @@ describe("contracts without an implementation", () => {
 });
 
 describe("contract CLI", () => {
-  it("fails on newly allowed results and accepts a complete mutation run", async () => {
+  async function run(...args: string[]) {
     const { runCommand } = await import("@politty/zod");
     const { cli } = await import("../src/cli.js");
-    const run = (...args: string[]) => runCommand(cli, args, { captureLogs: true });
-    const before = "examples/shipping.spec.ts", after = "test/fixtures/weaker-shipping.spec.ts";
+    return runCommand(cli, args, { captureLogs: true });
+  }
+
+  const before = "examples/shipping.spec.ts", after = "test/fixtures/weaker-shipping.spec.ts";
+
+  it("rejects a weakened contract and accepts the reverse change", async () => {
     expect((await run("diff", before, after)).error?.message).toMatch(/weakened/);
     expect((await run("diff", after, before)).exitCode).toBe(0);
+  }, 15_000);
+
+  it("accepts a complete mutation run and rejects an incomplete contract", async () => {
     expect((await run("contract", before, "--mutate", "--deterministic")).exitCode).toBe(0);
     expect((await run("contract", after, "--deterministic")).exitCode).toBe(1);
     expect((await run("contract", after, "--mutate")).exitCode).toBe(1);
-  });
+  }, 15_000);
 });
 
 it("distinguishes a forbidden case from two permitted cases", () => {

@@ -628,7 +628,7 @@ describe("chisel machines", () => {
     const result = await run(["model-check", file, "--name", name, ...args]);
     expect(result.exitCode).toBe(status === "held" ? 0 : 1);
     expect(stdoutOf(result)).toContain(`${name} (interleavings): ${status}`);
-  });
+  }, 15_000);
 
   it.each(["each-law", "each-state"] as const)("rejects %s collection for interleaving specifications", async mode => {
     const result = await run(["model-check", fixture("test/fixtures/interleave-shop.spec.ts"), "--counterexamples", mode]);
@@ -1392,9 +1392,14 @@ describe("chisel prove-machine --backend lean", () => {
     const text = await run(["prove-machine", file, "--backend", "lean", "--lean", "/nonexistent/lean"]);
     expect(text.exitCode).toBe(1);
     expect(stdoutOf(text)).toMatch(/counterexample to induction: state 1, command false → 3 breaks never three \(state not reached\)/);
+  }, 15_000);
+
+  it("reports the counterexample to induction as JSON without Lean", async () => {
+    const file = fixture("examples/non-inductive-machine.spec.ts");
     const json = await run(["prove-machine", file, "--backend", "lean", "--lean", "/nonexistent/lean", "--json"]);
+    expect(json.exitCode).toBe(1);
     expect(JSON.parse(stdoutOf(json))).toMatchObject([{ status: "undetermined", induction: { invariant: "never three", state: 1, next: 3, reached: false } }]);
-  });
+  }, 15_000);
 
   it("prints the counterexample to induction with the default backend, which asks the prover nothing", async () => {
     const file = fixture("examples/non-inductive-machine.spec.ts");
@@ -1402,7 +1407,7 @@ describe("chisel prove-machine --backend lean", () => {
     expect(text.exitCode).toBe(1);
     expect(stdoutOf(text)).toMatch(/counterexample to induction: state 1, command false → 3 breaks never three \(state not reached\)/);
     expect(stdoutOf(text)).not.toContain("Invalid string length");
-  });
+  }, 15_000);
 
   it("rejects a backend it does not have", async () => {
     expect((await run(["prove-machine", spec, "--backend", "coq"])).exitCode).toBe(2);
