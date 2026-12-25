@@ -2,7 +2,9 @@
 """Verify the pinned Zig 0.15.2 source inputs covered by Windows Z3 notices."""
 
 import hashlib
+import json
 import pathlib
+import re
 
 SOURCES = {
     "lib/libc/include/any-windows-any/pthread_compat.h": "7371f2fe2c4fba1a573e43d37ee22c633ae70fdd161996446e604aeb6da126ba",
@@ -227,8 +229,44 @@ NOTICES = {
     "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
     "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
     "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-    "licenses/zig-windows-runtime.txt": "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff",
+    "licenses/zig-windows-runtime.txt": "ad73b19a390917eb8f7710cdb617acfacfbc4cd324f878119749388a1a3ac5be",
 }
+
+
+def verify_mingw_runtime(zig_root, runtime):
+    pins = json.loads(pathlib.Path(__file__).with_name("z3-link-audit-pins.json").read_bytes())
+    files = {k: v for k, v in pins["sources"].items() if k.startswith("libc/mingw/")}
+    encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(encoded).hexdigest() != "ec6aacdbe0f56f2700fd1802be63a070f569c9187d89afdd0293c08dd1634080":
+        raise RuntimeError("Unexpected MinGW runtime source inventory")
+    sections = runtime.split(b"\nSource files:\n")[1:]
+    groups = {}
+    for name, spec in sorted(files.items()):
+        data = (zig_root / "lib" / name).read_bytes()
+        if len(data) != spec["bytes"] or hashlib.sha256(data).hexdigest() != spec["sha256"]:
+            raise RuntimeError(f"Unexpected MinGW runtime source: {name}")
+        if name in {"libc/mingw/crt/cinitexe.c", "libc/mingw/misc/mingw_matherr.c"}:
+            continue
+        count = {"mingw_wcstold.c": 3, "wcstof.c": 2, "wcstoimax.c": 2, "wcstoumax.c": 2}.get(
+            pathlib.Path(name).name, 1)
+        blocks = re.findall(rb"/\*.*?\*/", data, re.S)[:count]
+        if len(blocks) != count:
+            raise RuntimeError(f"Missing source comments: {name}")
+        for block in blocks:
+            if name.startswith("libc/mingw/gdtoa/"):
+                # The original supplement uses its own decorative asterisk lines.
+                body = block.split(b"\n", 1)[1].rsplit(b"\n", 1)[0]
+                label = f" - lib/{name}\n".encode()
+                if sum(label in section and body in section for section in sections) != 1:
+                    raise RuntimeError(f"Missing gdtoa attribution: {name}")
+            else:
+                groups.setdefault(block, []).append(name)
+    if len(groups) != 8:
+        raise RuntimeError("Unexpected MinGW attribution groups")
+    for block, names in groups.items():
+        paths = "".join(f" - lib/{name}\n" for name in names)
+        if runtime.count(b"Source files:\n" + paths.encode() + b"\n" + block + b"\n") != 1:
+            raise RuntimeError(f"Missing or duplicate MinGW attribution: {names[0]}")
 
 
 def verify_notices(repository: pathlib.Path) -> None:
@@ -246,7 +284,9 @@ def main() -> None:
         actual = hashlib.sha256((zig_root / relative).read_bytes()).hexdigest()
         if actual != expected:
             raise RuntimeError(f"Unexpected Zig 0.15.2 source {relative}: {actual}")
-    verify_notices(pathlib.Path(__file__).resolve().parent.parent)
+    repository = pathlib.Path(__file__).resolve().parent.parent
+    verify_notices(repository)
+    verify_mingw_runtime(zig_root, (repository / "licenses/zig-windows-runtime.txt").read_bytes())
     print(f"Verified {len(SOURCES)} Zig 0.15.2 source files and {len(NOTICES)} complete notices")
 
 
