@@ -90,6 +90,31 @@ reproduced all 225 bytes using AlmaLinux objects. Neither architecture establish
 the full list of linked sources, exact runtime package versions, source
 revisions or license exceptions.
 
+## macOS external runtime symbols
+
+The observation's `undefinedSymbols` lists each external undefined
+symbol and its requested library in Mach-O symbol table order. The
+reader bounds the undefined range in `LC_DYSYMTAB` against `LC_SYMTAB`
+and resolves each two-level library ordinal in load command order.
+Sorting the library names before resolving ordinals would swap the
+two libraries in the Z3 executables. Missing or duplicate tables,
+flat lookup, unsupported import flags and duplicate names fail the check.
+
+| Executable | Architecture | libSystem | libc++ |
+| --- | --- | ---: | ---: |
+| Manyan 0.33.2 | arm64 | 159 | 0 |
+| Manyan 0.33.2 | x64 | 160 | 0 |
+| Z3 5.5.0 | arm64 | 83 | 181 |
+| Z3 5.5.0 | x64 | 84 | 181 |
+
+On macOS, compare `nm -nm "$binary"` entries marked `(undefined)` with
+the observation and use `otool -L "$binary"` for library paths. Both
+Manyan builds request `___divti3` and `___modti3` from libSystem. Both
+Z3 builds request `___udivti3`, `___umodti3` and `__Unwind_Resume` from
+libSystem. These entries describe external references. They do not
+identify the loaded implementation, prove runtime execution, or rule
+out other statically linked or inlined code.
+
 ## Linux Manyan
 
 For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
