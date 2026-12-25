@@ -69,12 +69,13 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 50 sections cover the following sources.
+their originating payloads. The 57 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and six stream I/O notices
+- Six glibc regular expression notices and one time conversion notice
 - Seven glibc network source headers, including their additional terms
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight GCC runtime copyright comments listed below
@@ -133,6 +134,23 @@ in the source is the part before the suffix. The companion header
 `malloc/malloc.h` declares `malloc_usable_size` and is included conservatively.
 A dash means this comparison found no example. These observations leave
 the historical build inputs and applicability of each exception open.
+
+### Regular expressions and time conversion
+
+In both archive comparisons, `regex.o` matches include
+`peek_token_bracket` in `posix/regcomp.c` and `check_node_accept` in
+`posix/regexec.c`. The corresponding byte ranges measure 278 and 331 bytes
+on x64 and 384 and 300 bytes on ARM64. Both symbols have local file context.
+The translation unit `posix/regex.c` includes these files, `regex_internal.c`,
+`regex_internal.h` and the public `regex.h` interface. Five of the six
+leading notices credit Isamu Hasegawa.
+
+Both executables match the 52-byte `__mon_yday` table from `mktime.o`.
+The ARM64 comparison also matches 224 bytes of `ydhms_diff` with local
+file context. The notice from `time/mktime.c` credits Paul Eggert.
+These are conservative source associations. The matches do not identify
+the historical compiler inputs or show that every included file contributed
+executable bytes.
 
 ### Network source notices
 

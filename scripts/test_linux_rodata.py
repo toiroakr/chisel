@@ -25,6 +25,20 @@ class DataTests(unittest.TestCase):
             run.assert_called_once()
             self.assertTrue(run.call_args.kwargs["stdin"].closed)
 
+    def test_regex_and_time_credits_in_packaged_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        regex = ("regex.c", "regcomp.c", "regexec.c", "regex_internal.c", "regex_internal.h")
+        credits = {f"posix/{name}": b"Contributed by Isamu Hasegawa" for name in regex}
+        credits["posix/regex.h"] = b"Copyright (C) 1985, 1989-2024 Free Software Foundation"
+        credits["time/mktime.c"] = b"Contributed by Paul Eggert"
+        for path, credit in credits.items():
+            with self.subTest(source=path):
+                marker = f"===== glibc-2.39/{path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.glibc_notice(notice), notice)
+                self.assertIn(credit, notice)
+
     def test_toolchain_and_libio_notices_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         loader = ("elf/dl-load.c", "elf/dl-printf.c", "elf/dl-reloc.c", "malloc/malloc.c", "malloc/malloc.h")
