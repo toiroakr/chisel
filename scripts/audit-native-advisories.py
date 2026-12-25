@@ -28,7 +28,7 @@ LINUX_X64_WHEELS = {
 
 
 def pinned_requirements(path):
-    """Parse just the fully pinned, hashed syntax used by both input files."""
+    """Parse just the fully pinned, hashed syntax used by the input files."""
     pending = ""
     for raw in path.read_text().splitlines():
         line = raw.strip()
@@ -95,7 +95,11 @@ def identities(root):
     ]
     if builder_versions != [z3["version"]]:
         raise ValueError("Windows Z3 builder version differs from the scanned Z3 pin")
-    for requirements in ("zig-requirements.txt", "z3-windows-build-requirements.txt"):
+    for requirements, scope, required in (
+        ("zig-requirements.txt", "build-tool", {"ziglang"}),
+        ("z3-windows-build-requirements.txt", "build-tool", {"ziglang", "cmake", "ninja"}),
+        ("elf-audit-requirements.txt", "audit-tool", {"pyelftools"}),
+    ):
         seen = set()
         for name, version, hashes in pinned_requirements(root / "scripts" / requirements):
             if name in seen:
@@ -103,13 +107,12 @@ def identities(root):
             seen.add(name)
             if requirements == "zig-requirements.txt" and name == "ziglang" and version != manyan["zigVersion"]:
                 raise ValueError("Manyan compiler pin differs from scanned requirements")
-            package("build-tool", "PyPI", name, version)
+            package(scope, "PyPI", name, version)
             if name == "ziglang":
                 source = SOURCE_COMMITS.get(("zig", version))
                 if not source or LINUX_X64_WHEELS.get(version) not in hashes:
                     raise ValueError(f"Missing reviewed Zig source or Linux x64 wheel pin for {version}")
                 commit("compiler-and-runtime", "Zig upstream", source)
-        required = {"ziglang"} if requirements == "zig-requirements.txt" else {"ziglang", "cmake", "ninja"}
         if seen != required:
             raise ValueError(f"Build tool inventory changed: {requirements}")
     return results

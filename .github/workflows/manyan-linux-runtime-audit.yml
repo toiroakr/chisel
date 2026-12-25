@@ -3,6 +3,7 @@ name: Manyan Linux runtime audit
 on:
   pull_request:
     paths:
+      - scripts/elf-audit-requirements.txt
       - .github/workflows/manyan-linux-runtime-audit.yml
       - scripts/observe-manyan-linux-runtime.py
       - scripts/manyan_calls.py
@@ -49,8 +50,7 @@ jobs:
       - name: Install the ELF reader
         run: |
           python3 -m venv "$RUNNER_TEMP/elf-audit"
-          printf '%s\n' 'pyelftools==0.32 --hash=sha256:013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738' |
-            "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
+          "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r scripts/elf-audit-requirements.txt
       - name: Test read-only data and branch matching
         run: |
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py
