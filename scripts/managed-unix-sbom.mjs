@@ -163,7 +163,7 @@ function elfImports(buf, arch) {
   return { format: "ELF64", libraries: sortedUnique(needed.map(i => cString(buf, base + i, stringSize - i))), loaders: interpreters };
 }
 
-function machoUndefinedSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
+function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
   const flags = buf.readUInt32LE(24);
   if (!symtab || !dysymtab || (flags & 0x180) !== 0x80 || libraries.length > 253) {
     throw new Error("Expected two-level Mach-O symbol tables");
@@ -176,12 +176,25 @@ function machoUndefinedSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
   if (start < commandEnd || strings < start + count * 16 || !length || first + length !== count) {
     throw new Error("Invalid Mach-O symbol ranges");
   }
-  const symbols = [];
-  const seen = new Set();
+  const external = buf.readUInt32LE(dysymtab + 16), defined = buf.readUInt32LE(dysymtab + 20);
+  if (fixups && external + defined !== first) throw new Error("Invalid Mach-O defined symbol range");
+  const symbols = [], weakDefinitions = new Set(), seen = new Set();
+  function symbolName(at) {
+    const index = buf.readUInt32LE(at);
+    if (!index || index >= size) throw new Error("Invalid Mach-O import name offset");
+    const name = cString(buf, strings + index, size - index);
+    if (seen.has(name)) throw new Error("Duplicate Mach-O import");
+    seen.add(name);
+    return name;
+  }
   for (let i = 0; i < count; i++) {
     const at = start + i * 16, type = buf[at + 4];
     if (i < first) {
       if ((type & 0xef) === 1) throw new Error("Mach-O undefined symbol outside declared range");
+      if (fixups && i >= external && type === 0xf && buf.readUInt16LE(at + 6) === 0x80) {
+        if (!buf[at + 5]) throw new Error("Missing Mach-O weak definition section");
+        weakDefinitions.add(symbolName(at));
+      }
       continue;
     }
     const ordinal = buf[at + 7];
@@ -189,14 +202,46 @@ function machoUndefinedSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
         !ordinal || ordinal > libraries.length) {
       throw new Error("Unsupported Mach-O import");
     }
-    const index = buf.readUInt32LE(at);
-    if (!index || index >= size) throw new Error("Invalid Mach-O import name offset");
-    const name = cString(buf, strings + index, size - index);
-    if (seen.has(name)) throw new Error("Duplicate Mach-O import");
-    seen.add(name);
-    symbols.push({ library: libraries[ordinal - 1], name });
+    symbols.push({ library: libraries[ordinal - 1], name: symbolName(at) });
   }
-  return symbols;
+  if (!fixups) return { undefinedSymbols: symbols };
+  const [offset, lengthFixups] = fixups;
+  bounded(buf, offset, lengthFixups);
+  if (offset < commandEnd || lengthFixups < 28 || offset + lengthFixups > start) {
+    throw new Error("Invalid Mach-O chained fixups range");
+  }
+  const data = buf.subarray(offset, offset + lengthFixups);
+  return { undefinedSymbols: symbols, chainedImports: chainedImports(data, libraries, symbols, weakDefinitions) };
+}
+
+function chainedImports(data, libraries, symbols, weakDefinitions) {
+  const starts = data.readUInt32LE(4), table = data.readUInt32LE(8), names = data.readUInt32LE(12);
+  const count = data.readUInt32LE(16);
+  if (data.readUInt32LE(0) !== 0 || data.readUInt32LE(20) !== 1 || data.readUInt32LE(24) !== 0 ||
+      starts < 28 || starts >= table || table + 4 * count > names || names >= data.length ||
+      count !== symbols.length + weakDefinitions.size) {
+    throw new Error("Unsupported Mach-O chained imports");
+  }
+  const external = new Map(symbols.map(({ name, library }) => [name, library]));
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    const entry = data.readUInt32LE(table + 4 * i);
+    const ordinal = entry & 0xff, at = names + (entry >>> 9);
+    const name = cString(data, at, data.length - at);
+    const library = external.get(name);
+    if (entry & 0x100) throw new Error("Unsupported weak-import flag");
+    if (ordinal === 0xfd) {
+      if (!external.delete(name) && !weakDefinitions.delete(name)) throw new Error("Unknown Mach-O weak lookup");
+      result.push({ name, weakLookup: library ? "undefined" : "weak-definition" });
+    } else {
+      if (!library || ordinal > 240 || libraries[ordinal - 1] !== library) {
+        throw new Error("Inconsistent Mach-O chained library");
+      }
+      external.delete(name);
+      result.push({ name, library });
+    }
+  }
+  return result;
 }
 
 function machoImports(buf, arch) {
@@ -208,7 +253,7 @@ function machoImports(buf, arch) {
   if (!count || count > size / 8) throw new Error("Invalid Mach-O load command count");
   const libraries = [], loaders = [];
   const dylib = new Set([0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023]);
-  let symtab, dysymtab;
+  let symtab, dysymtab, fixups;
   let at = 32;
   for (let i = 0; i < count; i++) {
     if (at + 8 > 32 + size) throw new Error("Truncated Mach-O load command");
@@ -220,6 +265,9 @@ function machoImports(buf, arch) {
     } else if (command === 0xb) {
       if (dysymtab || length !== 80) throw new Error("Invalid Mach-O LC_DYSYMTAB");
       dysymtab = at;
+    } else if (command === 0x80000034) {
+      if (fixups || length !== 16) throw new Error("Invalid Mach-O LC_DYLD_CHAINED_FIXUPS");
+      fixups = [buf.readUInt32LE(at + 8), buf.readUInt32LE(at + 12)];
     } else if (dylib.has(command) || command === 0xe) {
       const minimum = command === 0xe ? 12 : 24;
       if (length < minimum) throw new Error("Truncated Mach-O library command");
@@ -230,8 +278,8 @@ function machoImports(buf, arch) {
     at += length;
   }
   if (at !== 32 + size || loaders.length > 1) throw new Error("Invalid Mach-O command table");
-  const undefinedSymbols = machoUndefinedSymbols(buf, libraries, symtab, dysymtab, at);
-  return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders, undefinedSymbols };
+  const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at, fixups);
+  return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders, ...symbols };
 }
 export function imports(binary, platform, arch) {
   if (!platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unsupported Unix target");
@@ -440,6 +488,9 @@ export function document(binary, info, commit, created) {
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
   checkNotices(solver, platform, arch, info);
   const observed = imports(binary, platform, arch);
+  if (platform === "darwin" && solver === "z3" && !observed.chainedImports) {
+    throw new Error("Missing Z3 chained import evidence");
+  }
   const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
     ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
   const comparison = solver === "manyan" && staticRuntime.length

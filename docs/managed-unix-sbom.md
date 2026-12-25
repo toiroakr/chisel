@@ -107,6 +107,31 @@ flat lookup, unsupported import flags and duplicate names fail the check.
 | Z3 5.5.0 | arm64 | 83 | 181 |
 | Z3 5.5.0 | x64 | 84 | 181 |
 
+### Z3 chained imports
+
+The Z3 observations also record the import table in
+`LC_DYLD_CHAINED_FIXUPS` order as `chainedImports`. For these wheels,
+each named entry corresponds to one undefined symbol or one weak
+external definition in the executable. A positive library ordinal must
+agree with the undefined symbol's requested library. The special ordinal
+`-3` requests weak lookup. Its `weakLookup` field distinguishes an
+undefined reference from a weak definition in the executable.
+
+| Architecture | Direct libSystem | Direct libc++ | Weak lookup, undefined | Weak lookup, defined | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arm64 | 83 | 175 | 6 | 0 | 264 |
+| x64 | 84 | 175 | 6 | 34 | 299 |
+
+The six undefined references use libc++ ordinals in the symbol table.
+The extra 34 x64 entries have weak definitions in the executable and
+do not add external dependencies. To reproduce the comparison, inspect
+`dyld_info -imports "$binary"` and match the names marked
+`<weak-def-coalesce>` against `nm -nm "$binary"`. The check covers the
+uncompressed import table in format 1 for these exact wheels. It does
+not walk the fixup chains, identify the provider selected at runtime
+or establish source licensing. The Manyan builds use a different binding
+format and retain the symbol-table observation alone.
+
 On macOS, compare `nm -nm "$binary"` entries marked `(undefined)` with
 the observation and use `otool -L "$binary"` for library paths. Both
 Manyan builds request `___divti3` and `___modti3` from libSystem. Both

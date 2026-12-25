@@ -227,14 +227,75 @@ test("SPDX links exact executable, archive identity and external OS dependencies
 
 });
 
+function chainedMachO(arch = "x64") {
+  const binary = macho(arch, [[0xc, "/usr/lib/libSystem.B.dylib"]]);
+  const end = 32 + binary.readUInt32LE(20);
+  const symtab = end - 104, dysymtab = end - 80;
+  const names = Buffer.from("\0___divti3\0_weak\0");
+  const data = Buffer.alloc(40 + names.length);
+  [0, 28, 32, 40, 2, 1, 0, 0, 1 | (1 << 9), 0xfd | (11 << 9)]
+    .forEach((v, i) => data.writeUInt32LE(v, 4 * i));
+  names.copy(data, 40);
+  const command = Buffer.alloc(16);
+  const fixups = end + command.length, symbols = fixups + data.length;
+  [0x80000034, 16, fixups, data.length].forEach((v, i) => command.writeUInt32LE(v, 4 * i));
+  binary.writeUInt32LE(binary.readUInt32LE(16) + 1, 16);
+  binary.writeUInt32LE(fixups - 32, 20);
+  [symbols, 2, symbols + 32, names.length].forEach((v, i) => binary.writeUInt32LE(v, symtab + 8 + i * 4));
+  binary.writeUInt32LE(1, dysymtab + 20);
+  binary.writeUInt32LE(1, dysymtab + 24);
+  const weak = Buffer.alloc(16);
+  weak.writeUInt32LE(11); weak[4] = 15; weak[5] = 1; weak[6] = 0x80;
+  weak.writeBigUInt64LE(0x100001000n, 8);
+  return { fixups, symbols, binary: Buffer.concat([
+    binary.subarray(0, end), command, data, weak, binary.subarray(end, end + 16), names,
+  ]) };
+}
+
+test("chained imports distinguish library requests, weak lookups and weak definitions", () => {
+  for (const arch of ["arm64", "x64"]) {
+    const { binary, fixups } = chainedMachO(arch);
+    const observation = imports(binary, "darwin", arch);
+    assert.deepEqual(observation.chainedImports, [
+      { name: "___divti3", library: "/usr/lib/libSystem.B.dylib" },
+      { name: "_weak", weakLookup: "weak-definition" },
+    ]);
+    assert.deepEqual(observation.undefinedSymbols, [observation.chainedImports[0]]);
+    binary[fixups + 32] = 0xfd;
+    assert.deepEqual(imports(binary, "darwin", arch).chainedImports[0], { name: "___divti3", weakLookup: "undefined" });
+  }
+});
+
+test("chained imports reject mismatched symbols, ordinals, flags and out-of-range tables", () => {
+  const { binary, fixups, symbols } = chainedMachO();
+  for (const [offset, value] of [
+    [-12, 8], [-8, 0], [-4, 27], [-4, binary.length], [0, 1], [4, 32], [8, 36], [12, 35],
+    [16, 1], [20, 2], [24, 1], [32, 2 | (1 << 9)], [32, 0x101 | (1 << 9)],
+    [36, 0xfd | (1 << 9)], [36, 0xfd | (250 << 9)], [36, 1 | (11 << 9)],
+  ]) {
+    const changed = Buffer.from(binary);
+    changed.writeUInt32LE(value, fixups + offset);
+    assert.throws(() => imports(changed, "darwin", "x64"), /Mach-O|weak-import|Truncated/);
+  }
+  for (const at of [symbols + 5, symbols + 6, fixups + 41, symbols - 1]) {
+    const changed = Buffer.from(binary);
+    changed[at] ^= 1;
+    assert.throws(() => imports(changed, "darwin", "x64"));
+  }
+});
+
 test("Unix Z3 observation includes the cached supplement and both package notices", () => {
-  const binary = macho("x64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
+  const { binary } = chainedMachO();
   const info = { solver: "z3", platform: "darwin", arch: "x64", version: "5.5.0", executable: "z3",
     archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
     binarySha256: sha(binary), binarySize: binary.length, ...z3Notices };
   const commit = "c".repeat(40);
   const result = document(binary, info, commit, "2026-12-24T00:00:00Z");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
+  assert.deepEqual(observation.chainedImports, imports(binary, "darwin", "x64").chainedImports);
+  const missing = macho("x64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
+  assert.throws(() => document(missing, { ...info, binarySha256: sha(missing), binarySize: missing.length },
+    commit, result.creationInfo.created), /Missing Z3 chained/);
   for (const [key, value] of Object.entries(z3Notices)) assert.deepEqual(observation[key], value);
   for (const wrong of [{...manyanNotices}, { cachedNotice: "LICENSE" }, { packagedNoticeSha256: {} },
     { packagedNoticeSha256: { ...info.packagedNoticeSha256, "licenses/z3.txt": "b".repeat(64) } }]) {
