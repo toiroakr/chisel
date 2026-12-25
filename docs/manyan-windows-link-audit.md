@@ -61,6 +61,28 @@ from headers. They exclude zero-fill, unwind metadata and linker-generated
 content without a matching input. They cannot establish source-level
 attribution or determine redistribution obligations.
 
+### Matching two pinned source files
+
+The build also checks 530 initialized bytes on each architecture against
+the selected Zig 0.17.1 sources. The source hashes and archive triggers
+are pinned in `scripts/manyan-windows-link-inventory.json`.
+
+| Source | Input | x64 RVA | ARM64 RVA | Bytes |
+| --- | --- | --- | --- | ---: |
+| `gdtoa/hd_init.c` | `hd_init.obj` · `.data$__hexdig_D2A` | `0x19b3b0` | `0x171380` | 256 |
+| `crt/merr.c` | `merr.obj` · first eight `.rdata` inputs | `0x18ac7a` | `0x164f1a` | 274 |
+
+For the first row, compare the active decimal initializer with the
+complete hexadecimal lookup table. For the second, compare each string
+in source order, including the newline in the format string and all eight
+terminating zero bytes. The following 24-byte contribution has relocations
+and is excluded from the literal comparison. The full initialized data
+digest still covers it. The
+[selected notices](../licenses/zig-0.17.1-manyan-mingw-selected.txt)
+include the David M. Gay and Lucent block for `hd_init.c` and the public
+domain and warranty text for `merr.c`. This check concerns these specific
+inputs and leaves the wider header review open.
+
 Read the map and full link trace in the evidence directory. A selected object
 can still contain discarded sections. Absence of an archive member is not
 by itself evidence that no header-derived code/data was used. The

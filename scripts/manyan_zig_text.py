@@ -164,12 +164,11 @@ def data_inputs(args, selected, gdtoa):
     return paths
 
 
-def initialized_data(binary, table, paths=None):
+def initialized_rows(binary, table, paths=None):
     locate = pe_runtime.interval_locator(binary)
     seen = {}
     rows = []
     end = 0
-    totals = {}
     for line in table.decode().splitlines():
         if not any(tag in line for tag in (":(.rdata", ":(.data", ":(.CRT", ":(.tls")):
             continue
@@ -189,12 +188,22 @@ def initialized_data(binary, table, paths=None):
         end = rva + size
         offset = locate(rva, size)
         rows.append([name, match[4], rva, size, offset, hashlib.sha256(binary[offset:offset + size]).hexdigest()])
-        group = match[4].split("$", 1)[0]
-        totals[group] = totals.get(group, 0) + size
     if not rows:
         raise ValueError("Missing initialized data contributions")
-    return {"inputs": len(seen), "sections": len(rows), "bytesBySection": totals,
+    return rows
+
+
+def summarize_data(rows):
+    totals = {}
+    for _, section, _, size, _, _ in rows:
+        group = section.split("$", 1)[0]
+        totals[group] = totals.get(group, 0) + size
+    return {"inputs": len({row[0] for row in rows}), "sections": len(rows), "bytesBySection": totals,
             "sha256": pe_runtime.canonical_sha256(rows)}
+
+
+def initialized_data(binary, table, paths=None):
+    return summarize_data(initialized_rows(binary, table, paths))
 
 
 def observe(args, binary, arch, link_map):
