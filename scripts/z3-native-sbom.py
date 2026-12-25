@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "9522c7c2683b9fcd8fcccbedc79f03c4e9f9b15d0601b3e7ddce7ab21217b099"
+LINK_INVENTORY_SHA = "077565d4744b5945059b6a05b689a5eb1fa891ed792785f2685f9ee6df9ca6fc"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -89,6 +89,7 @@ def link_evidence(arch, digest):
                   "Archive map rows identify symbol locations for selected implementation objects. "
                   "Runtime ranges cover exact matches to exception record starts only. "
                   "Runtime input sections measure linked text including possible padding and inlined code. "
+                  "Data sections separate file-backed contributions from virtual zero-fill storage. "
                   "Outside counts refer to distinct label addresses beyond the reviewed ranges. "
                   "The direct CRT startup address matches the PE entry point. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
@@ -98,6 +99,7 @@ def link_evidence(arch, digest):
         "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
         "directCrtObservedRun": pins["directCrtObservedRun"],
         "runtimeRangesObservedRun": pins["runtimeRangesObservedRun"],
+        "runtimeDataSectionsObservedRun": pins["runtimeDataSectionsObservedRun"],
         "runtimeInputSectionsObservedRun": pins["runtimeInputSectionsObservedRun"],
         "archiveMapObservedRun": pins["archiveMapObservedRun"],
         "linkInventoryCanonicalSha256": LINK_INVENTORY_SHA,

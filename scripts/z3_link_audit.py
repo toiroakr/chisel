@@ -185,53 +185,87 @@ def selected_paths(selected, libs):
     return paths
 
 
-def runtime_input_sections(binary, paths, rows, table, objects):
+def runtime_data_locator(binary):
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    count = struct.unpack_from("<H", binary, optional - 18)[0]
+    sections = [struct.unpack_from("<8sIIII12xI", binary, optional + 240 + i*40)
+                for i in range(count)]
+    targets = {".data": ".data", ".bss": ".data", ".rdata": ".rdata", ".CRT": ".rdata",
+               ".ctors.65435": ".rdata", ".xdata": ".rdata", ".pdata": ".pdata", ".tls": ".tls"}
+
+    def locate(rva, size, source):
+        matches = [s for s in sections if s[2] < rva + size and rva < s[2] + s[1]]
+        if len(matches) != 1:
+            raise RuntimeError("Ambiguous or missing runtime data interval")
+        name, length, start, raw_size, raw, flags = matches[0]
+        kind = source.split("$", 1)[0]
+        if (targets.get(kind) != name.rstrip(b"\0").decode("ascii") or flags & 0x20000000
+                or rva < start or rva + size > start + length or raw + raw_size > len(binary)):
+            raise RuntimeError("Invalid PE output section for runtime data")
+        if kind == ".bss":
+            if rva < start + raw_size:
+                raise RuntimeError("Runtime BSS overlaps file data")
+            return None
+        if rva + size > start + raw_size:
+            raise RuntimeError("Runtime data outside file-backed interval")
+        return raw + rva - start
+
+    return locate
+
+
+def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
     owners = {path: "crt2.obj" if Path(path).name == "crt2.obj" else None for path in objects}
     if owners.keys() & paths.keys():
         raise RuntimeError("Ambiguous direct and archived runtime object")
     owners.update(paths)
     used = {}
 
-    locate = interval_locator(binary)
+    locate = runtime_data_locator(binary) if data else interval_locator(binary)
     sections = []
     starts = []
     end = 0
     for line in table.splitlines():
-        if ":(.text" not in line:
+        if ":(." not in line:
             continue
-        match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(\S+):\((\.text[^)]*)\)", line)
+        match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(\S+):\((\.[^)]*)\)", line)
         if not match or match[3] not in owners:
-            raise RuntimeError("Malformed or unknown executable input section")
+            raise RuntimeError("Malformed or unknown object input section")
         start, size = int(match[1], 16), int(match[2], 16)
         if not size:
             continue
         if start < end:
-            raise RuntimeError("Overlapping or unordered executable input sections")
+            raise RuntimeError("Overlapping or unordered object input sections")
         end = start + size
         member = owners[match[3]]
         if member is None:
             continue
         if used.setdefault(member, match[3]) != match[3]:
-            raise RuntimeError("Multiple object paths contributed text for one runtime member")
-        offset = locate(start, size, code=True)
+            raise RuntimeError("Multiple object paths contributed sections for one runtime member")
+        is_data = not match[4].startswith(".text")
+        if is_data != data:
+            continue
+        offset = locate(start, size, match[4]) if data else locate(start, size, code=True)
         starts.append(start)
         sections.append({
             "member": member, "section": match[4], "rva": start, "bytes": size, "offset": offset,
-            "sha256": hashlib.sha256(binary[offset:offset + size]).hexdigest(), "labels": [],
+            "sha256": None if offset is None else hashlib.sha256(binary[offset:offset + size]).hexdigest(),
+            "labels": [],
         })
 
     if not sections:
         raise RuntimeError("Missing runtime input sections")
     for member, label, _, section, _, rva, offset in rows:
-        if section != ".text":
+        is_data = section != ".text"
+        if is_data != data:
             continue
         index = bisect_right(starts, rva) - 1
         if index < 0:
             raise RuntimeError("Runtime label precedes all input sections")
         item = sections[index]
         delta = rva - item["rva"]
-        if (delta >= item["bytes"] or item["member"] != member or item["offset"] + delta != offset):
-            raise RuntimeError("Runtime label differs from its executable input section")
+        position = None if item["offset"] is None else item["offset"] + delta
+        if delta >= item["bytes"] or item["member"] != member or position != offset:
+            raise RuntimeError("Runtime label differs from its object input section")
         item["labels"].append([rva, label])
     for item in sections:
         item["labels"].sort()
@@ -643,6 +677,16 @@ def verify_runtime_sections(sections, ranges, expected, *, sections_path=None):
     return summary
 
 
+def verify_runtime_data(sections, expected):
+    summary = {"count": len(sections), "sha256": canonical_sha256(sections),
+               "fileBytes": sum(item["bytes"] for item in sections if item["offset"] is not None),
+               "zeroFillBytes": sum(item["bytes"] for item in sections if item["offset"] is None),
+               "labels": sum(len(item["labels"]) for item in sections)}
+    if summary != expected:
+        raise RuntimeError("Runtime data sections differ from reviewed PE evidence")
+    return summary
+
+
 def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     build = work / arch / "build"
     cmake, _ = builder.build_tools()
@@ -673,10 +717,14 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     selected, rows = archive_rows(binary, arch, members, link_map)
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
     paths = selected_paths(selected, [build / lib for lib in libs])
-    sections = runtime_input_sections(binary, paths, rows, (out / "link.lldmap").read_text(), objects)
+    table = (out / "link.lldmap").read_text()
+    sections = runtime_input_sections(binary, paths, rows, table, objects)
     inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
                                      sections_path=out / "runtime-input-sections.json")
+    data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
+    write_json(out / "runtime-data-sections.json", data)
     write_json(out / "observed-link.json", {
+        "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
         "runtimeRanges": summary,

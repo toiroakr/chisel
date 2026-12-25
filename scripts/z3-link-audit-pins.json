@@ -151,6 +151,13 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17699511191,
+      "runtimeDataSections": {
+        "count": 1658,
+        "fileBytes": 253514,
+        "labels": 1456,
+        "sha256": "5176c927d4dc9f59d994c9bd34de159976ba41fe3b1c81d5c01ae4833c6cbaaa",
+        "zeroFillBytes": 8972
+      },
       "runtimeInputSections": {
         "byLibrary": {
           "c++": {
@@ -364,6 +371,13 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17698072362,
+      "runtimeDataSections": {
+        "count": 2205,
+        "fileBytes": 278432,
+        "labels": 1465,
+        "sha256": "0d3cbbc21fbb57a1dd2c13d61b115767a15b8d717eb4ae942a506ef5fc24d31b",
+        "zeroFillBytes": 9012
+      },
       "runtimeInputSections": {
         "byLibrary": {
           "c++": {
@@ -436,6 +450,7 @@
     "libc/include/any-windows-any/sdks/_mingw_ddk.h"
   ],
   "observedRun": 51413914248,
+  "runtimeDataSectionsObservedRun": 51788337161,
   "runtimeInputSectionsObservedRun": 51783163392,
   "runtimeRangesObservedRun": 51670448794,
   "runtimeSourceCandidates": [
