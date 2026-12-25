@@ -339,6 +339,8 @@ GLIBC_SINGLE_NOTICES = {
     "glibc-2.39/csu/init.c",
     "glibc-2.39/csu/static-reloc.c",
     "glibc-2.39/time/mktime.c",
+    "glibc-2.39/intl/explodename.c",
+    "glibc-2.39/wcsmbs/wcrtomb.c",
 } | {
     "glibc-2.39/posix/" + name for name in (
         "regex.c", "regex.h", "regex_internal.c", "regex_internal.h", "regcomp.c", "regexec.c",
@@ -367,7 +369,12 @@ GLIBC_SINGLE_NOTICES = {
 NETWORK_COMMENTS = {
     "glibc-2.39/inet/inet_mkadr.c": 1,
     "glibc-2.39/nss/getaddrinfo.c": 3,
+    "glibc-2.39/resolv/dn_expand.c": 4,
+    "glibc-2.39/resolv/dn_skipname.c": 4,
+    "glibc-2.39/resolv/inet_addr.c": 4,
+    "glibc-2.39/resolv/inet_pton.c": 2,
     "glibc-2.39/resolv/nss_dns/dns-host.c": 3,
+    "glibc-2.39/resolv/res-close.c": 4,
     "glibc-2.39/resolv/res-name-checking.c": 4,
     "glibc-2.39/resolv/res_init.c": 4,
     "glibc-2.39/resolv/res_mkquery.c": 4,
@@ -529,7 +536,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 79 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 86 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

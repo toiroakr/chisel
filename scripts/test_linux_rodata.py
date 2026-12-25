@@ -99,6 +99,26 @@ class DataTests(unittest.TestCase):
                     self.assertIn(b"As a special exception, if you link", notice)
                     self.assertTrue(notice.endswith(b"in files containing the exception.  */"))
 
+    def test_glibc_branch_matches_preserve_individual_credits(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in ("dn_expand", "dn_skipname", "inet_addr", "inet_pton", "res-close"):
+            with self.subTest(name=name):
+                path = f"glibc-2.39/resolv/{name}.c"
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(notice.count(b"/*"), audit.NETWORK_COMMENTS[path])
+                self.assertIn(b"Internet Software Consortium", notice)
+                if name != "inet_pton":
+                    self.assertIn(b"Regents of the University of California", notice)
+                    self.assertIn(b"Digital Equipment Corporation", notice)
+                    self.assertIn(b"Redistributions in binary form", notice)
+        for name, credit in (("wcsmbs/wcrtomb.c", b"The GNU Toolchain Authors"),
+                             ("intl/explodename.c", b"Contributed by Ulrich Drepper")):
+            marker = f"===== glibc-2.39/{name} =====\n".encode()
+            self.assertEqual(corpus.count(marker), 1)
+            self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
+
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
         body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"

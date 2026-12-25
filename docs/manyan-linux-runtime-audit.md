@@ -107,14 +107,15 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 79 sections cover the following sources.
+their originating payloads. The 86 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and six stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
-- Seven glibc network source headers, including their additional terms
+- Twelve glibc network source headers, including their additional terms
+- Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
 - Ten GCC runtime comments referencing the GCC Runtime Library Exception
@@ -205,6 +206,11 @@ Software Consortium.
 | --- | --- | --- | --- |
 | `inet/inet_mkadr.c` | `inet_mkadr.o` | `__inet_makeaddr` | ARM64 |
 | `nss/getaddrinfo.c` | `getaddrinfo.o` | `default_labels` | Both |
+| `resolv/dn_expand.c` | `dn_expand.o` | `___dn_expand` | ARM64 |
+| `resolv/dn_skipname.c` | `dn_skipname.o` | `___dn_skipname` | ARM64 |
+| `resolv/inet_addr.c` | `inet_addr.o` | `__inet_aton_exact` | x64 |
+| `resolv/inet_pton.c` | `inet_pton.o` | `inet_pton4` | x64 |
+| `resolv/res-close.c` | `res-close.o` | `__res_iclose` | ARM64 |
 | `resolv/nss_dns/dns-host.c` | `dns-host.o` | `nibblechar.0` | Both |
 | `resolv/res-name-checking.c` | `res-name-checking.o` | `binary_hnok` | ARM64 |
 | `resolv/res_init.c` | `res_init.o` | `options.0` | Both |
@@ -214,6 +220,19 @@ Software Consortium.
 The member names and source identifiers guide conservative notice selection.
 The byte comparisons concern individual archive and executable symbols.
 They do not establish a complete mapping of source lines to machine code.
+
+The [x64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17854002816)
+adds the two address parsers. On ARM64 the DNS wrappers call
+`__ns_name_uncompress` and `__ns_name_skip`, and `__res_nclose` calls
+`__res_iclose`. These comparisons count shared addresses once per start.
+
+### Locale names and wide character conversion
+
+The [ARM64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17853529390)
+also matches `_nl_explode_name` in `explodename.o` and the shared start
+of `__wcrtomb` and `wcrtomb` in `wcrtomb.o`. The corresponding comments
+in `intl/explodename.c` and `wcsmbs/wcrtomb.c` credit Ulrich Drepper
+and the GNU Toolchain Authors respectively.
 
 ### Decimal conversion tables
 
