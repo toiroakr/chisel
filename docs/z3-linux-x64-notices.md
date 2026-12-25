@@ -13,8 +13,12 @@ replays the binary comparisons below on relevant pull requests or manual
 dispatch. It checks the pinned wheel, executable, three binary RPMs, two source RPMs
 and packaged notice. It extracts selected members to memory without running
 the CLI or installing any RPM. The JSON artifact records the source commit,
-input hashes, addresses, offsets, relocation fields and resulting digests.
-It contains no executable bytes.
+hashes of the wheel, executable, three binary RPMs, extracted objects and
+packaged notice, plus addresses, offsets, relocation fields and resulting
+digests. It contains no executable bytes. The workflow fails if either
+source RPM digest or the notice comparison differs. Check the workflow
+result for those checks. The JSON omits the source RPM digests and the
+comparison result.
 
 For a local replay, use Python 3.11 or newer with pyelftools 0.32, curl
 and bsdtar. Use an empty directory for the first download.
