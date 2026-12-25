@@ -311,10 +311,28 @@ the [original maps](https://github.com/toiroakr/chisel/actions/runs/51791898751)
 
 Matching the four tables adds evidence for the gdtoa assignment of
 `misc.obj` despite the repeated basename. Each comparison stays inside
-the corresponding input contribution. Alignment gaps and the last 26
-bytes of the math error input are outside these matches. The [runtime
+the corresponding input contribution. The six signed ranges exclude the
+alignment gaps and the last 26 bytes of the math error input. The [runtime
 notice](../licenses/zig-windows-runtime.txt) includes the three source
 attributions. These matches leave other data and inline code unaudited.
+
+#### Math error messages and offsets
+
+The exact and combined audits also reconstruct the entire 300-byte
+`libmingw32:merr.obj` read-only contribution in `observed-link.json`
+under `mathErrors`. The 274 bytes above are part of this range.
+Two zero bytes align the following six signed little-endian 32-bit
+offsets. Each offset is relative to the start of the table.
+
+The case order in `crt/merr.c` differs from the order of the error
+numbers in Zig 0.15.2's `libc/include/any-windows-any/math.h`. In
+numeric order (domain, singularity, overflow, underflow, total loss,
+partial loss), the messages start at bytes 0, 31, 59, 163, 128 and 91
+of the contribution. The table starts at file offset 29,684,352 on
+ARM64 and 31,237,272 on x64. Both [exact and combined maps](https://github.com/toiroakr/chisel/actions/runs/51841290215)
+match the [candidate](https://github.com/toiroakr/chisel/actions/runs/51827941046).
+This comparison does not establish which header the compiler used or
+extend the signed ranges.
 
 #### Additional gdtoa tables
 
