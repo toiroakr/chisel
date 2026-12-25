@@ -38,6 +38,26 @@ class DataTests(unittest.TestCase):
                     self.assertEqual(audit.glibc_notice(notice), notice)
                     self.assertIn(b"special exception", notice)
 
+    def test_arm64_soft_float_credits_and_distinct_linking_terms(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        machine = "gcc-13.3.0/libgcc/config/aarch64/sfp-machine.h"
+        self.assertIn(machine, audit.GCC_RUNTIME_SOURCES)
+        self.assertEqual(len(audit.SOFT_FP_SOURCES), 12)
+        for path in audit.SOFT_FP_SOURCES | {machine}:
+            with self.subTest(path=path):
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                if path == machine:
+                    self.assertEqual(audit.libgcc_notice(notice), notice)
+                    self.assertIn(b"Contributed by ARM Ltd.", notice)
+                else:
+                    self.assertEqual(audit.soft_fp_notice(notice), notice)
+                    with self.assertRaises(ValueError):
+                        audit.soft_fp_notice(notice.replace(b"permission to link", b""))
+                    with self.assertRaises(ValueError):
+                        audit.libgcc_notice(notice)
+
     def test_static_startup_credit_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         path = "gcc-13.3.0/libgcc/crtstuff.c"
@@ -78,6 +98,26 @@ class DataTests(unittest.TestCase):
                 else:
                     self.assertIn(b"As a special exception, if you link", notice)
                     self.assertTrue(notice.endswith(b"in files containing the exception.  */"))
+
+    def test_glibc_branch_matches_preserve_individual_credits(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in ("dn_expand", "dn_skipname", "inet_addr", "inet_pton", "res-close"):
+            with self.subTest(name=name):
+                path = f"glibc-2.39/resolv/{name}.c"
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(notice.count(b"/*"), audit.NETWORK_COMMENTS[path])
+                self.assertIn(b"Internet Software Consortium", notice)
+                if name != "inet_pton":
+                    self.assertIn(b"Regents of the University of California", notice)
+                    self.assertIn(b"Digital Equipment Corporation", notice)
+                    self.assertIn(b"Redistributions in binary form", notice)
+        for name, credit in (("wcsmbs/wcrtomb.c", b"The GNU Toolchain Authors"),
+                             ("intl/explodename.c", b"Contributed by Ulrich Drepper")):
+            marker = f"===== glibc-2.39/{name} =====\n".encode()
+            self.assertEqual(corpus.count(marker), 1)
+            self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
 
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"

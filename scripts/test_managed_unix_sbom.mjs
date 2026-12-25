@@ -16,11 +16,11 @@ const manyanNotices = {
 const linuxManyanNotices = {
   ...manyanNotices,
   cachedRuntimeNotices: {
-    "manyan-linux-runtime-b1e14ea954d8.txt": "b1e14ea954d8c65f31552932d8d354a117baae051bc03bf82e2a4412566715ee",
+    "manyan-linux-runtime-050a43f35981.txt": "050a43f35981da5388fcb1cb863eee1208e85c1c37cd6e230711551c553ac171",
   },
   packagedNoticeSha256: {
     ...manyanNotices.packagedNoticeSha256,
-    "licenses/manyan-linux-runtime.txt": "b1e14ea954d8c65f31552932d8d354a117baae051bc03bf82e2a4412566715ee",
+    "licenses/manyan-linux-runtime.txt": "050a43f35981da5388fcb1cb863eee1208e85c1c37cd6e230711551c553ac171",
   },
 };
 const z3Notices = {
@@ -498,6 +498,13 @@ test("Linux Manyan archive comparisons are bound to both exact inputs and the fu
     assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
     assert.equal(Object.values(evidence.matchingReadOnlyObjects).reduce((a, b) => a + b), objects);
     assert.equal(evidence.matchingDataMembers, members);
+    const { recordsSha256, ...counts } = evidence.branchComparison;
+    assert.deepEqual(counts, arch === "x64"
+      ? { symbolMatches: 152, functionStarts: 136, branchSites: 572 }
+      : { symbolMatches: 355, functionStarts: 253, branchSites: 497 });
+    assert.match(recordsSha256, /^[a-f0-9]{64}$/);
+    const changedBranches = bytes.toString().replace(recordsSha256, "0".repeat(64));
+    assert.throws(() => archiveComparison(info, changedBranches), /archive comparison/);
     const comment = observationComment({ ubuntuArchiveComparison: evidence });
     const [scope, record] = comment.split(" Observation: ");
     assert.match(scope, /functions and read-only data objects/);

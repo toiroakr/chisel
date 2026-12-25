@@ -51,10 +51,10 @@ function expectedNotices(solver, platform, arch) {
       packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
     };
   }
-  const runtimeHash = "b1e14ea954d8c65f31552932d8d354a117baae051bc03bf82e2a4412566715ee";
+  const runtimeHash = "050a43f35981da5388fcb1cb863eee1208e85c1c37cd6e230711551c553ac171";
   return {
     ...pins,
-    cachedRuntimeNotices: { "manyan-linux-runtime-b1e14ea954d8.txt": runtimeHash },
+    cachedRuntimeNotices: { "manyan-linux-runtime-050a43f35981.txt": runtimeHash },
     packagedNoticeSha256: {
       ...pins.packagedNoticeSha256,
       "licenses/manyan-linux-runtime.txt": runtimeHash,
@@ -464,7 +464,7 @@ function z3Evidence(binary, info) {
 }
 
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "a84684e3f60bebc13ea0d898fc48a597903bd811d8d2771e1fdcedac9079a92b") {
+  if (hash(bytes) !== "d8985d5f73ff1c8eba530aa21dc6a711d88cc1098bc836de26b45e60fa1dcc19") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
@@ -500,7 +500,7 @@ function pkg(id, name, comment, checksum, version, url) {
 }
 export function observationComment(observation) {
   const comparison = observation.ubuntuArchiveComparison
-    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Historical package identity is unknown."
+    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover relocated calls and jumps, including aliases in symbol totals only. Historical package identity is unknown."
     : "";
   const z3 = observation.z3ObjectComparison
     ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."

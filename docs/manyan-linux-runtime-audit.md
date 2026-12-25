@@ -48,8 +48,11 @@ met the criteria. This does not exclude other runtime contributions.
 
 The read-only workflow also writes `manyan-calls.json` using the same
 executable and archive members. Pass `--calls PATH` to the observation
-script to reproduce it. This separate measurement leaves the existing
-relocation-free report and its signed SPDX summary unchanged.
+script to save the full records. The script always checks the records,
+even when it does not write a separate file. The Linux Manyan SPDX
+observation includes their digest and three counts under
+`ubuntuArchiveComparison.branchComparison`. Earlier observations
+without this field cover the relocation-free comparison only.
 
 Each comparison requires a function of at least 16 bytes, a unique name
 and size on both sides, and the file marker checks above. For each direct
@@ -70,6 +73,12 @@ archive member, symbol, address, file offset, size and original and linked
 SHA-256 values. Each relocation lists its offset in the function, ELF type,
 target name and address. The digest covers the ordered records serialized
 with Python's `json.dumps(records, sort_keys=True, separators=(",", ":"))`.
+To check the signed summary, compare that digest with `recordsSha256`
+and check the executable digest against `executableSha256` in the parent
+comparison. Count all records for `symbolMatches`, distinct addresses for
+`functionStarts` and distinct sums of address and relocation offset for
+`branchSites`. The enclosing report digest includes this summary.
+
 The observations use the executable's own symbol addresses. They cannot
 identify the historical build inputs or settle redistribution terms.
 
@@ -98,17 +107,19 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 66 sections cover the following sources.
+their originating payloads. The 86 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and six stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
-- Seven glibc network source headers, including their additional terms
+- Twelve glibc network source headers, including their additional terms
+- Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
-- Nine GCC runtime copyright comments listed below
+- Ten GCC runtime comments referencing the GCC Runtime Library Exception
+- Twelve GCC source and header comments with file-specific linking permissions
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
 
@@ -195,6 +206,11 @@ Software Consortium.
 | --- | --- | --- | --- |
 | `inet/inet_mkadr.c` | `inet_mkadr.o` | `__inet_makeaddr` | ARM64 |
 | `nss/getaddrinfo.c` | `getaddrinfo.o` | `default_labels` | Both |
+| `resolv/dn_expand.c` | `dn_expand.o` | `___dn_expand` | ARM64 |
+| `resolv/dn_skipname.c` | `dn_skipname.o` | `___dn_skipname` | ARM64 |
+| `resolv/inet_addr.c` | `inet_addr.o` | `__inet_aton_exact` | x64 |
+| `resolv/inet_pton.c` | `inet_pton.o` | `inet_pton4` | x64 |
+| `resolv/res-close.c` | `res-close.o` | `__res_iclose` | ARM64 |
 | `resolv/nss_dns/dns-host.c` | `dns-host.o` | `nibblechar.0` | Both |
 | `resolv/res-name-checking.c` | `res-name-checking.o` | `binary_hnok` | ARM64 |
 | `resolv/res_init.c` | `res_init.o` | `options.0` | Both |
@@ -204,6 +220,19 @@ Software Consortium.
 The member names and source identifiers guide conservative notice selection.
 The byte comparisons concern individual archive and executable symbols.
 They do not establish a complete mapping of source lines to machine code.
+
+The [x64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17854002816)
+adds the two address parsers. On ARM64 the DNS wrappers call
+`__ns_name_uncompress` and `__ns_name_skip`, and `__res_nclose` calls
+`__res_iclose`. These comparisons count shared addresses once per start.
+
+### Locale names and wide character conversion
+
+The [ARM64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17853529390)
+also matches `_nl_explode_name` in `explodename.o` and the shared start
+of `__wcrtomb` and `wcrtomb` in `wcrtomb.o`. The corresponding comments
+in `intl/explodename.c` and `wcsmbs/wcrtomb.c` credit Ulrich Drepper
+and the GNU Toolchain Authors respectively.
 
 ### Decimal conversion tables
 
@@ -287,6 +316,33 @@ credits and the reference to the GCC Runtime Library Exception. The union
 is shipped on both architectures. The nine records supplement the full
 license texts. This mapping does not establish all retained sources or
 whether a particular compilation qualifies for an exception.
+
+### ARM64 software floating-point comparisons
+
+The [ARM64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17853529390)
+matches four members of the Ubuntu comparison archive `libgcc.a`.
+Each has one direct call to `__sfp_handle_exceptions`. The offsets below
+are relative to the start of the matched function.
+
+| Member | Linked symbols | Call offset |
+| --- | --- | ---: |
+| `addtf3.o` | `__addtf3` | 644 |
+| `letf2.o` | `__letf2`, `__lttf2` | 304 |
+| `multf3.o` | `__multf3` | 1500 |
+| `unordtf2.o` | `__unordtf2` | 200 |
+
+In GCC 13.3.0, `libgcc/config/aarch64/t-softfp` selects TF mode.
+The corresponding four C files in `libgcc/soft-fp` include `soft-fp.h`
+and `quad.h`. The alias in `letf2.c` accounts for the shared address.
+The supplement includes all four source comments, both headers,
+`op-1.h`, `op-2.h`, `op-4.h`, `op-8.h`, `op-common.h` and
+`include/longlong.h`. These twelve comments each contain a specific
+linking permission and retain other restrictions. The target header
+`libgcc/config/aarch64/sfp-machine.h` credits ARM Ltd., refers to the
+GCC Runtime Library Exception and calls the helper above. The audit
+preserves these texts separately on both platforms. This conservative
+set does not establish which conditional macros contributed bytes or
+whether particular permissions apply to the upstream build.
 
 ### Static startup code outside the archives
 

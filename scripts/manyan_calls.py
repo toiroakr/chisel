@@ -77,6 +77,16 @@ def branches(obj, symbol, targets):
     return changes
 
 
+def branch_summary(records):
+    canonical = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+    return {
+        "recordsSha256": sha256(canonical).hexdigest(),
+        "symbolMatches": len(records),
+        "functionStarts": len({row["address"] for row in records}),
+        "branchSites": len({row["address"] + offset for row in records for offset, *_ in row["relocs"]}),
+    }
+
+
 def observations(executable, objects, members, linked, markers):
     elf = ELFFile(io.BytesIO(executable))
     machine = elf["e_machine"]
@@ -122,7 +132,8 @@ def observations(executable, objects, members, linked, markers):
                             address=address, offset=offset, size=size, sha256=sha256(actual).hexdigest(),
                             original=sha256(original).hexdigest(), relocs=[[p, k, n, t] for p, k, _, t, n in changes]))
     results.sort(key=lambda row: (row["address"], row["name"]))
-    digest = sha256(json.dumps(results, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    summary = branch_summary(results)
+    digest = summary["recordsSha256"]
     if digest != EXPECTED[machine]:
         raise ValueError(f"Unexpected Linux branch observations: {len(results)} records, {digest}")
-    return {"executableSha256": sha256(executable).hexdigest(), "recordsSha256": digest, "records": results}
+    return {"executableSha256": sha256(executable).hexdigest(), "recordsSha256": digest, "records": results}, summary

@@ -14,6 +14,7 @@ from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
+from manyan_calls import observations
 from manyan_startup import STARTUP, verify_startup
 
 
@@ -265,14 +266,13 @@ def correlate(spec, inputs, fetch, calls=None):
                 for key, source, code, relocated in symbols(object_bytes, spec["machine"], True):
                     if key in symbol_index:
                         members[key].append((library, member, source, code, relocated))
-                        if calls is not None and key[0] == "STT_FUNC" and key[2] >= 16 and relocated:
+                        if key[0] == "STT_FUNC" and key[2] >= 16 and relocated:
                             objects_by_function[key] = object_bytes
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
     verify_startup(executable, startup)
+    records, summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
     if calls is not None:
-        from manyan_calls import observations
-        records = observations(executable, objects_by_function, members, symbol_index, linked_sources)
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
     matches = observed["STT_FUNC"]
@@ -284,6 +284,7 @@ def correlate(spec, inputs, fetch, calls=None):
     sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects)
     return {
         "archives": inventory,
+        "branchComparison": summary,
         "executableSha256": spec["executable"],
         "matchingFunctions": dict(counts),
         "matchingMembers": member_count,
@@ -318,8 +319,17 @@ GCC_RUNTIME_SOURCES = {
     "gcc-13.3.0/libgcc/" + name for name in (
         "crtstuff.c", "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
         "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
+        "config/aarch64/sfp-machine.h",
     )
 }
+
+
+SOFT_FP_SOURCES = {
+    "gcc-13.3.0/libgcc/soft-fp/" + name for name in (
+        "addtf3.c", "letf2.c", "multf3.c", "unordtf2.c", "soft-fp.h", "quad.h",
+        "op-1.h", "op-2.h", "op-4.h", "op-8.h", "op-common.h",
+    )
+} | {"gcc-13.3.0/include/longlong.h"}
 
 
 GLIBC_SINGLE_NOTICES = {
@@ -329,6 +339,8 @@ GLIBC_SINGLE_NOTICES = {
     "glibc-2.39/csu/init.c",
     "glibc-2.39/csu/static-reloc.c",
     "glibc-2.39/time/mktime.c",
+    "glibc-2.39/intl/explodename.c",
+    "glibc-2.39/wcsmbs/wcrtomb.c",
 } | {
     "glibc-2.39/posix/" + name for name in (
         "regex.c", "regex.h", "regex_internal.c", "regex_internal.h", "regcomp.c", "regexec.c",
@@ -357,7 +369,12 @@ GLIBC_SINGLE_NOTICES = {
 NETWORK_COMMENTS = {
     "glibc-2.39/inet/inet_mkadr.c": 1,
     "glibc-2.39/nss/getaddrinfo.c": 3,
+    "glibc-2.39/resolv/dn_expand.c": 4,
+    "glibc-2.39/resolv/dn_skipname.c": 4,
+    "glibc-2.39/resolv/inet_addr.c": 4,
+    "glibc-2.39/resolv/inet_pton.c": 2,
     "glibc-2.39/resolv/nss_dns/dns-host.c": 3,
+    "glibc-2.39/resolv/res-close.c": 4,
     "glibc-2.39/resolv/res-name-checking.c": 4,
     "glibc-2.39/resolv/res_init.c": 4,
     "glibc-2.39/resolv/res_mkquery.c": 4,
@@ -390,6 +407,15 @@ def glibc_notice(data):
             or b"<https://www.gnu.org/licenses/>" not in text):
         raise ValueError("Missing glibc copyright or license statement")
     return text
+
+
+def soft_fp_notice(data):
+    body, end, _ = data.partition(b"*/")
+    if (not body.startswith(b"/*") or not end or b"Copyright (C)" not in body
+            or b"GNU Lesser General Public" not in body
+            or b"permission to link the compiled version of this file" not in body):
+        raise ValueError("Missing GCC soft-fp copyright or linking permission")
+    return body + end
 
 
 def libgcc_notice(data):
@@ -461,9 +487,11 @@ def source_notices(package, name, data):
     if name == "gcc-13_13.3.0.orig.tar.gz":
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
-        files = notice_files(gcc, GCC_RUNTIME_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        files = notice_files(gcc, GCC_RUNTIME_SOURCES | SOFT_FP_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
         for path in GCC_RUNTIME_SOURCES:
             files[path] = libgcc_notice(files[path])
+        for path in SOFT_FP_SOURCES:
+            files[path] = soft_fp_notice(files[path])
         return files
     return {}
 
@@ -508,14 +536,14 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 66 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 86 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
 
 def runtime_evidence(report):
     fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers",
-              "matchingReadOnlyObjects", "matchingDataMembers")
+              "matchingReadOnlyObjects", "matchingDataMembers", "branchComparison")
     summary = {key: report[key] for key in fields}
     summary["sourceDescriptorSha256"] = {name: source["sha256"] for name, source in report["sources"].items()}
     ordered = report.copy()

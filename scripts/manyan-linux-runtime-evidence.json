@@ -1,5 +1,11 @@
 {
   "amd64": {
+    "branchComparison": {
+      "branchSites": 572,
+      "functionStarts": 136,
+      "recordsSha256": "498ea3bd8023078a22b1345447f9d33f6410a2776903d7b6838b721413d384c5",
+      "symbolMatches": 152
+    },
     "executableSha256": "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
     "matchingDataMembers": 40,
     "matchingFunctions": {
@@ -17,7 +23,7 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
     },
     "releaseSha256": "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
-    "reportSha256": "a8ed12a5431ddc7532aaf8de61adafb2ad47663f2d6a7d4d0e6b6704cc98b367",
+    "reportSha256": "01eb1dcf6dffaaf1e46c29a1f96dba4156cfa6b6d7ee8d98eeeed421323a2b2e",
     "snapshot": "20261204T125219Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
@@ -25,6 +31,12 @@
     }
   },
   "arm64": {
+    "branchComparison": {
+      "branchSites": 497,
+      "functionStarts": 253,
+      "recordsSha256": "606fd9f8d4865ec1d97e13b905268cb76bce3f840775bc8664e7fdf70b760533",
+      "symbolMatches": 355
+    },
     "executableSha256": "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
     "matchingDataMembers": 47,
     "matchingFunctions": {
@@ -43,7 +55,7 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb"
     },
     "releaseSha256": "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
-    "reportSha256": "29ddc3796bd08a8ea1df0245b54ea1ccd1639100f2861b77dec5c60455e4e419",
+    "reportSha256": "d8577031329579d7ddb9d0bb3ae3b2ef30b2f72dbbaf0f4afdc0568e74cea9da",
     "snapshot": "20261218T115810Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.2.dsc": "ecb2742f6afe4629ea8302c7d7def886c43104bd452005b612cd141cba9096c4",
