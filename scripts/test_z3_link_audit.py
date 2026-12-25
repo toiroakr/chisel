@@ -223,6 +223,68 @@ class CompilerDataTest(unittest.TestCase):
                 compare()
 
 
+class RyuDataTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = pathlib.Path(work.name)
+        self.header = self.root / "libcxx/src/include/ryu/d2fixed_full_table.h"
+        self.header.parent.mkdir(parents=True)
+        self.binary = bytearray(32)
+        self.sections = []
+        declarations = []
+        for name, bits, count in (("__POW10_OFFSET", 16, 64), ("__POW10_SPLIT", 64, 3672),
+                                  ("__POW10_OFFSET_2", 16, 69), ("__MIN_BLOCK_2", 8, 69),
+                                  ("__POW10_SPLIT_2", 64, 9399)):
+            value = (1 << bits) - 2
+            literal = f"{value}u"
+            items = (["{ " + ", ".join([literal] * 3) + " }"] * (count // 3)
+                     if bits == 64 else [str(value)] * count)
+            dimensions = f"[{count // 3}][3]" if bits == 64 else f"[{count}]"
+            declarations.append(f"inline constexpr uint{bits}_t {name}{dimensions} = {{\n" +
+                                ",\n".join(items) + "\n};\n")
+            data = value.to_bytes(bits // 8, "little") * count
+            label = f"_ZNSt3__1{len(name)}{name}E"
+            start = len(self.binary)
+            self.sections.append({"member": "c++:d2fixed.obj", "section": ".rdata$" + label,
+                                  "labels": [[4096 + start, label]], "rva": 4096 + start,
+                                  "offset": start, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+            self.binary.extend(data)
+        self.header.write_bytes("".join(declarations).encode())
+        pin = patch.object(audit, "RYU_HEADER_SHA256", audit.digest(self.header))
+        pin.start()
+        self.addCleanup(pin.stop)
+
+    def match(self):
+        return audit.match_ryu_data(self.binary, self.sections, self.root)
+
+    def test_matches_all_five_arrays_to_complete_input_sections(self):
+        result = self.match()
+        self.assertEqual(result["sourceSha256"], audit.digest(self.header))
+        self.assertEqual([r["bytes"] for r in result["tables"]], [128, 29376, 138, 69, 75192])
+        self.assertEqual(result["tables"][-1]["sha256"], self.sections[-1]["sha256"])
+
+    def test_rejects_changed_header_or_last_byte(self):
+        self.binary[-1] ^= 1
+        with self.assertRaises(RuntimeError):
+            self.match()
+        self.binary[-1] ^= 1
+        self.header.write_bytes(self.header.read_bytes() + b" ")
+        with self.assertRaises(RuntimeError):
+            self.match()
+
+    def test_rejects_ambiguous_or_misassigned_sections(self):
+        self.sections.append(self.sections[0])
+        with self.assertRaises(RuntimeError):
+            self.match()
+        self.sections.pop()
+        for key, change in (("labels", []), ("member", "c++:other.obj"), ("bytes", 127),
+                            ("offset", None), ("sha256", "0" * 64)):
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                with patch.dict(self.sections[0], {key: change}):
+                    self.match()
+
+
 class MingwDataTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
