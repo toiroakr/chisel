@@ -25,6 +25,29 @@ class DataTests(unittest.TestCase):
             run.assert_called_once()
             self.assertTrue(run.call_args.kwargs["stdin"].closed)
 
+    def test_glibc_series_preserves_all_notice_blocks_in_order(self):
+        first = b"/* A */\n/* B */\n"
+        name = "glibc-2.39/net/sample.c"
+        files = {name: first + b"int a;\n"}
+        notices = {name: first.rstrip()}
+        patch = (b"--- a/net/sample.c\n+++ b/net/sample.c\n@@ -1,3 +1,3 @@\n"
+                 b" /* A */\n /* B */\n-int a;\n+int b;\n")
+        other = patch.replace(b"sample.c", b"other.c")
+        second = patch.replace(b"int b;", b"int c;").replace(b"int a;", b"int b;")
+        expected = {"net/sample.c": audit.digest(first + b"int c;\n")}
+        self.assertEqual(audit.patched_glibc_files(files, notices, [patch, other, second]), expected)
+        with self.assertRaisesRegex(ValueError, "notice"):
+            audit.patched_glibc_files(files, notices, [patch.replace(b" /* B */", b"-/* B */\n+/* C */")])
+        with self.assertRaises(audit.subprocess.CalledProcessError):
+            audit.patched_glibc_files(files, notices, [second, patch])
+
+    def test_glibc_patch_series_is_complete_and_unique(self):
+        self.assertEqual(audit.patch_names(b"# notes\n\nfoo.patch\nsub/ug_CN@latin.diff\n", 2),
+                         ["foo.patch", "sub/ug_CN@latin.diff"])
+        for series in (b"foo.patch", b"a\na", b"../a\nb", b"a -p0\nb", b"/a\nb"):
+            with self.subTest(series=series), self.assertRaises(ValueError):
+                audit.patch_names(series, 2)
+
     def test_function_notice_inventory_covers_the_reviewed_libc_members(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         self.assertEqual(len(audit.FUNCTION_NOTICES), 36)

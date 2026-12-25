@@ -160,6 +160,30 @@ comparison. Count all records for `symbolMatches`, distinct addresses for
 The observations use the executable's own symbol addresses. They cannot
 identify the historical build inputs or settle redistribution terms.
 
+## Ubuntu glibc patches
+
+The audit reads `debian/patches/series` from the verified Ubuntu glibc
+source package. It replays the listed patches in order with `git apply`
+in a temporary directory containing only the 174 original glibc files
+used for the notice comparison. It filters each patch to those paths.
+No package build scripts run.
+
+| Package | Target | Series entries | Files with changed bytes |
+| --- | --- | ---: | ---: |
+| 2.39-0ubuntu8.12 | x64 | 125 | 11 |
+| 2.39-0ubuntu8.13 | ARM64 | 134 | 13 |
+
+Every changed file must still begin with the complete notice extracted
+from the original file. This includes all three leading comments in
+`resolv/nss_dns/dns-host.c`. The audit also checks a digest of the sorted
+JSON mapping from changed paths to SHA-256 hashes of the resulting files.
+The existing source descriptor pins cover the patch archives. The check runs
+before report generation and adds no fields to the signed observation.
+
+This replay covers only the listed paths and the default series. It does
+not reproduce the package build, account for changes made by build scripts
+or prove which sources the historical linker used.
+
 ## Limits and reproduction
 
 The counts cover exact function and data byte matches. The report does not cover
@@ -172,7 +196,7 @@ The [Manyan Linux runtime audit workflow](../.github/workflows/manyan-linux-runt
 downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
-repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, `zstd` and `curl`.
+repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, Git with `apply --allow-empty`, `zstd` and `curl`.
 The ARM64 comparison and its tests also require Clang with an AArch64 assembler.
 
 ```sh
