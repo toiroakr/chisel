@@ -363,7 +363,7 @@ class NoticeAttributionTests(unittest.TestCase):
         blocks = {"a": b"/* shared */", "b": b"/* shared */"}
         audit.verify_attribution_blocks(blocks, sources)
         for changed in ({"a": sources["a"]}, {**sources, "b": b"/* changed */"}):
-            with self.assertRaisesRegex(ValueError, "b"):
+            with self.assertRaisesRegex(ValueError, r"^Attribution absent from observed source: b\Z"):
                 audit.verify_attribution_blocks(blocks, changed)
 
 
