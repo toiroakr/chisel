@@ -1343,3 +1343,147 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <http://unlicense.org>
+
+Selected MinGW-w64 sources from the Windows Z3 link audit (Zig 0.15.2)
+
+These additional comments come from the pinned source candidates.
+The gdtoa notices appear above. The referenced DISCLAIMER.PD is in
+zig-0.15.2-z3-header-notices.txt. Selection does not establish retention.
+
+Source files:
+ - lib/libc/mingw/crt/CRT_fp10.c
+ - lib/libc/mingw/crt/_newmode.c
+ - lib/libc/mingw/crt/crt_handler.c
+ - lib/libc/mingw/crt/crtexe.c
+ - lib/libc/mingw/crt/crtexewin.c
+ - lib/libc/mingw/crt/dllargv.c
+ - lib/libc/mingw/crt/gccmain.c
+ - lib/libc/mingw/crt/merr.c
+ - lib/libc/mingw/crt/mingw_helpers.c
+ - lib/libc/mingw/crt/natstart.c
+ - lib/libc/mingw/crt/pesect.c
+ - lib/libc/mingw/crt/pseudo-reloc-list.c
+ - lib/libc/mingw/crt/usermatherr.c
+ - lib/libc/mingw/crt/wildcard.c
+ - lib/libc/mingw/crt/xncommod.c
+ - lib/libc/mingw/crt/xtxtmode.c
+ - lib/libc/mingw/math/x86/ldexp.c
+ - lib/libc/mingw/misc/__initenv.c
+ - lib/libc/mingw/misc/__p___initenv.c
+ - lib/libc/mingw/misc/btowc.c
+ - lib/libc/mingw/misc/mingw_wcstold.c
+ - lib/libc/mingw/misc/ucrt__getmainargs.c
+ - lib/libc/mingw/misc/ucrt_amsg_exit.c
+ - lib/libc/mingw/misc/wcstoimax.c
+ - lib/libc/mingw/misc/wcstold.c
+ - lib/libc/mingw/misc/wcstoumax.c
+ - lib/libc/mingw/misc/wctob.c
+ - lib/libc/mingw/stdio/_stat64i32.c
+ - lib/libc/mingw/stdio/ucrt___local_stdio_printf_options.c
+ - lib/libc/mingw/stdio/ucrt___local_stdio_scanf_options.c
+ - lib/libc/mingw/stdio/ucrt__vscprintf.c
+ - lib/libc/mingw/stdio/ucrt_fprintf.c
+ - lib/libc/mingw/stdio/ucrt_printf.c
+ - lib/libc/mingw/stdio/ucrt_snprintf.c
+ - lib/libc/mingw/stdio/ucrt_sscanf.c
+ - lib/libc/mingw/stdio/ucrt_swprintf.c
+ - lib/libc/mingw/stdio/ucrt_vfprintf.c
+ - lib/libc/mingw/stdio/ucrt_vsnprintf.c
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ */
+
+Source files:
+ - lib/libc/mingw/crt/pseudo-reloc.c
+
+/* pseudo-reloc.c
+
+   Contributed by Egor Duda  <deo@logos-m.ru>
+   Modified by addition of runtime_pseudo_reloc version 2
+   by Kai Tietz  <kai.tietz@onevision.com>
+	
+   THIS SOFTWARE IS NOT COPYRIGHTED
+
+   This source code is offered for use in the public domain. You may
+   use, modify or distribute it freely.
+
+   This code is distributed in the hope that it will be useful but
+   WITHOUT ANY WARRANTY. ALL WARRANTIES, EXPRESS OR IMPLIED ARE HEREBY
+   DISCLAMED. This includes but is not limited to warranties of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+*/
+
+Source files:
+ - lib/libc/mingw/crt/tlsmcrt.c
+ - lib/libc/mingw/crt/tlssup.c
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ *
+ * Written by Kai Tietz  <kai.tietz@onevision.com>
+ */
+
+Source files:
+ - lib/libc/mingw/crt/tlsthrd.c
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ *
+ * Written by Kai Tietz  <kai.tietz@onevision.com>
+ *
+ * This file is used by if gcc is built with --enable-threads=win32.
+ *
+ * Based on version created by Mumit Khan  <khan@nanotech.wisc.edu>
+ *
+ */
+
+Source files:
+ - lib/libc/mingw/misc/mingw_wcstold.c
+
+/*  Wide char wrapper for strtold
+ *  Revision history:
+ *  6 Nov 2002	Initial version.
+ *  25 Aug 2006  Don't use strtold internal functions.
+ *
+ *  Contributor:   Danny Smith <dannysmith@users.sourceforege.net>
+ */
+
+Source files:
+ - lib/libc/mingw/misc/mingw_wcstold.c
+ - lib/libc/mingw/misc/wcstof.c
+
+/* This routine has been placed in the public domain.*/
+
+Source files:
+ - lib/libc/mingw/misc/wcstof.c
+
+/*  Wide char wrapper for strtof
+ *  Revision history:
+ *  25 Aug 2006 Initial version.
+ *
+ *  Contributor:   Danny Smith <dannysmith@users.sourceforege.net>
+ */
+
+Source files:
+ - lib/libc/mingw/misc/wcstoimax.c
+ - lib/libc/mingw/misc/wcstoumax.c
+
+/*
+    This source code was extracted from the Q8 package created and
+    placed in the PUBLIC DOMAIN by Doug Gwyn <gwyn@arl.mil>
+
+    last edit:	1999/11/05	gwyn@arl.mil
+
+	Implements subclause 7.8.2 of ISO/IEC 9899:1999 (E).
+
+	This particular implementation requires the matching <inttypes.h>.
+	It also assumes that character codes for A..Z and a..z are in
+	contiguous ascending order; this is true for ASCII but not EBCDIC.
+*/

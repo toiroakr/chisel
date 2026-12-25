@@ -112,6 +112,29 @@ original observations. The aggregate has no fabricated archive checksum or
 license conclusion. The replay establishes selection and leaves final section
 retention and exception applicability open.
 
+### MinGW-w64 source notices
+
+The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
+check cover all 57 MinGW C files in the union of the two source inventories.
+The verifier checks a separate digest of the 57 paths, sizes and SHA-256
+values before reading their original bytes from the pinned Zig 0.15.2 wheel.
+Twelve of these appear among the 207 source pins in the build tool entry.
+The wheel check covers 252 distinct files across those two lists.
+
+- Twelve gdtoa files share six existing notice bodies. The verifier checks
+  those bodies without their decorative opening and closing lines.
+- For 43 other files, the supplement groups eight distinct comment blocks
+  by exact bytes. The first block is included for each file. The wide
+  character wrappers `mingw_wcstold.c`, `wcstof.c`, `wcstoimax.c` and
+  `wcstoumax.c` also contribute their second blocks, and `mingw_wcstold.c`
+  its third. The original spelling and tab-only line in `pseudo-reloc.c`
+  are intentional. The header supplement already contains DISCLAIMER.PD.
+- `crt/cinitexe.c` and `misc/mingw_matherr.c` have no leading attribution
+  blocks. Their complete files are still checked against the inventory.
+
+These are source observations. They do not settle retention, exception
+applicability or authorization to publish the Windows executables.
+
 ### Implementation symbol locations
 
 The [PR audit](https://github.com/toiroakr/chisel/actions/runs/51625762114)

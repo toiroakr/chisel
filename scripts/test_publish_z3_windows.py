@@ -3,6 +3,7 @@ import hashlib
 import json
 import importlib.util
 import pathlib
+import re
 import shutil
 import struct
 import tempfile
@@ -352,6 +353,18 @@ class PublishTests(unittest.TestCase):
 
 
 class NoticeTests(unittest.TestCase):
+    def test_z3_runtime_includes_the_reviewed_mingw_source_groups(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        data = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(data[:56065]).hexdigest(),
+                         "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff")
+        supplement = data[56065:]
+        self.assertEqual(supplement.count(b"Source files:\n"), 8)
+        self.assertEqual(len(set(re.findall(rb"^ - lib/libc/mingw/.*", supplement, re.M))), 43)
+        self.assertEqual(hashlib.sha256(supplement).hexdigest(),
+                         "a226be3d551e9b813754a804a759c22219f2e72c9af450d9f144a7f6e790f76a")
+
+
     def test_supplement_preserves_exact_attribution_blocks_for_both_architectures(self):
         root = pathlib.Path(__file__).resolve().parents[1]
         index = json.loads((root / "docs/audit/windows-z3-observed-header-comments.json").read_bytes())
