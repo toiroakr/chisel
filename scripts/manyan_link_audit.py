@@ -71,7 +71,7 @@ def relink_arguments(driver_log, original, replay_output, map_path):
     direct = sorted(pathlib.Path(a).name for a in args if a.lower().endswith(".obj") and not a.startswith("-"))
     if direct != ["crt2.obj", "manyan-std.obj", "manyan.obj"]:
         raise RuntimeError(f"Unexpected direct object inputs: {sorted(direct)}")
-    return ["/verbose", "/map:" + str(map_path), *[
+    return ["/verbose", "/map:" + str(map_path), "/lldmap:" + str(pathlib.Path(map_path).with_suffix(".lldmap")), *[
         "-OUT:" + replay_output if arg == outputs[0] else arg for arg in args
     ]]
 
@@ -343,7 +343,14 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     zig_text = manyan_zig_text.observe(args, binary, arch, map_text)
     if zig_text != INVENTORY["zigText"][arch]:
         raise RuntimeError("Zig runtime sections differ from the reviewed executable")
+    table = (directory / "link.lldmap").read_bytes()
+    paths = manyan_zig_text.data_inputs(args, actual, gdtoa)
+    initialized = manyan_zig_text.initialized_data(binary, table, paths)
+    if initialized != INVENTORY["initializedData"][arch]:
+        raise RuntimeError("Initialized data differs from the reviewed input sections")
     evidence = {
+        "initializedData": initialized,
+        "lldMapSha256": hashlib.sha256(table).hexdigest(),
         "gdtoa": gdtoa,
         "mingwText": mingw_text,
         "zigText": zig_text,

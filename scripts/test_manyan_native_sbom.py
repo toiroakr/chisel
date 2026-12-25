@@ -205,6 +205,9 @@ class ZigTextTests(unittest.TestCase):
                 zig.observe(args, image, "x64", link_map)
 
 
+DATA_MAP = b"00001540 00000004     4         /cache/misc.obj:(.rdata)\n"
+
+
 class NativeSBOMTests(unittest.TestCase):
     def fixture(self, arch):
         if arch == "x64":
@@ -248,6 +251,7 @@ class NativeSBOMTests(unittest.TestCase):
                                "ranges": [[".rdata", "tens", 10, 4, 5440, sbom.digest(b"tens")]]}}
         inv["mingwText"] = {arch: [["libmingw32:" + member, 8224, 4, sbom.digest(data[2080:2084]),
                                    ["entry_" + symbol]]]}
+        inv["initializedData"] = {arch: zig.initialized_data(data, DATA_MAP)}
         inv["zigText"] = {arch: {"example": {"sections": 1, "bytes": 4, "sha256": "1"*64}}}
         inv["runtimeRanges"] = {arch: {
             "sha256": hashlib.sha256(json.dumps(ranges, separators=(",", ":")).encode()).hexdigest(),
@@ -256,6 +260,7 @@ class NativeSBOMTests(unittest.TestCase):
         evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
                     "gdtoa": inv["gdtoa"][arch],
+                    "initializedData": inv["initializedData"][arch], "lldMapSha256": sbom.digest(DATA_MAP),
                     "mingwText": inv["mingwText"][arch],
                     "zigText": inv["zigText"][arch], "runtimeMapSymbols": runtime}
         manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
@@ -297,7 +302,7 @@ class NativeSBOMTests(unittest.TestCase):
                 data, sha, inv, evidence, manifest, trace, link_map = self.fixture(arch)
                 def verify(e, t=trace, m=link_map):
                     sbom.verify_observed(arch, data, inv, e, t, m,
-                                         audit.parse_static_members, audit.runtime_map_fingerprint)
+                                         audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
                 verify(evidence)
                 for field in evidence:
                     mutant = copy.deepcopy(evidence)
@@ -333,13 +338,47 @@ class NativeSBOMTests(unittest.TestCase):
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
 
+    def test_signing_recomputes_initialized_sections_from_the_pe_and_map(self):
+        for table in (DATA_MAP.replace(b"misc", b"other"), DATA_MAP.replace(b".rdata", b".data"),
+                      DATA_MAP.replace(b"1540", b"1541"), DATA_MAP.replace(b"00000004", b"00000003")):
+            forged = {**self.evidence, "lldMapSha256": sbom.digest(table)}
+            with self.subTest(table=table), self.assertRaisesRegex(ValueError, "Initialized data"):
+                sbom.verify_observed("x64", self.data, self.inv, forged, self.trace, self.map,
+                                     audit.parse_static_members, audit.runtime_map_fingerprint, table)
+        image = bytearray(self.data)
+        image[1856] ^= 1
+        self.assertNotEqual(zig.initialized_data(image, DATA_MAP), self.evidence["initializedData"])
+
+    def test_signing_rejects_mixed_paths_for_one_input_within_a_replica(self):
+        pair = DATA_MAP + DATA_MAP.replace(b"1540", b"1544")
+        summary = zig.initialized_data(self.data, pair)
+        self.assertEqual(zig.initialized_data(self.data, pair.replace(b"/cache", b"/other")), summary)
+        mixed = pair.replace(b"/cache", b"/other", 1)
+        inv = {**self.inv, "initializedData": {"x64": summary}}
+        forged = {**self.evidence, "initializedData": summary, "lldMapSha256": sbom.digest(mixed)}
+        with self.assertRaisesRegex(ValueError, "Conflicting paths"):
+            sbom.verify_observed("x64", self.data, inv, forged, self.trace, self.map,
+                                 audit.parse_static_members, audit.runtime_map_fingerprint, mixed)
+
+    def test_initialized_data_checks_the_whole_interval_and_exact_build_path(self):
+        paths = {"misc.obj": "/cache/misc.obj"}
+        self.assertEqual(zig.initialized_data(self.data, DATA_MAP, paths), self.evidence["initializedData"])
+        for table in (b"", DATA_MAP * 2, DATA_MAP.replace(b"/cache", b"/other"),
+                      DATA_MAP.replace(b"1540", b"fail"), DATA_MAP + b"bad:(.CRT$XIA)\n",
+                      DATA_MAP.replace(b"00000004", b"00000000")):
+            with self.subTest(table=table), self.assertRaises(ValueError):
+                zig.initialized_data(self.data, table, paths)
+        for table in (DATA_MAP.replace(b"1540", b"ffff"), DATA_MAP.replace(b"00000004", b"ffffffff")):
+            with self.subTest(table=table), self.assertRaisesRegex(RuntimeError, "PE interval"):
+                zig.initialized_data(self.data, table, paths)
+
     def test_signing_rechecks_gdtoa_data_even_with_an_updated_binary_digest(self):
         image = bytearray(self.data)
         image[1856] ^= 1
         forged = {**self.evidence, "binarySha256": sbom.digest(image)}
         with self.assertRaisesRegex(ValueError, "gdtoa"):
             sbom.verify_observed("x64", image, self.inv, forged, self.trace, self.map,
-                                 audit.parse_static_members, audit.runtime_map_fingerprint)
+                                 audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_signing_rejects_changed_mingw_bytes_outside_unwind_ranges(self):
         for arch in ("x64", "arm64"):
@@ -349,19 +388,19 @@ class NativeSBOMTests(unittest.TestCase):
             forged = {**evidence, "binarySha256": sbom.digest(image)}
             with self.subTest(arch=arch), self.assertRaisesRegex(ValueError, "MinGW text"):
                 sbom.verify_observed(arch, image, inv, forged, trace, link_map,
-                                     audit.parse_static_members, audit.runtime_map_fingerprint)
+                                     audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_rejects_missing_or_stale_mingw_text_evidence(self):
         for changed in (None, audit.INVENTORY["mingwText"]["x64"]):
             with self.assertRaises(ValueError):
                 sbom.verify_observed("x64", self.data, self.inv, dict(self.evidence, mingwText=changed),
-                                     self.trace, self.map, audit.parse_static_members, audit.runtime_map_fingerprint)
+                                     self.trace, self.map, audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_rejects_missing_or_stale_zig_text_evidence(self):
         for changed in (None, {}, {"example": {"sections": 1, "bytes": 4, "sha256": "2"*64}}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 sbom.verify_observed("x64", self.data, self.inv, dict(self.evidence, zigText=changed),
-                                     self.trace, self.map, audit.parse_static_members, audit.runtime_map_fingerprint)
+                                     self.trace, self.map, audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_each_replica_must_match_the_reviewed_code_bytes_and_ranges(self):
         for index in (1540, 2048):
@@ -370,7 +409,7 @@ class NativeSBOMTests(unittest.TestCase):
             forged = {**self.evidence, "binarySha256": sbom.digest(image)}
             with self.subTest(index=index), self.assertRaises(ValueError):
                 sbom.verify_observed("x64", image, self.inv, forged, self.trace, self.map,
-                                     audit.parse_static_members, audit.runtime_map_fingerprint)
+                                     audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_mingw_pin_rejects_forged_maps_even_with_updated_raw_digests(self):
         row = self.map.splitlines(keepends=True)[-1]
@@ -382,7 +421,7 @@ class NativeSBOMTests(unittest.TestCase):
             forged = {**self.evidence, "mapSha256": sbom.digest(changed)}
             with self.subTest(replacement=replacement), self.assertRaises(ValueError):
                 sbom.verify_observed("x64", self.data, self.inv, forged, self.trace, changed,
-                                     audit.parse_static_members, audit.runtime_map_fingerprint)
+                                     audit.parse_static_members, audit.runtime_map_fingerprint, DATA_MAP)
 
     def test_mingw_records_aliases_zero_fill_and_members_without_a_symbol(self):
         image = bytearray(self.data)
