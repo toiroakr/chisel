@@ -7,6 +7,21 @@ on:
     paths:
       - .github/workflows/publish-z3-windows.yml
       - .gitattributes # notice byte policy affects native candidate verification
+      - src/z3-notices.json
+      - licenses/README.md
+      - licenses/mingw-w64.txt
+      - licenses/z3-windows-source.txt
+      - licenses/z3.txt
+      - licenses/zig-0.15.2-z3-header-notices.txt
+      - licenses/zig-libcxx-ryu.txt
+      - licenses/zig-libcxx-unicode.txt
+      - licenses/zig-libcxx.txt
+      - licenses/zig-libcxxabi.txt
+      - licenses/zig-libunwind.txt
+      - licenses/zig-mingw-pthread.txt
+      - licenses/zig-mingw-stdarg.txt
+      - licenses/zig-windows-runtime.txt
+      - licenses/zig.txt
 
 concurrency:
   group: publish-z3-v5.5.0-zig.1

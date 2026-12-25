@@ -13,7 +13,9 @@ for the candidate. It checks exact source SHA and workflow identity, subject
 digest and predicate equality. Only evidence is uploaded in the SBOM artifact.
 
 The workflow retains its signer path, `.github/workflows/publish-z3-windows.yml`.
-A matching push to main can complete with signed candidate evidence alone.
+A main push changing that workflow, `.gitattributes`, the Windows Z3
+notice manifest, any of the 13 notice files or the shipped license README
+refreshes the candidate. It can complete with signed candidate evidence alone.
 The job checks visible release state before and after signing. It rejects
 a visible draft, a tag without a visible release, or a change in state.
 A manual dispatch still fails for an unpublished candidate. Both triggers
