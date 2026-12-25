@@ -14,7 +14,15 @@ full locked SPDX schema validator graph under `scripts/spdx` as build-only
 tooling, retained as `npm-spdx-validator.json` in the npm audit artifact.
 Those dependencies are not runtime dependencies of the published package.
 The workflow queries OSV for exact Manyan, Z3 and Python tool versions
-and for the upstream commits recorded in the audit. Both Linux runtime
+and for the upstream commits recorded in the audit. The `wasm-toolchain`
+query covers the Emscripten source revision used in the [Manyan WASM
+reproduction](manyan-wasm-attribution.md). The audit compares that pin
+with both WASM scripts and checks the reproduction's Manyan revision
+against the native manifest. A WASM pin mismatch fails the scan and
+leaves a diagnostic alongside the other query results. A commit query cannot cover the full SDK
+image or identify every library linked into the published WASM.
+
+Both Linux runtime
 audits install the same [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
 The advisory report lists pyelftools under `audit-tool`. The reader
 inspects the binaries and is absent from the distributed package. Each reported advisory, invalid

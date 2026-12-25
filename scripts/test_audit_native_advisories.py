@@ -17,6 +17,7 @@ class Tests(unittest.TestCase):
         expected = [
             ("runtime", "@soasme/manyan", {"package": {"ecosystem": "npm", "name": "@soasme/manyan"}, "version": "0.33.2"}),
             ("runtime", "Manyan upstream", {"commit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"}),
+            ("wasm-toolchain", "Emscripten upstream", {"commit": "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"}),
             ("runtime", "z3-solver", {"package": {"ecosystem": "PyPI", "name": "z3-solver"}, "version": "5.5.0.0"}),
             ("runtime", "Z3 upstream", {"commit": "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c"}),
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.17.1"}),
@@ -28,6 +29,55 @@ class Tests(unittest.TestCase):
             ("build-tool", "ninja", {"package": {"ecosystem": "PyPI", "name": "ninja"}, "version": "1.13.2"}),
         ]
         self.assertCountEqual(entries, [{"scope": scope, "name": name, "query": query} for scope, name, query in expected])
+
+    def test_wasm_pins_must_match_both_observations(self):
+        workflow = (audit.ROOT / ".github/workflows/security-audit.yml").read_text()
+        read = pathlib.Path.read_text
+        sdk = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
+        manyan = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
+        expected = [item["query"] for item in audit.identities(audit.ROOT) if item["scope"] != "wasm-toolchain"]
+        for script, pin in (("observe-manyan-wasm.py", manyan), ("observe-manyan-wasm.py", sdk),
+                            ("verify-manyan-wasm-attribution.py", sdk)):
+            def changed(path, script=script, pin=pin):
+                text = read(path)
+                return text.replace(pin, "a" * 40) if path.name == script else text
+            with self.subTest(script=script, pin=pin), patch.object(pathlib.Path, "read_text", changed):
+                seen = []
+                report = audit.scan(audit.ROOT, lambda query: seen.append(query) or {})
+                failure, = [item for item in report if "error" in item]
+                self.assertIn(script, failure["error"])
+                self.assertEqual(failure["scope"], "wasm-toolchain")
+                self.assertEqual(failure["query"], {})
+                self.assertNotIn("advisories", failure)
+                self.assertEqual(seen, expected)
+                self.assertEqual([item["query"] for item in report if item.get("advisories") == []], expected)
+            self.assertEqual(workflow.count(f'      - "scripts/{script}"\n'), 2)
+
+    def test_source_pin_requires_a_single_literal_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "input.py"
+            original = 'VERSION = "5.5.0"\n'
+            for code in ("", 'VERSION = read_version()', original * 2, original + 'VERSION: str = "other"',
+                         original + 'if enabled: VERSION = "other"', original + "del VERSION",
+                         original + "from version import VERSION", original + "import version as VERSION",
+                         original + "from version import *", original + "def VERSION(): pass"):
+                with self.subTest(code=code), self.assertRaisesRegex(ValueError, "input.py VERSION"):
+                    path.write_text(code)
+                    audit.check_pins(path, VERSION="5.5.0")
+
+    def test_pattern_and_exception_bindings_can_replace_a_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "input.py"
+            original = 'SDK_REVISION = "expected"\n'
+            path.write_text(original)
+            audit.check_pins(path, SDK_REVISION="expected")
+            for code in ("match value:\n    case SDK_REVISION: pass",
+                         "match value:\n    case [*SDK_REVISION]: pass",
+                         "match value:\n    case {**SDK_REVISION}: pass",
+                         "try: pass\nexcept Exception as SDK_REVISION: pass"):
+                with self.subTest(code=code), self.assertRaisesRegex(ValueError, "input.py SDK_REVISION"):
+                    path.write_text(original + code)
+                    audit.check_pins(path, SDK_REVISION="expected")
 
     def test_elf_reader_is_required_and_shared_by_both_linux_audits(self):
         name = "elf-audit-requirements.txt"
