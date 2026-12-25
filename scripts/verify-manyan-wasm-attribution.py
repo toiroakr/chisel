@@ -7,14 +7,18 @@ Manyan source and compiled glue. It never opens paths obtained from linker logs.
 """
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import subprocess
+import tarfile
 import tempfile
 
 SDK_REL = "upstream/emscripten"
+SDK_REVISION = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
+UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563ae701176b9964d16")
 ARCHIVE_REL = "cache/sysroot/lib/wasm32-emscripten/"
 TRACE_PREFIX = "/emsdk/upstream/emscripten/" + ARCHIVE_REL
 ARCHIVES = {
@@ -125,6 +129,46 @@ def checked_inventory(directory, notice=NOTICE_PATH):
     headers = checked_headers(strict_json(blobs["manyan-wasm-observed-headers.json"]))
     js = strict_json(blobs["manyan-wasm-observed-js.json"])
     return members, headers, js, checked_file(notice, NOTICE_PIN)
+
+def upstream_files(members, headers, js):
+    pins = {name: pin for name, pin in SDK_FILES.items()
+            if name not in {"emscripten-version.txt", "emscripten-revision.txt"}}
+
+    def add(path, size, digest):
+        if pins.setdefault(path, (size, digest)) != (size, digest):
+            raise ValueError(f"Conflicting upstream digests for {path}")
+
+    for row in members:
+        add(row["source"], row["sourceSize"], row["sourceSha256"])
+    for row in headers:
+        if row["path"].startswith("system/"):
+            add(row["path"], row["size"], row["sha256"])
+        for candidate in row.get("byteMatchingSourcePaths", []):
+            add(candidate, row["size"], row["sha256"])
+    for row in js:
+        add(row["path"], row["size"], row["sha256"])
+    return pins
+
+
+def verify_upstream(path, pins):
+    raw = checked_file(path, UPSTREAM_ARCHIVE)
+    expected = {f"emscripten-{SDK_REVISION}/{name}": pin for name, pin in pins.items()}
+    seen = set()
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r|gz") as archive:
+        for member in archive:
+            if member.name not in expected:
+                continue
+            pin = expected[member.name]
+            if member.name in seen or not member.isfile() or member.size != pin[0]:
+                raise ValueError(f"Unexpected upstream entry: {member.name}")
+            with archive.extractfile(member) as stream:
+                if fingerprint(stream.read()) != pin:
+                    raise ValueError(f"Unexpected upstream content: {member.name}")
+            seen.add(member.name)
+    if seen != expected.keys():
+        raise ValueError(f"Missing upstream paths: {sorted(expected.keys() - seen)}")
+    print(f"Verified {len(seen)} distinct paths in Emscripten {SDK_REVISION} ({UPSTREAM_ARCHIVE[1]}).")
+
 
 def ar_members(data):
     """Bounded GNU ar parser for actual SDK archives; rejects ambiguous names."""
@@ -272,10 +316,11 @@ def direct_dependencies(clang, sdk, manyan, name):
             paths.add(relative)
     return paths
 
-def verify(emsdk,manyan,inventory,trace,link_map,glue,notice=NOTICE_PATH):
+def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PATH):
     emsdk, manyan = emsdk.resolve(strict=True), manyan.resolve(strict=True)
     sdk = emsdk / SDK_REL
     rows, headers, js, notices = checked_inventory(inventory, notice)
+    verify_upstream(upstream, upstream_files(rows, headers, js))
     selected = verify_members(rows, trace, link_map)
     for path,pin in SDK_FILES.items():
         data=checked_file(safe_path(sdk,path),pin)
@@ -334,10 +379,11 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emsdk",type=Path,default=Path("/emsdk"))
     parser.add_argument("--manyan",type=Path,required=True)
+    parser.add_argument("--upstream",type=Path,required=True)
     parser.add_argument("--inventory",type=Path,default=Path(__file__).resolve().parents[1]/"docs/audit")
     parser.add_argument("--notice",type=Path,default=NOTICE_PATH)
     parser.add_argument("--trace",type=Path,required=True)
     parser.add_argument("--link-map",type=Path,required=True)
     parser.add_argument("--glue",type=Path,required=True)
     args=parser.parse_args()
-    verify(args.emsdk,args.manyan,args.inventory,args.trace.read_bytes(),args.link_map.read_bytes(),args.glue,args.notice)
+    verify(args.emsdk,args.manyan,args.inventory,args.trace.read_bytes(),args.link_map.read_bytes(),args.glue,args.upstream,args.notice)

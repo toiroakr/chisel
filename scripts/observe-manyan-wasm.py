@@ -12,6 +12,7 @@ import tempfile
 
 REVISION = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
 SDK_REVISION = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
+UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563ae701176b9964d16")
 SDK = Path("/emsdk/upstream/emscripten")
 IMAGE = "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f"
 SOURCE = {
@@ -179,9 +180,13 @@ def compiler_args(variant, map_path):
 
 def verify_attribution(work, evidence):
     repo = Path(__file__).resolve().parents[1]
+    archive = work / "emscripten.tar.gz"
+    download(f"https://codeload.github.com/emscripten-core/emscripten/tar.gz/{SDK_REVISION}",
+             archive, UPSTREAM_ARCHIVE)
     args = [
         sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
         "--emsdk", "/emsdk", "--manyan", str(work.resolve()),
+        "--upstream", str(archive.resolve()),
         "--inventory", str(repo / "docs/audit"),
         "--notice", str(repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"),
         "--trace", str(evidence.resolve() / "compiler.log"),
@@ -240,6 +245,7 @@ def observe(variant, evidence):
                 digest = verify_members(members)
                 print(f"Archive member lists (compact sorted JSON) SHA-256 {digest}")
                 verify_attribution(work, evidence)
+                report["emscriptenSourceArchive"] = UPSTREAM_ARCHIVE
                 report["attribution"] = "exact-observed-attribution"
                 report["attributionLog"] = fingerprint((evidence / "attribution.log").read_bytes())
             report["result"] = "exact-match"
