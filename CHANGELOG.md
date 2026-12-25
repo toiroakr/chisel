@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.17
+
+### Patch Changes
+
+- 6e5554c: Preserve 38 additional glibc notices in the Linux Manyan cache, including the sources of the Name Service Switch tables. Verified executables receive the notices offline.
+
 ## 0.9.16
 
 ### Patch Changes
