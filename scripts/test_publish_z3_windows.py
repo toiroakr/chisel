@@ -102,7 +102,18 @@ class PublicationWorkflowTests(unittest.TestCase):
         paths = set(re.findall(r"^      - (\S+)", push, re.MULTILINE))
         jobs = workflow.split("\njobs:\n", 1)[1]
         direct = set(re.findall(r"\b(?:scripts|test)/[\w./-]+", jobs))
+        direct.update(re.findall(r'node-version-file: "([^"]+)"', jobs))
         expected = (direct - {"scripts/spdx/check.sh"}) | {
+            "examples/open-machine.spec.ts",
+            "src/cli.ts",
+            "src/index.ts",
+            "src/isolated.ts",
+            "src/native-notices.ts",
+            "src/smt-machine.ts",
+            "src/verification.ts",
+            "src/world.ts",
+            "src/z3-assets.json",
+            "src/z3-download.ts",
             "scripts/spdx/**",
             "scripts/windows_spdx.py",
             "scripts/z3-link-audit-pins.json",

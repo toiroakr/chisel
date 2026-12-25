@@ -26,8 +26,8 @@ The workflow retains its signer path, `.github/workflows/publish-z3-windows.yml`
 A main push changing that workflow, `.gitattributes`, the Windows Z3
 notice manifest, any of the 13 notice files or the shipped license README
 refreshes the candidate. Changes to the candidate build scripts, compiler pins,
-notice checks, SBOM inputs and validators, or the native test files and fixture
-also trigger a fresh run. It can complete with signed candidate evidence alone.
+notice checks, SBOM inputs and validators, Node version file, Z3 integration
+code, native tests, fixture or CLI example also trigger a fresh run. It can complete with signed candidate evidence alone.
 The job checks visible release state before and after signing. It rejects
 a visible draft, a tag without a visible release, or a change in state.
 A manual dispatch still fails for an unpublished candidate. Both triggers

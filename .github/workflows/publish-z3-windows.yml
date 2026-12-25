@@ -22,6 +22,17 @@ on:
       - test/native-z3.test.ts
       - test/prove-smt.test.ts
       - test/windows-z3-process.test.ts
+      - examples/open-machine.spec.ts
+      - mise.toml
+      - src/cli.ts
+      - src/index.ts
+      - src/isolated.ts
+      - src/native-notices.ts
+      - src/smt-machine.ts
+      - src/verification.ts
+      - src/world.ts
+      - src/z3-assets.json
+      - src/z3-download.ts
       - src/z3-notices.json
       - licenses/README.md
       - licenses/mingw-w64.txt
