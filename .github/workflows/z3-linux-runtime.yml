@@ -1,9 +1,14 @@
-name: Linux x64 Z3 runtime audit
+name: Linux Z3 runtime audit
 
 on:
   pull_request:
     paths:
-      - .github/workflows/z3-linux-x64-runtime.yml
+      - .github/workflows/z3-linux-runtime.yml
+      - scripts/z3_linux_runtime.py
+      - scripts/z3_linux_arm64.py
+      - scripts/test_z3_linux_arm64.py
+      - docs/z3-linux-arm64-notices.md
+      - licenses/z3-linux-arm64-runtime.txt
       - scripts/z3_linux_x64.py
       - scripts/test_z3_linux_x64.py
       - src/z3-assets.json
@@ -14,11 +19,15 @@ on:
 permissions: {}
 
 concurrency:
-  group: z3-linux-x64-runtime-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: z3-linux-runtime-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -38,15 +47,15 @@ jobs:
             "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all --no-deps --require-hashes -r /dev/stdin
       - name: Verify the exact CLI and compare the runtime objects
         env:
-          Z3_AUDIT_INPUTS: ${{ runner.temp }}/z3-linux-x64
+          Z3_AUDIT_INPUTS: ${{ runner.temp }}/z3-linux-${{ matrix.arch }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python="$RUNNER_TEMP/elf-audit/bin/python"
-          "$python" scripts/z3_linux_x64.py "$Z3_AUDIT_INPUTS" --fetch > "$RUNNER_TEMP/ranges.json"
-          "$python" scripts/test_z3_linux_x64.py -v
-          jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ranges.json" > "$RUNNER_TEMP/z3-linux-x64.json"
+          "$python" scripts/z3_linux_${{ matrix.arch }}.py "$Z3_AUDIT_INPUTS" --fetch > "$RUNNER_TEMP/ranges.json"
+          "$python" scripts/test_z3_linux_${{ matrix.arch }}.py -v
+          jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ranges.json" > "$RUNNER_TEMP/z3-linux-${{ matrix.arch }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: z3-linux-x64-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/z3-linux-x64.json
+          name: z3-linux-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/z3-linux-${{ matrix.arch }}.json
           if-no-files-found: error

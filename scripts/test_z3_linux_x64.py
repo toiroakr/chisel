@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from elftools.elf.elffile import ELFFile
+
 import z3_linux_x64 as audit
 
 
@@ -42,7 +44,7 @@ class Comparison(unittest.TestCase):
 
     def test_rejects_modified_function_and_relocation_fields(self):
         obj = self.objects["crt1.o"]
-        elf = audit.ELFFile(io.BytesIO(obj))
+        elf = ELFFile(io.BytesIO(obj))
         start = audit.symbol(elf, "_start")
         offset = elf.get_section(start["st_shndx"])["sh_offset"] + start["st_value"]
         for index, reason in [(0, "Different executable bytes"), (22, "Invalid relocation field")]:

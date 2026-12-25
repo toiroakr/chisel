@@ -9,6 +9,24 @@ libraries. Chisel retrieves the CLI from the upstream wheel.
 
 ## Reproduce the comparison
 
+The [read-only workflow](../.github/workflows/z3-linux-runtime.yml) checks
+the pinned wheel, toolchain and notice. It reads the objects without
+executing the CLI or toolchain. To repeat the comparison locally, use
+Python 3.11 or newer with pyelftools 0.32, curl and bsdtar.
+
+```sh
+inputs=$(mktemp -d)
+python3 scripts/z3_linux_arm64.py "$inputs" --fetch > "$inputs/ranges.json"
+Z3_AUDIT_INPUTS="$inputs" python3 scripts/test_z3_linux_arm64.py -v
+```
+
+Omit `--fetch` for an offline replay. Expect 13 disjoint ranges covering
+480 bytes and 36 relocations. Compare the seven functions below with
+the managed Unix SPDX observation. The six other ranges cover startup
+and finalization code. The JSON artifact includes hashes and addresses.
+Matching ranges do not establish the original build environment or
+the redistribution terms for the entire executable.
+
 Use the x86_64 host, aarch64-none-linux-gnu target archive from
 [Arm GNU Toolchain 13.3.rel1](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/tree/releases/13.3.rel1).
 The archive SHA-256 is
