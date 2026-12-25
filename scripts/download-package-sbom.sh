@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Fetch the two inputs only. Signature, provenance and digest checks run once.
 set -euo pipefail
 [[ ${VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 output="${RUNNER_TEMP:?}/package-sbom"
@@ -31,3 +30,7 @@ fetch() {
 
 fetch "https://registry.npmjs.org/@toiroakr%2fchisel/$VERSION" "$output/registry.json" 1048576 90
 fetch "https://registry.npmjs.org/@toiroakr/chisel/-/chisel-$VERSION.tgz" "$output/chisel-$VERSION.tgz" 67108864 120
+
+# npm audit must fetch and verify its own bundles, even after this availability check.
+fetch "https://registry.npmjs.org/-/npm/v1/attestations/@toiroakr%2fchisel@$VERSION" "$output/attestation-probe.json" 4194304 60
+rm -- "$output/attestation-probe.json"
