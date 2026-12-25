@@ -60,6 +60,7 @@ jobs:
         with:
           node-version: "26.15.1"
           package-manager-cache: false
+      - run: bash scripts/spdx/test-check.sh
       - run: node --experimental-strip-types --test scripts/test_managed_unix_sbom.mjs
 
   observe:
