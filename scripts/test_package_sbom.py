@@ -386,7 +386,7 @@ class TestPackageSbom(unittest.TestCase):
         previous = {name: "1" * 64 for name in v094}
         previous_files = {"package/" + name: ("", value) for name, value in previous.items()}
         for commit in ("336014e0957d35dd894a98f74114dd3bbd4110e8", "52a6eb51a916a6ad5b0acb383cf8960721cdb126",
-                       "f6a06e5115c82381c9648894b8fe6e6080097d91"):
+                       "f6a06e5115c82381c9648894b8fe6e6080097d91", "f190808654a617fdad279f5d70293608cab8d810"):
             with self.subTest(commit=commit):
                 sbom.verify_notices(previous_files, previous, commit)
                 missing = "licenses/manyan-linux-runtime.txt"

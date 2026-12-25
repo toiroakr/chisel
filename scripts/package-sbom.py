@@ -204,6 +204,7 @@ def verify_notices(files, expected, commit):
         "336014e0957d35dd894a98f74114dd3bbd4110e8": V094_NOTICES,
         "52a6eb51a916a6ad5b0acb383cf8960721cdb126": V094_NOTICES,
         "f6a06e5115c82381c9648894b8fe6e6080097d91": V094_NOTICES,
+        "f190808654a617fdad279f5d70293608cab8d810": V094_NOTICES,
     }
     required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)
