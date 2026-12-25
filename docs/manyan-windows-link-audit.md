@@ -149,8 +149,8 @@ selected, unambiguous archive member, the audit matches a function symbol
 at offset zero in an executable `.text` or `.text$…` input section to the
 same member and label in the map. The section definition must agree with
 the header. Each match covers the full nonempty section without COFF
-relocations. The two `misc.obj` members share a basename, so the byte
-comparison excludes them. Their existing selection and source checks remain.
+relocations. The two `misc.obj` members share a basename. A separate comparison below
+uses both object digests to identify the gdtoa member.
 
 | Target | Matched sections | Bytes | Of which gdtoa |
 | --- | ---: | ---: | ---: |
@@ -168,6 +168,37 @@ The SPDX verifier checks the pinned rows against each map and rehashes
 the disjoint, file-backed executable ranges. The archive comparison takes
 place at build time while the original objects are available. This evidence
 does not establish complete source coverage or redistribution clearance.
+
+### Distinguishing the two misc.obj inputs
+
+The archive contains both gdtoa and winpthreads objects named `misc.obj`.
+In the inspected Zig 0.17.1 archives both COFF linker indexes associate
+the observed selection trigger `__Balloc_D2A` with the gdtoa member.
+The other member defines `_pthread_time_in_ms_from_timespec`. Each build
+requires that exact pair of SHA-256 digests, regardless of member order,
+and checks the selection trigger before comparing bytes.
+
+For an independent check, extract each member by occurrence into its own
+directory. Match the two digests in `gdtoa` in the link inventory. Run
+`llvm-objdump -h -t -r` on the gdtoa object to inspect the section sizes,
+zero-offset symbol definitions and absence of relocations in the six
+input sections. Use `llvm-objdump -s -j '.text$__cmp_D2A'` to inspect
+one section. The other names follow the same `section$label` convention.
+Each inventory row gives the PE section, label, byte offset within the
+object, length, executable RVA and SHA-256 of that range.
+
+| Target | Two code sections | Four read-only data sections |
+| --- | ---: | ---: |
+| x64 | 281 bytes | 276 bytes |
+| ARM64 | 300 bytes | 276 bytes |
+
+The code labels are `__cmp_D2A` and `__b2d_D2A`. The constants are
+`__pow5mult_D2A.p05`, `__bigtens_D2A`, `__tinytens_D2A` and `__tens_D2A`.
+Each replica compares the input slices with the executable. The SPDX
+verifier checks the pinned records again against the executable and
+link maps. The document preserves the records under `gdtoa`. This
+comparison covers only these ranges and cannot exclude other contributions
+from either source.
 
 ## Direct CRT and Zig runtime evidence
 

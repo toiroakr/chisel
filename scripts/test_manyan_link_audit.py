@@ -79,6 +79,16 @@ RUNTIME_MEMBERS = {"compiler_rt.lib(compiler_rt_zcu.obj)": None, "zigc.lib(zigc_
 
 
 class LinkAuditTests(unittest.TestCase):
+    def test_gdtoa_sections_cover_the_reviewed_code_and_constants(self):
+        for arch, text_bytes in (("x64", 281), ("arm64", 300)):
+            rows = audit.INVENTORY["gdtoa"][arch]["ranges"]
+            self.assertCountEqual([row[1] for row in rows], [
+                "__cmp_D2A", "__b2d_D2A", "__pow5mult_D2A.p05", "__bigtens_D2A",
+                "__tinytens_D2A", "__tens_D2A",
+            ])
+            for section, size in ((".text", text_bytes), (".rdata", 276)):
+                self.assertEqual(sum(row[3] for row in rows if row[0] == section), size)
+
     def test_production_inventory_preserves_both_reviewed_source_sets(self):
         self.assertEqual(set(audit.INVENTORY["targets"]), {"x64", "arm64"})
         for arch, arch_sources in ARCH_MINGW_SOURCES.items():
@@ -341,6 +351,7 @@ class LinkAuditTests(unittest.TestCase):
                     "binarySha256": hashlib.sha256(b"original").hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "selectedStaticMembers": members, "runtimeMapSymbols": runtime,
+                    "gdtoa": audit.INVENTORY["gdtoa"]["x64"],
                     "mingwText": audit.INVENTORY["mingwText"]["x64"],
                     "zigText": audit.INVENTORY["zigText"]["x64"],
                 })

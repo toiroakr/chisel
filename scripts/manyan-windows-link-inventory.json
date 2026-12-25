@@ -706,6 +706,32 @@
       }
     }
   },
+  "gdtoa": {
+    "x64": {
+      "objectSha256": "c8cb7c9f81097f961e362a34dc4e62f49279be3d96e0ba77564953aa354b4fe0",
+      "winpthreadsObjectSha256": "4aa2ecfd45e3bc59550ac46e7179fc9401b84a43611f84f9f315e25cd46b3028",
+      "ranges": [
+        [".text", "__cmp_D2A", 5736, 73, 1436336, "6aa68976492a7c44964a2962215df59b3110e12ff39296e66a74904bea33cd5b"],
+        [".text", "__b2d_D2A", 6442, 208, 1436912, "359379e348169bde4bdaf548af80b4d6a05ec7f2e6656c5e676b7409be5173fc"],
+        [".rdata", "__pow5mult_D2A.p05", 7368, 12, 1638132, "35399e955e09398d6c59a93a62846f180e5a67af3a5513f1b4f414531013ed7b"],
+        [".rdata", "__bigtens_D2A", 7380, 40, 1638144, "4b6392571e3e8a3ad6aa21138f9d59ef1ad3e7088f3efc95c4e949af0c01e286"],
+        [".rdata", "__tinytens_D2A", 7420, 40, 1638192, "ea33e9d7f774269233f3693bf9947bb8d9595cecbf99133f44f3fd57ee97f55a"],
+        [".rdata", "__tens_D2A", 7460, 184, 1638240, "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d"]
+      ]
+    },
+    "arm64": {
+      "objectSha256": "5b8b3ff2d414133f5bdb5fb3673012ed5a565f619d0887863a6c0cee1ba809ff",
+      "winpthreadsObjectSha256": "71269ae0824c90a7d03662acc8e625ab713cb92e9ce231a18dc96f319410b344",
+      "ranges": [
+        [".text", "__cmp_D2A", 5998, 88, 1293892, "c64cff201c17815601ed2e4de7c8c99f5bdb186d5c0e76fabf03b8444456a9d5"],
+        [".text", "__b2d_D2A", 6794, 212, 1294476, "e7e799bbbaed01910fa6829efdede0a9ed27848c7e484d175b74fc5cd6b2de6b"],
+        [".rdata", "__pow5mult_D2A.p05", 7836, 12, 1472936, "35399e955e09398d6c59a93a62846f180e5a67af3a5513f1b4f414531013ed7b"],
+        [".rdata", "__bigtens_D2A", 7848, 40, 1472952, "4b6392571e3e8a3ad6aa21138f9d59ef1ad3e7088f3efc95c4e949af0c01e286"],
+        [".rdata", "__tinytens_D2A", 7888, 40, 1472992, "ea33e9d7f774269233f3693bf9947bb8d9595cecbf99133f44f3fd57ee97f55a"],
+        [".rdata", "__tens_D2A", 7928, 184, 1473032, "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d"]
+      ]
+    }
+  },
   "mingwText": {
     "x64": [
       ["libmingw32:CRT_fp10.obj", 1337632, 8, "c110b6ac321ca8764198e0a427423371aacce573aa97bc43034079124bce032e", ["_fpreset", "fpreset"]],
