@@ -153,6 +153,42 @@ function elfImports(buf, arch) {
   return { format: "ELF64", libraries: sortedUnique(needed.map(i => cString(buf, base + i, stringSize - i))), loaders: interpreters };
 }
 
+function machoUndefinedSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
+  const flags = buf.readUInt32LE(24);
+  if (!symtab || !dysymtab || (flags & 0x180) !== 0x80 || libraries.length > 253) {
+    throw new Error("Expected two-level Mach-O symbol tables");
+  }
+  const start = buf.readUInt32LE(symtab + 8), count = buf.readUInt32LE(symtab + 12);
+  const strings = buf.readUInt32LE(symtab + 16), size = buf.readUInt32LE(symtab + 20);
+  const first = buf.readUInt32LE(dysymtab + 24), length = buf.readUInt32LE(dysymtab + 28);
+  bounded(buf, start, count * 16);
+  bounded(buf, strings, size);
+  if (start < commandEnd || strings < start + count * 16 || !length || first + length !== count) {
+    throw new Error("Invalid Mach-O symbol ranges");
+  }
+  const symbols = [];
+  const seen = new Set();
+  for (let i = 0; i < count; i++) {
+    const at = start + i * 16, type = buf[at + 4];
+    if (i < first) {
+      if ((type & 0xef) === 1) throw new Error("Mach-O undefined symbol outside declared range");
+      continue;
+    }
+    const ordinal = buf[at + 7];
+    if (type !== 1 || buf[at + 5] || buf[at + 6] || buf.readBigUInt64LE(at + 8) !== 0n ||
+        !ordinal || ordinal > libraries.length) {
+      throw new Error("Unsupported Mach-O import");
+    }
+    const index = buf.readUInt32LE(at);
+    if (!index || index >= size) throw new Error("Invalid Mach-O import name offset");
+    const name = cString(buf, strings + index, size - index);
+    if (seen.has(name)) throw new Error("Duplicate Mach-O import");
+    seen.add(name);
+    symbols.push({ library: libraries[ordinal - 1], name });
+  }
+  return symbols;
+}
+
 function machoImports(buf, arch) {
   bounded(buf, 0, 32);
   if (buf.readUInt32LE(0) !== 0xfeedfacf || buf.readUInt32LE(4) !== ({ x64: 0x01000007, arm64: 0x0100000c })[arch] ||
@@ -162,12 +198,19 @@ function machoImports(buf, arch) {
   if (!count || count > size / 8) throw new Error("Invalid Mach-O load command count");
   const libraries = [], loaders = [];
   const dylib = new Set([0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023]);
+  let symtab, dysymtab;
   let at = 32;
   for (let i = 0; i < count; i++) {
     if (at + 8 > 32 + size) throw new Error("Truncated Mach-O load command");
     const command = buf.readUInt32LE(at), length = buf.readUInt32LE(at + 4);
     if (length < 8 || length % 8 !== 0 || length > 32 + size - at) throw new Error("Invalid Mach-O load command size");
-    if (dylib.has(command) || command === 0xe) {
+    if (command === 2) {
+      if (symtab || length !== 24) throw new Error("Invalid Mach-O LC_SYMTAB");
+      symtab = at;
+    } else if (command === 0xb) {
+      if (dysymtab || length !== 80) throw new Error("Invalid Mach-O LC_DYSYMTAB");
+      dysymtab = at;
+    } else if (dylib.has(command) || command === 0xe) {
       const minimum = command === 0xe ? 12 : 24;
       if (length < minimum) throw new Error("Truncated Mach-O library command");
       const name = buf.readUInt32LE(at + 8);
@@ -177,7 +220,8 @@ function machoImports(buf, arch) {
     at += length;
   }
   if (at !== 32 + size || loaders.length > 1) throw new Error("Invalid Mach-O command table");
-  return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders };
+  const undefinedSymbols = machoUndefinedSymbols(buf, libraries, symtab, dysymtab, at);
+  return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders, undefinedSymbols };
 }
 export function imports(binary, platform, arch) {
   if (!platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unsupported Unix target");

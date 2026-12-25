@@ -77,18 +77,27 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
   }
 });
 
-function macho(arch, names) {
+function macho(arch, names, ordinal = 1) {
   const commands = names.map(([type, name]) => {
     const payload = Buffer.from(name + "\0"), min = type === 0xe ? 12 : 24;
     const command = Buffer.alloc(Math.ceil((min + payload.length) / 8) * 8);
     command.writeUInt32LE(type, 0); command.writeUInt32LE(command.length, 4); command.writeUInt32LE(min, 8);
     payload.copy(command, min); return command;
   });
+  const symtab = Buffer.alloc(24), dysymtab = Buffer.alloc(80);
+  commands.push(symtab, dysymtab);
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0); header.writeUInt32LE(arch === "x64" ? 0x01000007 : 0x0100000c, 4);
   header.writeUInt32LE(2, 12); header.writeUInt32LE(commands.length, 16);
   header.writeUInt32LE(commands.reduce((n, command) => n + command.length, 0), 20);
-  return Buffer.concat([header, ...commands]);
+  header.writeUInt32LE(0x80, 24);
+  const offset = 32 + header.readUInt32LE(20);
+  const strings = Buffer.from("\0___divti3\0");
+  [2, 24, offset, 1, offset + 16, strings.length].forEach((value, i) => symtab.writeUInt32LE(value, i * 4));
+  dysymtab.writeUInt32LE(0xb); dysymtab.writeUInt32LE(80, 4); dysymtab.writeUInt32LE(1, 28);
+  const symbol = Buffer.alloc(16);
+  symbol.writeUInt32LE(1); symbol[4] = 1; symbol[7] = ordinal;
+  return Buffer.concat([header, ...commands, symbol, strings]);
 }
 test("real Linux executable import names match readelf; architecture/truncation rejected", async t => {
   if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) return t.skip("Linux host required");
@@ -110,11 +119,36 @@ test("Mach-O x64 and ARM64 read normal, weak, reexport and loader names", () => 
   for (const arch of ["x64", "arm64"]) {
     const binary = macho(arch, names);
     assert.deepEqual(imports(binary, "darwin", arch),
-      { format: "Mach-O64", libraries: ["/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "@rpath/example.dylib"].sort(), loaders: ["/usr/lib/dyld"] });
+      { format: "Mach-O64", libraries: ["/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "@rpath/example.dylib"].sort(),
+        loaders: ["/usr/lib/dyld"], undefinedSymbols: [{ library: "/usr/lib/libSystem.B.dylib", name: "___divti3" }] });
     assert.throws(() => imports(binary.subarray(0, binary.length - 1), "darwin", arch), /Truncated/);
     const malformed = Buffer.from(binary); malformed.writeUInt32LE(4, 40);
     assert.throws(() => imports(malformed, "darwin", arch), /Invalid Mach-O library name/);
   }
+});
+test("Mach-O uses load order for two-level imports and rejects ambiguous or incomplete symbol evidence", () => {
+  const names = [[0xc, "z.dylib"], [0xe, "/usr/lib/dyld"], [0xc, "a.dylib"]];
+  const binary = macho("arm64", names, 2);
+  const read = buf => imports(buf, "darwin", "arm64");
+  assert.deepEqual(read(binary).undefinedSymbols, [{ library: "a.dylib", name: "___divti3" }]);
+  const symbol = 32 + binary.readUInt32LE(20), symtab = symbol - 104, dysymtab = symbol - 80;
+  for (const [offset, value] of [
+    [24, 0], [24, 0x180], [symtab, 0], [dysymtab, 0], [symtab + 8, 4], [symtab + 16, symbol],
+    [dysymtab + 24, 1], [dysymtab + 28, 0], [symbol, 100], [symbol + 4, 0x0200000f], [symbol + 8, 1],
+  ]) {
+    const altered = Buffer.from(binary);
+    altered.writeUInt32LE(value, offset);
+    assert.throws(() => read(altered));
+  }
+  for (const ordinal of [0, 3, 254, 255]) assert.throws(() => read(macho("arm64", names, ordinal)));
+  const duplicate = Buffer.concat([binary.subarray(0, symbol + 16), binary.subarray(symbol)]);
+  duplicate.writeUInt32LE(2, symtab + 12);
+  duplicate.writeUInt32LE(symbol + 32, symtab + 16);
+  duplicate.writeUInt32LE(2, dysymtab + 28);
+  assert.throws(() => read(duplicate), /Duplicate Mach-O import/);
+  duplicate.writeUInt32LE(1, dysymtab + 24);
+  duplicate.writeUInt32LE(1, dysymtab + 28);
+  assert.throws(() => read(duplicate), /outside declared range/);
 });
 test("SPDX links exact executable, archive identity and external OS dependencies without license claims", () => {
   const binary = macho("arm64", [[0xc, "/usr/lib/libSystem.B.dylib"], [0xe, "/usr/lib/dyld"]]);
@@ -125,6 +159,9 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.equal(result.spdxVersion, "SPDX-2.3");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
   assert.equal(observation.noticeSha256, info.noticeSha256);
+  assert.deepEqual(observation.undefinedSymbols, [{ library: "/usr/lib/libSystem.B.dylib", name: "___divti3" }]);
+  const changed = { ...result, comment: result.comment.replace("___divti3", "___modti3") };
+  assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), changed), /differs/);
   assert.throws(() => document(binary, { ...info, ...linuxManyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
   assert.equal(result.files.length, 1);
   assert.equal(result.files[0].licenseConcluded, "NOASSERTION");
