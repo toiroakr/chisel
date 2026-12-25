@@ -188,13 +188,14 @@ class NativeSBOMTests(unittest.TestCase):
             machine, suffix = 0xaa64, "arm64"
             member, symbol = "arm.obj", "arm_entry"
         data = pe_fixture(machine)
+        data = data[:2080] + b"code" + data[2084:]
         sha = hashlib.sha256(data).hexdigest()
         members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar"}
         trace = (f"lld-link: Loaded libmingw32.lib({member}) for {symbol}\n"
                  "lld-link: Loaded compiler_rt.lib(rt.obj) for bar\n").encode()
         link_map = (f"0002:00000000 {symbol} 0000000000002000 crt2.obj\n"
+                    f"0002:00000020 entry_{symbol} 0000000000002020 libmingw32:{member}\n"
                     f"0001:00000020 {symbol} 0000000000001020 libmingw32:{member}\n").encode()
-        # Independently specified canonical map row and exact empty-runtime records.
         records = {"crt2.obj": [["0002:00000000", symbol, "0000000000002000"]],
                    "compiler_rt:compiler_rt_zcu.obj": [], "zigc:zigc_zcu.obj": []}
         runtime = {"sha256": hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
@@ -204,18 +205,20 @@ class NativeSBOMTests(unittest.TestCase):
             "compiler_rt.lib(rt.obj)": {"trigger": "bar"},
         }}, "runtime": {"mapSymbols": {arch: runtime},
                          "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
-        rows = [[member, symbol, 1, ".rdata", 32, 4128, 544]]
+        rows = sorted([[member, symbol, 1, ".rdata", 32, 4128, 544],
+                       [member, "entry_" + symbol, 2, ".text", 32, 8224, 2080]])
         inv["mingwMap"] = {arch: {
             "sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
-            "symbols": 1, "distinctRvas": 1, "fileBacked": {".rdata": 1}, "zeroFilled": {},
+            "symbols": 2, "distinctRvas": 2, "fileBacked": {".rdata": 1, ".text": 1}, "zeroFilled": {},
             "mappedMembers": 1, "unmappedMembers": [],
         }}
         ranges = [[8192, 8208, 2048, hashlib.sha256(bytes(16)).hexdigest(), [["crt2.obj", symbol]]]]
-        inv["mingwText"] = {arch: []}
+        inv["mingwText"] = {arch: [["libmingw32:" + member, 8224, 4, sbom.digest(data[2080:2084]),
+                                   ["entry_" + symbol]]]}
         inv["zigText"] = {arch: {"example": {"sections": 1, "bytes": 4, "sha256": "1"*64}}}
         inv["runtimeRanges"] = {arch: {
             "sha256": hashlib.sha256(json.dumps(ranges, separators=(",", ":")).encode()).hexdigest(),
-            "exceptionRecords": 1, "textStarts": 1, "matchedStarts": 1, "bytes": 16,
+            "exceptionRecords": 1, "textStarts": 2, "matchedStarts": 1, "bytes": 16,
         }}
         evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
@@ -293,6 +296,16 @@ class NativeSBOMTests(unittest.TestCase):
                 self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_signing_rejects_changed_mingw_bytes_outside_unwind_ranges(self):
+        for arch in ("x64", "arm64"):
+            data, _, inv, evidence, _, trace, link_map = self.fixture(arch)
+            image = bytearray(data)
+            image[2080] ^= 1
+            forged = {**evidence, "binarySha256": sbom.digest(image)}
+            with self.subTest(arch=arch), self.assertRaisesRegex(ValueError, "MinGW text"):
+                sbom.verify_observed(arch, image, inv, forged, trace, link_map,
+                                     audit.parse_static_members, audit.runtime_map_fingerprint)
 
     def test_rejects_missing_or_stale_mingw_text_evidence(self):
         for changed in (None, audit.INVENTORY["mingwText"]["x64"]):
