@@ -307,6 +307,56 @@ class AuditTests(unittest.TestCase):
         struct.pack_into("<I", data, 1280, 5)
         return data
 
+    def crt_exit_image(self, arch):
+        binary = self.unwind_image(arch, [])
+        if arch == "arm64":
+            code = bytes.fromhex("20000014 c0035fd6")
+            gap = 4
+        else:
+            code = bytes.fromhex("554889e55de9 76000000 660f1f440000 554889e55dc3")
+            gap = 16
+        binary[544:544+len(code)] = code
+        sections = [{"member": "crt2.obj", "section": ".text", "rva": 4096, "offset": 512,
+                     "bytes": 32 + len(code), "labels": [[4128, "atexit"], [4128+gap, "__mingw_invalidParameterHandler"]]}]
+        dll = "api-ms-win-crt-runtime-l1-1-0"
+        return binary, sections, f"0001:000000a0 _crt_atexit 00000001400010a0 {dll}:{dll}.dll"
+
+    def test_crt_exit_targets_the_mapped_import_and_the_handler_returns(self):
+        for arch, gap in (("x64", 16), ("arm64", 4)):
+            with self.subTest(arch=arch):
+                binary, sections, link = self.crt_exit_image(arch)
+                result = audit.crt_exit(binary, arch, sections, link)
+                self.assertEqual(result["atexitRva"], 4128)
+                self.assertEqual(result["handlerRva"], 4128 + gap)
+                self.assertEqual(result["targetRva"], 4256)
+
+    def test_crt_exit_rejects_changed_code_or_import(self):
+        for arch, edits in (("x64", (0, 5, 6, 16, 21)), ("arm64", (0, 3, 4, 7))):
+            binary, sections, link = self.crt_exit_image(arch)
+            for index in edits:
+                changed = bytearray(binary)
+                changed[544 + index] ^= 1
+                with self.subTest(arch=arch, index=index), self.assertRaises(RuntimeError):
+                    audit.crt_exit(changed, arch, sections, link)
+            for invalid in ("", link + "\n" + link, link.replace("runtime", "other"),
+                            link.replace("000000a0", "000000a4").replace("10a0", "10a4")):
+                with self.assertRaises(RuntimeError):
+                    audit.crt_exit(binary, arch, sections, invalid)
+
+    def test_crt_exit_requires_both_labels_inside_one_executable_input(self):
+        binary, sections, link = self.crt_exit_image("arm64")
+        row = sections[0]
+        for override in (dict(offset=508), dict(bytes=39), dict(bytes=41), dict(member="fake.obj"),
+                         dict(labels=row["labels"][:1]), dict(labels=row["labels"]*2),
+                         dict(labels=[[4128, "atexit"], [4136, "__mingw_invalidParameterHandler"]])):
+            with self.assertRaises(RuntimeError):
+                audit.crt_exit(binary, "arm64", [dict(row, **override)], link)
+        with self.assertRaises(RuntimeError):
+            audit.crt_exit(binary, "arm64", sections*2, link)
+        struct.pack_into("<I", binary, 364, 0x40000040)
+        with self.assertRaises(RuntimeError):
+            audit.crt_exit(binary, "arm64", sections, link)
+
     def test_runtime_sections_pin_labels_and_half_open_range_coverage(self):
         sections = [
             {"member": "crt2.obj", "bytes": 4, "labels": []},

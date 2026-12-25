@@ -190,6 +190,30 @@ the counts are 463 for libc++, 195 for libc++abi, 26 for libmingw32, 21 for
 libunwind and two each for compiler_rt and `crt2.obj`. Section bytes and
 unwind bytes overlap. Adding them would double count code.
 
+### Exit forwarding and the invalid parameter handler
+
+Both the exact and combined replays check the last two labels of the
+direct `crt2.obj` text input. The [x64](https://github.com/toiroakr/chisel/actions/runs/51799485267/artifacts/17855210844)
+and [ARM64](https://github.com/toiroakr/chisel/actions/runs/51799485267/artifacts/17855314615)
+maps place `_crt_atexit` in the import thunk for
+`api-ms-win-crt-runtime-l1-1-0.dll`. The audit reconstructs the branch
+displacement from the mapped addresses and compares the complete sequence
+against executable bytes. The `crtExit` record in `observed-link.json`
+contains the three RVAs, byte count and SHA-256.
+
+| Target | `atexit` | `__mingw_invalidParameterHandler` | `_crt_atexit` | Bytes |
+| --- | --- | --- | --- | ---: |
+| x64 | `0x15b0ed0` | `0x15b0ee0` | `0x1630d70` | 22 |
+| ARM64 | `0x1433884` | `0x1433888` | `0x14ae3c8` | 8 |
+
+On ARM64 the branch and return account for the two direct CRT labels
+outside the unwind intervals. The x64 comparison includes both frame
+sequences and the six bytes of alignment padding. These results agree
+with the forwarding call and the handler without diagnostics in the
+pinned `libc/mingw/crt/crtexe.c`. The comparison stops at the mapped
+target. It does not inspect the system DLL, establish which headers
+contributed code or change the publication gate.
+
 ### Runtime data inputs
 
 The exact and combined replays also produce `runtime-data-sections.json`.

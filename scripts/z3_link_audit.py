@@ -272,6 +272,52 @@ def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
     return sections
 
 
+def crt_exit(binary, arch, sections, link_map):
+    inputs = [s for s in sections if s["member"] == "crt2.obj" and s["section"] == ".text"]
+    if len(inputs) != 1:
+        raise RuntimeError("Expected one direct CRT text input")
+    text = inputs[0]
+    locate = interval_locator(binary)
+    if locate(text["rva"], text["bytes"], True) != text["offset"]:
+        raise RuntimeError("Inconsistent direct CRT text offset")
+    dll = "api-ms-win-crt-runtime-l1-1-0"
+    targets = map_rows(binary, arch, link_map, re.compile(r"\s_crt_atexit\s"), {f"{dll}:{dll}.dll"})
+    if len(targets) != 1:
+        raise RuntimeError("Ambiguous CRT exit target")
+    target = targets[0][5]
+    if locate(target, 1, True) != targets[0][6]:
+        raise RuntimeError("Invalid CRT exit target")
+
+    def label(name, size):
+        addresses = [rva for rva, symbol in text["labels"] if symbol == name]
+        if len(addresses) != 1 or not text["rva"] <= addresses[0] <= text["rva"] + text["bytes"] - size:
+            raise RuntimeError(f"Missing, ambiguous or displaced CRT symbol: {name}")
+        return addresses[0]
+
+    if arch == "arm64":
+        start = label("atexit", 4)
+        handler = label("__mingw_invalidParameterHandler", 4)
+        delta = target - start
+        if start % 4 or delta % 4 or not -(1 << 27) <= delta < (1 << 27) or handler != start + 4:
+            raise RuntimeError("Unexpected ARM64 CRT branch layout")
+        expected = struct.pack("<II", 0x14000000 | ((delta // 4) & 0x03ffffff), 0xd65f03c0)
+    else:
+        start = label("atexit", 10)
+        handler = label("__mingw_invalidParameterHandler", 6)
+        delta = target - (start + 10)
+        if not -(1 << 31) <= delta < (1 << 31) or handler != start + 16:
+            raise RuntimeError("Unexpected x64 CRT branch layout")
+        frame = bytes.fromhex("554889e55d")
+        expected = frame + b"\xe9" + struct.pack("<i", delta) + bytes.fromhex("660f1f440000") + frame + b"\xc3"
+    if start + len(expected) != text["rva"] + text["bytes"] or text["rva"] <= target < start + len(expected):
+        raise RuntimeError("Unexpected CRT tail or internal exit target")
+    offset = locate(start, len(expected), True)
+    if binary[offset:offset+len(expected)] != expected:
+        raise RuntimeError("CRT exit branch or invalid parameter handler differs")
+    return {"atexitRva": start, "handlerRva": handler, "targetRva": target,
+            "bytes": len(expected), "sha256": hashlib.sha256(expected).hexdigest()}
+
+
 def direct_crt_map(binary, arch, link_map, object_sha256):
     rows = map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"})
     startup = [r for r in rows if r[1] == "mainCRTStartup"]
@@ -815,6 +861,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
     write_json(out / "runtime-data-sections.json", data)
     write_json(out / "observed-link.json", {
+        "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
