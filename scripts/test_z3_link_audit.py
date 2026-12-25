@@ -725,6 +725,23 @@ class AuditTests(unittest.TestCase):
         self.assertIn("compiler_rt/stack_probe.zig", pins["runtimeSourceCandidates"])
         self.assertIn("libc/mingw/crt/crtexe.c", pins["runtimeSourceCandidates"])
 
+    def test_runtime_matches_require_the_reviewed_architecture_and_all_four_comparisons(self):
+        pins = json.loads(pathlib.Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+        expected = pins["architectures"]["x64"]["runtimeMatches"]
+        self.assertEqual(audit.verify_runtime_matches(copy.deepcopy(expected), expected), expected)
+        with self.assertRaises(RuntimeError):
+            audit.verify_runtime_matches(pins["architectures"]["arm64"]["runtimeMatches"], expected)
+        for key in expected:
+            with self.subTest(key=key):
+                changed = copy.deepcopy(expected)
+                item = changed[key][0] if isinstance(changed[key], list) else changed[key]
+                item["sha256"] = "0" * 64
+                with self.assertRaises(RuntimeError):
+                    audit.verify_runtime_matches(changed, expected)
+                del changed[key]
+                with self.assertRaises(RuntimeError):
+                    audit.verify_runtime_matches(changed, expected)
+
     def test_source_and_observation_pins_fail_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
