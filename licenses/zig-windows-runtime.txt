@@ -1286,6 +1286,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Conservatively retained notice for Zig standard-library ports (rust)
 Source files:
  - lib/std/math/log10.zig
+ - lib/std/math/powi.zig
 Upstream license: https://github.com/rust-lang/rust/blob/1.89.0/LICENSE-MIT
 
 Copyright (c) The Rust Project Contributors

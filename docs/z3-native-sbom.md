@@ -514,3 +514,24 @@ production build inputs and all thirteen candidate notices unchanged.
 It grants no release authorization. Adoption of the changed inputs would
 require independent clean candidate builds, review of the new evidence,
 native execution, and the existing signed and immutable release checks.
+
+## Standard library inputs to the Windows candidate
+
+The [exact rebuilds](https://github.com/toiroakr/chisel/actions/runs/51713042478)
+recorded the same 535 distinct `std/` paths on x64 and ARM64. Of these,
+512 files (14,303,598 bytes) match the corresponding sources at the
+[Zig revision](https://github.com/ziglang/zig/tree/e4cbd752c8c05f131051f8c873cff7823177d7d3/lib/std).
+The remaining 23 test files are empty in the pinned wheel. Their upstream
+bodies are outside this comparison.
+
+For each path the link audit checks that every observed length matches the
+wheel file. It fingerprints the path-to-`[length, sha256]` mapping with the
+same canonical JSON encoding as the archive map. A change requires reviewing
+the added or changed sources and their credits. A cache entry alone cannot
+establish whether code survives linking.
+
+The comments in `math/log10.zig` and `math/powi.zig` refer to two Rust
+revisions. Both [log10](https://github.com/rust-lang/rust/blob/f63ccaf25f74151a5d8ce057904cd944074b01d2/LICENSE-MIT)
+and [powi](https://github.com/rust-lang/rust/blob/360432f1e8794de58cd94f34c9c17ad65871e5b5/LICENSE-MIT)
+reference the same 1,023 license bytes. The runtime supplement lists both
+paths above that text and retains the Rust Project Contributors credit.

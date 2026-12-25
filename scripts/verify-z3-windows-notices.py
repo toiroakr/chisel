@@ -213,6 +213,7 @@ SOURCES = {
     "lib/std/math/log10.zig": "70752ae088a8daf33b9e9943feb92c367545de4000eeb594a45ac60e5803beac",
     "lib/std/math/log2.zig": "ac08bfa3bcbab581e26c8cbdb71505bb1734e9d0500610abd518f8704aa0c1ed",
     "lib/std/math/pow.zig": "5df36194e30a115dac017fbfff11eacc5ed7b44fe9e39404afe9c3bd30829591",
+    "lib/std/math/powi.zig": "81931a13d057ec60b7f91bac57b4bc6d23d8fa85884be610ad17c97232b55ff3",
     "lib/std/sort/block.zig": "5b1f03da9f0ee66c3f19117b202c63eef94b83afdd6faf51de9e32b6508ae147",
 }
 
@@ -229,7 +230,7 @@ NOTICES = {
     "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
     "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
     "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-    "licenses/zig-windows-runtime.txt": "14c496517fa51eb2b351f33735ad06bed0366efe7fa300a1279ffe296144ed36",
+    "licenses/zig-windows-runtime.txt": "bf32a85464ec325537efdb5f0d8adb9f8c16b75ae1ea672d901702bef9fa5ca6",
 }
 
 
