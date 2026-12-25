@@ -24,7 +24,8 @@ observed attribution corpus](../licenses/emscripten-7.0.0-manyan-wasm.txt).
 The v0.9.4 through v0.9.6 commits also require the [Linux Manyan runtime
 notices](../licenses/manyan-linux-runtime.txt), bringing the total to 23.
 The current inventory also requires the [Linux ARM64 Z3 supplement](../licenses/z3-linux-arm64-runtime.txt)
-for a total of 24. Removing any
+and the [Linux x64 Z3 supplement](../licenses/z3-linux-x64-runtime.txt)
+for a total of 25. Removing any
 required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.

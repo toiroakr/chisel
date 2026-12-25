@@ -382,7 +382,7 @@ class TestPackageSbom(unittest.TestCase):
             "licenses/emscripten-7.0.0-manyan-wasm.txt",
         }
         v094 = v092 | {"licenses/manyan-linux-runtime.txt"}
-        required = v094 | {"licenses/z3-linux-arm64-runtime.txt"}
+        required = v094 | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
         previous = {name: "1" * 64 for name in v094}
         previous_files = {"package/" + name: ("", value) for name, value in previous.items()}
         for commit in ("336014e0957d35dd894a98f74114dd3bbd4110e8", "52a6eb51a916a6ad5b0acb383cf8960721cdb126",

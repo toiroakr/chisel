@@ -42,12 +42,13 @@ function expectedNotices(solver, platform, arch) {
   const pins = noticePins[solver];
   if (platform !== "linux") return pins;
   if (solver === "z3") {
-    if (arch !== "arm64") return pins;
-    const runtimeHash = "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41";
+    const runtimeHash = arch === "x64"
+      ? "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5"
+      : "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41";
     return {
       ...pins,
-      cachedRuntimeNotices: { "z3-linux-arm64-runtime-bf7bb932455e.txt": runtimeHash },
-      packagedNoticeSha256: { ...pins.packagedNoticeSha256, "licenses/z3-linux-arm64-runtime.txt": runtimeHash },
+      cachedRuntimeNotices: { [`z3-linux-${arch}-runtime-${runtimeHash.slice(0, 12)}.txt`]: runtimeHash },
+      packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
     };
   }
   const runtimeHash = "bb2d5a39a01e1d9452a750b7410e9064db4e157ac2f875e44c9f01f912304ea3";

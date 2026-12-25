@@ -19,7 +19,8 @@ independent pin. A coordinated cache and package replacement fails the check.
 | Manyan (macOS) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
 | Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
 | Z3 (Linux ARM64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-arm64-runtime.txt` |
-| Z3 (other Unix targets) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
+| Z3 (Linux x64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-x64-runtime.txt` |
+| Z3 (macOS) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.
@@ -41,6 +42,10 @@ For Linux ARM64, the Z3 downloader also checks the cached supplement
 `cachedRuntimeNotices`. The [source comparison](z3-linux-arm64-notices.md)
 explains the selection and limitations. The same offline migration and
 manual recovery procedure applies to this file.
+
+On Linux x64 the downloader checks `z3-linux-x64-runtime-f5cb3d8e48ec.txt`
+using the same procedure. See the [x64 comparison](z3-linux-x64-notices.md)
+for the source headers and relocation checks.
 
 The consolidated Z3 notice includes the upstream license and source
 attributions. The separate MIT copy stays in the package. These checks use
@@ -80,7 +85,8 @@ ranges from its symbol table. It does not parse DWARF during signing.
 
 On x64, six defined functions totaling 225 bytes appear only under
 `unattributedFunctions` in the document observation. The executable lacks
-equivalent compilation-unit evidence. Neither architecture establishes
+equivalent compilation-unit evidence. A separate [comparison](z3-linux-x64-notices.md)
+reproduced all 225 bytes using AlmaLinux objects. Neither architecture establishes
 the full list of linked sources, exact runtime package versions, source
 revisions or license exceptions.
 

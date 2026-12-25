@@ -19,6 +19,7 @@ on:
       - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-linux-arm64-runtime.txt"
+      - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
   push:
     branches: [main]
@@ -39,6 +40,7 @@ on:
       - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-linux-arm64-runtime.txt"
+      - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
   workflow_dispatch:
 

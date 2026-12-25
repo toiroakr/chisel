@@ -42,12 +42,22 @@ const linuxArmZ3Notices = {
     "licenses/z3-linux-arm64-runtime.txt": "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41",
   },
 };
+const linuxX64Z3Notices = {
+  ...z3Notices,
+  cachedRuntimeNotices: {
+    "z3-linux-x64-runtime-f5cb3d8e48ec.txt": "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5",
+  },
+  packagedNoticeSha256: {
+    ...z3Notices.packagedNoticeSha256,
+    "licenses/z3-linux-x64-runtime.txt": "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5",
+  },
+};
 
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
   for (const [solver, platform, expected, source, arch = "x64", extra = "manyan-linux-runtime.txt"] of [
     ["manyan", "darwin", manyanNotices, "manyan.txt"],
     ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
-    ["z3", "linux", z3Notices, "z3-windows-source.txt"],
+    ["z3", "linux", linuxX64Z3Notices, "z3-windows-source.txt", "x64", "z3-linux-x64-runtime.txt"],
     ["z3", "linux", linuxArmZ3Notices, "z3-windows-source.txt", "arm64", "z3-linux-arm64-runtime.txt"],
     ["z3", "darwin", z3Notices, "z3-windows-source.txt"],
   ]) {
@@ -295,7 +305,7 @@ test("Linux Z3 ranges require executable file bytes at the declared virtual addr
     }
     const info = { solver: "z3", platform: "linux", arch, version: "5.5.0", executable: "z3",
       archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, ...(arch === "arm64" ? linuxArmZ3Notices : z3Notices) };
+      binarySha256: sha(binary), binarySize: binary.length, ...(arch === "arm64" ? linuxArmZ3Notices : linuxX64Z3Notices) };
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Z3/);
   }
 });
@@ -378,7 +388,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

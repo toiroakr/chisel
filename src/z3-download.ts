@@ -36,6 +36,12 @@ function noticePins(key: string): readonly NoticePin[] {
   if (z3Version !== noticeManifest.version) throw new Error("Z3 source notice version must be updated");
   if (key === "win32-x64" || key === "win32-arm64") return reviewedNotices("Z3 Windows", noticeManifest.windows);
   const pins = noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName);
+  if (key === "linux-x64") return reviewedNotices("Z3 Linux x64", [...pins, {
+    source: "licenses/z3-linux-x64-runtime.txt",
+    cacheName: "z3-linux-x64-runtime-f5cb3d8e48ec.txt",
+    size: 76030,
+    sha256: "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5",
+  }]);
   if (key !== "linux-arm64") return reviewedNotices("Z3 Unix", pins);
   return reviewedNotices("Z3 Linux ARM64", [...pins, {
     source: "licenses/z3-linux-arm64-runtime.txt",

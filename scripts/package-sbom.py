@@ -171,7 +171,7 @@ V092_NOTICES = V091_NOTICES | {
     "licenses/emscripten-7.0.0-manyan-wasm.txt",
 }
 V094_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
-REQUIRED_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt"}
+REQUIRED_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
 
 
 def tagged_notices(commit):
