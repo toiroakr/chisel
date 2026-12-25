@@ -206,7 +206,8 @@ class CombinedAuditTests(unittest.TestCase):
                 self.assertFalse((root / "combined.spdx.json").exists())
                 replay.reset_mock(side_effect=True)
                 verify_archive.reset_mock()
-                files = ("driver.log", "link.trace", "link.map", "observed-link.json", "runtime-ranges.json")
+                files = ("driver.log", "link.trace", "link.map", "link.lldmap", "observed-link.json",
+                         "runtime-ranges.json", "runtime-input-sections.json")
                 for name in files:
                     (root / name).write_text(name)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)

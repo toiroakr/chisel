@@ -144,6 +144,32 @@ The unwind counts above are subsets of the existing runtime ranges. A matching n
 cannot distinguish inlined dependencies or prove attribution of every
 byte to a particular source file. The publication gate remains in place.
 
+### Executable input sections
+
+The exact and combined replays also request `/lldmap` from the same Zig
+0.15.2 linker invocation. The ordinary `/map` groups adjacent input
+sections with the same name. A single `.text` entry can span multiple
+objects. Exception records also omit some leaf routines.
+
+`link.lldmap` preserves the input layout. For the selected implementation
+objects and `crt2.obj`, `runtime-input-sections.json` records each observed
+nonempty text contribution, its RVA, file offset, length and SHA-256 of
+the bytes in the pinned executable. Direct inputs must match the exact
+driver arguments. Archive paths must occur in the corresponding library's
+`zig ar t` output. When multiple entries share a basename, only one path
+may contribute executable bytes under that member label. The raw map
+preserves that path for review. The checker requires every reviewed
+runtime text label to land inside a contribution from its own object at
+the same file offset. Multiple labels can share one range. Ambiguous
+member names, overlapping contributions and non-executable or unbacked
+intervals fail the replay.
+
+`observed-link.json` binds the raw map and the canonical JSON records.
+The combined experiment includes both files in its unsigned SPDX replay
+digests. These are input section boundaries. They can include padding,
+several functions or inlined code. The observations leave exclusive source
+attribution, data outside text sections and redistribution permission open.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in
@@ -581,13 +607,14 @@ comment fingerprints, and digests of the raw Ninja dependencies, compressed
 cache manifests and observation.
 
 While both substitutions are still installed, the combined job relinks
-the candidate through the verbose driver and replays the linker with a
-map and trace. Both results must match the pinned executable. The selected
+the candidate through the verbose driver and replays the linker with two
+maps and a trace. Both results must match the pinned executable. The selected
 archive members and triggers, direct CRT object and entry point, mapped
 symbols and unwind ranges must match the original audit pins.
-`combinedHeaderAudit.linkReplaySha256` binds the five additional files
-`driver.log`, `link.trace`, `link.map`, `observed-link.json` and
-`runtime-ranges.json`. The first build's cache and Ninja observations are
+`combinedHeaderAudit.linkReplaySha256` binds seven additional files.
+They are `driver.log`, `link.trace`, `link.map`, `link.lldmap`,
+`observed-link.json`, `runtime-ranges.json` and `runtime-input-sections.json`.
+The first build's cache and Ninja observations are
 captured before the two relinks. The separate static runtime package still
 describes the original replay. Agreement between replays does not establish
 which inline code or header terms apply.

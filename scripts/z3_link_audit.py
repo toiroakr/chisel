@@ -5,6 +5,7 @@ and notice blocks. These do not establish complete source attribution or authori
 publication. The original and replay executable must both match the production pin.
 """
 import argparse
+from bisect import bisect_right
 from collections import Counter
 from contextlib import contextmanager
 import hashlib
@@ -104,7 +105,7 @@ def link_arguments(log, arch, map_path):
     inputs = set(objects) | set(libs)
     if sorted(a for a in args if a not in inputs) != sorted(expected_options):
         raise RuntimeError("Linker options or untracked inputs differ from the historical build")
-    replay = ["/verbose", "/map:" + str(map_path), *[
+    replay = ["/verbose", "/map:" + str(map_path), "/lldmap:" + str(map_path.with_suffix(".lldmap")), *[
         "-OUT:audit-relink.exe" if a == "-OUT:z3.exe" else
         "-IMPLIB:audit-relink.lib" if a == "-IMPLIB:libz3.dll.a" else a
         for a in args]]
@@ -160,6 +161,81 @@ def archive_map(binary, arch, members, link_map):
         "byArchive": dict(Counter(r[0].split(":")[0] for r in rows)),
         "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
     }
+
+
+def selected_paths(selected, libs):
+    paths = {}
+    found = set()
+    for archive in libs:
+        stem = Path(archive).stem
+        if not any(key.startswith(stem + ":") for key in selected):
+            continue
+        names = subprocess.check_output([sys.executable, "-m", "ziglang", "ar", "t", str(Path(archive).resolve())],
+                                        text=True).splitlines()
+        for path in names:
+            member = stem + ":" + Path(path).name
+            if member not in selected:
+                continue
+            if path in paths:
+                raise RuntimeError("Ambiguous runtime object path in archive")
+            paths[path] = member
+            found.add(member)
+    if found != selected:
+        raise RuntimeError("Missing runtime object in archive directory")
+    return paths
+
+
+def runtime_input_sections(binary, paths, rows, table, objects):
+    owners = {path: "crt2.obj" if Path(path).name == "crt2.obj" else None for path in objects}
+    if owners.keys() & paths.keys():
+        raise RuntimeError("Ambiguous direct and archived runtime object")
+    owners.update(paths)
+    used = {}
+
+    locate = interval_locator(binary)
+    sections = []
+    starts = []
+    end = 0
+    for line in table.splitlines():
+        if ":(.text" not in line:
+            continue
+        match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(\S+):\((\.text[^)]*)\)", line)
+        if not match or match[3] not in owners:
+            raise RuntimeError("Malformed or unknown executable input section")
+        start, size = int(match[1], 16), int(match[2], 16)
+        if not size:
+            continue
+        if start < end:
+            raise RuntimeError("Overlapping or unordered executable input sections")
+        end = start + size
+        member = owners[match[3]]
+        if member is None:
+            continue
+        if used.setdefault(member, match[3]) != match[3]:
+            raise RuntimeError("Multiple object paths contributed text for one runtime member")
+        offset = locate(start, size, code=True)
+        starts.append(start)
+        sections.append({
+            "member": member, "section": match[4], "rva": start, "bytes": size, "offset": offset,
+            "sha256": hashlib.sha256(binary[offset:offset + size]).hexdigest(), "labels": [],
+        })
+
+    if not sections:
+        raise RuntimeError("Missing runtime input sections")
+    for member, label, _, section, _, rva, offset in rows:
+        if section != ".text":
+            continue
+        index = bisect_right(starts, rva) - 1
+        if index < 0:
+            raise RuntimeError("Runtime label precedes all input sections")
+        item = sections[index]
+        delta = rva - item["rva"]
+        if (delta >= item["bytes"] or item["member"] != member or item["offset"] + delta != offset):
+            raise RuntimeError("Runtime label differs from its executable input section")
+        item["labels"].append([rva, label])
+    for item in sections:
+        item["labels"].sort()
+    return sections
 
 
 def direct_crt_map(binary, arch, link_map, object_sha256):
@@ -558,10 +634,20 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     members = archive_members((out / "link.trace").read_text())
     direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
     crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
+    binary = original.read_bytes()
+    link_map = (out / "link.map").read_text()
     startup, locations, summary, _ = verify_link_map(
-        arch, original.read_bytes(), members, (out / "link.map").read_text(), crt["sha256"],
+        arch, binary, members, link_map, crt["sha256"],
         pins["architectures"][arch], ranges_path=out / "runtime-ranges.json")
+    selected, rows = archive_rows(binary, arch, members, link_map)
+    rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
+    paths = selected_paths(selected, [build / lib for lib in libs])
+    sections = runtime_input_sections(binary, paths, rows, (out / "link.lldmap").read_text(), objects)
+    write_json(out / "runtime-input-sections.json", sections)
     write_json(out / "observed-link.json", {
+        "lldMapSha256": digest(out / "link.lldmap"),
+        "runtimeInputSections": {"count": len(sections), "bytes": sum(item["bytes"] for item in sections),
+                                 "sha256": canonical_sha256(sections)},
         "runtimeRanges": summary,
         "archiveMap": locations,
         "sourceCommit": commit,
