@@ -602,7 +602,9 @@ def mingw_data_reader(binary, sections, root, verified, mapped):
             raise RuntimeError("Missing or ambiguous MinGW data: " + member)
         item = matches[0]
 
-        def compare(label, data):
+        def compare(label, data, *, entire=False):
+            if entire and len(data) != item["bytes"]:
+                raise RuntimeError("Unexpected MinGW contribution size: " + member)
             if label is None:
                 delta = 0
             else:
@@ -642,6 +644,49 @@ def match_gdtoa_tables(binary, sections, root, verified, mapped, arch):
     return records
 
 
+MATH_HEADER_SHA256 = "f17a7f284474143715b314e5ed4be8563f221825def61a48d3926a403cdc0479"
+
+
+def math_messages(merr):
+    literals = re.findall(r'"([^"\n]+)"', merr)
+    if len(literals) != 8:
+        raise RuntimeError("Unexpected math error strings")
+    return [s.replace("\\n", "\n").encode("ascii") + b"\0" for s in literals]
+
+
+def match_math_errors(binary, sections, root, verified, mapped):
+    header = root / "libc/include/any-windows-any/math.h"
+    if not header.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError("Math header outside Zig library")
+    raw = header.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MATH_HEADER_SHA256:
+        raise RuntimeError("Unexpected math header")
+
+    records, contribution = mingw_data_reader(binary, sections, root, verified, mapped)
+    merr, compare = contribution("crt/merr.c", ".rdata")
+    messages = math_messages(merr)
+    cases = re.findall(r'case\s+(_\w+):\s*type\s*=\s*"([^"]+)";', merr)
+    if len({name for name, _ in cases}) != 6 or len(cases) != 6:
+        raise RuntimeError("Unexpected math error cases")
+    definitions = raw.decode("ascii")
+    offsets = {}
+    for i, (name, text) in enumerate(cases):
+        numbers = re.findall(rf"^#define[ \t]+{name}[ \t]+(\d+)\b", definitions, re.M)
+        if len(numbers) != 1 or messages[i] != text.encode("ascii") + b"\0":
+            raise RuntimeError("Unmatched math error case: " + name)
+        offsets[int(numbers[0])] = sum(map(len, messages[:i]))
+    if sorted(offsets) != list(range(1, 7)):
+        raise RuntimeError("Unexpected math error numbers")
+    targets = [offsets[n] for n in range(1, 7)]
+    strings = b"".join(messages)
+    aligned = strings + bytes(-len(strings) % 4)
+    table = struct.pack("<6i", *(target - len(aligned) for target in targets))
+    compare(None, aligned + table, entire=True)
+    row, = records
+    return {**row, "headerSha256": MATH_HEADER_SHA256, "tableOffset": row["offset"] + len(aligned),
+            "messageOffsets": targets}
+
+
 def match_mingw_data(binary, sections, root, verified, mapped):
     records, contribution = mingw_data_reader(binary, sections, root, verified, mapped)
     hd, compare = contribution("gdtoa/hd_init.c", ".data")
@@ -652,10 +697,7 @@ def match_mingw_data(binary, sections, root, verified, mapped):
     compare("__hexdig_D2A", values)
 
     merr, compare = contribution("crt/merr.c", ".rdata")
-    literals = re.findall(r'"([^"\n]+)"', merr)
-    if len(literals) != 8:
-        raise RuntimeError("Unexpected math error strings")
-    compare(None, b"".join(s.replace("\\n", "\n").encode("ascii") + b"\0" for s in literals))
+    compare(None, b"".join(math_messages(merr)))
 
     misc, compare = contribution("gdtoa/misc.c", ".rdata")
     integers, = re.findall(r"static int p05\[3\]\s*=\s*\{([\d,\s]+)\};", misc)
@@ -936,6 +978,8 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         "libcxxRyuData": match_ryu_data(binary, data, root),
+        "mathErrors": match_math_errors(binary, data, root, pins["sources"],
+                                        pins["architectures"][arch]["mappedArchiveSources"]),
         "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"],
                                           pins["architectures"][arch]["mappedArchiveSources"], arch),
         "lldMapSha256": digest(out / "link.lldmap"),

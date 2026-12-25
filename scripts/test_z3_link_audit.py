@@ -324,6 +324,51 @@ class MingwDataTest(unittest.TestCase):
         add("gdtoa/g__fmt.c", 'static char Hexdig[16] = "0123456789abcdef";', 728, ".rdata",
             b"0123456789abcdef", [(0, "__add_nanbits_D2A.Hexdig")])
 
+    def math_fixture(self):
+        header = self.root / "libc/include/any-windows-any/math.h"
+        header.parent.mkdir(parents=True)
+        header.write_text("#define _D 1\n#define _S 2\n#define _O 3\n"
+                          "#define _U 4\n#define _T 5\n#define _P 6\n")
+        source = "libc/mingw/crt/merr.c"
+        path = self.root / source
+        path.write_text("".join(f'case _{name}: type = "{name}";\n' for name in "DSOPTU") +
+                        'default: type = "?";\nfprintf(stderr, "fmt");')
+        self.verified[source]["sha256"] = audit.digest(path)
+        self.inputs[1]["bytes"] = 44
+        self.binary[256:300] = (b"D\0S\0O\0P\0T\0U\0?\0fmt\0\0\0" +
+                                struct.pack("<6i", -20, -18, -16, -10, -12, -14))
+        return header
+
+    def math_data(self):
+        return audit.match_math_errors(self.binary, self.inputs, self.root, self.verified, self.mapped)
+
+    def test_error_numbers_select_messages_in_header_order(self):
+        header = self.math_fixture()
+        with patch.object(audit, "MATH_HEADER_SHA256", audit.digest(header)):
+            row = self.math_data()
+            self.assertEqual((row["offset"], row["bytes"], row["tableOffset"]), (256, 44, 276))
+            self.assertEqual(row["messageOffsets"], [0, 2, 4, 10, 8, 6])
+            self.assertEqual(row["headerSha256"], audit.digest(header))
+            self.assertEqual(row["sha256"], hashlib.sha256(self.binary[256:300]).hexdigest())
+
+    def test_error_table_requires_exact_messages_padding_offsets_and_contribution(self):
+        header = self.math_fixture()
+        with patch.object(audit, "MATH_HEADER_SHA256", audit.digest(header)):
+            for pos in (256, 273, 274, 275, 276, 288, 299):
+                with self.subTest(pos=pos), self.assertRaises(RuntimeError):
+                    with patch.object(self, "binary", self.binary.copy()):
+                        self.binary[pos] ^= 1
+                        self.math_data()
+            for size in (43, 45):
+                with patch.dict(self.inputs[1], {"bytes": size}), self.assertRaises(RuntimeError):
+                    self.math_data()
+            header.write_text("unreviewed")
+            with self.assertRaises(RuntimeError):
+                self.math_data()
+        header.write_text("#define _D 1\n" * 6)
+        with patch.object(audit, "MATH_HEADER_SHA256", audit.digest(header)), self.assertRaises(RuntimeError):
+            self.math_data()
+
     def gdtoa(self, arch):
         return audit.match_gdtoa_tables(self.binary, self.inputs, self.root, self.verified, self.mapped, arch)
 
