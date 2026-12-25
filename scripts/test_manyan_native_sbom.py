@@ -9,6 +9,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from windows_spdx import verify_predicate
+from windows_spdx_cases import check_executable
+
 import manyan_link_audit as audit
 import manyan_zig_text as zig
 
@@ -361,37 +364,42 @@ class NativeSBOMTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "architecture"):
             sbom.system_imports(self.data, 0xaa64)
 
+    def test_consumer_checks_executable_identity(self):
+        data = self.data
+        doc = sbom.document("x64", data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        with patch.object(sbom, "load_manifest", return_value=self.manifest):
+            check_executable(self, sbom.main, data, doc)
 
     def test_signed_predicate_exactness(self):
         doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
         result = [{"verificationResult": {"statement": {
             "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
-            "subject": [{"digest": {"sha256": self.sha}}]}}}]
-        sbom.verify_predicate(result, doc, self.sha)
+            "_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "solver.exe", "digest": {"sha256": self.sha}}]}}}]
+        verify_predicate(result, doc, self.sha, "solver.exe")
         for invalid in (None, [], "SPDX-2.3", {}, {"spdxVersion": "SPDX-2.2"}):
             matching = copy.deepcopy(result)
             matching[0]["verificationResult"]["statement"]["predicate"] = invalid
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "SPDX-2.3"):
-                sbom.verify_predicate(matching, invalid, self.sha)
+                verify_predicate(matching, invalid, self.sha, "solver.exe")
         for extra_sha in (self.sha, "0"*64):
             extra = copy.deepcopy(result)
             extra[0]["verificationResult"]["statement"]["subject"].append({"digest": {"sha256": extra_sha}})
             with self.subTest(extra_sha=extra_sha), self.assertRaisesRegex(ValueError, "subject SHA256"):
-                sbom.verify_predicate(extra, doc, self.sha)
+                verify_predicate(extra, doc, self.sha, "solver.exe")
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
-                sbom.verify_predicate(wrong, doc, self.sha)
+                verify_predicate(wrong, doc, self.sha, "solver.exe")
         wrong = copy.deepcopy(result)
         wrong[0]["verificationResult"]["statement"]["predicate"]["comment"] = "wrong"
         with self.assertRaisesRegex(ValueError, "exact SPDX"):
-            sbom.verify_predicate(wrong, doc, self.sha)
+            verify_predicate(wrong, doc, self.sha, "solver.exe")
         with self.assertRaisesRegex(ValueError, "subject SHA256"):
-            sbom.verify_predicate(result, doc, "0"*64)
+            verify_predicate(result, doc, "0"*64, "solver.exe")
         for malformed in ([], [None], [{"verificationResult": None}], [{"verificationResult": {"statement": None}}]):
             with self.assertRaisesRegex(ValueError, "exact SPDX"):
-                sbom.verify_predicate(malformed, doc, self.sha)
+                verify_predicate(malformed, doc, self.sha, "solver.exe")
 
     def test_reject_ambiguous_verified_or_local_document(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -406,9 +414,6 @@ class NativeSBOMTests(unittest.TestCase):
             args = ["sbom", "verify-predicate", "--binary", str(binary),
                     "--spdx", str(spdx), "--verification", str(verified)]
             with patch.object(sys, "argv", args):
-                spdx.write_text(doc)
-                verified.write_text(result)
-                sbom.main()
                 for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
                     spdx.write_text(local)
                     verified.write_text(report)

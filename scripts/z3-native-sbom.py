@@ -199,29 +199,6 @@ def load_unique_json(raw):
     return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
 
 
-def verify_predicate(results, expected, subject_sha):
-    """Bind successful gh verification output to the exact local SPDX document."""
-    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
-        raise ValueError("Invalid verified attestation result")
-    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
-        raise ValueError("Invalid expected SPDX document")
-    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    for result in results:
-        verified = result.get("verificationResult") if isinstance(result, dict) else None
-        statement = verified.get("statement") if isinstance(verified, dict) else None
-        if not isinstance(statement, dict):
-            continue
-        subjects = statement.get("subject")
-        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
-                and canonical(statement.get("predicate")) == canonical(expected)
-                and isinstance(subjects, list)
-                and len(subjects) == 1
-                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
-                and subjects[0]["digest"].get("sha256") == subject_sha):
-            return
-    raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -238,7 +215,14 @@ def main():
     if args.command == "create":
         generate(args.candidate, args.out, args.commit, args.created)
     else:
-        verify_predicate(load_unique_json(args.verification.read_text()), load_unique_json(args.spdx.read_text()), sha(args.binary.read_bytes()))
+        from windows_spdx import verify_executable
+
+        results = load_unique_json(args.verification.read_text())
+        doc = load_unique_json(args.spdx.read_text())
+        version = BUILD.VERSION
+        pins = [(f"z3-{version}-windows-{arch}.exe", size, digest)
+                for arch, (size, digest) in BUILD.PINNED.items()]
+        verify_executable(results, doc, args.binary, version, pins, " candidate observed inventory")
 
 
 if __name__ == "__main__":

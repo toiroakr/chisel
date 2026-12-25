@@ -215,29 +215,6 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
             "comment": SCOPE + " Audit evidence: " + json.dumps(audit, sort_keys=True)}
 
 
-def verify_predicate(results, expected, subject_sha):
-    """Require the actual cryptographically verified predicate, not merely its type."""
-    if not isinstance(expected, dict) or expected.get("spdxVersion") != "SPDX-2.3":
-        raise ValueError("Expected an SPDX-2.3 document")
-    if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
-        raise ValueError("Invalid verified attestation result")
-    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    for result in results:
-        verified = result.get("verificationResult") if isinstance(result, dict) else None
-        statement = verified.get("statement") if isinstance(verified, dict) else None
-        if not isinstance(statement, dict):
-            continue
-        subjects = statement.get("subject")
-        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
-                and canonical(statement.get("predicate")) == canonical(expected)
-                and isinstance(subjects, list)
-                and len(subjects) == 1
-                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
-                and subjects[0]["digest"].get("sha256") == subject_sha):
-            return
-    raise ValueError("No verified attestation contains the exact SPDX document and subject SHA256")
-
-
 def verify_replicas(records, source, run, attempt):
     identities = [record.get("buildIdentity") for record in records]
     if len(identities) != 2 or not isinstance(run, str) or not re.fullmatch(r"[1-9][0-9]*", run):
@@ -333,8 +310,14 @@ def main():
     verify.add_argument("--verification", required=True, type=pathlib.Path)
     args = parser.parse_args()
     if args.command == "verify-predicate":
-        verify_predicate(load_unique_json(args.verification.read_text()),
-                         load_unique_json(args.spdx.read_text()), digest(args.binary.read_bytes()))
+        from windows_spdx import verify_executable
+
+        results = load_unique_json(args.verification.read_text())
+        doc = load_unique_json(args.spdx.read_text())
+        manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
+        pins = [(t["name"], t["size"], t["sha256"]) for t in manifest["targets"].values()]
+        version = manifest["version"]
+        verify_executable(results, doc, args.binary, version, pins, " observed native inventory")
         return
     import manyan_link_audit as audit
     manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
