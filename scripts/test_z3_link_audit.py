@@ -238,6 +238,11 @@ class AuditTests(unittest.TestCase):
 
         sections = collect(table)
         self.assertEqual(len(sections), 3)
+        split = table.replace("foo.obj:(.text)", "/other/foo.obj:(.text)")
+        paths = {"foo.obj": "c++:foo.obj", "/other/foo.obj": "c++:foo.obj"}
+        for data in (True, False):
+            with self.assertRaisesRegex(RuntimeError, "Multiple object paths"):
+                audit.runtime_input_sections(binary, paths, rows, split, ["src.obj", "/dir/crt2.obj"], data=data)
         self.assertEqual(sections[0]["sha256"], hashlib.sha256(b"abcdefgh").hexdigest())
         self.assertEqual(sections[1]["labels"], [])
         self.assertEqual(sections[2], {"member": "crt2.obj", "section": ".bss", "rva": 8224, "bytes": 8,

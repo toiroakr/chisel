@@ -227,9 +227,6 @@ def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
     for line in table.splitlines():
         if ":(." not in line:
             continue
-        is_data = ":(.text" not in line
-        if is_data != data:
-            continue
         match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(\S+):\((\.[^)]*)\)", line)
         if not match or match[3] not in owners:
             raise RuntimeError("Malformed or unknown object input section")
@@ -244,6 +241,9 @@ def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
             continue
         if used.setdefault(member, match[3]) != match[3]:
             raise RuntimeError("Multiple object paths contributed sections for one runtime member")
+        is_data = not match[4].startswith(".text")
+        if is_data != data:
+            continue
         offset = locate(start, size, match[4]) if data else locate(start, size, code=True)
         starts.append(start)
         sections.append({
