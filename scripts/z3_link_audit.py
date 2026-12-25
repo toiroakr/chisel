@@ -6,6 +6,7 @@ publication. The original and replay executable must both match the production p
 """
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -390,7 +391,7 @@ def capture(command, cwd, output):
         subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, check=True)
 
 
-def verify_link_map(arch, binary, members, link_map, crt_sha256, expected):
+def verify_link_map(arch, binary, members, link_map, crt_sha256, expected, *, ranges_path=None):
     if (len(members) != expected["selectedMemberCount"] or
             canonical_sha256(members) != expected["selectedMembersSha256"]):
         raise RuntimeError("Selected member records differ from the audited baseline")
@@ -403,6 +404,8 @@ def verify_link_map(arch, binary, members, link_map, crt_sha256, expected):
     _, rows = archive_rows(binary, arch, members, link_map)
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
     summary, ranges = runtime_ranges(binary, arch, rows)
+    if ranges_path is not None:
+        write_json(ranges_path, ranges)
     if summary != expected["runtimeRanges"]:
         raise RuntimeError("Runtime unwind ranges differ from reviewed PE evidence")
     return startup, locations, summary, ranges
@@ -430,10 +433,9 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     members = archive_members((out / "link.trace").read_text())
     direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
     crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
-    startup, locations, summary, ranges = verify_link_map(
+    startup, locations, summary, _ = verify_link_map(
         arch, original.read_bytes(), members, (out / "link.map").read_text(), crt["sha256"],
-        pins["architectures"][arch])
-    write_json(out / "runtime-ranges.json", ranges)
+        pins["architectures"][arch], ranges_path=out / "runtime-ranges.json")
     write_json(out / "observed-link.json", {
         "runtimeRanges": summary,
         "archiveMap": locations,
@@ -445,6 +447,19 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
         "selectedMembers": members, "headerCount": header_count,
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
     return members
+
+
+@contextmanager
+def capture_replay_manifests(out):
+    try:
+        yield
+    finally:
+        with tarfile.open(out / "zig-cache-manifests.tar.gz", "w:gz") as archive:
+            for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
+                cache = Path(os.environ[var]).resolve()
+                for path in sorted(cache.glob("**/h/*.txt")):
+                    if path.is_file() and not path.is_symlink():
+                        archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
 
 
 def main():
@@ -481,14 +496,8 @@ def main():
     write_json(out / "headers.json", headers)
     write_json(out / "header-notice-observations.json", notices)
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
-    members = replay_link(builder, args.arch, work, out, original, len(headers), pins, os.environ.get("GITHUB_SHA"))
-    # Compiler cache manifests are evidence of inputs, not proof of retention.
-    with tarfile.open(out / "zig-cache-manifests.tar.gz", "w:gz") as archive:
-        for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
-            cache = Path(os.environ[var]).resolve()
-            for path in sorted(cache.glob("**/h/*.txt")):
-                if path.is_file() and not path.is_symlink():
-                    archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
+    with capture_replay_manifests(out):
+        members = replay_link(builder, args.arch, work, out, original, len(headers), pins, os.environ.get("GITHUB_SHA"))
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
