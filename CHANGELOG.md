@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.13
+
+### Patch Changes
+
+- 6238564: Include the glibc notices for eight ARM64 string and memory functions in the Linux Manyan cache. Existing verified executables can receive the new notice file offline.
+- 3648f2f: List all ten Windows Manyan notices and explain how to restore a damaged notice from the installed Chisel package.
+
 ## 0.9.12
 
 ### Patch Changes
