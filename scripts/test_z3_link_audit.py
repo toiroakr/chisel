@@ -35,6 +35,48 @@ def driver():
             "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
+class ContextSave(unittest.TestCase):
+    def setUp(self):
+        self.image = bytes(12) + b"body"
+        self.rows = [["unwind:UnwindRegistersSave.obj", name, 1, ".text", 0, 20, 12]
+                     for name in ("__unw_getcontext", "unw_getcontext")]
+        self.locate = self.enterContext(patch.object(audit, "interval_locator")).return_value
+        self.locate.return_value = 12
+
+    def test_aliases_share_one_executable_interval(self):
+        record = audit.match_context(self.rows[::-1], self.image, b"body")
+        self.locate.assert_called_once_with(20, 4, True)
+        self.assertEqual(record, {"rva": 20, "offset": 12, "bytes": 4,
+                                  "sha256": hashlib.sha256(b"body").hexdigest()})
+
+    def test_rejects_missing_duplicate_and_mismatched_labels(self):
+        for rows in (self.rows[:1], self.rows * 2, [self.rows[0]] * 2):
+            with self.assertRaises(RuntimeError):
+                audit.match_context(rows, self.image, b"body")
+        for field, value in ((0, "other"), (3, ".data"), (5, 21), (6, 11)):
+            rows = copy.deepcopy(self.rows)
+            rows[1][field] = value
+            with self.assertRaises(RuntimeError):
+                audit.match_context(rows, self.image, b"body")
+
+    def test_rejects_non_unique_or_displaced_bytes(self):
+        for image in (self.image + b"body", self.image[:-1], b"x" + self.image):
+            with self.assertRaises(RuntimeError):
+                audit.match_context(self.rows, image, b"body")
+        self.locate.return_value = 11
+        with self.assertRaises(RuntimeError):
+            audit.match_context(self.rows, self.image, b"body")
+
+    def test_rejects_changed_header_before_assembly(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "libunwind/src").mkdir(parents=True)
+        (root / "libunwind/src/assembly.h").write_bytes(b"changed")
+        with patch.object(audit.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "assembly.h"):
+                audit.assemble_context("arm64", root, root)
+            run.assert_not_called()
+
+
 class StackProbe(unittest.TestCase):
     def setUp(self):
         self.symbols = [{"rva": 20, "offset": 12, "labels": ["___chkstk_ms"], "unwind": None}]
@@ -77,15 +119,15 @@ class StackProbe(unittest.TestCase):
         header[20:25] = b".text"
         struct.pack_into("<II", header, 36, 4, 60)
         obj = header + b"body"
-        self.assertEqual(audit.probe_text("x64", obj), b"body")
+        self.assertEqual(audit.assembly_text("x64", obj), b"body")
         for offset in (0, 20, 36, 40, 52):
             altered = obj.copy()
             altered[offset] ^= 1
             with self.assertRaisesRegex(RuntimeError, "COFF"):
-                audit.probe_text("x64", altered)
+                audit.assembly_text("x64", altered)
         for bad in (b"", obj[:59], obj[:-1]):
             with self.assertRaisesRegex(RuntimeError, "COFF"):
-                audit.probe_text("x64", bad)
+                audit.assembly_text("x64", bad)
 
 
 class CompilerRuntime(unittest.TestCase):
