@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { archiveComparison, document, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
+import { archiveComparison, document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
@@ -230,8 +230,8 @@ function staticElf(arch) {
   names.copy(b, 128); symbols.copy(b, 192); compiler.copy(b, 240);
   b.fill(0x90, 272, 288);
   // One load segment, no dynamic or interpreter segment.
-  b.writeUInt32LE(1, 64); b.writeBigUInt64LE(272n, 72);
-  b.writeBigUInt64LE(0x400000n, 80); b.writeBigUInt64LE(16n, 96);
+  b.writeUInt32LE(1, 64); b.writeUInt32LE(5, 68); b.writeBigUInt64LE(272n, 72);
+  b.writeBigUInt64LE(0x400000n, 80); b.writeBigUInt64LE(16n, 96); b.writeBigUInt64LE(16n, 104);
   function section(i, name, type, offset, size, flags = 0, address = 0, link = 0, entry = 0) {
     const at = 512 + i * 64;
     b.writeUInt32LE(names.indexOf(name), at); b.writeUInt32LE(type, at + 4);
@@ -251,6 +251,43 @@ function staticElf(arch) {
   symbol(344, "__libc_malloc", 0, 7); symbol(368, "_Unwind_Resume", 7, 9);
   return b;
 }
+test("Linux Z3 ranges require executable file bytes at the declared virtual address", () => {
+  for (const arch of ["arm64", "x64"]) {
+    const binary = staticElf(arch);
+    const names = ["__libc_malloc", "_Unwind_Resume"];
+    const expected = names.map((name, i) => ({
+      name, address: 0x400000 + i * 7, offset: 272 + i * 7, size: i ? 9 : 7,
+      sha256: sha(binary.subarray(i ? 279 : 272, i ? 288 : 279)),
+    }));
+    assert.deepEqual(elfFunctionRanges(binary, arch, names), expected);
+    for (const mutate of [
+      b => {
+        b.copy(b, 400, 128, 172);
+        b.writeBigUInt64LE(400n, 512 + 64 + 24);
+        b.writeUInt16LE(2, 56);
+        b.copy(b, 120, 64, 120);
+        b.writeBigUInt64LE(0x400001n, 136);
+        b.writeBigUInt64LE(1n, 152);
+        b.writeBigUInt64LE(1n, 160);
+      },
+      b => b.writeUInt32LE(4, 68),
+      b => b.writeBigUInt64LE(273n, 72),
+      b => b.writeBigUInt64LE(15n, 96),
+      b => b.writeBigUInt64LE(15n, 104),
+      b => b.writeUInt16LE(0, 350),
+      b => b.writeBigUInt64LE(0n, 360),
+    ]) {
+      const changed = Buffer.from(binary);
+      mutate(changed);
+      assert.throws(() => elfFunctionRanges(changed, arch, names), /Missing defined|load segment/);
+    }
+    const info = { solver: "z3", platform: "linux", arch, version: "5.5.0", executable: "z3",
+      archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
+      binarySha256: sha(binary), binarySize: binary.length, ...z3Notices };
+    assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Z3/);
+  }
+});
+
 test("static evidence requires defined nonempty functions inside file-backed executable sections", () => {
   const names = ["__libc_malloc", "_Unwind_Resume"];
   for (const arch of ["x64", "arm64"]) {

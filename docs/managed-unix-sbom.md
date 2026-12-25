@@ -40,6 +40,45 @@ attributions. The separate MIT copy stays in the package. These checks use
 the files in the signed workflow's source checkout. Verify an actual npm
 tarball separately against its [package SBOM](package-sbom.md).
 
+## Runtime functions in the Linux Z3 wheels
+
+The Z3 5.5.0 executables import shared libraries and also contain runtime
+functions. The workflow checks both wheel and executable hashes. For each
+selected function it matches the symbol address, file offset, size and
+SHA-256 against a reviewed range inventory. Each definition must occupy
+file-backed executable section bytes with the same mapping in one executable
+load segment. A dynamic import alone provides no such evidence.
+
+On ARM64, the debug information in the executable identifies seven matching
+compilation units. The two additional `STATIC_LINK` packages record the
+following observations.
+
+| Source relative to glibc or GCC | Function | Virtual address | Bytes |
+| --- | --- | ---: | ---: |
+| glibc `sysdeps/aarch64/start.S` | `_start` | 0x4a4340 | 60 |
+| glibc `csu/static-reloc.c` | `_dl_relocate_static_pie` | 0x4a4380 | 4 |
+| glibc `sysdeps/pthread/pthread_atfork.c` | `__pthread_atfork` | 0x1575190 | 12 |
+| GCC `libgcc/config/aarch64/lse-init.c` | `init_have_lse_atomics` | 0x4a4310 | 36 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_ldadd4_rel` | 0x1575100 | 48 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_swp1_acq_rel` | 0x1575130 | 44 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_ldadd4_acq_rel` | 0x1575160 | 48 |
+
+To reproduce the source mapping, inspect the extracted CLI with
+`readelf --debug-dump=info --debug-dump=Ranges --wide` and
+`readelf --symbols --wide`. Resolve each unit's name against its compilation
+directory. Match the start and length of each function to the unit's low
+and high PC, using the range list for `lse-init.c`. The workflow pins this
+manual mapping to the exact executable and recalculates the function
+ranges from its symbol table. It does not parse DWARF during signing.
+
+On x64, six defined functions totaling 225 bytes appear only under
+`unattributedFunctions` in the document observation. The executable lacks
+equivalent compilation-unit evidence. Neither architecture establishes
+the full list of linked sources, exact runtime package versions, source
+revisions or license exceptions.
+
+## Linux Manyan
+
 For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
 the inventory additionally records two selected static-runtime components:
 glibc and GCC runtime. The upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389153)
