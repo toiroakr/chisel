@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import "../src/checks.js";
+import * as c from "../src/lean/index.js";
+import type { InferShape, RuleOn } from "../src/lean/index.js";
+import { verify } from "../src/index.js";
+
+describe("c.check inside c.pipe", () => {
+  const Order = c.object({ paid: c.boolean(), count: c.int(), lines: c.array(c.int()) });
+
+  it("reads the fields of the schema it is piped onto, without a type argument", () => {
+    const Checked = c.pipe(
+      Order,
+      c.check(self => c.implies(c.eq(self.paid, true), c.gt(self.count, 0))),
+      c.check("positive lines", self => c.all(self.lines, line => c.gt(line, 0))),
+    );
+    expect(Checked.parse({ paid: true, count: 0, lines: [1] }).success).toBe(false);
+  });
+
+  it("takes the value itself, beside the rules the shorthands write", () => {
+    const Count = c.pipe(c.int(), c.min(0), c.max(9), c.check(self => c.ne(self, 5)));
+    expect(Count.parse(5).success).toBe(false);
+  });
+
+  it("refuses a field the schema does not declare", () => {
+    // @ts-expect-error "cout" is no field of Order
+    c.pipe(Order, c.check(self => c.gt(self.cout, 0)));
+    const other = c.check<{ cout: number }>(self => c.gt(self.cout, 0));
+    // @ts-expect-error a rule written for another type reads nothing here, so it would always hold
+    c.pipe(Order, other);
+  });
+
+  it("names what check answers from the root, so a declaration emit can write it", () => {
+    const rule: RuleOn<InferShape<typeof Order.shape>> = c.check<c.Infer<typeof Order>>(self => c.eq(self.paid, true));
+    expect(c.pipe(Order, rule).invariants).toStrictEqual([rule]);
+  });
+
+  it("reads a field under an explicit type argument, piped or not", () => {
+    const rule = c.check<c.Infer<typeof Order>>(self => c.eq(self.paid, true));
+    expect(c.pipe(Order, rule).parse({ paid: false, count: 0, lines: [] }).success).toBe(false);
+  });
+});
+
+describe("c.choose nested in a model", () => {
+  const Records = c.object({ record: c.enum(["none", "next", "detached"]), steps: c.boolean() });
+  const Answers = c.pipe(
+    c.object({ settle: c.enum(["accepted", "none", "detached"]), deploy: c.boolean() }),
+    c.check("a settled record blocks no deploy", self => c.implies(c.eq(self.settle, "none"), c.eq(self.deploy, true))),
+  );
+  const behavior = c.behavior("decide", { input: Records, result: Answers });
+
+  it("reads each branch as a value of the field it answers, without type arguments", () => {
+    const implementation = c.implement(behavior, {
+      model: r => ({
+        settle: c.choose(c.eq(r.record, "next"), "accepted", c.choose(c.eq(r.record, "none"), "none", "detached")),
+        deploy: c.choose(c.eq(r.record, "none"), true, r.steps),
+      }),
+    });
+    expect(verify(implementation).status).toBe("verified");
+  });
+
+  it("reads a choose nested in either branch, several deep", () => {
+    const implementation = c.implement(behavior, {
+      model: r => ({
+        settle: c.choose(
+          c.eq(r.record, "next"),
+          c.choose(c.eq(r.steps, true), "accepted", c.choose(c.eq(r.steps, false), "accepted", "detached")),
+          c.choose(c.eq(r.record, "none"), "none", c.choose(c.eq(r.record, "detached"), "detached", "accepted")),
+        ),
+        deploy: true,
+      }),
+    });
+    expect(verify(implementation).status).toBe("verified");
+  });
+
+  it("refuses a branch the field does not take, however deep", () => {
+    c.implement(behavior, {
+      // @ts-expect-error "bogus" is no value of settle
+      model: r => ({ settle: c.choose(c.eq(r.steps, true), "none", c.choose(c.eq(r.steps, true), "none", "bogus")), deploy: true }),
+    });
+  });
+});

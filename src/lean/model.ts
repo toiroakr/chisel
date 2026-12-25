@@ -5,7 +5,7 @@ import type { Schema } from "../schema.js";
 import type { Ref, Terms } from "./rule.js";
 import { declarationChecks } from "../hooks.js";
 import type { Execution, ModelAnswer, ModelBody } from "../behavior.js";
-import type { Built as Expression } from "../model.js";
+import type { Built as Expression, WrittenFor } from "../model.js";
 import type { Rule } from "../rule.js";
 
 const EXPRESSION = Symbol.for("chisel.expression");
@@ -20,9 +20,11 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Template<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
 export function choose(given: boolean | Rule | Choice, yes: unknown, no: unknown): unknown {
   const condition = ruleOf(given);
   if (typeof condition === "boolean") return condition ? yes : no;

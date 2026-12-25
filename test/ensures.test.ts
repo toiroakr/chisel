@@ -101,7 +101,18 @@ describe("ensures", () => {
         effects: variants("種類", {}),
         ensures: clause => [clause.when("答えだけ", ["確定"], (_, 答え) => 答え.カートID.$eq("x"))],
       }),
-    ).toThrow(new SpecificationError("Ensures 答えだけ must relate the input to the answer"));
+    ).toThrow(new SpecificationError("Ensures 答えだけ must relate the input to the answer; a law between fields of the answer goes on the result schema, with .refine(...)"));
+  });
+
+  it("sends a clause reading the input alone to the input schema", () => {
+    expect(() =>
+      behavior("壊れた宣言", {
+        input: variants("状態", { 商品あり: object({ カートID: string() }) }),
+        result: variants("結果", { 確定: object({ カートID: string() }) }),
+        effects: variants("種類", {}),
+        ensures: clause => [clause.always("入力だけ", 入力 => 入力.カートID.$eq("x"))],
+      }),
+    ).toThrow(new SpecificationError("Ensures 入力だけ must relate the input to the answer; a law on the input goes on the input schema, with .refine(...)"));
   });
 });
 
@@ -255,7 +266,7 @@ describe("an ensures clause over every element of the answer", () => {
 
   it("is still refused when all reads only the element", () => {
     expect(() => 明細を返す(行 => 行.$lte(3))).toThrow(
-      new SpecificationError("Ensures 明細 must relate the input to the answer"),
+      new SpecificationError("Ensures 明細 must relate the input to the answer; a law between fields of the answer goes on the result schema, with .refine(...)"),
     );
   });
 });

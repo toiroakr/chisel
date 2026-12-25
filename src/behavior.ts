@@ -321,6 +321,13 @@ export type ModelAnswer<Result, Effect> = [Effect] extends [never]
   ? { readonly result: Result; readonly effects?: readonly never[] }
   : Execution<Result, Effect>;
 
+// What a clause reading one side alone says is a law of that side, which its schema holds.
+export function unrelatedClause(roots: ReadonlySet<string | undefined>, holds: string): string {
+  const issue = "must relate the input to the answer";
+  if (roots.has("value")) return `${issue}; a law between fields of the answer goes on the result schema, with ${holds}`;
+  return roots.has("input") ? `${issue}; a law on the input goes on the input schema, with ${holds}` : issue;
+}
+
 export function behavior<
   const InputSchema extends InputSchemas,
   const ResultSchema extends Schema<unknown>,
@@ -359,9 +366,7 @@ export function behavior(name: string, declared: unknown): AnyBehavior {
   for (const clause of clauses) {
     const roots = rootsRead(clause.rule);
     if (!roots.has("input") || !roots.has("value")) {
-      throw new SpecificationError(
-        `Ensures ${clause.name} must relate the input to the answer`,
-      );
+      throw new SpecificationError(`Ensures ${clause.name} ${unrelatedClause(roots, ".refine(...)")}`);
     }
     const found = declarationChecks.ensures?.(clause, options);
     if (found !== undefined) {
