@@ -114,7 +114,7 @@ The cache also contains Wine-derived LGPL-tagged interface headers used by
 six GUID/property-key compilation units. The exact candidates were checked
 against the complete nonzero constant data in separately compiled 0.15.2
 objects: none occurred in either executable, and the objects have no code.
-The publication workflow repeats this exclusion check before comparing the
+The candidate workflow repeats this exclusion check before comparing the
 two independent builds. Cache membership alone does not establish that any
 particular archive member is retained in the executable.
 
@@ -122,25 +122,17 @@ Zig's compiler runtime and MinGW-w64 sources are available at the pinned
 [Zig source tag](https://github.com/ziglang/zig/tree/0.15.2).
 The CMake and Ninja tools are build-time tools, not shipped runtime
 components. These files preserve the identified upstream top-level and
-per-file notices. Publication still requires two independently reproduced
-builds to match, and Windows x64 and ARM64 runners must execute those exact
-candidates. The release workflow must then create a draft, attach every
-candidate and notice, generate build-provenance attestations, and publish only
-when immutable releases are already enabled. It re-downloads the assets and
-verifies the release attestation, each asset against the immutable release,
-each build-provenance attestation, and every SHA-256 digest. The workflow
-checks the provenance before publication as well. An interrupted run can
-resume a matching draft without replacing assets; rerun the original workflow
-at the same commit to verify an already published release without modifying it.
-The initial merge of the publication workflow (or a later main push changing
-that workflow) starts all gates automatically; manual dispatch can also run
-them. No release is published unless every gate succeeds. The tag has one
-supported writer, the serialized main publication workflow.
-Do not manipulate its draft through the UI, CLI or another workflow while a
-run is active. GitHub does not provide a conditional draft-to-publication
-operation; repository writers must coordinate any manual recovery only after
-all runs and uploads have stopped.
-Only after that
-workflow succeeds may a separate reviewed change add the immutable asset URLs
-and digests to the production manifest; no experimental executable is covered
-by that manifest.
+per-file notices.
+
+The Windows Z3 workflow verifies candidates only. A main push changing
+the workflow, notice manifest, shipped notices, this file or the notice
+byte policy triggers two independent builds. Both Windows architectures
+must run the matching binaries before the workflow signs and verifies
+their SPDX inventories. A manual dispatch fails if the release is absent.
+
+Publication remains blocked pending the redistribution audit. The workflow
+has no release writer. Signed candidate inventories do not establish build
+provenance or authorize downloads. A future release must include all
+notices and build provenance, use an immutable tag, and pass independent
+download, checksum and attestation verification before a separate reviewed
+change can add the exact assets to the production manifest.

@@ -80,6 +80,16 @@ class GuidExclusionTests(unittest.TestCase):
 
 
 class PublicationWorkflowTests(unittest.TestCase):
+    def test_main_push_refreshes_candidate_when_a_shipped_notice_changes(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/publish-z3-windows.yml").read_text()
+        push = workflow.split("\n  push:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("    branches: [main]\n    paths:\n", push)
+        actual = set(re.findall(r"^      - (licenses/[^\s]+)$", push, re.MULTILINE))
+        expected = {"licenses/" + name for name in publisher.ASSETS if name.endswith(".txt")}
+        self.assertEqual(actual, expected | {"licenses/README.md"})
+        self.assertIn("      - src/z3-notices.json\n", push + "\n")
+
     def test_candidate_has_no_release_writer(self):
         path = pathlib.Path(__file__).parents[1] / ".github/workflows/publish-z3-windows.yml"
         workflow = path.read_text()
