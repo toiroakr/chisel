@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.14
+
+### Patch Changes
+
+- 9816efe: Include 23 more glibc source notices in the Linux Manyan cache. Both architectures can update the notices offline while retaining the verified executable.
+
 ## 0.9.13
 
 ### Patch Changes
