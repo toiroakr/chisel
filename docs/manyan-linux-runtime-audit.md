@@ -314,7 +314,10 @@ On x64 I replayed the linker relaxations to an immediate load of `main`,
 a direct call to `__libc_start_main` and a zero load for the absent weak
 `__gmon_start__`. On ARM64 the page and low offset identify `__wrap_main`.
 The other relocations target `__libc_start_main`, `abort`, `main` and, in
-the initializer, `call_weak_fn`. The four bytes of `_IO_stdin_used` match
+the initializer, `call_weak_fn`. The 20 bytes of that helper match at file
+offset 0x2d90 after applying the page and load relocations for the zero
+GOT slot at 0x6bffc8 and relaxing the branch to the absent weak
+`__gmon_start__` to a NOP. The four bytes of `_IO_stdin_used` match
 the object and the value 0x20001 in `csu/init.c` on both targets.
 
 The source check preserves the leading comments of `csu/init.c`,

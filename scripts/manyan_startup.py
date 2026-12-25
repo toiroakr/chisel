@@ -85,6 +85,24 @@ def compare_gcc(elf, obj, values, arm):
     require(text == at(section, start, len(text)) and section.data().count(text) == 1, "crtbeginT.o")
 
 
+def compare_weak_call(elf, obj, start):
+    slot = 0x6bffc8
+    require(at(elf.get_section_by_name(".got"), slot, 8) == bytes(8), "__gmon_start__")
+    text = bytearray(obj.get_section_by_name(".text").data())
+    relocations = obj.get_section_by_name(".rela.text")
+    table = obj.get_section(relocations["sh_link"])
+    entries = [(r["r_offset"], r["r_info_type"], table.get_symbol(r["r_info_sym"]).name, r["r_addend"])
+               for r in relocations.iter_relocations()]
+    require(entries == [(0, 311, "__gmon_start__", 0), (4, 312, "__gmon_start__", 0),
+                        (12, 282, "__gmon_start__", 0)], "weak relocations")
+    for offset, kind in ((0, 311), (4, 312)):
+        word, = struct.unpack_from("<I", text, offset)
+        struct.pack_into("<I", text, offset, arm_fixup(word, kind, slot, start + offset))
+    require(text[12:16] == bytes.fromhex("00000014"), "weak branch")
+    text[12:16] = bytes.fromhex("1f2003d5")
+    require(at(elf.get_section_by_name(".text"), start, len(text)) == text, "call_weak_fn")
+
+
 def compare_glibc(elf, objects, values, arm):
     entry = objects["crt1.o"]
     start = values["_start"]
@@ -101,6 +119,7 @@ def compare_glibc(elf, objects, values, arm):
                                             for key in ("crti.o", "crtn.o")))
     init = sections[".init"]
     if arm:
+        compare_weak_call(elf, objects["crti.o"], values["call_weak_fn"])
         require(values["__wrap_main"] == start + 52 and start >> 12 == (start + 52) >> 12, "__wrap_main")
         require(text[28:36] == struct.pack("<II", 0x90000000, 0x91000000), "page address")
         struct.pack_into("<I", text, 32, 0x91000000 | (((start + 52) & 4095) << 10))
