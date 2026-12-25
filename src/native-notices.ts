@@ -16,7 +16,7 @@ export interface NoticePin {
 // [source, cacheName, size, sha256] tuples independently of the package JSON.
 // Recompute these only after reviewing a release's source and notice changes.
 const inventories = {
-  "Manyan Windows": "2544c981aed6c3a03baca7b43af8894c11f77efc12636bc3d71bed7de6d1cda1",
+  "Manyan Windows": "5e2086e411c57f3822ab09b10bdba433de628f1adcb816ddb51638a02027d479",
   "Z3 Windows": "50af5a2dc5fd66684c56de288266b2f6f10c8e2fbc3ff584645f563742d22c1c",
   "Z3 Unix": "5dca28278a4292a2b7ca6f0327950801220e709fc7176bac33bbeba1a3952c91",
   "Z3 Linux x64": "7304bb8d2d9900f101e3f6586355a8f9b3723e4a5bc7b0a6fa6b69e89630c22f",

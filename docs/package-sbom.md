@@ -23,9 +23,10 @@ supplement](../licenses/zig-0.15.2-z3-header-notices.txt), and the [Manyan WASM
 observed attribution corpus](../licenses/emscripten-7.0.0-manyan-wasm.txt).
 The v0.9.4 through v0.9.7 commits also require the [Linux Manyan runtime
 notices](../licenses/manyan-linux-runtime.txt), bringing the total to 23.
-The current inventory also requires the [Linux ARM64 Z3 supplement](../licenses/z3-linux-arm64-runtime.txt)
+The v0.9.8 commit also requires the [Linux ARM64 Z3 supplement](../licenses/z3-linux-arm64-runtime.txt)
 and the [Linux x64 Z3 supplement](../licenses/z3-linux-x64-runtime.txt)
-for a total of 25. Removing any
+for a total of 25. Current builds also require the [Windows Manyan LLVM
+notices](../licenses/zig-0.17.1-manyan-llvm.txt), for a total of 26. Removing any
 required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.
