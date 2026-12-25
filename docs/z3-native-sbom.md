@@ -372,9 +372,36 @@ from `compiler_rt_zcu.obj`. The five arrays occupy 6,952 bytes per target.
 The first two anonymous label numbers are reversed between architectures.
 The x64 PE contains two copies of the bytes for `half`. The comparison uses
 the range from the input map and records the matching label and address.
-It leaves unlabeled inputs and the origin of the second copy unresolved.
 All three files identify musl ports. The [runtime notice](../licenses/zig-windows-runtime.txt)
 preserves the wheel's musl copyright text.
+
+#### Two copies of the half constants on x64
+
+The [x64 candidate](https://github.com/toiroakr/chisel/actions/runs/51827941046)
+contains the binary64 pair `0.5, -0.5` twice. The
+[exact map](https://github.com/toiroakr/chisel/actions/runs/51849237469)
+locates both copies in `compiler_rt_zcu.obj`. The x64 replay checks the
+single object in the linker's `compiler_rt.lib` and records the file
+offsets in `observed-link.json` under `x64HalfSites`.
+
+| Candidate file offset | COFF section (one-based) | Evidence |
+| ---: | ---: | --- |
+| 31,291,232 | 134 | Offset `0x1110` in an unlabeled 5,840-byte read-only contribution. The entire contribution matches the object starting at `0x103bf`. |
+| 31,295,544 | 958 | The 16 bytes at object offset `0x348ce` match `__unnamed_5`. The RIP-relative address at file offset 23,101,132 in `exp` resolves to this table. |
+
+To reproduce the comparison, use Zig 0.15.2 `ar t` and `ar p` on the
+compiler runtime archive from the x64 driver log. Check the extracted
+object against `X64_COMPILER_OBJECT_SHA256` in
+[`z3_link_audit.py`](../scripts/z3_link_audit.py). Inspect the section
+headers, symbols and relocations with `llvm-objdump -h -t -dr`.
+
+In `.text$round`, the AMD64 REL32 relocations at offsets `0x63` and
+`0x7b` target the section 134 symbol with addends `0x1110` and
+`0x1118`. The relocation at `0x6f` in `.text$exp` targets
+`__unnamed_5`. Only the latter text section appears in the candidate
+map. The data match does not show that the executable calls `round`
+or that no other code uses these constants. This comparison leaves
+the signed ranges unchanged.
 
 ### Register save code in libunwind
 
