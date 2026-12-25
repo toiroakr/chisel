@@ -8,6 +8,30 @@ for a comparison against AlmaLinux 8.10 objects.
 
 ## Reproduce the comparison
 
+The [read-only workflow](../.github/workflows/z3-linux-x64-runtime.yml)
+replays the binary comparisons below on relevant pull requests or manual
+dispatch. It checks the pinned wheel, executable, three binary RPMs and
+packaged notice. It extracts selected members to memory without running
+the CLI or installing any RPM. The JSON artifact records the source commit,
+input hashes, addresses, offsets, relocation fields and resulting digests.
+It contains no executable bytes.
+
+For a local replay, use Python 3.11 or newer with pyelftools 0.32, curl
+and bsdtar. Use an empty directory for the first download.
+
+```sh
+inputs=$(mktemp -d)
+python3 scripts/z3_linux_x64.py "$inputs" --fetch > "$inputs/ranges.json"
+Z3_AUDIT_INPUTS="$inputs" python3 scripts/test_z3_linux_x64.py -v
+```
+
+Omit `--fetch` to repeat the comparison offline. Expect 11 ranges covering
+431 bytes and 21 relocations, including three relaxed loads. For each of
+the six functions, compare the name, address, offset, size and digest
+with the corresponding `unattributedFunctions` record in the managed
+Unix SPDX observation. The comparison report is separate from that
+observation. The source RPM review below remains a separate manual step.
+
 Check the binary RPMs against the respective BaseOS and AppStream
 primary metadata. Extract the objects without installing either RPM.
 The matching versioned source RPMs are comparison inputs as well.
