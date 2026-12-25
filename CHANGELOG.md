@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.16
+
+### Patch Changes
+
+- 626cb08: Include four glibc notices for character conversion aliases and locale category names in the Linux Manyan cache. Existing verified executables can receive the new notices offline.
+
 ## 0.9.15
 
 ### Patch Changes
