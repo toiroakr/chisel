@@ -62,7 +62,10 @@ def check_pins(path, **expected):
                 writes.append(node)
             elif isinstance(node, ast.alias) and (node.asname or node.name.split(".")[0]) in (name, "*"):
                 writes.append(node)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
+                                   ast.MatchAs, ast.MatchStar)) and node.name == name:
+                writes.append(node)
+            elif isinstance(node, ast.MatchMapping) and node.rest == name:
                 writes.append(node)
         if len(writes) != 1 or not any(
             isinstance(node, ast.Assign) and node.targets == writes
@@ -91,10 +94,13 @@ def identities(root):
     manyan = json.loads((root / "src/manyan-windows.json").read_text())
     package("runtime", "npm", "@soasme/manyan", manyan["version"])
     commit("runtime", "Manyan upstream", manyan["sourceCommit"])
-    check_pins(root / "scripts/observe-manyan-wasm.py",
-               REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
-    check_pins(root / "scripts/verify-manyan-wasm-attribution.py", SDK_REVISION=WASM_SDK_COMMIT)
-    commit("wasm-toolchain", "Emscripten upstream", WASM_SDK_COMMIT)
+    try:
+        check_pins(root / "scripts/observe-manyan-wasm.py",
+                   REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
+        check_pins(root / "scripts/verify-manyan-wasm-attribution.py", SDK_REVISION=WASM_SDK_COMMIT)
+        commit("wasm-toolchain", "Emscripten upstream", WASM_SDK_COMMIT)
+    except (ValueError, SyntaxError, OSError) as exc:
+        results.append({"scope": "wasm-toolchain", "name": "Emscripten upstream", "query": {}, "error": str(exc)})
     z3 = json.loads((root / "src/z3-assets.json").read_text())
     # Read the distribution version from the exact pinned wheel URLs,
     # not a guessed equivalence between Z3's source and Python versions.
@@ -171,6 +177,9 @@ def fetch(query):
 def scan(root, get=fetch):
     report = []
     for item in identities(root):
+        if "error" in item:
+            report.append(item)
+            continue
         try:
             advisories = query_one(item["query"], get)
             report.append({**item, "advisories": advisories})

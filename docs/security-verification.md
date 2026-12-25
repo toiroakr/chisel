@@ -18,7 +18,8 @@ and for the upstream commits recorded in the audit. The `wasm-toolchain`
 query covers the Emscripten source revision used in the [Manyan WASM
 reproduction](manyan-wasm-attribution.md). The audit compares that pin
 with both WASM scripts and checks the reproduction's Manyan revision
-against the native manifest. A commit query cannot cover the full SDK
+against the native manifest. A WASM pin mismatch fails the scan and
+leaves a diagnostic alongside the other query results. A commit query cannot cover the full SDK
 image or identify every library linked into the published WASM.
 
 Both Linux runtime
