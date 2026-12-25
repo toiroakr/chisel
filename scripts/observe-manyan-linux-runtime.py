@@ -361,7 +361,23 @@ LOCALE_TABLE_FILES = {
     "glibc-2.39/iconv/gconv_builtin.h", "glibc-2.39/iconv/gconv_conf.c",
     "glibc-2.39/locale/categories.def", "glibc-2.39/locale/setlocale.c",
 }
-GLIBC_SINGLE_NOTICES = LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+READ_ONLY_NOTICES = {
+    "glibc-2.39/" + path for path in (
+        "csu/libc-start.c", "elf/dl-find_object.c", "elf/dl-lookup.c", "elf/dl-misc.c", "elf/dl-open.c",
+        "elf/dl-support.c", "iconv/gconv_dl.c", "iconv/gconv_simple.c", "intl/dcigettext.c",
+        "locale/bits/locale.h", "locale/langinfo.h",
+        "locale/findlocale.c", "locale/loadarchive.c", "locale/loadlocale.c", "locale/localeinfo.h",
+        "nptl/pthread_create.c", "nptl/pthread_mutex_lock.c", "nss/databases.def", "nss/function.def",
+        "nss/nss_database.c", "nss/nss_files/files-hosts.c", "nss/nss_module.c", "resolv/res_hconf.c",
+        "resolv/resolv_conf.c", "stdio-common/errname.c", "stdio-common/itoa-digits.c",
+        "stdio-common/itoa-udigits.c", "stdio-common/itowa-digits.c",
+        "stdio-common/vfprintf-internal.c", "stdlib/strtol_l.c", "sysdeps/posix/tempname.c",
+        "sysdeps/unix/sysv/linux/aarch64/dl-procinfo.c", "sysdeps/unix/sysv/linux/malloc-hugepages.c",
+        "sysdeps/unix/sysv/linux/x86_64/____longjmp_chk.S", "sysdeps/x86/dl-cacheinfo.h",
+        "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
+    )
+}
+GLIBC_SINGLE_NOTICES = READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -433,7 +449,7 @@ def glibc_notice(data):
         text, end, _ = data.partition(b"\n\n")
         if not all(line.startswith(b"#") for line in text.splitlines()):
             raise ValueError("Unexpected glibc preamble")
-    if (not end or b"Copyright (C)" not in text or b"GNU Lesser General Public" not in text
+    if (not end or not re.search(rb"Copyright \([Cc]\)", text) or b"GNU Lesser General Public" not in text
             or b"<https://www.gnu.org/licenses/>" not in text):
         raise ValueError("Missing glibc copyright or license statement")
     return text
@@ -518,15 +534,75 @@ def locale_tables(aliases, categories):
     }
 
 
-def check_locale_tables(tables, objects):
+def loadlocale_tables(entries, machine):
+    expected = {"_nl_category_num_items", "_nl_value_type_LC_COLLATE", "_nl_value_type_LC_CTYPE",
+                "_nl_value_type_LC_MONETARY", "_nl_value_type_LC_TIME"}
+    if machine == "EM_AARCH64":
+        expected.add("_nl_value_type_LC_NUMERIC")
+    tables = {}
+    for (kind, name, _), _, data, relocated in entries:
+        if name in expected:
+            if name in tables or relocated or kind != "STT_OBJECT":
+                raise ValueError("Unexpected compiled locale object: " + name)
+            tables[name] = ("loadlocale.o", data)
+    if tables.keys() != expected:
+        raise ValueError("Incomplete compiled locale tables")
+    return tables
+
+
+def compile_loadlocale(files, machine):
+    target = {"EM_AARCH64": "aarch64", "EM_X86_64": "x86_64"}[machine] + "-linux-gnu"
+
+    def source(name):
+        return files["glibc-2.39/locale/" + name]
+
+    def fragment(name, start, end):
+        data = source(name)
+        first = data.index(start)
+        return data[first:data.index(end, first) + len(end)]
+
+    categories = re.findall(rb"^#define (__LC_[A-Z]+)\s+\d+$", source("bits/locale.h"), re.M)
+    if len(set(categories)) != 13:
+        raise ValueError("Unexpected glibc locale category identifiers")
+    code = b"\n".join([
+        b"#define _LANGINFO_H 1\n#define __USE_GNU 1\ntypedef unsigned long size_t;",
+        source("bits/locale.h"),
+        *(b"#define " + key[2:] + b" " + key for key in categories),
+        fragment("langinfo.h", b"#define _NL_ITEM(", b"\n};"),
+        fragment("localeinfo.h", b"enum value_type\n{", b"\n};"),
+        fragment("loadlocale.c", b"static const size_t _nl_category_num_items[]", b"#undef DEFINE_CATEGORY"),
+    ])
+    with TemporaryDirectory() as directory:
+        Path(directory, "categories.def").write_bytes(source("categories.def"))
+        subprocess.run(["clang", "--target=" + target, "-nostdinc", "-I.", "-femit-all-decls",
+                        "-x", "c", "-c", "-", "-o", "locale.o"], input=code, cwd=directory, check=True, timeout=30)
+        return loadlocale_tables(symbols(Path(directory, "locale.o").read_bytes(), machine, True), machine)
+
+
+def nss_names(source, macro, count, width):
+    rows = re.sub(rb"/\*.*?\*/", b" ", source, flags=re.S).splitlines()
+    names = []
+    for row in rows:
+        if not row.strip():
+            continue
+        match = re.fullmatch(macro + rb" \(([a-z_][a-z_0-9]*)\)", row)
+        if not match or len(match[1]) >= width:
+            raise ValueError("Unexpected glibc NSS name")
+        names.append(match[1])
+    if len(names) != count or names != sorted(set(names)):
+        raise ValueError("Unexpected glibc NSS inventory")
+    return b"".join(name.ljust(width, b"\0") for name in names)
+
+
+def check_glibc_tables(tables, objects):
     for symbol, (member, data) in tables.items():
         matches = [row for row in objects if row["symbol"] == symbol]
         if (len(matches) != 1 or matches[0]["archive"] != "libc.a" or matches[0]["member"] != member
                 or matches[0]["length"] != len(data) or matches[0]["sha256"] != digest(data)):
-            raise ValueError("Unexpected glibc locale table: " + symbol)
+            raise ValueError("Unexpected glibc table: " + symbol)
 
 
-def source_notices(package, name, data, objects):
+def source_notices(package, name, data, objects, machine):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
@@ -534,7 +610,12 @@ def source_notices(package, name, data, objects):
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
         files = notice_files(data, GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
         tables = locale_tables(files["glibc-2.39/iconv/gconv_builtin.h"], files["glibc-2.39/locale/categories.def"])
-        check_locale_tables(tables, objects)
+        tables["nss_database_name_array"] = ("nss_database.o", nss_names(
+            files["glibc-2.39/nss/databases.def"], b"DEFINE_DATABASE", 17, 14))
+        tables["nss_function_name_array"] = ("nss_module.o", nss_names(
+            files["glibc-2.39/nss/function.def"], b"DEFINE_NSS_FUNCTION", 64, 19))
+        tables.update(compile_loadlocale(files, machine))
+        check_glibc_tables(tables, objects)
         for path, count in NETWORK_COMMENTS.items():
             files[path] = network_notice(files[path], count)
         for path in GLIBC_SINGLE_NOTICES:
@@ -657,7 +738,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
                 raise ValueError(f"Unexpected source payload size for {name}")
             if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
                 verify_string_assembly(payload, matches)
-            texts = source_notices(package, name, payload, objects)
+            texts = source_notices(package, name, payload, objects, spec["machine"])
             if PLURAL_GRAMMAR in texts:
                 grammar = texts[PLURAL_GRAMMAR]
                 header = plural_parser(grammar, objects)
@@ -674,7 +755,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 127 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 165 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

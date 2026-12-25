@@ -51,10 +51,10 @@ function expectedNotices(solver, platform, arch) {
       packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
     };
   }
-  const runtimeHash = "62edf8c41cdddf54f99a99e65fbaa42155e0b1a14837467b4cc44312902af2d4";
+  const runtimeHash = "3b9abf25c51bd8598f870bc7f6095d0ebc415bf047ffddf90fe07f77751055a9";
   return {
     ...pins,
-    cachedRuntimeNotices: { "manyan-linux-runtime-62edf8c41cdd.txt": runtimeHash },
+    cachedRuntimeNotices: { "manyan-linux-runtime-3b9abf25c51b.txt": runtimeHash },
     packagedNoticeSha256: {
       ...pins.packagedNoticeSha256,
       "licenses/manyan-linux-runtime.txt": runtimeHash,
@@ -485,7 +485,7 @@ function z3Evidence(binary, info) {
 }
 
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "a36e1c0371bfd260d91befa4570b0cef69976390136ed57aa554b6a50ab23fec") {
+  if (hash(bytes) !== "c41ac4e3aefdc2583abdeb90559fda9b9b141c1f9493803a498c9bcaff2bc741") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
