@@ -268,3 +268,46 @@ class StartupTests(unittest.TestCase):
         for offset in (12, 21):
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 at(section, offset, 4)
+
+
+class StringAssemblyTests(unittest.TestCase):
+    def test_arm64_assembly_notices_are_in_the_linux_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        self.assertEqual(len(audit.ARM_STRING_FILES), 8)
+        for path in audit.ARM_STRING_FILES:
+            with self.subTest(path=path):
+                marker = f"===== {path} =====\n".encode()
+                self.assertIn(path, audit.GLIBC_SINGLE_NOTICES)
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.glibc_notice(notice), notice)
+
+    def test_string_code_requires_one_exact_archive_member_and_symbol(self):
+        data = b"A" * 16
+        rows = [{"archive": "libc.a", "member": "strncmp.o", "symbol": "strncmp",
+                 "length": len(data), "sha256": audit.digest(data)}]
+        audit.check_string_code("strncmp", "strncmp", data, rows)
+        for key, value in (("archive", "libm.a"), ("member", "strcmp.o"), ("symbol", "__strncmp"),
+                           ("length", 52), ("sha256", "a" * 64)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                audit.check_string_code("strncmp", "strncmp", data, [{**rows[0], key: value}])
+        for other in ([], rows * 2):
+            with self.assertRaises(ValueError):
+                audit.check_string_code("strncmp", "strncmp", data, other)
+
+    def test_string_assembly_compares_the_function_without_alignment_padding(self):
+        from tempfile import TemporaryDirectory
+        source = b"""#include <sysdep.h>
+.rep 9
+nop
+.endr
+ENTRY_ALIGN(strncmp, 0)
+ret
+END(strncmp)
+"""
+        with TemporaryDirectory() as directory:
+            compiled = audit.assemble_string(Path(directory), "strncmp", source)
+            self.assertEqual(compiled, bytes.fromhex("1f2003d5c0035fd6"))
+            for bad in (source.replace(b"ret", b"bl elsewhere"), source.replace(b"strncmp", b"strcmp")):
+                with self.assertRaises(ValueError):
+                    audit.assemble_string(Path(directory), "strncmp", bad)

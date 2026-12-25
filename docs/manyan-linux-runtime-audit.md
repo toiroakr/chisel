@@ -44,6 +44,35 @@ These matches include the C locale transliteration tables from
 `C-ctype.o` on both targets. No data objects from the other three archives
 met the criteria. This does not exclude other runtime contributions.
 
+## ARM64 string functions
+
+The ARM64 audit reassembles eight files under `sysdeps/aarch64` in the
+verified glibc 2.39 source tarball. It uses Clang targeting little-endian
+AArch64 Linux without system includes. A minimal `sysdep.h` models the
+64-bit argument macros and the non-BTI entry instruction (`nop`).
+It leaves out alias declarations and hidden-symbol directives.
+The audit never runs the resulting code.
+
+| Source | Function | Bytes |
+| --- | --- | ---: |
+| `memcmp.S` | `memcmp` | 456 |
+| `strchr.S` | `strchr` | 172 |
+| `strchrnul.S` | `__strchrnul` | 144 |
+| `strcmp.S` | `strcmp` | 308 |
+| `strcpy.S` | `strcpy` | 300 |
+| `strncmp.S` | `strncmp` | 480 |
+| `strnlen.S` | `__strnlen` | 184 |
+| `strrchr.S` | `strrchr` | 288 |
+
+For each file the audit requires one relocation-free function with the
+expected name. Its size and SHA-256 must equal the existing match between
+the corresponding `libc.a` member and the executable. Counting each
+function once gives 2,332 bytes. This excludes the nine padding instructions
+before `strncmp` and avoids double counting aliases such as `bcmp`.
+The extra check leaves the signed comparison format unchanged. Matching
+these ranges cannot establish the original build flags, the provenance
+of other functions or the obligations for static redistribution.
+
 ## Direct branch comparisons
 
 The read-only workflow also writes `manyan-calls.json` using the same
@@ -95,6 +124,7 @@ downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
 repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, `zstd` and `curl`.
+The ARM64 comparison and its tests also require Clang with an AArch64 assembler.
 
 ```sh
 python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
@@ -107,9 +137,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 92 sections cover the following sources.
+their originating payloads. The 100 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- Eight glibc ARM64 string assembly notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
