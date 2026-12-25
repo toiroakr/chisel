@@ -152,6 +152,28 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "decimal table"):
                 audit.check_decimal_tables(members, {**linked, key: invalid}, set())
 
+    def test_nss_rows_have_one_terminator_and_zero_padding(self):
+        definitions = b"/* source */\nDEFINE_DATABASE (abc)\nDEFINE_DATABASE (def_gh)\n"
+        def table(data):
+            return audit.nss_names(data, b"DEFINE_DATABASE", 2, 7)
+        self.assertEqual(table(definitions), b"abc\0\0\0\0def_gh\0")
+        for wrong in (b"ab", b"abc", b"abcdefg", b"d+e"):
+            with self.assertRaises(ValueError):
+                table(definitions.replace(b"def_gh", wrong))
+        for extra in (b"DEFINE_DATABASE (zzz)", b"DEFINE_DATABASE (", b"#if 0", b"extra"):
+            with self.assertRaises(ValueError):
+                table(definitions + extra)
+
+    def test_glibc_nss_source_credits_in_packaged_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in ("nss_module.c", "nss_database.c", "databases.def", "function.def"):
+            marker = f"===== glibc-2.39/nss/{name} =====\n".encode()
+            self.assertEqual(corpus.count(marker), 1)
+            notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+            self.assertEqual(audit.glibc_notice(notice), notice)
+            if name == "nss_module.c":
+                self.assertIn(b"Copyright (c) 2020-2024", notice)
+
     def test_locale_tables_reproduce_little_endian_aliases_and_category_names(self):
         alias = b'BUILTIN_ALIAS ("A", "B")\n'
         header = (alias * 35 + b'#if BYTE_ORDER == BIG_ENDIAN\nBUILTIN_ALIAS ("BIG", "B")\n'
@@ -170,10 +192,10 @@ class DataTests(unittest.TestCase):
         table = {"builtin_aliases": ("gconv_conf.o", b"A\0B\0\0")}
         row = dict(archive="libc.a", member="gconv_conf.o", symbol="builtin_aliases",
                    length=5, sha256=audit.digest(b"A\0B\0\0"))
-        audit.check_locale_tables(table, [row])
+        audit.check_glibc_tables(table, [row])
         for rows in ([], [row, row], *[[{**row, key: None}] for key in row]):
             with self.assertRaises(ValueError):
-                audit.check_locale_tables(table, rows)
+                audit.check_glibc_tables(table, rows)
 
     def test_generated_plural_tables_must_match_each_libc_object_once(self):
         names = ("yytranslate", "yypact", "yydefact", "yytable", "yycheck")
