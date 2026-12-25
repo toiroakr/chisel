@@ -16,7 +16,14 @@ import sys
 import tempfile
 
 
-GUID_SOURCES = ("amstrmid.c", "uuid.c", "strmiids.c", "dxguid.c", "wia-uuid.c", "wmcodecdspuuid.c")
+Z3_GUID_SOURCES = {
+    "amstrmid.c": "d0196be5595996be75af22bff98ec7064fcd93cd2291cc8320caa68eb1cc3de9",
+    "uuid.c": "139e96c615e802fa10e3f044bc12c986cd56c9c85b67fe89220737f42c7ad7e8",
+    "strmiids.c": "9395077d5627f466841414af3567617e9c4f6297dea08a87d5e8b7c8d0777519",
+    "dxguid.c": "30aba28d7a950221506375fb08d7d23afae314390dd201070288797d4d00e481",
+    "wia-uuid.c": "e7f097c6a69153410c622e3c4176dfa88b8377c0e814e56579b7e015aefc2b7c",
+    "wmcodecdspuuid.c": "cb730b92932ca04ec905f40fb88e448dc6d619e85db302e57bed2f0a490a13d0",
+}
 TARGETS = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
 
 
@@ -114,6 +121,19 @@ def verify_reviewed_exclusions(binary, constants):
     return len(fmtids)
 
 
+def z3_constants(units):
+    if units.keys() != Z3_GUID_SOURCES.keys():
+        raise RuntimeError("Unexpected Z3 GUID sources")
+    for source, values in units.items():
+        encoded = b"".join(bytes([len(value)]) + value for value in sorted(values))
+        if hashlib.sha256(encoded).hexdigest() != Z3_GUID_SOURCES[source]:
+            raise RuntimeError(f"Z3 GUID constants changed for {source}")
+    constants = set().union(*units.values())
+    if len(constants) != 6015:
+        raise RuntimeError(f"Unexpected audited GUID/property-key set: {len(constants)}")
+    return constants
+
+
 def main():
     import ziglang
 
@@ -125,14 +145,13 @@ def main():
     sources = pathlib.Path(ziglang.__file__).parent / "lib/libc/mingw/libsrc"
     with tempfile.TemporaryDirectory() as tmp:
         for arch, (target, machine) in TARGETS.items():
-            constants = set()
-            for source in GUID_SOURCES:
+            units = {}
+            for source in Z3_GUID_SOURCES:
                 obj = pathlib.Path(tmp) / f"{arch}-{source}.obj"
                 subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", f"{target}-windows-gnu",
                                 "-O2", "-g0", "-c", str(sources / source), "-o", str(obj)], check=True)
-                constants.update(coff_constants(obj.read_bytes(), machine))
-            if len(constants) != 6015:
-                raise RuntimeError(f"Unexpected audited GUID/property-key set in {arch}: {len(constants)}")
+                units[source] = coff_constants(obj.read_bytes(), machine)
+            constants = z3_constants(units)
             binary = (args.out_dir / f"z3-5.5.0-windows-{arch}.exe").read_bytes()
             count = verify_reviewed_exclusions(binary, constants)
             print(f"{arch}: checked {len(constants)} GUID/property-key values and {count} format IDs")

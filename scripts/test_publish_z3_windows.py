@@ -96,6 +96,24 @@ class GuidExclusionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "offset 0"):
                 guid.verify_reviewed_exclusions(b, keys)
 
+    def test_z3_rejects_changed_inputs_with_the_same_count_and_format_ids(self):
+        guids = {n.to_bytes(16, "little") for n in range(1, 6015)}
+        fmtid = b"f" * 16
+        key = fmtid + b"1234"
+        units = {"uuid.c": guids, "dxguid.c": {key}}
+        pins = {
+            "uuid.c": hashlib.sha256(b"".join(b"\x10" + g for g in sorted(guids))).hexdigest(),
+            "dxguid.c": hashlib.sha256(b"\x14" + key).hexdigest(),
+        }
+        with mock.patch.object(guid, "Z3_GUID_SOURCES", pins):
+            self.assertEqual(guid.z3_constants(units), guids | {key})
+            with self.assertRaisesRegex(RuntimeError, "dxguid.c"):
+                guid.z3_constants({**units, "dxguid.c": {fmtid + b"5678"}})
+            with self.assertRaisesRegex(RuntimeError, "uuid.c"):
+                guid.z3_constants({"uuid.c": {key}, "dxguid.c": guids})
+            with self.assertRaisesRegex(RuntimeError, "GUID sources"):
+                guid.z3_constants({"uuid.c": guids | {key}})
+
     def test_unaligned_match_fails(self):
         for constant in (bytes(range(1, 17)), bytes(range(1, 21))):
             with self.subTest(size=len(constant)), self.assertRaisesRegex(RuntimeError, "offset 3"):

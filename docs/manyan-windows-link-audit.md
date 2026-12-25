@@ -425,6 +425,14 @@ length and hash the concatenation with SHA-256. The six objects yield
 4,755 distinct 16-byte values and 1,299 distinct 20-byte values. A match
 at any byte offset in the exact executable fails the audit.
 
+The Windows Z3 check uses the same encoding to verify each recompiled
+Zig 0.15.2 input against its own digest before combining the sets. Both
+architectures yield 6,015 distinct values. Compared with the Manyan
+Zig 0.17.1 inputs, `uuid.c` has 32 fewer values and `dxguid.c` has seven
+fewer. The other four sets match. A changed property number can preserve
+both the total count and the format identifier, so neither check alone
+identifies the reviewed inputs.
+
 The Windows Z3 candidate check and this Manyan audit also search for
 the nonzero 16-byte format identifier at the start of each 20-byte
 property key. A different or missing four-byte property number used
