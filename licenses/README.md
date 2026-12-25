@@ -15,20 +15,42 @@ pinned digests, and native Windows CI executes those exact artifacts.
 - The [Zig 0.17.1 Linux x64 wheel](https://pypi.org/project/ziglang/0.17.1/#files) is pinned by [the requirements file](https://github.com/toiroakr/chisel/blob/main/scripts/zig-requirements.txt). Its library sources were compared with [the upstream tag commit](https://codeberg.org/ziglang/zig/commit/be248cc1fdc3cc654f9ec8ba68514bcb93b204fe). The [comparison](https://github.com/toiroakr/chisel/blob/main/docs/security-verification.md#zig-advisory-identities) records omitted files and empty test placeholders. Compiler binary provenance remains unverified.
 - MinGW-w64 sources and per-file notices shipped in that wheel: `lib/libc/mingw`.
 
-### Supplemental audit notices (Zig 0.17.1)
+### Windows cache and notice recovery
 
-Later byte-identical audited rebuilds of the immutable Manyan release
-identified selected MinGW archive members, direct CRT and musl-derived
-compiler runtime math functions. Preserve the exact version-specific
-[selected-source notices](zig-0.17.1-manyan-mingw-selected.txt),
-[musl copyright](zig-0.17.1-manyan-musl.txt),
-[LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt), and
-[direct CRT / GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt).
-See the [link audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-windows-link-audit.md) for the observed
-map symbols and outstanding header review. The extra notices are repository
-and future package evidence; the existing immutable assets are not changed.
-Do not treat these supplemental notices as proof that the entire linked/header
-license audit or authorization for a new release is complete.
+The immutable [manyan-v0.33.2-zig.2 release](https://github.com/toiroakr/chisel/releases/tag/manyan-v0.33.2-zig.2)
+contains two executables, its original README and three notices for
+[Manyan](manyan.txt), [MinGW-w64](mingw-w64.txt) and [Zig](zig.txt).
+Chisel takes the executable from that release and installs the ten notice
+files from the Chisel package beside `manyan.exe`.
+
+In addition to the three notices above, this package includes the
+[libc++ license](zig-libcxx.txt) and six supplements from the Zig 0.17.1
+audit of byte-identical rebuilds.
+
+- [Selected MinGW source notices](zig-0.17.1-manyan-mingw-selected.txt)
+- [MinGW disclaimers and authors](zig-0.17.1-manyan-mingw-references.txt)
+- [Observed header comments](zig-0.17.1-manyan-headers.txt)
+- [Direct CRT and GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt)
+- [musl copyright](zig-0.17.1-manyan-musl.txt)
+- [LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt)
+
+If a cached notice fails verification, stop Chisel and check the
+corresponding file in the installed package's `licenses` directory against
+the SHA-256 in the error message. If the packaged copy is damaged,
+reinstall the same verified package first. Remove only the invalid cache
+entry without following symlinks. Keep the verified executable.
+
+Chisel can restore missing notices at the next use when the remaining
+notices pass verification and the cache is writable and supports hard links.
+On a writable filesystem without hard links, copy each verified notice
+to its missing path as a regular file with the same name before restarting
+Chisel. For a read-only cache, ask its maintainer to restore the files or
+point `CHISEL_MANYAN_CACHE` at a new writable directory.
+
+The [link audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-windows-link-audit.md)
+records the observed symbols and outstanding header review. The header
+index is supporting evidence. These files do not establish complete
+attribution or authorize a new release.
 
 ## Linux Manyan executables
 
@@ -43,9 +65,8 @@ Applicability of exceptions and source or relinking obligations remains open.
 ## Manyan WASM fallback
 
 The fixed upstream Manyan 0.33.2 npm WASM and generated JavaScript were
-reproduced in the recorded Emscripten 7.0.0 SDK image. Preserve the
-[observed attribution corpus](emscripten-7.0.0-manyan-wasm.txt) in future
-Chisel packages. The [attribution audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-wasm-attribution.md)
+reproduced in the recorded Emscripten 7.0.0 SDK image. This package includes the
+[observed attribution corpus](emscripten-7.0.0-manyan-wasm.txt). The [attribution audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-wasm-attribution.md)
 records exact observed archive members, source and header evidence, and
 generated-JavaScript source candidates. This is a conservative notice set,
 not proof of complete code retention or legal clearance. It does not
