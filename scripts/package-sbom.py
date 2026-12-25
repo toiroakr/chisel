@@ -273,11 +273,14 @@ def verify_package_claims(document, root, manifest):
     if (document.get("name") != f"{NAME}@{manifest['version']}" or
             not manifest.get("license") or root.get("licenseDeclared") != manifest["license"]):
         raise ValueError("SPDX name or declared license differs from the package manifest")
+    identifier = r"[0-9A-Za-z-]+"
+    suffix = rf"{identifier}(?:\.{identifier})*"
+    version_pattern = rf"[0-9]+\.[0-9]+\.[0-9]+(?:-{suffix})?(?:\+{suffix})?"
     for p in document["packages"]:
         name, version = p.get("name"), p.get("versionInfo")
         part = r"[a-z0-9~-][a-z0-9._~-]*"
         if (not isinstance(name, str) or not re.fullmatch(rf"(?:@{part}/)?{part}", name) or
-                not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version)):
+                not isinstance(version, str) or not re.fullmatch(version_pattern, version)):
             raise ValueError("Unexpected npm name or version for package URL")
         locator = f"pkg:npm/{name.replace('@', '%40')}@{version}"
         if p.get("externalRefs") != [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",

@@ -243,6 +243,20 @@ class TestPackageSbom(unittest.TestCase):
             with self.subTest(field=key), self.assertRaises(ValueError):
                 sbom.matches_metadata(self.pkg, changed)
 
+    def test_dependency_build_metadata_is_part_of_the_package_url(self):
+        for version in ("1.0.0+build", "1.0.0-rc.1+build.019", "1.0.0+alpha-beta"):
+            with self.subTest(version=version):
+                self.lock["packages"]["node_modules/dep"]["version"] = version
+                dep = self.full["packages"][1]
+                dep["versionInfo"] = version
+                ref = dep["externalRefs"][0]
+                ref["referenceLocator"] = f"pkg:npm/dep@{version}"
+                actual = self.inventory()["packages"][1]
+                self.assertEqual(actual["externalRefs"][0]["referenceLocator"], ref["referenceLocator"])
+                ref["referenceLocator"] = "pkg:npm/dep@1.0.0"
+                with self.assertRaisesRegex(ValueError, "package URL differs"):
+                    self.inventory()
+
     def test_runtime_lock_coverage(self):
         result = self.inventory()
         self.assertEqual([p["name"] for p in result["packages"]], ["@toiroakr/chisel", "dep", "optional"])
@@ -380,6 +394,10 @@ class TestPackageSbom(unittest.TestCase):
 
             for name, version, locator in (
                 ("%40scope/foo", "1.0.0", "pkg:npm/%40scope/foo@1.0.0"),
+                ("dep", "1.0.0+", "pkg:npm/dep@1.0.0+"),
+                ("dep", "1.0.0+a..b", "pkg:npm/dep@1.0.0+a..b"),
+                ("dep", "1.0.0+a+b", "pkg:npm/dep@1.0.0+a+b"),
+                ("dep", "1.0.0+build#sub", "pkg:npm/dep@1.0.0+build#sub"),
                 ("dep", "1.0.0#sub", "pkg:npm/dep@1.0.0#sub"),
                 ("dep", "1.0.0?key=value", "pkg:npm/dep@1.0.0?key=value"),
                 ("@scope/../foo", "1.0.0", "pkg:npm/%40scope/../foo@1.0.0"),
