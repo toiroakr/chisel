@@ -66,3 +66,13 @@ it("rejects an empty, duplicated, redirected or rewritten Manyan inventory befor
     await rm(cache, { recursive: true, force: true });
   }
 });
+
+it("links each Windows Manyan cache notice in the packaged recovery guide", async () => {
+  const guide = await readFile(new URL("../licenses/README.md", import.meta.url), "utf8");
+  const windows = guide.split(/^## /m).find(section => section.startsWith("Windows Manyan "));
+  expect(windows).toContain(manyan.releaseTag);
+  for (const { source, cacheName } of manyan.windows) {
+    expect(source).toBe(`licenses/${cacheName}`);
+    expect(windows).toContain(`](${cacheName})`);
+  }
+});
