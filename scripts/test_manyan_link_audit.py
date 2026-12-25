@@ -79,6 +79,49 @@ ARCH_MINGW_SOURCES = {
 RUNTIME_MEMBERS = {"compiler_rt.lib(compiler_rt_zcu.obj)": None, "zigc.lib(zigc_zcu.obj)": None}
 
 
+class SourceDataTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.hd = self.root / "libc/mingw/gdtoa/hd_init.c"
+        self.merr = self.root / "libc/mingw/crt/merr.c"
+        for path in (self.hd, self.merr):
+            path.parent.mkdir(parents=True)
+        numbers = ",".join(str(n) for n in range(256))
+        self.hd.write_text("#else\n unsigned char hexdig[256] = {" + numbers + "};\n#endif\n")
+        self.merr.write_text("\n".join(f'type = "{i}";' for i in range(7)) + '\nfprintf(stderr, "err\\n");')
+
+        def row(member, section, data):
+            return [member, section, 0, len(data), 0, hashlib.sha256(data).hexdigest()]
+
+        self.rows = [row("hd_init.obj", ".data$__hexdig_D2A", bytes(range(256)))]
+        messages = [f"{i}\0".encode() for i in range(7)] + [b"err\n\0", bytes(24)]
+        self.rows.extend(row("merr.obj", ".rdata", data) for data in messages)
+
+    def test_source_bytes_must_match_their_own_contributions(self):
+        for arch in ("x64", "arm64"):
+            audit.verify_source_data(self.root, arch, self.rows)
+        for index, field, value in [(0, 0, "other.obj"), (0, 1, ".data"), (0, 5, "bad"),
+                                    (1, 5, "bad"), (8, 3, 4), (9, 3, 25)]:
+            changed = [row.copy() for row in self.rows]
+            changed[index][field] = value
+            with self.subTest(index=index, field=field), self.assertRaises(RuntimeError):
+                audit.verify_source_data(self.root, "x64", changed)
+        for rows in (self.rows[:-1], self.rows + [self.rows[0]], self.rows[:1] + self.rows[2:]):
+            with self.assertRaises(RuntimeError):
+                audit.verify_source_data(self.root, "arm64", rows)
+
+    def test_changed_and_truncated_source_initializers_are_rejected(self):
+        for file, original, replacement in [(self.hd, "254,255", "254,0"), (self.hd, "254,255", "254"),
+                                             (self.merr, '"0"', '"1"'), (self.merr, '"0"', "")]:
+            text = file.read_text()
+            file.write_text(text.replace(original, replacement))
+            with self.subTest(file=file, replacement=replacement), self.assertRaises(RuntimeError):
+                audit.verify_source_data(self.root, "x64", self.rows)
+            file.write_text(text)
+
+
 class MathTableTests(unittest.TestCase):
     def setUp(self):
         self.tables = {f"table{i}": bytes([i, i]) for i in range(7)}
@@ -482,7 +525,9 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
                       patch.object(audit.manyan_zig_text, "data_inputs", return_value={}),
-                      patch.object(audit.manyan_zig_text, "initialized_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
+                      patch.object(audit.manyan_zig_text, "initialized_rows", return_value=[]) as rows,
+                      patch.object(audit.manyan_zig_text, "summarize_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
+                      patch.object(audit, "verify_source_data") as source_data,
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "verify_math_tables") as math,
@@ -499,6 +544,8 @@ class LinkAuditTests(unittest.TestCase):
                     inventory.assert_called_once_with(trace.decode(), "x64", root / "lib")
                     notice.assert_called_once_with(root / "lib")
                     math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
+                    rows.assert_called_once_with(b"original", b"table", {})
+                    source_data.assert_called_once_with(root / "lib", "x64", [])
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")
                 self.assertEqual((evidence / "driver.log").read_bytes(), driver)

@@ -281,6 +281,35 @@ def verify_math_tables(root, arch, binary, map_text):
     print(f"{arch}: compiler runtime data {json.dumps(records)}")
 
 
+def verify_source_data(root, arch, rows):
+    def source(member, path):
+        item = INVENTORY["targets"][arch][f"libmingw32.lib({member})"]
+        if item.get("source") != "libc/mingw/" + path:
+            raise RuntimeError(f"Unexpected source for {member}")
+        return (root / item["source"]).read_text()
+
+    hd = source("hd_init.obj", "gdtoa/hd_init.c")
+    table, = re.findall(r"#else\s+unsigned char hexdig\[256\] = \{([\d,\s]+)\};\s*#endif", hd)
+    values = bytes(int(value) for value in table.split(","))
+    if len(values) != 256:
+        raise RuntimeError("Incomplete gdtoa hexdig table")
+    merr = source("merr.obj", "crt/merr.c")
+    literals = re.findall(r'"([^"\n]+)"', merr)
+    if len(literals) != 8:
+        raise RuntimeError("Unexpected math error strings")
+    messages = [s.replace("\\n", "\n").encode("ascii") + b"\0" for s in literals]
+
+    def observed(member, section):
+        return [(size, digest) for obj, name, _, size, _, digest in rows if (obj, name) == (member, section)]
+
+    if observed("hd_init.obj", ".data$__hexdig_D2A") != [(256, hashlib.sha256(values).hexdigest())]:
+        raise RuntimeError("gdtoa hexdig table differs from the executable")
+    data = observed("merr.obj", ".rdata")
+    if (len(data) != 9 or data[-1][0] != 24
+            or data[:-1] != [(len(chunk), hashlib.sha256(chunk).hexdigest()) for chunk in messages]):
+        raise RuntimeError("Math error strings differ from the executable")
+
+
 def evidence_directory(target, output_dir):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     return output_dir / arch
@@ -345,7 +374,9 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
         raise RuntimeError("Zig runtime sections differ from the reviewed executable")
     table = (directory / "link.lldmap").read_bytes()
     paths = manyan_zig_text.data_inputs(args, actual, gdtoa)
-    initialized = manyan_zig_text.initialized_data(binary, table, paths)
+    rows = manyan_zig_text.initialized_rows(binary, table, paths)
+    verify_source_data(root, arch, rows)
+    initialized = manyan_zig_text.summarize_data(rows)
     if initialized != INVENTORY["initializedData"][arch]:
         raise RuntimeError("Initialized data differs from the reviewed input sections")
     evidence = {
