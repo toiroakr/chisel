@@ -11,9 +11,9 @@ export interface Ref<T> {
   readonly [TERM]: unknown;
   readonly "~value"?: { bivariant(value: T): void }["bivariant"];
 }
-type KeysOfEvery<T> = T extends unknown ? keyof T : never;
+export type KeysOfEvery<T> = T extends unknown ? keyof T : never;
 type ValueAt<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
-export type CheckFields<T> = T & { readonly [K in keyof T]-?: CheckFields<T[K]> }
+export type CheckFields<T, Whole = T> = T & { readonly [K in keyof T]-?: CheckFields<ValueAt<Whole, K>> }
   & ([KeysOfEvery<T>] extends [keyof T] ? unknown : { readonly [K in KeysOfEvery<T>]-?: CheckFields<ValueAt<T, K>> });
 export type Terms<T> = [T] extends [Date | bigint | string | number | boolean | null | undefined | readonly unknown[]]
   ? Ref<T>
@@ -143,7 +143,8 @@ const isConstant = (value: unknown): value is boolean => typeof value === "boole
 
 // A choose between conditions is the condition `(c and p) or (not c and q)`; left as a node, no rule holds of it and a run takes the `no` branch without a word.
 // The premise stands in both halves, so a chain of n holds 2^n comparisons: refused past 256, as is a branch that is no condition (a place included).
-export type Choice = Expression<Rule | boolean>;
+declare const CONDITION_CHOICE: unique symbol;
+export type Choice<T extends Rule | boolean = Rule | boolean> = Expression<T> & { readonly [CONDITION_CHOICE]: true };
 const sizes = new WeakMap<object, number>();
 const nodeIn = (value: unknown) => typeof value === "object" && value !== null ? (value as Record<symbol, { kind: string; condition: Rule; yes: unknown; no: unknown } | undefined>)[Symbol.for("chisel.expression")] : undefined;
 // Counted from the shape, once for each node: a rule made by not, and or or, or written by hand, holds as many comparisons as its parts do.

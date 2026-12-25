@@ -176,3 +176,58 @@ it("checks field names through two levels of objects and arrays", () => {
   const f = <T extends { n: number; optional?: number }>(s: c.Schema<T>) => c.pipe(s, p);
   expect(f(c.object({ n: c.int(), optional: c.optional(c.int()) })).parse({ n: 0, optional: 0 }).success).toBe(false);
 });
+
+it("checks nested fields from every union member with a shared outer key", () => {
+  const schema = c.object({ o: c.object({ n: c.int() }) });
+  const wrong = c.check<{ o: { n: number } } | { o: { typo: number } }>(x => c.gt(x.o.typo, 0));
+  const optional = c.check<{ o: { n: number } } | { o: { n: number; typo?: number } }>(x => c.gt(x.o.typo, 0));
+  // @ts-expect-error No branch declares o.typo in the schema.
+  c.pipe(schema, wrong);
+  // @ts-expect-error The optional spelling also reads a missing field.
+  c.pipe(schema, optional);
+
+  type Rows = { o: readonly ({ n: number } | { typo: number })[] };
+  const wrongRow = c.check<Rows>(x => c.all(x.o, row => c.gt(row.typo, 0)));
+  // @ts-expect-error No array item declares typo.
+  c.pipe(c.object({ o: c.array(c.object({ n: c.int() })) }), wrongRow);
+
+  const both = c.variants("kind", {
+    a: c.object({ o: c.object({ n: c.int() }) }),
+    b: c.object({ o: c.object({ m: c.int() }) }),
+  });
+  const valid = c.check<{ o: { n?: number; m?: number } }>(x => c.and(c.gt(x.o.n, 0), c.gt(x.o.m, 0)));
+  const checked = c.pipe(both, valid);
+  expect(checked.parse({ kind: "a", o: { n: 0 } }).success).toBe(false);
+  expect(checked.parse({ kind: "b", o: { m: 0 } }).success).toBe(false);
+});
+
+it("rejects a choice of a boolean reference as a direct condition", () => {
+  expect(() => c.check<boolean>(flag => {
+    const r = c.eq(flag, true);
+    // @ts-expect-error The true branch reads a reference.
+    c.choose(c.choose(r, flag, false), 1, 2);
+    return r;
+  })).toThrow(/must choose between conditions or booleans/);
+  expect(() => c.check<boolean>(flag => {
+    const r = c.eq(flag, true);
+    c.not(c.choose<boolean>(r, true, false));
+    const value = c.choose<boolean>(r, flag, false);
+    // @ts-expect-error An explicit boolean result can still read a reference.
+    c.not(value);
+    return r;
+  })).toThrow(/must choose between conditions or booleans/);
+});
+
+it("rejects a field that belongs to a different result variant", () => {
+  const result = c.variants("tag", { a: c.object({ n: c.int() }), b: c.object({ f: c.boolean() }) });
+  const b = c.behavior("either", { input: c.object({ f: c.boolean() }), result });
+  const valid = c.implement(b, {
+    model: r => c.choose(c.eq(r.f, true), { tag: "a", n: 1 }, { tag: "b", f: r.f }),
+  });
+  expect(c.performSync(valid, { f: true })).toMatchObject({ tag: "a", n: 1 });
+  const mixed = c.implement(b, {
+    // @ts-expect-error Only b declares f.
+    model: r => c.choose(c.eq(r.f, true), { tag: "a", n: 1, f: false }, { tag: "b", f: r.f }),
+  });
+  expect(() => c.performSync(mixed, { f: true })).toThrow(/Unexpected key/);
+});
