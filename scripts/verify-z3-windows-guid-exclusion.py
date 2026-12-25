@@ -1,10 +1,10 @@
-"""Check that cached Wine-derived GUID translation units contribute no data/code.
+"""Check Windows candidates for GUID, property-key and format-ID byte patterns.
 
 The exact 0.15.2 audit cache included LGPL-tagged Windows interface headers
 only in the MinGW GUID compilation units listed here. Recompile those units
 for each target and inspect their complete COFF sections. They must contain
 only relocation-free GUID/property-key constants, and none of the nonzero
-constants may occur in the pinned executable. This is an exclusion check,
+constants or nonzero property format IDs may occur in the pinned executable. This is an exclusion check,
 not a general license determination or proof about unrelated cache inputs.
 """
 import argparse
@@ -91,14 +91,27 @@ def coff_constants(data, machine, *, manyan_debug=None):
     return result
 
 
+FORMAT_IDS_SHA256 = "ddd21a7ba4f0ad0e8164ebfbff266bd9289b00febc5c25afd1f2e8ffca31239a"
+
+
 def verify_excluded(binary, constants):
     # Examine every byte offset, not just aligned data; all-zero GUIDs are not
     # distinctive and are excluded from the set produced by coff_constants.
     by_size = {size: {value for value in constants if len(value) == size} for size in (16, 20)}
+    fmtids = {key[:16] for key in by_size[20] if any(key[:16])}
+    by_size[16].update(fmtids)
     for size, values in by_size.items():
         for offset in range(len(binary) - size + 1):
             if binary[offset:offset + size] in values:
                 raise RuntimeError(f"GUID/property-key bytes found at offset {offset}")
+    return fmtids
+
+
+def verify_reviewed_exclusions(binary, constants):
+    fmtids = verify_excluded(binary, constants)
+    if hashlib.sha256(b"".join(sorted(fmtids))).hexdigest() != FORMAT_IDS_SHA256:
+        raise RuntimeError("Unexpected property format IDs")
+    return len(fmtids)
 
 
 def main():
@@ -121,8 +134,8 @@ def main():
             if len(constants) != 6015:
                 raise RuntimeError(f"Unexpected audited GUID/property-key set in {arch}: {len(constants)}")
             binary = (args.out_dir / f"z3-5.5.0-windows-{arch}.exe").read_bytes()
-            verify_excluded(binary, constants)
-            print(f"{arch}: none of {len(constants)} nonzero GUID/property-key values from the six audited units occurs in the candidate")
+            count = verify_reviewed_exclusions(binary, constants)
+            print(f"{arch}: checked {len(constants)} GUID/property-key values and {count} format IDs")
 
 
 if __name__ == "__main__":
