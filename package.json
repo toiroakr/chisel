@@ -114,7 +114,7 @@
     "fast-check": "5.0.1",
     "jsdom": "31.3.0",
     "mermaid": "13.0.0",
-    "pkg-pr-new": "0.0.95",
+    "pkg-pr-new": "0.0.96",
     "puppeteer-core": "26.3.0",
     "temporal-polyfill": "1.0.9",
     "typescript": "7.1.2",
