@@ -20,6 +20,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: attest-package-sbom-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
     runs-on: ubuntu-latest
