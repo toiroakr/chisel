@@ -34,13 +34,18 @@ audit of byte-identical rebuilds.
 - [musl copyright](zig-0.17.1-manyan-musl.txt)
 - [LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt)
 
-On a cache hit Chisel checks the notices and restores missing files from
-the installed package. If a cached notice fails verification, stop Chisel. Verify
-the corresponding file in the installed package's `licenses` directory
-against the SHA-256 in the error message. If the packaged copy is damaged,
+If a cached notice fails verification, stop Chisel and check the
+corresponding file in the installed package's `licenses` directory against
+the SHA-256 in the error message. If the packaged copy is damaged,
 reinstall the same verified package first. Remove only the invalid cache
-entry without following symlinks. Keep the verified executable. Chisel
-will restore the missing notice on the next use.
+entry without following symlinks. Keep the verified executable.
+
+Chisel can restore missing notices at the next use when the remaining
+notices pass verification and the cache is writable and supports hard links.
+On a writable filesystem without hard links, copy each verified notice
+to its missing path as a regular file with the same name before restarting
+Chisel. For a read-only cache, ask its maintainer to restore the files or
+point `CHISEL_MANYAN_CACHE` at a new writable directory.
 
 The [link audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-windows-link-audit.md)
 records the observed symbols and outstanding header review. The header
