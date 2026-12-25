@@ -110,3 +110,13 @@ it("refuses an inline nested choice that reads a field as a condition", () => {
     return rule;
   })).toThrow(/must choose between conditions or booleans/);
 });
+
+it("accepts inline nested choices between conditions or booleans", () => {
+  const rule = c.check<boolean>(flag => {
+    const r = c.eq(flag, true);
+    c.choose(c.choose(r, c.choose(r, true, false), false), 1, 2);
+    c.choose(c.choose(r, c.choose(r, r, false), false), 1, 2);
+    return r;
+  });
+  expect(rule).toBeDefined();
+});

@@ -23,8 +23,8 @@ const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSI
 // Contextual typing as a condition would also admit boolean references.
 type ModelContext<T> = [T] extends [Rule | boolean] ? [never] : WrittenFor<T>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Template<Yes | No>;
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Template<Yes | No>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
 export function choose(given: boolean | Rule | Choice, yes: unknown, no: unknown): unknown {
