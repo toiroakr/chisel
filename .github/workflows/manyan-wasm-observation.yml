@@ -32,7 +32,7 @@ concurrency:
 jobs:
   observe:
     runs-on: ubuntu-latest
-    # Up to eleven downloads at 130s, a 900s build and 300s audit leave 12 minutes for setup and evidence.
+    # Up to twelve downloads at 130s, a 900s build and 300s audit leave ten minutes for setup and evidence.
     timeout-minutes: 56
     permissions:
       contents: read

@@ -84,9 +84,9 @@ flags; overlap 8). The actual upstream Manyan source revision is
 The direct dependency-only observation does not claim to be the historical
 Emscripten driver transcript, and the object line table does not capture
 all preprocessor dependencies. The 52 installed sysroot headers have exact
-byte-matching source candidates in the SDK. The hosted verifier checks installed
-SDK header bytes and those SDK source candidates, not an independent upstream
-tree. The separate historical observation at
+byte-matching source candidates in the SDK. The link-map verifier checks
+the installed headers and their SDK source candidates and compares the
+source candidates with the pinned upstream archive. The earlier observation at
 [6f8f6d8b](https://github.com/toiroakr/chisel/commit/6f8f6d8b48cc291e615d18d19a5cdd7fb56f174f)
 records the earlier external source comparisons: 231 selected SDK source
 paths plus 65 direct header path records explicitly checked against the
@@ -95,7 +95,8 @@ Emscripten source archive, and 19 Clang resource headers compared with
 `84ba7b37f02df5a5567e31a1bcfa0f607e578f12`. The 231 + 65 count
 excludes the separate SDK metadata/notice files, sysroot alias candidates,
 LLVM headers and JS observations; it is not a total verifier path count.
-The production inventory omits unverified external-source assertions.
+The current archive check is limited to Emscripten. It leaves the separate
+historical LLVM comparison outside the automated check.
 The cached WASI header is a modified copy:
 the named wasi-libc revision `2c2fc9a2fddd0927a66f1c142e65c8dab6f5c5d7`
 upstream header SHA-256
@@ -112,6 +113,28 @@ families, not an exhaustive attribution of every generated JS byte. The
 actual package glue has no copyright/license/SPDX token; the Emscripten
 LICENSE includes the Node/Joyent MIT notice for the path code, which is
 visibly present in the exact output.
+
+## Replaying the upstream comparison
+
+The link-map job retrieves the [Emscripten source archive](https://codeload.github.com/emscripten-core/emscripten/tar.gz/777e6e5db7b4990bcaeb1b9998ed642cc84e6629)
+separately from the SDK image. Both the downloader and the verifier check
+the compressed length (33,022,062 bytes) and SHA-256 above. For a local
+replay, pass that file to `verify-manyan-wasm-attribution.py` with
+`--upstream` alongside the SDK, Manyan source, trace, map and glue inputs.
+The verifier reads members in memory without unpacking or running them.
+
+The comparison covers 231 object sources, 65 directly named headers,
+52 source paths for installed headers, 19 JS candidates, four notice
+files and `tools/system_libs.py`. Some header paths occur in both groups.
+After checking that repeated paths have the same pins, the verifier
+compares 356 distinct files (1,635,399 bytes). Each must have exactly
+one regular entry at the expected path with the expected size and hash.
+
+The SDK records the version as `"7.0.0"` and includes
+`emscripten-revision.txt`. The upstream archive has `7.0.0-git` and no
+revision file. The verifier checks those two SDK files separately.
+The archive comparison establishes source file identity for this set.
+It cannot determine which inline expressions survived optimization.
 
 ## Notice corpus and test boundary
 

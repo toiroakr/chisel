@@ -12,6 +12,7 @@ import tempfile
 
 REVISION = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
 SDK_REVISION = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
+UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563ae701176b9964d16")
 SDK = Path("/emsdk/upstream/emscripten")
 IMAGE = "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f"
 SOURCE = {
@@ -66,12 +67,13 @@ def require_file(path, expected):
     return data
 
 
-def download(url, path, expected, *, headers=()):
+def download(url, path, expected, *, headers=(), stderr=subprocess.PIPE):
     subprocess.run(
         ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
          "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "120",
+         "--retry", "2", "--retry-max-time", "10",
          "--max-filesize", str(expected[0]), *headers, url, "-o", str(path)],
-        check=True, timeout=130,
+        check=True, timeout=130, stderr=stderr,
     )
     return require_file(path, expected)
 
@@ -179,17 +181,20 @@ def compiler_args(variant, map_path):
 
 def verify_attribution(work, evidence):
     repo = Path(__file__).resolve().parents[1]
+    archive = work / "emscripten.tar.gz"
     args = [
         sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
         "--emsdk", "/emsdk", "--manyan", str(work.resolve()),
+        "--upstream", str(archive.resolve()),
         "--inventory", str(repo / "docs/audit"),
         "--notice", str(repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"),
         "--trace", str(evidence.resolve() / "compiler.log"),
         "--link-map", str(evidence.resolve() / "link.map"),
         "--glue", str(work.resolve() / "javascript/manyan.mjs"),
     ]
-    # Retain a distinct diagnostic log even if verification fails or times out.
     with (evidence / "attribution.log").open("wb") as log:
+        download(f"https://codeload.github.com/emscripten-core/emscripten/tar.gz/{SDK_REVISION}",
+                 archive, UPSTREAM_ARCHIVE, stderr=log)
         subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True)
 
 
@@ -240,12 +245,16 @@ def observe(variant, evidence):
                 digest = verify_members(members)
                 print(f"Archive member lists (compact sorted JSON) SHA-256 {digest}")
                 verify_attribution(work, evidence)
+                report["emscriptenSourceArchive"] = UPSTREAM_ARCHIVE
                 report["attribution"] = "exact-observed-attribution"
                 report["attributionLog"] = fingerprint((evidence / "attribution.log").read_bytes())
             report["result"] = "exact-match"
     except Exception as error:
         report["result"] = "failed"
         report["error"] = str(error)
+        if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and error.stderr:
+            report["transferError"] = error.stderr.decode(errors="replace").strip()
+            print(report["transferError"], file=sys.stderr)
         raise
     finally:
         (evidence / "observation.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")

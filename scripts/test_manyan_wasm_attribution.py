@@ -1,5 +1,8 @@
 """Unit regressions for the selected-object attribution audit."""
 import importlib.util
+import io
+import hashlib
+import tarfile
 import copy
 import json
 from pathlib import Path
@@ -283,6 +286,55 @@ def expected_linker_evidence():
         return prefix + archive.encode() + b"(" + name.encode() + b")"
     return traced, mapped, b"\n".join(map(line, sorted(traced))), b"\n".join(map(line, sorted(mapped)))
 
+class UpstreamSourceTests(unittest.TestCase):
+    def test_exact_reviewed_paths_and_pins(self):
+        root = Path(__file__).resolve().parents[1]
+        members, headers, js, _ = audit.checked_inventory(root / "docs/audit")
+        pins = audit.upstream_files(members, headers, js)
+        self.assertEqual(len(pins), 356)
+        self.assertEqual(sum(size for size, _ in pins.values()), 1635399)
+        encoded = json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(hashlib.sha256(encoded).hexdigest(),
+                         "2b863f9bf0c561c6d99142a3bc104e559bb6c60ac6054afb53b4cc7870989ef7")
+        self.assertEqual(audit.UPSTREAM_ARCHIVE, observe.UPSTREAM_ARCHIVE)
+        self.assertEqual(audit.SDK_REVISION, observe.SDK_REVISION)
+        self.assertEqual(audit.fingerprint((audit.SDK_REVISION + "\n").encode()),
+                         audit.SDK_FILES["emscripten-revision.txt"])
+
+    def test_overlapping_source_paths_must_agree(self):
+        row = {"path": "system/lib/a.h", "size": 1, "sha256": "a" * 64}
+        other = dict(row, path="cache/sysroot/a.h", byteMatchingSourcePaths=[row["path"]])
+        audit.upstream_files([], [row, other], [])
+        other["size"] = 2
+        with self.assertRaises(ValueError):
+            audit.upstream_files([], [row, other], [])
+
+    def test_pinned_archive_requires_exactly_one_regular_match_per_path(self):
+        prefix = "emscripten-" + observe.SDK_REVISION + "/"
+        pins = {"dir/file.c": audit.fingerprint(b"abc")}
+        entry = (prefix + "dir/file.c", b"abc")
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "sdk.tar.gz"
+            for case in [[entry], [], [entry, entry], [("other/dir/file.c", b"abc")],
+                         [(entry[0], b"bad")], [(entry[0], b"abcd")], [(entry[0], None)]]:
+                with tarfile.open(archive, "w:gz") as output:
+                    for path, content in case:
+                        info = tarfile.TarInfo(path)
+                        if content is None:
+                            info.type = tarfile.SYMTYPE
+                            info.linkname = "other"
+                        info.size = len(content or b"")
+                        output.addfile(info, io.BytesIO(content or b""))
+                with self.subTest(case=case), patch.object(audit, "UPSTREAM_ARCHIVE",
+                                                            audit.fingerprint(archive.read_bytes())):
+                    if case == [entry]:
+                        audit.verify_upstream(archive, pins)
+                        archive.write_bytes(archive.read_bytes() + b"!")
+                    with self.assertRaises(ValueError):
+                        audit.verify_upstream(archive, pins)
+            self.assertEqual(list(Path(tmp).iterdir()), [archive])
+
+
 class AuditTests(unittest.TestCase):
     def test_attribution_command_and_failure_diagnostics(self):
         repo = Path(__file__).resolve().parents[1]
@@ -295,6 +347,7 @@ class AuditTests(unittest.TestCase):
             resolved = root.resolve()
             expected = [sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
                         "--emsdk", "/emsdk", "--manyan", str(resolved / "work"),
+                        "--upstream", str(resolved / "work/emscripten.tar.gz"),
                         "--inventory", str(repo / "docs/audit"),
                         "--notice", str(repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"),
                         "--trace", str(resolved / "evidence/compiler.log"),
@@ -306,16 +359,37 @@ class AuditTests(unittest.TestCase):
                 self.assertEqual(timeout, 300)
                 self.assertTrue(check)
                 stdout.write(b"diagnostic")
-            with patch.object(observe.subprocess, "run", side_effect=fake):
+            with patch.object(observe, "download") as fetch, patch.object(observe.subprocess, "run", side_effect=fake):
                 observe.verify_attribution(work, evidence)
+            log = fetch.call_args.kwargs["stderr"]
+            self.assertEqual(Path(log.name), evidence / "attribution.log")
+            fetch.assert_called_once_with(
+                "https://codeload.github.com/emscripten-core/emscripten/tar.gz/" + observe.SDK_REVISION,
+                work / "emscripten.tar.gz", audit.UPSTREAM_ARCHIVE, stderr=log)
             self.assertEqual((evidence / "attribution.log").read_bytes(), b"diagnostic")
             def failed(*args, **kwargs):
                 fake(*args, **kwargs)
                 raise subprocess.CalledProcessError(1, args[0])
-            with patch.object(observe.subprocess, "run", side_effect=failed):
+            with patch.object(observe, "download"), patch.object(observe.subprocess, "run", side_effect=failed):
                 with self.assertRaises(subprocess.CalledProcessError):
                     observe.verify_attribution(work, evidence)
             self.assertEqual((evidence / "attribution.log").read_bytes(), b"diagnostic")
+
+    def test_archive_transfer_failure_keeps_curl_diagnostic_and_stops_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fail(args, *, stderr=None, **kwargs):
+                self.assertEqual(args[0], "curl")
+                if stderr is not None:
+                    stderr.write(b"curl: (22) HTTP 503\n")
+                raise subprocess.CalledProcessError(22, args)
+
+            with patch.object(observe.subprocess, "run", side_effect=fail) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    observe.verify_attribution(root, root)
+            run.assert_called_once()
+            self.assertEqual((root / "attribution.log").read_bytes(), b"curl: (22) HTTP 503\n")
 
     def test_link_map_success_requires_attribution_and_preserves_failure(self):
         # Exercise the orchestration, using synthetic compiled bytes and the
@@ -363,8 +437,10 @@ class AuditTests(unittest.TestCase):
                 self.assertEqual(report["result"], "failed" if fail else "exact-match")
                 if variant == "link-map" and not fail:
                     self.assertEqual(report["attribution"], "exact-observed-attribution")
+                    self.assertEqual(report["emscriptenSourceArchive"], list(audit.UPSTREAM_ARCHIVE))
                 else:
                     self.assertNotIn("attribution", report)
+                    self.assertNotIn("emscriptenSourceArchive", report)
                 if fail:
                     self.assertEqual((evidence / "attribution.log").read_bytes(), b"fixture diagnostic")
 
