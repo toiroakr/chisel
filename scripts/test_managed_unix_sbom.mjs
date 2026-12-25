@@ -252,6 +252,42 @@ function chainedMachO(arch = "x64") {
   ]) };
 }
 
+test("Mach-O local section-one std symbols preserve aliases and exclude unrelated names and sections", () => {
+  for (const arch of ["arm64", "x64"]) {
+    const { binary, fixups } = chainedMachO(arch);
+    const symtab = fixups - 120, dysymtab = symtab + 24;
+    const start = binary.readUInt32LE(symtab + 8);
+    const names = ["__ZNSt3__11aEv", "__ZNKSt3__11bB8ne190102Ev", "__ZNSt3__11cEv", "__ZNSt3__21dEv"];
+    const records = Buffer.alloc(names.length * 16);
+    let size = binary.readUInt32LE(symtab + 20);
+    for (const [i, name] of names.entries()) {
+      records.writeUInt32LE(size, i * 16);
+      records[i * 16 + 4] = i === 1 ? 0x1e : 0xe;
+      records[i * 16 + 5] = i === 2 ? 6 : 1;
+      records.writeBigUInt64LE(0x100001234n, i * 16 + 8);
+      size += name.length + 1;
+    }
+    const count = names.length + 2;
+    binary.writeUInt32LE(count, symtab + 12);
+    binary.writeUInt32LE(start + count * 16, symtab + 16);
+    binary.writeUInt32LE(size, symtab + 20);
+    binary.writeUInt32LE(names.length, dysymtab + 12);
+    binary.writeUInt32LE(names.length, dysymtab + 16);
+    binary.writeUInt32LE(count - 1, dysymtab + 24);
+    const buf = Buffer.concat([binary.subarray(0, start), records, binary.subarray(start), Buffer.from(names.join("\0") + "\0")]);
+    const observe = () => imports(buf, "darwin", arch).localStdSymbols;
+    assert.deepEqual(observe(), { count: 2, distinctAddresses: 1, taggedNe190102: 1,
+      sha256: sha("__ZNKSt3__11bB8ne190102Ev 0000000100001234\n__ZNSt3__11aEv 0000000100001234\n") });
+    buf[start + 8]++;
+    assert.equal(observe().distinctAddresses, 2);
+    buf.writeUInt32LE(1, dysymtab + 8);
+    assert.throws(observe, /local symbol range/);
+    buf.writeUInt32LE(0, dysymtab + 8);
+    buf.writeUInt32LE(size, start);
+    assert.throws(observe, /name offset/);
+  }
+});
+
 test("chained imports distinguish library requests, weak lookups and weak definitions", () => {
   for (const arch of ["arm64", "x64"]) {
     const { binary, fixups } = chainedMachO(arch);

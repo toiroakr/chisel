@@ -123,6 +123,35 @@ flat lookup, unsupported import flags and duplicate names fail the check.
 | Z3 5.5.0 | arm64 | 83 | 181 |
 | Z3 5.5.0 | x64 | 84 | 181 |
 
+### Local C++ symbols in the macOS Z3 wheels
+
+The signed observation includes a separate `localStdSymbols` summary.
+In both pinned executables the first section is `__TEXT,__text` (check
+with `otool -l`). In that section the reader selects local `N_SECT`
+definitions, including private externs, whose names start with
+`__ZNSt3__1` or `__ZNKSt3__1`. These are selected mangled names in
+the libc++ ABI namespace. Multiple names can share an address.
+
+| Architecture | Names | Distinct addresses | Names containing `B8ne190102` |
+| --- | ---: | ---: | ---: |
+| arm64 | 5,992 | 5,628 | 1,662 |
+| x64 | 5,988 | 5,745 | 1,662 |
+
+To reproduce the digest on macOS, use the exact managed executable.
+Sort the records as ASCII, keeping all aliases and the final newline.
+
+```sh
+nm -np "$binary" | awk '$2 == "t" && $3 ~ /^__ZNK?St3__1/ {print $3, $1}' |
+  LC_ALL=C sort | shasum -a 256
+```
+
+Each record contains the symbol name, one space and its 16-digit
+lowercase hexadecimal address. Both workflow stages check the digest
+and counts against the independent observations. This evidence covers
+local definitions alongside the external imports. It cannot identify
+the exact header revision, assign function sizes or establish which
+license exceptions apply. The tag count is a literal substring search.
+
 ### Z3 chained imports
 
 The Z3 observations also record the import table in
