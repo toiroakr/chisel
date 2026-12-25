@@ -17,7 +17,7 @@ export interface NoticePin {
 // Recompute these only after reviewing a release's source and notice changes.
 const inventories = {
   "Manyan Windows": "2544c981aed6c3a03baca7b43af8894c11f77efc12636bc3d71bed7de6d1cda1",
-  "Z3 Windows": "6cfd21ff46fee3a0cac977b217313727f042b8cfed7c1bc8d6ea09eab06b84ef",
+  "Z3 Windows": "27b02da991bacb177f76adab11ec4d071a722fa4278eef50a31d0abb834dd94d",
   "Z3 Unix": "5dca28278a4292a2b7ca6f0327950801220e709fc7176bac33bbeba1a3952c91",
 };
 export function reviewedNotices(target: keyof typeof inventories, pins: readonly NoticePin[]): readonly NoticePin[] {

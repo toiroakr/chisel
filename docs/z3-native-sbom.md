@@ -249,6 +249,38 @@ have copyright and LGPL-2.1-or-later statements. The independently obtained
 v11.0.0 and v13.0.0 IDL bytes also match those three files. Their combined
 35 distinct GUIDs exactly match the generated header.
 
+### Comparing the MinGW headers with the imported revision
+
+For each architecture, take `headers.json` from the exact link audit and
+select the 192 keys under `libc/include/any-windows-any/`. Remove that
+prefix and compare each size and SHA-256 with the corresponding file at
+[MinGW-w64 38c8142f](https://github.com/mingw-w64/mingw-w64/tree/38c8142f660b6ba11e7c408f2de1e9f8bfaf839e).
+Both architectures give the same results.
+
+| Location in that revision | Byte-identical files |
+| --- | ---: |
+| `mingw-w64-headers/include/` | 141 |
+| `mingw-w64-headers/crt/` | 46 |
+| `mingw-w64-libraries/winpthreads/include/` | 3 |
+
+For the last row use `pthread_compat.h`, `pthread_signal.h` and
+`pthread_time.h` from winpthreads. The remaining two headers match
+templates in `mingw-w64-headers/crt/` after these substitutions:
+
+- In `_mingw.h.in`, replace `@DEFAULT_MSVCRT_VERSION@` with `0xE00` and
+  `@DEFAULT_WIN32_WINNT@` with `0xa00`.
+- In `sdks/_mingw_ddk.h.in`, replace `#if MINGW_HAS_DDK` with `#if 1`.
+
+This accounts for all six headers without matched comments, including
+`_mingw_stat64.h`, which differs from the April revision below. All 18
+files in the pinned wheel's `lib/libc/mingw/winpthreads/` also match
+`mingw-w64-libraries/winpthreads/src/` by basename. The
+[supplement](../licenses/zig-mingw-pthread.txt) preserves the full
+[winpthreads COPYING](https://github.com/mingw-w64/mingw-w64/blob/38c8142f660b6ba11e7c408f2de1e9f8bfaf839e/mingw-w64-libraries/winpthreads/COPYING)
+alongside the individual file notices, including the separate 2011
+copyright line and the original Lockless disclaimer. Matching source
+bytes does not establish which expressions reached the executable.
+
 ### Reproducing the MSXML header
 
 The [Zig import](https://github.com/ziglang/zig/commit/0979e56bd284adf161e1765200785a376fd7bb53)
@@ -404,7 +436,7 @@ candidate pins remain mandatory. No experimental artifact is distributable.
 
 These counts partition the pinned comment blocks. A single block can name
 multiple files and one file can contain several blocks. The six unmatched
-headers per architecture require separate inspection.
+headers per architecture are covered by the [source comparison](#comparing-the-mingw-headers-with-the-imported-revision).
 
 | Text in the header index | x64 | ARM64 | Corresponding evidence |
 | --- | ---: | ---: | --- |

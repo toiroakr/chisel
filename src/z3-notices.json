@@ -58,8 +58,8 @@
     {
       "source": "licenses/zig-mingw-pthread.txt",
       "cacheName": "zig-mingw-pthread.txt",
-      "size": 4101,
-      "sha256": "1cde0843a857c8cd8e0cc46634d76286ae4536a16d1fabcc8344996573e25a52"
+      "size": 7248,
+      "sha256": "7eb3b65bee30a44d64e8773d22c852b0d006b48d84e23efa79c09c4d41d679d5"
     },
     {
       "source": "licenses/zig-mingw-stdarg.txt",

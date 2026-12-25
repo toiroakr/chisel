@@ -50,7 +50,7 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-libcxx.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
             "licenses/zig-libcxxabi.txt": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
             "licenses/zig-libunwind.txt": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d",
-            "licenses/zig-mingw-pthread.txt": "1cde0843a857c8cd8e0cc46634d76286ae4536a16d1fabcc8344996573e25a52",
+            "licenses/zig-mingw-pthread.txt": "7eb3b65bee30a44d64e8773d22c852b0d006b48d84e23efa79c09c4d41d679d5",
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
@@ -59,6 +59,16 @@ class NativeSBOM(unittest.TestCase):
 
     def test_exact_audited_notice_pins(self):
         self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())
+
+    def test_winpthreads_includes_verbatim_upstream_copying(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        notice = (root / "licenses/zig-mingw-pthread.txt").read_bytes()
+        _, source = notice.split(b"--- BEGIN winpthreads COPYING ---\n")
+        data, tail = source.split(b"--- END winpthreads COPYING ---\n")
+        self.assertEqual(tail, b"")
+        self.assertEqual(len(data), 2883)
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177")
 
     def test_managed_cache_notice_manifest_matches_independent_audited_pins(self):
         root = pathlib.Path(__file__).resolve().parents[1]
