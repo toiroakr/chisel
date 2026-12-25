@@ -202,8 +202,9 @@ def guid_observation(cache, manifests, arch, binary):
             raise RuntimeError(f"GUID constants changed for {stem}")
         units[stem] = {"objectSha256": sha(obj), "values": len(values), "valuesSha256": pin}
         constants.update(values)
-    guid.verify_excluded(binary, constants)
+    count = guid.verify_reviewed_exclusions(binary, constants)
     return {"references": refs, "units": units, "nonzeroValues": len(constants),
+            "formatIds": count, "formatIdsSha256": guid.FORMAT_IDS_SHA256,
             "valuesSha256": constant_digest(constants), "executableSha256": sha(binary)}
 
 

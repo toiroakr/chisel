@@ -73,6 +73,29 @@ class GuidExclusionTests(unittest.TestCase):
     def test_no_match(self):
         guid.verify_excluded(b"\0" * 128, {bytes(range(1, 17)), bytes(range(1, 21))})
 
+    def test_property_format_id_is_checked_without_its_numeric_id(self):
+        fmtid = bytes(range(1, 17))
+        keys = {fmtid + struct.pack("<I", n) for n in (2, 3)}
+        for tail in (b"", struct.pack("<I", 99)):
+            with self.subTest(tail=tail), self.assertRaisesRegex(RuntimeError, "offset 3"):
+                guid.verify_excluded(b"abc" + fmtid + tail, keys)
+
+    def test_null_format_id_does_not_hide_the_complete_property_key(self):
+        key = bytes(16) + struct.pack("<I", 3)
+        guid.verify_excluded(bytes(48), {key})
+        with self.assertRaisesRegex(RuntimeError, "offset 1"):
+            guid.verify_excluded(b"X" + key, {key})
+
+    def test_format_ids_are_distinct_sorted_and_bound_to_the_reviewed_set(self):
+        a, b = b"a" * 16, b"b" * 16
+        keys = {a, b + b"1234", a + b"5678", a + b"4321"}
+        with mock.patch.object(guid, "FORMAT_IDS_SHA256", hashlib.sha256(a + b).hexdigest()):
+            self.assertEqual(guid.verify_reviewed_exclusions(b"", keys), 2)
+            with self.assertRaisesRegex(RuntimeError, "format IDs"):
+                guid.verify_reviewed_exclusions(b"", keys - {b + b"1234"})
+            with self.assertRaisesRegex(RuntimeError, "offset 0"):
+                guid.verify_reviewed_exclusions(b, keys)
+
     def test_unaligned_match_fails(self):
         for constant in (bytes(range(1, 17)), bytes(range(1, 21))):
             with self.subTest(size=len(constant)), self.assertRaisesRegex(RuntimeError, "offset 3"):

@@ -400,6 +400,20 @@ length and hash the concatenation with SHA-256. The six objects yield
 4,755 distinct 16-byte values and 1,299 distinct 20-byte values. A match
 at any byte offset in the exact executable fails the audit.
 
+The Windows Z3 candidate check and this Manyan audit also search for
+the nonzero 16-byte format identifier at the start of each 20-byte
+property key. A different or missing four-byte property number used
+to prevent a match when the identifier was absent from the standalone
+GUIDs. The full key check still includes keys with a zero identifier.
+
+The six units in the Zig 0.15.2 Z3 and 0.17.1 Manyan builds gave the
+same 507 distinct format identifiers on both targets. Of these, 484
+were absent from the respective standalone GUID sets. Sort the distinct
+identifiers by their raw bytes and concatenate them without separators.
+The shared verifier requires SHA-256
+`ddd21a7ba4f0ad0e8164ebfbff266bd9289b00febc5c25afd1f2e8ffca31239a`
+and rejects a match even at an unaligned offset.
+
 This checks those full byte strings. It cannot rule out transformed or
 partial constants, other headers or inlined code. No cached object or
 experimental executable is uploaded.
