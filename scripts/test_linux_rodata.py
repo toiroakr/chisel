@@ -25,6 +25,25 @@ class DataTests(unittest.TestCase):
             run.assert_called_once()
             self.assertTrue(run.call_args.kwargs["stdin"].closed)
 
+    def test_function_notice_inventory_covers_the_reviewed_libc_members(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        self.assertEqual(len(audit.FUNCTION_NOTICES), 36)
+        self.assertEqual(len(audit.FUNCTION_MEMBERS), 33)
+        for path in audit.FUNCTION_NOTICES:
+            with self.subTest(path=path):
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                text = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.glibc_notice(text), text)
+
+    def test_function_evidence_counts_members_and_distinguishes_archives(self):
+        libc = {"archive": "libc.a", "member": "tsearch.o"}
+        other = {"archive": "libgcc.a", "member": "tsearch.o"}
+        audit.check_function_members([libc, libc], {"tsearch.o"})
+        for rows in ([other], [libc, {**libc, "member": "events.o"}]):
+            with self.assertRaisesRegex(ValueError, "function member"):
+                audit.check_function_members(rows, {"tsearch.o"})
+
     def test_glibc_startup_exceptions_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         for arch in ("x86_64", "aarch64"):

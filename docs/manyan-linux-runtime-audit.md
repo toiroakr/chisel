@@ -19,6 +19,22 @@ elsewhere in the executable's symbol table.
 | x64 | 70 | 2 | 0 | 12 | 29 |
 | ARM64 | 209 | 15 | 3 | 9 | 117 |
 
+### Additional function source notices
+
+The audit checks a subset of the `libc.a` matches against an explicit list
+of 33 member names. The x64 report has 23 matching symbols in nine of
+these members. ARM64 has 54 in 32. Eight members occur in both reports.
+Aliases can share code, so these counts do not measure distinct byte ranges.
+
+The supplement includes the leading notices of 33 same-stem glibc C
+sources and three related headers (`elf/dl-tunables.h`,
+`intl/hash-string.h` and `locale/coll-lookup.h`). For example,
+`tsearch.o` contains matching tree traversal functions on both targets.
+The [audit script](../scripts/observe-manyan-linux-runtime.py) lists the
+comparison paths in `FUNCTION_NOTICES`. It checks the member sets separately
+from the source text. A matching name and object range cannot establish
+which source revision or header the original compiler used.
+
 ## Read-only data
 
 The same comparison also checks named ELF `STT_OBJECT` symbols, separately
@@ -170,11 +186,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 165 sections cover the following sources.
+their originating payloads. The 201 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 31 glibc ARM64 string, memory and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
+- 36 glibc notices for matched function members and related headers
 - 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices

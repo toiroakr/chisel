@@ -281,6 +281,7 @@ def correlate(spec, inputs, fetch, calls=None):
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
         raise ValueError("Unexpected archive-member correlation count")
+    check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
     sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches)
     return {
         "archives": inventory,
@@ -361,6 +362,35 @@ LOCALE_TABLE_FILES = {
     "glibc-2.39/iconv/gconv_builtin.h", "glibc-2.39/iconv/gconv_conf.c",
     "glibc-2.39/locale/categories.def", "glibc-2.39/locale/setlocale.c",
 }
+FUNCTION_NOTICES = {
+    "glibc-2.39/" + path for path in (
+        "csu/check_fds.c", "elf/dl-addr-obj.c", "elf/dl-cache.c", "elf/dl-debug.c",
+        "elf/dl-lookup-direct.c", "elf/dl-sort-maps.c", "elf/dl-sym.c", "elf/dl-tls.c",
+        "elf/dl-tunables.c", "elf/dl-tunables.h", "intl/hash-string.c", "intl/hash-string.h",
+        "locale/coll-lookup.c", "locale/coll-lookup.h", "malloc/alloc_buffer_alloc_array.c",
+        "misc/tsearch.c", "nptl/alloca_cutoff.c", "nptl/cleanup_compat.c", "nptl/events.c",
+        "nptl/pthread_attr_getstack.c", "nptl/pthread_join_common.c", "nptl/pthread_kill.c",
+        "nptl/pthread_once.c", "nptl/pthread_self.c", "nss/nss_hash.c", "posix/execvpe.c",
+        "posix/sched_cpucount.c", "posix/spawn_faction_init.c", "stdio-common/grouping_iterator.c",
+        "stdio-common/printf_buffer_as_file.c", "stdio-common/printf_buffer_to_file.c",
+        "stdio-common/wprintf_buffer_as_file.c", "stdio-common/wprintf_buffer_to_file.c", "time/era.c",
+        "wctype/iswctype.c", "wctype/towctrans.c",
+    )
+}
+FUNCTION_MEMBERS = {Path(path).stem + ".o" for path in FUNCTION_NOTICES if path.endswith(".c")}
+AMD64_MEMBERS = {
+    "dl-cache.o", "dl-sort-maps.o", "dl-tunables.o", "era.o", "grouping_iterator.o",
+    "printf_buffer_to_file.o", "pthread_join_common.o", "pthread_once.o", "tsearch.o",
+}
+ARM64_MEMBERS = FUNCTION_MEMBERS - {"pthread_join_common.o"}
+
+
+def check_function_members(matches, expected):
+    observed = {row["member"] for row in matches if row["archive"] == "libc.a"}
+    if observed & FUNCTION_MEMBERS != expected:
+        raise ValueError("Unexpected glibc function member inventory")
+
+
 READ_ONLY_NOTICES = {
     "glibc-2.39/" + path for path in (
         "csu/libc-start.c", "elf/dl-find_object.c", "elf/dl-lookup.c", "elf/dl-misc.c", "elf/dl-open.c",
@@ -377,7 +407,7 @@ READ_ONLY_NOTICES = {
         "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
     )
 }
-GLIBC_SINGLE_NOTICES = READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -755,7 +785,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 165 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 201 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
