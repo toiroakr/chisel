@@ -67,12 +67,12 @@ def require_file(path, expected):
     return data
 
 
-def download(url, path, expected, *, headers=()):
+def download(url, path, expected, *, headers=(), stderr=None):
     subprocess.run(
         ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
          "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "120",
          "--max-filesize", str(expected[0]), *headers, url, "-o", str(path)],
-        check=True, timeout=130,
+        check=True, timeout=130, stderr=stderr,
     )
     return require_file(path, expected)
 
@@ -181,8 +181,6 @@ def compiler_args(variant, map_path):
 def verify_attribution(work, evidence):
     repo = Path(__file__).resolve().parents[1]
     archive = work / "emscripten.tar.gz"
-    download(f"https://codeload.github.com/emscripten-core/emscripten/tar.gz/{SDK_REVISION}",
-             archive, UPSTREAM_ARCHIVE)
     args = [
         sys.executable, str(repo / "scripts/verify-manyan-wasm-attribution.py"),
         "--emsdk", "/emsdk", "--manyan", str(work.resolve()),
@@ -193,8 +191,9 @@ def verify_attribution(work, evidence):
         "--link-map", str(evidence.resolve() / "link.map"),
         "--glue", str(work.resolve() / "javascript/manyan.mjs"),
     ]
-    # Retain a distinct diagnostic log even if verification fails or times out.
     with (evidence / "attribution.log").open("wb") as log:
+        download(f"https://codeload.github.com/emscripten-core/emscripten/tar.gz/{SDK_REVISION}",
+                 archive, UPSTREAM_ARCHIVE, stderr=log)
         subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True)
 
 

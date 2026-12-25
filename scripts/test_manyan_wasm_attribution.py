@@ -361,9 +361,11 @@ class AuditTests(unittest.TestCase):
                 stdout.write(b"diagnostic")
             with patch.object(observe, "download") as fetch, patch.object(observe.subprocess, "run", side_effect=fake):
                 observe.verify_attribution(work, evidence)
+            log = fetch.call_args.kwargs["stderr"]
+            self.assertEqual(Path(log.name), evidence / "attribution.log")
             fetch.assert_called_once_with(
                 "https://codeload.github.com/emscripten-core/emscripten/tar.gz/" + observe.SDK_REVISION,
-                work / "emscripten.tar.gz", audit.UPSTREAM_ARCHIVE)
+                work / "emscripten.tar.gz", audit.UPSTREAM_ARCHIVE, stderr=log)
             self.assertEqual((evidence / "attribution.log").read_bytes(), b"diagnostic")
             def failed(*args, **kwargs):
                 fake(*args, **kwargs)
@@ -372,6 +374,22 @@ class AuditTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     observe.verify_attribution(work, evidence)
             self.assertEqual((evidence / "attribution.log").read_bytes(), b"diagnostic")
+
+    def test_archive_transfer_failure_keeps_curl_diagnostic_and_stops_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fail(args, *, stderr=None, **kwargs):
+                self.assertEqual(args[0], "curl")
+                if stderr is not None:
+                    stderr.write(b"curl: (22) HTTP 503\n")
+                raise subprocess.CalledProcessError(22, args)
+
+            with patch.object(observe.subprocess, "run", side_effect=fail) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    observe.verify_attribution(root, root)
+            run.assert_called_once()
+            self.assertEqual((root / "attribution.log").read_bytes(), b"curl: (22) HTTP 503\n")
 
     def test_link_map_success_requires_attribution_and_preserves_failure(self):
         # Exercise the orchestration, using synthetic compiled bytes and the
