@@ -1,6 +1,8 @@
 import hashlib
 import io
+from pathlib import Path
 import subprocess
+import tempfile
 
 from elftools.elf.elffile import ELFFile
 
@@ -11,13 +13,22 @@ def sha(data):
 
 def read(directory, name, url, expected, fetch, limit=64000000):
     path = directory / name
-    if fetch and not path.exists():
+
+    def verified(source):
+        data = source.read_bytes()
+        if sha(data) != expected:
+            raise ValueError(f"Unexpected digest for {name}")
+        return data
+
+    if not fetch or path.exists():
+        return verified(path)
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        temp = Path(folder) / "download"
         subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
-                        "-fsSL", "--retry", "2", "--max-time", "120", "--max-filesize", str(limit),
-                        "-o", str(path), url], check=True)
-    data = path.read_bytes()
-    if sha(data) != expected:
-        raise ValueError(f"Unexpected digest for {name}")
+                        "-fsSL", "--retry", "2", "--max-time", "240", "--retry-max-time", "300",
+                        "--max-filesize", str(limit), "-o", str(temp), url], check=True)
+        data = verified(temp)
+        temp.replace(path)
     return data
 
 

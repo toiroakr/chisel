@@ -2,12 +2,31 @@ import io
 import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from elftools.elf.elffile import ELFFile
 
 import z3_linux_arm64 as audit
+
+
+class Downloads(unittest.TestCase):
+    def test_invalid_download_does_not_poison_next_fetch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def fetch(command, check):
+                Path(command[command.index("-o") + 1]).write_bytes(payload)
+
+            with patch("z3_linux_runtime.subprocess.run", side_effect=fetch):
+                payload = b"incomplete"
+                args = (root, "archive", "https://example.org", audit.sha(b"complete"), True)
+                with self.assertRaisesRegex(ValueError, "digest"):
+                    audit.read(*args)
+                self.assertEqual(list(root.iterdir()), [])
+                payload = b"complete"
+                self.assertEqual(audit.read(*args), payload)
+                self.assertEqual((root / "archive").read_bytes(), payload)
 
 
 class Relocations(unittest.TestCase):
