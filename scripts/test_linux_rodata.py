@@ -152,6 +152,29 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "decimal table"):
                 audit.check_decimal_tables(members, {**linked, key: invalid}, set())
 
+    def test_locale_tables_reproduce_little_endian_aliases_and_category_names(self):
+        alias = b'BUILTIN_ALIAS ("A", "B")\n'
+        header = (alias * 35 + b'#if BYTE_ORDER == BIG_ENDIAN\nBUILTIN_ALIAS ("BIG", "B")\n'
+                  b'#else\nBUILTIN_ALIAS ("LITTLE", "B")\n#endif\n')
+        names = [b"LC_" + bytes([c]) for c in range(65, 77)]
+        categories = b"".join(b'DEFINE_CATEGORY\n(\n ' + n + b', "' + n + b'", ())\n' for n in names)
+        tables = audit.locale_tables(header, categories)
+        self.assertEqual(tables["builtin_aliases"], ("gconv_conf.o", b"A\0B\0" * 35 + b"LITTLE\0B\0\0"))
+        self.assertEqual(tables["_nl_category_names"], ("setlocale.o", b"\0".join(names) + b"\0"))
+        for h, c in ((header.replace(b"BIG_ENDIAN", b"LITTLE_ENDIAN"), categories),
+                     (header + alias, categories), (header, categories.replace(b'"LC_A"', b'"LC_B"'))):
+            with self.assertRaises(ValueError):
+                audit.locale_tables(h, c)
+
+    def test_locale_tables_require_one_exact_match_per_libc_member(self):
+        table = {"builtin_aliases": ("gconv_conf.o", b"A\0B\0\0")}
+        row = dict(archive="libc.a", member="gconv_conf.o", symbol="builtin_aliases",
+                   length=5, sha256=audit.digest(b"A\0B\0\0"))
+        audit.check_locale_tables(table, [row])
+        for rows in ([], [row, row], *[[{**row, key: None}] for key in row]):
+            with self.assertRaises(ValueError):
+                audit.check_locale_tables(table, rows)
+
     def test_generated_plural_tables_must_match_each_libc_object_once(self):
         names = ("yytranslate", "yypact", "yydefact", "yytable", "yycheck")
         rows = [dict(archive="libc.a", member="plural.o", symbol=name, length=2,

@@ -170,11 +170,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 123 sections cover the following sources.
+their originating payloads. The 127 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 31 glibc ARM64 string, memory and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
+- Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
@@ -316,6 +317,30 @@ also matches `_nl_explode_name` in `explodename.o` and the shared start
 of `__wcrtomb` and `wcrtomb` in `wcrtomb.o`. The corresponding comments
 in `intl/explodename.c` and `wcsmbs/wcrtomb.c` credit Ulrich Drepper
 and the GNU Toolchain Authors respectively.
+
+### Conversion aliases and locale category names
+
+The audit reconstructs two more read-only objects from the verified
+glibc 2.39 source archive. Each symbol must occur once in the observed
+object matches for each architecture, with the expected archive, member,
+length and digest.
+
+| Symbol in `libc.a` | Member | Bytes | SHA-256 |
+| --- | --- | ---: | --- |
+| `builtin_aliases` | `gconv_conf.o` | 999 | `c594a47a99ce958ec3c40b78ec80951604aa94dd745ce4e8a67183c5d368a7ae` |
+| `_nl_category_names` | `setlocale.o` | 137 | `6fa092edb14ad3d9a0c336e5fdb5503e7201bb1cf810e093649d2cb8c07b221b` |
+
+For both little-endian targets, take the 36 alias pairs in
+`iconv/gconv_builtin.h` in declaration order. Follow the expansion in
+`iconv/gconv_conf.c`. Terminate each source and destination string with
+a zero byte and add one final zero for the C string literal. For
+`locale/setlocale.c`, concatenate the 12 category names in
+`locale/categories.def` order, each with its own zero terminator.
+
+The packaged notice retains the first comment from all four files.
+These comparisons identify matching data in the two executables and
+the Ubuntu archive members. They do not establish the historical build
+inputs or which conversion routines executed.
 
 ### Decimal conversion tables
 
