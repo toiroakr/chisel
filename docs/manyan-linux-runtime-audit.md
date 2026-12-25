@@ -44,6 +44,35 @@ These matches include the C locale transliteration tables from
 `C-ctype.o` on both targets. No data objects from the other three archives
 met the criteria. This does not exclude other runtime contributions.
 
+## Direct branch comparisons
+
+The read-only workflow also writes `manyan-calls.json` using the same
+executable and archive members. Pass `--calls PATH` to the observation
+script to reproduce it. This separate measurement leaves the existing
+relocation-free report and its signed SPDX summary unchanged.
+
+Each comparison requires a function of at least 16 bytes, a unique name
+and size on both sides, and the file marker checks above. For each direct
+branch, the target must resolve to a single defined global or weak function
+in executable code. The script reconstructs the displacement from the
+linked address of that target. It supports x64 PLT32 calls and jumps
+with addend −4 and ARM64 CALL26 and JUMP26 with zero addend. A function
+with an unsupported relocation in the compared range cannot qualify.
+The reconstructed bytes must match the entire linked function.
+
+| Target | Symbol matches | Distinct starts | Archive members | Distinct relocation sites |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 152 | 136 | 56 | 572 |
+| ARM64 | 355 | 253 | 163 | 497 |
+
+Aliases can share an address or relocation site. Each record contains the
+archive member, symbol, address, file offset, size and original and linked
+SHA-256 values. Each relocation lists its offset in the function, ELF type,
+target name and address. The digest covers the ordered records serialized
+with Python's `json.dumps(records, sort_keys=True, separators=(",", ":"))`.
+The observations use the executable's own symbol addresses. They cannot
+identify the historical build inputs or settle redistribution terms.
+
 ## Limits and reproduction
 
 The counts cover exact function and data byte matches. The report does not cover

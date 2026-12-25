@@ -227,7 +227,7 @@ def check_decimal_tables(members, symbol_index, linked_sources):
     return result
 
 
-def correlate(spec, inputs, fetch):
+def correlate(spec, inputs, fetch, calls=None):
     snapshot = f"https://snapshot.ubuntu.com/ubuntu/{spec['snapshot']}/pool/main/g/"
     release_origin = "https://github.com/soasme/manyan/releases/download/v0.33.2/"
     archive, release_hash = spec["release"]
@@ -243,6 +243,7 @@ def correlate(spec, inputs, fetch):
     for key, source, code, _ in symbols(executable, spec["machine"], False):
         symbol_index[key].append((source, code))
     members = defaultdict(list)
+    objects_by_function = {}
     inventory = {}
     startup = {}
     for package, expected in spec["packages"].items():
@@ -264,9 +265,15 @@ def correlate(spec, inputs, fetch):
                 for key, source, code, relocated in symbols(object_bytes, spec["machine"], True):
                     if key in symbol_index:
                         members[key].append((library, member, source, code, relocated))
+                        if calls is not None and key[0] == "STT_FUNC" and key[2] >= 16 and relocated:
+                            objects_by_function[key] = object_bytes
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
     verify_startup(executable, startup)
+    if calls is not None:
+        from manyan_calls import observations
+        records = observations(executable, objects_by_function, members, symbol_index, linked_sources)
+        calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
     matches = observed["STT_FUNC"]
     objects = observed["STT_OBJECT"]
@@ -524,10 +531,11 @@ if __name__ == "__main__":
     parser.add_argument("arch", choices=PINS)
     parser.add_argument("inputs", type=Path)
     parser.add_argument("--fetch", action="store_true")
+    parser.add_argument("--calls", type=Path)
     args = parser.parse_args()
     if args.fetch:
         (args.inputs / "sources").mkdir(parents=True, exist_ok=True)
-    report = correlate(PINS[args.arch], args.inputs, args.fetch)
+    report = correlate(PINS[args.arch], args.inputs, args.fetch, args.calls)
     pins = Path(__file__).with_name("manyan-linux-runtime-evidence.json")
     if runtime_evidence(report) != json.loads(pins.read_bytes())[args.arch]:
         raise ValueError("Linux Manyan observation differs from the SPDX evidence")

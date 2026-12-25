@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/manyan-linux-runtime-audit.yml
       - scripts/observe-manyan-linux-runtime.py
+      - scripts/manyan_calls.py
+      - scripts/test_manyan_calls.py
       - scripts/manyan_startup.py
       - scripts/verify_ubuntu_snapshot.py
       - scripts/test_verify_ubuntu_snapshot.py
@@ -49,8 +51,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/elf-audit"
           printf '%s\n' 'pyelftools==0.32 --hash=sha256:013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738' |
             "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
-      - name: Test read-only data matching
-        run: '"$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py'
+      - name: Test read-only data and branch matching
+        run: |
+          "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py
+          "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_calls.py
       - name: Compare the pinned inputs and verify source payloads
         env:
           AUDIT_ARCH: ${{ matrix.arch }}
@@ -58,7 +62,11 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           "$RUNNER_TEMP/elf-audit/bin/python" scripts/observe-manyan-linux-runtime.py \
-            "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" --fetch > "$RUNNER_TEMP/observation.json"
+            "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" --fetch \
+            --calls "$RUNNER_TEMP/calls.json" > "$RUNNER_TEMP/observation.json"
+          jq --arg architecture "$AUDIT_ARCH" --arg commit "$GITHUB_SHA" \
+            '. + {architecture: $architecture, sourceCommit: $commit}' \
+            "$RUNNER_TEMP/calls.json" > "$RUNNER_TEMP/manyan-calls.json"
           jq --arg architecture "$AUDIT_ARCH" --arg commit "$GITHUB_SHA" \
             '. + {architecture: $architecture, sourceCommit: $commit}' \
             "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/manyan-runtime.json"
@@ -76,5 +84,6 @@ jobs:
           name: manyan-linux-runtime-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/manyan-runtime.json
+            ${{ runner.temp }}/manyan-calls.json
             ${{ runner.temp }}/ubuntu-snapshot.json
           if-no-files-found: error
