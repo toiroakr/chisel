@@ -86,7 +86,8 @@ class DataTests(unittest.TestCase):
     def test_toolchain_and_libio_notices_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         loader = ("elf/dl-load.c", "elf/dl-printf.c", "elf/dl-reloc.c", "malloc/malloc.c", "malloc/malloc.h")
-        streams = ("fileops", "genops", "iofwide", "strops", "vsnprintf", "wgenops")
+        streams = ("fileops", "genops", "iofopen", "iofread_u", "iofwide", "iogetline",
+                   "pclose", "strops", "vasprintf", "vsnprintf", "wfileops", "wgenops")
         for path in (*loader, *(f"libio/{name}.c" for name in streams)):
             with self.subTest(source=path):
                 marker = f"===== glibc-2.39/{path} =====\n".encode()
