@@ -229,6 +229,19 @@ the observed direct CRT source, Zig c and compiler_rt entry points and
 conservative set of 18 musl port sources, without claiming every one is
 linked or all inlined dependencies are identified.
 
+The x64 link map in [the v0.9.8 rebuild](https://github.com/toiroakr/chisel/actions/runs/51750815464)
+lists `compiler_rt.mulf3.__multf3` and the `compiler_rt.addf3` symbols
+`__subtf3`, `add_f128` and `__addtf3`. The corresponding Zig 0.17.1 files
+`lib/compiler_rt/mulf3.zig` and `lib/compiler_rt/addf3.zig` explicitly
+credit ports from two different LLVM revisions. The audit pins both Zig
+sources and the [supplement](../licenses/zig-0.17.1-manyan-llvm.txt).
+It includes the source headers and each revision's complete
+`compiler-rt/LICENSE.TXT`. To reproduce, follow each pair of commit URLs,
+compare the SHA-256 values of the raw files and compare the first seven
+lines of the source and all license bytes with the supplement.
+The ARM64 map lacks those labels. That does not exclude inlining or
+equivalent code. Both Windows caches include the same notice.
+
 The GCC-derived stdarg header is included in the pinned Zig 0.17.1 wheel (under the installed ziglang library). It contains a
 special exception referring specifically to GCC; the actual driver
 reported Clang 22.1.8. Its exact notice and the direct CRT public-domain

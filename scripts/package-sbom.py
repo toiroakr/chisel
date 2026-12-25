@@ -181,7 +181,8 @@ V092_NOTICES = V091_NOTICES | {
     "licenses/emscripten-7.0.0-manyan-wasm.txt",
 }
 V094_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
-REQUIRED_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
+V098_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
+REQUIRED_NOTICES = V098_NOTICES | {"licenses/zig-0.17.1-manyan-llvm.txt"}
 
 
 def tagged_notices(commit):
@@ -215,6 +216,7 @@ def verify_notices(files, expected, commit):
         "52a6eb51a916a6ad5b0acb383cf8960721cdb126": V094_NOTICES,
         "f6a06e5115c82381c9648894b8fe6e6080097d91": V094_NOTICES,
         "f190808654a617fdad279f5d70293608cab8d810": V094_NOTICES,
+        "b6502c06e77b8b57e1ecad6e2298e7fd3e67622b": V098_NOTICES,
     }
     required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)

@@ -26,6 +26,12 @@
       "sha256": "78488d88f3850b721e7d26fdc4614f2c9caa56c3f31e94f08c765eb025c27cc4"
     },
     {
+      "source": "licenses/zig-0.17.1-manyan-llvm.txt",
+      "cacheName": "zig-0.17.1-manyan-llvm.txt",
+      "size": 22695,
+      "sha256": "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47"
+    },
+    {
       "source": "licenses/zig-0.17.1-manyan-mingw-references.txt",
       "cacheName": "zig-0.17.1-manyan-mingw-references.txt",
       "size": 5689,

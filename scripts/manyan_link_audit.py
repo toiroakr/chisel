@@ -152,6 +152,9 @@ def check_runtime_evidence(root, arch, map_text, notices):
         raise RuntimeError("Pinned musl copyright notice changed")
     if (notices / "zig-0.17.1-manyan-crt-stdarg.txt").read_bytes() != runtime_header_notice(root).encode():
         raise RuntimeError("Pinned direct CRT/header notices changed")
+    llvm = notices / "zig-0.17.1-manyan-llvm.txt"
+    if hashlib.sha256(llvm.read_bytes()).hexdigest() != "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47":
+        raise RuntimeError("Pinned LLVM compiler-rt notices changed")
     return fingerprint
 
 def evidence_directory(target, output_dir):

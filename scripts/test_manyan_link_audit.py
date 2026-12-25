@@ -126,14 +126,14 @@ class LinkAuditTests(unittest.TestCase):
             "libc/mingw/crt/crtexe.c", "libc/include/any-windows-any/stdarg.h",
             "libc/musl/COPYRIGHT", "libc/mingw/COPYING", "std/math/ldexp.zig",
         } | {f"compiler_rt/{name}.zig" for name in (
-            "float_from_int", "int_from_float", "stack_probe", "memcpy", "memmove", "udivmod", "extendf", "truncf",
+            "addf3", "mulf3", "float_from_int", "int_from_float", "stack_probe", "memcpy", "memmove", "udivmod", "extendf", "truncf",
             "cos", "exp", "exp2", "floor_ceil", "fma", "log", "log10", "log2", "rem_pio2",
             "rem_pio2_large", "rem_pio2f", "rem_pio2l", "round", "sin", "sqrt", "tan", "trig", "trunc",
         )}
         self.assertEqual(set(actual), expected)
         canonical = json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(canonical).hexdigest(),
-                         "74527d51e25c313aca57cb30eb77061b8e50d33c91401a15b23e68bae0756f91")
+                         "ddb5f0fc6cbc083cf762cf9d6bed95c34ac204a490f16f418e1fc2debb0badc7")
         self.assertEqual(runtime["zigLicenseSha256"],
                          "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
         self.assertEqual(runtime["mapSymbols"], {
@@ -148,6 +148,7 @@ class LinkAuditTests(unittest.TestCase):
         for filename, expected in {
             "zig-0.17.1-manyan-crt-stdarg.txt": "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104",
             "zig-0.17.1-manyan-mingw-selected.txt": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045",
+            "zig-0.17.1-manyan-llvm.txt": "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47",
             "zig-0.17.1-manyan-musl.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
         }.items():
             with self.subTest(filename=filename):
@@ -206,6 +207,12 @@ class LinkAuditTests(unittest.TestCase):
             )
             self.assertEqual(audit.runtime_header_notice(root), expected_notice)
             header.write_text(expected_notice)
+            llvm = notices / "zig-0.17.1-manyan-llvm.txt"
+            original = (pathlib.Path(__file__).parents[1] / "licenses" / llvm.name).read_bytes()
+            llvm.write_bytes(original[:-1])
+            with self.assertRaisesRegex(RuntimeError, "LLVM"):
+                audit.check_runtime_evidence(root, "x64", map_text, notices)
+            llvm.write_bytes(original)
             for arch, value in maps.items():
                 with self.subTest(arch=arch):
                     self.assertEqual(audit.check_runtime_evidence(root, arch, value, notices),

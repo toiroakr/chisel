@@ -21,7 +21,8 @@ Later byte-identical audited rebuilds of the immutable Manyan release
 identified selected MinGW archive members, direct CRT and musl-derived
 compiler runtime math functions. Preserve the exact version-specific
 [selected-source notices](zig-0.17.1-manyan-mingw-selected.txt),
-[musl copyright](zig-0.17.1-manyan-musl.txt), and
+[musl copyright](zig-0.17.1-manyan-musl.txt),
+[LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt), and
 [direct CRT / GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt).
 See the [link audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-windows-link-audit.md) for the observed
 map symbols and outstanding header review. The extra notices are repository
