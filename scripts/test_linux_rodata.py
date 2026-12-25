@@ -282,6 +282,38 @@ class StringAssemblyTests(unittest.TestCase):
                 notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
                 self.assertEqual(audit.glibc_notice(notice), notice)
 
+    def test_all_memory_sources_and_shared_includes_have_one_notice(self):
+        self.assertEqual(len(audit.MEMORY_SYMBOLS), 18)
+        self.assertEqual(sum(map(len, audit.MEMORY_SYMBOLS.values())), 22)
+        self.assertEqual(len(audit.MEMORY_FILES), 23)
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for path in audit.MEMORY_FILES:
+            with self.subTest(path=path):
+                self.assertIn(path, audit.GLIBC_SINGLE_NOTICES)
+                self.assertEqual(corpus.count(f"===== {path} =====\n".encode()), 1)
+
+    def test_multiarch_comparison_requires_each_named_function_without_relocations(self):
+        def row(name, relocated=False):
+            return ("STT_FUNC", name, 16), None, b"a" * 16, relocated
+        stem = "memcpy_generic"
+        copy, move = row("__memcpy_generic"), row("__memmove_generic")
+        self.assertEqual(audit.memory_functions(stem, [copy, move]), {
+            "__memcpy_generic": b"a" * 16, "__memmove_generic": b"a" * 16,
+        })
+        for rows in ([copy], [copy, copy, move], [copy, row("__memmove_generic", True)],
+                     [copy, move, row("other")], [copy, row("__memmove_sve")]):
+            with self.assertRaises(ValueError):
+                audit.memory_functions(stem, rows)
+
+    def test_thunderx2_excludes_only_the_relocated_copy(self):
+        move = ("STT_FUNC", "__memmove_thunderx2", 32), None, b"m" * 32, False
+        copy = ("STT_FUNC", "__memcpy_thunderx2", 1748), None, b"c" * 1748, True
+        self.assertEqual(audit.memory_functions("memcpy_thunderx2", [move, copy]),
+                         {"__memmove_thunderx2": b"m" * 32})
+        for rows in ([move], [move, copy, copy], [move, (*copy[:3], False)], [copy]):
+            with self.assertRaises(ValueError):
+                audit.memory_functions("memcpy_thunderx2", rows)
+
     def test_string_code_requires_one_exact_archive_member_and_symbol(self):
         data = b"A" * 16
         rows = [{"archive": "libc.a", "member": "strncmp.o", "symbol": "strncmp",

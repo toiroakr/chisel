@@ -339,7 +339,25 @@ STRING_SYMBOLS = {
 
 ARM_STRING_FILES = {f"glibc-2.39/sysdeps/aarch64/{stem}.S": stem for stem in STRING_SYMBOLS}
 
-GLIBC_SINGLE_NOTICES = ARM_STRING_FILES.keys() | {
+MEMORY_SYMBOLS = {
+    "stpcpy": ("__stpcpy",),
+    **{stem: ("__" + stem,) for stem in (
+        "memchr_generic", "memchr_nosimd", "memcpy_mops", "memmove_mops",
+        "memset_a64fx", "memset_emag", "memset_generic", "memset_kunpeng",
+        "memset_mops", "memset_zva64", "strlen_asimd", "strlen_generic",
+    )},
+    **{"memcpy_" + cpu: ("__memcpy_" + cpu, "__memmove_" + cpu)
+       for cpu in ("a64fx", "generic", "sve", "thunderx")},
+    "memcpy_thunderx2": ("__memmove_thunderx2",),
+}
+ARM_ROOT = "glibc-2.39/sysdeps/aarch64/"
+MEMORY_UNITS = {stem: ("stpcpy.S" if stem == "stpcpy" else f"multiarch/{stem}.S")
+                for stem in MEMORY_SYMBOLS}
+MEMORY_FILES = {ARM_ROOT + name for name in (
+    *MEMORY_UNITS.values(), "memchr.S", "memcpy.S", "memset.S", "memset-reg.h", "strlen.S",
+)}
+
+GLIBC_SINGLE_NOTICES = ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -509,15 +527,17 @@ def notice_corpus(notices):
                     for path, text in sorted(notices.items()))
 
 
-STRING_HEADER = b"""#define ENTRY(n) .text ; .global n ; .type n, %function ; n: ; nop
-#define ENTRY_ALIGN(n,a) ENTRY(n)
+STRING_HEADER = b"""#pragma once
+#define BTI_C nop
+#define ENTRY(n) ENTRY_ALIGN(n,6)
+#define ENTRY_ALIGN(n,a) .text ; .p2align a ; .global n ; .type n, %function ; n: ; BTI_C
 #define PTR_ARG(i)
 #define SIZE_ARG(i)
 #define L(n) .L##n
 #define END(n) .size n, . - n
 #define weak_alias(x,y)
 #define strong_alias(x,y)
-#define libc_hidden_builtin_def(n)
+#define libc_hidden_builtin_def(name)
 #define libc_hidden_def(n)
 """
 
@@ -542,11 +562,46 @@ def check_string_code(stem, symbol, code, matches):
         raise ValueError(f"Reassembled {symbol} differs from the matched function")
 
 
+def memory_functions(stem, rows):
+    functions = {}
+    excluded = False
+    for (kind, name, size), _, code, relocated in rows:
+        if (stem == "memcpy_thunderx2" and (kind, name, size) == ("STT_FUNC", "__memcpy_thunderx2", 1748)
+                and relocated and not excluded):
+            excluded = True
+            continue
+        if kind != "STT_FUNC" or relocated or name in functions:
+            raise ValueError(f"Unexpected reassembled symbol {name}")
+        functions[name] = code
+    if functions.keys() != set(MEMORY_SYMBOLS[stem]) or excluded != (stem == "memcpy_thunderx2"):
+        raise ValueError(f"Unexpected reassembled functions in {stem}")
+    return functions
+
+
+def verify_memory_assembly(directory, sources, matches):
+    root = directory / "sysdeps/aarch64"
+    (root / "multiarch").mkdir(parents=True)
+    for name in MEMORY_FILES | {ARM_ROOT + "strcpy.S"}:
+        (root / name.removeprefix(ARM_ROOT)).write_bytes(sources[name])
+    (directory / "sysdep.h").write_bytes(STRING_HEADER)
+    for stem, unit in MEMORY_UNITS.items():
+        subprocess.run(
+            ["clang", "--target=aarch64-linux-gnu", "-nostdinc", "-Isysdeps/aarch64/multiarch",
+             "-I.", "-Isysdeps/aarch64", "-DIS_IN(x)=1", "-DHAVE_AARCH64_SVE_ASM=1",
+             "-c", root / unit, "-o", "memory.o"],
+            cwd=directory, check=True, timeout=30,
+        )
+        rows = symbols((directory / "memory.o").read_bytes(), "EM_AARCH64", True)
+        for symbol, code in memory_functions(stem, rows).items():
+            check_string_code(stem, symbol, code, matches)
+
+
 def verify_string_assembly(payload, matches):
-    sources = notice_files(payload, ARM_STRING_FILES)
+    sources = notice_files(payload, ARM_STRING_FILES.keys() | MEMORY_FILES)
     with TemporaryDirectory() as directory:
-        for path, source in sources.items():
-            stem = ARM_STRING_FILES[path]
+        verify_memory_assembly(Path(directory), sources, matches)
+        for path, stem in ARM_STRING_FILES.items():
+            source = sources[path]
             symbol = STRING_SYMBOLS[stem]
             code = assemble_string(Path(directory), symbol, source)
             check_string_code(stem, symbol, code, matches)
@@ -589,7 +644,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 100 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 123 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
