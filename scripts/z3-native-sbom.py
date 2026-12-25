@@ -107,7 +107,14 @@ def link_evidence(arch, digest):
     }
 
 
-def document(data, arch, imports, commit, created, requirements_digest):
+def candidate_hashes(files):
+    verify_notice_assets(files, NOTICES.NOTICES)
+    if files["README-licenses.md"].read_bytes() != (ROOT.parent / "licenses/README.md").read_bytes():
+        raise ValueError("Candidate README-licenses.md differs from the source checkout")
+    return {name: sha(path.read_bytes()) for name, path in files.items()}
+
+
+def document(data, arch, imports, commit, created, requirements_digest, *, candidate_assets=None):
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or requirements_digest != REQUIREMENTS_SHA:
         raise ValueError("Expected exact source commit and build requirements digest")
     digest = sha(data)
@@ -119,6 +126,8 @@ def document(data, arch, imports, commit, created, requirements_digest):
             for entry in imports):
         raise ValueError("Missing or unexpected system DLL imports")
     root = package("SPDXRef-Binary", name, SCOPE, BUILD.VERSION, digest)
+    if candidate_assets is not None:
+        root["comment"] = json.dumps({"scope": SCOPE, "candidateAssetSha256": candidate_assets}, sort_keys=True)
     root.update(filesAnalyzed=True, packageVerificationCode={"packageVerificationCodeValue": sha(sha(data, "sha1").encode(), "sha1")})
     source = package("SPDXRef-Z3Source", "Z3 source archive", "Pinned upstream source archive; source licenses/attributions are separately preserved.",
                      BUILD.VERSION, BUILD.SOURCE_SHA256, BUILD.SOURCE_URL)
@@ -161,7 +170,7 @@ def document(data, arch, imports, commit, created, requirements_digest):
 
 def generate(candidate, out, commit, created=None):
     files = PUBLISH.verify_checksums(candidate)
-    verify_notice_assets(files, NOTICES.NOTICES)
+    assets = candidate_hashes(files)
     requirements = ROOT / "z3-windows-build-requirements.txt"
     requirements_bytes = requirements.read_bytes()
     if sha(requirements_bytes) != REQUIREMENTS_SHA:
@@ -177,7 +186,8 @@ def generate(candidate, out, commit, created=None):
         filename = f"z3-{BUILD.VERSION}-windows-{arch}.exe"
         path = files[filename]
         imports = BUILD.verify(path, arch)
-        documents[filename + ".spdx.json"] = document(path.read_bytes(), arch, imports, commit, created, sha(requirements_bytes))
+        documents[filename + ".spdx.json"] = document(path.read_bytes(), arch, imports, commit, created, sha(requirements_bytes),
+                                                       candidate_assets=assets)
     out.mkdir(parents=True, exist_ok=False)
     for name, data in documents.items():
         (out / name).write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
@@ -208,6 +218,7 @@ def main():
     create.add_argument("--out", type=pathlib.Path, required=True)
     create.add_argument("--created", help="UTC timestamp of the unsigned schema-validated inventory")
     verify = commands.add_parser("verify-predicate")
+    verify.add_argument("--candidate", type=pathlib.Path, help="Also verify the complete candidate directory")
     verify.add_argument("--binary", type=pathlib.Path, required=True)
     verify.add_argument("--spdx", type=pathlib.Path, required=True)
     verify.add_argument("--verification", type=pathlib.Path, required=True)
@@ -223,6 +234,11 @@ def main():
         pins = [(arch, f"z3-{version}-windows-{arch}.exe", size, digest)
                 for arch, (size, digest) in BUILD.PINNED.items()]
         verify_executable(results, doc, args.binary, version, pins, " candidate observed inventory", "z3-candidate/")
+        if args.candidate is not None:
+            root, = [p for p in doc["packages"] if p["SPDXID"] == "SPDXRef-Binary"]
+            expected = load_unique_json(root["comment"])["candidateAssetSha256"]
+            if expected != candidate_hashes(PUBLISH.verify_checksums(args.candidate)):
+                raise ValueError("Candidate assets differ from signed inventory")
 
 
 if __name__ == "__main__":

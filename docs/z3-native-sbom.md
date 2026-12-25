@@ -22,6 +22,16 @@ so the local filename can differ. It checks the SPDX root package, executable
 file, checksums, verification code and containment. The command itself
 does not authenticate a saved report or establish redistribution rights.
 
+To check the entire downloaded candidate, add `--candidate "$directory"`
+to the same command. Use the exact source checkout and a directory containing
+only the 17 candidate assets. Each new signed document records the SHA-256
+of every asset by release filename in `candidateAssetSha256` in the binary
+package's JSON comment. This includes both executables, the 13 pinned
+notices, the exact copy of `licenses/README.md` named `README-licenses.md`,
+and the original bytes of `SHA256SUMS`. Rewriting the checksum file changes
+the signed inventory even if all its lines still verify. Older documents
+without the inventory support only the single-executable check.
+
 The workflow retains its signer path, `.github/workflows/publish-z3-windows.yml`.
 A main push changing that workflow, `.gitattributes`, the Windows Z3
 notice manifest, any of the 13 notice files or the shipped license README

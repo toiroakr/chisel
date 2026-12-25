@@ -277,34 +277,74 @@ class NativeSBOM(unittest.TestCase):
 
     def test_signing_job_reproduces_the_unsigned_inventory(self):
         root = pathlib.Path(__file__).resolve().parents[1]
-        files = {pathlib.Path(name).name: root / name for name in self.reviewed_notice_pins()}
         with tempfile.TemporaryDirectory() as tmp:
-            candidate = pathlib.Path(tmp)
+            candidate = pathlib.Path(tmp) / "candidate"
+            candidate.mkdir()
+            for name in self.reviewed_notice_pins():
+                (candidate / pathlib.Path(name).name).write_bytes((root / name).read_bytes())
+            readme = candidate / "README-licenses.md"
+            readme.write_bytes((root / "licenses/README.md").read_bytes())
             pins = {}
             for arch in ("x64", "arm64"):
                 binary = candidate / f"z3-5.5.0-windows-{arch}.exe"
                 data = f"fixture-{arch}".encode()
                 binary.write_bytes(data)
-                files[binary.name] = binary
                 pins[arch] = (len(data), hashlib.sha256(data).hexdigest())
-            with (patch.object(sbom.PUBLISH, "verify_checksums", return_value=files),
-                  patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
+
+            def seal():
+                assets = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in candidate.iterdir()
+                          if p.name != "SHA256SUMS"}
+                sums = "".join(f"{value}  {name}\n" for name, value in sorted(assets.items())).encode()
+                (candidate / "SHA256SUMS").write_bytes(sums)
+                return {**assets, "SHA256SUMS": hashlib.sha256(sums).hexdigest()}
+
+            expected = seal()
+            with (patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
                   patch.dict(sbom.BUILD.PINNED, pins),
                   patch.dict(sbom.LINK_SUBJECTS, {k: v[1] for k, v in pins.items()})):
                 created = "2026-12-24T02:03:04Z"
                 for directory in ("unsigned", "signing"):
-                    sbom.generate(candidate, candidate / directory, "a" * 40, created)
+                    sbom.generate(candidate, pathlib.Path(tmp) / directory, "a" * 40, created)
                 for arch in pins:
                     name = f"z3-5.5.0-windows-{arch}.exe.spdx.json"
-                    unsigned = (candidate / "unsigned" / name).read_bytes()
-                    self.assertEqual(json.loads(unsigned)["creationInfo"]["created"], created)
-                    self.assertEqual(unsigned, (candidate / "signing" / name).read_bytes())
+                    unsigned = (pathlib.Path(tmp) / "unsigned" / name).read_bytes()
+                    doc = json.loads(unsigned)
+                    self.assertEqual(doc["creationInfo"]["created"], created)
+                    binary, = [p for p in doc["packages"] if p["SPDXID"] == "SPDXRef-Binary"]
+                    with self.subTest(arch=arch):
+                        self.assertEqual(json.loads(binary["comment"])["candidateAssetSha256"], expected)
+                    self.assertEqual(unsigned, (pathlib.Path(tmp) / "signing" / name).read_bytes())
+
+                    report = pathlib.Path(tmp) / "report.json"
+                    exe = name.removesuffix(".spdx.json")
+                    statement = {"_type": "https://in-toto.io/Statement/v1",
+                                 "predicateType": "https://spdx.dev/Document/v2.3", "predicate": doc,
+                                 "subject": [{"name": exe, "digest": {"sha256": pins[arch][1]}}]}
+                    report.write_text(json.dumps([{"verificationResult": {"statement": statement}}]))
+                    args = ["sbom", "verify-predicate", "--binary", str(candidate / exe),
+                            "--spdx", str(pathlib.Path(tmp) / "unsigned" / name), "--verification", str(report),
+                            "--candidate", str(candidate)]
+                    with patch.object(sys, "argv", args):
+                        sbom.main()
+                        sums = candidate / "SHA256SUMS"
+                        sums.write_bytes(b"".join(reversed(sums.read_bytes().splitlines(keepends=True))))
+                        with self.assertRaisesRegex(ValueError, "differ from signed inventory"):
+                            sbom.main()
+                        seal()
+
                 for value in ("invalid", "2026-12-4T02:03:04Z", "2026-12-24T2:03:04Z",
                               "2026-02-29T02:03:04Z", "2026-12-24T02:03:04+00:00",
                               "2026-12-24T02:03:04Z\n"):
                     with self.subTest(created=value), self.assertRaises(ValueError):
-                        sbom.generate(candidate, candidate / "invalid", "a" * 40, value)
-                    self.assertFalse((candidate / "invalid").exists())
+                        sbom.generate(candidate, pathlib.Path(tmp) / "invalid", "a" * 40, value)
+                    self.assertFalse((pathlib.Path(tmp) / "invalid").exists())
+
+                readme.write_bytes(readme.read_bytes() + b"!")
+                seal()
+                sbom.PUBLISH.verify_checksums(candidate)
+                with self.assertRaisesRegex(ValueError, "README-licenses.md"):
+                    sbom.generate(candidate, pathlib.Path(tmp) / "changed", "a" * 40, created)
+                self.assertFalse((pathlib.Path(tmp) / "changed").exists())
 
     def test_consumer_checks_executable_identity(self):
         data = b"fixture-x64"
