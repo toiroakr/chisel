@@ -122,7 +122,8 @@ file offset and any matching unwind interval are pinned together.
 The original builds in [run 51759931083](https://github.com/toiroakr/chisel/actions/runs/51759931083)
 and two earlier runs produced identical records for each architecture.
 The `___chkstk_ms` entry on both architectures and `__chkstk` on ARM64
-have no matching unwind start. The table excludes these labels.
+have no matching unwind start. The text-start and file counts include
+these entries. The two unwind columns exclude them.
 
 The audit separately extracts the Windows assembly for each target from
 the pinned `compiler_rt/stack_probe.zig` input and assembles it with Zig
