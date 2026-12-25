@@ -56,8 +56,14 @@ def pinned_requirements(path):
 def check_pins(path, **expected):
     module = ast.parse(path.read_text())
     for name, pin in expected.items():
-        writes = [node for node in ast.walk(module)
-                  if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del))]
+        writes = []
+        for node in ast.walk(module):
+            if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del)):
+                writes.append(node)
+            elif isinstance(node, ast.alias) and (node.asname or node.name.split(".")[0]) in (name, "*"):
+                writes.append(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+                writes.append(node)
         if len(writes) != 1 or not any(
             isinstance(node, ast.Assign) and node.targets == writes
             and isinstance(node.value, ast.Constant) and node.value.value == pin

@@ -50,7 +50,9 @@ class Tests(unittest.TestCase):
             path = pathlib.Path(tmp) / "input.py"
             original = 'VERSION = "5.5.0"\n'
             for code in ("", 'VERSION = read_version()', original * 2, original + 'VERSION: str = "other"',
-                         original + 'if enabled: VERSION = "other"', original + "del VERSION"):
+                         original + 'if enabled: VERSION = "other"', original + "del VERSION",
+                         original + "from version import VERSION", original + "import version as VERSION",
+                         original + "from version import *", original + "def VERSION(): pass"):
                 with self.subTest(code=code), self.assertRaisesRegex(ValueError, "input.py VERSION"):
                     path.write_text(code)
                     audit.check_pins(path, VERSION="5.5.0")
