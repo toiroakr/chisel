@@ -357,7 +357,11 @@ MEMORY_FILES = {ARM_ROOT + name for name in (
     *MEMORY_UNITS.values(), "memchr.S", "memcpy.S", "memset.S", "memset-reg.h", "strlen.S",
 )}
 
-GLIBC_SINGLE_NOTICES = ARM_STRING_FILES.keys() | MEMORY_FILES | {
+LOCALE_TABLE_FILES = {
+    "glibc-2.39/iconv/gconv_builtin.h", "glibc-2.39/iconv/gconv_conf.c",
+    "glibc-2.39/locale/categories.def", "glibc-2.39/locale/setlocale.c",
+}
+GLIBC_SINGLE_NOTICES = LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -498,13 +502,39 @@ def plural_parser(grammar, objects):
     return header
 
 
-def source_notices(package, name, data):
+def locale_tables(aliases, categories):
+    if re.findall(rb"^#[^\n]*", aliases, re.M) != [b"#if BYTE_ORDER == BIG_ENDIAN", b"#else", b"#endif"]:
+        raise ValueError("Unexpected glibc alias byte order selection")
+    little = aliases.partition(b"#if")[0] + aliases.partition(b"#else")[2]
+    pairs = re.findall(rb'^BUILTIN_ALIAS \("([^"\\\n]+)", "([^"\\\n]+)"\)', little, re.M)
+    names = re.findall(rb'^DEFINE_CATEGORY\s*\(\s*(LC_[A-Z]+),\s*"\1",', categories, re.M)
+    if (len(pairs) != 36 or len(names) != 12 or len(set(names)) != len(names)
+            or len(re.findall(rb"^BUILTIN_ALIAS\b", little, re.M)) != len(pairs)
+            or len(re.findall(rb"^DEFINE_CATEGORY\b", categories, re.M)) != len(names)):
+        raise ValueError("Unexpected glibc conversion or locale declaration")
+    return {
+        "builtin_aliases": ("gconv_conf.o", b"".join(a + b"\0" + b + b"\0" for a, b in pairs) + b"\0"),
+        "_nl_category_names": ("setlocale.o", b"".join(name + b"\0" for name in names)),
+    }
+
+
+def check_locale_tables(tables, objects):
+    for symbol, (member, data) in tables.items():
+        matches = [row for row in objects if row["symbol"] == symbol]
+        if (len(matches) != 1 or matches[0]["archive"] != "libc.a" or matches[0]["member"] != member
+                or matches[0]["length"] != len(data) or matches[0]["sha256"] != digest(data)):
+            raise ValueError("Unexpected glibc locale table: " + symbol)
+
+
+def source_notices(package, name, data, objects):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
         files = notice_files(data, GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
+        tables = locale_tables(files["glibc-2.39/iconv/gconv_builtin.h"], files["glibc-2.39/locale/categories.def"])
+        check_locale_tables(tables, objects)
         for path, count in NETWORK_COMMENTS.items():
             files[path] = network_notice(files[path], count)
         for path in GLIBC_SINGLE_NOTICES:
@@ -627,7 +657,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
                 raise ValueError(f"Unexpected source payload size for {name}")
             if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
                 verify_string_assembly(payload, matches)
-            texts = source_notices(package, name, payload)
+            texts = source_notices(package, name, payload, objects)
             if PLURAL_GRAMMAR in texts:
                 grammar = texts[PLURAL_GRAMMAR]
                 header = plural_parser(grammar, objects)
@@ -644,7 +674,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 123 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 127 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
