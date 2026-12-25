@@ -582,20 +582,23 @@ def match_compiler_data(binary, sections, root, verified):
     return records
 
 
-def match_mingw_data(binary, sections, root, verified, mapped):
+def mingw_data_reader(binary, sections, root, verified, mapped):
     records = []
 
     def contribution(file, section):
         source = "libc/mingw/" + file
         member = Path(file).stem + ".obj"
-        raw = (root / source).read_bytes()
+        path = root / source
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise RuntimeError("MinGW source outside Zig library")
+        raw = path.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         if (mapped.get("libmingw32.lib/" + member) != source or
                 verified.get(source, {}).get("sha256") != sha):
             raise RuntimeError("Unverified MinGW data source: " + source)
         matches = [item for item in sections if item["member"] == "libmingw32:" + member
                    and item["section"] == section]
-        if len(matches) != 1 or matches[0]["offset"] is None:
+        if len(matches) != 1 or matches[0]["offset"] is None or matches[0]["offset"] < 0:
             raise RuntimeError("Missing or ambiguous MinGW data: " + member)
         item = matches[0]
 
@@ -617,6 +620,30 @@ def match_mingw_data(binary, sections, root, verified, mapped):
 
         return raw.decode(), compare
 
+    return records, contribution
+
+
+def match_gdtoa_tables(binary, sections, root, verified, mapped, arch):
+    records, contribution = mingw_data_reader(binary, sections, root, verified, mapped)
+    text, compare = contribution("gdtoa/strtodg.c", ".rdata")
+    tables = re.findall(r"static const int\s+fivesbits\[\]\s*=\s*\{([\d,\s]+)\};", text)
+    if len(tables) != 1 or len(tables[0].split(",")) != 23:
+        raise RuntimeError("Unexpected gdtoa power table")
+    compare("fivesbits", struct.pack("<23i", *map(int, tables[0].split(","))))
+    if arch == "x64":
+        text, compare = contribution("gdtoa/g__fmt.c", ".rdata")
+        digits = re.findall(r'static char Hexdig\[16\] = "([0-9a-f]{16})";', text)
+        if len(digits) != 1:
+            raise RuntimeError("Unexpected gdtoa digit table")
+        compare("__add_nanbits_D2A.Hexdig", digits[0].encode("ascii"))
+    elif (arch != "arm64" or "libmingw32.lib/g__fmt.obj" in mapped or
+          any(item["member"] == "libmingw32:g__fmt.obj" for item in sections)):
+        raise RuntimeError("Unexpected gdtoa formatting member")
+    return records
+
+
+def match_mingw_data(binary, sections, root, verified, mapped):
+    records, contribution = mingw_data_reader(binary, sections, root, verified, mapped)
     hd, compare = contribution("gdtoa/hd_init.c", ".data")
     table, = re.findall(r"#else\s+unsigned char hexdig\[256\] = \{([\d,\s]+)\};\s*#endif", hd)
     values = bytes(map(int, table.split(",")))
@@ -909,6 +936,8 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         "libcxxRyuData": match_ryu_data(binary, data, root),
+        "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"],
+                                          pins["architectures"][arch]["mappedArchiveSources"], arch),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
         "runtimeRanges": summary,
