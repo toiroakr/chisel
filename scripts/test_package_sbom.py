@@ -29,10 +29,14 @@ def report(data):
     subject = [{"name": f"pkg:npm/%40toiroakr/chisel@{VERSION}", "digest": {"sha512": hashlib.sha512(data).hexdigest()}}]
     predicates = {
         "https://github.com/npm/attestation/tree/main/specs/publish/v0.1": {"name": "@toiroakr/chisel", "version": VERSION, "registry": "https://registry.npmjs.org"},
-        "https://slsa.dev/provenance/v1": {"buildDefinition": {
+        "https://slsa.dev/provenance/v1": {"runDetails": {
+            "builder": {"id": "https://github.com/actions/runner/github-hosted"},
+        }, "buildDefinition": {
+            "buildType": "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1",
             "externalParameters": {"workflow": {"ref": "refs/heads/main", "repository": "https://github.com/toiroakr/chisel",
                                                  "path": ".github/workflows/release.yml"}},
-            "internalParameters": {"github": {"event_name": "push"}},
+            "internalParameters": {"github": {"event_name": "push", "repository_id": "1375054096",
+                                              "repository_owner_id": "3090700"}},
             "resolvedDependencies": [{"uri": "git+https://github.com/toiroakr/chisel@refs/heads/main", "digest": {"gitCommit": COMMIT}}],
         }},
     }
@@ -164,6 +168,31 @@ class TestPackageSbom(unittest.TestCase):
         failed["invalid"] = ["invalid"]
         with self.assertRaises(ValueError):
             sbom.verify_report(failed, VERSION, COMMIT, data)
+
+    def test_rejects_provenance_from_a_different_or_unidentified_publisher(self):
+        for path, value in (
+            ("buildDefinition.buildType", "other"),
+            ("runDetails.builder.id", "https://github.com/actions/runner/self-hosted"),
+            ("buildDefinition.internalParameters.github.repository_id", "1"),
+            ("buildDefinition.internalParameters.github.repository_owner_id", "2"),
+        ):
+            for replacement in (value, None):
+                with self.subTest(path=path, value=replacement):
+                    wrong = report(b"bytes")
+                    item = wrong["verified"][0]["attestationBundles"][1]
+                    envelope = item["bundle"]["dsseEnvelope"]
+                    statement = json.loads(base64.b64decode(envelope["payload"]))
+                    target = statement["predicate"]
+                    *keys, field = path.split(".")
+                    for key in keys:
+                        target = target[key]
+                    if replacement is None:
+                        del target[field]
+                    else:
+                        target[field] = replacement
+                    envelope["payload"] = base64.b64encode(json.dumps(statement).encode()).decode()
+                    with self.assertRaisesRegex(ValueError, "publisher"):
+                        sbom.verify_report(wrong, VERSION, COMMIT, b"bytes")
 
     def test_incomplete_audit_repeats_the_entire_verification_without_combining_reports(self):
         complete = report(b"bytes")

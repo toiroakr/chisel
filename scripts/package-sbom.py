@@ -107,7 +107,7 @@ def verify_report(report, version, commit, tarball):
         if pub.get("name") != NAME or pub.get("version") != version or pub.get("registry") != "https://registry.npmjs.org":
             raise ValueError("Wrong publish predicate identity")
     if PROVENANCE in predicates:
-        verify_source(predicates[PROVENANCE]["buildDefinition"], commit)
+        verify_source(predicates[PROVENANCE], commit)
     if len(predicates) == 1 and len(entry["attestationBundles"]) == 1:
         missing = "publish" if PUBLISH not in predicates else "provenance"
         raise IncompleteAttestation(f"Missing verified {missing} predicate")
@@ -115,11 +115,18 @@ def verify_report(report, version, commit, tarball):
         raise ValueError("Missing verified publish or provenance predicate")
 
 
-def verify_source(definition, commit):
+def verify_source(provenance, commit):
+    definition = provenance["buildDefinition"]
+    github = definition["internalParameters"]["github"]
+    builder = provenance.get("runDetails", {}).get("builder", {})
+    if (definition.get("buildType") != "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1"
+            or builder.get("id") != "https://github.com/actions/runner/github-hosted"
+            or github.get("repository_id") != "1375054096" or github.get("repository_owner_id") != "3090700"):
+        raise ValueError("Unexpected npm publisher identity or build environment")
     workflow = definition["externalParameters"]["workflow"]
     if workflow != {"ref": "refs/heads/main", "repository": REPO, "path": ".github/workflows/release.yml"}:
         raise ValueError("Unexpected source workflow")
-    if definition["internalParameters"]["github"]["event_name"] != "push":
+    if github["event_name"] != "push":
         raise ValueError("Unexpected publishing event")
     source = [dep for dep in definition["resolvedDependencies"]
               if dep.get("uri") == f"git+{REPO}@refs/heads/main"]
