@@ -58,6 +58,17 @@ describe("c.check inside c.pipe", () => {
     expect(c.pipe(Order, rule).invariants).toStrictEqual([rule]);
   });
 
+  it("names the schema types a consumer needs to export inferred checks", () => {
+    const nested = c.object({ n: c.optional(c.int()) });
+    const v = c.variants("kind", { a: nested, b: c.object({ xs: c.array(c.int()) }) });
+    type A = c.ObjectSchema<{ n: c.OptionalSchema<number> }>;
+    type B = c.ObjectSchema<{ xs: c.ArraySchema<number> }>;
+    type Both = c.VariantsValue<"kind", { a: A; b: B }>;
+    const rule: RuleOn<Both> = c.check<c.Infer<typeof v>>(x => c.gt(x.n, 0));
+    const pick: c.Choice<boolean> = c.choose(rule, true, false);
+    expect(c.not(pick)).toBeDefined();
+  });
+
   it("reads a field only some cases of a variants schema declare", () => {
     const Shape = c.variants("k", { a: c.object({ n: c.int(), x: c.int() }), b: c.object({ n: c.int() }) });
     const Checked = c.pipe(Shape, c.check(self => c.gt(self.x, 0)));

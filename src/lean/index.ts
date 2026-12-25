@@ -5,10 +5,12 @@ export { protocol } from "./protocol.js";
 export { given } from "./given.js";
 export { behavior, implement, perform, performSync, SpecificationError, todo } from "./behavior.js";
 export { TodoDecision } from "../errors.js";
-export type { Infer, Schema } from "../schema.js";
+export type {
+  ArraySchema, Infer, InferShape, LiteralSchema, ObjectSchema, OptionalSchema, RecordSchema,
+  Schema, VariantsSchema, VariantsValue,
+} from "../schema.js";
 export type { RuleOn } from "./schema.js";
-export type { InferShape } from "../schema.js";
-export type { Kind, Terms } from "./rule.js";
+export type { Choice, Kind, Terms } from "./rule.js";
 export type { Rule } from "../rule.js";
 export type { ProtocolRule } from "../protocol.js";
 export type {
