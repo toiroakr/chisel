@@ -272,8 +272,8 @@ per executable at anonymous compiler runtime labels in `.rdata`.
 | `rem_pio2_large.zig` | `ipio2` | 2,760 | `0x18dc80` | `0x165b20` |
 | `rem_pio2_large.zig` | `PIo2` | 64 | `0x18e748` | `0x1665e8` |
 | `sqrt.zig` | `rsqrt_tab` | 256 | `0x18e788` | `0x166628` |
-| `log.zig` | `tab` | 2,048 | `0x18d888` | `0x166728` |
-| `log.zig` | `tab2` | 2,048 | `0x18e088` | `0x166f28` |
+| `log.zig` | `tab` | 2,048 | `0x18e888` | `0x166728` |
+| `log.zig` | `tab2` | 2,048 | `0x18f088` | `0x166f28` |
 | `exp.zig` | `half` | 16 | `0x18f888` | `0x167728` |
 
 The build log records the table names, RVAs, lengths and SHA-256 hashes.
