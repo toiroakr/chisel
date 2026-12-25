@@ -28,6 +28,7 @@ type ResultOf<T> = T extends Choice<infer V> ? V : T;
 type ModelContext<T> = [T] extends [Rule | boolean] ? [never] : WrittenFor<T>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Expression<Yes | No>;
 export function choose<Yes extends Branch, No extends Branch = Yes>(condition: Rule | Choice, yes: Yes, no: No): Choice<ResultOf<Yes | No>>;
+export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes | Choice<Yes>, no: No | Choice<No>): Choice<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Template<Yes | No>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;

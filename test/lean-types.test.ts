@@ -149,6 +149,8 @@ it("refuses an inline nested choice that reads a field as a condition", () => {
 it("accepts inline nested choices between conditions or booleans", () => {
   const rule = c.check<boolean>(flag => {
     const r = c.eq(flag, true);
+    c.not(c.choose<boolean>(r, c.choose(r, true, false), false));
+    c.not(c.choose<boolean>(r, true, c.choose(r, false, true)));
     c.choose(c.choose(r, c.choose(r, true, false), false), 1, 2);
     c.choose(c.choose(r, c.choose(r, r, false), false), 1, 2);
     return r;
@@ -185,6 +187,7 @@ it("checks field names through two levels of objects and arrays", () => {
   c.pipe(c.array(c.array(Base)), c.check<readonly (readonly Wrong[])[]>(xs => c.all(xs, ys => c.all(ys, y => c.gt(y.typo, 0)))));
   const p = c.check<{ n: number; optional?: number }>(s => c.gt(s.optional, 0));
   const f = <T extends { n: number; optional?: number }>(s: c.Schema<T>) => c.pipe(s, p);
+  expect(f(c.object({ n: c.int() })).parse({ n: 0 }).success).toBe(true);
   expect(f(c.object({ n: c.int(), optional: c.optional(c.int()) })).parse({ n: 0, optional: 0 }).success).toBe(false);
 });
 
