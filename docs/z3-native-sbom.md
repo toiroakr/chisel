@@ -7,10 +7,19 @@ CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
 
-After independent reproduction and exact Windows native tests, the release
+After independent reproduction and exact Windows native tests, the candidate
 workflow generates and verifies the per-executable signed SPDX predicates
 for the candidate. It checks exact source SHA and workflow identity, subject
 digest and predicate equality. Only evidence is uploaded in the SBOM artifact.
+
+The workflow retains its signer path, `.github/workflows/publish-z3-windows.yml`.
+A matching push to main can complete with signed candidate evidence alone.
+The job checks visible release state before and after signing. It rejects
+a visible draft, a tag without a visible release, or a change in state.
+A manual dispatch still fails for an unpublished candidate. Both triggers
+require full read-only verification of an existing immutable release.
+The workflow cannot obtain a release App token and the CLI has no write
+phase. A successful push run does not establish publication.
 
 The original 16-file candidate (artifact 17673322723) predates the
 supplement. New candidates require a seventeenth file,

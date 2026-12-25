@@ -79,14 +79,28 @@ class GuidExclusionTests(unittest.TestCase):
 
 
 class PublicationWorkflowTests(unittest.TestCase):
-    def test_only_serialized_main_workflow_can_publish(self):
+    def test_candidate_has_no_release_writer(self):
+        path = pathlib.Path(__file__).parents[1] / ".github/workflows/publish-z3-windows.yml"
+        workflow = path.read_text()
+        for forbidden in ("contents: write", "create-github-app-token", "secrets.", "permission-contents"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, workflow)
+        self.assertIn("needs: [compare, native]", workflow)
+        self.assertIn("python scripts/publish-z3-windows.py check-candidate", workflow)
+        for phase in ("publish", "preflight"):
+            with self.subTest(phase=phase), mock.patch("sys.argv", ["publisher", phase]), \
+                    mock.patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+                publisher.main()
+            self.assertEqual(error.exception.code, 2)
+
+    def test_candidate_requires_the_serialized_main_workflow(self):
         env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_ACTIONS": "true",
                "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/publish-z3-windows.yml@refs/heads/main",
                "GITHUB_REF": "refs/heads/main", "Z3_RELEASE_TAG": "z3-v5.5.0-zig.1"}
-        publisher.require_publication_workflow(env)
+        publisher.require_candidate_workflow(env)
         for key in env:
             with self.subTest(key=key), self.assertRaises(RuntimeError):
-                publisher.require_publication_workflow({**env, key: ""})
+                publisher.require_candidate_workflow({**env, key: ""})
         wrong_values = {
             "GITHUB_REPOSITORY": "other/repo",
             "GITHUB_ACTIONS": "false",
@@ -96,7 +110,7 @@ class PublicationWorkflowTests(unittest.TestCase):
         }
         for key, value in wrong_values.items():
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
-                publisher.require_publication_workflow({**env, key: value})
+                publisher.require_candidate_workflow({**env, key: value})
 
 
 class PublishTests(unittest.TestCase):
@@ -219,6 +233,50 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.subject.publish()
             self.assertFalse(set(self.actions()) & {"upload", "edit"})
+
+    def test_candidate_rejects_malformed_inspection_instead_of_reporting_absent(self):
+        for refs, pages in (({}, [[]]), ([{}], [[]]), ([{"ref": None}], [[]]),
+                            ([{"ref": ""}], [[]]), ([], {}), ([], []), ([], [{}]),
+                            ([], [[{}]]), ([], [[{"tag_name": ""}]]), ([], [[{"tag_name": 1}]]),
+                            ([], [[{"tag_name": self.tag, "draft": 0}]])):
+            with self.subTest(refs=refs, pages=pages), \
+                    mock.patch.object(self.subject, "api", side_effect=[refs, pages]), \
+                    self.assertRaisesRegex(RuntimeError, "Invalid GitHub"):
+                self.subject.check_candidate("absent", "push")
+
+    def test_only_push_can_finish_with_candidate_evidence_alone(self):
+        self.assertIn("Publication remains blocked", self.subject.check_candidate("absent", "push"))
+        for event in ("workflow_dispatch", "pull_request", ""):
+            with self.subTest(event=event), self.assertRaisesRegex(RuntimeError, "#543"):
+                self.subject.check_candidate("absent", event)
+        self.assertEqual(self.calls, [])
+
+    def test_candidate_rejects_unexpected_release_state(self):
+        for initial in ("published", "", "draft"):
+            with self.subTest(initial=initial), self.assertRaisesRegex(RuntimeError, "state changed"):
+                self.subject.check_candidate(initial, "push")
+        self.state = "draft"
+        with self.assertRaisesRegex(RuntimeError, "draft"):
+            self.subject.check_candidate("absent", "push")
+        self.state = "absent"
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        with self.assertRaisesRegex(RuntimeError, "without a visible release"):
+            self.subject.candidate_state()
+        self.state = "published"
+        with self.assertRaisesRegex(RuntimeError, "state changed"):
+            self.subject.check_candidate("absent", "push")
+        self.assertEqual(self.calls, [])
+
+    def test_existing_release_always_requires_full_verification(self):
+        self.state = "published"
+        self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "commit", "sha": self.commit}}]
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event), mock.patch.object(self.subject, "verify") as verify:
+                self.subject.check_candidate("published", event)
+                verify.assert_called_once_with()
+            with mock.patch.object(self.subject, "verify", side_effect=RuntimeError("bad release")):
+                with self.assertRaisesRegex(RuntimeError, "bad release"):
+                    self.subject.check_candidate("published", event)
 
     def test_annotated_tag_is_peeled(self):
         self.ref = [{"ref": f"refs/tags/{self.tag}", "object": {"type": "tag", "sha": "b" * 40}}]

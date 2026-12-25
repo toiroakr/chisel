@@ -40,6 +40,14 @@ def gh(*args, token=None, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
+def require_records(rows, key):
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get(key), str) or not row[key].strip()
+        for row in rows
+    ):
+        raise RuntimeError(f"Invalid GitHub records for {key}")
+
+
 class Publisher:
     def __init__(self, repo, tag, commit, candidate):
         self.repo, self.tag, self.commit = repo, tag, commit
@@ -55,21 +63,30 @@ class Publisher:
         if self.api("immutable-releases", "--header", "X-GitHub-Api-Version: 2026-03-10").get("enabled") is not True:
             raise RuntimeError("Immutable releases must be enabled before publication")
 
-    def inspect(self):
+    def inspect(self, *, candidate_only=False):
         # Matching refs returns an empty array for a missing tag, so an API
         # error is never treated as evidence that a release/tag is absent.
         refs = self.api(f"git/matching-refs/tags/{self.tag}")
+        require_records(refs, "ref")
         exact = [ref for ref in refs if ref["ref"] == f"refs/tags/{self.tag}"]
         if exact:
             if len(exact) != 1 or self.peel_tag(exact[0]["object"]) != self.commit:
                 raise RuntimeError("Existing release tag does not identify the workflow commit")
         pages = self.api("releases?per_page=100", "--paginate", "--slurp")
+        if not isinstance(pages, list) or not pages:
+            raise RuntimeError("Invalid GitHub release pages")
+        for page in pages:
+            require_records(page, "tag_name")
         matches = [release for page in pages for release in page if release["tag_name"] == self.tag]
         if len(matches) > 1:
             raise RuntimeError("Multiple releases for the tag")
         if not matches:
+            if exact and candidate_only:
+                raise RuntimeError("Unexpected Z3 tag without a visible release")
             return "absent", None
         release = matches[0]
+        if not isinstance(release.get("draft"), bool):
+            raise RuntimeError("Invalid GitHub release draft state")
         if release["draft"]:
             if release["target_commitish"] != self.commit:
                 raise RuntimeError("Draft was created for a different commit")
@@ -77,6 +94,23 @@ class Publisher:
         if not exact:
             raise RuntimeError("Published release is missing its pinned tag")
         return "published", release
+
+    def candidate_state(self):
+        state, _ = self.inspect(candidate_only=True)
+        if state == "draft":
+            raise RuntimeError("Unexpected Windows Z3 draft while publication is blocked")
+        return state
+
+    def check_candidate(self, initial, event):
+        state = self.candidate_state()
+        if state != initial:
+            raise RuntimeError("Release state changed during candidate verification")
+        if state == "published":
+            self.verify()
+            return "Verified the existing immutable Windows Z3 release."
+        if state != "absent" or event != "push":
+            raise RuntimeError("Windows Z3 publication blocked pending #543 and owner approval")
+        return "Signed Windows Z3 candidate only. Publication remains blocked pending #543 and owner approval."
 
     def preflight(self, *, read_only=False):
         """With the read token classify the release; only a writer may check the repository setting."""
@@ -199,30 +233,34 @@ class Publisher:
             verify_checksums(directory)
 
 
-def require_publication_workflow(env):
+def require_candidate_workflow(env):
     repo = env.get("GITHUB_REPOSITORY", "")
     if (not repo or env.get("GITHUB_ACTIONS") != "true"
             or env.get("GITHUB_WORKFLOW_REF") != f"{repo}/.github/workflows/publish-z3-windows.yml@refs/heads/main"
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("Z3_RELEASE_TAG") != "z3-v5.5.0-zig.1"):
-        raise RuntimeError("Only the serialized main Z3 publication workflow may write this release")
+        raise RuntimeError("Expected the serialized main Windows Z3 workflow")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("inspect", "preflight", "publish", "verify"))
+    parser.add_argument("phase", choices=("inspect", "check-candidate", "verify"))
     parser.add_argument("--candidate", default="release")
     args = parser.parse_args()
     publisher = Publisher(os.environ["GITHUB_REPOSITORY"], os.environ["Z3_RELEASE_TAG"],
                           os.environ["GITHUB_SHA"], args.candidate)
-    if args.phase in ("inspect", "preflight"):
-        state = publisher.preflight(read_only=args.phase == "inspect")
+    if args.phase == "inspect":
+        require_candidate_workflow(os.environ)
+        state = publisher.candidate_state()
         print(f"Release state: {state}")
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"state={state}\n")
-    elif args.phase == "publish":
-        require_publication_workflow(os.environ)
-        publisher.publish()
+    elif args.phase == "check-candidate":
+        require_candidate_workflow(os.environ)
+        result = publisher.check_candidate(os.environ["INITIAL_STATE"], os.environ["GITHUB_EVENT_NAME"])
+        print(result)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(result, file=summary)
     else:
         publisher.verify()
 
