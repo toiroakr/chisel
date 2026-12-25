@@ -73,6 +73,39 @@ The extra check leaves the signed comparison format unchanged. Matching
 these ranges cannot establish the original build flags, the provenance
 of other functions or the obligations for static redistribution.
 
+### ARM64 memory and CPU-specific implementations
+
+The same audit checks 22 additional relocation-free functions in 18
+archive members. It reassembles the sources under `sysdeps/aarch64` with
+the minimal header above. The CPU-specific sources use the libc and SVE
+assembler paths. The model aligns ordinary entries to 64 bytes, respects
+explicit entry alignment and lets the A64FX files suppress the entry NOP.
+Alignment matters for branches between two functions in the same file.
+The comparison covers the following 5,396 bytes, excluding gaps between
+functions.
+
+| Source stem under `multiarch/` unless indicated | Function bytes in the executable |
+| --- | --- |
+| `memchr_generic`, `memchr_nosimd` | 196, 224 |
+| `memcpy_a64fx` | 552 copy, 308 move |
+| `memcpy_generic` | 316 copy, 176 move |
+| `memcpy_mops`, `memmove_mops` | 24, 24 |
+| `memcpy_sve` | 236 copy, 192 move |
+| `memcpy_thunderx` | 636 copy, 20 move |
+| `memcpy_thunderx2` | 32 move only |
+| `memset_a64fx`, `memset_emag`, `memset_generic` | 392, 224, 492 |
+| `memset_kunpeng`, `memset_mops`, `memset_zva64` | 256, 24, 292 |
+| `strlen_asimd`, `strlen_generic` | 304, 140 |
+| `../stpcpy` | 336 |
+
+The 1,748-byte ThunderX2 copy function contains a relocation. The audit
+requires that observation and excludes the function from these matches.
+The 18 assembly units include five additional shared inputs (`memchr.S`,
+`memcpy.S`, `memset.S`, `memset-reg.h` and `strlen.S`) and reuse the
+already covered `strcpy.S`. The supplement preserves the 23 new leading
+comments. The presence of several implementations in the executable cannot
+tell us which one a particular CPU runs.
+
 ## Direct branch comparisons
 
 The read-only workflow also writes `manyan-calls.json` using the same
@@ -137,10 +170,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 100 sections cover the following sources.
+their originating payloads. The 123 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
-- Eight glibc ARM64 string assembly notices shared by both Linux caches
+- 31 glibc ARM64 string, memory and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
