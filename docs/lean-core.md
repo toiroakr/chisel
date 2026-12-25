@@ -8,7 +8,7 @@ The package root is being rebuilt as a small runtime written with functions (`c.
 - Each builder registers how its rule or node is held or read (`registry` in `src/lean/rule.ts`, kept on the global object under `Symbol.for("chisel.lean.1")`, since the CLI loads a specification in a module graph of its own). A bundle holds the evaluator of a kind only when it calls the builder of that kind.
 - Observation (arms, comparisons, ways, stops, iterations) stays in the interpreter of `/full`; the closures observe nothing. `test/lean-parity.test.ts` and `test/lean.test.ts` hold that the two give the same answers.
 - Schemas are typed by their core (`Schema<T>`), not by the method chain; `Chained<S>` adds `refine`/`describe`/`optional` to the method-based ones.
-- `check` answers a `RuleOn<T>`, a rule with the value it reads kept in its type only: `pipe` takes `RuleOn` of its schema's value, so `T` is read from the schema a `check` is piped onto, and a rule written for another type is refused. `choose` is typed by what it is written for first, as the method-based one is, so a nested one needs no type argument.
+- `check` answers a `RuleOn<T>`, a rule with the value it reads kept in its type only: `pipe` takes `RuleOn` of its schema's value, so `T` is read from the schema a `check` is piped onto, and a rule written for another type is refused. An explicit type may read a subset of the declared fields. Optional fields must also be declared, including in nested objects and array elements. `choose` is typed by what it is written for first, as the method-based one is, so a nested one needs no type argument.
 
 ## Progress
 

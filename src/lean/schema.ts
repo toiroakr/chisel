@@ -1,5 +1,5 @@
 import { compileRule, describe, gte, length, lte, term } from "./rule.js";
-import type { Ref, Terms } from "./rule.js";
+import type { CheckFields, Ref, Terms } from "./rule.js";
 import type { ArraySchema, InferShape, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema, Schema, ValidationIssue, ValidationResult, VariantTable, VariantsSchema } from "../schema.js";
 import type { Rule } from "../rule.js";
 import { SINGLE_INPUT, reserved } from "../single-input.js";
@@ -143,7 +143,7 @@ export function record<T>(value: Schema<T>): RecordSchema<T> {
 
 export const self = term() as Ref<never>;
 
-export type RuleOn<T> = Rule & { readonly "~on"?: (value: T) => void };
+export type RuleOn<T> = Rule & { readonly "~on"?: (value: T, fields: NoInfer<CheckFields<T>>) => void };
 export function check<T>(name: string, build: (self: Terms<T>) => Rule): RuleOn<T>;
 export function check<T>(build: (self: Terms<T>) => Rule): RuleOn<T>;
 export function check(...args: readonly unknown[]): Rule {

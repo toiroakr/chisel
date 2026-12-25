@@ -29,6 +29,30 @@ describe("c.check inside c.pipe", () => {
     c.pipe(Order, other);
   });
 
+  it("refuses undeclared optional fields in explicit checks", () => {
+    const typo = c.check<{ paid: boolean; cout?: number }>(self => c.gt(self.cout, 0));
+    // @ts-expect-error Order has no cout.
+    c.pipe(Order, typo);
+    // @ts-expect-error The inline annotation must also agree with Order.
+    c.pipe(Order, c.check<{ paid: boolean; cout?: number }>(self => c.gt(self.cout, 0)));
+    const nested = c.check<{ order: { paid: boolean; cout?: number } }>(self => c.gt(self.order.cout, 0));
+    // @ts-expect-error The embedded Order has no cout.
+    c.pipe(c.object({ order: Order }), nested);
+    const each = c.check<readonly { paid: boolean; cout?: number }[]>(items => c.all(items, item => c.gt(item.cout, 0)));
+    // @ts-expect-error The element schema has no cout.
+    c.pipe(c.array(Order), each);
+  });
+
+  it("accepts a subset of the declared fields and a declared optional field", () => {
+    const paid = c.check<{ paid: boolean }>(self => c.eq(self.paid, true));
+    expect(c.pipe(Order, paid).parse({ paid: false, count: 1, lines: [] }).success).toBe(false);
+    const Maybe = c.object({ paid: c.boolean(), count: c.optional(c.int()) });
+    const count = c.check<{ paid: boolean; count?: number }>(self => c.gt(self.count, 0));
+    const checked = c.pipe(Maybe, count);
+    expect(checked.parse({ paid: true }).success).toBe(true);
+    expect(checked.parse({ paid: true, count: 0 }).success).toBe(false);
+  });
+
   it("names what check answers from the root, so a declaration emit can write it", () => {
     const rule: RuleOn<InferShape<typeof Order.shape>> = c.check<c.Infer<typeof Order>>(self => c.eq(self.paid, true));
     expect(c.pipe(Order, rule).invariants).toStrictEqual([rule]);
