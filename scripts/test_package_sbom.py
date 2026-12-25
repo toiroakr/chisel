@@ -378,6 +378,18 @@ class TestPackageSbom(unittest.TestCase):
                 with patch.object(sys, "argv", args):
                     sbom.main()
 
+            for name, version, locator in (
+                ("%40scope/foo", "1.0.0", "pkg:npm/%40scope/foo@1.0.0"),
+                ("dep", "1.0.0#sub", "pkg:npm/dep@1.0.0#sub"),
+                ("dep", "1.0.0?key=value", "pkg:npm/dep@1.0.0?key=value"),
+                ("@scope/../foo", "1.0.0", "pkg:npm/%40scope/../foo@1.0.0"),
+            ):
+                wrong = copy.deepcopy(doc)
+                dep = wrong["packages"][1]
+                dep.update(name=name, versionInfo=version)
+                dep["externalRefs"][0]["referenceLocator"] = locator
+                with self.subTest(locator=locator), self.assertRaises(ValueError):
+                    check(wrong)
             for field in ("packages", "files", "relationships"):
                 wrong = copy.deepcopy(doc)
                 del wrong[field]
