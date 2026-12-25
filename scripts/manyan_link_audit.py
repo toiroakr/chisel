@@ -208,13 +208,15 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     (directory / "runtime-symbols.json").write_text(json.dumps(runtime_map_symbols(map_text), sort_keys=True, indent=2) + "\n")
     runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
     binary = (work / original).read_bytes()
-    mingw_text = manyan_zig_text.observe_mingw(args, binary, arch, map_text, actual)
+    gdtoa = INVENTORY["gdtoa"][arch]
+    mingw_text = manyan_zig_text.observe_mingw(args, binary, arch, map_text, actual, gdtoa)
     if mingw_text != INVENTORY["mingwText"][arch]:
         raise RuntimeError("MinGW sections differ from the reviewed executable")
     zig_text = manyan_zig_text.observe(args, binary, arch, map_text)
     if zig_text != INVENTORY["zigText"][arch]:
         raise RuntimeError("Zig runtime sections differ from the reviewed executable")
     evidence = {
+        "gdtoa": gdtoa,
         "mingwText": mingw_text,
         "zigText": zig_text,
         "binarySha256": target["sha256"],

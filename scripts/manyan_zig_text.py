@@ -167,20 +167,21 @@ def mingw_rows(binary, arch, link_map, members):
     return selected, rows
 
 
-def observe_mingw(args, binary, arch, link_map, members):
+def observe_mingw(args, binary, arch, link_map, members, gdtoa):
     selected, rows = mingw_rows(binary, arch, link_map, members)
     objects = {key: [] for key in selected}
     for name, body in archive_members(archive(args, "libmingw32")):
         key = "libmingw32:" + name
         if key in objects:
             objects[key].append(body)
+    if members.get("libmingw32.lib(misc.obj)") != "__Balloc_D2A":
+        raise ValueError("Expected gdtoa archive trigger")
+    obj = gdtoa_member(objects.pop("libmingw32:misc.obj"), gdtoa)
+    verify_gdtoa(binary, rows, gdtoa, obj)
     records = []
     for key, bodies in sorted(objects.items()):
-        ambiguous = key == "libmingw32:misc.obj"
-        if len(bodies) != (2 if ambiguous else 1):
+        if len(bodies) != 1:
             raise ValueError("Unexpected MinGW archive member multiplicity: " + key)
-        if ambiguous:
-            continue
         symbols = text_symbols(bodies[0], arch, subsections=True)
         matched = [r for r in rows if r[0] == key and r[1] in symbols and r[3] == ".text"]
         if matched:
@@ -199,4 +200,29 @@ def verify_mingw(binary, rows, records):
                 or sorted(actual) != labels
                 or hashlib.sha256(binary[start:start + size]).hexdigest() != digest):
             raise ValueError("MinGW text differs from mapped executable ranges")
+        end = rva + size
+
+
+def gdtoa_member(objects, reviewed):
+    indexed = {hashlib.sha256(obj).hexdigest(): obj for obj in objects}
+    if (len(objects) != 2 or len(indexed) != 2
+            or indexed.keys() != {reviewed["objectSha256"], reviewed["winpthreadsObjectSha256"]}):
+        raise ValueError("Unrecognized MinGW misc.obj pair")
+    return indexed[reviewed["objectSha256"]]
+
+
+def verify_gdtoa(binary, rows, reviewed, obj=None):
+    if not reviewed["ranges"]:
+        raise ValueError("Missing MinGW gdtoa ranges")
+    locate = pe_runtime.interval_locator(binary)
+    end = 0
+    for section, label, source, size, rva, digest in sorted(reviewed["ranges"], key=lambda row: row[4]):
+        start = locate(rva, size, code=section == ".text")
+        data = binary[start:start + size]
+        hits = [r for r in rows if r[:2] == ["libmingw32:misc.obj", label]]
+        if (section not in (".text", ".rdata") or size <= 0 or source < 0 or rva < end
+                or len(hits) != 1 or hits[0][3] != section or hits[0][5:] != [rva, start]
+                or hashlib.sha256(data).hexdigest() != digest
+                or (obj is not None and obj[source:source + size] != data)):
+            raise ValueError("MinGW gdtoa range differs from mapped executable")
         end = rva + size

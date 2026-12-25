@@ -58,6 +58,7 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
             or evidence.get("mapSha256") != digest(link_map)
             or evidence.get("selectedStaticMembers") != expected
             or parse(trace.decode()) != expected
+            or evidence.get("gdtoa") != inventory["gdtoa"][arch]
             or evidence.get("mingwText") != inventory["mingwText"][arch]
             or evidence.get("zigText") != inventory["zigText"][arch]
             or evidence.get("runtimeMapSymbols") != expected_runtime
@@ -66,6 +67,7 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
         raise ValueError("Binary, selected archive evidence or runtime map does not match audited pins")
     _, rows = manyan_zig_text.mingw_rows(binary, arch, link_map.decode(), expected)
     manyan_zig_text.verify_mingw(binary, rows, evidence["mingwText"])
+    manyan_zig_text.verify_gdtoa(binary, rows, evidence["gdtoa"])
     summary, _ = runtime_ranges(binary, arch, expected, link_map.decode())
     if summary != inventory["runtimeRanges"][arch]:
         raise ValueError("Unwind intervals differ from the reviewed runtime evidence")
@@ -202,7 +204,7 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                      for p in external)
     mingw_summary = inventory["mingwMap"][arch]
     ranges = inventory["runtimeRanges"][arch]
-    audit = {"mingwText": evidence["mingwText"], "headerSupplement": supplement,
+    audit = {"gdtoa": evidence["gdtoa"], "mingwText": evidence["mingwText"], "headerSupplement": supplement,
              "mingwMap": mingw_summary, "runtimeRanges": ranges,
              "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
     identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary, "runtimeRanges": ranges},

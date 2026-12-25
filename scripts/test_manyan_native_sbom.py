@@ -92,15 +92,16 @@ class ZigTextTests(unittest.TestCase):
 
         table = members = b""
         for name in names:
-            members += entry(f"/{len(table)}".encode(), obj)
+            body = obj if name != "misc.obj" or table.count(b"misc.obj") == 0 else b"other"
+            members += entry(f"/{len(table)}".encode(), body)
             table += b"/cache/" + name.encode() + b"\0"
         return b"!<arch>\n" + entry(b"/", b"") * 2 + entry(b"//", table) + members
 
     def test_mingw_subsections_are_matched_by_member_label_and_exact_bytes(self):
         names = ["foo.obj", "misc.obj", "misc.obj"]
-        members = {"libmingw32.lib(" + name + ")" for name in names}
+        members = {"libmingw32.lib(foo.obj)": "foo", "libmingw32.lib(misc.obj)": "__Balloc_D2A"}
         image = bytearray(pe_fixture())
-        image[2048:2052] = b"code"
+        image[2048:2056] = b"codecode"
         link = ("0002:00000000 foo 0000000000002000 libmingw32:foo.obj\n"
                 "0002:00000004 foo 0000000000002004 libmingw32:misc.obj")
         expected = [["libmingw32:foo.obj", 8192, 4, hashlib.sha256(b"code").hexdigest(), ["foo"]]]
@@ -109,16 +110,41 @@ class ZigTextTests(unittest.TestCase):
 
             def observe(data):
                 archive.write_bytes(data)
-                return zig.observe_mingw([str(archive)], image, "x64", link, members)
+                return zig.observe_mingw([str(archive)], image, "x64", link, members, reviewed)
 
             data = self.mingw_archive(names)
+            obj = next(body for name, body in zig.archive_members(data) if name == "misc.obj")
+            reviewed = {"objectSha256": sbom.digest(obj), "winpthreadsObjectSha256": sbom.digest(b"other"),
+                        "ranges": [[".text", "foo", 60, 4, 8196, sbom.digest(b"code")]]}
             self.assertEqual(observe(data), expected)
-            self.assertEqual(observe(self.mingw_archive(names, relocations=1)), [])
+            relocated = self.mingw_archive(names, relocations=1)
+            relocated_obj = next(zig.archive_members(relocated))[1]
+            self.assertEqual(observe(data.replace(obj, relocated_obj, 1)), [])
             for broken in (data[:-1], data.replace(b"/0 ", b"/1 "), self.mingw_archive(names[:-1]),
                            self.mingw_archive(names[1:]), self.mingw_archive(names + ["foo.obj"]),
-                           data.replace(b"/15\0", b"/16\0"), data.replace(b"code", b"bad!")):
+                           data.replace(b"/15\0", b"/16\0"), data.replace(b"code", b"bad!", 1)):
                 with self.assertRaises(ValueError):
                     observe(broken)
+
+    def test_gdtoa_member_uses_both_reviewed_objects_independent_of_order(self):
+        target, sibling = b"gdtoa", b"winpthreads"
+        pins = {"objectSha256": sbom.digest(target), "winpthreadsObjectSha256": sbom.digest(sibling)}
+        self.assertEqual(zig.gdtoa_member([sibling, target], pins), target)
+        for invalid in ([target], [target, target], [target, b"changed"], [sibling, b"changed"]):
+            with self.assertRaises(ValueError):
+                zig.gdtoa_member(invalid, pins)
+
+    def test_gdtoa_requires_matching_input_and_output_bytes_at_the_mapped_location(self):
+        image = pe_fixture()
+        rows = [["libmingw32:misc.obj", "tens", 1, ".rdata", 1344, 5440, 1856]]
+        record = [".rdata", "tens", 1, 4, 5440, sbom.digest(bytes(4))]
+        zig.verify_gdtoa(image, rows, {"ranges": [record]}, b"x" + bytes(4))
+        for changed in ([], [record, record], [[".text", *record[1:]]],
+                        [[record[0], "other", *record[2:]]], [[*record[:4], 5441, record[5]]]):
+            with self.assertRaises((ValueError, RuntimeError)):
+                zig.verify_gdtoa(image, rows, {"ranges": changed})
+        with self.assertRaisesRegex(ValueError, "gdtoa"):
+            zig.verify_gdtoa(image, rows, {"ranges": [record]}, b"wrong")
 
     def test_signing_rechecks_mingw_aliases_and_disjoint_executable_ranges(self):
         image = pe_fixture()
@@ -188,12 +214,15 @@ class NativeSBOMTests(unittest.TestCase):
             machine, suffix = 0xaa64, "arm64"
             member, symbol = "arm.obj", "arm_entry"
         data = pe_fixture(machine)
-        data = data[:2080] + b"code" + data[2084:]
+        data = data[:1856] + b"tens" + data[1860:2080] + b"code" + data[2084:]
         sha = hashlib.sha256(data).hexdigest()
-        members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar"}
+        members = {f"libmingw32.lib({member})": symbol, "compiler_rt.lib(rt.obj)": "bar",
+                   "libmingw32.lib(misc.obj)": "__Balloc_D2A"}
         trace = (f"lld-link: Loaded libmingw32.lib({member}) for {symbol}\n"
+                 "lld-link: Loaded libmingw32.lib(misc.obj) for __Balloc_D2A\n"
                  "lld-link: Loaded compiler_rt.lib(rt.obj) for bar\n").encode()
         link_map = (f"0002:00000000 {symbol} 0000000000002000 crt2.obj\n"
+                    "0001:00000540 tens 0000000000001540 libmingw32:misc.obj\n"
                     f"0002:00000020 entry_{symbol} 0000000000002020 libmingw32:{member}\n"
                     f"0001:00000020 {symbol} 0000000000001020 libmingw32:{member}\n").encode()
         records = {"crt2.obj": [["0002:00000000", symbol, "0000000000002000"]],
@@ -202,17 +231,21 @@ class NativeSBOMTests(unittest.TestCase):
                    "counts": {"crt2.obj": 1, "compiler_rt:compiler_rt_zcu.obj": 0, "zigc:zigc_zcu.obj": 0}}
         inv = {"zigVersion": "0.17.1", "targets": {arch: {
             f"libmingw32.lib({member})": {"trigger": symbol, "source": "libc/mingw/" + member[:-4] + ".c", "sha256": "0"*64},
+            "libmingw32.lib(misc.obj)": {"trigger": "__Balloc_D2A"},
             "compiler_rt.lib(rt.obj)": {"trigger": "bar"},
         }}, "runtime": {"mapSymbols": {arch: runtime},
                          "sourceSha256": {"compiler_rt.zig": "2"*64}, "zigLicenseSha256": "3"*64}}
-        rows = sorted([[member, symbol, 1, ".rdata", 32, 4128, 544],
+        rows = sorted([["misc.obj", "tens", 1, ".rdata", 1344, 5440, 1856],
+                       [member, symbol, 1, ".rdata", 32, 4128, 544],
                        [member, "entry_" + symbol, 2, ".text", 32, 8224, 2080]])
         inv["mingwMap"] = {arch: {
             "sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
-            "symbols": 2, "distinctRvas": 2, "fileBacked": {".rdata": 1, ".text": 1}, "zeroFilled": {},
-            "mappedMembers": 1, "unmappedMembers": [],
+            "symbols": 3, "distinctRvas": 3, "fileBacked": {".rdata": 2, ".text": 1}, "zeroFilled": {},
+            "mappedMembers": 2, "unmappedMembers": [],
         }}
         ranges = [[8192, 8208, 2048, hashlib.sha256(bytes(16)).hexdigest(), [["crt2.obj", symbol]]]]
+        inv["gdtoa"] = {arch: {"objectSha256": "e"*64, "winpthreadsObjectSha256": "f"*64,
+                               "ranges": [[".rdata", "tens", 10, 4, 5440, sbom.digest(b"tens")]]}}
         inv["mingwText"] = {arch: [["libmingw32:" + member, 8224, 4, sbom.digest(data[2080:2084]),
                                    ["entry_" + symbol]]]}
         inv["zigText"] = {arch: {"example": {"sections": 1, "bytes": 4, "sha256": "1"*64}}}
@@ -222,6 +255,7 @@ class NativeSBOMTests(unittest.TestCase):
         }}
         evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
+                    "gdtoa": inv["gdtoa"][arch],
                     "mingwText": inv["mingwText"][arch],
                     "zigText": inv["zigText"][arch], "runtimeMapSymbols": runtime}
         manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
@@ -283,6 +317,8 @@ class NativeSBOMTests(unittest.TestCase):
                 self.assertEqual(doc["packages"][0]["name"], {
                     "x64": "manyan-0.33.2-windows-x86_64.exe", "arm64": "manyan-0.33.2-windows-arm64.exe"}[arch])
                 self.assertEqual(doc["packages"][0]["checksums"][0]["checksumValue"], sha)
+                self.assertEqual(json.loads(doc["comment"].split(" Audit evidence: ")[1])["gdtoa"],
+                                 inv["gdtoa"][arch])
                 self.assertEqual(json.loads(doc["comment"].split(" Audit evidence: ")[1])["mingwText"],
                                  inv["mingwText"][arch])
                 self.assertEqual(json.loads(doc["comment"].split(" Audit evidence: ")[1])["mingwMap"],
@@ -296,6 +332,14 @@ class NativeSBOMTests(unittest.TestCase):
                 self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_signing_rechecks_gdtoa_data_even_with_an_updated_binary_digest(self):
+        image = bytearray(self.data)
+        image[1856] ^= 1
+        forged = {**self.evidence, "binarySha256": sbom.digest(image)}
+        with self.assertRaisesRegex(ValueError, "gdtoa"):
+            sbom.verify_observed("x64", image, self.inv, forged, self.trace, self.map,
+                                 audit.parse_static_members, audit.runtime_map_fingerprint)
 
     def test_signing_rejects_changed_mingw_bytes_outside_unwind_ranges(self):
         for arch in ("x64", "arm64"):
