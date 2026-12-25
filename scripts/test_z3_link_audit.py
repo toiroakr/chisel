@@ -35,6 +35,59 @@ def driver():
             "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
+class StackProbe(unittest.TestCase):
+    def setUp(self):
+        self.symbols = [{"rva": 20, "offset": 12, "labels": ["___chkstk_ms"], "unwind": None}]
+        self.image = bytes(12) + b"body"
+        self.arm = [{"rva": 16, "offset": 8, "labels": ["__chkstk"], "unwind": None}, *self.symbols]
+        self.branch = bytes(8) + bytes.fromhex("01000014") + b"body"
+
+    def test_rejects_changed_source_before_invoking_the_assembler(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "compiler_rt").mkdir()
+        (root / "compiler_rt/stack_probe.zig").write_text("unexpected")
+        with patch.object(audit.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "source"):
+                audit.assemble_probe("x64", root, root)
+            run.assert_not_called()
+
+    def test_requires_the_exact_assembled_body_at_the_mapped_offset(self):
+        record = audit.match_probe("x64", self.symbols, self.image, b"body")
+        self.assertEqual((record["rva"], record["bytes"]), (20, 4))
+        for binary in (self.image[:-1], self.image + b"body", b"x" + self.image):
+            with self.assertRaisesRegex(RuntimeError, "body"):
+                audit.match_probe("x64", self.symbols, binary, b"body")
+
+    def test_requires_the_arm_branch_to_the_same_body(self):
+        self.assertEqual(audit.match_probe("arm64", self.arm, self.branch, b"body")["branchRva"], 16)
+        for entry, binary in ((dict(self.arm[0], rva=12), self.branch),
+                              (dict(self.arm[0], offset=12), self.branch),
+                              (self.arm[0], self.image)):
+            with self.assertRaisesRegex(RuntimeError, "branch"):
+                audit.match_probe("arm64", [entry, *self.symbols], binary, b"body")
+
+    def test_rejects_unexpected_or_missing_unbounded_labels(self):
+        for rows in ([], self.arm, self.symbols * 2, [dict(self.symbols[0], unwind={"endRva": 24})]):
+            with self.assertRaisesRegex(RuntimeError, "labels"):
+                audit.match_probe("x64", rows, self.image, b"body")
+
+    def test_rejects_wrong_machine_relocations_and_truncated_sections(self):
+        header = bytearray(60)
+        struct.pack_into("<HH", header, 0, 0x8664, 1)
+        header[20:25] = b".text"
+        struct.pack_into("<II", header, 36, 4, 60)
+        obj = header + b"body"
+        self.assertEqual(audit.probe_text("x64", obj), b"body")
+        for offset in (0, 20, 36, 40, 52):
+            altered = obj.copy()
+            altered[offset] ^= 1
+            with self.assertRaisesRegex(RuntimeError, "COFF"):
+                audit.probe_text("x64", altered)
+        for bad in (b"", obj[:59], obj[:-1]):
+            with self.assertRaisesRegex(RuntimeError, "COFF"):
+                audit.probe_text("x64", bad)
+
+
 class CompilerRuntime(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
