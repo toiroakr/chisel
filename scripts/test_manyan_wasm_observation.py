@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import subprocess
 from pathlib import Path
 import tarfile
@@ -118,6 +119,28 @@ class ObservationTest(unittest.TestCase):
             original.write_bytes(b"abd")
             with self.assertRaises(ValueError):
                 MODULE.require_file(original, expected)
+
+    def test_transient_source_failures_have_bounded_retries_and_retain_the_terminal_error(self):
+        diagnostic = b"curl: (22) The requested URL returned error: 503\n"
+
+        def fail(args, **kwargs):
+            self.assertEqual(args[args.index("--retry") + 1], "2")
+            self.assertEqual(args[args.index("--retry-max-time") + 1], "10")
+            self.assertNotIn("--retry-all-errors", args)
+            self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+            raise subprocess.CalledProcessError(22, args, stderr=diagnostic)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / "evidence"
+            with patch.object(MODULE, "sdk_notices", return_value={}), patch.object(
+                MODULE.subprocess, "run", side_effect=fail
+            ) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    MODULE.observe("link-map", evidence)
+            run.assert_called_once()
+            report = json.loads((evidence / "observation.json").read_bytes())
+            self.assertEqual(report["result"], "failed")
+            self.assertEqual(report["transferError"], diagnostic.decode().strip())
 
     def test_size_limit_discards_partial_source_and_checks_an_independent_response(self):
         name = "manyan-std.h"

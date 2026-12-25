@@ -67,10 +67,11 @@ def require_file(path, expected):
     return data
 
 
-def download(url, path, expected, *, headers=(), stderr=None):
+def download(url, path, expected, *, headers=(), stderr=subprocess.PIPE):
     subprocess.run(
         ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
          "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "120",
+         "--retry", "2", "--retry-max-time", "10",
          "--max-filesize", str(expected[0]), *headers, url, "-o", str(path)],
         check=True, timeout=130, stderr=stderr,
     )
@@ -251,6 +252,9 @@ def observe(variant, evidence):
     except Exception as error:
         report["result"] = "failed"
         report["error"] = str(error)
+        if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and error.stderr:
+            report["transferError"] = error.stderr.decode(errors="replace").strip()
+            print(report["transferError"], file=sys.stderr)
         raise
     finally:
         (evidence / "observation.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
