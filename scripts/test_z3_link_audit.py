@@ -219,6 +219,53 @@ class AuditTests(unittest.TestCase):
                 audit.verify_runtime_sections(sections, [[12, 21], [24, 28]], expected, sections_path=path)
             self.assertEqual(json.loads(path.read_bytes()), sections)
 
+    def test_runtime_data_separates_file_content_from_virtual_storage(self):
+        binary = self.unwind_image("x64", [])
+        struct.pack_into("<8sIIII12xI", binary, 368, b".data", 512, 8192, 32, 1024, 0xc0000040)
+        binary[1024:1032] = b"abcdefgh"
+        table = """00001008 00000004     4         foo.obj:(.text)
+00002000 00000008     4         foo.obj:(.data$A)
+00002008 00000008     4         foo.obj:(.data)
+00002010 00000004     4         src.obj:(.data)
+00002020 00000008     4         /dir/crt2.obj:(.bss)
+"""
+        rows = [["c++:foo.obj", "item", 2, ".data", 4, 8196, 1028],
+                ["crt2.obj", "storage", 2, ".data", 32, 8224, None]]
+
+        def collect(text, labels=rows):
+            return audit.runtime_input_sections(binary, {"foo.obj": "c++:foo.obj"}, labels, text,
+                                                ["src.obj", "/dir/crt2.obj"], data=True)
+
+        sections = collect(table)
+        self.assertEqual(len(sections), 3)
+        self.assertEqual(sections[0]["sha256"], hashlib.sha256(b"abcdefgh").hexdigest())
+        self.assertEqual(sections[1]["labels"], [])
+        self.assertEqual(sections[2], {"member": "crt2.obj", "section": ".bss", "rva": 8224, "bytes": 8,
+                                       "offset": None, "sha256": None, "labels": [[8224, "storage"]]})
+        expected = {"count": 3, "fileBytes": 16, "zeroFillBytes": 8, "labels": 2,
+                    "sha256": audit.canonical_sha256(sections)}
+        self.assertEqual(audit.verify_runtime_data(sections, expected), expected)
+        named = collect(table.replace(".bss", ".bss$state"))
+        self.assertIsNone(named[2]["offset"])
+        self.assertIsNone(named[2]["sha256"])
+        binary[1032] ^= 1
+        with self.assertRaisesRegex(RuntimeError, "Runtime data"):
+            audit.verify_runtime_data(collect(table), expected)
+        for changed in (table.replace(".data$A", ".rdata"), table.replace(".data$A", ".unknown"),
+                        table.replace(".data$A", ".bss"), table.replace(".bss", ".data"),
+                        table.replace("00002020", "000021ff"), table.replace("00002008", "00002004"),
+                        table.replace("foo.obj", "other.obj"), table.replace("00002000", "00001000")):
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                collect(changed)
+        for field, value in ((0, "crt2.obj"), (6, None)):
+            altered = rows[0].copy()
+            altered[field] = value
+            with self.assertRaises(RuntimeError):
+                collect(table, [altered, rows[1]])
+        struct.pack_into("<I", binary, 404, 0xe0000040)
+        with self.assertRaises(RuntimeError):
+            collect(table)
+
     def test_object_sections_include_entries_without_unwind_metadata(self):
         image = self.unwind_image("arm64", [])
         image[520:528] = b"abcdefgh"

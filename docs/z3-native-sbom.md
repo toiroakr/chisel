@@ -190,6 +190,34 @@ the counts are 463 for libc++, 195 for libc++abi, 26 for libmingw32, 21 for
 libunwind and two each for compiler_rt and `crt2.obj`. Section bytes and
 unwind bytes overlap. Adding them would double count code.
 
+### Runtime data inputs
+
+The exact and combined replays also produce `runtime-data-sections.json`.
+Each entry identifies the selected archive member or direct `crt2.obj`,
+the input section, its RVA and size, and all matching linker map labels.
+The file offset and SHA-256 cover bytes in the final PE. Both fields are
+null for `.bss` inputs, including named subsections, which must lie entirely
+in the virtual tail of `.data`.
+
+The candidate SPDX summary pins the canonical records reconstructed from
+the [x64](https://github.com/toiroakr/chisel/actions/runs/51788337161/artifacts/17850602386)
+and [ARM64](https://github.com/toiroakr/chisel/actions/runs/51788337161/artifacts/17850891314)
+linker maps and the matching candidate executables. The combined
+[x64](https://github.com/toiroakr/chisel/actions/runs/51788337161/artifacts/17850801642)
+and [ARM64](https://github.com/toiroakr/chisel/actions/runs/51788337161/artifacts/17850217479)
+maps give the same records.
+
+| Target | Inputs | File bytes | Zero-fill bytes | Labels |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 2,205 | 278,432 | 9,012 | 1,465 |
+| ARM64 | 1,658 | 253,514 | 8,972 | 1,456 |
+
+The file counts include exception metadata, thread-local storage and
+initialization records. On each target 270 labels in the output `.rdata`
+section map to `.xdata` inputs. The digest also covers inputs without
+labels. These boundaries identify linked objects. They leave source-level
+attribution, header use and redistribution review open.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in

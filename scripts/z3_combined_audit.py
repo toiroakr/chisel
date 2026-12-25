@@ -194,7 +194,7 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
     audit.replay_link(sbom.BUILD, arch, build_work, out, candidate, len(headers), pins, commit)
     evidence["linkReplaySha256"] = {name: audit.digest(out / name) for name in (
         "driver.log", "link.trace", "link.map", "link.lldmap", "observed-link.json",
-        "runtime-ranges.json", "runtime-input-sections.json")}
+        "runtime-ranges.json", "runtime-input-sections.json", "runtime-data-sections.json")}
     zig = packages["SPDXRef-ZigToolchain"]
     claims = json.loads(zig["comment"])
     claims["originalWheelSourceSha256"] = claims.pop("auditedSourceSha256")
