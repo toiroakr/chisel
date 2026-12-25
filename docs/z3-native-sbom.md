@@ -218,6 +218,27 @@ section map to `.xdata` inputs. The digest also covers inputs without
 labels. These boundaries identify linked objects. They leave source-level
 attribution, header use and redistribution review open.
 
+### MinGW data compared with source
+
+The exact replay compares six ranges against three files from the pinned
+Zig 0.15.2 wheel. The records in `verified-reviewed-sources.json` under
+`mingwData` include the source digest, file offset, RVA and matched bytes'
+digest. Both targets matched the same 806 bytes across these ranges in
+the [original maps](https://github.com/toiroakr/chisel/actions/runs/51791898751).
+
+| Mapped source under `libc/mingw` | Range | Bytes per target |
+| --- | --- | ---: |
+| `gdtoa/hd_init.c` | 256 entries at `__hexdig_D2A` | 256 |
+| `gdtoa/misc.c` | Three 32-bit integers and 33 binary64 constants at four labels | 276 |
+| `crt/merr.c` | Eight NUL-terminated messages at the start of the unlabeled input | 274 |
+
+Matching the four tables adds evidence for the gdtoa assignment of
+`misc.obj` despite the repeated basename. Each comparison stays inside
+the corresponding input contribution. Alignment gaps and the last 26
+bytes of the math error input are outside these matches. The [runtime
+notice](../licenses/zig-windows-runtime.txt) includes the three source
+attributions. These matches leave other data and inline code unaudited.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in

@@ -178,6 +178,74 @@ class CompilerRuntime(unittest.TestCase):
             self.report()
 
 
+class MingwDataTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        self.binary = bytearray(1024)
+        self.inputs = []
+        self.verified = {}
+        self.mapped = {}
+
+        def add(file, source, offset, section, content, labels):
+            name = "libc/mingw/" + file
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+            self.verified[name] = {"sha256": audit.digest(path)}
+            self.mapped[f"libmingw32.lib/{path.stem}.obj"] = name
+            self.binary[offset:offset+len(content)] = content
+            self.inputs.append({"member": f"libmingw32:{path.stem}.obj", "section": section,
+                                "offset": offset, "rva": offset+4096, "bytes": len(content),
+                                "labels": [[4096+offset+i, label] for i, label in labels]})
+
+        add("gdtoa/hd_init.c", "#else\nunsigned char hexdig[256] = {" +
+            ",".join(map(str, range(256))) + "};\n#endif", 0, ".data", bytes(range(256)), [(0, "__hexdig_D2A")])
+        add("crt/merr.c", '"a" "b" "c" "d" "e" "f" "g" "h\\n"', 256, ".rdata",
+            b"a\0b\0c\0d\0e\0f\0g\0h\n\0tail", [])
+        add("gdtoa/misc.c", "static int p05[3] = {5,25,125};\n"
+            "const double bigtens[] = {1e16,1e32,1e64,1e128,1e256};\n"
+            "const double tinytens[] = {1e-16,1e-32,1e-64,1e-128,1e-256};\n"
+            "const double tens[] = {" + ",".join(f"1e{i}" for i in range(23)) + "};", 320, ".rdata",
+            struct.pack("<8x3i4x33d", 5, 25, 125, 1e16, 1e32, 1e64, 1e128, 1e256,
+                        1e-16, 1e-32, 1e-64, 1e-128, 1e-256, *(float(10**i) for i in range(23))),
+            [(8, "__pow5mult_D2A.p05"), (24, "__bigtens_D2A"), (64, "__tinytens_D2A"), (104, "__tens_D2A")])
+
+    def match(self):
+        return audit.match_mingw_data(self.binary, self.inputs, self.root, self.verified, self.mapped)
+
+    def test_labeled_tables_and_unlabeled_messages(self):
+        rows = self.match()
+        self.assertEqual([(r["offset"], r["bytes"]) for r in rows],
+                         [(0, 256), (256, 17), (328, 12), (344, 40), (384, 40), (424, 184)])
+        for row in rows:
+            self.assertEqual(row["rva"], 4096 + row["offset"])
+            self.assertEqual(row["sourceSha256"], self.verified[row["source"]]["sha256"])
+        for offset in (255, 272, 328, 383, 384, 607):
+            with self.subTest(offset=offset), self.assertRaises(RuntimeError):
+                self.binary[offset] ^= 1
+                try:
+                    self.match()
+                finally:
+                    self.binary[offset] ^= 1
+
+    def test_rejects_missing_ambiguous_or_short_contributions(self):
+        for key, value in (("bytes", 287), ("offset", None), ("labels", self.inputs[2]["labels"] * 2),
+                           ("member", "libmingw32:other.obj")):
+            with patch.dict(self.inputs[2], {key: value}), self.assertRaises(RuntimeError):
+                self.match()
+        with patch.object(self, "inputs", self.inputs + [self.inputs[0]]), self.assertRaises(RuntimeError):
+            self.match()
+
+    def test_requires_reviewed_sources_and_member_assignment(self):
+        with patch.dict(self.mapped, {"libmingw32.lib/misc.obj": "libc/mingw/crt/merr.c"}), self.assertRaises(RuntimeError):
+            self.match()
+        (self.root / "libc/mingw/gdtoa/misc.c").write_text("unreviewed")
+        with self.assertRaises(RuntimeError):
+            self.match()
+
+
 class AuditTests(unittest.TestCase):
     def unwind_image(self, arch, records):
         data = bytearray(1536)

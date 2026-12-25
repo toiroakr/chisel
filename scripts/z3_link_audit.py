@@ -502,6 +502,63 @@ COMPILER_RT_MAP_SHA256 = {
 }
 
 
+def match_mingw_data(binary, sections, root, verified, mapped):
+    records = []
+
+    def contribution(file, section):
+        source = "libc/mingw/" + file
+        member = Path(file).stem + ".obj"
+        raw = (root / source).read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if (mapped.get("libmingw32.lib/" + member) != source or
+                verified.get(source, {}).get("sha256") != sha):
+            raise RuntimeError("Unverified MinGW data source: " + source)
+        matches = [item for item in sections if item["member"] == "libmingw32:" + member
+                   and item["section"] == section]
+        if len(matches) != 1 or matches[0]["offset"] is None:
+            raise RuntimeError("Missing or ambiguous MinGW data: " + member)
+        item = matches[0]
+
+        def compare(label, data):
+            if label is None:
+                delta = 0
+            else:
+                addresses = [rva for rva, name in item["labels"] if name == label]
+                if len(addresses) != 1:
+                    raise RuntimeError("Missing or ambiguous MinGW data label: " + label)
+                delta = addresses[0] - item["rva"]
+            offset = item["offset"] + delta
+            if (delta < 0 or delta + len(data) > item["bytes"] or
+                    binary[offset:offset + len(data)] != data):
+                raise RuntimeError("MinGW data differs from source: " + source)
+            records.append({"source": source, "sourceSha256": sha, "label": label,
+                            "rva": item["rva"] + delta, "offset": offset, "bytes": len(data),
+                            "sha256": hashlib.sha256(data).hexdigest()})
+
+        return raw.decode(), compare
+
+    hd, compare = contribution("gdtoa/hd_init.c", ".data")
+    table, = re.findall(r"#else\s+unsigned char hexdig\[256\] = \{([\d,\s]+)\};\s*#endif", hd)
+    values = bytes(map(int, table.split(",")))
+    if len(values) != 256:
+        raise RuntimeError("Incomplete gdtoa hex table")
+    compare("__hexdig_D2A", values)
+
+    merr, compare = contribution("crt/merr.c", ".rdata")
+    literals = re.findall(r'"([^"\n]+)"', merr)
+    if len(literals) != 8:
+        raise RuntimeError("Unexpected math error strings")
+    compare(None, b"".join(s.replace("\\n", "\n").encode("ascii") + b"\0" for s in literals))
+
+    misc, compare = contribution("gdtoa/misc.c", ".rdata")
+    integers, = re.findall(r"static int p05\[3\]\s*=\s*\{([\d,\s]+)\};", misc)
+    compare("__pow5mult_D2A.p05", struct.pack("<3i", *map(int, integers.split(","))))
+    for name, count in (("bigtens", 5), ("tinytens", 5), ("tens", 23)):
+        numbers, = re.findall(r"const double\s+" + name + r"\[\]\s*=\s*\{([\de,\s-]+)\};", misc)
+        compare("__" + name + "_D2A", struct.pack(f"<{count}d", *map(float, numbers.split(","))))
+    return records
+
+
 def compiler_rt_sources(rows, ranges, root, verified):
     exports = {name: name.lstrip("_") for name in (
         "__divti3", "__udivti3", "__umodti3", "ceil", "cos", "floor", "exp", "exp2", "fma",
@@ -736,7 +793,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": header_count,
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
-    return members
+    return members, data
 
 
 @contextmanager
@@ -787,22 +844,25 @@ def main():
     write_json(out / "header-notice-observations.json", notices)
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     with capture_replay_manifests(out):
-        members = replay_link(builder, args.arch, work, out, original, len(headers), pins, os.environ.get("GITHUB_SHA"))
+        members, data = replay_link(builder, args.arch, work, out, original, len(headers),
+                                    pins, os.environ.get("GITHUB_SHA"))
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
     verify_reviewed_comment_index(args.arch, notices, pins, index)
     verified = verify_observed_inputs(args.arch, members, headers, root,
                                       out / "zig-cache-manifests.tar.gz", pins)
-    _, rows = archive_rows(original.read_bytes(), args.arch, members, (out / "link.map").read_text())
+    binary = original.read_bytes()
+    _, rows = archive_rows(binary, args.arch, members, (out / "link.map").read_text())
     ranges = json.loads((out / "runtime-ranges.json").read_bytes())
     symbols = compiler_rt_sources(rows, ranges, root, verified)
     if canonical_sha256(symbols) != COMPILER_RT_MAP_SHA256[args.arch]:
         raise RuntimeError("Compiler runtime symbol and source evidence changed")
     write_json(out / "verified-reviewed-sources.json", {
-        "contextSave": match_context(rows, original.read_bytes(), assemble_context(args.arch, root, work)),
+        "mingwData": match_mingw_data(binary, data, root, verified, pins["architectures"][args.arch]["mappedArchiveSources"]),
+        "contextSave": match_context(rows, binary, assemble_context(args.arch, root, work)),
         "compilerRuntimeSymbols": symbols,
-        "stackProbe": match_probe(args.arch, symbols, original.read_bytes(), assemble_probe(args.arch, root, work)),
+        "stackProbe": match_probe(args.arch, symbols, binary, assemble_probe(args.arch, root, work)),
         "zigSourceCommit": pins["zigSourceCommit"],
         "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
         "runtimeSourceCandidates": pins["runtimeSourceCandidates"],
