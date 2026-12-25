@@ -25,6 +25,30 @@ class DataTests(unittest.TestCase):
             run.assert_called_once()
             self.assertTrue(run.call_args.kwargs["stdin"].closed)
 
+    def test_glibc_startup_exceptions_in_packaged_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for arch in ("x86_64", "aarch64"):
+            for name in ("start.S", "crti.S", "crtn.S"):
+                path = f"glibc-2.39/sysdeps/{arch}/{name}"
+                with self.subTest(source=path):
+                    marker = f"===== {path} =====\n".encode()
+                    self.assertEqual(corpus.count(marker), 1)
+                    self.assertIn(path, audit.GLIBC_SINGLE_NOTICES)
+                    notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                    self.assertEqual(audit.glibc_notice(notice), notice)
+                    self.assertIn(b"special exception", notice)
+
+    def test_static_startup_credit_in_packaged_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        path = "gcc-13.3.0/libgcc/crtstuff.c"
+        marker = f"===== {path} =====\n".encode()
+        self.assertEqual(corpus.count(marker), 1)
+        self.assertIn(path, audit.GCC_RUNTIME_SOURCES)
+        notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+        self.assertEqual(audit.libgcc_notice(notice), notice)
+        self.assertIn(b"Contributed by Ron Guilmette", notice)
+        self.assertIn(b"GCC Runtime Library Exception, version\n3.1", notice)
+
     def test_regex_and_time_credits_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         regex = ("regex.c", "regcomp.c", "regexec.c", "regex_internal.c", "regex_internal.h")
