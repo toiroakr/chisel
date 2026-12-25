@@ -19,8 +19,8 @@ const inventories = {
   "Manyan Windows": "2544c981aed6c3a03baca7b43af8894c11f77efc12636bc3d71bed7de6d1cda1",
   "Z3 Windows": "6cfd21ff46fee3a0cac977b217313727f042b8cfed7c1bc8d6ea09eab06b84ef",
   "Z3 Unix": "5dca28278a4292a2b7ca6f0327950801220e709fc7176bac33bbeba1a3952c91",
-  "Z3 Linux x64": "0b27dd0cbd8c78939078095eabf1e7fc7e0b857b2f2d1c0d9e052e5b9b10dadf",
-  "Z3 Linux ARM64": "90326a04a6094bf35aa9abf37a7b4bc8a30216ece9da6e3fa8c38c84daf8940d",
+  "Z3 Linux x64": "7304bb8d2d9900f101e3f6586355a8f9b3723e4a5bc7b0a6fa6b69e89630c22f",
+  "Z3 Linux ARM64": "c333ddaf0dcb5451b0961a690e87c9f97702bb1f5a6a20947d88d823b982e977",
 };
 export function reviewedNotices(target: keyof typeof inventories, pins: readonly NoticePin[]): readonly NoticePin[] {
   // Snapshot the selected rows before any asynchronous cache or network work.

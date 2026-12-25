@@ -3,7 +3,7 @@
 The upstream Z3 5.5.0 Linux ARM64 wheel includes a CLI with SHA-256
 `61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a`.
 The [supplement](../licenses/z3-linux-arm64-runtime.txt) preserves the
-leading comments of five source files and three accompanying license files.
+leading comments of eight source files and three accompanying license files.
 The executable contains matching code even though it also imports shared
 libraries. Chisel retrieves the CLI from the upstream wheel.
 
@@ -42,6 +42,32 @@ The seven function ranges also match DWARF compilation units. This is a
 comparison against a candidate archive. It cannot identify the precise
 upstream build or establish complete runtime or exception coverage.
 
+## Startup sections
+
+Four symbols in the linked CLI have zero size: `deregister_tm_clones`,
+`register_tm_clones`, `__do_global_dtors_aux` and `frame_dummy`.
+Use the full executable section of the comparison object rather than
+inferring a function length from adjacent labels. Check each symbol
+address against its object offset. Verify the ELF section and load
+segment both map the range to the same file bytes.
+
+| Object | Section | Address | Bytes | Relocations |
+| --- | --- | --- | ---: | ---: |
+| crtbegin.o | .text | 0x4a43a0 | 164 | 15 |
+| crti.o | .text | 0x4a4384 | 20 | 3 |
+| crti.o | .init | 0x412e00 | 16 | 1 |
+| crtn.o | .init | 0x412e10 | 8 | 0 |
+| crti.o | .fini | 0x157519c | 12 | 0 |
+| crtn.o | .fini | 0x15751a8 | 8 | 0 |
+
+Use `crtbegin.o` from the libgcc directory and `crti.o` and `crtn.o`
+from the startup directory above. Resolve the empty clone table to
+`__TMC_END__`, BSS to `completed.0` and the local call to `call_weak_fn`.
+Use the GOT slots for the ITM and profiling hooks, and the PLT stub
+for the branch to `__gmon_start__`. The 19 relocations reproduced
+228 additional bytes, including all of .init and .fini. This comparison
+is separate from the seven function ranges in the signed observation.
+
 ## Source references
 
 The [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/13.3.rel1/release_notes.md)
@@ -49,11 +75,12 @@ identify the following comparison sources.
 
 - [glibc](https://github.com/bminor/glibc/tree/c8cb4d2b86ece572793e31a3422ea29e88d77df5):
   `csu/static-reloc.c`, `sysdeps/aarch64/start.S`,
-  `sysdeps/pthread/pthread_atfork.c` and `COPYING.LIB`.
-  Only the latter two source headers contain the additional linking text.
+  `sysdeps/pthread/pthread_atfork.c`, `sysdeps/aarch64/crti.S`,
+  `sysdeps/aarch64/crtn.S` and `COPYING.LIB`.
+  All these source headers except `csu/static-reloc.c` contain additional linking text.
 - [GCC](https://github.com/gcc-mirror/gcc/tree/7da2f895bd3294cc3f6bd202c73bce78d71c73bf):
   `libgcc/config/aarch64/lse-init.c`, `libgcc/config/aarch64/lse.S`,
-  `COPYING3` and `COPYING.RUNTIME`.
+  `libgcc/crtstuff.c`, `COPYING3` and `COPYING.RUNTIME`.
 
 The comparison applies to the specific ARM64 executable above. The x64
 wheel and the Windows candidates require their own evidence.

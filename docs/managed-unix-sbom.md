@@ -38,12 +38,12 @@ the matching packaged copy. Keep the verified executable and upstream
 `LICENSE`.
 
 For Linux ARM64, the Z3 downloader also checks the cached supplement
-`z3-linux-arm64-runtime-bf7bb932455e.txt`. Its digest appears in
+`z3-linux-arm64-runtime-78e2af021af1.txt`. Its digest appears in
 `cachedRuntimeNotices`. The [source comparison](z3-linux-arm64-notices.md)
 explains the selection and limitations. The same offline migration and
 manual recovery procedure applies to this file.
 
-On Linux x64 the downloader checks `z3-linux-x64-runtime-f5cb3d8e48ec.txt`
+On Linux x64 the downloader checks `z3-linux-x64-runtime-f3030847f290.txt`
 using the same procedure. See the [x64 comparison](z3-linux-x64-notices.md)
 for the source headers and relocation checks.
 

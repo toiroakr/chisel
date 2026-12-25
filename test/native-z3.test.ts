@@ -89,8 +89,8 @@ describe("managed native Z3", () => {
     } finally { await rm(cache, { recursive: true, force: true }); }
   });
   it.each([
-    ["linux-arm64", "linux-x64", "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41"],
-    ["linux-x64", "linux-arm64", "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5"],
+    ["linux-arm64", "linux-x64", "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158"],
+    ["linux-x64", "linux-arm64", "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"],
   ])("installs the %s runtime notice and repairs it offline without touching the CLI", async (targetKey, otherKey, digest) => {
     const { target, binary, archive } = fixture();
     const cache = await mkdtemp(join(tmpdir(), "chisel-z3-linux-"));

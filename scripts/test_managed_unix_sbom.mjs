@@ -35,23 +35,32 @@ const z3Notices = {
 const linuxArmZ3Notices = {
   ...z3Notices,
   cachedRuntimeNotices: {
-    "z3-linux-arm64-runtime-bf7bb932455e.txt": "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41",
+    "z3-linux-arm64-runtime-78e2af021af1.txt": "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158",
   },
   packagedNoticeSha256: {
     ...z3Notices.packagedNoticeSha256,
-    "licenses/z3-linux-arm64-runtime.txt": "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41",
+    "licenses/z3-linux-arm64-runtime.txt": "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158",
   },
 };
 const linuxX64Z3Notices = {
   ...z3Notices,
   cachedRuntimeNotices: {
-    "z3-linux-x64-runtime-f5cb3d8e48ec.txt": "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5",
+    "z3-linux-x64-runtime-f3030847f290.txt": "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731",
   },
   packagedNoticeSha256: {
     ...z3Notices.packagedNoticeSha256,
-    "licenses/z3-linux-x64-runtime.txt": "f5cb3d8e48ec0fbf948e6d89352c661e341b94db43e04a1d0d487ace9b7aafe5",
+    "licenses/z3-linux-x64-runtime.txt": "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731",
   },
 };
+
+test("Linux Z3 supplements include the startup code notices for each architecture", async () => {
+  for (const [arch, sysdeps] of [["arm64", "aarch64"], ["x64", "x86_64"]]) {
+    const text = await readFile(new URL(`../licenses/z3-linux-${arch}-runtime.txt`, import.meta.url), "utf8");
+    for (const source of [`glibc sysdeps/${sysdeps}/crti.S`, `glibc sysdeps/${sysdeps}/crtn.S`, "GCC libgcc/crtstuff.c"]) {
+      assert.equal(text.split(`===== ${source} =====`).length, 2);
+    }
+  }
+});
 
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
   for (const [solver, platform, expected, source, arch = "x64", extra = "manyan-linux-runtime.txt"] of [

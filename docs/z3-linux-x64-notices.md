@@ -36,11 +36,36 @@ For the three relaxed REX_GOTPCRELX loads in `_start`, encode the
 immediate moves of the resolved fini, init and main addresses into the
 same registers. All 225 bytes matched without masking any fields.
 
+## Startup sections
+
+Use the 64-bit `crtbegin.o` from the
+[GCC 14 toolset RPM](https://repo.almalinux.org/almalinux/8/AppStream/x86_64/os/Packages/gcc-toolset-14-gcc-14.2.1-11.el8_10.x86_64.rpm)
+with SHA-256 `336def96706bc74cfacb9866a9f7d8dbafc479983ff261cba745800ad4216a58`.
+Use `usr/lib64/crti.o` and `usr/lib64/crtn.o` from glibc-devel above.
+
+| Object | Section | Address | Bytes | Relocations |
+| --- | --- | --- | ---: | ---: |
+| crtbegin.o | .text | 0x69f800 | 166 | 8 |
+| crti.o | .init | 0x417000 | 22 | 1 |
+| crtn.o | .init | 0x417016 | 5 | 0 |
+| crti.o | .fini | 0x19cc960 | 8 | 0 |
+| crtn.o | .fini | 0x19cc968 | 5 | 0 |
+
+Compare the complete executable sections. In `crtbegin.o` verify the
+offsets of `deregister_tm_clones`, `register_tm_clones`,
+`__do_global_dtors_aux` and `frame_dummy` against the linked addresses.
+Their symbol sizes are zero. Resolve the empty clone table to
+`__TMC_END__` and BSS to `completed.0`. Use the GOT slots for the ITM
+and profiling hooks. Apply each PC-relative relocation with its recorded
+addend. All 206 additional bytes match, including all of .init and .fini.
+These section comparisons leave the signed function inventory unchanged.
+
 ## Scope of the supplement
 
-The [supplement](../licenses/z3-linux-x64-runtime.txt) preserves five
+The [supplement](../licenses/z3-linux-x64-runtime.txt) preserves seven
 glibc headers including both the init-array wrapper and its included
-source. It also preserves the GCC distribution patch's nonshared wrapper
+source, plus `sysdeps/x86_64/crti.S` and `sysdeps/x86_64/crtn.S`.
+It also preserves the `libgcc/crtstuff.c` header, the distribution patch's nonshared wrapper
 and the included libsupc++ header from `eh_call.cc`, plus COPYING.LIB,
 COPYING3 and COPYING.RUNTIME. The comparison supports carrying these
 notices. It cannot uniquely establish original source versions, complete
