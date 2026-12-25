@@ -194,6 +194,49 @@ class AuditTests(unittest.TestCase):
         struct.pack_into("<I", data, 1280, 5)
         return data
 
+    def test_object_sections_include_entries_without_unwind_metadata(self):
+        image = self.unwind_image("arm64", [])
+        image[520:528] = b"abcdefgh"
+        rows = [["crt2.obj", name, 1, ".text", n, 4096+n, 512+n]
+                for name, n in [("a", 8), ("alias", 8), ("inside", 12)]]
+        rows.append(["c++:foo.obj", "other", 1, ".text", 16, 4112, 528])
+        table = """Address  Size     Align Out     In      Symbol
+00001000 00000014  4096 .text
+00001000 00000008     4         src/file.cpp.obj:(.text)
+00001008 00000000     4         /dir/crt2.obj:(.text)
+00001008 00000008     4         /dir/crt2.obj:(.text$a)
+00001008 00000000     0                 a
+00001010 00000004     4         foo.obj:(.text)
+00002000 00000004  4096 .pdata
+00002000 00000004     4         foo.obj:(.pdata)
+"""
+        def collect(text, selected=("c++:foo.obj",), data=image):
+            return audit.runtime_input_sections(data, selected, rows, text, ["/dir/crt2.obj", "src/file.cpp.obj"])
+
+        sections = collect(table)
+        self.assertEqual(len(sections), 2)
+        self.assertEqual(sections[0], {
+            "member": "crt2.obj", "section": ".text$a", "rva": 4104, "bytes": 8, "offset": 520,
+            "sha256": hashlib.sha256(b"abcdefgh").hexdigest(),
+            "labels": [[4104, "a"], [4104, "alias"], [4108, "inside"]]})
+        self.assertEqual(sections[1]["labels"], [[4112, "other"]])
+        for changed in (table.replace("foo.obj", "bar.obj"), table.replace("foo.obj", "crt2.obj"),
+                        table.replace("foo.obj", "src/other/foo.obj"),
+                        table.replace("/dir/crt2.obj", "/other/crt2.obj"),
+                        table.replace("src/file.cpp.obj:(.text)", "foo.obj:(.text"),
+                        table.replace("src/file.cpp.obj", "unknown.obj"),
+                        table.replace("00001010 00000004", "0000100c 00000008"),
+                        table.replace("00001008 00000008", "00001008 00000004"),
+                        table.replace("00001010 00000004", "00001010 00000200"),
+                        table.replace("00001010 00000004", "00001010 00000000"),
+                        table.replace("00001008 00000008", "00001004 0000000c")):
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                collect(changed)
+        with self.assertRaises(RuntimeError):
+            collect(table, ["c++:foo.obj", "other:foo.obj"])
+        with self.assertRaises(RuntimeError):
+            collect(table, data=image[:526])
+
     def test_unwind_intervals_match_exact_starts_and_hash_aliases_once(self):
         image = self.unwind_image("x64", [4096, 4112, 8448, 4112, 4116, 8448])
         rows = [["crt2.obj", name, 1, ".text", n, 4096+n, 512+n]
@@ -344,14 +387,15 @@ class AuditTests(unittest.TestCase):
 
     def test_replay_only_changes_outputs_and_diagnostics(self):
         args, objects, libs = audit.link_arguments(driver(), "x64", pathlib.Path("/tmp/link.map"))
-        self.assertEqual(args[:5], ["/verbose", "/map:/tmp/link.map", "-MACHINE:X64",
+        self.assertEqual(args[:6], ["/verbose", "/map:/tmp/link.map", "/lldmap:/tmp/link.lldmap",
+                                    "-MACHINE:X64",
                                     "-OUT:audit-relink.exe", "-IMPLIB:audit-relink.lib"])
         self.assertEqual(len(objects), 905)
         self.assertEqual(set(libs), REVIEWED_LIBRARIES)
         self.assertEqual(audit.EXPECTED_LIBRARIES, REVIEWED_LIBRARIES)
         self.assertEqual(len(libs), 32)
-        self.assertEqual(args[15:], objects + libs)
-        self.assertEqual(args[5:15], ["-lldmingw", "-ERRORLIMIT:0", "-NOLOGO", "-VERSION:0.0",
+        self.assertEqual(args[16:], objects + libs)
+        self.assertEqual(args[6:16], ["-lldmingw", "-ERRORLIMIT:0", "-NOLOGO", "-VERSION:0.0",
                          "-MLLVM:-float-abi=hard", "-STACK:8388608", "-BASE:5368709120",
                          "-BUILD-ID:NO", "-BREPRO", "-ALTERNATENAME:__image_base__=__ImageBase"])
 

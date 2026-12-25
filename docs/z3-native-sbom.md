@@ -144,6 +144,28 @@ The unwind counts above are subsets of the existing runtime ranges. A matching n
 cannot distinguish inlined dependencies or prove attribution of every
 byte to a particular source file. The publication gate remains in place.
 
+### Executable input sections
+
+The exact and combined replays also request `/lldmap` from the same Zig
+0.15.2 linker invocation. The ordinary `/map` groups adjacent input
+sections with the same name. A single `.text` entry can span multiple
+objects. Exception records also omit some leaf routines.
+
+`link.lldmap` preserves the input layout. For the selected implementation
+objects and `crt2.obj`, `runtime-input-sections.json` records each observed
+nonempty text contribution, its RVA, file offset, length and SHA-256 of
+the bytes in the pinned executable. The checker requires every reviewed
+runtime text label to land inside a contribution from its own object at
+the same file offset. Multiple labels can share one range. Ambiguous
+member names, overlapping contributions and non-executable or unbacked
+intervals fail the replay.
+
+`observed-link.json` binds the raw map and the canonical JSON records.
+The combined experiment includes both files in its unsigned SPDX replay
+digests. These are input section boundaries. They can include padding,
+several functions or inlined code. The observations leave exclusive source
+attribution, data outside text sections and redistribution permission open.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in
