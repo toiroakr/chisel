@@ -409,7 +409,16 @@ def verify_archive(document, tarball):
     metadata.update(name=NAME, versionInfo=version)
     if any(root.get(key) != value for key, value in metadata.items()) or root.get("filesAnalyzed") is not True:
         raise ValueError("SPDX package differs from the tarball")
-    links = [r for r in document["relationships"] if r["relationshipType"] in ("DESCRIBES", "CONTAINS")]
+    if any("hasFiles" in p for p in document["packages"]):
+        raise ValueError("Unexpected alternate file inventory")
+    links = []
+    for relation in document["relationships"]:
+        kind = relation["relationshipType"]
+        if kind in ("DESCRIBES", "CONTAINS"):
+            links.append(relation)
+        elif (kind not in ("DEPENDENCY_OF", "OPTIONAL_DEPENDENCY_OF", "PREREQUISITE_FOR") or
+              relation["spdxElementId"] not in ids or relation["relatedSpdxElement"] not in ids):
+            raise ValueError("Unexpected relationship in archive inventory")
     describes = {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": root_id}
     if document["files"] != entries or links != [describes, *contains]:
         raise ValueError("SPDX inventory differs from tarball files")

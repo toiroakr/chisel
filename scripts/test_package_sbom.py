@@ -363,6 +363,13 @@ class TestPackageSbom(unittest.TestCase):
                 lambda d: d["files"][0].update(fileName="./package/other"),
                 lambda d: d["files"][0]["checksums"][1].update(checksumValue="0" * 64),
                 lambda d: d["relationships"].pop(),
+                lambda d: d["packages"][1].update(hasFiles=["SPDXRef-ChiselFile-0"]),
+                lambda d: d["relationships"].append({"relationshipType": "CONTAINED_BY",
+                    "spdxElementId": "SPDXRef-ChiselFile-0", "relatedSpdxElement": "SPDXRef-dep"}),
+                lambda d: d["relationships"].append({"relationshipType": "DESCRIBED_BY",
+                    "spdxElementId": "SPDXRef-dep", "relatedSpdxElement": "SPDXRef-DOCUMENT"}),
+                lambda d: d["relationships"].append({"relationshipType": "DEPENDENCY_OF",
+                    "spdxElementId": "SPDXRef-ChiselFile-0", "relatedSpdxElement": "SPDXRef-dep"}),
             ]:
                 wrong = copy.deepcopy(doc)
                 mutate(wrong)
