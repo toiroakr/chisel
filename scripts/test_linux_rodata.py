@@ -38,6 +38,26 @@ class DataTests(unittest.TestCase):
                     self.assertEqual(audit.glibc_notice(notice), notice)
                     self.assertIn(b"special exception", notice)
 
+    def test_arm64_soft_float_credits_and_distinct_linking_terms(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        machine = "gcc-13.3.0/libgcc/config/aarch64/sfp-machine.h"
+        self.assertIn(machine, audit.GCC_RUNTIME_SOURCES)
+        self.assertEqual(len(audit.SOFT_FP_SOURCES), 12)
+        for path in audit.SOFT_FP_SOURCES | {machine}:
+            with self.subTest(path=path):
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                if path == machine:
+                    self.assertEqual(audit.libgcc_notice(notice), notice)
+                    self.assertIn(b"Contributed by ARM Ltd.", notice)
+                else:
+                    self.assertEqual(audit.soft_fp_notice(notice), notice)
+                    with self.assertRaises(ValueError):
+                        audit.soft_fp_notice(notice.replace(b"permission to link", b""))
+                    with self.assertRaises(ValueError):
+                        audit.libgcc_notice(notice)
+
     def test_static_startup_credit_in_packaged_corpus(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         path = "gcc-13.3.0/libgcc/crtstuff.c"

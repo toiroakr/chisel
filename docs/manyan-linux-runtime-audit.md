@@ -107,7 +107,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 66 sections cover the following sources.
+their originating payloads. The 79 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
@@ -117,7 +117,8 @@ their originating payloads. The 66 sections cover the following sources.
 - Seven glibc network source headers, including their additional terms
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
-- Nine GCC runtime copyright comments listed below
+- Ten GCC runtime comments referencing the GCC Runtime Library Exception
+- Twelve GCC source and header comments with file-specific linking permissions
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
 
@@ -296,6 +297,33 @@ credits and the reference to the GCC Runtime Library Exception. The union
 is shipped on both architectures. The nine records supplement the full
 license texts. This mapping does not establish all retained sources or
 whether a particular compilation qualifies for an exception.
+
+### ARM64 software floating-point comparisons
+
+The [ARM64 branch report](https://github.com/toiroakr/chisel/actions/runs/51799643448/artifacts/17853529390)
+matches four members of the Ubuntu comparison archive `libgcc.a`.
+Each has one direct call to `__sfp_handle_exceptions`. The offsets below
+are relative to the start of the matched function.
+
+| Member | Linked symbols | Call offset |
+| --- | --- | ---: |
+| `addtf3.o` | `__addtf3` | 644 |
+| `letf2.o` | `__letf2`, `__lttf2` | 304 |
+| `multf3.o` | `__multf3` | 1500 |
+| `unordtf2.o` | `__unordtf2` | 200 |
+
+In GCC 13.3.0, `libgcc/config/aarch64/t-softfp` selects TF mode.
+The corresponding four C files in `libgcc/soft-fp` include `soft-fp.h`
+and `quad.h`. The alias in `letf2.c` accounts for the shared address.
+The supplement includes all four source comments, both headers,
+`op-1.h`, `op-2.h`, `op-4.h`, `op-8.h`, `op-common.h` and
+`include/longlong.h`. These twelve comments each contain a specific
+linking permission and retain other restrictions. The target header
+`libgcc/config/aarch64/sfp-machine.h` credits ARM Ltd., refers to the
+GCC Runtime Library Exception and calls the helper above. The audit
+preserves these texts separately on both platforms. This conservative
+set does not establish which conditional macros contributed bytes or
+whether particular permissions apply to the upstream build.
 
 ### Static startup code outside the archives
 

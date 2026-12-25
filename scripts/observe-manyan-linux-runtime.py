@@ -319,8 +319,17 @@ GCC_RUNTIME_SOURCES = {
     "gcc-13.3.0/libgcc/" + name for name in (
         "crtstuff.c", "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
         "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
+        "config/aarch64/sfp-machine.h",
     )
 }
+
+
+SOFT_FP_SOURCES = {
+    "gcc-13.3.0/libgcc/soft-fp/" + name for name in (
+        "addtf3.c", "letf2.c", "multf3.c", "unordtf2.c", "soft-fp.h", "quad.h",
+        "op-1.h", "op-2.h", "op-4.h", "op-8.h", "op-common.h",
+    )
+} | {"gcc-13.3.0/include/longlong.h"}
 
 
 GLIBC_SINGLE_NOTICES = {
@@ -393,6 +402,15 @@ def glibc_notice(data):
     return text
 
 
+def soft_fp_notice(data):
+    body, end, _ = data.partition(b"*/")
+    if (not body.startswith(b"/*") or not end or b"Copyright (C)" not in body
+            or b"GNU Lesser General Public" not in body
+            or b"permission to link the compiled version of this file" not in body):
+        raise ValueError("Missing GCC soft-fp copyright or linking permission")
+    return body + end
+
+
 def libgcc_notice(data):
     rest = data.lstrip()
     while rest.startswith(b"/*"):
@@ -462,9 +480,11 @@ def source_notices(package, name, data):
     if name == "gcc-13_13.3.0.orig.tar.gz":
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
-        files = notice_files(gcc, GCC_RUNTIME_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        files = notice_files(gcc, GCC_RUNTIME_SOURCES | SOFT_FP_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
         for path in GCC_RUNTIME_SOURCES:
             files[path] = libgcc_notice(files[path])
+        for path in SOFT_FP_SOURCES:
+            files[path] = soft_fp_notice(files[path])
         return files
     return {}
 
@@ -509,7 +529,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 66 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 79 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
