@@ -1,5 +1,17 @@
 # @toiroakr/chisel
 
+## 0.9.8
+
+### Patch Changes
+
+- bede104: Preserve the GNU Toolchain Authors credits and glibc stream I/O exception text in the Linux Manyan notices distributed with Chisel and cached beside the executable.
+- 92922b4: Preserve GCC and glibc static startup notices in the Linux Manyan notices shipped with Chisel and cached beside the executable.
+- f1fa047: Include glibc regular expression and time conversion credits in the Linux Manyan notices shipped with Chisel and saved beside the executable.
+- 1bf80d6: Include the full upstream winpthreads COPYING file alongside the existing Windows Z3 candidate notices. Windows Z3 distribution remains disabled.
+- bc3ce6d: List both Rust-derived math ports in the Windows Z3 candidate notices. Windows Z3 distribution remains disabled.
+- 6973eb6: Include selected glibc and GCC runtime notices next to the managed Z3 executable on Linux ARM64. Verified existing caches can acquire the supplement offline without replacing the executable.
+- 6973eb6: Include supplementary runtime notices for the Linux x64 Z3 executable and restore them in existing managed caches offline.
+
 ## 0.9.7
 
 ### Patch Changes
