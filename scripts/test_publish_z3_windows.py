@@ -95,6 +95,33 @@ class PublicationWorkflowTests(unittest.TestCase):
         self.assertEqual(actual, expected | {"licenses/README.md"})
         self.assertIn("      - src/z3-notices.json\n", push + "\n")
 
+    def test_main_push_refreshes_candidate_for_build_and_verification_inputs(self):
+        root = pathlib.Path(__file__).parents[1]
+        workflow = (root / ".github/workflows/publish-z3-windows.yml").read_text()
+        push = workflow.split("\n  push:\n", 1)[1].split("\n\n", 1)[0]
+        paths = set(re.findall(r"^      - (\S+)", push, re.MULTILINE))
+        jobs = workflow.split("\njobs:\n", 1)[1]
+        direct = set(re.findall(r"\b(?:scripts|test)/[\w./-]+", jobs))
+        direct.update(re.findall(r'node-version-file: "([^"]+)"', jobs))
+        expected = (direct - {"scripts/spdx/check.sh"}) | {
+            "examples/open-machine.spec.ts",
+            "src/cli.ts",
+            "src/index.ts",
+            "src/isolated.ts",
+            "src/native-notices.ts",
+            "src/smt-machine.ts",
+            "src/tla.ts",
+            "src/verification.ts",
+            "src/world.ts",
+            "src/z3-assets.json",
+            "src/z3-download.ts",
+            "scripts/spdx/**",
+            "scripts/windows_spdx.py",
+            "scripts/z3-link-audit-pins.json",
+            "docs/audit/windows-z3-observed-header-comments.json",
+        }
+        self.assertTrue(expected <= paths, sorted(expected - paths))
+
     def test_candidate_has_no_release_writer(self):
         path = pathlib.Path(__file__).parents[1] / ".github/workflows/publish-z3-windows.yml"
         workflow = path.read_text()
