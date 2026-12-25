@@ -220,9 +220,9 @@ def main():
         results = load_unique_json(args.verification.read_text())
         doc = load_unique_json(args.spdx.read_text())
         version = BUILD.VERSION
-        pins = [(f"z3-{version}-windows-{arch}.exe", size, digest)
+        pins = [(arch, f"z3-{version}-windows-{arch}.exe", size, digest)
                 for arch, (size, digest) in BUILD.PINNED.items()]
-        verify_executable(results, doc, args.binary, version, pins, " candidate observed inventory")
+        verify_executable(results, doc, args.binary, version, pins, " candidate observed inventory", "z3-candidate/")
 
 
 if __name__ == "__main__":

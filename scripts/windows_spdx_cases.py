@@ -29,7 +29,7 @@ def check_executable(case, main, data, doc):
             check(doc, "other.exe")
         with case.subTest(case="unpinned"), case.assertRaises(ValueError):
             check(doc, content=data + b"x")
-        for field in ("name", "versionInfo", "checksums", "packageVerificationCode"):
+        for field in ("name", "versionInfo", "checksums", "packageVerificationCode", "packageFileName", "downloadLocation"):
             wrong = copy.deepcopy(doc)
             wrong["packages"][0][field] = "other"
             with case.subTest(field=field), case.assertRaises(ValueError):
@@ -42,7 +42,9 @@ def check_executable(case, main, data, doc):
         wrong = dict(doc, relationships=[r for r in doc["relationships"] if r["relationshipType"] != "CONTAINS"])
         with case.subTest(case="missing containment"), case.assertRaises(ValueError):
             check(wrong)
+        namespace = doc["documentNamespace"].replace("/x64/", "/arm64/")
         for field, value in (("name", "another.exe"), ("documentDescribes", []),
+                             ("snippets", [{"SPDXID": "SPDXRef-Binary"}]), ("documentNamespace", namespace),
                              ("packages", doc["packages"] * 2), ("files", doc["files"] * 2)):
             with case.subTest(field=field), case.assertRaises(ValueError):
                 check({**doc, field: value})

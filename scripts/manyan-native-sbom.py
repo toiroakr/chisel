@@ -315,9 +315,9 @@ def main():
         results = load_unique_json(args.verification.read_text())
         doc = load_unique_json(args.spdx.read_text())
         manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
-        pins = [(t["name"], t["size"], t["sha256"]) for t in manifest["targets"].values()]
+        pins = [(arch, t["name"], t["size"], t["sha256"]) for arch, t in manifest["targets"].items()]
         version = manifest["version"]
-        verify_executable(results, doc, args.binary, version, pins, " observed native inventory")
+        verify_executable(results, doc, args.binary, version, pins, " observed native inventory", "")
         return
     import manyan_link_audit as audit
     manifest = load_manifest((ROOT / "src/manyan-windows.json").read_text())
