@@ -96,7 +96,7 @@ class TestPackageSbom(unittest.TestCase):
     def inventory(self, full=None, lock=None):
         return sbom.spdx_document(self.full if full is None else full,
                                   self.lock if lock is None else lock, self.pkg, self.files,
-                                  b"tarball", "chisel.tgz", URL, COMMIT)
+                                  b"tarball", URL, COMMIT)
 
     def test_exact_registry(self):
         registry = {"name": "@toiroakr/chisel", "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
@@ -334,7 +334,7 @@ class TestPackageSbom(unittest.TestCase):
             package, files = sbom.inspect_tarball(subject)
             data = subject.read_bytes()
             filename = f"chisel-{VERSION}.tgz"
-            doc = sbom.spdx_document(self.full, self.lock, package, files, data, filename, URL, COMMIT)
+            doc = sbom.spdx_document(self.full, self.lock, package, files, data, URL, COMMIT)
             args = ["sbom", "verify-predicate", "--tarball", str(subject),
                     "--spdx", str(spdx), "--verification", str(verification)]
 
@@ -346,6 +346,11 @@ class TestPackageSbom(unittest.TestCase):
                 with patch.object(sys, "argv", args):
                     sbom.main()
 
+            for field in ("packages", "files", "relationships"):
+                wrong = copy.deepcopy(doc)
+                del wrong[field]
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check(wrong)
             check(doc)
             with self.subTest(name="other.tgz"), self.assertRaises(ValueError):
                 check(doc, "other.tgz")
@@ -363,6 +368,8 @@ class TestPackageSbom(unittest.TestCase):
                 lambda d: d["files"][0].update(fileName="./package/other"),
                 lambda d: d["files"][0]["checksums"][1].update(checksumValue="0" * 64),
                 lambda d: d["relationships"].pop(),
+                lambda d: d["relationships"].append({"relationshipType": "DEPENDENCY_OF",
+                    "spdxElementId": d["files"][0]["SPDXID"], "relatedSpdxElement": "SPDXRef-dep"}),
                 lambda d: d["packages"][1].update(hasFiles=["SPDXRef-ChiselFile-0"]),
                 lambda d: d["relationships"].append({"relationshipType": "CONTAINED_BY",
                     "spdxElementId": "SPDXRef-ChiselFile-0", "relatedSpdxElement": "SPDXRef-dep"}),
@@ -376,23 +383,27 @@ class TestPackageSbom(unittest.TestCase):
                 with self.subTest(document=mutate), self.assertRaises(ValueError):
                     check(wrong)
 
+    def test_registry_filename_is_independent_of_local_name(self):
+        root = self.inventory()["packages"][0]
+        self.assertEqual(root["packageFileName"], f"chisel-{VERSION}.tgz")
+
     def test_signed_predicate_binding(self):
         expected = self.inventory()
         subject_sha = hashlib.sha256(b"tarball").hexdigest()
         statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
-                     "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
+                     "subject": [{"name": f"chisel-{VERSION}.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
-        sbom.verify_predicate(result, expected, subject_sha, "chisel.tgz")
+        sbom.verify_predicate(result, expected, subject_sha, f"chisel-{VERSION}.tgz")
         for extra_digest in (subject_sha, "b" * 64):
             extra = {"name": "other.tgz", "digest": {"sha256": extra_digest}}
             mixed = {**statement, "subject": [*statement["subject"], extra]}
             with self.subTest(extra_digest=extra_digest), self.assertRaises(ValueError):
-                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha, "chisel.tgz")
+                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha, f"chisel-{VERSION}.tgz")
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
-                sbom.verify_predicate(wrong, expected, subject_sha, "chisel.tgz")
+                sbom.verify_predicate(wrong, expected, subject_sha, f"chisel-{VERSION}.tgz")
         for mutation in ("predicate", "type", "digest", "unverified", "empty"):
             actual = copy.deepcopy(result)
             actual_statement = actual[0]["verificationResult"]["statement"]
@@ -407,7 +418,7 @@ class TestPackageSbom(unittest.TestCase):
             else:
                 actual = []
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
-                sbom.verify_predicate(actual, expected, subject_sha, "chisel.tgz")
+                sbom.verify_predicate(actual, expected, subject_sha, f"chisel-{VERSION}.tgz")
 
     def test_notices_must_match_every_tagged_file(self):
         legacy = {

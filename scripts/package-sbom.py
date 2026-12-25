@@ -38,11 +38,15 @@ def matches_metadata(expected, actual):
         raise ValueError("Published package metadata differs from the verified source tag")
 
 
+def registry_filename(version):
+    return f"chisel-{version}.tgz"
+
+
 def verify_registry(registry, version, tarball):
     if registry.get("name") != NAME or registry.get("version") != version:
         raise ValueError("Wrong registry package identity")
     dist = registry["dist"]
-    expected_url = f"https://registry.npmjs.org/@toiroakr/chisel/-/chisel-{version}.tgz"
+    expected_url = f"https://registry.npmjs.org/@toiroakr/chisel/-/{registry_filename(version)}"
     if dist.get("tarball") != expected_url:
         raise ValueError("Unexpected registry tarball location")
     integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball).digest()).decode("ascii")
@@ -263,7 +267,7 @@ def runtime_edges(selected, packages):
     return edges
 
 
-def spdx_document(full, lock, package, files, tarball, filename, url, commit):
+def spdx_document(full, lock, package, files, tarball, url, commit):
     # npm sbom --omit=dev has omitted direct shared dependencies in observed
     # npm v11 output. Generate from the complete lock and require exact coverage
     # of every conservatively non-dev lock path, including optional platforms.
@@ -356,6 +360,7 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
         if observed[a, b] != kind and not (peer_optional and observed[a, b] == "DEPENDENCY_OF"):
             raise ValueError("Wrong runtime lock edge type in SPDX")
         relations.append({"spdxElementId": a, "relationshipType": kind, "relatedSpdxElement": b})
+    filename = registry_filename(package["version"])
     metadata, spdx_files, contains = archive_inventory(root_id, files, tarball, filename, url, ids)
     root.update(metadata)
     root["comment"] = ("Exact published tarball files; dependency packages describe a conservative "
@@ -394,15 +399,21 @@ def verify_archive(document, tarball):
     version = package.get("version")
     if package.get("name") != NAME or not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Unexpected tarball identity")
-    filename = f"chisel-{version}.tgz"
+    filename = registry_filename(version)
     url = f"https://registry.npmjs.org/@toiroakr/chisel/-/{filename}"
+    if not isinstance(document, dict) or document.get("SPDXID") != "SPDXRef-DOCUMENT":
+        raise ValueError("Invalid SPDX document")
+    for key in ("packages", "files", "relationships"):
+        if not isinstance(document.get(key), list) or not all(isinstance(row, dict) for row in document[key]):
+            raise ValueError(f"Missing or malformed SPDX {key}")
+    if not all(isinstance(p.get("SPDXID"), str) for p in document["packages"]):
+        raise ValueError("Missing SPDX package identifier")
     described = document.get("documentDescribes")
     if not isinstance(described, list) or len(described) != 1 or not isinstance(described[0], str):
         raise ValueError("Expected a single SPDX package")
     root_id = described[0]
     ids = {p["SPDXID"] for p in document["packages"]}
-    if (document["SPDXID"] != "SPDXRef-DOCUMENT" or "SPDXRef-DOCUMENT" in ids or
-            len(ids) != len(document["packages"])):
+    if "SPDXRef-DOCUMENT" in ids or len(ids) != len(document["packages"]):
         raise ValueError("Ambiguous SPDX identifiers")
     root, = [p for p in document["packages"] if p["SPDXID"] == root_id]
     metadata, entries, contains = archive_inventory(root_id, files, tarball, filename, url, ids)
@@ -413,6 +424,8 @@ def verify_archive(document, tarball):
         raise ValueError("Unexpected alternate file inventory")
     links = []
     for relation in document["relationships"]:
+        if not all(isinstance(relation.get(key), str) for key in ("spdxElementId", "relatedSpdxElement", "relationshipType")):
+            raise ValueError("Malformed SPDX relationship")
         kind = relation["relationshipType"]
         if kind in ("DESCRIBES", "CONTAINS"):
             links.append(relation)
@@ -480,7 +493,7 @@ def main():
             # Exercise the real lock graph on PRs without publishing a document.
             model = spdx_document(load_unique_json(args.check_lock_graph.read_text()),
                                   load_unique_json(pathlib.Path("package-lock.json").read_text()),
-                                  package, files, args.tarball.read_bytes(), args.tarball.name,
+                                  package, files, args.tarball.read_bytes(),
                                   "NOASSERTION", args.commit)
             print(f"Checked {len(model['packages'])} non-dev package entries against npm SPDX")
         return
@@ -526,7 +539,7 @@ def main():
     verify_notices(files, tagged_notices(args.commit), args.commit)
     document = spdx_document(load_unique_json(args.full_spdx.read_text()),
                              load_unique_json((args.source_dir / "package-lock.json").read_text()),
-                             package, files, tarball, args.tarball.name, url, args.commit)
+                             package, files, tarball, url, args.commit)
     args.out.write_text(json.dumps(document, indent=2) + "\n")
     print(f"Verified exact tarball SHA-256 {sha(tarball, 'sha256')}; {len(files)} files, "
           f"{len(document['packages'])} conservatively non-dev locked package entries")
