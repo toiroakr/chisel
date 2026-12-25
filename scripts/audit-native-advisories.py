@@ -21,6 +21,7 @@ SOURCE_COMMITS = {
     ("zig", "0.17.1"): "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe",
     ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
 }
+WASM_SDK_COMMIT = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
 LINUX_X64_WHEELS = {
     "0.17.1": "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
     "0.15.2": "806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130",
@@ -52,6 +53,19 @@ def pinned_requirements(path):
         raise ValueError(f"Unterminated build tool continuation: {path.name}")
 
 
+def check_pins(path, **expected):
+    module = ast.parse(path.read_text())
+    for name, pin in expected.items():
+        writes = [node for node in ast.walk(module)
+                  if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, (ast.Store, ast.Del))]
+        if len(writes) != 1 or not any(
+            isinstance(node, ast.Assign) and node.targets == writes
+            and isinstance(node.value, ast.Constant) and node.value.value == pin
+            for node in module.body
+        ):
+            raise ValueError(f"{path.name} {name} differs from the scanned pin")
+
+
 def identities(root):
     results = []
     def add(scope, name, query):
@@ -71,6 +85,10 @@ def identities(root):
     manyan = json.loads((root / "src/manyan-windows.json").read_text())
     package("runtime", "npm", "@soasme/manyan", manyan["version"])
     commit("runtime", "Manyan upstream", manyan["sourceCommit"])
+    check_pins(root / "scripts/observe-manyan-wasm.py",
+               REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
+    check_pins(root / "scripts/verify-manyan-wasm-attribution.py", SDK_REVISION=WASM_SDK_COMMIT)
+    commit("wasm-toolchain", "Emscripten upstream", WASM_SDK_COMMIT)
     z3 = json.loads((root / "src/z3-assets.json").read_text())
     # Read the distribution version from the exact pinned wheel URLs,
     # not a guessed equivalence between Z3's source and Python versions.
@@ -87,14 +105,7 @@ def identities(root):
         raise ValueError("Inconsistent Z3 wheel versions")
     package("runtime", "PyPI", "z3-solver", wheels.pop())
     commit("runtime", "Z3 upstream", SOURCE_COMMITS[("z3", z3["version"])])
-    builder = ast.parse((root / "scripts/build-z3-windows.py").read_text())
-    builder_versions = [
-        ast.literal_eval(node.value) for node in builder.body
-        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "VERSION"
-                                                for target in node.targets)
-    ]
-    if builder_versions != [z3["version"]]:
-        raise ValueError("Windows Z3 builder version differs from the scanned Z3 pin")
+    check_pins(root / "scripts/build-z3-windows.py", VERSION=z3["version"])
     for requirements, scope, required in (
         ("zig-requirements.txt", "build-tool", {"ziglang"}),
         ("z3-windows-build-requirements.txt", "build-tool", {"ziglang", "cmake", "ninja"}),
