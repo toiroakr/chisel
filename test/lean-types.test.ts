@@ -34,6 +34,12 @@ describe("c.check inside c.pipe", () => {
     expect(c.pipe(Order, rule).invariants).toStrictEqual([rule]);
   });
 
+  it("reads a field only some cases of a variants schema declare", () => {
+    const Shape = c.variants("k", { a: c.object({ n: c.int(), x: c.int() }), b: c.object({ n: c.int() }) });
+    const Checked = c.pipe(Shape, c.check(self => c.gt(self.x, 0)));
+    expect(Checked.parse({ k: "a", n: 1, x: 0 }).success).toBe(false);
+  });
+
   it("reads a field under an explicit type argument, piped or not", () => {
     const rule = c.check<c.Infer<typeof Order>>(self => c.eq(self.paid, true));
     expect(c.pipe(Order, rule).parse({ paid: false, count: 0, lines: [] }).success).toBe(false);
@@ -70,6 +76,22 @@ describe("c.choose nested in a model", () => {
       }),
     });
     expect(verify(implementation).status).toBe("verified");
+  });
+
+  it("takes a value of a type parameter as a branch", () => {
+    const pick = <T>(rule: c.Rule, yes: T, no: T) => c.choose(rule, yes, no);
+    const pickText = <T extends "x" | "y">(rule: c.Rule, yes: T) => c.choose(rule, yes, "x");
+    expect([pick, pickText]).toHaveLength(2);
+  });
+
+  it("refuses a chosen boolean field as a condition where nothing expects a type", () => {
+    expect(() => c.implement(behavior, {
+      model: r => {
+        const chosen = c.choose(c.eq(r.record, "none"), r.steps, false);
+        // @ts-expect-error a place in a branch is no condition
+        return { settle: "none", deploy: c.choose(c.not(chosen), true, false) };
+      },
+    })).toThrow(/must choose between conditions or booleans/);
   });
 
   it("refuses a branch the field does not take, however deep", () => {

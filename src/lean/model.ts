@@ -20,11 +20,12 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
+// Only added in front: where nothing expects a type these are skipped, and a branch holding a place stays no condition.
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: Template<Yes>, no: Template<No>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Template<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: Template<Yes>, no: Template<No>): Template<Yes | No>;
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;
 export function choose(given: boolean | Rule | Choice, yes: unknown, no: unknown): unknown {
   const condition = ruleOf(given);
   if (typeof condition === "boolean") return condition ? yes : no;
