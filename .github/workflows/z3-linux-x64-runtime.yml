@@ -1,0 +1,52 @@
+name: Linux x64 Z3 runtime audit
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/z3-linux-x64-runtime.yml
+      - scripts/z3_linux_x64.py
+      - scripts/test_z3_linux_x64.py
+      - src/z3-assets.json
+      - docs/z3-linux-x64-notices.md
+      - licenses/z3-linux-x64-runtime.txt
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: z3-linux-x64-runtime-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install archive and ELF readers
+        run: |
+          if ! command -v bsdtar >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libarchive-tools
+          fi
+          python3 -m venv "$RUNNER_TEMP/elf-audit"
+          printf '%s\n' 'pyelftools==0.32 --hash=sha256:013df952a006db5e138b1edf6d8a68ecc50630adbd0d83a2d41e7f846163d738' |
+            "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all --no-deps --require-hashes -r /dev/stdin
+      - name: Verify the exact CLI and compare the runtime objects
+        env:
+          Z3_AUDIT_INPUTS: ${{ runner.temp }}/z3-linux-x64
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python="$RUNNER_TEMP/elf-audit/bin/python"
+          "$python" scripts/z3_linux_x64.py "$Z3_AUDIT_INPUTS" --fetch > "$RUNNER_TEMP/ranges.json"
+          "$python" scripts/test_z3_linux_x64.py -v
+          jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ranges.json" > "$RUNNER_TEMP/z3-linux-x64.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: z3-linux-x64-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/z3-linux-x64.json
+          if-no-files-found: error
