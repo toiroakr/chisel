@@ -48,7 +48,7 @@ def runtime_ranges(binary, arch, members, link_map):
     return pe_runtime.runtime_ranges(binary, arch, rows)
 
 
-def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, fingerprint):
+def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, fingerprint, lld_map):
     import manyan_zig_text
 
     expected = {name: item["trigger"] for name, item in inventory["targets"][arch].items()}
@@ -56,6 +56,8 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
     if (evidence.get("binarySha256") != digest(binary)
             or evidence.get("traceSha256") != digest(trace)
             or evidence.get("mapSha256") != digest(link_map)
+            or evidence.get("lldMapSha256") != digest(lld_map)
+            or evidence.get("initializedData") != inventory["initializedData"][arch]
             or evidence.get("selectedStaticMembers") != expected
             or parse(trace.decode()) != expected
             or evidence.get("gdtoa") != inventory["gdtoa"][arch]
@@ -68,6 +70,8 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
     _, rows = manyan_zig_text.mingw_rows(binary, arch, link_map.decode(), expected)
     manyan_zig_text.verify_mingw(binary, rows, evidence["mingwText"])
     manyan_zig_text.verify_gdtoa(binary, rows, evidence["gdtoa"])
+    if manyan_zig_text.initialized_data(binary, lld_map) != inventory["initializedData"][arch]:
+        raise ValueError("Initialized data differs from the reviewed input sections")
     summary, _ = runtime_ranges(binary, arch, expected, link_map.decode())
     if summary != inventory["runtimeRanges"][arch]:
         raise ValueError("Unwind intervals differ from the reviewed runtime evidence")
@@ -205,6 +209,7 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
     mingw_summary = inventory["mingwMap"][arch]
     ranges = inventory["runtimeRanges"][arch]
     audit = {"gdtoa": evidence["gdtoa"], "mingwText": evidence["mingwText"], "headerSupplement": supplement,
+             "initializedData": evidence["initializedData"], "lldMapSha256": evidence["lldMapSha256"],
              "mingwMap": mingw_summary, "runtimeRanges": ranges,
              "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
     identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary, "runtimeRanges": ranges},
@@ -344,7 +349,8 @@ def main():
             path = replica / arch
             evidence = load_unique_json((path / "selected.json").read_text())
             verify_observed(arch, data, inv, evidence, (path / "link.trace").read_bytes(),
-                            (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint)
+                            (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint,
+                            (path / "link.lldmap").read_bytes())
             verified.append(evidence)
         if args.audit_a.resolve() == args.audit_b.resolve():
             raise ValueError("Independent audit replica directories required")
@@ -359,7 +365,8 @@ def main():
         else:
             created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = document(arch, data, manifest, inv, verified[0], args.commit, created)
-        result["comment"] += " Independent replica B: " + json.dumps({"traceSha256": verified[1]["traceSha256"], "mapSha256": verified[1]["mapSha256"]}, sort_keys=True)
+        result["comment"] += " Independent replica B: " + json.dumps({
+            key: verified[1][key] for key in ("traceSha256", "mapSha256", "lldMapSha256")}, sort_keys=True)
         result["comment"] += " Build identities: " + json.dumps(identities, sort_keys=True)
         if args.validated_dir is not None:
             require_validated_exact(validated, result)

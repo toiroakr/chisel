@@ -37,6 +37,30 @@ archive member was selected in the observed traces. Import libraries and the
 direct objects (including crt2) are not treated as selected static archive
 members.
 
+### Initialized data in the executable
+
+The relink also writes `link.lldmap`. For each nonempty `.rdata`, `.data`,
+`.CRT` and `.tls` input (including dollar-suffixed subsections), the build
+checks the object path against direct inputs or selected archive members.
+It distinguishes the selected gdtoa `misc.obj` by its object digest.
+The signing check reads the map again for each replica and hashes the
+file-backed bytes from the exact PE. The SPDX comment binds both raw
+map hashes and the reviewed `initializedData` summary.
+
+| Target | Objects | Contributions | .rdata bytes | .data bytes | .CRT bytes | .tls bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x64 | 30 | 118 | 192551 | 1206 | 80 | 16 |
+| ARM64 | 26 | 102 | 170669 | 1148 | 80 | 16 |
+
+To reproduce the summary digest, encode rows in map order as compact JSON
+arrays of object basename, input section name, RVA, length, file offset and
+lowercase SHA-256 of those bytes. Hash the outer array with SHA-256.
+Build paths vary between replicas and are excluded from this digest.
+The rows include application objects and may contain padding or constants
+from headers. They exclude zero-fill, unwind metadata and linker-generated
+content without a matching input. They cannot establish source-level
+attribution or determine redistribution obligations.
+
 Read the map and full link trace in the evidence directory. A selected object
 can still contain discarded sections. Absence of an archive member is not
 by itself evidence that no header-derived code/data was used. The

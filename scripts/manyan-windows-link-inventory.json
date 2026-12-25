@@ -1,4 +1,28 @@
 {
+  "initializedData": {
+    "arm64": {
+      "bytesBySection": {
+        ".CRT": 80,
+        ".data": 1148,
+        ".rdata": 170669,
+        ".tls": 16
+      },
+      "inputs": 26,
+      "sections": 102,
+      "sha256": "34f61a93e0050e23aead7beb0f4bc5b362ab975f53ba2bf99b241e414da7117e"
+    },
+    "x64": {
+      "bytesBySection": {
+        ".CRT": 80,
+        ".data": 1206,
+        ".rdata": 192551,
+        ".tls": 16
+      },
+      "inputs": 30,
+      "sections": 118,
+      "sha256": "04697b7c00d6883daf17221a82be4e4360f82ba95e53cd5a1f2bb6b5cbdcf6b3"
+    }
+  },
   "mingwMap": {
     "arm64": {
       "distinctRvas": 183,

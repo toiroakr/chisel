@@ -469,6 +469,8 @@ class LinkAuditTests(unittest.TestCase):
                     self.assertIn("-OUT:audit-relink.exe", cmd)
                     (cwd / "audit-relink.exe").write_bytes(replay)
                     (evidence / "link.map").write_bytes(link_map)
+                    self.assertIn("/lldmap:" + str(evidence / "link.lldmap"), cmd)
+                    (evidence / "link.lldmap").write_bytes(b"table")
                     return subprocess.CompletedProcess(cmd, 0, trace)
 
                 wheel = SimpleNamespace(submodule_search_locations=[str(root)])
@@ -479,6 +481,8 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(importlib.util, "find_spec", return_value=wheel),
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
+                      patch.object(audit.manyan_zig_text, "data_inputs", return_value={}),
+                      patch.object(audit.manyan_zig_text, "initialized_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "verify_math_tables") as math,
@@ -504,6 +508,8 @@ class LinkAuditTests(unittest.TestCase):
                 })
                 self.assertEqual(json.loads((evidence / "selected.json").read_text()), {
                     "binarySha256": hashlib.sha256(b"original").hexdigest(),
+                    "initializedData": audit.INVENTORY["initializedData"]["x64"],
+                    "lldMapSha256": hashlib.sha256(b"table").hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "selectedStaticMembers": members, "runtimeMapSymbols": runtime,
                     "gdtoa": audit.INVENTORY["gdtoa"]["x64"],
@@ -631,7 +637,7 @@ class LinkAuditTests(unittest.TestCase):
     def test_replay_preserves_original_args_except_output_and_audit_flags(self):
         driver = 'lld-link -BREPRO -OUT:manyan.exe "cache path/manyan.obj" cache/manyan-std.obj cache/crt2.obj libmingw32.lib'
         self.assertEqual(audit.relink_arguments(driver, "manyan.exe", "relink.exe", "/tmp/map"), [
-            "/verbose", "/map:/tmp/map", "-BREPRO", "-OUT:relink.exe", "cache path/manyan.obj",
+            "/verbose", "/map:/tmp/map", "/lldmap:/tmp/map.lldmap", "-BREPRO", "-OUT:relink.exe", "cache path/manyan.obj",
             "cache/manyan-std.obj", "cache/crt2.obj", "libmingw32.lib",
         ])
         for switch in ("-out:", "-oUt:"):

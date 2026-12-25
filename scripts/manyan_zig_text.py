@@ -8,7 +8,7 @@ import struct
 import pe_runtime
 
 
-def archive_members(data):
+def archive_members(data, *, full_paths=False):
     if data[:8] != b"!<arch>\n":
         raise ValueError("Expected a regular Zig COFF archive")
     pos = 8
@@ -21,7 +21,7 @@ def archive_members(data):
     offset = 0
     while offset < len(table):
         end = table.index(b"\0", offset)
-        name = table[offset:end].split(b"/")[-1]
+        name = table[offset:end] if full_paths else table[offset:end].split(b"/")[-1]
         if not name.endswith(b".obj"):
             raise ValueError("Invalid object path in Zig archive")
         names[b"/" + str(offset).encode()] = name.decode("ascii")
@@ -144,6 +144,57 @@ def archive(args, stem):
     if len(paths) != 1 or not paths[0].is_absolute():
         raise ValueError("Expected one runtime archive path")
     return paths[0].read_bytes()
+
+
+def data_inputs(args, selected, gdtoa):
+    direct = [arg for arg in args if arg.lower().endswith(".obj") and not arg.startswith("-")]
+    if sorted(Path(arg).name for arg in direct) != ["crt2.obj", "manyan-std.obj", "manyan.obj"]:
+        raise ValueError("Missing direct Manyan data input")
+    paths = {Path(arg).name: arg for arg in direct}
+    for stem in ("libmingw32", "zigc", "compiler_rt"):
+        for path, body in archive_members(archive(args, stem), full_paths=True):
+            name = Path(path).name
+            if f"{stem}.lib({name})" not in selected:
+                continue
+            if name == "misc.obj" and hashlib.sha256(body).hexdigest() != gdtoa["objectSha256"]:
+                continue
+            if name in paths:
+                raise ValueError("Ambiguous Manyan data input")
+            paths[name] = path
+    return paths
+
+
+def initialized_data(binary, table, paths=None):
+    locate = pe_runtime.interval_locator(binary)
+    seen = {}
+    rows = []
+    end = 0
+    totals = {}
+    for line in table.decode().splitlines():
+        if not any(tag in line for tag in (":(.rdata", ":(.data", ":(.CRT", ":(.tls")):
+            continue
+        match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(.+):\((\.(?:rdata|data|CRT|tls)(?:\$[^)]*)?)\)", line)
+        if not match or ":(" in match[3]:
+            raise ValueError("Malformed Manyan input section")
+        rva, size = int(match[1], 16), int(match[2], 16)
+        if not size:
+            continue
+        name = Path(match[3]).name
+        if seen.setdefault(name, match[3]) != match[3]:
+            raise ValueError("Conflicting paths for a Manyan data input")
+        if paths is not None and paths.get(name) != match[3]:
+            raise ValueError("Unexpected object contributing initialized data")
+        if rva < end:
+            raise ValueError("Overlapping Manyan data contributions")
+        end = rva + size
+        offset = locate(rva, size)
+        rows.append([name, match[4], rva, size, offset, hashlib.sha256(binary[offset:offset + size]).hexdigest()])
+        group = match[4].split("$", 1)[0]
+        totals[group] = totals.get(group, 0) + size
+    if not rows:
+        raise ValueError("Missing initialized data contributions")
+    return {"inputs": len(seen), "sections": len(rows), "bytesBySection": totals,
+            "sha256": pe_runtime.canonical_sha256(rows)}
 
 
 def observe(args, binary, arch, link_map):
