@@ -25,15 +25,13 @@ it("says on stderr which phase a long run is on, once it has gone on a while", a
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.every(line => /^chisel: \S+: (running the example rows|measuring branches and ways|checking fold rewrites|proving constructions|checking stops)$/.test(line))).toBe(true);
 });
-it("says the phase at the default interval when every is zero, negative or NaN, instead of every millisecond", async () => {
-  for (const every of [0, -5, Number.NaN]) {
-    const lines: string[] = [];
-    const result = await runIsolated(["check", fileURLToPath(new URL("../examples/verified.spec.ts", import.meta.url))], 30000, { after: 0, every, write: line => lines.push(line) });
-    expect(result.exitCode).toBe(0);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(new Set(lines).size).toBe(lines.length);
-  }
-});
+it.each([0, -5, Number.NaN])("reports phases at the default interval for every=%s", async every => {
+  const lines: string[] = [];
+  const result = await runIsolated(["check", fileURLToPath(new URL("../examples/verified.spec.ts", import.meta.url))], 30000, { after: 0, every, write: line => lines.push(line) });
+  expect(result.exitCode).toBe(0);
+  expect(lines.length).toBeGreaterThan(0);
+  expect(new Set(lines).size).toBe(lines.length);
+}, 15_000);
 it("says nothing of a run that ends before the first saying", async () => {
   const lines: string[] = [];
   const result = await runIsolated(["check", fileURLToPath(new URL("../examples/verified.spec.ts", import.meta.url))], 30000, { after: 60000, write: line => lines.push(line) });
