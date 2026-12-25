@@ -178,6 +178,51 @@ class CompilerRuntime(unittest.TestCase):
             self.report()
 
 
+class X64HalfTests(unittest.TestCase):
+    def setUp(self):
+        self.obj = bytearray(0x348de)
+        self.binary = bytearray(0x2100)
+        for off in (0x103bf + 0x1110, 0x348ce):
+            struct.pack_into("<dd", self.obj, off, 0.5, -0.5)
+        self.binary[:5840] = self.obj[0x103bf:0x103bf + 5840]
+        self.binary[0x1800:0x1810] = self.obj[0x348ce:]
+        struct.pack_into("<3si", self.binary, 0x2000 + 0x6c, b"\x48\x8d\x0d", 0x1800 - 0x2073)
+        member = "compiler_rt:compiler_rt_zcu.obj"
+        self.text = [{"member": member, "section": ".text$exp", "offset": 0x2000,
+                      "rva": 0x3000, "bytes": 378, "labels": [[0x3000, "exp"]]}]
+        self.data = [{"member": member, "section": ".rdata", "offset": 0, "rva": 0x1000,
+                      "bytes": 5840, "labels": []},
+                     {"member": member, "section": ".rdata", "offset": 0x1800, "rva": 0x2800,
+                      "bytes": 16, "labels": [[0x2800, "__unnamed_5"]]}]
+        self.pin = hashlib.sha256(self.obj).hexdigest()
+
+    def check(self):
+        with patch.object(audit, "X64_COMPILER_OBJECT_SHA256", self.pin):
+            return audit.x64_half_sites(self.binary, self.data, self.text, self.obj)
+
+    def test_mapped_copies_and_exp_reference(self):
+        result = self.check()
+        self.assertEqual((result["poolOffset"], result["expOffset"]), (0x1110, 0x1800))
+        for pos in (0, 0x1110, 0x1808, 0x206c, 0x206f):
+            self.binary[pos] ^= 1
+            with self.subTest(pos=pos), self.assertRaises(RuntimeError):
+                self.check()
+            self.binary[pos] ^= 1
+
+    def test_rejects_changed_object_or_attribution(self):
+        self.obj[0x2b9fd] ^= 1
+        with self.assertRaisesRegex(RuntimeError, "object"):
+            self.check()
+        self.obj[0x2b9fd] ^= 1
+        self.text.append({**self.text[0], "section": ".text$round"})
+        with self.assertRaisesRegex(RuntimeError, "round"):
+            self.check()
+        self.text.pop()
+        self.data[0]["member"] = "other"
+        with self.assertRaises(RuntimeError):
+            self.check()
+
+
 class CompilerDataTest(unittest.TestCase):
     def test_exact_arrays_require_the_reviewed_contribution(self):
         with tempfile.TemporaryDirectory() as tmp:

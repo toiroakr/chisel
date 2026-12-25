@@ -548,6 +548,41 @@ COMPILER_RT_MAP_SHA256 = {
 }
 
 
+X64_COMPILER_OBJECT_SHA256 = "6d772ddeacdc88bbf20f63395b69d9ed68643cb2b839a88d9673aa26e350793f"
+
+
+def x64_half_sites(binary, data, text, obj):
+    if hashlib.sha256(obj).hexdigest() != X64_COMPILER_OBJECT_SHA256:
+        raise RuntimeError("Unexpected x64 compiler runtime object")
+    member = "compiler_rt:compiler_rt_zcu.obj"
+    if any(s["member"] == member and s["section"] == ".text$round" for s in text):
+        raise RuntimeError("Unexpected mapped compiler runtime round section")
+
+    def unique(rows, section, size):
+        matches = [s for s in rows if s["member"] == member and s["section"] == section and s["bytes"] == size]
+        if len(matches) != 1 or matches[0]["offset"] is None:
+            raise RuntimeError("Unexpected x64 compiler runtime contribution: " + section)
+        return matches[0]
+
+    pool = unique(data, ".rdata", 5840)
+    table = unique([s for s in data if s["labels"] == [[s["rva"], "__unnamed_5"]]], ".rdata", 16)
+    exp = unique(text, ".text$exp", 378)
+    if pool["labels"] or [exp["rva"], "exp"] not in exp["labels"]:
+        raise RuntimeError("Unexpected x64 half labels")
+    pair = struct.pack("<dd", 0.5, -0.5)
+    raw = obj[0x103bf:0x103bf + 5840]
+    if (raw[0x1110:0x1120] != pair or obj[0x348ce:0x348de] != pair
+            or binary[pool["offset"]:pool["offset"] + 5840] != raw
+            or binary[table["offset"]:table["offset"] + 16] != pair):
+        raise RuntimeError("Mapped half data differs from the compiler runtime object")
+    code = binary[exp["offset"] + 0x6c:exp["offset"] + 0x73]
+    if (len(code) != 7 or code[:3] != b"\x48\x8d\x0d"
+            or exp["rva"] + 0x73 + int.from_bytes(code[3:], "little", signed=True) != table["rva"]):
+        raise RuntimeError("Unexpected x64 exp reference to half")
+    return {"objectSha256": X64_COMPILER_OBJECT_SHA256, "poolOffset": pool["offset"] + 0x1110,
+            "expOffset": table["offset"], "expReferenceOffset": exp["offset"] + 0x6c}
+
+
 def match_compiler_data(binary, sections, root, verified):
     inputs = [item for item in sections if item["member"] == "compiler_rt:compiler_rt_zcu.obj"
               and item["section"] == ".rdata" and item["labels"]]
@@ -974,7 +1009,17 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
                                      sections_path=out / "runtime-input-sections.json")
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
     write_json(out / "runtime-data-sections.json", data)
+    extra = {}
+    if arch == "x64":
+        archive, = [build / lib for lib in libs if Path(lib).name == "compiler_rt.lib"]
+        ar = [sys.executable, "-m", "ziglang", "ar"]
+        names = subprocess.check_output([*ar, "t", str(archive.resolve())], text=True).splitlines()
+        if len(names) != 1 or paths.get(names[0]) != "compiler_rt:compiler_rt_zcu.obj":
+            raise RuntimeError("Unexpected compiler runtime archive contents")
+        obj = subprocess.check_output([*ar, "p", str(archive.resolve())])
+        extra["x64HalfSites"] = x64_half_sites(binary, data, sections, obj)
     write_json(out / "observed-link.json", {
+        **extra,
         "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         "libcxxRyuData": match_ryu_data(binary, data, root),
