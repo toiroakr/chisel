@@ -105,6 +105,28 @@ paths, sizes and upstream bytes were independently checked. This is not a
 complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
 
+### Zig compiler runtime symbols
+
+The exact-link audit groups every `compiler_rt:compiler_rt_zcu.obj` text
+label by its PE address and file offset. In `verified-reviewed-sources.json`,
+`compilerRuntimeSymbols` pairs each export with its weak alias or records
+a named helper. Each group identifies a candidate Zig file and a declaration
+or export name in the verified input. The source hash, labels, address,
+file offset and any matching unwind interval are pinned together.
+
+| Target | Text starts | Distinct candidate files | Starts with unwind bounds | Bytes within those bounds |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 25 | 23 | 24 | 15,991 |
+| ARM64 | 21 | 20 | 19 | 11,572 |
+
+The original builds in [run 51759931083](https://github.com/toiroakr/chisel/actions/runs/51759931083)
+and two earlier runs produced identical records for each architecture.
+The `___chkstk_ms` entry on both architectures and `__chkstk` on ARM64
+have no matching unwind start. Their bounds remain unknown. The byte
+counts are subsets of the existing runtime ranges. A matching name
+cannot distinguish inlined dependencies or prove attribution of every
+byte to a particular source file. The publication gate remains in place.
+
 ## Static archive evidence in the candidate SPDX
 
 The generator now separates Zig as a build tool from the aggregate
