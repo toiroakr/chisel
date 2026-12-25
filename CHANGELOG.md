@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.11
+
+### Patch Changes
+
+- bc6103e: Include additional glibc credits and ARM64 software floating-point notices in the Linux Manyan supplement and refresh cached notices without replacing verified executables.
+
 ## 0.9.10
 
 ### Patch Changes
