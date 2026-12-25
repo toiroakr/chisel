@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.12
+
+### Patch Changes
+
+- 48dff4d: Preserve six more glibc stream I/O notices in the Linux Manyan package and refresh the notice cache for existing installations.
+
 ## 0.9.11
 
 ### Patch Changes
