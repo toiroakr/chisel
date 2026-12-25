@@ -7,6 +7,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from windows_spdx import verify_predicate
+from windows_spdx_cases import check_executable
+
 spec = importlib.util.spec_from_file_location("z3_native_sbom", pathlib.Path(__file__).with_name("z3-native-sbom.py"))
 sbom = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sbom)
@@ -27,9 +30,6 @@ class NativeSBOM(unittest.TestCase):
             args = ["sbom", "verify-predicate", "--binary", str(subject),
                     "--spdx", str(spdx), "--verification", str(verification)]
             with patch.object(sys, "argv", args):
-                spdx.write_text(doc)
-                verification.write_text(result)
-                sbom.main()
                 for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
                     spdx.write_text(local)
                     verification.write_text(report)
@@ -294,52 +294,59 @@ class NativeSBOM(unittest.TestCase):
                         sbom.generate(candidate, candidate / "invalid", "a" * 40, value)
                     self.assertFalse((candidate / "invalid").exists())
 
+    def test_consumer_checks_executable_identity(self):
+        data = b"fixture-x64"
+        digest = hashlib.sha256(data).hexdigest()
+        with patch.dict(sbom.LINK_SUBJECTS, {"x64": digest}), patch.dict(sbom.BUILD.PINNED, {"x64": (len(data), digest)}):
+            doc = sbom.document(data, "x64", ["kernel32.dll"], "a"*40, "2026-12-24T00:00:00Z", sbom.REQUIREMENTS_SHA)
+            check_executable(self, sbom.main, data, doc)
+
     def test_verified_spdx_distinguishes_boolean_from_number(self):
         sha = "a" * 64
 
         def verified(predicate):
             return {"verificationResult": {"statement": {
                 "predicateType": "https://spdx.dev/Document/v2.3",
-                "subject": [{"digest": {"sha256": sha}}], "predicate": predicate}}}
+                "_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "solver.exe", "digest": {"sha256": sha}}], "predicate": predicate}}}
 
         for flag in (True, False):
             expected = {"spdxVersion": "SPDX-2.3", "packages": [{"filesAnalyzed": flag}]}
             reordered = {"packages": expected["packages"], "spdxVersion": "SPDX-2.3"}
-            sbom.verify_predicate([verified(reordered)], expected, sha)
+            verify_predicate([verified(reordered)], expected, sha, "solver.exe")
             wrong = {**expected, "packages": [{"filesAnalyzed": int(flag)}]}
             with self.subTest(flag=flag), self.assertRaises(ValueError):
-                sbom.verify_predicate([verified(wrong)], expected, sha)
+                verify_predicate([verified(wrong)], expected, sha, "solver.exe")
         for invalid in (None, {}, {"spdxVersion": "SPDX-2.2"}):
             valid = {"spdxVersion": "SPDX-2.3"}
             with self.subTest(predicate=invalid), self.assertRaises(ValueError):
-                sbom.verify_predicate([verified(invalid)], valid, sha)
+                verify_predicate([verified(invalid)], valid, sha, "solver.exe")
             with self.subTest(local=invalid), self.assertRaisesRegex(ValueError, "Invalid expected SPDX"):
-                sbom.verify_predicate([verified(valid)], invalid, sha)
+                verify_predicate([verified(valid)], invalid, sha, "solver.exe")
 
     def test_exact_verified_predicate(self):
         expected = {"spdxVersion": "SPDX-2.3", "comment": "observed only"}
         sha = "a"*64
         result = [{"verificationResult": {"statement": {
-            "predicateType": "https://spdx.dev/Document/v2.3", "subject": [{"digest": {"sha256": sha}}], "predicate": expected}}}]
-        sbom.verify_predicate(result, expected, sha)
+            "predicateType": "https://spdx.dev/Document/v2.3", "_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "solver.exe", "digest": {"sha256": sha}}], "predicate": expected}}}]
+        verify_predicate(result, expected, sha, "solver.exe")
         statement = result[0]["verificationResult"]["statement"]
         for extra in ("b"*64, sha):
             subjects = [*statement["subject"], {"digest": {"sha256": extra}}]
             wrong = [{"verificationResult": {"statement": {**statement, "subject": subjects}}}]
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "subject SHA256"):
-                sbom.verify_predicate(wrong, expected, sha)
+                verify_predicate(wrong, expected, sha, "solver.exe")
         for changed in ({**expected, "extra": True}, {**expected, "comment": "altered"}):
             wrong = [{"verificationResult": {"statement": {**statement, "predicate": changed}}}]
             with self.subTest(predicate=changed), self.assertRaisesRegex(ValueError, "exact SPDX document"):
-                sbom.verify_predicate(wrong, expected, sha)
+                verify_predicate(wrong, expected, sha, "solver.exe")
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
-                sbom.verify_predicate(wrong, expected, sha)
+                verify_predicate(wrong, expected, sha, "solver.exe")
         with self.assertRaisesRegex(ValueError, "exact SPDX document"):
-            sbom.verify_predicate(result, {**expected, "comment": "changed"}, sha)
+            verify_predicate(result, {**expected, "comment": "changed"}, sha, "solver.exe")
         with self.assertRaisesRegex(ValueError, "subject SHA256"):
-            sbom.verify_predicate(result, expected, "b"*64)
+            verify_predicate(result, expected, "b"*64, "solver.exe")
 
 
 if __name__ == "__main__":

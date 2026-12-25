@@ -239,6 +239,16 @@ Check both identities embedded in the verified SPDX document against that
 run, attempt and commit. Archive the evidence before the 90-day retention
 period expires. A later attempt of the same run uses separate artifacts.
 
+After a successful `gh attestation verify` with the expected signer, source
+commit and SPDX predicate type, save its fresh `--format json` output.
+From the matching source checkout, run
+`python3 scripts/manyan-native-sbom.py verify-predicate --binary "$exe" --spdx "$spdx" --verification "$report"`.
+The command compares the signed predicate with the supplied document. It
+derives the expected subject name from the pinned binary size and SHA-256,
+so the local filename can differ. It checks the SPDX root package, executable
+file, checksums, verification code and containment. The command itself
+does not authenticate a saved report or establish redistribution rights.
+
 ### Supplemental header notices for review
 
 The standalone header audit produces `manyan-header-supplement` and the

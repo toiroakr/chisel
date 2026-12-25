@@ -12,6 +12,16 @@ workflow generates and verifies the per-executable signed SPDX predicates
 for the candidate. It checks exact source SHA and workflow identity, subject
 digest and predicate equality. Only evidence is uploaded in the SBOM artifact.
 
+After a successful `gh attestation verify` with the expected signer, source
+commit and SPDX predicate type, save its fresh `--format json` output.
+From the matching source checkout, run
+`python3 scripts/z3-native-sbom.py verify-predicate --binary "$exe" --spdx "$spdx" --verification "$report"`.
+The command compares the signed predicate with the supplied document. It
+derives the expected subject name from the pinned binary size and SHA-256,
+so the local filename can differ. It checks the SPDX root package, executable
+file, checksums, verification code and containment. The command itself
+does not authenticate a saved report or establish redistribution rights.
+
 The workflow retains its signer path, `.github/workflows/publish-z3-windows.yml`.
 A main push changing that workflow, `.gitattributes`, the Windows Z3
 notice manifest, any of the 13 notice files or the shipped license README
