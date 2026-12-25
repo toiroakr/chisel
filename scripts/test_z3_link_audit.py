@@ -154,6 +154,22 @@ class AuditTests(unittest.TestCase):
                          "91439b592b0c3b96e2170216360fab8f34bd07ecd8d9fe9c30611aebb25610d6")
         patch.object(audit, "EXPECTED_SOURCE_OBJECTS_SHA256", fingerprint).start()
 
+    def test_replay_requires_all_reviewed_link_observations(self):
+        members = [{"member": "source.obj"}]
+        pins = {"selectedMemberCount": 1, "selectedMembersSha256": audit.canonical_sha256(members),
+                "directCrt": {"rows": 3}, "archiveMap": {"rows": 7}, "runtimeRanges": {"bytes": 100}}
+        with (patch.object(audit, "direct_crt_map", return_value={"rows": 3}),
+              patch.object(audit, "archive_map", return_value={"rows": 7}),
+              patch.object(audit, "archive_rows", return_value=(None, [])),
+              patch.object(audit, "map_rows", return_value=[]),
+              patch.object(audit, "runtime_ranges", return_value=({"bytes": 100}, ["range"]))):
+            args = ("x64", b"binary", members, "map", "a" * 64)
+            self.assertEqual(audit.verify_link_map(*args, pins),
+                             (pins["directCrt"], pins["archiveMap"], pins["runtimeRanges"], ["range"]))
+            for key in pins:
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    audit.verify_link_map(*args, pins | {key: None})
+
     def test_replay_only_changes_outputs_and_diagnostics(self):
         args, objects, libs = audit.link_arguments(driver(), "x64", pathlib.Path("/tmp/link.map"))
         self.assertEqual(args[:5], ["/verbose", "/map:/tmp/link.map", "-MACHINE:X64",

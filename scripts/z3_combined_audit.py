@@ -190,8 +190,10 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
                      "ninjaDepsSha256": audit.digest(deps),
                      "cacheManifestsSha256": audit.digest(out / "variant-cache-manifests.tar.gz"),
                      "observationSha256": audit.digest(out / "observation.json")})
-    # The historical replay and unmodified wheel stay separate from the
-    # changed build inputs. No new linker replay or signature is implied.
+    pins = sbom.load_unique_json((ROOT / "z3-link-audit-pins.json").read_bytes())
+    audit.replay_link(sbom.BUILD, arch, build_work, out, candidate, len(headers), pins, commit)
+    evidence["linkReplaySha256"] = {name: audit.digest(out / name) for name in (
+        "driver.log", "link.trace", "link.map", "observed-link.json", "runtime-ranges.json")}
     zig = packages["SPDXRef-ZigToolchain"]
     claims = json.loads(zig["comment"])
     claims["originalWheelSourceSha256"] = claims.pop("auditedSourceSha256")
@@ -200,6 +202,6 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
     doc["name"] += " (unsigned combined header experiment)"
     doc["documentNamespace"] = doc["documentNamespace"].replace("/z3-candidate/", "/z3-combined-audit/")
     doc["comment"] = ("Unsigned combined experiment. Static archive selection refers to the original "
-                      "byte-identical replay. The toolchain comment records the two substitutions. "
+                      "byte-identical replay. The toolchain comment binds the separate combined replay. "
                       "No publication or redistribution approval.")
     audit.write_json(out / "combined.spdx.json", doc)

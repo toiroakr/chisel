@@ -390,6 +390,63 @@ def capture(command, cwd, output):
         subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, check=True)
 
 
+def verify_link_map(arch, binary, members, link_map, crt_sha256, expected):
+    if (len(members) != expected["selectedMemberCount"] or
+            canonical_sha256(members) != expected["selectedMembersSha256"]):
+        raise RuntimeError("Selected member records differ from the audited baseline")
+    startup = direct_crt_map(binary, arch, link_map, crt_sha256)
+    if startup != expected["directCrt"]:
+        raise RuntimeError("Direct CRT object or startup map differs from reviewed PE evidence")
+    locations = archive_map(binary, arch, members, link_map)
+    if locations != expected["archiveMap"]:
+        raise RuntimeError("Implementation symbol locations differ from reviewed PE evidence")
+    _, rows = archive_rows(binary, arch, members, link_map)
+    rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
+    summary, ranges = runtime_ranges(binary, arch, rows)
+    if summary != expected["runtimeRanges"]:
+        raise RuntimeError("Runtime unwind ranges differ from reviewed PE evidence")
+    return startup, locations, summary, ranges
+
+
+def replay_link(builder, arch, work, out, original, header_count, pins, commit):
+    build = work / arch / "build"
+    cmake, _ = builder.build_tools()
+    wrapper = work / arch / "cxx"
+    wrapper_data = wrapper.read_text()
+    if not wrapper_data.endswith(' "$@"\n'):
+        raise RuntimeError("Unexpected pinned C++ wrapper")
+    wrapper.write_text(wrapper_data[:-6] + ' -v "$@"\n')
+    (build / "z3.exe").unlink()
+    capture([cmake, "--build", str(build), "--target", "shell", "--parallel", "4", "--verbose"],
+            build, out / "driver.log")
+    builder.verify(build / "z3.exe", arch)
+    if digest(build / "z3.exe") != digest(original):
+        raise RuntimeError("Verbose driver relink differs from the original")
+    replay, objects, libs = link_arguments((out / "driver.log").read_text(), arch, out / "link.map")
+    capture([sys.executable, "-m", "ziglang", "lld-link", *replay], build, out / "link.trace")
+    builder.verify(build / "audit-relink.exe", arch)
+    if digest(build / "audit-relink.exe") != digest(original) or not (out / "link.map").stat().st_size:
+        raise RuntimeError("Audited relink differs or lacks map")
+    members = archive_members((out / "link.trace").read_text())
+    direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
+    crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
+    startup, locations, summary, ranges = verify_link_map(
+        arch, original.read_bytes(), members, (out / "link.map").read_text(), crt["sha256"],
+        pins["architectures"][arch])
+    write_json(out / "runtime-ranges.json", ranges)
+    write_json(out / "observed-link.json", {
+        "runtimeRanges": summary,
+        "archiveMap": locations,
+        "sourceCommit": commit,
+        "arch": arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
+        "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
+        "directObjects": direct, "directCrt": startup,
+        "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
+        "selectedMembers": members, "headerCount": header_count,
+        "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
+    return members
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", choices=MACHINES, required=True)
@@ -407,7 +464,7 @@ def main():
     if not toolspec or not toolspec.submodule_search_locations:
         raise RuntimeError("Missing pinned Zig wheel")
     root = Path(next(iter(toolspec.submodule_search_locations))) / "lib"
-    cmake, ninja = builder.build_tools()
+    _, ninja = builder.build_tools()
     if subprocess.check_output([sys.executable, "-m", "ziglang", "version"], text=True).strip() != "0.15.2":
         raise RuntimeError("Expected Zig 0.15.2")
     candidate = work / "candidate"
@@ -420,26 +477,11 @@ def main():
     capture([ninja, "-t", "commands", "shell"], build, out / "ninja-commands.txt")
     capture([sys.executable, "-m", "ziglang", "env"], build, out / "zig-env.txt")
     capture([sys.executable, "-m", "pip", "freeze"], build, out / "toolchain.txt")
-    wrapper = work / args.arch / "cxx"
-    wrapper_data = wrapper.read_text()
-    if not wrapper_data.endswith(' "$@"\n'):
-        raise RuntimeError("Unexpected pinned C++ wrapper")
-    wrapper.write_text(wrapper_data[:-6] + ' -v "$@"\n')
-    (build / "z3.exe").unlink()
-    capture([cmake, "--build", str(build), "--target", "shell", "--parallel", "4", "--verbose"],
-            build, out / "driver.log")
-    builder.verify(build / "z3.exe", args.arch)
-    if digest(build / "z3.exe") != digest(original):
-        raise RuntimeError("Verbose driver relink differs from the original")
-    replay, objects, libs = link_arguments((out / "driver.log").read_text(), args.arch, out / "link.map")
-    capture([sys.executable, "-m", "ziglang", "lld-link", *replay], build, out / "link.trace")
-    builder.verify(build / "audit-relink.exe", args.arch)
-    if digest(build / "audit-relink.exe") != digest(original) or not (out / "link.map").stat().st_size:
-        raise RuntimeError("Audited relink differs or lacks map")
-    members = archive_members((out / "link.trace").read_text())
     headers, notices = header_inventory(out / "ninja-deps.txt", root)
     write_json(out / "headers.json", headers)
     write_json(out / "header-notice-observations.json", notices)
+    pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+    members = replay_link(builder, args.arch, work, out, original, len(headers), pins, os.environ.get("GITHUB_SHA"))
     # Compiler cache manifests are evidence of inputs, not proof of retention.
     with tarfile.open(out / "zig-cache-manifests.tar.gz", "w:gz") as archive:
         for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
@@ -447,33 +489,6 @@ def main():
             for path in sorted(cache.glob("**/h/*.txt")):
                 if path.is_file() and not path.is_symlink():
                     archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
-    pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
-    binary = original.read_bytes()
-    link_map = (out / "link.map").read_text()
-    direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
-    crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
-    startup = direct_crt_map(binary, args.arch, link_map, crt["sha256"])
-    if startup != pins["architectures"][args.arch]["directCrt"]:
-        raise RuntimeError("Direct CRT object or startup map differs from reviewed PE evidence")
-    locations = archive_map(binary, args.arch, members, link_map)
-    if locations != pins["architectures"][args.arch]["archiveMap"]:
-        raise RuntimeError("Implementation symbol locations differ from reviewed PE evidence")
-    _, rows = archive_rows(binary, args.arch, members, link_map)
-    rows.extend(map_rows(binary, args.arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
-    summary, ranges = runtime_ranges(binary, args.arch, rows)
-    write_json(out / "runtime-ranges.json", ranges)
-    if summary != pins["architectures"][args.arch]["runtimeRanges"]:
-        raise RuntimeError("Runtime unwind ranges differ from reviewed PE evidence")
-    write_json(out / "observed-link.json", {
-        "runtimeRanges": summary,
-        "archiveMap": locations,
-        "sourceCommit": os.environ.get("GITHUB_SHA"),
-        "arch": args.arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
-        "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
-        "directObjects": direct, "directCrt": startup,
-        "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
-        "selectedMembers": members, "headerCount": len(headers),
-        "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())

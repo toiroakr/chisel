@@ -183,6 +183,7 @@ class CombinedAuditTests(unittest.TestCase):
             with (patch.dict(sbom.BUILD.PINNED, {arch: (7, digest)}),
                   patch.dict(combined.GRAPH_PINS, {arch: graph}),
                   patch.object(combined, "verify_cache_archive") as verify_archive,
+                  patch.object(audit, "replay_link") as replay,
                   patch.object(sbom.BUILD, "verify", return_value=["kernel32.dll"]),
                   patch.object(sbom, "link_evidence", return_value=baseline),
                   patch.object(audit, "header_inventory", return_value=(headers, projected_comments(arch)))):
@@ -198,7 +199,19 @@ class CombinedAuditTests(unittest.TestCase):
                 audit.write_json(root / "observation.json", report)
                 with patch.dict(combined.GRAPH_PINS, {arch: "0" * 64}), self.assertRaisesRegex(RuntimeError, "dependency graph"):
                     combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+                replay.assert_not_called()
+                replay.side_effect = RuntimeError("relink failed")
+                with self.assertRaisesRegex(RuntimeError, "relink failed"):
+                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+                self.assertFalse((root / "combined.spdx.json").exists())
+                replay.reset_mock(side_effect=True)
+                verify_archive.reset_mock()
+                files = ("driver.log", "link.trace", "link.map", "observed-link.json", "runtime-ranges.json")
+                for name in files:
+                    (root / name).write_text(name)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+            replay.assert_called_once_with(sbom.BUILD, arch, root, root, candidate, len(headers),
+                                           json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40)
             verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary, arch)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])
@@ -210,6 +223,7 @@ class CombinedAuditTests(unittest.TestCase):
             self.assertEqual(zig["originalWheelSourceSha256"], sbom.NOTICES.SOURCES)
             self.assertEqual(len(zig["noticeSha256"]), 13)
             evidence = zig["combinedHeaderAudit"]
+            self.assertEqual(evidence["linkReplaySha256"], {name: audit.digest(root / name) for name in files})
             for key, filename in (("ninjaDepsSha256", "variant-ninja-deps.txt"),
                                   ("cacheManifestsSha256", "variant-cache-manifests.tar.gz"),
                                   ("observationSha256", "observation.json")):
