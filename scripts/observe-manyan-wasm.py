@@ -66,14 +66,28 @@ def require_file(path, expected):
     return data
 
 
-def download(url, path, expected):
+def download(url, path, expected, *, headers=()):
     subprocess.run(
-        ["curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+        ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
          "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "120",
-         "--max-filesize", str(expected[0]), url, "-o", str(path)],
+         "--max-filesize", str(expected[0]), *headers, url, "-o", str(path)],
         check=True, timeout=130,
     )
     return require_file(path, expected)
+
+
+def download_source(path, expected):
+    try:
+        return download(f"https://raw.githubusercontent.com/soasme/manyan/{REVISION}/{path.name}", path, expected)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 63:
+            raise
+        # A capped transfer can leave a matching prefix on disk.
+        path.unlink(missing_ok=True)
+        print(f"Raw source hit curl's size limit for {path.name}. Checking GitHub Contents at the pinned commit.",
+              file=sys.stderr)
+        return download(f"https://api.github.com/repos/soasme/manyan/contents/{path.name}?ref={REVISION}",
+                        path, expected, headers=("--header", "Accept: application/vnd.github.raw+json"))
 
 
 def verify_tarball(path):
@@ -193,7 +207,7 @@ def observe(variant, evidence):
         with tempfile.TemporaryDirectory(prefix="manyan-wasm-") as temporary:
             work = Path(temporary)
             for name, expected in SOURCE.items():
-                download(f"https://raw.githubusercontent.com/soasme/manyan/{REVISION}/{name}", work / name, expected)
+                download_source(work / name, expected)
             report["sourceFiles"] = SOURCE
             package = work / "manyan.tgz"
             download("https://registry.npmjs.org/@soasme/manyan/-/manyan-0.33.2.tgz", package, TARBALL)

@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
@@ -117,6 +118,46 @@ class ObservationTest(unittest.TestCase):
             original.write_bytes(b"abd")
             with self.assertRaises(ValueError):
                 MODULE.require_file(original, expected)
+
+    def test_size_limit_discards_partial_source_and_checks_an_independent_response(self):
+        name = "manyan-std.h"
+        expected = MODULE.fingerprint(b"abc")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / name
+            for response in (b"abc", b"abcd", b"abd"):
+                calls = []
+
+                def fetch(args, **kwargs):
+                    self.assertFalse(path.exists())
+                    self.assertEqual(args[args.index("--max-filesize") + 1], "3")
+                    self.assertTrue(kwargs["check"])
+                    calls.append(args)
+                    if len(calls) == 1:
+                        path.write_bytes(b"abc")
+                        raise subprocess.CalledProcessError(63, args)
+                    path.write_bytes(response)
+
+                with self.subTest(response=response), patch.object(MODULE.subprocess, "run", side_effect=fetch):
+                    if response == b"abc":
+                        self.assertEqual(MODULE.download_source(path, expected), response)
+                    else:
+                        with self.assertRaises(ValueError):
+                            MODULE.download_source(path, expected)
+                    self.assertEqual(len(calls), 2)
+                    self.assertIn(f"https://raw.githubusercontent.com/soasme/manyan/{MODULE.REVISION}/{name}", calls[0])
+                    self.assertIn(f"https://api.github.com/repos/soasme/manyan/contents/{name}?ref={MODULE.REVISION}", calls[1])
+                    self.assertIn("Accept: application/vnd.github.raw+json", calls[1])
+                    path.unlink()
+
+    def test_source_does_not_retry_verification_errors_or_repeat_the_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "LICENSE"
+            for error, count in ((ValueError(), 1), (subprocess.CalledProcessError(22, []), 1),
+                                 (subprocess.CalledProcessError(63, []), 2)):
+                with self.subTest(error=error), patch.object(MODULE, "download", side_effect=error) as fetch:
+                    with self.assertRaises(type(error)):
+                        MODULE.download_source(path, MODULE.SOURCE[path.name])
+                    self.assertEqual(fetch.call_count, count)
 
     def test_same_count_substitution_changes_member_identity(self):
         self.assertEqual(MODULE.MEMBER_DIGEST, "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7")
