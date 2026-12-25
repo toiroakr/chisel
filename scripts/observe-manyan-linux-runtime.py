@@ -281,7 +281,7 @@ def correlate(spec, inputs, fetch, calls=None):
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
         raise ValueError("Unexpected archive-member correlation count")
-    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects)
+    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches)
     return {
         "archives": inventory,
         "branchComparison": summary,
@@ -332,7 +332,14 @@ SOFT_FP_SOURCES = {
 } | {"gcc-13.3.0/include/longlong.h"}
 
 
-GLIBC_SINGLE_NOTICES = {
+STRING_SYMBOLS = {
+    "memcmp": "memcmp", "strchr": "strchr", "strchrnul": "__strchrnul", "strcmp": "strcmp",
+    "strcpy": "strcpy", "strncmp": "strncmp", "strnlen": "__strnlen", "strrchr": "strrchr",
+}
+
+ARM_STRING_FILES = {f"glibc-2.39/sysdeps/aarch64/{stem}.S": stem for stem in STRING_SYMBOLS}
+
+GLIBC_SINGLE_NOTICES = ARM_STRING_FILES.keys() | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -502,7 +509,50 @@ def notice_corpus(notices):
                     for path, text in sorted(notices.items()))
 
 
-def source_payloads(spec, inputs, snapshot, objects):
+STRING_HEADER = b"""#define ENTRY(n) .text ; .global n ; .type n, %function ; n: ; nop
+#define ENTRY_ALIGN(n,a) ENTRY(n)
+#define PTR_ARG(i)
+#define SIZE_ARG(i)
+#define L(n) .L##n
+#define END(n) .size n, . - n
+#define weak_alias(x,y)
+#define strong_alias(x,y)
+#define libc_hidden_builtin_def(n)
+#define libc_hidden_def(n)
+"""
+
+
+def assemble_string(directory, symbol, source):
+    (directory / "sysdep.h").write_bytes(STRING_HEADER)
+    subprocess.run(
+        ["clang", "--target=aarch64-linux-gnu", "-nostdinc", "-I.", "-x", "assembler-with-cpp",
+         "-c", "-", "-o", "string.o"],
+        cwd=directory, input=source, check=True, timeout=30,
+    )
+    [(key, _, code, relocated)] = symbols((directory / "string.o").read_bytes(), "EM_AARCH64", True)
+    if key != ("STT_FUNC", symbol, len(code)) or relocated:
+        raise ValueError(f"Unexpected reassembled function {symbol}")
+    return code
+
+
+def check_string_code(stem, symbol, code, matches):
+    [row] = [item for item in matches if item["archive"] == "libc.a"
+             and item["member"] == stem + ".o" and item["symbol"] == symbol]
+    if row["length"] != len(code) or row["sha256"] != digest(code):
+        raise ValueError(f"Reassembled {symbol} differs from the matched function")
+
+
+def verify_string_assembly(payload, matches):
+    sources = notice_files(payload, ARM_STRING_FILES)
+    with TemporaryDirectory() as directory:
+        for path, source in sources.items():
+            stem = ARM_STRING_FILES[path]
+            symbol = STRING_SYMBOLS[stem]
+            code = assemble_string(Path(directory), symbol, source)
+            check_string_code(stem, symbol, code, matches)
+
+
+def source_payloads(spec, inputs, snapshot, objects, matches):
     parser = None
     notices = {}
     records = {}
@@ -520,6 +570,8 @@ def source_payloads(spec, inputs, snapshot, objects):
             payload = pinned_file(inputs / "sources" / name, sha256, origin)
             if len(payload) != size:
                 raise ValueError(f"Unexpected source payload size for {name}")
+            if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
+                verify_string_assembly(payload, matches)
             texts = source_notices(package, name, payload)
             if PLURAL_GRAMMAR in texts:
                 grammar = texts[PLURAL_GRAMMAR]
@@ -537,7 +589,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 92 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 100 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

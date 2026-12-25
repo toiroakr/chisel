@@ -23,7 +23,7 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
     },
     "releaseSha256": "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
-    "reportSha256": "13b16261e14a68f502cb4e7cbfacb41c4e3309f3488e3fefa9f2b105761d4f07",
+    "reportSha256": "3ca4f2898bff7ff0ba4e8b1fd4e0182fceb7f42ce94a44852a613d9d2b1e1b5c",
     "snapshot": "20261204T125219Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
@@ -55,7 +55,7 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb"
     },
     "releaseSha256": "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
-    "reportSha256": "b1275801ce7413471cf9f6f3652e566ef1cde2534746d534090e6a277bb800aa",
+    "reportSha256": "4967c4fadea76399670398d6384206c7c508fd7d010ab37accca8e9e03c7aeaf",
     "snapshot": "20261218T115810Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.2.dsc": "ecb2742f6afe4629ea8302c7d7def886c43104bd452005b612cd141cba9096c4",
