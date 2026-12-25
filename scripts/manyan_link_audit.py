@@ -9,10 +9,12 @@ import json
 import pathlib
 import re
 import shlex
+import struct
 import subprocess
 import sys
 
 import manyan_zig_text
+import pe_runtime
 
 INVENTORY = json.loads(pathlib.Path(__file__).with_name("manyan-windows-link-inventory.json").read_text())
 LOADED = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
@@ -190,6 +192,67 @@ def check_runtime_evidence(root, arch, map_text, notices):
         raise RuntimeError("Pinned LLVM compiler-rt notices changed")
     return fingerprint
 
+def math_tables(root):
+    tables = {}
+    for module, name, prefix, fmt, count in (
+        ("rem_pio2_large", "init_jk", "[_]i32{", "i", 4),
+        ("rem_pio2_large", "ipio2", "[_]i32{", "i", 690),
+        ("rem_pio2_large", "PIo2", "[_]f64{", "d", 8),
+        ("sqrt", "rsqrt_tab", "[128]u16 = .{", "H", 128),
+        ("log", "tab", "[128]struct { invc: f64, logc: f64 }{", "d", 256),
+        ("log", "tab2", "[128]struct { chi: f64, clo: f64 }{", "d", 256),
+        ("exp", "half", "[_]f64{", "d", 2),
+    ):
+        path = f"compiler_rt/{module}.zig"
+        data = (root / path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != INVENTORY["runtime"]["sourceSha256"][path]:
+            raise RuntimeError(f"Changed math source: {path}")
+        decl = "const " + name + (": " if name == "rsqrt_tab" else " = ") + prefix
+        source = re.sub(r"//[^\n]*", "", data.decode())
+        if source.count(decl) != 1:
+            raise RuntimeError(f"Expected one math table: {name}")
+        body = source.split(decl)[1].split("};", 1)[0]
+        if module == "log":
+            values = re.findall(r"=\s*(-?0x[0-9a-f.]+p[+-][0-9]+)", body)
+            numbers = list(map(float.fromhex, values))
+        else:
+            values = body.strip().rstrip(",").split(",")
+            numbers = [float(v) if fmt == "d" else int(v, 0) for v in values]
+        if len(numbers) != count:
+            raise RuntimeError(f"Wrong math table size: {name} {len(numbers)}")
+        tables[name] = struct.pack(f"<{count}{fmt}", *numbers)
+    return tables
+
+
+def match_math_tables(arch, binary, map_text, tables):
+    marker = re.compile(r"\scompiler_rt:compiler_rt_zcu\.obj\s*$")
+    rows = pe_runtime.map_rows(binary, arch, map_text, marker, {"compiler_rt:compiler_rt_zcu.obj"})
+    anonymous = sorted((row[5], row[6], row[3]) for row in rows if re.fullmatch(r"__anon_[0-9]+", row[1]))
+    if len(anonymous) != {"arm64": 7, "x64": 11}[arch] or len(tables) != 7:
+        raise RuntimeError("Unexpected anonymous runtime data count")
+    locate = pe_runtime.interval_locator(binary)
+    result = []
+    for (name, data), (rva, offset, section) in zip(tables.items(), anonymous):
+        if (section != ".rdata" or offset != locate(rva, len(data))
+                or binary[offset:offset + len(data)] != data):
+            raise RuntimeError(f"Unmatched compiler runtime table: {name}")
+        result.append([name, rva, len(data), hashlib.sha256(data).hexdigest()])
+    if any(rva + size > following[0] for (_, rva, size, _), following in zip(result, anonymous[1:])):
+        raise RuntimeError("Overlapping compiler runtime data")
+    return result
+
+
+def verify_math_tables(root, arch, binary, map_text):
+    expected = {
+        "x64": "8e989bef0b42ba5e893f148db8859da97015c487a2035e3406704887e33320a4",
+        "arm64": "bcddd06701b13607ec73f246617d50b55c6581f5396f2e4f191c5af788cd0f61",
+    }
+    records = match_math_tables(arch, binary, map_text, math_tables(root))
+    if pe_runtime.canonical_sha256(records) != expected[arch]:
+        raise RuntimeError("Unexpected compiler runtime table evidence")
+    print(f"{arch}: compiler runtime data {json.dumps(records)}")
+
+
 def evidence_directory(target, output_dir):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     return output_dir / arch
@@ -244,6 +307,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     (directory / "runtime-symbols.json").write_text(json.dumps(runtime_map_symbols(map_text), sort_keys=True, indent=2) + "\n")
     runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
     binary = (work / original).read_bytes()
+    verify_math_tables(root, arch, binary, map_text)
     gdtoa = INVENTORY["gdtoa"][arch]
     mingw_text = manyan_zig_text.observe_mingw(args, binary, arch, map_text, actual, gdtoa)
     if mingw_text != INVENTORY["mingwText"][arch]:

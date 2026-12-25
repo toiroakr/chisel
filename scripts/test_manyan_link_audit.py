@@ -78,6 +78,58 @@ ARCH_MINGW_SOURCES = {
 RUNTIME_MEMBERS = {"compiler_rt.lib(compiler_rt_zcu.obj)": None, "zigc.lib(zigc_zcu.obj)": None}
 
 
+class MathTableTests(unittest.TestCase):
+    def setUp(self):
+        self.tables = {f"table{i}": bytes([i, i]) for i in range(7)}
+        self.rows = [["compiler_rt:compiler_rt_zcu.obj", f"__anon_{i}", 2, ".rdata",
+                      2*i, 4096 + 2*i, 16 + 2*i] for i in range(7)]
+        self.binary = bytes(16) + b"".join(self.tables.values())
+        self.enterContext(patch.object(audit.pe_runtime, "map_rows", return_value=self.rows))
+        self.enterContext(patch.object(audit.pe_runtime, "interval_locator",
+                                       return_value=lambda rva, size: rva - 4096 + 16))
+
+    def match(self):
+        return audit.match_math_tables("arm64", self.binary, "map", self.tables)
+
+    def test_compares_whole_tables_in_address_order(self):
+        self.rows.reverse()
+        records = self.match()
+        self.assertEqual(records[-1], ["table6", 4108, 2, hashlib.sha256(b"\x06\x06").hexdigest()])
+        self.binary = self.binary[:-1] + b"\x05"
+        with self.assertRaisesRegex(RuntimeError, "table6"):
+            self.match()
+
+    def test_rejects_an_extra_label_wrong_section_or_non_file_backed_offset(self):
+        self.rows.append(self.rows[0])
+        with self.assertRaisesRegex(RuntimeError, "count"):
+            self.match()
+        self.rows.pop()
+        self.rows[0][3] = ".data"
+        with self.assertRaisesRegex(RuntimeError, "table0"):
+            self.match()
+        self.rows[0][3] = ".rdata"
+        self.rows[0][6] = None
+        with self.assertRaisesRegex(RuntimeError, "table0"):
+            self.match()
+
+    def test_rejects_overlapping_data_even_if_both_slices_match(self):
+        self.tables["table0"] += b"\x01"
+        with self.assertRaisesRegex(RuntimeError, "Overlapping"):
+            self.match()
+
+    def test_rejects_a_correct_match_at_unreviewed_addresses(self):
+        with patch.object(audit, "math_tables", return_value=self.tables):
+            with self.assertRaisesRegex(RuntimeError, "evidence"):
+                audit.verify_math_tables(None, "arm64", self.binary, "map")
+
+    def test_rejects_unreviewed_source_before_extracting_literals(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "compiler_rt").mkdir()
+        (root / "compiler_rt/rem_pio2_large.zig").write_text("const init_jk = [_]i32{ 3, 4, 4, 6 };")
+        with self.assertRaisesRegex(RuntimeError, "source"):
+            audit.math_tables(root)
+
+
 class LinkAuditTests(unittest.TestCase):
     def test_gdtoa_sections_cover_the_reviewed_code_and_constants(self):
         for arch, text_bytes in (("x64", 281), ("arm64", 300)):
@@ -365,6 +417,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
+                      patch.object(audit, "verify_math_tables") as math,
                       patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
                     if replay != b"original":
                         with self.assertRaisesRegex(RuntimeError, "relink differs"):
@@ -377,6 +430,7 @@ class LinkAuditTests(unittest.TestCase):
                                      [(name, target) for name in (exe, "audit-relink.exe", exe, "out.exe")])
                     inventory.assert_called_once_with(trace.decode(), "x64", root / "lib")
                     notice.assert_called_once_with(root / "lib")
+                    math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")
                 self.assertEqual((evidence / "driver.log").read_bytes(), driver)
