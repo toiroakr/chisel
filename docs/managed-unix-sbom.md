@@ -18,7 +18,8 @@ independent pin. A coordinated cache and package replacement fails the check.
 | --- | --- | --- | --- |
 | Manyan (macOS) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
 | Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
-| Z3 | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
+| Z3 (Linux ARM64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-arm64-runtime.txt` |
+| Z3 (other Unix targets) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.
@@ -34,6 +35,12 @@ the matching packaged file under that name before running Chisel.
 If validation fails, stop Chisel and replace only the damaged notice with
 the matching packaged copy. Keep the verified executable and upstream
 `LICENSE`.
+
+For Linux ARM64, the Z3 downloader also checks the cached supplement
+`z3-linux-arm64-runtime-bf7bb932455e.txt`. Its digest appears in
+`cachedRuntimeNotices`. The [source comparison](z3-linux-arm64-notices.md)
+explains the selection and limitations. The same offline migration and
+manual recovery procedure applies to this file.
 
 The consolidated Z3 notice includes the upstream license and source
 attributions. The separate MIT copy stays in the package. These checks use

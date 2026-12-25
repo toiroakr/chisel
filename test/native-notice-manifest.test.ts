@@ -12,7 +12,7 @@ const binary = Buffer.from("fixture");
 const hash = createHash("sha256").update(binary).digest("hex");
 const sourceName = "Z3-SOURCE-NOTICES.txt";
 
-it.each(["linux-x64", "win32-x64", "win32-arm64"] as const)(
+it.each(["linux-x64", "linux-arm64", "win32-x64", "win32-arm64"] as const)(
   "rejects a missing Z3 notice in %s before downloading or reusing an executable", async key => {
     const cache = await mkdtemp(join(tmpdir(), "notice-manifest-"));
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));

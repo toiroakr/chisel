@@ -88,6 +88,33 @@ describe("managed native Z3", () => {
       await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
     } finally { await rm(cache, { recursive: true, force: true }); }
   });
+  it("installs the Linux ARM64 runtime notice and repairs it offline without touching the CLI", async () => {
+    const { target, binary, archive } = fixture();
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-arm64-"));
+    const noticeName = "z3-linux-arm64-runtime-bf7bb932455e.txt";
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(archive)));
+    try {
+      const options = { target, cache, key: "linux-arm64", fetcher };
+      const path = (await prepareZ3(options))!;
+      const notice = join(dirname(path), noticeName);
+      const before = await stat(path);
+      const bytes = await readFile(notice);
+      expect(hash(bytes)).toBe("bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41");
+      await rm(notice);
+      await Promise.all([prepareZ3(options), prepareZ3(options)]);
+      expect(await readFile(notice)).toStrictEqual(bytes);
+      expect((await stat(path)).ino).toBe(before.ino);
+      expect(await readFile(path)).toStrictEqual(binary);
+      await writeFile(notice, "corrupt");
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
+      expect(await readFile(notice, "utf8")).toBe("corrupt");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      for (const key of ["linux-x64", "darwin-arm64"]) {
+        const other = (await prepareZ3({ ...options, key }))!;
+        expect(await readdir(dirname(other))).not.toContain(noticeName);
+      }
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
   it("migrates a verified legacy cache concurrently without download or clobber", async () => {
     const { target, binary } = fixture();
     const cache = await mkdtemp(join(tmpdir(), "chisel-z3-notices-"));

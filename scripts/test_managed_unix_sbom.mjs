@@ -32,11 +32,23 @@ const z3Notices = {
   },
 };
 
+const linuxArmZ3Notices = {
+  ...z3Notices,
+  cachedRuntimeNotices: {
+    "z3-linux-arm64-runtime-bf7bb932455e.txt": "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41",
+  },
+  packagedNoticeSha256: {
+    ...z3Notices.packagedNoticeSha256,
+    "licenses/z3-linux-arm64-runtime.txt": "bf7bb932455e02ebb1ae6e960a337aa269f3761856fd61fad45a84240e3c0c41",
+  },
+};
+
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
-  for (const [solver, platform, expected, source] of [
+  for (const [solver, platform, expected, source, arch = "x64", extra = "manyan-linux-runtime.txt"] of [
     ["manyan", "darwin", manyanNotices, "manyan.txt"],
     ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
     ["z3", "linux", z3Notices, "z3-windows-source.txt"],
+    ["z3", "linux", linuxArmZ3Notices, "z3-windows-source.txt", "arm64", "z3-linux-arm64-runtime.txt"],
     ["z3", "darwin", z3Notices, "z3-windows-source.txt"],
   ]) {
     const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
@@ -46,9 +58,9 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       await writeFile(cache, original);
       const runtimeFiles = Object.keys(expected.cachedRuntimeNotices ?? {});
       for (const name of runtimeFiles) {
-        await writeFile(join(dir, name), await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)));
+        await writeFile(join(dir, name), await readFile(new URL("../licenses/" + extra, import.meta.url)));
       }
-      assert.deepEqual(await observeNotices(solver, platform, dir), expected);
+      assert.deepEqual(await observeNotices(solver, platform, arch, dir), expected);
       const base = pathToFileURL(dir + "/");
       await mkdir(join(dir, "licenses"));
       for (const name of Object.keys(expected.packagedNoticeSha256)) {
@@ -59,12 +71,12 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
         const changed = Buffer.from(bytes);
         changed[0] ^= 1;
         await writeFile(path, changed);
-        await assert.rejects(observeNotices(solver, platform, dir, base), /cached or packaged notice/);
+        await assert.rejects(observeNotices(solver, platform, arch, dir, base), /cached or packaged notice/);
         await rm(path);
-        await assert.rejects(observeNotices(solver, platform, dir, base), { code: "ENOENT" });
+        await assert.rejects(observeNotices(solver, platform, arch, dir, base), { code: "ENOENT" });
         if (process.platform !== "win32") {
           await symlink(new URL("../licenses/" + source, import.meta.url), path);
-          await assert.rejects(observeNotices(solver, platform, dir, base), { code: "ELOOP" });
+          await assert.rejects(observeNotices(solver, platform, arch, dir, base), { code: "ELOOP" });
           await rm(path);
         }
         await writeFile(path, bytes);
@@ -72,7 +84,7 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       // Coordinated cache + package replacement must still fail.
       await writeFile(cache, "same replacement");
       await writeFile(join(dir, "licenses", source), "same replacement");
-      await assert.rejects(observeNotices(solver, platform, dir, base), /cached or packaged notice/);
+      await assert.rejects(observeNotices(solver, platform, arch, dir, base), /cached or packaged notice/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 });
@@ -283,7 +295,7 @@ test("Linux Z3 ranges require executable file bytes at the declared virtual addr
     }
     const info = { solver: "z3", platform: "linux", arch, version: "5.5.0", executable: "z3",
       archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, ...z3Notices };
+      binarySha256: sha(binary), binarySize: binary.length, ...(arch === "arm64" ? linuxArmZ3Notices : z3Notices) };
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Z3/);
   }
 });
@@ -366,7 +378,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

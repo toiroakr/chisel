@@ -381,7 +381,18 @@ class TestPackageSbom(unittest.TestCase):
             "licenses/zig-0.17.1-manyan-mingw-references.txt",
             "licenses/emscripten-7.0.0-manyan-wasm.txt",
         }
-        required = v092 | {"licenses/manyan-linux-runtime.txt"}
+        v094 = v092 | {"licenses/manyan-linux-runtime.txt"}
+        required = v094 | {"licenses/z3-linux-arm64-runtime.txt"}
+        previous = {name: "1" * 64 for name in v094}
+        previous_files = {"package/" + name: ("", value) for name, value in previous.items()}
+        for commit in ("336014e0957d35dd894a98f74114dd3bbd4110e8", "52a6eb51a916a6ad5b0acb383cf8960721cdb126",
+                       "f6a06e5115c82381c9648894b8fe6e6080097d91"):
+            with self.subTest(commit=commit):
+                sbom.verify_notices(previous_files, previous, commit)
+                missing = "licenses/manyan-linux-runtime.txt"
+                with self.assertRaises(ValueError):
+                    sbom.verify_notices({k: v for k, v in previous_files.items() if k != "package/" + missing},
+                                        {k: v for k, v in previous.items() if k != missing}, commit)
         self.assertEqual(sbom.REQUIRED_NOTICES, required)
         historical = {name: "1" * 64 for name in v092}
         historical_files = {"package/" + name: ("", value) for name, value in historical.items()}
