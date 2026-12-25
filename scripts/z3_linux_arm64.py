@@ -25,9 +25,41 @@ FUNCTIONS = {
     "swp_1_4.o": ["__aarch64_swp1_acq_rel"],
     "ldadd_4_4.o": ["__aarch64_ldadd4_acq_rel"],
 }
+SOURCES = (
+    ("glibc", "bminor/glibc", "c8cb4d2b86ece572793e31a3422ea29e88d77df5", (
+        ("csu/static-reloc.c", "d58083e21dfbc4b5cd48dda2422b7cd181174c06641acf9de54bbcb9e382f7e8"),
+        ("sysdeps/aarch64/start.S", "a66e1ee4e122f60ac314a4c2dae182c46e361f9e70eef734f9f07e39e9d7fca5"),
+        ("sysdeps/pthread/pthread_atfork.c", "065af9f96c363f4fde5e4ed3e2524727d52a84c4baf76b2eb48349350e5cb211"),
+        ("sysdeps/aarch64/crti.S", "117c52965b97eec8b0be23c6eb778f74c941182d36c47d53c2ef278632508f86"),
+        ("sysdeps/aarch64/crtn.S", "9347476744d07ea1b67ec44f5f6925e1dd9d1e2aac218b1c42f2c40cfc9999e6"),
+        ("COPYING.LIB", "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"),
+    )),
+    ("GCC", "gcc-mirror/gcc", "7da2f895bd3294cc3f6bd202c73bce78d71c73bf", (
+        ("libgcc/config/aarch64/lse-init.c", "8613fa8777cb5796a35b5224b26690212cc717efe359df36fb601210f67e8f66"),
+        ("libgcc/config/aarch64/lse.S", "a15b822fb145ec0305d7d9fbb5dbd9043e62552f93f0e2ea04e0dec7d15211d5"),
+        ("libgcc/crtstuff.c", "aae037dc5d57342cfad14bbd951fd68527a0521d3196f6909cbfe7f03540818b"),
+        ("COPYING.RUNTIME", "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74"),
+        ("COPYING3", "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"),
+    )),
+)
+
+
+def check_sources(directory, fetch, notice):
+    sections = []
+    for project, repo, revision, sources in SOURCES:
+        for path, digest in sources:
+            url = f"https://raw.githubusercontent.com/{repo}/{revision}/{path}"
+            data = read(directory, Path(path).name, url, digest, fetch, 100000)
+            if not path.startswith("COPYING"):
+                data = data[:data.index(b"*/") + 2] + b"\n"
+            sections.append(f"===== {project} {path} =====\n".encode() + data + b"\n")
+    expected = b"".join(sections) + b"End of supplemental runtime notices.\n"
+    if notice[notice.index(b"===== "):] != expected:
+        raise ValueError("Linux ARM64 notice sections differ from the pinned sources")
 
 
 def read_inputs(directory, fetch):
+    check_sources(directory, fetch, (ROOT / "licenses/z3-linux-arm64-runtime.txt").read_bytes())
     manifest = json.loads((ROOT / "src/z3-assets.json").read_bytes())["targets"]["linux-arm64"]
     if manifest["archiveHash"] != WHEEL or manifest["binaryHash"] != CLI:
         raise ValueError("Review changes to the Linux ARM64 wheel")

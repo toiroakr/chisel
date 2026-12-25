@@ -10,8 +10,11 @@ libraries. Chisel retrieves the CLI from the upstream wheel.
 ## Reproduce the comparison
 
 The [read-only workflow](../.github/workflows/z3-linux-runtime.yml) checks
-the pinned wheel, toolchain and notice. It reads the objects without
-executing the CLI or toolchain. To repeat the comparison locally, use
+the pinned wheel, toolchain and packaged notice. It downloads the eleven
+[comparison files](#source-references) at fixed revisions, checks each
+complete file against its SHA-256 and compares all sections in order.
+It reads the objects without executing the CLI or toolchain.
+To repeat the comparison locally, use
 Python 3.11 or newer with pyelftools 0.32, curl and bsdtar.
 
 ```sh
@@ -23,7 +26,9 @@ Z3_AUDIT_INPUTS="$inputs" python3 scripts/test_z3_linux_arm64.py -v
 Omit `--fetch` for an offline replay. Expect 13 disjoint ranges covering
 480 bytes and 36 relocations. Compare the seven functions below with
 the managed Unix SPDX observation. The six other ranges cover startup
-and finalization code. The JSON artifact includes hashes and addresses.
+and finalization code. The JSON artifact records the wheel, executable, object, toolchain and
+notice hashes alongside the ranges. Check the workflow result for the
+source comparisons. The JSON omits the eleven source file hashes.
 Matching ranges do not establish the original build environment or
 the redistribution terms for the entire executable.
 
