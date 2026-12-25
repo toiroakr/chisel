@@ -212,7 +212,8 @@ class CombinedAuditTests(unittest.TestCase):
                     (root / name).write_text(name)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
             replay.assert_called_once_with(sbom.BUILD, arch, root, root, candidate, len(headers),
-                                           json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40)
+                                           json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40,
+                                           root=root)
             verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary, arch)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])

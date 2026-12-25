@@ -218,6 +218,34 @@ section map to `.xdata` inputs. The digest also covers inputs without
 labels. These boundaries identify linked objects. They leave source-level
 attribution, header use and redistribution review open.
 
+### Ryu tables in libc++
+
+The five lookup tables in `libcxx/src/include/ryu/d2fixed_full_table.h`
+account for 104,903 bytes of the data inputs on each target. The header
+ships in the pinned Zig 0.15.2 wheel. Its copyright and Boost license
+text also appear in the [Ryu notice](../licenses/zig-libcxx-ryu.txt).
+
+The [x64](https://github.com/toiroakr/chisel/actions/runs/51807326127/artifacts/17858016444)
+and [ARM64](https://github.com/toiroakr/chisel/actions/runs/51807326127/artifacts/17857601652)
+maps and both combined experiments from that run gave the same table
+contents when compared locally with the candidate executables.
+
+| Array | Element type | Bytes |
+| --- | --- | ---: |
+| `__POW10_OFFSET` | uint16_t | 128 |
+| `__POW10_SPLIT` | uint64_t | 29,376 |
+| `__POW10_OFFSET_2` | uint16_t | 138 |
+| `__MIN_BLOCK_2` | uint8_t | 69 |
+| `__POW10_SPLIT_2` | uint64_t | 75,192 |
+
+Both link replays record `libcxxRyuData` in `observed-link.json`.
+Each comparison encodes the header's integers in little-endian order,
+checks the corresponding label at the start of a complete `d2fixed.obj`
+input section and compares its bytes in the PE. The offsets and hashes
+can be checked against `runtime-data-sections.json`. These ranges are
+already included in the data totals above. This comparison covers
+the tables only and leaves the Ryu machine code unaudited.
+
 ### MinGW data compared with source
 
 The exact replay compares six ranges against three files from the pinned

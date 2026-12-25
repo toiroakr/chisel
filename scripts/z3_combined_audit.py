@@ -191,7 +191,7 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
                      "cacheManifestsSha256": audit.digest(out / "variant-cache-manifests.tar.gz"),
                      "observationSha256": audit.digest(out / "observation.json")})
     pins = sbom.load_unique_json((ROOT / "z3-link-audit-pins.json").read_bytes())
-    audit.replay_link(sbom.BUILD, arch, build_work, out, candidate, len(headers), pins, commit)
+    audit.replay_link(sbom.BUILD, arch, build_work, out, candidate, len(headers), pins, commit, root=root)
     evidence["linkReplaySha256"] = {name: audit.digest(out / name) for name in (
         "driver.log", "link.trace", "link.map", "link.lldmap", "observed-link.json",
         "runtime-ranges.json", "runtime-input-sections.json", "runtime-data-sections.json")}

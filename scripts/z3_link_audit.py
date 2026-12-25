@@ -778,7 +778,46 @@ def verify_runtime_data(sections, expected):
     return summary
 
 
-def replay_link(builder, arch, work, out, original, header_count, pins, commit):
+RYU_HEADER_SHA256 = "b68007164e979c0cca68b19f52057065b412395d819c9900810e1729f1991726"
+
+
+def match_ryu_data(binary, sections, root):
+    source = "libcxx/src/include/ryu/d2fixed_full_table.h"
+    path = root / source
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError("Ryu table header outside Zig library")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != RYU_HEADER_SHA256:
+        raise RuntimeError("Unexpected Ryu table header")
+    header = raw.decode("ascii")
+    tables = []
+    for name, bits, count in (("__POW10_OFFSET", 16, 64), ("__POW10_SPLIT", 64, 1224 * 3),
+                              ("__POW10_OFFSET_2", 16, 69), ("__MIN_BLOCK_2", 8, 69),
+                              ("__POW10_SPLIT_2", 64, 3133 * 3)):
+        pattern = rf"inline constexpr uint{bits}_t {name}\[[^\n]+ = \{{([\d\s,u{{}}]+)\}};"
+        bodies = re.findall(pattern, header)
+        if len(bodies) != 1:
+            raise RuntimeError("Missing or ambiguous Ryu table: " + name)
+        numbers = re.findall(r"\d+", bodies[0])
+        if len(numbers) != count:
+            raise RuntimeError("Unexpected Ryu table size: " + name)
+        data = b"".join(int(n).to_bytes(bits // 8, "little") for n in numbers)
+        label = f"_ZNSt3__1{len(name)}{name}E"
+        matches = [row for row in sections if row["member"] == "c++:d2fixed.obj"
+                   and row["section"] == ".rdata$" + label]
+        if len(matches) != 1:
+            raise RuntimeError("Missing or ambiguous Ryu section: " + name)
+        row = matches[0]
+        offset = row["offset"]
+        if (row["labels"] != [[row["rva"], label]] or row["bytes"] != len(data) or
+                offset is None or offset < 0 or binary[offset:offset + len(data)] != data or
+                row["sha256"] != hashlib.sha256(data).hexdigest()):
+            raise RuntimeError("Ryu section differs from header: " + name)
+        tables.append({"name": name, **{key: row[key] for key in ("rva", "offset", "bytes", "sha256")}})
+    return {"source": source, "sourceSha256": RYU_HEADER_SHA256, "tables": tables}
+
+
+def replay_link(builder, arch, work, out, original, header_count, pins, commit, *, root):
     build = work / arch / "build"
     cmake, _ = builder.build_tools()
     wrapper = work / arch / "cxx"
@@ -816,6 +855,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     write_json(out / "runtime-data-sections.json", data)
     write_json(out / "observed-link.json", {
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
+        "libcxxRyuData": match_ryu_data(binary, data, root),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
         "runtimeRanges": summary,
@@ -879,7 +919,7 @@ def main():
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     with capture_replay_manifests(out):
         members, data = replay_link(builder, args.arch, work, out, original, len(headers),
-                                    pins, os.environ.get("GITHUB_SHA"))
+                                    pins, os.environ.get("GITHUB_SHA"), root=root)
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
