@@ -14,6 +14,8 @@ from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
+from manyan_startup import STARTUP, verify_startup
+
 
 PINS = {
     "amd64": {
@@ -83,7 +85,7 @@ def package_members(data):
     with tarfile.open(fileobj=io.BytesIO(decompressed)) as package:
         for member in package:
             name = Path(member.name).name
-            if member.isfile() and name in LIBRARIES:
+            if member.isfile() and name in LIBRARIES | STARTUP:
                 yield name, package.extractfile(member).read()
 
 
@@ -242,11 +244,17 @@ def correlate(spec, inputs, fetch):
         symbol_index[key].append((source, code))
     members = defaultdict(list)
     inventory = {}
+    startup = {}
     for package, expected in spec["packages"].items():
         source_dir = "glibc" if package.startswith("libc6-dev_") else "gcc-13"
         path = inputs / package
         data = pinned_file(path, expected, f"{snapshot}{source_dir}/" if fetch else None)
         for library, archive in package_members(data):
+            if library in STARTUP:
+                if library in startup or (library == "crtbeginT.o") != (source_dir == "gcc-13"):
+                    raise ValueError(f"Unexpected startup object {library} in {package}")
+                startup[library] = archive
+                continue
             if library in inventory:
                 raise ValueError(f"Duplicate library {library}")
             inventory[library] = digest(archive)
@@ -258,6 +266,7 @@ def correlate(spec, inputs, fetch):
                         members[key].append((library, member, source, code, relocated))
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
+    verify_startup(executable, startup)
     observed = correlations(members, symbol_index, linked_sources)
     matches = observed["STT_FUNC"]
     objects = observed["STT_OBJECT"]

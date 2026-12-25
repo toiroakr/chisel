@@ -287,8 +287,12 @@ registration. I checked each slot against its target value.
 The source candidate is `gcc-13.3.0/libgcc/crtstuff.c`
 (SHA-256 `aae037dc5d57342cfad14bbd951fd68527a0521d3196f6909cbfe7f03540818b`).
 It defines all four routines and credits Ron Guilmette. The audit checks
-its leading comment against the source in both snapshots. The relocation
-comparison is a separate observation outside the automated archive counts.
+its leading comment against the source in both snapshots. The [startup check](../scripts/manyan_startup.py) replays the text
+relocations and checks both array entries during the Linux audit. It also
+compares the glibc entry, initializer, finalizer and constant below. These
+four loose objects are excluded from the archive counts. The check
+uses the addresses for these pinned executables and rejects missing or
+duplicate inputs. The signed archive observation stays unchanged.
 It does not identify the historical build environment or determine
 exception applicability.
 
@@ -310,7 +314,10 @@ On x64 I replayed the linker relaxations to an immediate load of `main`,
 a direct call to `__libc_start_main` and a zero load for the absent weak
 `__gmon_start__`. On ARM64 the page and low offset identify `__wrap_main`.
 The other relocations target `__libc_start_main`, `abort`, `main` and, in
-the initializer, `call_weak_fn`. The four bytes of `_IO_stdin_used` match
+the initializer, `call_weak_fn`. The 20 bytes of that helper match at file
+offset 0x2d90 after applying the page and load relocations for the zero
+GOT slot at 0x6bffc8 and relaxing the branch to the absent weak
+`__gmon_start__` to a NOP. The four bytes of `_IO_stdin_used` match
 the object and the value 0x20001 in `csu/init.c` on both targets.
 
 The source check preserves the leading comments of `csu/init.c`,
