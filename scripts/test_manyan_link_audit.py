@@ -98,6 +98,33 @@ class SourceDataTests(unittest.TestCase):
         self.rows = [row("hd_init.obj", ".data$__hexdig_D2A", bytes(range(256)))]
         messages = [f"{i}\0".encode() for i in range(7)] + [b"err\n\0", bytes(24)]
         self.rows.extend(row("merr.obj", ".rdata", data) for data in messages)
+        self.misc = self.hd.with_name("misc.c")
+        source = ["static int p05[3] = { 5, 25, 125 };"]
+        self.rows.append(row("misc.obj", ".rdata$__pow5mult_D2A.p05", struct.pack("<3i", 5, 25, 125)))
+        for name, powers in (("bigtens", [16, 32, 64, 128, 256]), ("tinytens", [-16, -32, -64, -128, -256]),
+                             ("tens", range(23))):
+            values = ", ".join(f"1e{n}" for n in powers)
+            source.append(f"const double\n{name}[] = {{ {values} }};")
+            data = b"".join(struct.pack("<d", float(f"1e{n}")) for n in powers)
+            self.rows.append(row("misc.obj", f".rdata$__{name}_D2A", data))
+        self.misc.write_text("\n".join(source))
+
+    def test_misc_tables_require_the_selected_member_and_their_own_input_sections(self):
+        for index in range(-4, 0):
+            for field, value in ((0, "other.obj"), (1, ".rdata"), (3, 0), (5, "bad")):
+                changed = [row.copy() for row in self.rows]
+                changed[index][field] = value
+                with self.subTest(index=index, field=field), self.assertRaises(RuntimeError):
+                    audit.verify_source_data(self.root, "x64", changed)
+            with self.assertRaises(RuntimeError):
+                audit.verify_source_data(self.root, "arm64", self.rows + [self.rows[index]])
+
+    def test_changed_or_short_misc_initializers_are_rejected(self):
+        source = self.misc.read_text()
+        for before, after in [("25, 125", "25, 126"), ("1e-256", "1e256"), ("1e64, ", ""), ("1e22", "1e23")]:
+            self.misc.write_text(source.replace(before, after))
+            with self.subTest(before=before), self.assertRaises(RuntimeError):
+                audit.verify_source_data(self.root, "arm64", self.rows)
 
     def test_source_bytes_must_match_their_own_contributions(self):
         for arch in ("x64", "arm64"):
