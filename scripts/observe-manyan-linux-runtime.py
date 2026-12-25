@@ -351,7 +351,8 @@ GLIBC_SINGLE_NOTICES = {
     "glibc-2.39/malloc/" + name for name in ("malloc.c", "malloc.h")
 } | {
     "glibc-2.39/libio/" + name for name in (
-        "fileops.c", "genops.c", "iofwide.c", "strops.c", "vsnprintf.c", "wgenops.c",
+        "fileops.c", "genops.c", "iofopen.c", "iofread_u.c", "iofwide.c", "iogetline.c",
+        "pclose.c", "strops.c", "vasprintf.c", "vsnprintf.c", "wfileops.c", "wgenops.c",
     )
 } | {
     "glibc-2.39/stdlib/" + name for name in ("fpioconst.c", "fpioconst.h", "gen-fpioconst.c")
@@ -536,7 +537,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 86 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 92 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

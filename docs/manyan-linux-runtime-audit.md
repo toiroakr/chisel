@@ -107,12 +107,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 86 sections cover the following sources.
+their originating payloads. The 92 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
-- Five glibc loader and allocator notices and six stream I/O notices
+- Five glibc loader and allocator notices and twelve stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
 - Twelve glibc network source headers, including their additional terms
 - Two glibc comments for locale names and wide character conversion
@@ -175,6 +175,25 @@ in the source is the part before the suffix. The companion header
 `malloc/malloc.h` declares `malloc_usable_size` and is included conservatively.
 A dash means this comparison found no example. These observations leave
 the historical build inputs and applicability of each exception open.
+
+The [x64 branch comparison](https://github.com/toiroakr/chisel/actions/runs/51802486263/artifacts/17855580169)
+and [ARM64 branch comparison](https://github.com/toiroakr/chisel/actions/runs/51802486263/artifacts/17855133376)
+identify six more stream I/O members. These comparisons check the bytes
+outside branch relocations and the branch targets. The supplement preserves
+each file's leading comment, including its linking exception.
+
+| glibc 2.39 source | x64 example | ARM64 example |
+| --- | --- | --- |
+| `libio/iofopen.c` | — | `_IO_new_fopen` |
+| `libio/iofread_u.c` | — | `__fread_unlocked` |
+| `libio/iogetline.c` | — | `_IO_getline` |
+| `libio/pclose.c` | — | `__new_pclose` |
+| `libio/vasprintf.c` | — | `__vasprintf` |
+| `libio/wfileops.c` | `adjust_wide_data` | `_IO_wfile_xsputn` |
+
+Several names can share one address. For example, the six ARM64 names
+for `iofopen.o` identify one function start. The source paths reflect
+matching member stems and identifiers in the comparison sources.
 
 ### Regular expressions and time conversion
 
