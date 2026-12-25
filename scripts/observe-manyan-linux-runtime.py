@@ -306,7 +306,15 @@ GCC_RUNTIME_SOURCES = {
 }
 
 
-GLIBC_TABLE_SOURCES = {
+GLIBC_SINGLE_NOTICES = {
+    "glibc-2.39/elf/" + name for name in ("dl-load.c", "dl-printf.c", "dl-reloc.c")
+} | {
+    "glibc-2.39/malloc/" + name for name in ("malloc.c", "malloc.h")
+} | {
+    "glibc-2.39/libio/" + name for name in (
+        "fileops.c", "genops.c", "iofwide.c", "strops.c", "vsnprintf.c", "wgenops.c",
+    )
+} | {
     "glibc-2.39/stdlib/" + name for name in ("fpioconst.c", "fpioconst.h", "gen-fpioconst.c")
 } | {
     "glibc-2.39/locale/" + name for name in (
@@ -350,10 +358,10 @@ def glibc_notice(data):
     else:
         text, end, _ = data.partition(b"\n\n")
         if not all(line.startswith(b"#") for line in text.splitlines()):
-            raise ValueError("Unexpected glibc table preamble")
+            raise ValueError("Unexpected glibc preamble")
     if (not end or b"Copyright (C)" not in text or b"GNU Lesser General Public" not in text
             or b"<https://www.gnu.org/licenses/>" not in text):
-        raise ValueError("Missing glibc table copyright or license statement")
+        raise ValueError("Missing glibc copyright or license statement")
     return text
 
 
@@ -417,10 +425,10 @@ def source_notices(package, name, data):
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
-        files = notice_files(data, GLIBC_TABLE_SOURCES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
+        files = notice_files(data, GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
         for path, count in NETWORK_COMMENTS.items():
             files[path] = network_notice(files[path], count)
-        for path in GLIBC_TABLE_SOURCES:
+        for path in GLIBC_SINGLE_NOTICES:
             files[path] = glibc_notice(files[path])
         return files
     if name == "gcc-13_13.3.0.orig.tar.gz":
@@ -473,7 +481,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 39 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 50 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

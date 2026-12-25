@@ -24,7 +24,7 @@ independent pin. A coordinated cache and package replacement fails the check.
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.
-The downloader also saves it as `manyan-linux-runtime-bb2d5a39a01e.txt`
+The downloader also saves it as `manyan-linux-runtime-8c111ee25647.txt`
 beside the Linux executable. The suffix is the first 12 hex digits of the
 notice SHA-256 so different revisions can share the same executable.
 The document records the filename and full digest in `cachedRuntimeNotices`.

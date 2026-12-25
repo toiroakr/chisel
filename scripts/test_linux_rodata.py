@@ -25,6 +25,22 @@ class DataTests(unittest.TestCase):
             run.assert_called_once()
             self.assertTrue(run.call_args.kwargs["stdin"].closed)
 
+    def test_toolchain_and_libio_notices_in_packaged_corpus(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        loader = ("elf/dl-load.c", "elf/dl-printf.c", "elf/dl-reloc.c", "malloc/malloc.c", "malloc/malloc.h")
+        streams = ("fileops", "genops", "iofwide", "strops", "vsnprintf", "wgenops")
+        for path in (*loader, *(f"libio/{name}.c" for name in streams)):
+            with self.subTest(source=path):
+                marker = f"===== glibc-2.39/{path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.glibc_notice(notice), notice)
+                if path in loader:
+                    self.assertIn(b"Copyright The GNU Toolchain Authors.", notice)
+                else:
+                    self.assertIn(b"As a special exception, if you link", notice)
+                    self.assertTrue(notice.endswith(b"in files containing the exception.  */"))
+
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
         body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"
