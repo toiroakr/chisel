@@ -110,6 +110,7 @@ class PublicationWorkflowTests(unittest.TestCase):
             "src/isolated.ts",
             "src/native-notices.ts",
             "src/smt-machine.ts",
+            "src/tla.ts",
             "src/verification.ts",
             "src/world.ts",
             "src/z3-assets.json",
