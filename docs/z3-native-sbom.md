@@ -144,6 +144,28 @@ The unwind counts above are subsets of the existing runtime ranges. A matching n
 cannot distinguish inlined dependencies or prove attribution of every
 byte to a particular source file. The publication gate remains in place.
 
+### Register save code in libunwind
+
+The two names `__unw_getcontext` and `unw_getcontext` in
+`unwind:UnwindRegistersSave.obj` share a start address. Neither PE
+has an exception record starting at that address. To check the code,
+the exact replay verifies the pinned Zig 0.15.2 copies of
+`libunwind/src/UnwindRegistersSave.S` and its local `assembly.h`, then
+uses Zig cc to preprocess and assemble the source for each Windows GNU
+target. The relocation-free COFF text must occur exactly once in the
+candidate, at the file offset of both labels. The audit also maps the
+entire interval back to executable text in the PE.
+
+| Target | RVA | File offset | Matching bytes |
+| --- | --- | --- | ---: |
+| x64 | `0x1613b94` | `0x1612f94` | 218 |
+| ARM64 | `0x14925fc` | `0x14919fc` | 152 |
+
+The `contextSave` entry in `verified-reviewed-sources.json` records each
+location, length and SHA-256 digest. These bytes are measured separately
+from the exception records. The comparison does not establish which
+other parts of libunwind were retained or settle the notice review.
+
 ## Static archive evidence in the candidate SPDX
 
 The generator now separates Zig as a build tool from the aggregate

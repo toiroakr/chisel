@@ -20,7 +20,7 @@ import sys
 import tarfile
 import uuid
 
-from pe_runtime import canonical_sha256, map_rows, runtime_ranges
+from pe_runtime import canonical_sha256, interval_locator, map_rows, runtime_ranges
 
 MEMBER = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
 NOTICE = re.compile(r"copyright|licen[cs]e|permission to|redistribut|public domain|no warranty", re.I)
@@ -434,16 +434,44 @@ def compiler_rt_sources(rows, ranges, root, verified):
     return records
 
 
-def probe_text(arch, obj):
+def assembly_text(arch, obj):
     if len(obj) < 60:
-        raise RuntimeError("Truncated stack probe COFF")
+        raise RuntimeError("Truncated assembly COFF")
     machine, sections = struct.unpack_from("<HH", obj)
     size, offset = struct.unpack_from("<II", obj, 36)
     if (machine != {"x64": 0x8664, "arm64": 0xaa64}[arch] or not sections or
             obj[16:18] != b"\0\0" or obj[20:28] != b".text\0\0\0" or obj[52:54] != b"\0\0" or
             not size or offset < 20 + 40 * sections or offset + size > len(obj)):
-        raise RuntimeError("Unexpected stack probe COFF text or relocations")
+        raise RuntimeError("Unexpected assembly COFF text or relocations")
     return obj[offset:offset + size]
+
+
+def assemble_context(arch, root, work):
+    source = root / "libunwind/src/UnwindRegistersSave.S"
+    if digest(source.with_name("assembly.h")) != "c3d765a0642dd4bc59e2f92ab16be2e9192432fcb834b8b313a69eb9165e699a":
+        raise RuntimeError("Unexpected libunwind assembly.h")
+    if digest(source) != "cbdd7fa392d29c5a4987db8c84fa4f9f4e69d2d3c38224bba1d1a71649b086ad":
+        raise RuntimeError("Unexpected libunwind context source")
+    cpu = {"arm64": "aarch64", "x64": "x86_64"}[arch]
+    obj = work / "context.obj"
+    subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", cpu + "-windows-gnu",
+                    "-c", "-x", "assembler-with-cpp", str(source), "-o", str(obj)], check=True)
+    return assembly_text(arch, obj.read_bytes())
+
+
+def match_context(rows, binary, body):
+    names = ["__unw_getcontext", "unw_getcontext"]
+    aliases = [row for row in rows if row[1] in names]
+    if sorted(row[1] for row in aliases) != names:
+        raise RuntimeError("Unexpected libunwind context aliases")
+    rva, offset = aliases[0][5:]
+    if any(row[0] != "unwind:UnwindRegistersSave.obj" or row[3] != ".text" or
+           row[5:] != [rva, offset] for row in aliases):
+        raise RuntimeError("Inconsistent libunwind context location")
+    if (not body or interval_locator(binary)(rva, len(body), True) != offset or
+            binary.find(body) != offset or binary.find(body, offset + 1) >= 0):
+        raise RuntimeError("Missing, displaced or ambiguous libunwind context code")
+    return {"rva": rva, "offset": offset, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
 
 
 def assemble_probe(arch, root, work):
@@ -460,7 +488,7 @@ def assemble_probe(arch, root, work):
     assembly.write_text("".join(line[2:].replace("%%", "%") + "\n" for line in lines))
     subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", cpu + "-windows-gnu",
                     "-c", "-x", "assembler", str(assembly), "-o", str(obj)], check=True)
-    return probe_text(arch, obj.read_bytes())
+    return assembly_text(arch, obj.read_bytes())
 
 
 def match_probe(arch, symbols, binary, body):
@@ -607,6 +635,7 @@ def main():
     if canonical_sha256(symbols) != COMPILER_RT_MAP_SHA256[args.arch]:
         raise RuntimeError("Compiler runtime symbol and source evidence changed")
     write_json(out / "verified-reviewed-sources.json", {
+        "contextSave": match_context(rows, original.read_bytes(), assemble_context(args.arch, root, work)),
         "compilerRuntimeSymbols": symbols,
         "stackProbe": match_probe(args.arch, symbols, original.read_bytes(), assemble_probe(args.arch, root, work)),
         "zigSourceCommit": pins["zigSourceCommit"],
