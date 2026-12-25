@@ -267,6 +267,7 @@ def verify_mingw_runtime(zig_root, runtime):
         paths = "".join(f" - lib/{name}\n" for name in names)
         if runtime.count(b"Source files:\n" + paths.encode() + b"\n" + block + b"\n") != 1:
             raise RuntimeError(f"Missing or duplicate MinGW attribution: {names[0]}")
+    return {"lib/" + name for name in files}
 
 
 def verify_notices(repository: pathlib.Path) -> None:
@@ -286,8 +287,8 @@ def main() -> None:
             raise RuntimeError(f"Unexpected Zig 0.15.2 source {relative}: {actual}")
     repository = pathlib.Path(__file__).resolve().parent.parent
     verify_notices(repository)
-    verify_mingw_runtime(zig_root, (repository / "licenses/zig-windows-runtime.txt").read_bytes())
-    print(f"Verified {len(SOURCES)} Zig 0.15.2 source files and {len(NOTICES)} complete notices")
+    mingw = verify_mingw_runtime(zig_root, (repository / "licenses/zig-windows-runtime.txt").read_bytes())
+    print(f"Verified {len(SOURCES.keys() | mingw)} Zig 0.15.2 source files and {len(NOTICES)} complete notices")
 
 
 if __name__ == "__main__":

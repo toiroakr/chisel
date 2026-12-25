@@ -109,6 +109,8 @@ The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
 check cover all 57 MinGW C files in the union of the two source inventories.
 The verifier checks a separate digest of the 57 paths, sizes and SHA-256
 values before reading their original bytes from the pinned Zig 0.15.2 wheel.
+Twelve of these appear among the 207 source pins in the build tool entry.
+The wheel check covers 252 distinct files across those two lists.
 
 - Twelve gdtoa files share six existing notice bodies. The verifier checks
   those bodies without their decorative opening and closing lines.
