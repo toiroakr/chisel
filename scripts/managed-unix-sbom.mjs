@@ -372,6 +372,31 @@ const libgccSources = {
   __aarch64_ldadd4_acq_rel: "libgcc/config/aarch64/lse.S",
 };
 
+export function z3ObjectComparison(info, bytes) {
+  if (hash(bytes) !== "42ea6cf035bfc7baeadef4c6cfc9277abf923762ad755cd5081cf098b56d308f") {
+    throw new Error("Review changed Linux Z3 object comparison");
+  }
+  const report = JSON.parse(bytes)[info.arch];
+  if (!report || report.binarySha256 !== info.binarySha256 || report.wheelSha256 !== info.archiveSha256 ||
+      report.noticeSha256 !== info.packagedNoticeSha256[`licenses/z3-linux-${info.arch}-runtime.txt`]) {
+    throw new Error("Linux Z3 object comparison has different inputs");
+  }
+  return report;
+}
+
+export function verifyZ3Ranges(binary, functions, comparison) {
+  for (const { offset, size, sha256 } of comparison.ranges) {
+    bounded(binary, offset, size);
+    if (hash(binary.subarray(offset, offset + size)) !== sha256) throw new Error("Unexpected Z3 comparison bytes");
+  }
+  const named = comparison.ranges.filter(r => r.function);
+  if (named.length !== functions.length || !functions.every(f => named.some(r =>
+    r.function === f.name && r.address === f.address && r.offset === f.offset && r.size === f.size && r.sha256 === f.sha256))) {
+    throw new Error("Linux Z3 comparison differs from ELF functions");
+  }
+  return comparison;
+}
+
 function z3Evidence(binary, info) {
   const pin = linuxZ3[info.arch];
   if (info.version !== "5.5.0" || info.binarySha256 !== pin.binary || info.archiveSha256 !== pin.archive) {
@@ -429,7 +454,10 @@ export function observationComment(observation) {
   const comparison = observation.ubuntuArchiveComparison
     ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Historical package identity is unknown."
     : "";
-  return scope + comparison + " Observation: " + JSON.stringify(observation);
+  const z3 = observation.z3ObjectComparison
+    ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."
+    : "";
+  return scope + comparison + z3 + " Observation: " + JSON.stringify(observation);
 }
 
 export function document(binary, info, commit, created) {
@@ -445,6 +473,12 @@ export function document(binary, info, commit, created) {
   const comparison = solver === "manyan" && staticRuntime.length
     ? archiveComparison(info, readFileSync(new URL("./manyan-linux-runtime-evidence.json", import.meta.url)))
     : undefined;
+  let z3Comparison;
+  if (solver === "z3" && platform === "linux") {
+    const bytes = readFileSync(new URL("./z3-linux-runtime-evidence.json", import.meta.url));
+    const functions = unattributedFunctions ?? staticRuntime.flatMap(group => group.functions);
+    z3Comparison = verifyZ3Ranges(binary, functions, z3ObjectComparison(info, bytes));
+  }
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
   root.filesAnalyzed = true;
   root.packageVerificationCode = { packageVerificationCodeValue: hash(hash(binary, "sha1"), "sha1") };
@@ -478,7 +512,8 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions, ubuntuArchiveComparison: comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions,
+      ubuntuArchiveComparison: comparison, z3ObjectComparison: z3Comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
