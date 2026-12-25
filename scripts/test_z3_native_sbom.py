@@ -54,7 +54,7 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "ad73b19a390917eb8f7710cdb617acfacfbc4cd324f878119749388a1a3ac5be",
+            "licenses/zig-windows-runtime.txt": "031d53d7e01e46834e61ec1b4bd86ad9ef942bd6def0ceb7299b284c1c5e016b",
         }
 
     def test_exact_audited_notice_pins(self):
@@ -114,6 +114,17 @@ class NativeSBOM(unittest.TestCase):
              *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
              *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
         )
+
+    def test_llvm_8_compiler_rt_terms_cover_both_referenced_ports(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        runtime = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        heading = (b"Source files:\n - lib/compiler_rt/emutls.zig\n - lib/compiler_rt/powiXf2.zig\n"
+                   b"Source: https://github.com/llvm-mirror/compiler-rt/blob/"
+                   b"df52202e77b13320eb05f29519a0b4eed1d31349/LICENSE.TXT\n\n")
+        self.assertEqual(runtime.count(heading), 1)
+        license_bytes = runtime.split(heading)[1][:4289]
+        self.assertEqual(hashlib.sha256(license_bytes).hexdigest(),
+                         "dd27f8c290bcdc8368549cd7cd98710a9dbdc34122f2e096a1edb97824ed4148")
 
     def test_observed_header_grants_and_attribution_in_candidate_notices(self):
         root = pathlib.Path(__file__).resolve().parents[1]
