@@ -20,9 +20,10 @@ const nodeOf = (value: unknown): { readonly kind: string } & Record<string, unkn
 
 const expression = <T>(node: object): Expression<T> => Object.freeze({ [EXPRESSION]: Object.freeze(node) }) as unknown as Expression<T>;
 
-// Only added in front: where nothing expects a type these are skipped, and a branch holding a place stays no condition.
-export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Expression<Yes | No>;
-export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: WrittenFor<Yes | No>): Template<Yes | No>;
+// Contextual typing as a condition would also admit boolean references.
+type ModelContext<T> = [T] extends [Rule | boolean] ? [never] : WrittenFor<T>;
+export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Expression<Yes | No>;
+export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>, ...written: ModelContext<Yes | No>): Template<Yes | No>;
 export function choose<Yes extends boolean | Rule, No extends boolean | Rule = Yes>(condition: Rule | Choice, yes: Yes, no: No): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Expression<Yes | No>;
 export function choose<Yes, No = Yes>(condition: boolean | Rule | Choice, yes: NoInfer<Template<Yes>>, no: NoInfer<Template<No>>): Template<Yes | No>;

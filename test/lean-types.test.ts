@@ -101,3 +101,12 @@ describe("c.choose nested in a model", () => {
     });
   });
 });
+
+it("refuses an inline nested choice that reads a field as a condition", () => {
+  expect(() => c.check<boolean>(flag => {
+    const rule = c.eq(flag, true);
+    // @ts-expect-error A boolean reference is a value, not a condition.
+    c.choose(c.choose(rule, c.choose(rule, flag, false), false), 1, 2);
+    return rule;
+  })).toThrow(/must choose between conditions or booleans/);
+});
