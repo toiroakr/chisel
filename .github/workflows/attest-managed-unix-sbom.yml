@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.15.0"
+          node-version: "26.15.1"
           package-manager-cache: false
       - run: node --experimental-strip-types --test scripts/test_managed_unix_sbom.mjs
 
@@ -78,7 +78,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.15.0"
+          node-version: "26.15.1"
           package-manager-cache: false
       - name: Download, verify and inspect upstream bytes without executing them
         env:
@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.15.0"
+          node-version: "26.15.1"
           package-manager-cache: false
       # Only the unprivileged observe job installs or executes the external
       # schema validator. The signer reacquires the subject and regenerates
