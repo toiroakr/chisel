@@ -76,8 +76,13 @@ python3 scripts/package-sbom.py verify-predicate --tarball "$tarball" \
   --spdx "$out/artifact/chisel.spdx.json" --verification "$out/verified.json"
 ```
 
-The final command compares the signed SPDX document and its sole subject's
-SHA-256 against the downloaded JSON and tarball. It expects fresh output
+The final command compares the signed SPDX document with the downloaded JSON.
+It checks the sole subject's registry filename and SHA-256, even if npm saved
+the tarball under a different local name. It reads the archive without
+extracting files to disk and recomputes the root package checksums,
+verification code, file entries and containment relationships. The package
+name and version must match the archived manifest. This check does not
+reconstruct the source lock graph. It expects fresh output
 from the successful `gh attestation verify` command. Never use an untrusted
 verification JSON file as evidence of signature validity.
 

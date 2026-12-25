@@ -60,9 +60,6 @@ class TestPackageSbom(unittest.TestCase):
             args = ["sbom", "verify-predicate", "--tarball", str(subject),
                     "--spdx", str(spdx), "--verification", str(verification)]
             with patch.object(sys, "argv", args):
-                spdx.write_text(doc)
-                verification.write_text(result)
-                sbom.main()
                 for local, report in ((ambiguous, result), (doc, result.replace(doc, ambiguous))):
                     spdx.write_text(local)
                     verification.write_text(report)
@@ -325,23 +322,70 @@ class TestPackageSbom(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Ambiguous runtime SPDX IDs"):
             self.inventory(full=full, lock=duplicate)
 
+    def test_consumer_rechecks_signed_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)
+            subject, spdx, verification = (path / name for name in ("renamed.tgz", "spdx", "verified"))
+            with tarfile.open(subject, "w:gz") as archive:
+                for name, data in [("package.json", json.dumps(self.pkg).encode()), ("LICENSE", b"license")]:
+                    header = tarfile.TarInfo("package/" + name)
+                    header.size = len(data)
+                    archive.addfile(header, io.BytesIO(data))
+            package, files = sbom.inspect_tarball(subject)
+            data = subject.read_bytes()
+            filename = f"chisel-{VERSION}.tgz"
+            doc = sbom.spdx_document(self.full, self.lock, package, files, data, filename, URL, COMMIT)
+            args = ["sbom", "verify-predicate", "--tarball", str(subject),
+                    "--spdx", str(spdx), "--verification", str(verification)]
+
+            def check(document, name=filename):
+                statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": document,
+                             "subject": [{"name": name, "digest": {"sha256": hashlib.sha256(data).hexdigest()}}]}
+                spdx.write_text(json.dumps(document))
+                verification.write_text(json.dumps([{"verificationResult": {"statement": statement}}]))
+                with patch.object(sys, "argv", args):
+                    sbom.main()
+
+            check(doc)
+            with self.subTest(name="other.tgz"), self.assertRaises(ValueError):
+                check(doc, "other.tgz")
+            for field, value in [("name", "other"), ("versionInfo", "1.0.0"), ("packageFileName", "other.tgz"),
+                                 ("downloadLocation", "https://example.com"), ("checksums", []),
+                                 ("packageVerificationCode", {})]:
+                wrong = copy.deepcopy(doc)
+                wrong["packages"][0][field] = value
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check(wrong)
+            for mutate in [
+                lambda d: d["packages"].append(d["packages"][0]),
+                lambda d: d["documentDescribes"].clear(),
+                lambda d: d["files"].pop(),
+                lambda d: d["files"][0].update(fileName="./package/other"),
+                lambda d: d["files"][0]["checksums"][1].update(checksumValue="0" * 64),
+                lambda d: d["relationships"].pop(),
+            ]:
+                wrong = copy.deepcopy(doc)
+                mutate(wrong)
+                with self.subTest(document=mutate), self.assertRaises(ValueError):
+                    check(wrong)
+
     def test_signed_predicate_binding(self):
         expected = self.inventory()
         subject_sha = hashlib.sha256(b"tarball").hexdigest()
         statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
                      "subject": [{"name": "chisel.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
-        sbom.verify_predicate(result, expected, subject_sha)
+        sbom.verify_predicate(result, expected, subject_sha, "chisel.tgz")
         for extra_digest in (subject_sha, "b" * 64):
             extra = {"name": "other.tgz", "digest": {"sha256": extra_digest}}
             mixed = {**statement, "subject": [*statement["subject"], extra]}
             with self.subTest(extra_digest=extra_digest), self.assertRaises(ValueError):
-                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha)
+                sbom.verify_predicate([{"verificationResult": {"statement": mixed}}], expected, subject_sha, "chisel.tgz")
         for wrong_type in ("https://spdx.dev/Document", "https://spdx.dev/Document/v2.2"):
             statement = result[0]["verificationResult"]["statement"]
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
-                sbom.verify_predicate(wrong, expected, subject_sha)
+                sbom.verify_predicate(wrong, expected, subject_sha, "chisel.tgz")
         for mutation in ("predicate", "type", "digest", "unverified", "empty"):
             actual = copy.deepcopy(result)
             actual_statement = actual[0]["verificationResult"]["statement"]
@@ -356,7 +400,7 @@ class TestPackageSbom(unittest.TestCase):
             else:
                 actual = []
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
-                sbom.verify_predicate(actual, expected, subject_sha)
+                sbom.verify_predicate(actual, expected, subject_sha, "chisel.tgz")
 
     def test_notices_must_match_every_tagged_file(self):
         legacy = {

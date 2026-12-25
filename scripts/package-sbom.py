@@ -8,6 +8,7 @@ import argparse
 import base64
 import copy
 import hashlib
+import io
 import json
 import pathlib
 import re
@@ -123,10 +124,15 @@ def verify_source(definition, commit):
 
 
 def inspect_tarball(path):
+    with path.open("rb") as stream:
+        return inspect_stream(stream)
+
+
+def inspect_stream(stream):
     files = {}
     package = None
     total = 0
-    with tarfile.open(path, "r:gz") as tar:
+    with tarfile.open(fileobj=stream, mode="r:gz") as tar:
         for member in tar:
             name = pathlib.PurePosixPath(member.name)
             if (name.is_absolute() or len(name.parts) < 2 or name.parts[0] != "package"
@@ -350,17 +356,25 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
         if observed[a, b] != kind and not (peer_optional and observed[a, b] == "DEPENDENCY_OF"):
             raise ValueError("Wrong runtime lock edge type in SPDX")
         relations.append({"spdxElementId": a, "relationshipType": kind, "relatedSpdxElement": b})
-    root.update(packageFileName=filename, downloadLocation=url, filesAnalyzed=True,
-                checksums=[{"algorithm": "SHA256", "checksumValue": sha(tarball, "sha256")},
-                           {"algorithm": "SHA512", "checksumValue": sha(tarball, "sha512")}],
-                packageVerificationCode={"packageVerificationCodeValue":
-                    sha("".join(sorted(value[0] for value in files.values())).encode(), "sha1")},
-                licenseConcluded="NOASSERTION", licenseInfoFromFiles=["NOASSERTION"],
-                copyrightText="NOASSERTION")
+    metadata, spdx_files, contains = archive_inventory(root_id, files, tarball, filename, url, ids)
+    root.update(metadata)
     root["comment"] = ("Exact published tarball files; dependency packages describe a conservative "
                        "non-dev source lock inventory, not bundled dependency contents or a consumer's final resolution. "
                        "Managed native downloads are separate artifacts with separate audit evidence. "
                        f"Verified immutable source tag commit: {commit}.")
+    document.update(packages=list(packages.values()), files=spdx_files, relationships=relations + contains)
+    return document
+
+
+def archive_inventory(root_id, files, tarball, filename, url, ids):
+    metadata = dict(packageFileName=filename, downloadLocation=url, filesAnalyzed=True,
+                    checksums=[{"algorithm": "SHA256", "checksumValue": sha(tarball, "sha256")},
+                               {"algorithm": "SHA512", "checksumValue": sha(tarball, "sha512")}],
+                    packageVerificationCode={"packageVerificationCodeValue":
+                        sha("".join(sorted(value[0] for value in files.values())).encode(), "sha1")},
+                    licenseConcluded="NOASSERTION", licenseInfoFromFiles=["NOASSERTION"],
+                    copyrightText="NOASSERTION")
+    contains = []
     spdx_files = []
     for i, (name, (sha1, sha256)) in enumerate(sorted(files.items()), 1):
         ident = f"SPDXRef-ChiselFile-{i}"
@@ -371,9 +385,35 @@ def spdx_document(full, lock, package, files, tarball, filename, url, commit):
                                          {"algorithm": "SHA256", "checksumValue": sha256}],
                            "licenseConcluded": "NOASSERTION", "licenseInfoInFiles": ["NOASSERTION"],
                            "copyrightText": "NOASSERTION"})
-        relations.append({"spdxElementId": root_id, "relationshipType": "CONTAINS", "relatedSpdxElement": ident})
-    document.update(packages=list(packages.values()), files=spdx_files, relationships=relations)
-    return document
+        contains.append({"spdxElementId": root_id, "relationshipType": "CONTAINS", "relatedSpdxElement": ident})
+    return metadata, spdx_files, contains
+
+
+def verify_archive(document, tarball):
+    package, files = inspect_stream(io.BytesIO(tarball))
+    version = package.get("version")
+    if package.get("name") != NAME or not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Unexpected tarball identity")
+    filename = f"chisel-{version}.tgz"
+    url = f"https://registry.npmjs.org/@toiroakr/chisel/-/{filename}"
+    described = document.get("documentDescribes")
+    if not isinstance(described, list) or len(described) != 1 or not isinstance(described[0], str):
+        raise ValueError("Expected a single SPDX package")
+    root_id = described[0]
+    ids = {p["SPDXID"] for p in document["packages"]}
+    if (document["SPDXID"] != "SPDXRef-DOCUMENT" or "SPDXRef-DOCUMENT" in ids or
+            len(ids) != len(document["packages"])):
+        raise ValueError("Ambiguous SPDX identifiers")
+    root, = [p for p in document["packages"] if p["SPDXID"] == root_id]
+    metadata, entries, contains = archive_inventory(root_id, files, tarball, filename, url, ids)
+    metadata.update(name=NAME, versionInfo=version)
+    if any(root.get(key) != value for key, value in metadata.items()) or root.get("filesAnalyzed") is not True:
+        raise ValueError("SPDX package differs from the tarball")
+    links = [r for r in document["relationships"] if r["relationshipType"] in ("DESCRIBES", "CONTAINS")]
+    describes = {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": root_id}
+    if document["files"] != entries or links != [describes, *contains]:
+        raise ValueError("SPDX inventory differs from tarball files")
+    return filename
 
 
 def load_unique_json(raw):
@@ -392,7 +432,7 @@ def load_unique_json(raw):
     return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
 
 
-def verify_predicate(results, expected, subject_sha):
+def verify_predicate(results, expected, subject_sha, filename):
     """Bind successful gh verification output to the exact local SPDX document."""
     if not isinstance(results, list) or not re.fullmatch(r"[0-9a-f]{64}", subject_sha):
         raise ValueError("Invalid verified attestation result")
@@ -407,10 +447,7 @@ def verify_predicate(results, expected, subject_sha):
         subjects = statement.get("subject")
         if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and canonical(statement.get("predicate")) == canonical(expected)
-                and isinstance(subjects, list)
-                and len(subjects) == 1
-                and isinstance(subjects[0], dict) and isinstance(subjects[0].get("digest"), dict)
-                and subjects[0]["digest"].get("sha256") == subject_sha):
+                and subjects == [{"name": filename, "digest": {"sha256": subject_sha}}]):
             return
     raise ValueError("No verified attestation contains the exact SPDX document and tarball SHA256")
 
@@ -446,8 +483,11 @@ def main():
         args = verify.parse_args(sys.argv[2:])
         if args.tarball.stat().st_size > MAX_BYTES:
             raise ValueError("Tarball exceeds inventory size limit")
-        verify_predicate(load_unique_json(args.verification.read_text()), load_unique_json(args.spdx.read_text()),
-                         sha(args.tarball.read_bytes(), "sha256"))
+        results = load_unique_json(args.verification.read_text())
+        document = load_unique_json(args.spdx.read_text())
+        tarball = args.tarball.read_bytes()
+        filename = verify_archive(document, tarball)
+        verify_predicate(results, document, sha(tarball, "sha256"), filename)
         print("Verified signed exact SPDX predicate and tarball SHA-256")
         return
     parser = argparse.ArgumentParser()
