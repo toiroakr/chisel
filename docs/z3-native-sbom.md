@@ -218,6 +218,47 @@ section map to `.xdata` inputs. The digest also covers inputs without
 labels. These boundaries identify linked objects. They leave source-level
 attribution, header use and redistribution review open.
 
+### MinGW data compared with source
+
+The exact replay compares six ranges against three files from the pinned
+Zig 0.15.2 wheel. The records in `verified-reviewed-sources.json` under
+`mingwData` include the source digest, file offset, RVA and matched bytes'
+digest. Both targets matched the same 806 bytes across these ranges in
+the [original maps](https://github.com/toiroakr/chisel/actions/runs/51791898751).
+
+| Mapped source under `libc/mingw` | Range | Bytes per target |
+| --- | --- | ---: |
+| `gdtoa/hd_init.c` | 256 entries at `__hexdig_D2A` | 256 |
+| `gdtoa/misc.c` | Three 32-bit integers and 33 binary64 constants at four labels | 276 |
+| `crt/merr.c` | Eight NUL-terminated messages at the start of the unlabeled input | 274 |
+
+Matching the four tables adds evidence for the gdtoa assignment of
+`misc.obj` despite the repeated basename. Each comparison stays inside
+the corresponding input contribution. Alignment gaps and the last 26
+bytes of the math error input are outside these matches. The [runtime
+notice](../licenses/zig-windows-runtime.txt) includes the three source
+attributions. These matches leave other data and inline code unaudited.
+
+### Compiler runtime data compared with source
+
+The same report records five more ranges under `compilerRuntimeData`.
+The exact replay packs the source literals as little-endian integers or
+binary64 values and checks each complete labeled read-only contribution
+from `compiler_rt_zcu.obj`. The five arrays occupy 6,952 bytes per target.
+
+| Source under `compiler_rt` | Arrays | Bytes |
+| --- | --- | ---: |
+| `rem_pio2_large.zig` | `init_jk`, `ipio2`, `PIo2` | 16, 2,760, 64 |
+| `exp.zig` | `half` | 16 |
+| `exp2.zig` | `exp2dt` | 4,096 |
+
+The first two anonymous label numbers are reversed between architectures.
+The x64 PE contains two copies of the bytes for `half`. The comparison uses
+the range from the input map and records the matching label and address.
+It leaves unlabeled inputs and the origin of the second copy unresolved.
+All three files identify musl ports. The [runtime notice](../licenses/zig-windows-runtime.txt)
+preserves the wheel's musl copyright text.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in
