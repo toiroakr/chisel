@@ -62,6 +62,13 @@ The script checks ref freshness just before requesting the job and its
 dependents, including the aggregate. GitHub's rerun API accepts a job ID,
 so the ref can still advance between the preflight check and dispatch.
 It serializes all scans and stops at five total attempts including manual reruns.
+
+A dropped connection, timeout, temporary DNS failure or HTTP 502, 503 or
+504 can interrupt a read. The scan retries the list or restarts the affected
+run inspection after one second, then two seconds. A restarted inspection
+checks the original attempt and current ref again. This backoff never
+replays a rerun request, even if GitHub drops the response.
+
 A retry request is not success. Inspect the latest original check run and
 the recovery summary after each attempt. Failure to dispatch or exhaustion
 leaves the original check red. If no scheduled scan runs, inspect the

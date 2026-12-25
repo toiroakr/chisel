@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const repo = "toiroakr/chisel";
@@ -45,28 +46,49 @@ export function stranded(run, { jobs, total_count }) {
   return job;
 }
 
-export async function recover(trigger, api, log) {
+async function retryRead(read, log, pause = delay) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      const transient = ["UND_ERR_SOCKET", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"].includes(error?.cause?.code) ||
+        error?.name === "TimeoutError" || [502, 503, 504].includes(error?.status);
+      if (!transient || attempt >= 2) throw error;
+      const ms = 1000 * 2 ** attempt;
+      log("Transient GitHub read failure. Rechecking in " + ms + " ms.");
+      await pause(ms);
+    }
+  }
+}
+
+async function inspect(trigger, api, log) {
   if (!isId(trigger.id)) throw Error("Invalid run ID");
   const path = "actions/runs/" + trigger.id;
   const run = await api(path);
   if (run.run_attempt !== trigger.run_attempt || run.status !== "completed")
-    return log("Superseded or active attempt.");
+    return void log("Superseded or active attempt.");
   log("Run " + run.id + ", attempt " + run.run_attempt + ": " + run.conclusion);
   if (run.conclusion !== "failure") return;
   const workflow = await api("actions/workflows/check.yml");
-  if (!eligible(run, trigger, workflow.id)) return log("Out of scope.");
+  if (!eligible(run, trigger, workflow.id)) return void log("Out of scope.");
   const result = await api(path + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
   const job = stranded(run, result);
-  if (!job) return log("No isolated ARM64 queue expiry.");
+  if (!job) return void log("No isolated ARM64 queue expiry.");
   const annotations = await api("check-runs/" + job.id + "/annotations?per_page=100");
   if (!annotations.some(annotation => annotation.annotation_level === "failure" &&
       annotation.message === "The job was not acquired by Runner of type hosted even after multiple attempts"))
-    return log("No hosted runner acquisition failure annotation.");
+    return void log("No hosted runner acquisition failure annotation.");
   log("Unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
   if (!eligible(await api(path), trigger, workflow.id) || !await current(run, api))
-    return log("Ref or attempt changed.");
+    return void log("Ref or attempt changed.");
   if (run.run_attempt >= maxAttempts)
     throw Error("Retry limit reached. Inspect the queue and follow docs/native-ci.md.");
+  return job;
+}
+
+export async function recover(trigger, api, log, pause) {
+  const job = await retryRead(() => inspect(trigger, api, log), log, pause);
+  if (!job) return;
   await api("actions/jobs/" + job.id + "/rerun", "POST");
   log("Requested job " + job.id + " and its dependents. Check the next attempt for the result.");
 }
@@ -75,8 +97,8 @@ export async function recover(trigger, api, log) {
 // revision supersedes an older failure, including one still in our window.
 export async function scan(api, log, now = Date.now()) {
   const since = new Date(now - 4 * 3600_000).toISOString();
-  const runs = await api("actions/workflows/check.yml/runs?per_page=100&created=" +
-    encodeURIComponent(">=" + since));
+  const runs = await retryRead(() => api("actions/workflows/check.yml/runs?per_page=100&created=" +
+    encodeURIComponent(">=" + since)), log);
   if (runs.total_count !== runs.workflow_runs.length)
     throw Error("GitHub truncated the four-hour check run list; no retries were requested.");
   const seen = new Set();
@@ -111,7 +133,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       method, redirect: "error", signal: AbortSignal.timeout(20000),
       headers: { Authorization: "Bearer " + process.env.GH_TOKEN },
     });
-    if (!response.ok) throw Error("GitHub " + method + " failed: " + response.status);
+    if (!response.ok) {
+      const error = Error("GitHub " + method + " failed: " + response.status);
+      error.status = response.status;
+      throw error;
+    }
     if (method === "GET") return response.json();
   };
   try {
