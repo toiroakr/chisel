@@ -69,11 +69,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 39 sections cover the following sources.
+their originating payloads. The 50 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
 - Three glibc decimal conversion notices
+- Five glibc loader and allocator notices and six stream I/O notices
 - Seven glibc network source headers, including their additional terms
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight GCC runtime copyright comments listed below
@@ -105,6 +106,33 @@ archive, including the IBM Accurate Mathematical Library credits.
 The twelve files include build inputs. Reproducing these comments does
 not establish the historical compiler configuration or resolve the
 source and relinking questions.
+
+### Loader, allocator and stream I/O notices
+
+The audit preserves the full leading comment from each file below. The
+loader and allocator comments credit the GNU Toolchain Authors alongside
+the Free Software Foundation. Each stream I/O comment includes its own
+linking exception and the limits on that exception.
+
+| glibc 2.39 source | x64 example | ARM64 example |
+| --- | --- | --- |
+| `elf/dl-load.c` | `_dl_process_pt_gnu_property` | `cache_rpath` |
+| `elf/dl-printf.c` | `_dl_dprintf` | `_dl_dprintf` |
+| `elf/dl-reloc.c` | `errstring.1` | `errstring.1` |
+| `malloc/malloc.c` | `__malloc_usable_size` | — |
+| `libio/fileops.c` | — | `_IO_new_do_write` |
+| `libio/genops.c` | `_IO_un_link` | `_IO_un_link` |
+| `libio/iofwide.c` | `__libio_codecvt_encoding` | — |
+| `libio/strops.c` | `_IO_str_underflow` | `_IO_str_underflow` |
+| `libio/vsnprintf.c` | — | `__printf_buffer_flush_snprintf` |
+| `libio/wgenops.c` | `_IO_least_wmarker` | `_IO_least_wmarker` |
+
+Each example is a byte match in the archive member with the same stem
+as the source. For compiler-generated suffixes such as `.1`, the identifier
+in the source is the part before the suffix. The companion header
+`malloc/malloc.h` declares `malloc_usable_size` and is included conservatively.
+A dash means this comparison found no example. These observations leave
+the historical build inputs and applicability of each exception open.
 
 ### Network source notices
 
