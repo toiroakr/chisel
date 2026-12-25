@@ -56,6 +56,7 @@ def verify_observed(arch, binary, inventory, evidence, trace, link_map, parse, f
             or evidence.get("mapSha256") != digest(link_map)
             or evidence.get("selectedStaticMembers") != expected
             or parse(trace.decode()) != expected
+            or evidence.get("zigText") != inventory["zigText"][arch]
             or evidence.get("runtimeMapSymbols") != expected_runtime
             or fingerprint(link_map.decode()) != expected_runtime
             or mingw_map(binary, arch, expected, link_map.decode()) != inventory["mingwMap"][arch]):
@@ -178,7 +179,8 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                     "MinGW version not independently identified; bundled in Zig wheel "+manifest["zigVersion"]+". " +
                     json.dumps({k: v for k, v in inventory["targets"][arch].items() if k.startswith("libmingw32.lib(")}, sort_keys=True))
     zig = package("SPDXRef-ZigRuntime", "Zig libc and compiler runtime (including musl-derived code)", manifest["zigVersion"],
-                  json.dumps({"runtimeMap": evidence["runtimeMapSymbols"], "selected": {k:v for k,v in expected.items() if not k.startswith("libmingw32.lib(")},
+                  json.dumps({"mappedRelocationFreeText": evidence["zigText"],
+                              "runtimeMap": evidence["runtimeMapSymbols"], "selected": {k:v for k,v in expected.items() if not k.startswith("libmingw32.lib(")},
                               "auditedSourceSha256": inventory["runtime"]["sourceSha256"],
                               "zigLicenseSha256": inventory["runtime"]["zigLicenseSha256"]}, sort_keys=True))
     # No claim that a whole Windows SDK/OS is packaged or that header exceptions apply.

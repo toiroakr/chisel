@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import manyan_link_audit as audit
+import manyan_zig_text as zig
 
 spec = importlib.util.spec_from_file_location("native_sbom", pathlib.Path(__file__).with_name("manyan-native-sbom.py"))
 sbom = importlib.util.module_from_spec(spec)
@@ -58,6 +59,72 @@ def pe_fixture(machine=0x8664):
     return bytes(data)
 
 
+class ZigTextTests(unittest.TestCase):
+    def archive(self, stem, *, machine=0x8664, relocations=0, pointer=60, aux=0,
+                definitions=1, length=4, reloc_count=None):
+        def entry(name, data):
+            header = name.ljust(16) + bytes(32) + str(len(data)).encode().ljust(10) + b"`\n"
+            return header + data + b"\n" * (len(data) % 2)
+
+        obj = struct.pack("<HHIIIHH", machine, 1, 0, 64, 2 + 2 * definitions, 0, 0)
+        obj += struct.pack("<8sIIIIIIHHI", b".text", 0, 0, 4, pointer, 0, 0, relocations, 0, 0x60501020)
+        obj += b"code" + struct.pack("<8sIhHBB", b"foo", 0, 1, 32, 3, aux)
+        obj += struct.pack("<IIIhHBB", 0, 4, 0, 1, 32, 2, 0)
+        definition = struct.pack("<8sIhHBB", b".text", 0, 1, 0, 3, 1)
+        definition += struct.pack("<IH12x", length, relocations if reloc_count is None else reloc_count)
+        obj += definition * definitions
+        obj += struct.pack("<I", 15) + b"long.alias\0"
+        names = b"/cache/" + stem.encode() + b"_zcu.obj\0"
+        return b"!<arch>\n" + entry(b"/", b"") * 2 + entry(b"//", names) + entry(b"/0", obj)
+
+    def test_zig_archives_require_one_matching_object_and_architecture(self):
+        data = self.archive("zigc")
+        for malformed in (data[:-3], data + data[8:], data.replace(b"zigc_", b"other")):
+            with self.assertRaises(ValueError):
+                zig.single_member(malformed, "zigc_zcu.obj")
+
+        def symbols(**kwargs):
+            return zig.text_symbols(zig.single_member(self.archive("zigc", **kwargs), "zigc_zcu.obj"), "x64")
+
+        self.assertEqual(symbols(), {"foo": b"code", "long.alias": b"code"})
+        self.assertEqual(symbols(relocations=1), {})
+        for invalid in (dict(machine=0xaa64), dict(pointer=61), dict(aux=4)):
+            with self.assertRaises(ValueError):
+                symbols(**invalid)
+
+    def test_zig_text_requires_one_consistent_section_definition(self):
+        for invalid in (dict(definitions=0), dict(definitions=2), dict(length=1), dict(reloc_count=1)):
+            obj = zig.single_member(self.archive("zigc", **invalid), "zigc_zcu.obj")
+            with self.subTest(**invalid), self.assertRaisesRegex(ValueError, "section definition"):
+                zig.text_symbols(obj, "x64")
+
+    def test_zig_text_uses_the_entire_mapped_section_and_groups_aliases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, rows = [], []
+            for i, stem in enumerate(("zigc", "compiler_rt")):
+                archive = pathlib.Path(tmp, stem + ".lib")
+                archive.write_bytes(self.archive(stem))
+                args.append(str(archive))
+                for label in ("foo", "long.alias"):
+                    rows.append(f"0002:{4*i:08x} {label} {8192+4*i:016x} {stem}:{stem}_zcu.obj")
+            image = bytearray(pe_fixture())
+            image[2048:2056] = b"codecode"
+            link_map = "\n".join(rows)
+            result = zig.observe(args, image, "x64", link_map)
+            self.assertEqual(len(result), 2)
+            for record in result.values():
+                self.assertEqual((record["sections"], record["bytes"]), (1, 4))
+            for paths in (args[1:], [*args, args[1]]):
+                with self.assertRaises(ValueError):
+                    zig.observe(paths, image, "x64", link_map)
+            with self.assertRaisesRegex(RuntimeError, "file-backed"):
+                zig.observe(args, image, "x64", link_map.replace("00000000 foo 0000000000002000",
+                                                               "000001ff foo 00000000000021ff"))
+            image[2055] ^= 1
+            with self.assertRaisesRegex(ValueError, "differs"):
+                zig.observe(args, image, "x64", link_map)
+
+
 class NativeSBOMTests(unittest.TestCase):
     def fixture(self, arch):
         if arch == "x64":
@@ -90,13 +157,14 @@ class NativeSBOMTests(unittest.TestCase):
             "mappedMembers": 1, "unmappedMembers": [],
         }}
         ranges = [[8192, 8208, 2048, hashlib.sha256(bytes(16)).hexdigest(), [["crt2.obj", symbol]]]]
+        inv["zigText"] = {arch: {"example": {"sections": 1, "bytes": 4, "sha256": "1"*64}}}
         inv["runtimeRanges"] = {arch: {
             "sha256": hashlib.sha256(json.dumps(ranges, separators=(",", ":")).encode()).hexdigest(),
             "exceptionRecords": 1, "textStarts": 1, "matchedStarts": 1, "bytes": 16,
         }}
         evidence = {"binarySha256": sha, "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "selectedStaticMembers": members,
-                    "runtimeMapSymbols": runtime}
+                    "zigText": inv["zigText"][arch], "runtimeMapSymbols": runtime}
         manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
                     "sources": {"manyan.c": "5"*64}, "patchedManyanSha256": "6"*64,
                     "targets": {arch: {"name": f"manyan-0.33.2-windows-{suffix}.exe", "size": len(data),
@@ -160,11 +228,19 @@ class NativeSBOMTests(unittest.TestCase):
                                  inv["mingwMap"][arch])
                 self.assertEqual(json.loads(doc["comment"].split(" Audit evidence: ")[1])["runtimeRanges"],
                                  inv["runtimeRanges"][arch])
+                runtime = next(p for p in doc["packages"] if p["SPDXID"] == "SPDXRef-ZigRuntime")
+                self.assertEqual(json.loads(runtime["comment"])["mappedRelocationFreeText"], inv["zigText"][arch])
                 self.assertIn("/" + arch + "/", doc["documentNamespace"])
                 self.assertEqual([p["name"] for p in doc["packages"][4:]], list(DLLS))
                 self.assertEqual(sbom.system_imports(data, manifest["targets"][arch]["machine"]), list(DLLS))
                 target = manifest["targets"][arch]
                 self.assertEqual(target["machine"], {"x64": 34404, "arm64": 43620}[arch])
+
+    def test_rejects_missing_or_stale_zig_text_evidence(self):
+        for changed in (None, {}, {"example": {"sections": 1, "bytes": 4, "sha256": "2"*64}}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                sbom.verify_observed("x64", self.data, self.inv, dict(self.evidence, zigText=changed),
+                                     self.trace, self.map, audit.parse_static_members, audit.runtime_map_fingerprint)
 
     def test_each_replica_must_match_the_reviewed_code_bytes_and_ranges(self):
         for index in (1540, 2048):

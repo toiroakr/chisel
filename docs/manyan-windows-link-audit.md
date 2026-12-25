@@ -99,7 +99,7 @@ These counts were reproduced from both maps in
 [51649586318](https://github.com/toiroakr/chisel/actions/runs/51649586318)
 and [51651180446](https://github.com/toiroakr/chisel/actions/runs/51651180446).
 No Zig c or compiler runtime label matched an exception record start.
-That leaves those byte extents unknown. In particular, the musl source
+The section comparison below covers a subset of these labels. The musl source
 and notice inventory still applies to the audit.
 
 To reconstruct the `runtimeRanges` summary in a new SPDX document,
@@ -109,6 +109,38 @@ architecture’s `targets` entry from the link inventory and decoded map
 in that order. The second return value gives the intervals
 in the order used for the digest. These observations preserve aliases and
 do not settle source attribution for inlined or shared code.
+
+## Zig runtime code without relocations
+
+For each build, the audit opens the two static libraries named on the
+actual link line. Each must contain exactly one COFF object. The audit
+matches named function definitions at offset zero in a nonempty executable
+`.text` section with the same symbol and object in the link map. It skips
+sections with relocations. The entire section must match file-backed bytes
+at the mapped address in the pinned executable.
+
+| Target | Object | Distinct sections | Matching bytes |
+| --- | --- | ---: | ---: |
+| x64 | `zigc_zcu.obj` | 3 | 88 |
+| x64 | `compiler_rt_zcu.obj` | 35 | 7,990 |
+| ARM64 | `zigc_zcu.obj` | 3 | 152 |
+| ARM64 | `compiler_rt_zcu.obj` | 8 | 2,160 |
+
+These comparisons cover runtime labels without matching unwind records.
+For example, both architectures have matches for `wcsnlen`, `strnlen` and
+`isnan`. A match establishes a byte range for the input section. It does
+not prove an exclusive source attribution or a complete function boundary.
+The inventory retains additional source files for the observed labels,
+including conversion helpers and the ARM64 `ldexp` implementation.
+
+To reproduce the `zigText` summaries, run the audit with the pinned wheel
+and capture the link map before removing the build cache. For each object,
+`manyan_zig_text.compare` returns ordered rows containing the RVA, section
+size, lowercase SHA-256 of the bytes and sorted matching labels. Aliases at
+the same address with identical bytes share a row. Hash the compact UTF-8
+JSON array with comma and colon separators. Both replicas must match the
+reviewed summaries. The Zig runtime package in the SPDX document records
+them under `mappedRelocationFreeText`.
 
 ## Direct CRT and Zig runtime evidence
 

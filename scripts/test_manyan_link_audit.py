@@ -114,15 +114,16 @@ class LinkAuditTests(unittest.TestCase):
         expected = {
             "c.zig", "c/math.zig", "c/string.zig", "c/wchar.zig", "compiler_rt.zig",
             "libc/mingw/crt/crtexe.c", "libc/include/any-windows-any/stdarg.h",
-            "libc/musl/COPYRIGHT", "libc/mingw/COPYING",
+            "libc/musl/COPYRIGHT", "libc/mingw/COPYING", "std/math/ldexp.zig",
         } | {f"compiler_rt/{name}.zig" for name in (
+            "float_from_int", "int_from_float", "stack_probe", "memcpy", "memmove", "udivmod", "extendf", "truncf",
             "cos", "exp", "exp2", "floor_ceil", "fma", "log", "log10", "log2", "rem_pio2",
             "rem_pio2_large", "rem_pio2f", "rem_pio2l", "round", "sin", "sqrt", "tan", "trig", "trunc",
         )}
         self.assertEqual(set(actual), expected)
         canonical = json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(canonical).hexdigest(),
-                         "9fcf03d8f30dc50c8576b0b2244da20e02d0577114f1a73b2e04c98d41475a4f")
+                         "74527d51e25c313aca57cb30eb77061b8e50d33c91401a15b23e68bae0756f91")
         self.assertEqual(runtime["zigLicenseSha256"],
                          "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
         self.assertEqual(runtime["mapSymbols"], {
@@ -315,6 +316,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(importlib.util, "find_spec", return_value=wheel),
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
+                      patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
                     if replay != b"original":
                         with self.assertRaisesRegex(RuntimeError, "relink differs"):
@@ -338,6 +340,7 @@ class LinkAuditTests(unittest.TestCase):
                     "binarySha256": hashlib.sha256(b"original").hexdigest(),
                     "mapSha256": hashlib.sha256(link_map).hexdigest(), "traceSha256": hashlib.sha256(trace).hexdigest(),
                     "selectedStaticMembers": members, "runtimeMapSymbols": runtime,
+                    "zigText": audit.INVENTORY["zigText"]["x64"],
                 })
 
     def test_replay_failure_preserves_driver_and_linker_output(self):
