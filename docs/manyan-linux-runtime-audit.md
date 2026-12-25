@@ -62,8 +62,8 @@ The reconstructed bytes must match the entire linked function.
 
 | Target | Symbol matches | Distinct starts | Archive members | Distinct relocation sites |
 | --- | ---: | ---: | ---: | ---: |
-| x64 | 140 | 126 | 54 | 539 |
-| ARM64 | 317 | 221 | 157 | 428 |
+| x64 | 152 | 136 | 56 | 572 |
+| ARM64 | 355 | 253 | 163 | 497 |
 
 Aliases can share an address or relocation site. Each record contains the
 archive member, symbol, address, file offset, size and original and linked

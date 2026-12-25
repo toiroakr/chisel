@@ -1,10 +1,35 @@
 import struct
 import unittest
+from unittest.mock import MagicMock
 
-from manyan_calls import relocate
+from elftools.elf.relocation import RelocationSection
+
+from manyan_calls import branches, relocate
 
 
 class CallTests(unittest.TestCase):
+    def test_preceding_fields_must_end_before_the_function(self):
+        obj = MagicMock()
+        symbol = {"st_shndx": 1, "st_value": 16, "st_size": 32}
+        section = MagicMock(spec=RelocationSection)
+        section.__getitem__.side_effect = {"sh_info": 1, "sh_link": 2}.__getitem__
+        section.is_RELA.return_value = True
+        obj.get_section.return_value.name = ".symtab"
+        obj.iter_sections.return_value = [section]
+        ref = obj.get_section_by_name.return_value.get_symbol.return_value
+        ref.name = "destination"
+        ref.__getitem__.return_value = {"bind": "STB_GLOBAL"}
+        for machine, kind in (("EM_X86_64", 4), ("EM_AARCH64", 282), ("EM_AARCH64", 283)):
+            obj.__getitem__.return_value = machine
+            current = {"r_offset": 20, "r_info_type": kind, "r_info_sym": 1, "r_addend": 0}
+            for distance, previous, allowed in ((4, kind, True), (7, kind, True), (3, kind, False),
+                                                (4, 1, False), (7, 1, False), (8, 1, True)):
+                with self.subTest(machine=machine, distance=distance, previous=previous):
+                    prior = dict(current, r_offset=16-distance, r_info_type=previous)
+                    section.iter_relocations.return_value = [prior, current]
+                    result = branches(obj, symbol, {"destination": [256]})
+                    self.assertEqual(result, [(4, kind, 0, 256, "destination")] if allowed else None)
+
     def test_x64_call_and_backward_tail_jump(self):
         code = bytes.fromhex("e800000000e900000000")
         self.assertEqual(relocate("EM_X86_64", code, 256, [(1, 4, -4, 300), (6, 4, -4, 200)]),

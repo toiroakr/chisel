@@ -9,8 +9,8 @@ from elftools.elf.relocation import RelocationSection
 
 
 EXPECTED = {
-    "EM_X86_64": "b42f38eebf9020c141a6764dd98822131f8af19b04e9d4bf2068ab4d81daa987",
-    "EM_AARCH64": "16bf616ce2cc1748e36da17832985f9a0fd1cb33e195ee128408eb2a9c73a1af",
+    "EM_X86_64": "498ea3bd8023078a22b1345447f9d33f6410a2776903d7b6838b721413d384c5",
+    "EM_AARCH64": "606fd9f8d4865ec1d97e13b905268cb76bce3f840775bc8664e7fdf70b760533",
 }
 
 
@@ -53,6 +53,7 @@ def code_section(elf, symbol):
 
 def branches(obj, symbol, targets):
     table = obj.get_section_by_name(".symtab")
+    branch_types = {"EM_X86_64": (4,), "EM_AARCH64": (282, 283)}[obj["e_machine"]]
     changes = []
     bindings = ("STB_GLOBAL", "STB_WEAK")
     for section in obj.iter_sections():
@@ -62,8 +63,11 @@ def branches(obj, symbol, targets):
             return
         for rel in section.iter_relocations():
             offset = rel["r_offset"] - symbol["st_value"]
-            if offset <= -8 or offset >= symbol["st_size"]:
+            width = 4 if rel["r_info_type"] in branch_types else 8
+            if offset + width <= 0 or offset >= symbol["st_size"]:
                 continue
+            if offset < 0:
+                return
             ref = table.get_symbol(rel["r_info_sym"])
             found = targets.get(ref.name, [])
             if (not ref.name or ref["st_info"]["bind"] not in bindings or len(found) != 1
