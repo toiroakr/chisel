@@ -14,6 +14,7 @@ from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
+from manyan_calls import observations
 from manyan_startup import STARTUP, verify_startup
 
 
@@ -265,14 +266,13 @@ def correlate(spec, inputs, fetch, calls=None):
                 for key, source, code, relocated in symbols(object_bytes, spec["machine"], True):
                     if key in symbol_index:
                         members[key].append((library, member, source, code, relocated))
-                        if calls is not None and key[0] == "STT_FUNC" and key[2] >= 16 and relocated:
+                        if key[0] == "STT_FUNC" and key[2] >= 16 and relocated:
                             objects_by_function[key] = object_bytes
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
     verify_startup(executable, startup)
+    records, summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
     if calls is not None:
-        from manyan_calls import observations
-        records = observations(executable, objects_by_function, members, symbol_index, linked_sources)
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
     matches = observed["STT_FUNC"]
@@ -284,6 +284,7 @@ def correlate(spec, inputs, fetch, calls=None):
     sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects)
     return {
         "archives": inventory,
+        "branchComparison": summary,
         "executableSha256": spec["executable"],
         "matchingFunctions": dict(counts),
         "matchingMembers": member_count,
@@ -515,7 +516,7 @@ def source_payloads(spec, inputs, snapshot, objects):
 
 def runtime_evidence(report):
     fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers",
-              "matchingReadOnlyObjects", "matchingDataMembers")
+              "matchingReadOnlyObjects", "matchingDataMembers", "branchComparison")
     summary = {key: report[key] for key in fields}
     summary["sourceDescriptorSha256"] = {name: source["sha256"] for name, source in report["sources"].items()}
     ordered = report.copy()

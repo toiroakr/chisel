@@ -464,7 +464,7 @@ function z3Evidence(binary, info) {
 }
 
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "a84684e3f60bebc13ea0d898fc48a597903bd811d8d2771e1fdcedac9079a92b") {
+  if (hash(bytes) !== "85bf367ad840e64040c08cbc516c55474fed64fde5c158d40f30e3a4373824c5") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
@@ -500,7 +500,7 @@ function pkg(id, name, comment, checksum, version, url) {
 }
 export function observationComment(observation) {
   const comparison = observation.ubuntuArchiveComparison
-    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Historical package identity is unknown."
+    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover relocated calls and jumps, including aliases in symbol totals only. Historical package identity is unknown."
     : "";
   const z3 = observation.z3ObjectComparison
     ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."

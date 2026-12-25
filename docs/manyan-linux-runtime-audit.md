@@ -48,8 +48,11 @@ met the criteria. This does not exclude other runtime contributions.
 
 The read-only workflow also writes `manyan-calls.json` using the same
 executable and archive members. Pass `--calls PATH` to the observation
-script to reproduce it. This separate measurement leaves the existing
-relocation-free report and its signed SPDX summary unchanged.
+script to save the full records. The script always checks the records,
+even when it does not write a separate file. The Linux Manyan SPDX
+observation includes their digest and three counts under
+`ubuntuArchiveComparison.branchComparison`. Earlier observations
+without this field cover the relocation-free comparison only.
 
 Each comparison requires a function of at least 16 bytes, a unique name
 and size on both sides, and the file marker checks above. For each direct
@@ -70,6 +73,12 @@ archive member, symbol, address, file offset, size and original and linked
 SHA-256 values. Each relocation lists its offset in the function, ELF type,
 target name and address. The digest covers the ordered records serialized
 with Python's `json.dumps(records, sort_keys=True, separators=(",", ":"))`.
+To check the signed summary, compare that digest with `recordsSha256`
+and check the executable digest against `executableSha256` in the parent
+comparison. Count all records for `symbolMatches`, distinct addresses for
+`functionStarts` and distinct sums of address and relocation offset for
+`branchSites`. The enclosing report digest includes this summary.
+
 The observations use the executable's own symbol addresses. They cannot
 identify the historical build inputs or settle redistribution terms.
 

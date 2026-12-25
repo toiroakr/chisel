@@ -4,10 +4,21 @@ from unittest.mock import MagicMock
 
 from elftools.elf.relocation import RelocationSection
 
-from manyan_calls import branches, relocate
+from manyan_calls import branches, branch_summary, relocate
 
 
 class CallTests(unittest.TestCase):
+    def test_aliases_share_function_starts_and_branch_sites(self):
+        rows = [{"address": 100, "name": name, "relocs": [[8, 4, "f", 200]]}
+                for name in ("a", "alias")]
+        rows.append({"address": 120, "name": "b", "relocs": [[8, 4, "f", 200]]})
+        result = branch_summary(rows)
+        self.assertEqual(result["symbolMatches"], 3)
+        self.assertEqual(result["functionStarts"], 2)
+        self.assertEqual(result["branchSites"], 2)
+        rows[0]["relocs"][0][3] = 201
+        self.assertNotEqual(result["recordsSha256"], branch_summary(rows)["recordsSha256"])
+
     def test_preceding_fields_must_end_before_the_function(self):
         obj = MagicMock()
         symbol = {"st_shndx": 1, "st_value": 16, "st_size": 32}
