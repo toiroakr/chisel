@@ -207,6 +207,129 @@
         "count": 824,
         "sha256": "657e1950f0bfdc980c21b625c4cc4a42a32fff9a4e41d12370ab3d4a4ca188e1"
       },
+      "runtimeMatches": {
+        "compilerRuntimeData": [
+          {
+            "array": "init_jk",
+            "bytes": 16,
+            "label": "__unnamed_2",
+            "offset": 29739536,
+            "rva": 29744656,
+            "sha256": "f9e65f305eb6bce9fd4b309be436446c0e568b9571c534a1a9d8c914ddac6c7a",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "ipio2",
+            "bytes": 2760,
+            "label": "__unnamed_1",
+            "offset": 29739552,
+            "rva": 29744672,
+            "sha256": "4499611da80c9c56d6375c396ab0426f36caaf351d582da2dd98667492f4fdd1",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "PIo2",
+            "bytes": 64,
+            "label": "__unnamed_3",
+            "offset": 29742312,
+            "rva": 29747432,
+            "sha256": "ec3438eea867cafc272d028cf3100321d6872483009c3d7cd2d938afacf57920",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "half",
+            "bytes": 16,
+            "label": "__unnamed_5",
+            "offset": 29742376,
+            "rva": 29747496,
+            "sha256": "463f89ccdd9ec40cfeb62ae05b4459a059b2ae502d2b5522a0bcc44d556e8b28",
+            "source": "compiler_rt/exp.zig",
+            "sourceSha256": "cfdd306d366211e654ac9395092c8fa2f32773aef0609fbb877705f129ee502a"
+          },
+          {
+            "array": "exp2dt",
+            "bytes": 4096,
+            "label": "__unnamed_7",
+            "offset": 29742392,
+            "rva": 29747512,
+            "sha256": "19876a7d5a51022bcc6f12a056ef2195f77efc54ac642443aabbf39e38165551",
+            "source": "compiler_rt/exp2.zig",
+            "sourceSha256": "97ec14c5f51690fcad9c8c2d82cee3a8ea1cdd682689a6340dd5438ea973dedc"
+          }
+        ],
+        "contextSave": {
+          "bytes": 152,
+          "offset": 21567996,
+          "rva": 21571068,
+          "sha256": "21fdbd0e347fc53d9ca94baf7ca7d278045384387d562fd545a45e715a7f5b71"
+        },
+        "mingwData": [
+          {
+            "bytes": 256,
+            "label": "__hexdig_D2A",
+            "offset": 32178368,
+            "rva": 32187072,
+            "sha256": "d0f8482c3b89aab4168d220f93746a65bd28ce7d134abf503683c0deaa63719f",
+            "source": "libc/mingw/gdtoa/hd_init.c",
+            "sourceSha256": "57eea9b04616eaf2d50cc1171e645b389b43791762c54baf88180cd927e42d0a"
+          },
+          {
+            "bytes": 274,
+            "label": null,
+            "offset": 29684076,
+            "rva": 29689196,
+            "sha256": "f1f45ec86926126bac3417d70c09eee0ceadb5f84d98e23e5c40aa182e756fec",
+            "source": "libc/mingw/crt/merr.c",
+            "sourceSha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea"
+          },
+          {
+            "bytes": 12,
+            "label": "__pow5mult_D2A.p05",
+            "offset": 29884816,
+            "rva": 29889936,
+            "sha256": "35399e955e09398d6c59a93a62846f180e5a67af3a5513f1b4f414531013ed7b",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 40,
+            "label": "__bigtens_D2A",
+            "offset": 29884832,
+            "rva": 29889952,
+            "sha256": "4b6392571e3e8a3ad6aa21138f9d59ef1ad3e7088f3efc95c4e949af0c01e286",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 40,
+            "label": "__tinytens_D2A",
+            "offset": 29884872,
+            "rva": 29889992,
+            "sha256": "ea33e9d7f774269233f3693bf9947bb8d9595cecbf99133f44f3fd57ee97f55a",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 184,
+            "label": "__tens_D2A",
+            "offset": 29884912,
+            "rva": 29890032,
+            "sha256": "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          }
+        ],
+        "stackProbe": {
+          "branchRva": 21533304,
+          "bytes": 28,
+          "offset": 21530236,
+          "rva": 21533308,
+          "sha256": "f11481710021cf8253d40a70e127c2d285fea97a3e97ad8744f04b74ff7083d8"
+        }
+      },
       "runtimeRanges": {
         "bytes": 468540,
         "exceptionRecords": 49437,
@@ -427,6 +550,128 @@
         "count": 829,
         "sha256": "e22b3e7f537205e1a32420ffa5b2e5b4dc284b761f67a339ef34b50875f7d595"
       },
+      "runtimeMatches": {
+        "compilerRuntimeData": [
+          {
+            "array": "init_jk",
+            "bytes": 16,
+            "label": "__unnamed_1",
+            "offset": 31292704,
+            "rva": 31299360,
+            "sha256": "f9e65f305eb6bce9fd4b309be436446c0e568b9571c534a1a9d8c914ddac6c7a",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "ipio2",
+            "bytes": 2760,
+            "label": "__unnamed_2",
+            "offset": 31292720,
+            "rva": 31299376,
+            "sha256": "4499611da80c9c56d6375c396ab0426f36caaf351d582da2dd98667492f4fdd1",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "PIo2",
+            "bytes": 64,
+            "label": "__unnamed_3",
+            "offset": 31295480,
+            "rva": 31302136,
+            "sha256": "ec3438eea867cafc272d028cf3100321d6872483009c3d7cd2d938afacf57920",
+            "source": "compiler_rt/rem_pio2_large.zig",
+            "sourceSha256": "30251d81ce0fd09130d359cd92f03ef2cbe1247ca6ead4a1b41b047745bdef0a"
+          },
+          {
+            "array": "half",
+            "bytes": 16,
+            "label": "__unnamed_5",
+            "offset": 31295544,
+            "rva": 31302200,
+            "sha256": "463f89ccdd9ec40cfeb62ae05b4459a059b2ae502d2b5522a0bcc44d556e8b28",
+            "source": "compiler_rt/exp.zig",
+            "sourceSha256": "cfdd306d366211e654ac9395092c8fa2f32773aef0609fbb877705f129ee502a"
+          },
+          {
+            "array": "exp2dt",
+            "bytes": 4096,
+            "label": "__unnamed_7",
+            "offset": 31295560,
+            "rva": 31302216,
+            "sha256": "19876a7d5a51022bcc6f12a056ef2195f77efc54ac642443aabbf39e38165551",
+            "source": "compiler_rt/exp2.zig",
+            "sourceSha256": "97ec14c5f51690fcad9c8c2d82cee3a8ea1cdd682689a6340dd5438ea973dedc"
+          }
+        ],
+        "contextSave": {
+          "bytes": 218,
+          "offset": 23146388,
+          "rva": 23149460,
+          "sha256": "2cc421d3c85577ad7df92df80a0dd6bf397c2097f80f276a130442d393ead618"
+        },
+        "mingwData": [
+          {
+            "bytes": 256,
+            "label": "__hexdig_D2A",
+            "offset": 33879904,
+            "rva": 33891168,
+            "sha256": "d0f8482c3b89aab4168d220f93746a65bd28ce7d134abf503683c0deaa63719f",
+            "source": "libc/mingw/gdtoa/hd_init.c",
+            "sourceSha256": "57eea9b04616eaf2d50cc1171e645b389b43791762c54baf88180cd927e42d0a"
+          },
+          {
+            "bytes": 274,
+            "label": null,
+            "offset": 31236996,
+            "rva": 31243652,
+            "sha256": "f1f45ec86926126bac3417d70c09eee0ceadb5f84d98e23e5c40aa182e756fec",
+            "source": "libc/mingw/crt/merr.c",
+            "sourceSha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea"
+          },
+          {
+            "bytes": 12,
+            "label": "__pow5mult_D2A.p05",
+            "offset": 31440160,
+            "rva": 31446816,
+            "sha256": "35399e955e09398d6c59a93a62846f180e5a67af3a5513f1b4f414531013ed7b",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 40,
+            "label": "__bigtens_D2A",
+            "offset": 31440176,
+            "rva": 31446832,
+            "sha256": "4b6392571e3e8a3ad6aa21138f9d59ef1ad3e7088f3efc95c4e949af0c01e286",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 40,
+            "label": "__tinytens_D2A",
+            "offset": 31440224,
+            "rva": 31446880,
+            "sha256": "ea33e9d7f774269233f3693bf9947bb8d9595cecbf99133f44f3fd57ee97f55a",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          },
+          {
+            "bytes": 184,
+            "label": "__tens_D2A",
+            "offset": 31440272,
+            "rva": 31446928,
+            "sha256": "54163634aebd5768e4be0af562cc018eb2e45008d13f13f14366be52c290193d",
+            "source": "libc/mingw/gdtoa/misc.c",
+            "sourceSha256": "3d6949ad504d8587923256bb90693587fdf68200eb7fb50dd8f48707f75e52d6"
+          }
+        ],
+        "stackProbe": {
+          "bytes": 48,
+          "offset": 23107168,
+          "rva": 23110240,
+          "sha256": "62ac21c4a91b55a4f194cd46cca49791acb861eb253b8302a14bab12bfeda24e"
+        }
+      },
       "runtimeRanges": {
         "bytes": 508124,
         "exceptionRecords": 61029,
@@ -452,6 +697,7 @@
   "observedRun": 51413914248,
   "runtimeDataSectionsObservedRun": 51788337161,
   "runtimeInputSectionsObservedRun": 51783163392,
+  "runtimeMatchesObservedRun": 51806121365,
   "runtimeRangesObservedRun": 51670448794,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",

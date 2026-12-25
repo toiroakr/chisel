@@ -768,6 +768,12 @@ def verify_runtime_sections(sections, ranges, expected, *, sections_path=None):
     return summary
 
 
+def verify_runtime_matches(observed, expected):
+    if canonical_sha256(observed) != canonical_sha256(expected):
+        raise RuntimeError("Runtime source matches differ from the reviewed candidate evidence")
+    return observed
+
+
 def verify_runtime_data(sections, expected):
     summary = {"count": len(sections), "sha256": canonical_sha256(sections),
                "fileBytes": sum(item["bytes"] for item in sections if item["offset"] is not None),
@@ -892,12 +898,15 @@ def main():
     symbols = compiler_rt_sources(rows, ranges, root, verified)
     if canonical_sha256(symbols) != COMPILER_RT_MAP_SHA256[args.arch]:
         raise RuntimeError("Compiler runtime symbol and source evidence changed")
-    write_json(out / "verified-reviewed-sources.json", {
+    matches = {
         "compilerRuntimeData": match_compiler_data(binary, data, root, verified),
         "mingwData": match_mingw_data(binary, data, root, verified, pins["architectures"][args.arch]["mappedArchiveSources"]),
         "contextSave": match_context(rows, binary, assemble_context(args.arch, root, work)),
-        "compilerRuntimeSymbols": symbols,
         "stackProbe": match_probe(args.arch, symbols, binary, assemble_probe(args.arch, root, work)),
+    }
+    write_json(out / "verified-reviewed-sources.json", {
+        **verify_runtime_matches(matches, pins["architectures"][args.arch]["runtimeMatches"]),
+        "compilerRuntimeSymbols": symbols,
         "zigSourceCommit": pins["zigSourceCommit"],
         "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
         "runtimeSourceCandidates": pins["runtimeSourceCandidates"],

@@ -105,6 +105,31 @@ paths, sizes and upstream bytes were independently checked. This is not a
 complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
 
+### Checking the runtime comparisons in SPDX
+
+Read the JSON comment on `SPDXRef-StaticRuntime`. The
+`runtimeMatchesObservedRun` field identifies the reviewed
+[x64](https://github.com/toiroakr/chisel/actions/runs/51806121365/artifacts/17857294028)
+and [ARM64](https://github.com/toiroakr/chisel/actions/runs/51806121365/artifacts/17858040873)
+replays. The four groups under `runtimeMatches` correspond to the same
+keys in each artifact's `verified-reviewed-sources.json`. A new exact
+audit recomputes all four groups and checks them against the inventory
+used to generate the candidate SBOM.
+
+| Group | Comparison | x64 bytes | ARM64 bytes |
+| --- | --- | ---: | ---: |
+| `compilerRuntimeData` | Five arrays from Zig sources | 6,952 | 6,952 |
+| `mingwData` | Six ranges from MinGW sources | 806 | 806 |
+| `contextSave` | Assembled libunwind register save | 218 | 152 |
+| `stackProbe` | Assembled compiler runtime probe body | 48 | 28 |
+
+After verifying the signed subject, hash `bytes` bytes at each file
+`offset` in the corresponding executable and compare with `sha256`.
+The ARM64 probe's separate forwarding branch is outside the recorded
+body. For each data record, `sourceSha256` identifies the file at
+`source` relative to the Zig library directory. These comparisons
+overlap the runtime section totals and leave other bytes unattributed.
+
 ### Zig compiler runtime symbols
 
 The exact-link audit groups every `compiler_rt:compiler_rt_zcu.obj` text

@@ -222,6 +222,32 @@ class NativeSBOM(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Inconsistent source digest"):
                         sbom.link_evidence(arch, digest)
 
+    def test_matched_runtime_data_and_code_in_static_runtime_package(self):
+        for arch, sizes in (("arm64", (152, 28)), ("x64", (218, 48))):
+            with self.subTest(arch=arch):
+                evidence = sbom.link_evidence(arch, sbom.BUILD.PINNED[arch][1])
+                self.assertEqual(evidence["runtimeMatchesObservedRun"], 51806121365)
+                matches = evidence["runtimeMatches"]
+                self.assertEqual(set(matches), {"compilerRuntimeData", "mingwData", "contextSave", "stackProbe"})
+                records = []
+                for key, count, size in (("compilerRuntimeData", 5, 6952), ("mingwData", 6, 806)):
+                    rows = matches[key]
+                    self.assertEqual(len(rows), count)
+                    self.assertEqual(sum(r["bytes"] for r in rows), size)
+                    for row in rows:
+                        self.assertEqual(row["sourceSha256"], evidence["sourceSha256RelativeToZigLib"][row["source"]])
+                    records.extend(rows)
+                for key, size in zip(("contextSave", "stackProbe"), sizes):
+                    self.assertEqual(matches[key]["bytes"], size)
+                    records.append(matches[key])
+                end = 0
+                for record in sorted(records, key=lambda row: row["offset"]):
+                    self.assertGreaterEqual(record["offset"], end)
+                    self.assertGreater(record["bytes"], 0)
+                    self.assertRegex(record["sha256"], r"^[a-f0-9]{64}$")
+                    end = record["offset"] + record["bytes"]
+                    self.assertLessEqual(end, sbom.BUILD.PINNED[arch][0])
+
     def test_link_evidence_rejects_changed_or_ambiguous_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
