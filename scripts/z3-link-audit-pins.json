@@ -151,6 +151,55 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17699511191,
+      "runtimeInputSections": {
+        "byLibrary": {
+          "c++": {
+            "bytes": 350376,
+            "count": 726,
+            "labels": 1494,
+            "outsideRanges": 463,
+            "textStarts": 1368
+          },
+          "c++abi": {
+            "bytes": 113088,
+            "count": 16,
+            "labels": 575,
+            "outsideRanges": 195,
+            "textStarts": 504
+          },
+          "compiler_rt": {
+            "bytes": 11608,
+            "count": 21,
+            "labels": 38,
+            "outsideRanges": 2,
+            "textStarts": 21
+          },
+          "crt2.obj": {
+            "bytes": 1116,
+            "count": 1,
+            "labels": 11,
+            "outsideRanges": 2,
+            "textStarts": 11
+          },
+          "libmingw32": {
+            "bytes": 22952,
+            "count": 39,
+            "labels": 85,
+            "outsideRanges": 26,
+            "textStarts": 78
+          },
+          "unwind": {
+            "bytes": 4228,
+            "count": 21,
+            "labels": 57,
+            "outsideRanges": 21,
+            "textStarts": 44
+          }
+        },
+        "bytes": 503368,
+        "count": 824,
+        "sha256": "657e1950f0bfdc980c21b625c4cc4a42a32fff9a4e41d12370ab3d4a4ca188e1"
+      },
       "runtimeRanges": {
         "bytes": 468540,
         "exceptionRecords": 49437,
@@ -315,6 +364,55 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17698072362,
+      "runtimeInputSections": {
+        "byLibrary": {
+          "c++": {
+            "bytes": 355230,
+            "count": 725,
+            "labels": 1493,
+            "outsideRanges": 0,
+            "textStarts": 1367
+          },
+          "c++abi": {
+            "bytes": 115190,
+            "count": 16,
+            "labels": 575,
+            "outsideRanges": 0,
+            "textStarts": 504
+          },
+          "compiler_rt": {
+            "bytes": 16039,
+            "count": 25,
+            "labels": 45,
+            "outsideRanges": 1,
+            "textStarts": 25
+          },
+          "crt2.obj": {
+            "bytes": 1014,
+            "count": 1,
+            "labels": 11,
+            "outsideRanges": 0,
+            "textStarts": 11
+          },
+          "libmingw32": {
+            "bytes": 25543,
+            "count": 42,
+            "labels": 93,
+            "outsideRanges": 0,
+            "textStarts": 85
+          },
+          "unwind": {
+            "bytes": 4658,
+            "count": 20,
+            "labels": 56,
+            "outsideRanges": 1,
+            "textStarts": 43
+          }
+        },
+        "bytes": 517674,
+        "count": 829,
+        "sha256": "e22b3e7f537205e1a32420ffa5b2e5b4dc284b761f67a339ef34b50875f7d595"
+      },
       "runtimeRanges": {
         "bytes": 508124,
         "exceptionRecords": 61029,
@@ -338,6 +436,7 @@
     "libc/include/any-windows-any/sdks/_mingw_ddk.h"
   ],
   "observedRun": 51413914248,
+  "runtimeInputSectionsObservedRun": 51783163392,
   "runtimeRangesObservedRun": 51670448794,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",

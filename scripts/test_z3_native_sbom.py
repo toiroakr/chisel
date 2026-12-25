@@ -187,6 +187,13 @@ class NativeSBOM(unittest.TestCase):
                 self.assertEqual(evidence["archiveMapObservedRun"], 51636054363)
                 self.assertEqual(evidence["directCrtObservedRun"], 51636054363)
                 self.assertEqual(evidence["runtimeRangesObservedRun"], 51670448794)
+                self.assertEqual(evidence["runtimeInputSectionsObservedRun"], 51783163392)
+                sections = evidence["runtimeInputSections"]
+                totals = tuple(sum(group[key] for group in sections["byLibrary"].values())
+                               for key in ("count", "bytes", "labels", "textStarts", "outsideRanges"))
+                self.assertEqual(totals, (829, 517674, 2273, 2035, 2) if arch == "x64"
+                                 else (824, 503368, 2260, 2026, 709))
+                self.assertEqual((sections["count"], sections["bytes"]), totals[:2])
                 ranges = evidence["runtimeRanges"]
                 self.assertEqual((ranges["textStarts"], ranges["matchedStarts"], ranges["bytes"]),
                                  (2035, 2029, 508124) if arch == "x64" else (2026, 1313, 468540))

@@ -612,6 +612,37 @@ def verify_link_map(arch, binary, members, link_map, crt_sha256, expected, *, ra
     return startup, locations, summary, ranges
 
 
+def runtime_section_summary(sections, ranges):
+    starts = [start for start, *_ in ranges]
+    libraries = {}
+    addresses = {}
+    for item in sections:
+        name = item["member"].split(":", 1)[0]
+        group = libraries.setdefault(name, {"bytes": 0, "count": 0, "labels": 0})
+        group["count"] += 1
+        group["bytes"] += item["bytes"]
+        group["labels"] += len(item["labels"])
+        addresses.setdefault(name, set()).update(rva for rva, _ in item["labels"])
+    for name, rvas in addresses.items():
+        outside = 0
+        for rva in rvas:
+            index = bisect_right(starts, rva) - 1
+            if index < 0 or rva >= ranges[index][1]:
+                outside += 1
+        libraries[name].update(textStarts=len(rvas), outsideRanges=outside)
+    return {"count": len(sections), "bytes": sum(item["bytes"] for item in sections),
+            "sha256": canonical_sha256(sections), "byLibrary": libraries}
+
+
+def verify_runtime_sections(sections, ranges, expected, *, sections_path=None):
+    if sections_path is not None:
+        write_json(sections_path, sections)
+    summary = runtime_section_summary(sections, ranges)
+    if summary != expected:
+        raise RuntimeError("Runtime input sections differ from reviewed PE evidence")
+    return summary
+
+
 def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     build = work / arch / "build"
     cmake, _ = builder.build_tools()
@@ -636,18 +667,18 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
     crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
     binary = original.read_bytes()
     link_map = (out / "link.map").read_text()
-    startup, locations, summary, _ = verify_link_map(
+    startup, locations, summary, ranges = verify_link_map(
         arch, binary, members, link_map, crt["sha256"],
         pins["architectures"][arch], ranges_path=out / "runtime-ranges.json")
     selected, rows = archive_rows(binary, arch, members, link_map)
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
     paths = selected_paths(selected, [build / lib for lib in libs])
     sections = runtime_input_sections(binary, paths, rows, (out / "link.lldmap").read_text(), objects)
-    write_json(out / "runtime-input-sections.json", sections)
+    inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
+                                     sections_path=out / "runtime-input-sections.json")
     write_json(out / "observed-link.json", {
         "lldMapSha256": digest(out / "link.lldmap"),
-        "runtimeInputSections": {"count": len(sections), "bytes": sum(item["bytes"] for item in sections),
-                                 "sha256": canonical_sha256(sections)},
+        "runtimeInputSections": inputs,
         "runtimeRanges": summary,
         "archiveMap": locations,
         "sourceCommit": commit,

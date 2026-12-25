@@ -194,6 +194,31 @@ class AuditTests(unittest.TestCase):
         struct.pack_into("<I", data, 1280, 5)
         return data
 
+    def test_runtime_sections_pin_labels_and_half_open_range_coverage(self):
+        sections = [
+            {"member": "crt2.obj", "bytes": 4, "labels": []},
+            {"member": "c++:a.obj", "bytes": 16, "sha256": "a" * 64,
+             "labels": [[8, "before"], [12, "start"], [12, "alias"], [16, "inside"], [20, "end"]]},
+            {"member": "c++:b.obj", "bytes": 8, "labels": [[24, "next"], [28, "after"]]},
+        ]
+        ranges = [[12, 20], [24, 28]]
+        expected = {
+            "count": 3, "bytes": 28, "sha256": audit.canonical_sha256(sections),
+            "byLibrary": {
+                "crt2.obj": {"count": 1, "bytes": 4, "labels": 0, "textStarts": 0, "outsideRanges": 0},
+                "c++": {"count": 2, "bytes": 24, "labels": 7, "textStarts": 6, "outsideRanges": 3},
+            },
+        }
+        self.assertEqual(audit.verify_runtime_sections(sections, ranges, expected), expected)
+        for change in ({"sha256": "b" * 64}, {"bytes": 12}, {"labels": [[8, "renamed"], *sections[1]["labels"][1:]]}):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "Runtime input sections"):
+                audit.verify_runtime_sections([sections[0], sections[1] | change, sections[2]], ranges, expected)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "runtime-input-sections.json"
+            with self.assertRaisesRegex(RuntimeError, "Runtime input sections"):
+                audit.verify_runtime_sections(sections, [[12, 21], [24, 28]], expected, sections_path=path)
+            self.assertEqual(json.loads(path.read_bytes()), sections)
+
     def test_object_sections_include_entries_without_unwind_metadata(self):
         image = self.unwind_image("arm64", [])
         image[520:528] = b"abcdefgh"

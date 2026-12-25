@@ -170,6 +170,26 @@ digests. These are input section boundaries. They can include padding,
 several functions or inlined code. The observations leave exclusive source
 attribution, data outside text sections and redistribution permission open.
 
+The candidate SPDX evidence pins the canonical section records from
+[run 51783163392](https://github.com/toiroakr/chisel/actions/runs/51783163392)
+([x64](https://github.com/toiroakr/chisel/actions/runs/51783163392/artifacts/17848753903),
+[ARM64](https://github.com/toiroakr/chisel/actions/runs/51783163392/artifacts/17847949738)).
+Both the exact and combined replays must reproduce the digest and per-library
+counts, including the direct startup object as a separate group.
+
+| Target | Text inputs | Bytes | Labels | Distinct label RVAs | RVAs outside reviewed unwind ranges |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 829 | 517,674 | 2,273 | 2,035 | 2 |
+| ARM64 | 824 | 503,368 | 2,260 | 2,026 | 709 |
+
+Each input in these runs had at least one label. Aliases at one RVA count
+once in the last two columns. An address inside a reviewed half-open
+interval is covered even if it differs from the start. On x64, compiler_rt
+and libunwind each account for one address outside the intervals. On ARM64
+the counts are 463 for libc++, 195 for libc++abi, 26 for libmingw32, 21 for
+libunwind and two each for compiler_rt and `crt2.obj`. Section bytes and
+unwind bytes overlap. Adding them would double count code.
+
 ### Register save code in libunwind
 
 The two names `__unw_getcontext` and `unw_getcontext` in
