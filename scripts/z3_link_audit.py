@@ -163,13 +163,34 @@ def archive_map(binary, arch, members, link_map):
     }
 
 
-def runtime_input_sections(binary, selected, rows, table, objects):
+def selected_paths(selected, libs):
+    paths = {}
+    found = set()
+    for archive in libs:
+        stem = Path(archive).stem
+        if not any(key.startswith(stem + ":") for key in selected):
+            continue
+        names = subprocess.check_output([sys.executable, "-m", "ziglang", "ar", "t", str(Path(archive).resolve())],
+                                        text=True).splitlines()
+        for path in names:
+            member = stem + ":" + Path(path).name
+            if member not in selected:
+                continue
+            if path in paths:
+                raise RuntimeError("Ambiguous runtime object path in archive")
+            paths[path] = member
+            found.add(member)
+    if found != selected:
+        raise RuntimeError("Missing runtime object in archive directory")
+    return paths
+
+
+def runtime_input_sections(binary, paths, rows, table, objects):
     owners = {path: "crt2.obj" if Path(path).name == "crt2.obj" else None for path in objects}
-    for member in selected:
-        name = member.split(":", 1)[1]
-        if name in owners:
-            raise RuntimeError("Ambiguous runtime object basename")
-        owners[name] = member
+    if owners.keys() & paths.keys():
+        raise RuntimeError("Ambiguous direct and archived runtime object")
+    owners.update(paths)
+    used = {}
 
     locate = interval_locator(binary)
     sections = []
@@ -190,6 +211,8 @@ def runtime_input_sections(binary, selected, rows, table, objects):
         member = owners[match[3]]
         if member is None:
             continue
+        if used.setdefault(member, match[3]) != match[3]:
+            raise RuntimeError("Multiple object paths contributed text for one runtime member")
         offset = locate(start, size, code=True)
         starts.append(start)
         sections.append({
@@ -618,7 +641,8 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit):
         pins["architectures"][arch], ranges_path=out / "runtime-ranges.json")
     selected, rows = archive_rows(binary, arch, members, link_map)
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
-    sections = runtime_input_sections(binary, selected, rows, (out / "link.lldmap").read_text(), objects)
+    paths = selected_paths(selected, [build / lib for lib in libs])
+    sections = runtime_input_sections(binary, paths, rows, (out / "link.lldmap").read_text(), objects)
     write_json(out / "runtime-input-sections.json", sections)
     write_json(out / "observed-link.json", {
         "lldMapSha256": digest(out / "link.lldmap"),

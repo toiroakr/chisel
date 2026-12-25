@@ -154,7 +154,11 @@ objects. Exception records also omit some leaf routines.
 `link.lldmap` preserves the input layout. For the selected implementation
 objects and `crt2.obj`, `runtime-input-sections.json` records each observed
 nonempty text contribution, its RVA, file offset, length and SHA-256 of
-the bytes in the pinned executable. The checker requires every reviewed
+the bytes in the pinned executable. Direct inputs must match the exact
+driver arguments. Archive paths must occur in the corresponding library's
+`zig ar t` output. When multiple entries share a basename, only one path
+may contribute executable bytes under that member label. The raw map
+preserves that path for review. The checker requires every reviewed
 runtime text label to land inside a contribution from its own object at
 the same file offset. Multiple labels can share one range. Ambiguous
 member names, overlapping contributions and non-executable or unbacked

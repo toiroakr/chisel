@@ -210,8 +210,10 @@ class AuditTests(unittest.TestCase):
 00002000 00000004  4096 .pdata
 00002000 00000004     4         foo.obj:(.pdata)
 """
-        def collect(text, selected=("c++:foo.obj",), data=image):
-            return audit.runtime_input_sections(data, selected, rows, text, ["/dir/crt2.obj", "src/file.cpp.obj"])
+        paths = {"foo.obj": "c++:foo.obj"}
+
+        def collect(text, catalog=paths, data=image):
+            return audit.runtime_input_sections(data, catalog, rows, text, ["/dir/crt2.obj", "src/file.cpp.obj"])
 
         sections = collect(table)
         self.assertEqual(len(sections), 2)
@@ -232,10 +234,24 @@ class AuditTests(unittest.TestCase):
                         table.replace("00001008 00000008", "00001004 0000000c")):
             with self.subTest(changed=changed), self.assertRaises(RuntimeError):
                 collect(changed)
+        absolute = table.replace("foo.obj", "/cache/foo.obj")
+        self.assertEqual(collect(absolute, {"/cache/foo.obj": "c++:foo.obj"}), sections)
         with self.assertRaises(RuntimeError):
-            collect(table, ["c++:foo.obj", "other:foo.obj"])
+            collect(table, paths | {"/dir/crt2.obj": "c++:crt2.obj"})
+        with self.assertRaisesRegex(RuntimeError, "Multiple object paths"):
+            collect(table.replace("src/file.cpp.obj", "/cache/foo.obj"), paths | {"/cache/foo.obj": "c++:foo.obj"})
         with self.assertRaises(RuntimeError):
             collect(table, data=image[:526])
+
+    def test_match_selected_objects_to_exact_archive_paths(self):
+        with patch.object(audit.subprocess, "check_output", return_value="/cache/foo.obj\n/other/foo.obj\nbar.obj\n"):
+            self.assertEqual(audit.selected_paths({"c++:foo.obj"}, ["c++.lib"]), {
+                "/cache/foo.obj": "c++:foo.obj", "/other/foo.obj": "c++:foo.obj"})
+            with self.assertRaisesRegex(RuntimeError, "Missing runtime"):
+                audit.selected_paths({"c++:absent.obj"}, ["c++.lib"])
+        with patch.object(audit.subprocess, "check_output", return_value="foo.obj\nfoo.obj\n"):
+            with self.assertRaisesRegex(RuntimeError, "Ambiguous runtime"):
+                audit.selected_paths({"c++:foo.obj"}, ["c++.lib"])
 
     def test_unwind_intervals_match_exact_starts_and_hash_aliases_once(self):
         image = self.unwind_image("x64", [4096, 4112, 8448, 4112, 4116, 8448])
