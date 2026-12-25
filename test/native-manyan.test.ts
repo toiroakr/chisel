@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, access, stat, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile, access, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -67,6 +67,14 @@ it.each(["arm64", "x64"] as const)("migrates Linux %s runtime notices offline an
     await writeFile(join(directory, "LICENSE"), await readFile(new URL("../licenses/manyan.txt", import.meta.url)));
     const initial = await stat(binary, { bigint: true });
     expect(await Promise.all([prepare(), prepare()])).toEqual([binary, binary]);
+    if (process.platform !== "win32") {
+      await chmod(binary, 0o600);
+      await prepare();
+      const ready = await stat(binary, { bigint: true });
+      expect(ready.mode & 0o7777n).toBe(0o755n);
+      await prepare();
+      expect((await stat(binary, { bigint: true })).ctimeNs).toBe(ready.ctimeNs);
+    }
     const packaged = await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url));
     expect((await readFile(notice)).equals(packaged)).toBe(true);
     packaged[0] = packaged[0]! ^ 1;

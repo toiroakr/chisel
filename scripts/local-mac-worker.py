@@ -28,6 +28,7 @@ NAMESPACE = "chisel-mac-ticket-v2"
 MAX_TTL = 7200
 MAX_INPUT = 16384
 # Independent of the checkout inside the guest. Review with the signed suite.
+MANYAN_ARM64_SHA256 = "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55"
 Z3_ARM64_SHA256 = "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"
 
 
@@ -208,6 +209,8 @@ def inspect_result(ticket, directory, expected_tree):
     if (not isinstance(macos, str) or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", macos)
             or not isinstance(npm, str) or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", npm)):
         raise ValueError("Invalid advisory OS or npm version")
+    if report.get("manyan_sha256") != MANYAN_ARM64_SHA256:
+        raise ValueError("Missing or unexpected managed Manyan hash")
     labels = ["node", "node-arch", "npm", "macos", "git-init", "git-no-hooks", "git-fetch", "git-head",
               "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
     if ticket["suite"] == "native-manyan-z3-macos-arm64":
@@ -272,6 +275,7 @@ def inspect_result(ticket, directory, expected_tree):
                "suite": ticket["suite"], "head": ticket["head"], "base": ticket["base"],
                "merge": ticket["merge"], "tree": expected_tree, "architecture": "arm64",
                "macos": macos, "node": report["node"], "npm": npm,
+               "manyan_sha256": MANYAN_ARM64_SHA256,
                "started": report["started"], "finished": report["finished"]}
     if ticket["suite"] == "native-manyan-z3-macos-arm64":
         summary["z3_sha256"] = Z3_ARM64_SHA256

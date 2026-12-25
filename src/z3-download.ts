@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { ensureNotices, packagedNotices, reviewedNotices, type NoticePin } from "./native-notices.ts";
+import { ensureExecutableMode, ensureNotices, packagedNotices, reviewedNotices, type NoticePin } from "./native-notices.ts";
 import manifest from "./z3-assets.json" with { type: "json" };
 import noticeManifest from "./z3-notices.json" with { type: "json" };
 
@@ -113,7 +113,7 @@ export async function prepareZ3(options: {
   options.signal?.throwIfAborted();
   if (await verified(binary, target)) {
     await ensureNotices("Z3", directory, pins, options.signal);
-    await chmod(binary, 0o755); options.signal?.throwIfAborted(); return binary;
+    await ensureExecutableMode(binary); options.signal?.throwIfAborted(); return binary;
   }
   options.signal?.throwIfAborted();
   const notices = await packagedNotices("Z3", pins);
@@ -152,7 +152,7 @@ export async function prepareZ3(options: {
     }
     if (!await verified(binary, target)) throw new Error("Z3 cache failed verification");
     await ensureNotices("Z3", directory, pins, options.signal);
-    await chmod(binary, 0o755);
+    await ensureExecutableMode(binary);
     options.signal?.throwIfAborted();
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }
@@ -173,7 +173,7 @@ export async function localZ3(): Promise<string | undefined> {
     const binary = binaryPath(target, z3Cache(), `${process.platform}-${process.arch}`);
     if (await verified(binary, target)) {
       await ensureNotices("Z3", dirname(binary), noticePins(`${process.platform}-${process.arch}`));
-      await chmod(binary, 0o755); return binary;
+      await ensureExecutableMode(binary); return binary;
     }
   }
   return undefined;

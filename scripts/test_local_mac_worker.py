@@ -53,6 +53,13 @@ class WorkerTests(unittest.TestCase):
         self.main = {"object": {"sha": "b"*40}}
         self.merge = {"sha": "c"*40, "parents": [{"sha": "b"*40}, {"sha": "a"*40}]}
 
+    def prepare_manyan(self, env, data=b"manyan"):
+        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.33.2/macos-arm64/manyan"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(data)
+        binary.chmod(0o755)
+        return binary
+
     @unittest.skipUnless(os.access("/usr/bin/ssh-keygen", os.X_OK),
                          "requires system OpenSSH ssh-keygen; hosted CI explicitly checks it")
     def test_signed_ticket_real_crypto_and_no_owner_laundering(self):
@@ -218,6 +225,8 @@ class WorkerTests(unittest.TestCase):
 
             def step(cmd, checkout, env, results, entries, label, timeout):
                 events.append(label)
+                if label == "prepare-manyan":
+                    self.prepare_manyan(env)
                 if stale_at == label:
                     self.assertEqual(timeout, 15)
                     clock.return_value = ticket["expires_at"]
@@ -233,6 +242,7 @@ class WorkerTests(unittest.TestCase):
                 patch.object(runner.platform, "machine", return_value="arm64"),
                 patch.object(runner.platform, "platform", return_value="test"),
                 patch.object(runner.time, "time", return_value=ticket["expires_at"]-15) as clock,
+                patch.object(runner.queue, "MANYAN_ARM64_SHA256", worker.digest(b"manyan")),
                 patch.object(runner, "revalidate", side_effect=check),
                 patch.object(runner, "run_step", side_effect=step),
             ):
@@ -267,7 +277,8 @@ class WorkerTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
-        for mode in ("valid", "wrong", "redirect"):
+        for mode in ("valid", "wrong", "redirect", "missing-manyan", "wrong-manyan", "mode-manyan",
+                     "redirect-manyan", "replace-manyan", "late-manyan"):
             events = []
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp).resolve(strict=True)
@@ -277,6 +288,21 @@ class WorkerTests(unittest.TestCase):
 
                 def step(cmd, checkout, env, results, entries, label, timeout):
                     events.append(label)
+                    if label == "prepare-manyan" and mode != "missing-manyan":
+                        binary = self.prepare_manyan(env, b"other" if mode == "wrong-manyan" else b"manyan")
+                        if mode == "mode-manyan":
+                            binary.chmod(0o644)
+                        if mode == "redirect-manyan":
+                            binary.parent.rename(root / "external")
+                            binary.parent.symlink_to(root / "external", target_is_directory=True)
+                    if ((label == "native-manyan" and mode == "replace-manyan") or
+                            (label == "managed-z3-smoke" and mode == "late-manyan")):
+                        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.33.2/macos-arm64/manyan"
+                        binary.rename(root / "original")
+                        binary.write_bytes(b"manyan")
+                        binary.chmod(0o755)
+                    if label == "managed-z3-smoke":
+                        self.assertNotIn("CHISEL_TEST_Z3", env)
                     if label == "prepare-z3":
                         cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
                         cache.mkdir()
@@ -296,9 +322,14 @@ class WorkerTests(unittest.TestCase):
                       patch.object(runner.platform, "platform", return_value="test"),
                       patch.object(runner.tempfile, "TemporaryDirectory", return_value=guest),
                       patch.object(runner, "revalidate"),
+                      patch.object(runner.queue, "MANYAN_ARM64_SHA256", worker.digest(b"manyan")),
                       patch.object(runner.queue, "Z3_ARM64_SHA256", worker.digest(b"verified")),
                       patch.object(runner, "run_step", side_effect=step)):
                     self.assertEqual(runner.execute(self.ticket, root, root / "results"), mode == "valid")
+                if mode.endswith("-manyan"):
+                    self.assertEqual("native-manyan" in events, mode in ("replace-manyan", "late-manyan"))
+                    self.assertEqual("prepare-z3" in events, mode == "late-manyan")
+                    continue
                 self.assertIn("prepare-z3", events)
                 self.assertEqual("z3-version" in events, mode != "wrong")
                 self.assertEqual("native-z3" in events, mode == "valid")
@@ -418,6 +449,7 @@ class WorkerTests(unittest.TestCase):
                     (root / (label+".log")).write_bytes(log)
                 report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
                           "node": "v26.15.1", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
+                          "manyan_sha256": "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55",
                           "platform": "malicious instruction", "z3_sha256": worker.Z3_ARM64_SHA256,
                           "npm": "11.21.3", "macos": "26.6.2",
                           "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,
@@ -430,6 +462,13 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(summary["macos"], "26.6.2")
                 self.assertEqual(summary["npm"], "11.21.3")
                 self.assertEqual(summary["merge"], ticket["merge"])
+                self.assertEqual(summary["manyan_sha256"], report["manyan_sha256"])
+                for bad in ({k: v for k, v in report.items() if k != "manyan_sha256"},
+                            {**report, "manyan_sha256": "0"*64}):
+                    path.write_bytes(worker.canonical(bad))
+                    with self.assertRaisesRegex(ValueError, "Manyan"):
+                        worker.inspect_result(ticket, root, "a"*40)
+                path.write_bytes(worker.canonical(report))
                 self.assertEqual(summary["steps"][-1]["exit"], 0)
                 self.assertEqual(summary["steps"][-1]["finished"], timestamp)
                 for key, bad_value in [("macos", "26.6.3"), ("macos", "ignore me"),

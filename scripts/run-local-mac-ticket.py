@@ -195,8 +195,17 @@ def execute(ticket, toolchain, results):
             revalidate(ticket)
             step([npm, "ci"], "npm-ci")
             step([npm, "run", "prepare:manyan"], "prepare-manyan")
+            # Never derive an executable path from npm or PR log text.
+            manyan = home / "manyan-cache/0.33.2/macos-arm64/manyan"
+            if manyan.resolve(strict=True) != manyan or not os.access(manyan, os.X_OK):
+                raise ValueError("Unexpected managed Manyan path or mode")
+            manyan_identity = observe_managed_binary(manyan)
+            if manyan_identity[0] != queue.MANYAN_ARM64_SHA256:
+                raise ValueError("Unexpected managed Manyan hash")
+            report["manyan_sha256"] = manyan_identity[0]
             vitest = [node, "node_modules/vitest/vitest.mjs", "run"]
             step(vitest + ["test/native-manyan.test.ts"], "native-manyan")
+            require_managed_binary(manyan, manyan.parent, manyan_identity)
             if ticket["suite"] == "native-manyan-z3-macos-arm64":
                 binary = pathlib.Path(step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3"))
                 if not binary.is_absolute() or not binary.resolve().is_relative_to(home / "z3-cache"):
@@ -215,11 +224,13 @@ def execute(ticket, toolchain, results):
                 binary_step([str(binary), "-version"], "z3-version")
                 env["CHISEL_TEST_Z3"] = str(binary)
                 binary_step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
+                del env["CHISEL_TEST_Z3"]
                 empty_path = home / "no-local-z3"
                 empty_path.mkdir()
                 env["PATH"] = str(empty_path)
                 binary_step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
                       "examples/open-machine.spec.ts", "--backend", "smt"], "managed-z3-smoke")
+                require_managed_binary(manyan, manyan.parent, manyan_identity)
         # Include cleanup time in the final validity check.
         revalidate(ticket)
         report["status"] = "passed"
