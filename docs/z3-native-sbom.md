@@ -122,8 +122,24 @@ file offset and any matching unwind interval are pinned together.
 The original builds in [run 51759931083](https://github.com/toiroakr/chisel/actions/runs/51759931083)
 and two earlier runs produced identical records for each architecture.
 The `___chkstk_ms` entry on both architectures and `__chkstk` on ARM64
-have no matching unwind start. Their bounds remain unknown. The byte
-counts are subsets of the existing runtime ranges. A matching name
+have no matching unwind start. The table excludes these labels.
+
+The audit separately extracts the Windows assembly for each target from
+the pinned `compiler_rt/stack_probe.zig` input and assembles it with Zig
+0.15.2. It requires a relocation-free COFF text section and a unique
+byte match in the verified executable at the mapped `___chkstk_ms`
+offset. The `stackProbe` record includes the body hash, length, file
+offset and RVA. On ARM64 it also records the `__chkstk` entry after
+checking the four-byte branch to that body.
+
+| Target | Body RVA | Matched bytes through return | Additional branch RVA |
+| --- | --- | ---: | --- |
+| x64 | `0x160a260` | 48 | none |
+| ARM64 | `0x148927c` | 28 | `0x1489278` |
+
+The replay measures the matching instructions through the return. It
+does not infer padding or the end of a section from the next label.
+The unwind counts above are subsets of the existing runtime ranges. A matching name
 cannot distinguish inlined dependencies or prove attribution of every
 byte to a particular source file. The publication gate remains in place.
 

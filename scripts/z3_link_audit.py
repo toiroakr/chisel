@@ -434,6 +434,55 @@ def compiler_rt_sources(rows, ranges, root, verified):
     return records
 
 
+def probe_text(arch, obj):
+    if len(obj) < 60:
+        raise RuntimeError("Truncated stack probe COFF")
+    machine, sections = struct.unpack_from("<HH", obj)
+    size, offset = struct.unpack_from("<II", obj, 36)
+    if (machine != {"x64": 0x8664, "arm64": 0xaa64}[arch] or not sections or
+            obj[16:18] != b"\0\0" or obj[20:28] != b".text\0\0\0" or obj[52:54] != b"\0\0" or
+            not size or offset < 20 + 40 * sections or offset + size > len(obj)):
+        raise RuntimeError("Unexpected stack probe COFF text or relocations")
+    return obj[offset:offset + size]
+
+
+def assemble_probe(arch, root, work):
+    source = (root / "compiler_rt/stack_probe.zig").read_bytes()
+    if hashlib.sha256(source).hexdigest() != "968cff3a1f91e64c8e1fbc1d95298418569d8a462d593f04ed1df42ceffbe112":
+        raise RuntimeError("Unexpected stack probe source")
+    cpu = {"arm64": "aarch64", "x64": "x86_64"}[arch]
+    routine = source.decode().split("fn win_probe_stack_only() void {")[1]
+    block = routine.split("." + cpu + " => {")[1].split("asm volatile (")[1].split(");")[0]
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    if not lines or not all(line.startswith("\\\\") for line in lines):
+        raise RuntimeError("Unexpected Zig stack probe assembly")
+    assembly, obj = work / "probe.s", work / "probe.obj"
+    assembly.write_text("".join(line[2:].replace("%%", "%") + "\n" for line in lines))
+    subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", cpu + "-windows-gnu",
+                    "-c", "-x", "assembler", str(assembly), "-o", str(obj)], check=True)
+    return probe_text(arch, obj.read_bytes())
+
+
+def match_probe(arch, symbols, binary, body):
+    entries = [row for row in symbols if row["unwind"] is None]
+    expected = (["__chkstk"] if arch == "arm64" else []) + ["___chkstk_ms"]
+    if [row["labels"][-1] for row in entries] != expected:
+        raise RuntimeError("Unexpected unbounded compiler runtime labels")
+    probe = entries[-1]
+    offset = probe["offset"]
+    if offset < 0 or not body or binary.find(body) != offset or binary.find(body, offset + 1) >= 0:
+        raise RuntimeError("Stack probe body missing, displaced or ambiguous")
+    result = {"rva": probe["rva"], "offset": offset, "bytes": len(body),
+              "sha256": hashlib.sha256(body).hexdigest()}
+    if arch == "arm64":
+        stub = entries[0]
+        if (stub["rva"] + 4 != probe["rva"] or stub["offset"] + 4 != offset or
+                binary[stub["offset"]:offset] != bytes.fromhex("01000014")):
+            raise RuntimeError("Unexpected ARM64 stack probe branch")
+        result["branchRva"] = stub["rva"]
+    return result
+
+
 def capture(command, cwd, output):
     with output.open("wb") as stream:
         subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, check=True)
@@ -559,6 +608,7 @@ def main():
         raise RuntimeError("Compiler runtime symbol and source evidence changed")
     write_json(out / "verified-reviewed-sources.json", {
         "compilerRuntimeSymbols": symbols,
+        "stackProbe": match_probe(args.arch, symbols, original.read_bytes(), assemble_probe(args.arch, root, work)),
         "zigSourceCommit": pins["zigSourceCommit"],
         "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
         "runtimeSourceCandidates": pins["runtimeSourceCandidates"],
