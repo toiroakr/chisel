@@ -35,6 +35,54 @@ def driver():
             "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
+class CompilerRuntime(unittest.TestCase):
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pins = {}
+        (self.root / "compiler_rt").mkdir()
+        for name, data in (("ceil", '.name = "ceilf",'), ("udivmod", "pub fn udivmod(")):
+            source = f"compiler_rt/{name}.zig"
+            (self.root / source).write_text(data)
+            self.pins[source] = {"sha256": audit.digest(self.root / source)}
+        self.rows = [self.row("ceilf"), self.row(".weak.ceilf.default.___chkstk"),
+                     self.row("compiler_rt.udivmod.udivmod__anon_33", 200)]
+
+    @staticmethod
+    def row(symbol, rva=100):
+        return ["compiler_rt:compiler_rt_zcu.obj", symbol, 1, ".text", rva - 90, rva, rva + 20]
+
+    def report(self):
+        return audit.compiler_rt_sources(self.rows, [[100, 104, 120, "a" * 64, []]], self.root, self.pins)
+
+    def test_pairs_weak_aliases_and_leaves_unmatched_bounds_unknown(self):
+        first, second = self.report()
+        self.assertEqual(first["source"], "compiler_rt/ceil.zig")
+        self.assertEqual(first["unwind"], {"endRva": 104, "sha256": "a" * 64})
+        self.assertEqual(second["source"], "compiler_rt/udivmod.zig")
+        self.assertIsNone(second["unwind"])
+
+    def test_rejects_unmapped_duplicate_or_unpaired_labels(self):
+        for index, name in [(0, "unknown"), (1, ".weak.ceil.default.___chkstk"),
+                            (2, "compiler_rt.unreviewed.function"), (2, "ceilf")]:
+            with self.subTest(name=name), patch.object(self, "rows", self.rows.copy()):
+                self.rows[index] = self.row(name)
+                with self.assertRaises(RuntimeError):
+                    self.report()
+        self.rows[1] = self.row(".weak.ceilf.default.___chkstk", 300)
+        with self.assertRaises(RuntimeError):
+            self.report()
+
+    def test_rejects_missing_or_mismatched_source(self):
+        path = "compiler_rt/ceil.zig"
+        for pins in [{}, {path: {"sha256": "0" * 64}}]:
+            with patch.object(self, "pins", pins), self.assertRaises(RuntimeError):
+                self.report()
+        (self.root / path).write_text('.name = "ceil",')
+        self.pins[path]["sha256"] = audit.digest(self.root / path)
+        with self.assertRaises(RuntimeError):
+            self.report()
+
+
 class AuditTests(unittest.TestCase):
     def unwind_image(self, arch, records):
         data = bytearray(1536)

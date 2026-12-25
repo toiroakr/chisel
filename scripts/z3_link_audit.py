@@ -386,6 +386,54 @@ def verify_observed_inputs(arch, members, headers, root, manifests, pins):
     return verified
 
 
+COMPILER_RT_MAP_SHA256 = {
+    "x64": "e1dbe45d07c89f42ab66110ef39529f15667108fc70d03b3e27d43a9329b477c",
+    "arm64": "8ea0e115ca6533211f4be783bbef4109a25cec6ba2bb3236c8ef634abd43d142",
+}
+
+
+def compiler_rt_sources(rows, ranges, root, verified):
+    exports = {name: name.lstrip("_") for name in (
+        "__divti3", "__udivti3", "__umodti3", "ceil", "cos", "floor", "exp", "exp2", "fma",
+        "log", "log2", "sin", "sqrt", "tan", "memcpy", "memset", "memmove", "memcmp")}
+    exports.update(ceilf="ceil", __chkstk="stack_probe", ___chkstk_ms="stack_probe")
+    helpers = {
+        "compiler_rt.udivmod.udivmod": "compiler_rt/udivmod.zig",
+        "compiler_rt.rem_pio2.rem_pio2": "compiler_rt/rem_pio2.zig",
+        "compiler_rt.rem_pio2_large.rem_pio2_large": "compiler_rt/rem_pio2_large.zig",
+        "compiler_rt.fma.add_and_denorm": "compiler_rt/fma.zig",
+        "math.ldexp.ldexp": "std/math/ldexp.zig",
+    }
+    bounds = {r[0]: {"endRva": r[1], "sha256": r[3]} for r in ranges}
+    groups = {}
+    for member, symbol, _, section, _, rva, offset in rows:
+        if member == "compiler_rt:compiler_rt_zcu.obj" and section == ".text":
+            if offset is None:
+                raise RuntimeError("Compiler runtime text has no file offset")
+            groups.setdefault((rva, offset), []).append(symbol)
+    if not groups:
+        raise RuntimeError("Missing compiler runtime text")
+    records = []
+    for (rva, offset), names in sorted(groups.items()):
+        labels = sorted(names)
+        name = labels[-1]
+        helper = re.sub(r"__anon_[0-9]+$", "", name)
+        if name in exports and labels == [f".weak.{name}.default.___chkstk", name]:
+            source = f"compiler_rt/{exports[name]}.zig"
+            marker = f'.name = "{name}"'
+        elif helper in helpers and labels == [name]:
+            source = helpers[helper]
+            marker = f"fn {helper.split('.')[-1]}("
+        else:
+            raise RuntimeError(f"Unexpected compiler runtime labels at {rva:#x}: {labels}")
+        path = root / source
+        if source not in verified or digest(path) != verified[source]["sha256"] or marker not in path.read_text():
+            raise RuntimeError(f"Unverified compiler runtime source for {name}: {source}")
+        records.append({"rva": rva, "offset": offset, "labels": labels, "source": source,
+                        "sourceSha256": verified[source]["sha256"], "unwind": bounds.get(rva)})
+    return records
+
+
 def capture(command, cwd, output):
     with output.open("wb") as stream:
         subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, check=True)
@@ -504,7 +552,13 @@ def main():
     verify_reviewed_comment_index(args.arch, notices, pins, index)
     verified = verify_observed_inputs(args.arch, members, headers, root,
                                       out / "zig-cache-manifests.tar.gz", pins)
+    _, rows = archive_rows(original.read_bytes(), args.arch, members, (out / "link.map").read_text())
+    ranges = json.loads((out / "runtime-ranges.json").read_bytes())
+    symbols = compiler_rt_sources(rows, ranges, root, verified)
+    if canonical_sha256(symbols) != COMPILER_RT_MAP_SHA256[args.arch]:
+        raise RuntimeError("Compiler runtime symbol and source evidence changed")
     write_json(out / "verified-reviewed-sources.json", {
+        "compilerRuntimeSymbols": symbols,
         "zigSourceCommit": pins["zigSourceCommit"],
         "arch": args.arch, "mappedArchiveSources": pins["architectures"][args.arch]["mappedArchiveSources"],
         "runtimeSourceCandidates": pins["runtimeSourceCandidates"],
