@@ -11,6 +11,38 @@ from elftools.elf.elffile import ELFFile
 import z3_linux_x64 as audit
 
 
+class SourceNotices(unittest.TestCase):
+    def test_added_wrapper_requires_one_complete_hunk_and_the_included_source(self):
+        marker = b"--- " + audit.WRAPPER.encode() + b".jj\told\n+++ " + audit.WRAPPER.encode() + b"\tnew\n"
+        hunk = b"@@ -0,0 +1,23 @@\n" + b"+// text\n" * 22 + b'+#include "../../libsupc++/eh_call.cc"\n'
+        patch = marker + hunk
+        self.assertEqual(audit.wrapper(patch), b"// text\n" * 22 + b'#include "../../libsupc++/eh_call.cc"\n')
+        for invalid in (patch + patch, patch.replace(b"+1,23", b"+1,22"), patch.replace(b"libsupc++", b"other"),
+                        patch.replace(b"+//", b"-//"), patch + b"+extra\n", patch.replace(b".jj", b".other")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                audit.wrapper(invalid)
+
+    def test_keeps_full_licenses_and_stops_at_source_boundaries(self):
+        self.assertEqual(audit.comment("COPYING.RUNTIME", b"license\n\n"), b"license\n\n")
+        self.assertEqual(audit.comment("file.cc", b"// first\n\n// second\n\n#include <x>\n"), b"// first\n\n// second\n")
+        self.assertEqual(audit.comment("file.S", b"/* credit */\n/* other */"), b"/* credit */\n")
+        for name, bad in (("a.cc", b"// missing"), ("a.c", b"/* no end"), ("a.c", b"x /* header */")):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                audit.comment(name, bad)
+
+    @unittest.skipUnless("Z3_AUDIT_INPUTS" in os.environ, "requires both source RPMs")
+    def test_source_rpms_reproduce_all_sections_and_reject_tampering(self):
+        notice = (audit.ROOT / "licenses/z3-linux-x64-runtime.txt").read_bytes()
+        sections = audit.source_sections(Path(os.environ["Z3_AUDIT_INPUTS"]), False)
+        self.assertEqual(len(sections), 13)
+        audit.verify_sections(notice, sections)
+        for name in sections:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                audit.verify_sections(notice, {**sections, name: sections[name][:-1]})
+        with self.assertRaises(ValueError):
+            audit.verify_sections(notice, dict(list(sections.items())[1:]))
+
+
 class Relocations(unittest.TestCase):
     def test_rejects_unknown_and_partial_relocations(self):
         for offset, kind in [(0, 999), (1, 2), (-1, 2)]:

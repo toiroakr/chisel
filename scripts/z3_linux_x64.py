@@ -3,6 +3,7 @@ import io
 import json
 import struct
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -31,6 +32,83 @@ FUNCTIONS = {
 }
 
 
+SOURCE_BASE = "https://repo.almalinux.org/vault/8.10/"
+SOURCES = {
+    "glibc": ("BaseOS/Source/Packages/glibc-2.28-251.el8_10.55.1.src.rpm",
+              "0e53795ccb8652739d6ea35eb66008de665672e900e2b523e98c0fcc245d6bc0", "glibc-2.28"),
+    "GCC": ("AppStream/Source/Packages/gcc-toolset-14-gcc-14.2.1-11.el8_10.src.rpm",
+            "0131355464ff7b4958d0d668b3166e05c95c9d0bc4af243ff580a10b78b123eb", "gcc-14.2.1-20250110"),
+}
+WRAPPER = "libstdc++-v3/src/nonshared17/eh_call.cc"
+SOURCE_FILES = {
+    "glibc": ("sysdeps/x86_64/start.S", "csu/static-reloc.c", "csu/elf-init.c", "sysdeps/init_array/elf-init.c",
+              "nptl/pthread_atfork.c", "sysdeps/x86_64/crti.S", "sysdeps/x86_64/crtn.S", "COPYING.LIB"),
+    "GCC": (WRAPPER, "libstdc++-v3/libsupc++/eh_call.cc", "libgcc/crtstuff.c", "COPYING.RUNTIME", "COPYING3"),
+}
+
+
+def wrapper(patch):
+    lines = patch.splitlines(keepends=True)
+    path = WRAPPER.encode()
+    starts = [i for i, line in enumerate(lines) if line.startswith(b"+++ " + path + b"\t")]
+    if len(starts) != 1:
+        raise ValueError("Expected one nonshared wrapper")
+    i = starts[0]
+    added = lines[i + 2:i + 25]
+    if (not i or not lines[i - 1].startswith(b"--- " + path + b".jj\t") or len(added) != 23
+            or lines[i + 1] != b"@@ -0,0 +1,23 @@\n" or not all(line.startswith(b"+") for line in added)
+            or added[-1] != b'+#include "../../libsupc++/eh_call.cc"\n'
+            or (i + 25 < len(lines) and not lines[i + 25].startswith(b"--- "))):
+        raise ValueError("Unexpected nonshared wrapper patch")
+    return b"".join(line[1:] for line in added)
+
+
+def comment(name, data):
+    if name.startswith("COPYING"):
+        return data
+    if name.endswith(".cc"):
+        return data[:data.index(b"#include")].rstrip() + b"\n"
+    if not data.startswith(b"/*"):
+        raise ValueError("Expected leading C notice")
+    return data[:data.index(b"*/") + 2] + b"\n"
+
+
+def source_sections(directory, fetch):
+    sections = {}
+    for package, (url, digest, root) in SOURCES.items():
+        rpm = read(directory, package.lower() + ".src.rpm", SOURCE_BASE + url, digest, fetch, limit=100_000_000)
+        archive = extract(rpm, root + ".tar.xz")
+        paths = {root + "/" + path: path for path in SOURCE_FILES[package] if path != WRAPPER}
+        files = {}
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r|xz") as source:
+            for entry in source:
+                if entry.name in paths:
+                    path = paths[entry.name]
+                    if not entry.isfile() or path in files:
+                        raise ValueError("Invalid source file: " + path)
+                    files[path] = source.extractfile(entry).read()
+        if set(files) != set(paths.values()):
+            raise ValueError("Missing comparison source")
+        if package == "GCC":
+            files[WRAPPER] = wrapper(extract(rpm, "gcc14-libstdc++-compat.patch"))
+        for name in SOURCE_FILES[package]:
+            sections[package + " " + name] = comment(name, files[name])
+    return sections
+
+
+def verify_sections(notice, sections):
+    urls = b"".join((SOURCE_BASE + url + "\n").encode() for url, _, _ in SOURCES.values())
+    expected = b"".join(b"===== " + name.encode() + b" =====\n" + text + b"\n" for name, text in sections.items())
+    prefix, separator, body = notice.partition(urls + b"\n")
+    if (len(sections) != 13 or not separator or b"=====" in prefix
+            or body != expected + b"End of supplemental runtime notices.\n"):
+        raise ValueError("Linux x64 notice differs from the source RPMs")
+
+
+def extract(data, member):
+    return subprocess.check_output(["bsdtar", "-xOf", "-", member], input=data)
+
+
 def read_inputs(directory, fetch):
     manifest = json.loads((ROOT / "src/z3-assets.json").read_bytes())["targets"]["linux-x64"]
     if manifest["archiveHash"] != WHEEL:
@@ -41,9 +119,6 @@ def read_inputs(directory, fetch):
     if sha(binary) != CLI or manifest["binaryHash"] != CLI:
         raise ValueError("Unexpected Linux x64 CLI")
     packages = {name: read(directory, name, BASE + url, digest, fetch) for name, (url, digest) in PACKAGES.items()}
-
-    def extract(data, member):
-        return subprocess.check_output(["bsdtar", "-xOf", "-", member], input=data)
 
     libc = packages["glibc.rpm"]
     objects = {name: extract(libc, "./usr/lib64/" + name) for name in ("crt1.o", "crti.o", "crtn.o")}
@@ -117,4 +192,5 @@ if __name__ == "__main__":
     parser.add_argument("--fetch", action="store_true")
     args = parser.parse_args()
     args.directory.mkdir(exist_ok=True)
+    verify_sections((ROOT / "licenses/z3-linux-x64-runtime.txt").read_bytes(), source_sections(args.directory, args.fetch))
     print(json.dumps(report(*read_inputs(args.directory, args.fetch)), indent=2, sort_keys=True))
