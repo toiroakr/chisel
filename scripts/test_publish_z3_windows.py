@@ -358,7 +358,7 @@ class NoticeTests(unittest.TestCase):
         data = (root / "licenses/zig-windows-runtime.txt").read_bytes()
         self.assertEqual(hashlib.sha256(data[:56065]).hexdigest(),
                          "d4199034d3a8db5a1efb1c612eabce9ec8484d7d92c27d5f450b6bc91c574cff")
-        supplement = data[56065:]
+        supplement, _ = data[56065:].split(b"\nLLVM compiler-rt release_80 terms referenced")
         self.assertEqual(supplement.count(b"Source files:\n"), 8)
         self.assertEqual(len(set(re.findall(rb"^ - lib/libc/mingw/.*", supplement, re.M))), 43)
         self.assertEqual(hashlib.sha256(supplement).hexdigest(),

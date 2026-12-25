@@ -135,6 +135,17 @@ The wheel check covers 252 distinct files across those two lists.
 These are source observations. They do not settle retention, exception
 applicability or authorization to publish the Windows executables.
 
+### Legacy compiler-rt references
+
+Two nonzero compiler_rt inputs from the Zig 0.15.2 wheel reference the
+LLVM release_80 branch. `emutls.zig` identifies its source as MIT and links
+to `lib/builtins/emutls.c`. The port in `powiXf2.zig` cites
+`lib/builtins/powisf2.c`. Both upstream files point to the dual-license
+[compiler-rt terms](https://github.com/llvm-mirror/compiler-rt/blob/df52202e77b13320eb05f29519a0b4eed1d31349/LICENSE.TXT).
+The runtime supplement preserves those 4,289 bytes. The MIT copyright
+years there are 2009–2015, while the libc++ legacy MIT text has 2009–2014.
+This source inventory does not establish that either port survives linking.
+
 ### Implementation symbol locations
 
 The [PR audit](https://github.com/toiroakr/chisel/actions/runs/51625762114)

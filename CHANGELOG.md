@@ -1,5 +1,18 @@
 # @toiroakr/chisel
 
+## 0.9.7
+
+### Patch Changes
+
+- ec0ca4b: Build Chisel with TypeScript 7.1.2. The generated source maps omit the empty sourceRoot field.
+- 54e3297: Include the original LLVM 8 compiler-rt terms referenced by two Zig runtime inputs in the Windows Z3 candidate notices. Windows Z3 downloads remain disabled.
+- 1eee8fc: Include the glibc locale and math table notices with Linux Manyan and check their packaged and cached copies against the reviewed source texts.
+- b931f02: Keep the file change time stable when reusing verified Manyan and Z3 executables with the expected Unix permissions. Missing execute permissions are still repaired.
+- 0cc00af: Include the glibc decimal conversion and networking notices in the Linux Manyan package and verify them when reusing the native cache.
+- 29a332a: Include the glibc plural grammar credit and the Bison parser notice and exception with Linux Manyan. Verify the cached copy against the packaged text.
+- 3539821: Preserve source notices for the inputs used to regenerate the Windows Z3 candidate’s MSXML header. Windows Z3 downloads remain disabled.
+- f53aeb4: Preserve the MinGW-w64 runtime credits and disclaimers from the Windows Z3 candidate's pinned toolchain. Windows Z3 downloads remain disabled.
+
 ## 0.9.6
 
 ### Patch Changes
