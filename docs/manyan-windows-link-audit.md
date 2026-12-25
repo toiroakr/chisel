@@ -242,6 +242,22 @@ lines of the source and all license bytes with the supplement.
 The ARM64 map lacks those labels. That does not exclude inlining or
 equivalent code. Both Windows caches include the same notice.
 
+For both Zig objects, group map rows by object, section offset and virtual
+address. Each non-anonymous group has one qualified label. The audit requires
+a source pin for its module, including `compiler_rt/comparef.zig` and
+`compiler_rt/sincos.zig` on x64. Plain exports and weak aliases must share
+the group with that label. The standalone `__anon_N` records remain covered by
+the map fingerprint without a source assignment.
+
+| Architecture | Zig map rows | Groups with a qualified label | Anonymous groups | Distinct module paths |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 275 | 94 | 11 | 28 |
+| ARM64 | 88 | 25 | 7 | 16 |
+
+The counts include Zig c and compiler_rt only. A shared address can reflect
+folded code. A qualified label identifies a source to review, without proving
+which bytes came from it or covering all imports and inlined functions.
+
 The GCC-derived stdarg header is included in the pinned Zig 0.17.1 wheel (under the installed ziglang library). It contains a
 special exception referring specifically to GCC; the actual driver
 reported Clang 22.1.8. Its exact notice and the direct CRT public-domain

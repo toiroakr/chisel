@@ -126,14 +126,14 @@ class LinkAuditTests(unittest.TestCase):
             "libc/mingw/crt/crtexe.c", "libc/include/any-windows-any/stdarg.h",
             "libc/musl/COPYRIGHT", "libc/mingw/COPYING", "std/math/ldexp.zig",
         } | {f"compiler_rt/{name}.zig" for name in (
-            "addf3", "mulf3", "float_from_int", "int_from_float", "stack_probe", "memcpy", "memmove", "udivmod", "extendf", "truncf",
+            "addf3", "comparef", "mulf3", "sincos", "float_from_int", "int_from_float", "stack_probe", "memcpy", "memmove", "udivmod", "extendf", "truncf",
             "cos", "exp", "exp2", "floor_ceil", "fma", "log", "log10", "log2", "rem_pio2",
             "rem_pio2_large", "rem_pio2f", "rem_pio2l", "round", "sin", "sqrt", "tan", "trig", "trunc",
         )}
         self.assertEqual(set(actual), expected)
         canonical = json.dumps(actual, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(canonical).hexdigest(),
-                         "ddb5f0fc6cbc083cf762cf9d6bed95c34ac204a490f16f418e1fc2debb0badc7")
+                         "63cbd8a4534484b91d7428cd1034d30a6adb273e579e4bd51d0de3e95bee3f99")
         self.assertEqual(runtime["zigLicenseSha256"],
                          "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
         self.assertEqual(runtime["mapSymbols"], {
@@ -154,33 +154,57 @@ class LinkAuditTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 self.assertEqual(hashlib.sha256((notices / filename).read_bytes()).hexdigest(), expected)
 
+    def test_zig_aliases_require_one_qualified_label_at_the_same_object_and_address(self):
+        prefix = "0001:00000002 {} 0000000000000012 compiler_rt:compiler_rt_zcu.obj"
+        names = ("sincos", ".weak.sincos.default", "compiler_rt.sincos.sincos")
+        text = "\n".join(prefix.format(name) for name in names)
+        self.assertEqual(audit.zig_map_sources(text), {"compiler_rt/sincos.zig"})
+        for altered in (
+            text.replace("12 compiler", "13 compiler", 1),
+            text.replace("0001:", "0002:", 1),
+            text.replace("compiler_rt:compiler_rt_zcu.obj", "zigc:zigc_zcu.obj", 1),
+            text.replace("compiler_rt.sincos.sincos", "c.string.strlen"),
+            text.replace("compiler_rt.sincos.sincos", "__anon_1"),
+            text + "\n" + prefix.format("compiler_rt.sin.sin"),
+            text + "\n" + prefix.format("__anon_7"),
+            text + "\n" + prefix.format("bad.default"),
+        ):
+            with self.subTest(altered=altered), self.assertRaises(RuntimeError):
+                audit.zig_map_sources(altered)
+        for symbol, expected in (("compiler_rt.strlen", {"compiler_rt.zig"}),
+                                 ("math.ldexp.ldexp__func_38", {"std/math/ldexp.zig"}),
+                                 ("__anon_42", set())):
+            self.assertEqual(audit.zig_map_sources(prefix.format(symbol)), expected)
+
     def test_runtime_maps_and_notices_fail_closed(self):
         map_text = "\n".join([
             "0001:00000001 mainCRTStartup 0000000000000001 crt2.obj",
-            "0001:00000002 strnlen 0000000000000002 zigc:zigc_zcu.obj",
-            "0001:00000003 sqrt 0000000000000003 compiler_rt:compiler_rt_zcu.obj",
+            "0001:00000002 c.string.strnlen 0000000000000002 zigc:zigc_zcu.obj",
+            "0001:00000003 compiler_rt.sqrt.sqrt 0000000000000003 compiler_rt:compiler_rt_zcu.obj",
         ])
         self.assertEqual(audit.runtime_map_symbols(map_text), {
-            "crt2.obj": ["mainCRTStartup"], "zigc:zigc_zcu.obj": ["strnlen"],
-            "compiler_rt:compiler_rt_zcu.obj": ["sqrt"],
+            "crt2.obj": ["mainCRTStartup"], "zigc:zigc_zcu.obj": ["c.string.strnlen"],
+            "compiler_rt:compiler_rt_zcu.obj": ["compiler_rt.sqrt.sqrt"],
         })
         with self.assertRaises(RuntimeError):
             audit.runtime_map_symbols("malformed crt2.obj")
         source_blobs = {
+            "c/string.zig": b"string",
+            "compiler_rt/sqrt.zig": b"sqrt",
             "libc/mingw/crt/crtexe.c": b"/* PD notice */\nint x;",
             "libc/include/any-windows-any/stdarg.h": b"/* copyright */\n/* exception */\n#define m 1",
             "libc/musl/COPYRIGHT": b"musl notice\n",
         }
         content = b"Zig license"
-        arm_map = map_text.replace("sqrt", "sqrt_arm")
+        arm_map = map_text.replace(".sqrt ", ".sqrt_arm ")
         maps = {"x64": map_text, "arm64": arm_map}
         counts = {"crt2.obj": 1, "zigc:zigc_zcu.obj": 1, "compiler_rt:compiler_rt_zcu.obj": 1}
         inventory = {"runtime": {
             "sourceSha256": {name: hashlib.sha256(blob).hexdigest() for name, blob in source_blobs.items()},
             "zigLicenseSha256": hashlib.sha256(content).hexdigest(),
             "mapSymbols": {
-                "x64": {"counts": counts, "sha256": "7d914c9259f0fdcbcbd982124886896ee575da7a03e41089643790acdf1e6e5f"},
-                "arm64": {"counts": counts, "sha256": "27dcb4baa8cf54d6a8174e82b8a9a94c8bd89f73f46677f60cc86989d2f70342"},
+                "x64": {"counts": counts, "sha256": "c91d9ce24bab9211c029dd43c1e5a9df0eee66e9d4c1b3c3302fa8444fa8300e"},
+                "arm64": {"counts": counts, "sha256": "38e7be72ec9fd783711c13f9183eb9b6c2cc0f512336a306ec68f4c0bb55a1c5"},
             },
         }}
         with tempfile.TemporaryDirectory() as tmp, patch.object(audit, "INVENTORY", inventory):
@@ -213,6 +237,12 @@ class LinkAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "LLVM"):
                 audit.check_runtime_evidence(root, "x64", map_text, notices)
             llvm.write_bytes(original)
+            pins = inventory["runtime"]["sourceSha256"]
+            for source in ("c/string.zig", "compiler_rt/sqrt.zig"):
+                with self.subTest(removed=source), patch.dict(pins):
+                    del pins[source]
+                    with self.assertRaisesRegex(RuntimeError, "Unpinned Zig"):
+                        audit.check_runtime_evidence(root, "x64", map_text, notices)
             for arch, value in maps.items():
                 with self.subTest(arch=arch):
                     self.assertEqual(audit.check_runtime_evidence(root, arch, value, notices),

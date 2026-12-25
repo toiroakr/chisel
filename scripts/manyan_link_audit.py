@@ -98,6 +98,36 @@ def runtime_map_symbols(text):
             for name, rows in runtime_map_records(text).items()}
 
 
+def zig_map_sources(text):
+    groups = {}
+    for obj, rows in runtime_map_records(text).items():
+        if obj == "crt2.obj":
+            continue
+        for offset, name, address in rows:
+            groups.setdefault((obj, offset, address), []).append(name)
+    sources = set()
+    for (obj, offset, address), names in groups.items():
+        compiler = obj == "compiler_rt:compiler_rt_zcu.obj"
+        if compiler and len(names) == 1 and re.fullmatch(r"__anon_[0-9]+", names[0]):
+            continue
+        labels = []
+        for name in names:
+            if name.startswith("__anon_"):
+                raise RuntimeError(f"Unexpected anonymous Zig alias: {name}")
+            if re.fullmatch(r"\w+|\.weak\.\w+\.default", name, re.ASCII):
+                continue
+            if compiler and re.fullmatch(r"math\.ldexp\.ldexp__func_[0-9]+", name):
+                labels.append("std/math/ldexp.zig")
+            elif re.fullmatch(r"compiler_rt(?:\.\w+)?\.\w+" if compiler else r"c\.\w+\.\w+", name, re.ASCII):
+                labels.append(name.rsplit(".", 1)[0].replace(".", "/") + ".zig")
+            else:
+                raise RuntimeError(f"Unrecognized Zig map label: {obj} {name}")
+        if len(labels) != 1:
+            raise RuntimeError(f"Expected one qualified Zig label at {obj} {offset} {address}: {names}")
+        sources.add(labels[0])
+    return sources
+
+
 def runtime_map_fingerprint(text):
     records = runtime_map_records(text)
     namespaces = set()
@@ -143,6 +173,9 @@ def check_runtime_evidence(root, arch, map_text, notices):
     fingerprint = runtime_map_fingerprint(map_text)
     if fingerprint != runtime["mapSymbols"][arch]:
         raise RuntimeError(f"Direct CRT or Zig runtime map symbols changed: expected={runtime['mapSymbols'][arch]}, actual={fingerprint}")
+    missing = zig_map_sources(map_text) - runtime["sourceSha256"].keys()
+    if missing:
+        raise RuntimeError(f"Unpinned Zig runtime sources: {sorted(missing)}")
     for source, expected in runtime["sourceSha256"].items():
         if hashlib.sha256((root / source).read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"Audited runtime source changed: {source}")
