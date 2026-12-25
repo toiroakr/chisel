@@ -144,3 +144,14 @@ it("accepts inline nested choices between conditions or booleans", () => {
   });
   expect(rule).toBeDefined();
 });
+
+it("accepts a rule on a required field of a generic schema", () => {
+  const named = c.check<{ n: number }>(x => c.gt(x.n, 0));
+  const all = c.check<readonly { n: number }[]>(xs => c.all(xs, x => c.gt(x.n, 0)));
+  const one = <T extends { n: number }>(schema: c.Schema<T>) => c.pipe(schema, named);
+  const many = <T extends { n: number }>(schema: c.Schema<T>) => c.pipe(c.array(schema), all);
+  const schema = c.object({ n: c.int(), extra: c.boolean() });
+  const value = { n: 0, extra: true };
+  expect(one(schema).parse(value).success).toBe(false);
+  expect(many(schema).parse([value]).success).toBe(false);
+});
