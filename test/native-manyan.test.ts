@@ -28,7 +28,7 @@ it("selects the native executable prepared for this platform, while allowing an 
       expect(basename(binary!)).toBe(target.executable);
       if (process.platform === "win32") expect((await readdir(dirname(binary!))).sort()).toStrictEqual(windowsFiles);
       if (process.platform === "linux") {
-        const runtime = await readFile(join(dirname(binary!), "manyan-linux-runtime-03f1cc0327ba.txt"));
+        const runtime = await readFile(join(dirname(binary!), "manyan-linux-runtime-2187adcf7afe.txt"));
         expect(runtime.equals(await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)))).toBe(true);
       }
       const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
@@ -58,7 +58,7 @@ it.each(["arm64", "x64"] as const)("migrates Linux %s runtime notices offline an
   const linux = { ...nativeTarget("linux", arch)!, files };
   const directory = join(cache, manyanVersion, linux.suffix);
   const binary = join(directory, "manyan");
-  const notice = join(directory, "manyan-linux-runtime-03f1cc0327ba.txt");
+  const notice = join(directory, "manyan-linux-runtime-2187adcf7afe.txt");
   const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
   const prepare = () => prepareNativeManyan({ target: linux, cache, fetcher });
   try {

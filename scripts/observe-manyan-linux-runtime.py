@@ -300,7 +300,7 @@ def notice_files(data, names):
 
 GCC_RUNTIME_SOURCES = {
     "gcc-13.3.0/libgcc/" + name for name in (
-        "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
+        "crtstuff.c", "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
         "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
     )
 }
@@ -487,7 +487,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 57 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 58 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
