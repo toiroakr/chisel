@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.9
+
+### Patch Changes
+
+- 4ad1b3f: Include the LLVM compiler-rt notices credited by Zig's floating-point ports with managed Windows Manyan downloads. Older verified caches can restore the additional notice offline from the package.
+
 ## 0.9.8
 
 ### Patch Changes
