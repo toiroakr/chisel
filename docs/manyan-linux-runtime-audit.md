@@ -170,12 +170,12 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 163 sections cover the following sources.
+their originating payloads. The 165 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 31 glibc ARM64 string, memory and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
-- 36 glibc notices associated with NSS and other read-only objects
+- 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
@@ -358,8 +358,8 @@ length and SHA-256.
 | `nss/databases.def` | `nss_database.o`, `nss_database_name_array` | 17 × 14 | `291231221477e28e46cbcd3bf963df6b0e7c4f5480fcaaebc7d48ba7c66692ef` |
 | `nss/function.def` | `nss_module.o`, `nss_function_name_array` | 64 × 19 | `8a8f0f8a59c66bfeaca5fa4f3558dafc6e7c753d22f8040f2c85bb48c690256b` |
 
-The 36 files in `READ_ONLY_NOTICES` include these definitions and their
-two consumers. The other 32 preserve additional notices associated with
+The 38 files in `READ_ONLY_NOTICES` include these definitions and their
+two consumers. The other 34 preserve additional notices associated with
 the observed members, including the loader and CPU tables, locale
 loading, name resolution, threading, error and digit strings, and time
 zone data. Both caches include the union of the two architectures.
@@ -369,6 +369,34 @@ The wrappers without their own copyright blocks contribute no separate
 notice. These associations are conservative. The byte reconstruction
 above applies only to the NSS arrays. Member names alone cannot establish
 which other sources or paths the original linker retained.
+
+### Locale loader tables
+
+The source audit also recompiles the category counts and item type
+declarations in `locale/loadlocale.c`. It uses the category identifiers
+from `locale/bits/locale.h`, the GNU item enumeration in `locale/langinfo.h`,
+the value type enumeration in `locale/localeinfo.h` and the original
+`locale/categories.def`. Clang targets each Linux architecture with
+system includes disabled. The audit supplies the public category aliases
+and models a 64-bit unsigned long for size_t. It never executes the object.
+
+The following objects must occur exactly once without relocations in
+the rebuilt data. The audit compares each length and SHA-256 with the
+existing match between `libc.a(loadlocale.o)` and the executable.
+
+| Symbol | x64 bytes | ARM64 bytes |
+| --- | ---: | ---: |
+| `_nl_category_num_items` | 104 | 104 |
+| `_nl_value_type_LC_COLLATE` | 76 | 76 |
+| `_nl_value_type_LC_CTYPE` | 344 | 344 |
+| `_nl_value_type_LC_MONETARY` | 184 | 184 |
+| `_nl_value_type_LC_TIME` | 636 | 636 |
+| `_nl_value_type_LC_NUMERIC` | — | 24 |
+| Total | 1,344 | 1,368 |
+
+The numeric table has no qualifying x64 match in the pinned report.
+Its absence from this comparison cannot establish that the x64 executable
+lacks equivalent data.
 
 ### Decimal conversion tables
 

@@ -152,6 +152,20 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "decimal table"):
                 audit.check_decimal_tables(members, {**linked, key: invalid}, set())
 
+    def test_loadlocale_tables_require_target_specific_relocation_free_objects(self):
+        names = ["_nl_category_num_items"] + ["_nl_value_type_LC_" + name
+                                             for name in ("COLLATE", "CTYPE", "MONETARY", "TIME")]
+        numeric = "_nl_value_type_LC_NUMERIC"
+        objects = [(("STT_OBJECT", name, 32), None, bytes(range(32)), False) for name in names + [numeric]]
+        self.assertEqual(set(audit.loadlocale_tables(objects, "EM_X86_64")), set(names))
+        arm = audit.loadlocale_tables(objects, "EM_AARCH64")
+        self.assertEqual(arm[numeric], ("loadlocale.o", bytes(range(32))))
+        key, source, data, _ = objects[-1]
+        for wrong in (objects[:-1], objects + [objects[0]], objects[:-1] + [(key, source, data, True)],
+                      objects[:-1] + [(("STT_FUNC", numeric, 32), source, data, False)]):
+            with self.assertRaises(ValueError):
+                audit.loadlocale_tables(wrong, "EM_AARCH64")
+
     def test_nss_rows_have_one_terminator_and_zero_padding(self):
         definitions = b"/* source */\nDEFINE_DATABASE (abc)\nDEFINE_DATABASE (def_gh)\n"
         def table(data):
