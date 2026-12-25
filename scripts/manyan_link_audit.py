@@ -309,6 +309,25 @@ def verify_source_data(root, arch, rows):
             or data[:-1] != [(len(chunk), hashlib.sha256(chunk).hexdigest()) for chunk in messages]):
         raise RuntimeError("Math error strings differ from the executable")
 
+    misc = source("misc.obj", "gdtoa/misc.c")
+
+    def check_table(label, pattern, fmt, parse):
+        matches = re.findall(pattern, misc)
+        if len(matches) != 1:
+            raise RuntimeError("Missing or ambiguous gdtoa initializer: " + label)
+        try:
+            content = struct.pack(fmt, *map(parse, matches[0].split(",")))
+        except (ValueError, struct.error) as error:
+            raise RuntimeError("Invalid gdtoa initializer: " + label) from error
+        expected = (len(content), hashlib.sha256(content).hexdigest())
+        if observed("misc.obj", ".rdata$" + label) != [expected]:
+            raise RuntimeError("gdtoa initializer differs from the executable: " + label)
+
+    check_table("__pow5mult_D2A.p05", r"static int p05\[3\]\s*=\s*\{([\d,\s]+)\};", "<3i", int)
+    for name, count in (("bigtens", 5), ("tinytens", 5), ("tens", 23)):
+        pattern = r"const double\s+" + name + r"\[\]\s*=\s*\{([\de,\s-]+)\};"
+        check_table("__" + name + "_D2A", pattern, f"<{count}d", float)
+
 
 def evidence_directory(target, output_dir):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]

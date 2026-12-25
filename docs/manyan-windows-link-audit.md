@@ -61,9 +61,9 @@ from headers. They exclude zero-fill, unwind metadata and linker-generated
 content without a matching input. They cannot establish source-level
 attribution or determine redistribution obligations.
 
-### Matching two pinned source files
+### Matching three pinned source files
 
-The build also checks 530 initialized bytes on each architecture against
+The build also checks 806 initialized bytes on each architecture against
 the selected Zig 0.17.1 sources. The source hashes and archive triggers
 are pinned in `scripts/manyan-windows-link-inventory.json`.
 
@@ -71,15 +71,29 @@ are pinned in `scripts/manyan-windows-link-inventory.json`.
 | --- | --- | --- | --- | ---: |
 | `gdtoa/hd_init.c` | `hd_init.obj` · `.data$__hexdig_D2A` | `0x19b3b0` | `0x171380` | 256 |
 | `crt/merr.c` | `merr.obj` · first eight `.rdata` inputs | `0x18ac7a` | `0x164f1a` | 274 |
+| `gdtoa/misc.c` | `__pow5mult_D2A.p05` | `0x18fef4` | `0x1679a8` | 12 |
+| `gdtoa/misc.c` | `__bigtens_D2A` | `0x18ff00` | `0x1679b8` | 40 |
+| `gdtoa/misc.c` | `__tinytens_D2A` | `0x18ff30` | `0x1679e0` | 40 |
+| `gdtoa/misc.c` | `__tens_D2A` | `0x18ff60` | `0x167a08` | 184 |
 
 For the first row, compare the active decimal initializer with the
 complete hexadecimal lookup table. For the second, compare each string
 in source order, including the newline in the format string and all eight
 terminating zero bytes. The following 24-byte contribution has relocations
 and is excluded from the literal comparison. The full initialized data
-digest still covers it. The
+digest still covers it.
+
+For the four `misc.obj` rows, encode the three integers as little-endian
+32-bit values and the 33 decimal powers as little-endian binary64 values.
+Compare each initializer with the complete `.rdata$<label>` contribution
+of the selected gdtoa object. Both [replica A](https://github.com/toiroakr/chisel/actions/runs/51810772909/artifacts/17858013854)
+and [replica B](https://github.com/toiroakr/chisel/actions/runs/51810772909/artifacts/17858476484)
+matched the released executables at the RVAs above in local replay.
+These are the same 276 bytes covered by the object comparison below.
+
+The
 [selected notices](../licenses/zig-0.17.1-manyan-mingw-selected.txt)
-include the David M. Gay and Lucent block for `hd_init.c` and the public
+include the David M. Gay and Lucent attribution for gdtoa and the public
 domain and warranty text for `merr.c`. This check concerns these specific
 inputs and leaves the wider header review open.
 
