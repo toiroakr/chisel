@@ -29,6 +29,7 @@ function fixture() {
     if (path === "check-runs/456/annotations?per_page=100") return f.annotations;
     assert.fail(path);
   };
+  f.api = api;
   f.execute = () => recover({ ...run }, api, () => {});
   return f;
 }
@@ -107,4 +108,45 @@ test("fail before talking to individual runs when GitHub truncates the window", 
   };
   await assert.rejects(scan(api, () => {}), /truncated/);
   assert.equal(calls.length, 1);
+});
+
+const disconnected = () => new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+
+test("a disconnected preflight restarts from the original attempt and never repeats a POST", async () => {
+  for (const changed of [false, true]) {
+    const f = fixture();
+    let interrupted = false;
+    const delays = [];
+    await recover({ ...f.run }, async (path, method) => {
+      if (path === "branches/main" && !interrupted) {
+        interrupted = true;
+        if (changed) f.after = { ...f.run, run_attempt: f.run.run_attempt + 1 };
+        throw disconnected();
+      }
+      return f.api(path, method);
+    }, () => {}, ms => delays.push(ms));
+    assert.deepEqual(delays, [1000]);
+    assert.equal(f.calls.filter(p => p === "actions/runs/123").length, changed ? 3 : 4);
+    assert.deepEqual(f.posts, changed ? [] : ["actions/jobs/456/rerun"]);
+  }
+});
+
+test("a dropped rerun response is never retried", async () => {
+  const f = fixture();
+  await assert.rejects(recover(f.run, async (path, method) => {
+    const result = await f.api(path, method);
+    if (method === "POST") throw disconnected();
+    return result;
+  }, () => {}, () => assert.fail("retried a write")), /fetch failed/);
+  assert.deepEqual(f.posts, ["actions/jobs/456/rerun"]);
+});
+
+test("only transient reads receive a bounded backoff", async () => {
+  for (const [error, expected] of [[disconnected(), [1000, 2000]], [new SyntaxError(), []],
+    [Object.assign(Error(), { status: 503 }), [1000, 2000]], [Object.assign(Error(), { status: 403 }), []]]) {
+    const delays = [];
+    await assert.rejects(recover(fixture().run, async () => { throw error; },
+      () => {}, ms => delays.push(ms)), err => err === error);
+    assert.deepEqual(delays, expected);
+  }
 });
