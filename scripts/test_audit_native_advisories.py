@@ -23,10 +23,25 @@ class Tests(unittest.TestCase):
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.15.2"}),
             ("compiler-and-runtime", "Zig upstream", {"commit": "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe"}),
             ("compiler-and-runtime", "Zig upstream", {"commit": "e4cbd752c8c05f131051f8c873cff7823177d7d3"}),
+            ("audit-tool", "pyelftools", {"package": {"ecosystem": "PyPI", "name": "pyelftools"}, "version": "0.32"}),
             ("build-tool", "cmake", {"package": {"ecosystem": "PyPI", "name": "cmake"}, "version": "4.5.1"}),
             ("build-tool", "ninja", {"package": {"ecosystem": "PyPI", "name": "ninja"}, "version": "1.13.2"}),
         ]
         self.assertCountEqual(entries, [{"scope": scope, "name": name, "query": query} for scope, name, query in expected])
+
+    def test_elf_reader_is_required_and_shared_by_both_linux_audits(self):
+        name = "elf-audit-requirements.txt"
+        parse = audit.pinned_requirements
+        for replacement in ([], [("other", "0.32", {"0" * 64})]):
+            def changed(path):
+                return replacement if path.name == name else parse(path)
+            with patch.object(audit, "pinned_requirements", changed), self.assertRaisesRegex(ValueError, name):
+                audit.identities(audit.ROOT)
+        for workflow in ("manyan-linux-runtime-audit.yml", "z3-linux-runtime.yml"):
+            text = (audit.ROOT / ".github/workflows" / workflow).read_text()
+            self.assertIn(f"      - scripts/{name}\n", text)
+            self.assertIn(f"--only-binary=:all: --no-deps --require-hashes -r scripts/{name}\n", text)
+            self.assertNotIn("pyelftools==", text)
 
     def test_requirement_syntax_rejects_malformed_or_unhashed_pins(self):
         valid = "--hash=sha256:" + "a" * 64

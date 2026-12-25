@@ -13,9 +13,11 @@ production graph with the public npm advisory service. It separately scans the
 full locked SPDX schema validator graph under `scripts/spdx` as build-only
 tooling, retained as `npm-spdx-validator.json` in the npm audit artifact.
 Those dependencies are not runtime dependencies of the published package.
-It also submits exact
-Manyan, Z3 and pinned Python build-tool versions to OSV, and exact upstream commit
-queries where those commits have been recorded. Each reported advisory, invalid
+The workflow queries OSV for exact Manyan, Z3 and Python tool versions
+and for the upstream commits recorded in the audit. Both Linux runtime
+audits install the same [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
+The advisory report lists pyelftools under `audit-tool`. The reader
+inspects the binaries and is absent from the distributed package. Each reported advisory, invalid
 response, or unavailable service fails its corresponding job; review findings
 rather than suppressing them. Results include build-only tooling, separately
 from native/runtime component queries. A scan with no advisories means that
