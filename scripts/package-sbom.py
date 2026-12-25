@@ -267,6 +267,41 @@ def runtime_edges(selected, packages):
     return edges
 
 
+def verify_package_claims(document, root, manifest):
+    if "snippets" in document or any("hasFiles" in p for p in document["packages"]):
+        raise ValueError("Unexpected alternate file inventory")
+    if (document.get("name") != f"{NAME}@{manifest['version']}" or
+            not manifest.get("license") or root.get("licenseDeclared") != manifest["license"]):
+        raise ValueError("SPDX name or declared license differs from the package manifest")
+    identifier = r"[0-9A-Za-z-]+"
+    suffix = rf"{identifier}(?:\.{identifier})*"
+    version_pattern = rf"[0-9]+\.[0-9]+\.[0-9]+(?:-{suffix})?(?:\+{suffix})?"
+    for p in document["packages"]:
+        name, version = p.get("name"), p.get("versionInfo")
+        part = r"[a-z0-9~-][a-z0-9._~-]*"
+        if (not isinstance(name, str) or not re.fullmatch(rf"(?:@{part}/)?{part}", name) or
+                not isinstance(version, str) or not re.fullmatch(version_pattern, version)):
+            raise ValueError("Unexpected npm name or version for package URL")
+        locator = f"pkg:npm/{name.replace('@', '%40')}@{version}"
+        if p.get("externalRefs") != [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                                      "referenceLocator": locator}]:
+            raise ValueError("SPDX package URL differs from package identity")
+        if p is root:
+            continue
+        if (p.get("filesAnalyzed") is not False or "packageVerificationCode" in p or
+                "licenseInfoFromFiles" in p):
+            raise ValueError("Unexpected file claims on a source lock dependency")
+        checksums = p.get("checksums")
+        if not isinstance(checksums, list) or len(checksums) != 1 or not isinstance(checksums[0], dict):
+            raise ValueError("Expected a single dependency integrity checksum")
+        checksum, = checksums
+        lengths = {"SHA1": 40, "SHA256": 64, "SHA384": 96, "SHA512": 128}
+        algorithm, value = checksum.get("algorithm"), checksum.get("checksumValue")
+        if (not isinstance(algorithm, str) or not isinstance(value, str) or
+                len(value) != lengths.get(algorithm) or not re.fullmatch(r"[0-9a-f]+", value)):
+            raise ValueError("Malformed dependency integrity checksum")
+
+
 def spdx_document(full, lock, package, files, tarball, url, commit):
     # npm sbom --omit=dev has omitted direct shared dependencies in observed
     # npm v11 output. Generate from the complete lock and require exact coverage
@@ -301,7 +336,7 @@ def spdx_document(full, lock, package, files, tarball, url, commit):
             integrity = selected[path]["integrity"]
             algorithm, value = integrity.split("-", 1)
             expected = {"algorithm": algorithm.upper(), "checksumValue": base64.b64decode(value, validate=True).hex()}
-            if expected not in p.get("checksums", []):
+            if p.get("checksums") != [expected]:
                 raise ValueError(f"Missing exact dependency integrity in SPDX: {path}")
         p.setdefault("licenseConcluded", "NOASSERTION")
         p.setdefault("copyrightText", "NOASSERTION")
@@ -368,6 +403,7 @@ def spdx_document(full, lock, package, files, tarball, url, commit):
                        "Managed native downloads are separate artifacts with separate audit evidence. "
                        f"Verified immutable source tag commit: {commit}.")
     document.update(packages=list(packages.values()), files=spdx_files, relationships=relations + contains)
+    verify_package_claims(document, root, package)
     return document
 
 
@@ -420,8 +456,7 @@ def verify_archive(document, tarball):
     metadata.update(name=NAME, versionInfo=version)
     if any(root.get(key) != value for key, value in metadata.items()) or root.get("filesAnalyzed") is not True:
         raise ValueError("SPDX package differs from the tarball")
-    if any("hasFiles" in p for p in document["packages"]):
-        raise ValueError("Unexpected alternate file inventory")
+    verify_package_claims(document, root, package)
     links = []
     for relation in document["relationships"]:
         if not all(isinstance(relation.get(key), str) for key in ("spdxElementId", "relatedSpdxElement", "relationshipType")):
@@ -467,7 +502,8 @@ def verify_predicate(results, expected, subject_sha, filename):
         if not isinstance(statement, dict):
             continue
         subjects = statement.get("subject")
-        if (statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
+        if (statement.get("_type") == "https://in-toto.io/Statement/v1"
+                and statement.get("predicateType") == "https://spdx.dev/Document/v2.3"
                 and canonical(statement.get("predicate")) == canonical(expected)
                 and subjects == [{"name": filename, "digest": {"sha256": subject_sha}}]):
             return

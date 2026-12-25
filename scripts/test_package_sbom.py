@@ -91,12 +91,43 @@ class TestPackageSbom(unittest.TestCase):
             {"spdxElementId": "SPDXRef-optional", "relationshipType": "OPTIONAL_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-dep"},
             {"spdxElementId": "SPDXRef-dev", "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": "SPDXRef-root"},
         ]}
+        self.full["name"] = f"@toiroakr/chisel@{VERSION}"
+        self.full["packages"][0]["licenseDeclared"] = "MIT"
+        for package in self.full["packages"]:
+            package["filesAnalyzed"] = False
+            name = package["name"].replace("@", "%40")
+            package["externalRefs"] = [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                                        "referenceLocator": f"pkg:npm/{name}@{package['versionInfo']}"}]
         self.files = {"package/package.json": (hashlib.sha1(b"file").hexdigest(), hashlib.sha256(b"file").hexdigest())}
 
     def inventory(self, full=None, lock=None):
         return sbom.spdx_document(self.full if full is None else full,
                                   self.lock if lock is None else lock, self.pkg, self.files,
                                   b"tarball", URL, COMMIT)
+
+    def conflicting_claims(self):
+        return {
+            "snippet ID": lambda d: d.update(snippets=[{"SPDXID": "SPDXRef-root"}]),
+            "document name": lambda d: d.update(name="other@1.0.0"),
+            "root purl": lambda d: d["packages"][0]["externalRefs"][0].update(referenceLocator="pkg:npm/other@1"),
+            "root license": lambda d: d["packages"][0].update(licenseDeclared="ISC"),
+            "dependency purl": lambda d: d["packages"][1].update(externalRefs=d["packages"][0]["externalRefs"]),
+            "malformed checksum": lambda d: d["packages"][1].update(checksums=[None]),
+            "truncated checksum": lambda d: d["packages"][1]["checksums"][0].update(checksumValue="abcd"),
+            "second checksum": lambda d: d["packages"][1]["checksums"].append(
+                {"algorithm": "SHA512", "checksumValue": "f" * 128}),
+            "dependency files": lambda d: d["packages"][1].update(filesAnalyzed=True),
+            "verification code": lambda d: d["packages"][1].update(
+                packageVerificationCode={"packageVerificationCodeValue": "0" * 40}),
+            "alternate ownership": lambda d: d["packages"][1].update(hasFiles=["SPDXRef-ChiselFile-1"]),
+        }
+
+    def test_generation_rejects_conflicting_package_and_file_claims(self):
+        for case, change in self.conflicting_claims().items():
+            full = copy.deepcopy(self.full)
+            change(full)
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.inventory(full=full)
 
     def test_exact_registry(self):
         registry = {"name": "@toiroakr/chisel", "version": VERSION, "dist": {"tarball": URL, "integrity": integrity(b"bytes")}}
@@ -211,6 +242,20 @@ class TestPackageSbom(unittest.TestCase):
             changed[key] = value
             with self.subTest(field=key), self.assertRaises(ValueError):
                 sbom.matches_metadata(self.pkg, changed)
+
+    def test_dependency_build_metadata_is_part_of_the_package_url(self):
+        for version in ("1.0.0+build", "1.0.0-rc.1+build.019", "1.0.0+alpha-beta"):
+            with self.subTest(version=version):
+                self.lock["packages"]["node_modules/dep"]["version"] = version
+                dep = self.full["packages"][1]
+                dep["versionInfo"] = version
+                ref = dep["externalRefs"][0]
+                ref["referenceLocator"] = f"pkg:npm/dep@{version}"
+                actual = self.inventory()["packages"][1]
+                self.assertEqual(actual["externalRefs"][0]["referenceLocator"], ref["referenceLocator"])
+                ref["referenceLocator"] = "pkg:npm/dep@1.0.0"
+                with self.assertRaisesRegex(ValueError, "package URL differs"):
+                    self.inventory()
 
     def test_runtime_lock_coverage(self):
         result = self.inventory()
@@ -339,19 +384,41 @@ class TestPackageSbom(unittest.TestCase):
                     "--spdx", str(spdx), "--verification", str(verification)]
 
             def check(document, name=filename):
-                statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": document,
+                statement = {"_type": "https://in-toto.io/Statement/v1",
+                             "predicateType": "https://spdx.dev/Document/v2.3", "predicate": document,
                              "subject": [{"name": name, "digest": {"sha256": hashlib.sha256(data).hexdigest()}}]}
                 spdx.write_text(json.dumps(document))
                 verification.write_text(json.dumps([{"verificationResult": {"statement": statement}}]))
                 with patch.object(sys, "argv", args):
                     sbom.main()
 
+            for name, version, locator in (
+                ("%40scope/foo", "1.0.0", "pkg:npm/%40scope/foo@1.0.0"),
+                ("dep", "1.0.0+", "pkg:npm/dep@1.0.0+"),
+                ("dep", "1.0.0+a..b", "pkg:npm/dep@1.0.0+a..b"),
+                ("dep", "1.0.0+a+b", "pkg:npm/dep@1.0.0+a+b"),
+                ("dep", "1.0.0+build#sub", "pkg:npm/dep@1.0.0+build#sub"),
+                ("dep", "1.0.0#sub", "pkg:npm/dep@1.0.0#sub"),
+                ("dep", "1.0.0?key=value", "pkg:npm/dep@1.0.0?key=value"),
+                ("@scope/../foo", "1.0.0", "pkg:npm/%40scope/../foo@1.0.0"),
+            ):
+                wrong = copy.deepcopy(doc)
+                dep = wrong["packages"][1]
+                dep.update(name=name, versionInfo=version)
+                dep["externalRefs"][0]["referenceLocator"] = locator
+                with self.subTest(locator=locator), self.assertRaises(ValueError):
+                    check(wrong)
             for field in ("packages", "files", "relationships"):
                 wrong = copy.deepcopy(doc)
                 del wrong[field]
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     check(wrong)
             check(doc)
+            for case, change in self.conflicting_claims().items():
+                wrong = copy.deepcopy(doc)
+                change(wrong)
+                with self.subTest(case=case), self.assertRaises(ValueError):
+                    check(wrong)
             with self.subTest(name="other.tgz"), self.assertRaises(ValueError):
                 check(doc, "other.tgz")
             for field, value in [("name", "other"), ("versionInfo", "1.0.0"), ("packageFileName", "other.tgz"),
@@ -390,7 +457,8 @@ class TestPackageSbom(unittest.TestCase):
     def test_signed_predicate_binding(self):
         expected = self.inventory()
         subject_sha = hashlib.sha256(b"tarball").hexdigest()
-        statement = {"predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
+        statement = {"_type": "https://in-toto.io/Statement/v1",
+                     "predicateType": "https://spdx.dev/Document/v2.3", "predicate": copy.deepcopy(expected),
                      "subject": [{"name": f"chisel-{VERSION}.tgz", "digest": {"sha256": subject_sha}}]}
         result = [{"verificationResult": {"statement": statement}}]
         sbom.verify_predicate(result, expected, subject_sha, f"chisel-{VERSION}.tgz")
@@ -404,10 +472,12 @@ class TestPackageSbom(unittest.TestCase):
             wrong = [{"verificationResult": {"statement": {**statement, "predicateType": wrong_type}}}]
             with self.subTest(predicate_type=wrong_type), self.assertRaises(ValueError):
                 sbom.verify_predicate(wrong, expected, subject_sha, f"chisel-{VERSION}.tgz")
-        for mutation in ("predicate", "type", "digest", "unverified", "empty"):
+        for mutation in ("statement_type", "predicate", "type", "digest", "unverified", "empty"):
             actual = copy.deepcopy(result)
             actual_statement = actual[0]["verificationResult"]["statement"]
-            if mutation == "predicate":
+            if mutation == "statement_type":
+                actual_statement["_type"] = "https://example.com"
+            elif mutation == "predicate":
                 actual_statement["predicate"]["packages"][0]["name"] = "unexpected"
             elif mutation == "type":
                 actual_statement["predicateType"] = "https://example.com"
