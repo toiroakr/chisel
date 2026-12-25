@@ -316,6 +316,28 @@ bytes of the math error input are outside these matches. The [runtime
 notice](../licenses/zig-windows-runtime.txt) includes the three source
 attributions. These matches leave other data and inline code unaudited.
 
+#### Additional gdtoa tables
+
+Both the exact and combined replays record `gdtoaTables` in
+`observed-link.json`. I compared the [candidate](https://github.com/toiroakr/chisel/actions/runs/51827941046/artifacts/17866565458)
+with the [exact and combined maps](https://github.com/toiroakr/chisel/actions/runs/51819973737)
+and two further exact runs ([#699](https://github.com/toiroakr/chisel/actions/runs/51827941040),
+[#702](https://github.com/toiroakr/chisel/actions/runs/51829568659)).
+
+| Zig 0.15.2 source under `libc/mingw/gdtoa` | Label | ARM64 file offset | x64 file offset | Bytes |
+| --- | --- | ---: | ---: | ---: |
+| `strtodg.c` | `fivesbits` | 29,884,652 | 31,439,952 | 92 |
+| `g__fmt.c` | `__add_nanbits_D2A.Hexdig` | — | 31,440,144 | 16 |
+
+The audit reads the 23 integers as little-endian signed 32-bit values
+and compares the digit array without a trailing NUL. Each comparison
+uses the label in the mapped member's own `.rdata` contribution.
+The ARM64 map has no corresponding `g__fmt.obj` member. The candidate's
+[runtime notice](../licenses/zig-windows-runtime.txt) preserves the
+1998–2001 and 1998 Lucent notices respectively. These observations are
+separate from the six ranges in the signed MinGW comparison. They do
+not identify every retained input or authorize publication.
+
 ### Compiler runtime data compared with source
 
 The same report records five more ranges under `compilerRuntimeData`.

@@ -319,6 +319,39 @@ class MingwDataTest(unittest.TestCase):
                         1e-16, 1e-32, 1e-64, 1e-128, 1e-256, *(float(10**i) for i in range(23))),
             [(8, "__pow5mult_D2A.p05"), (24, "__bigtens_D2A"), (64, "__tinytens_D2A"), (104, "__tens_D2A")])
 
+        add("gdtoa/strtodg.c", "static const int fivesbits[] = {" + ",".join(map(str, range(23))) + "};",
+            624, ".rdata", struct.pack("<4x23i", *range(23)), [(4, "fivesbits")])
+        add("gdtoa/g__fmt.c", 'static char Hexdig[16] = "0123456789abcdef";', 728, ".rdata",
+            b"0123456789abcdef", [(0, "__add_nanbits_D2A.Hexdig")])
+
+    def gdtoa(self, arch):
+        return audit.match_gdtoa_tables(self.binary, self.inputs, self.root, self.verified, self.mapped, arch)
+
+    def test_gdtoa_constants_in_the_mapped_target_members(self):
+        self.assertEqual([(row["offset"], row["bytes"]) for row in self.gdtoa("x64")], [(628, 92), (728, 16)])
+        self.inputs.pop()
+        del self.mapped["libmingw32.lib/g__fmt.obj"]
+        self.assertEqual([(row["offset"], row["bytes"]) for row in self.gdtoa("arm64")], [(628, 92)])
+        with self.assertRaises(RuntimeError):
+            self.gdtoa("x64")
+
+    def test_gdtoa_requires_the_reviewed_layout_and_source(self):
+        with self.assertRaises(RuntimeError):
+            self.gdtoa("arm64")
+        for offset in (628, 719, 728, 743):
+            with self.subTest(offset=offset), self.assertRaises(RuntimeError):
+                self.binary[offset] ^= 1
+                try:
+                    self.gdtoa("x64")
+                finally:
+                    self.binary[offset] ^= 1
+        for change in ({"labels": []}, {"bytes": 95}, {"labels": [[4720, "fivesbits"]]}):
+            with patch.dict(self.inputs[-2], change), self.assertRaises(RuntimeError):
+                self.gdtoa("x64")
+        (self.root / "libc/mingw/gdtoa/g__fmt.c").write_text("unreviewed")
+        with self.assertRaises(RuntimeError):
+            self.gdtoa("x64")
+
     def match(self):
         return audit.match_mingw_data(self.binary, self.inputs, self.root, self.verified, self.mapped)
 
