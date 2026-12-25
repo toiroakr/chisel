@@ -224,6 +224,32 @@ def math_tables(root):
     return tables
 
 
+def verify_comparison_data(binary, rows, labels, locate):
+    values = ((0, 0), (0, 1), (-1, 1), (1, 1))
+    if len(labels) != len(values):
+        raise RuntimeError("Unexpected comparison data count")
+    for index, (rva, offset, section) in enumerate(labels):
+        if (section != ".rdata" or rva != 0x18f898 + index * 16 or offset != locate(rva, 9)
+                or struct.unpack_from("<qB", binary, offset) != values[index]):
+            raise RuntimeError("Unexpected x64 comparison data")
+
+    sites = {
+        "__getf2": (0x14e6a0, (0x52, 0x79, 0x82, 0x9f, 0xa6)),
+        "__cmptf2": (0x14e770, (0x52, 0x84, 0x98, 0xc5, 0xcc)),
+    }
+    for name, (start, offsets) in sites.items():
+        entries = [row for row in rows if row[1] == "compiler_rt.comparef." + name]
+        if (len(entries) != 1 or entries[0][3] != ".text" or entries[0][5] != start
+                or entries[0][6] != locate(start, offsets[-1] + 7, True)):
+            raise RuntimeError(f"Unexpected comparison function: {name}")
+        for delta, slot, modrm in zip(offsets, (0, 2, 1, 1, 3), (13, 13, 13, 5, 13), strict=True):
+            address = start + delta
+            opcode, displacement = struct.unpack_from("<3si", binary, locate(address, 7, True))
+            if opcode != bytes((0x48, 0x8d, modrm)) or address + 7 + displacement != labels[slot][0]:
+                raise RuntimeError(f"Unexpected comparison reference: {name}+{delta:#x}")
+    print(f"x64: verified 10 comparison references to {json.dumps([row[0] for row in labels])}")
+
+
 def match_math_tables(arch, binary, map_text, tables):
     marker = re.compile(r"\scompiler_rt:compiler_rt_zcu\.obj\s*$")
     rows = pe_runtime.map_rows(binary, arch, map_text, marker, {"compiler_rt:compiler_rt_zcu.obj"})
@@ -239,6 +265,8 @@ def match_math_tables(arch, binary, map_text, tables):
         result.append([name, rva, len(data), hashlib.sha256(data).hexdigest()])
     if any(rva + size > following[0] for (_, rva, size, _), following in zip(result, anonymous[1:])):
         raise RuntimeError("Overlapping compiler runtime data")
+    if arch == "x64":
+        verify_comparison_data(binary, rows, anonymous[len(tables):], locate)
     return result
 
 
