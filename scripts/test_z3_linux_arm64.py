@@ -11,6 +11,35 @@ from elftools.elf.elffile import ELFFile
 import z3_linux_arm64 as audit
 
 
+@unittest.skipUnless(os.getenv("Z3_AUDIT_INPUTS"), "pinned Linux ARM64 inputs required")
+class SourceNotices(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(os.environ["Z3_AUDIT_INPUTS"])
+        self.notice = (audit.ROOT / "licenses/z3-linux-arm64-runtime.txt").read_bytes()
+
+    def test_reproduces_all_eleven_sections(self):
+        self.assertEqual(self.notice.count(b"\n===== "), 11)
+        audit.check_sources(self.folder, False, self.notice)
+
+    def test_rejects_missing_reordered_and_changed_text(self):
+        a = self.notice.index(b"===== glibc sysdeps/aarch64/crti.S")
+        b = self.notice.index(b"===== glibc sysdeps/aarch64/crtn.S")
+        c = self.notice.index(b"===== glibc COPYING.LIB")
+        for change in (self.notice[:a] + self.notice[b:],
+                       self.notice[:a] + self.notice[b:c] + self.notice[a:b] + self.notice[c:],
+                       self.notice.replace(b"GENERAL PUBLIC LICENSE", b"GENERAL PUBLIC LICENCE"),
+                       self.notice.replace(b"Copyright", b"copyright", 1)):
+            with self.subTest(length=len(change)), self.assertRaisesRegex(ValueError, "notice"):
+                audit.check_sources(self.folder, False, change)
+
+    def test_corrupted_input_is_rejected_even_outside_the_notice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = "static-reloc.c"
+            (Path(folder) / source).write_bytes((self.folder / source).read_bytes() + b" ")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                audit.check_sources(Path(folder), False, self.notice)
+
+
 class Downloads(unittest.TestCase):
     def test_invalid_download_does_not_poison_next_fetch(self):
         with tempfile.TemporaryDirectory() as folder:
