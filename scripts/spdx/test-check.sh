@@ -13,6 +13,8 @@ curl() {
     *https://api.github.com/repos/spdx/spdx-spec/git/blobs/ee61e6686e885f8139c132647fd0b4f483b8fb81*) source=blob; value=$BLOB ;;
     *) return 2 ;;
   esac
+  [[ "$*" == *"--max-time 12 "* ]] || return 3
+  [[ "$*" == *"--retry 2 "* || "$*" == *"--retry 1 "* ]] || return 3
   echo "$source" >> "$trace"
   printf '%s' "$value" > "${!#}"
   [[ "$value" != unavailable ]]
