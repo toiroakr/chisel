@@ -277,7 +277,8 @@ class WorkerTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
-        for mode in ("valid", "wrong", "redirect", "missing-manyan", "wrong-manyan", "mode-manyan",
+        for mode in ("valid", "wrong", "redirect", "wrong-location", "mode-z3", "aliased-z3",
+                     "missing-manyan", "wrong-manyan", "mode-manyan",
                      "redirect-manyan", "replace-manyan", "late-manyan"):
             events = []
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
@@ -305,9 +306,16 @@ class WorkerTests(unittest.TestCase):
                         self.assertNotIn("CHISEL_TEST_Z3", env)
                     if label == "prepare-z3":
                         cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
-                        cache.mkdir()
-                        (cache / "z3").write_bytes(b"wrong" if mode == "wrong" else b"verified")
-                        return str(cache / "z3")
+                        binary = cache / ("other/z3" if mode == "wrong-location" else "5.5.0/darwin-arm64/z3")
+                        binary.parent.mkdir(parents=True)
+                        binary.write_bytes(b"wrong" if mode == "wrong" else b"verified")
+                        binary.chmod(0o644 if mode == "mode-z3" else 0o755)
+                        if mode == "aliased-z3":
+                            binary.parent.rename(cache / "other")
+                            binary.parent.symlink_to(cache / "other", target_is_directory=True)
+                        return str(binary)
+                    if label == "z3-version":
+                        self.assertEqual(cmd[0], str(pathlib.Path(env["CHISEL_Z3_CACHE"]) / "5.5.0/darwin-arm64/z3"))
                     if label == "z3-version" and mode == "redirect":
                         cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
                         cache.rename(root / "other")
@@ -331,7 +339,7 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual("prepare-z3" in events, mode == "late-manyan")
                     continue
                 self.assertIn("prepare-z3", events)
-                self.assertEqual("z3-version" in events, mode != "wrong")
+                self.assertEqual("z3-version" in events, mode in ("valid", "redirect"))
                 self.assertEqual("native-z3" in events, mode == "valid")
                 self.assertEqual("managed-z3-smoke" in events, mode == "valid")
 

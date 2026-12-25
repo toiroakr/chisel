@@ -137,9 +137,12 @@ timestamps, exit codes, byte counts and hashes. Both suites require the
 reviewed Manyan 0.33.2 ARM64 digest. The runner checks the fixed managed
 cache path before native tests, compares file identity and bytes afterward,
 and repeats that comparison after the optional Z3 tests. The broker rejects
-older reports that lack the Manyan digest. The full suite also checks
-the observed Z3 executable against the reviewed ARM64 pin before execution
-and again during evidence inspection. Update both trusted scripts together.
+older reports that lack the Manyan digest. The full suite uses only
+`5.5.0/darwin-arm64/z3` under the guest's managed Z3 cache. The runner
+compares the preparation output with this fixed path and checks that it
+resolves directly to an executable. The runner checks the reviewed ARM64
+digest before execution and the broker checks the reported digest during
+evidence inspection. Update both trusted scripts together.
 Older reports without the macOS version step fail closed. The summary never
 relays arbitrary log prose or VM-provided instructions. A compromised VM could fabricate its report/logs:
 consistent evidence is **advisory**, not independent proof of execution or an

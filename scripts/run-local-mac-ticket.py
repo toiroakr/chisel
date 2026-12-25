@@ -207,19 +207,19 @@ def execute(ticket, toolchain, results):
             step(vitest + ["test/native-manyan.test.ts"], "native-manyan")
             require_managed_binary(manyan, manyan.parent, manyan_identity)
             if ticket["suite"] == "native-manyan-z3-macos-arm64":
-                binary = pathlib.Path(step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3"))
-                if not binary.is_absolute() or not binary.resolve().is_relative_to(home / "z3-cache"):
-                    raise ValueError("Unexpected managed Z3 path")
-                cache = home / "z3-cache"
+                binary = home / "z3-cache/5.5.0/darwin-arm64/z3"
+                prepared = step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3")
+                if prepared != str(binary) or binary.resolve(strict=True) != binary or not os.access(binary, os.X_OK):
+                    raise ValueError("Unexpected managed Z3 path or mode")
                 observed = observe_managed_binary(binary)
                 if observed[0] != queue.Z3_ARM64_SHA256:
                     raise ValueError("Unexpected managed Z3 hash")
                 report["z3_sha256"] = observed[0]
 
                 def binary_step(cmd, label):
-                    require_managed_binary(binary, cache, observed)
+                    require_managed_binary(binary, binary.parent, observed)
                     step(cmd, label)
-                    require_managed_binary(binary, cache, observed)
+                    require_managed_binary(binary, binary.parent, observed)
 
                 binary_step([str(binary), "-version"], "z3-version")
                 env["CHISEL_TEST_Z3"] = str(binary)
