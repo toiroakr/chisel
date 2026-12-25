@@ -281,7 +281,10 @@ def verify_math_tables(root, arch, binary, map_text):
     print(f"{arch}: compiler runtime data {json.dumps(records)}")
 
 
-def verify_source_data(root, arch, rows):
+MATH_HEADER_SHA256 = "78c02aba46623338ff401fc63bf7f9a0473e3dd7e204b43e0a8104d1b1957e9c"
+
+
+def verify_source_data(root, arch, rows, binary):
     def source(member, path):
         item = INVENTORY["targets"][arch][f"libmingw32.lib({member})"]
         if item.get("source") != "libc/mingw/" + path:
@@ -309,10 +312,38 @@ def verify_source_data(root, arch, rows):
             or data[:-1] != [(len(chunk), hashlib.sha256(chunk).hexdigest()) for chunk in messages]):
         raise RuntimeError("Math error strings differ from the executable")
 
+    raw = (root / "libc/include/any-windows-any/math.h").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MATH_HEADER_SHA256:
+        raise RuntimeError("Unreviewed MinGW math header")
+    header = raw.decode("ascii")
+    cases = re.findall(r'case\s+(_\w+):\s*type\s*=\s*"([^"]+)";', merr)
+    addresses = [rva for obj, name, rva, *_ in rows if (obj, name) == ("merr.obj", ".rdata")]
+    if len(cases) != 6:
+        raise RuntimeError("Unexpected math error cases")
+    offsets = {}
+    for i, (case, text) in enumerate(cases):
+        numbers = re.findall(rf"^#define[ \t]+{case}[ \t]+(\d+)\b", header, re.M)
+        if len(numbers) != 1 or messages[i] != text.encode("ascii") + b"\0":
+            raise RuntimeError("Unexpected math error definition: " + case)
+        offsets[int(numbers[0])] = addresses[i] - addresses[-1]
+    if sorted(offsets) != list(range(1, 7)):
+        raise RuntimeError("Unexpected math error numbers")
+    relative = struct.pack("<6i", *(offsets[i] for i in range(1, 7)))
+    if data[-1][1] != hashlib.sha256(relative).hexdigest():
+        raise RuntimeError("Math error offsets differ from the executable")
+
+    strtodg = source("strtodg.obj", "gdtoa/strtodg.c")
+    tokens = re.findall(r'match\(&s,\s*"([^"]+)"\)', strtodg)
+    strings = [s.encode("ascii") + b"\0" for s in tokens]
+    chunks = observed("strtodg.obj", ".rdata")
+    if (len(strings) != 3 or len(chunks) != (5 if arch == "x64" else 4)
+            or chunks[1:4] != [(len(chunk), hashlib.sha256(chunk).hexdigest()) for chunk in strings]):
+        raise RuntimeError("gdtoa special value strings differ from the executable")
+
     misc = source("misc.obj", "gdtoa/misc.c")
 
-    def check_table(label, pattern, fmt, parse):
-        matches = re.findall(pattern, misc)
+    def check_table(member, text, label, pattern, fmt, parse):
+        matches = re.findall(pattern, text)
         if len(matches) != 1:
             raise RuntimeError("Missing or ambiguous gdtoa initializer: " + label)
         try:
@@ -320,13 +351,25 @@ def verify_source_data(root, arch, rows):
         except (ValueError, struct.error) as error:
             raise RuntimeError("Invalid gdtoa initializer: " + label) from error
         expected = (len(content), hashlib.sha256(content).hexdigest())
-        if observed("misc.obj", ".rdata$" + label) != [expected]:
+        if observed(member, ".rdata$" + label) != [expected]:
             raise RuntimeError("gdtoa initializer differs from the executable: " + label)
 
-    check_table("__pow5mult_D2A.p05", r"static int p05\[3\]\s*=\s*\{([\d,\s]+)\};", "<3i", int)
+    check_table("strtodg.obj", strtodg, "fivesbits",
+                r"static const int\s+fivesbits\[\]\s*=\s*\{([\d,\s]+)\};", "<23i", int)
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    if struct.unpack_from("<H", binary, optional)[0] != 0x20b:
+        raise RuntimeError("Expected PE32+ for gdtoa references")
+    image_base = struct.unpack_from("<Q", binary, optional + 24)[0]
+    check_table("misc.obj", misc, "__pow5mult_D2A.p05", r"static int p05\[3\]\s*=\s*\{([\d,\s]+)\};", "<3i", int)
     for name, count in (("bigtens", 5), ("tinytens", 5), ("tens", 23)):
         pattern = r"const double\s+" + name + r"\[\]\s*=\s*\{([\de,\s-]+)\};"
-        check_table("__" + name + "_D2A", pattern, f"<{count}d", float)
+        label = "__" + name + "_D2A"
+        check_table("misc.obj", misc, label, pattern, f"<{count}d", float)
+        address, = [rva for obj, section, rva, *_ in rows
+                    if (obj, section) == ("misc.obj", ".rdata$" + label)]
+        pointer = struct.pack("<Q", image_base + address)
+        if observed("strtodg.obj", ".rdata$.refptr." + label) != [(8, hashlib.sha256(pointer).hexdigest())]:
+            raise RuntimeError("gdtoa table reference differs from the executable: " + label)
 
 
 def evidence_directory(target, output_dir):
@@ -394,7 +437,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     table = (directory / "link.lldmap").read_bytes()
     paths = manyan_zig_text.data_inputs(args, actual, gdtoa)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
-    verify_source_data(root, arch, rows)
+    verify_source_data(root, arch, rows, binary)
     initialized = manyan_zig_text.summarize_data(rows)
     if initialized != INVENTORY["initializedData"][arch]:
         raise RuntimeError("Initialized data differs from the reviewed input sections")

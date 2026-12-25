@@ -61,10 +61,10 @@ from headers. They exclude zero-fill, unwind metadata and linker-generated
 content without a matching input. They cannot establish source-level
 attribution or determine redistribution obligations.
 
-### Matching three pinned source files
+### Matching initialized data to pinned sources
 
-The build also checks 806 initialized bytes on each architecture against
-the selected Zig 0.17.1 sources. The source hashes and archive triggers
+The build checks 806 initialized bytes in the following ranges against
+the selected Zig 0.17.1 sources on each architecture. The source hashes and archive triggers
 are pinned in `scripts/manyan-windows-link-inventory.json`.
 
 | Source | Input | x64 RVA | ARM64 RVA | Bytes |
@@ -79,9 +79,8 @@ are pinned in `scripts/manyan-windows-link-inventory.json`.
 For the first row, compare the active decimal initializer with the
 complete hexadecimal lookup table. For the second, compare each string
 in source order, including the newline in the format string and all eight
-terminating zero bytes. The following 24-byte contribution has relocations
-and is excluded from the literal comparison. The full initialized data
-digest still covers it.
+terminating zero bytes. The following 24-byte contribution is compared
+separately using the mapped addresses below.
 
 For the four `misc.obj` rows, encode the three integers as little-endian
 32-bit values and the 33 decimal powers as little-endian binary64 values.
@@ -90,6 +89,32 @@ of the selected gdtoa object. Both [replica A](https://github.com/toiroakr/chise
 and [replica B](https://github.com/toiroakr/chisel/actions/runs/51810772909/artifacts/17858476484)
 matched the released executables at the RVAs above in local replay.
 These are the same 276 bytes covered by the object comparison below.
+
+#### Math error offsets and decimal conversion inputs
+
+The replay compares another 152 disjoint bytes per executable. Both
+[check builds](https://github.com/toiroakr/chisel/actions/runs/51844548248)
+and [release builds](https://github.com/toiroakr/chisel/actions/runs/51844548193)
+matched these RVAs on the released executables.
+
+| Member | Data | x64 RVA | ARM64 RVA | Bytes |
+| --- | --- | --- | --- | ---: |
+| `merr.obj` | Relative message offsets | `0x18ad8c` | `0x16502c` | 24 |
+| `strtodg.obj` | NUL-terminated `nf`, `inity`, `an` | `0x18fac0` | `0x167810` | 12 |
+| `strtodg.obj` | `fivesbits` | `0x18fad0` | `0x16781c` | 92 |
+| `strtodg.obj` | Three decimal table pointers | `0x18fb30` | `0x167878` | 24 |
+
+For each error number in the pinned MinGW `math.h`, find its case in
+`crt/merr.c`. Subtract the table RVA from the corresponding message RVA
+and encode the difference as a signed little-endian 32-bit integer.
+The entries in numerical order are −274, −243, −215, −111, −146 and −183.
+
+For `gdtoa/strtodg.c`, compare the three string arguments to `match` and
+the 23 little-endian 32-bit integers in the power table. Each of the
+three 64-bit references must equal the PE image base plus the mapped
+RVA of its own `misc.obj` table (`bigtens`, `tens` or `tinytens`).
+The comparison excludes other unlabeled inputs and does not establish
+which headers contributed executable code.
 
 The
 [selected notices](../licenses/zig-0.17.1-manyan-mingw-selected.txt)
