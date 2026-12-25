@@ -31,16 +31,24 @@ export function z3Cache(): string {
 }
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-// Windows candidates need all thirteen audited notices; upstream Unix wheels
-// retain the existing source-notice migration. This does not enable a new
-// managed target: z3-assets.json is unchanged until publication is verified.
 const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
 function noticePins(key: string): readonly NoticePin[] {
   if (z3Version !== noticeManifest.version) throw new Error("Z3 source notice version must be updated");
-  const windows = key === "win32-x64" || key === "win32-arm64";
-  return windows
-    ? reviewedNotices("Z3 Windows", noticeManifest.windows)
-    : reviewedNotices("Z3 Unix", noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName));
+  if (key === "win32-x64" || key === "win32-arm64") return reviewedNotices("Z3 Windows", noticeManifest.windows);
+  const pins = noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName);
+  if (key === "linux-x64") return reviewedNotices("Z3 Linux x64", [...pins, {
+    source: "licenses/z3-linux-x64-runtime.txt",
+    cacheName: "z3-linux-x64-runtime-f3030847f290.txt",
+    size: 80768,
+    sha256: "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731",
+  }]);
+  if (key !== "linux-arm64") return reviewedNotices("Z3 Unix", pins);
+  return reviewedNotices("Z3 Linux ARM64", [...pins, {
+    source: "licenses/z3-linux-arm64-runtime.txt",
+    cacheName: "z3-linux-arm64-runtime-78e2af021af1.txt",
+    size: 77026,
+    sha256: "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158",
+  }]);
 }
 
 // Read a pinned raw executable or exactly one member of a digest-verified wheel.

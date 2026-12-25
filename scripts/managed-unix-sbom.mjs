@@ -37,10 +37,20 @@ const noticePins = {
   },
 };
 
-function expectedNotices(solver, platform) {
-  if (!solvers.includes(solver) || !platforms.includes(platform)) throw new Error("Unexpected solver or platform");
+function expectedNotices(solver, platform, arch) {
+  if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unexpected solver or target");
   const pins = noticePins[solver];
-  if (solver !== "manyan" || platform !== "linux") return pins;
+  if (platform !== "linux") return pins;
+  if (solver === "z3") {
+    const runtimeHash = arch === "x64"
+      ? "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"
+      : "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158";
+    return {
+      ...pins,
+      cachedRuntimeNotices: { [`z3-linux-${arch}-runtime-${runtimeHash.slice(0, 12)}.txt`]: runtimeHash },
+      packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
+    };
+  }
   const runtimeHash = "bb2d5a39a01e1d9452a750b7410e9064db4e157ac2f875e44c9f01f912304ea3";
   return {
     ...pins,
@@ -52,8 +62,8 @@ function expectedNotices(solver, platform) {
   };
 }
 
-function checkNotices(solver, platform, { cachedNotice, noticeSha256, packagedNoticeSha256, cachedRuntimeNotices }) {
-  const pins = expectedNotices(solver, platform);
+function checkNotices(solver, platform, arch, { cachedNotice, noticeSha256, packagedNoticeSha256, cachedRuntimeNotices }) {
+  const pins = expectedNotices(solver, platform, arch);
   if (cachedNotice !== pins.cachedNotice || noticeSha256 !== pins.packagedNoticeSha256[pins.source] ||
       !isDeepStrictEqual(cachedRuntimeNotices, pins.cachedRuntimeNotices) ||
       !isDeepStrictEqual(packagedNoticeSha256, pins.packagedNoticeSha256)) {
@@ -61,8 +71,8 @@ function checkNotices(solver, platform, { cachedNotice, noticeSha256, packagedNo
   }
 }
 
-export async function observeNotices(solver, platform, directory, root = new URL("../", import.meta.url)) {
-  const { cachedNotice, packagedNoticeSha256, cachedRuntimeNotices } = expectedNotices(solver, platform);
+export async function observeNotices(solver, platform, arch, directory, root = new URL("../", import.meta.url)) {
+  const { cachedNotice, packagedNoticeSha256, cachedRuntimeNotices } = expectedNotices(solver, platform, arch);
   const evidence = {
     cachedNotice,
     noticeSha256: hash(await readRegularBytes(join(directory, cachedNotice))),
@@ -77,7 +87,7 @@ export async function observeNotices(solver, platform, directory, root = new URL
   for (const name of Object.keys(packagedNoticeSha256)) {
     evidence.packagedNoticeSha256[name] = hash(await readRegularBytes(new URL(name, root)));
   }
-  checkNotices(solver, platform, evidence);
+  checkNotices(solver, platform, arch, evidence);
   return evidence;
 }
 
@@ -384,7 +394,7 @@ export function document(binary, info, commit, created) {
       !/^[a-f0-9]{40}$/.test(commit) || ![archiveSha256, binarySha256, noticeSha256].every(s => /^[a-f0-9]{64}$/.test(s)) ||
       !Number.isSafeInteger(archiveSize) || archiveSize < 1 || binary.length !== binarySize || hash(binary) !== binarySha256 ||
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
-  checkNotices(solver, platform, info);
+  checkNotices(solver, platform, arch, info);
   const observed = imports(binary, platform, arch);
   const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
     ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
@@ -504,7 +514,7 @@ async function main() {
     if (!path) throw new Error("Managed executable missing");
     const binary = await readFile(path);
     const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length,
-      ...await observeNotices(solver, platform, dirname(path)) };
+      ...await observeNotices(solver, platform, arch, dirname(path)) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const sbom = expectedPath
       ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))

@@ -75,6 +75,25 @@ Chisel is stopped and restore the exact regular file; retain the verified
 executable. Chisel checks the notice again on use. This does not establish complete
 wheel-specific linked-runtime attribution or authorize Windows redistribution.
 
+### Linux x64 Z3 runtime notice
+
+The [x64 supplement](z3-linux-x64-runtime.txt) preserves the glibc and
+libstdc++ notices selected by the [object comparison](https://github.com/toiroakr/chisel/blob/main/docs/z3-linux-x64-notices.md).
+For manual recovery copy this file beside the Linux x64 Z3 executable as
+`z3-linux-x64-runtime-f3030847f290.txt` after verifying SHA-256
+`f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731`.
+
+### Linux ARM64 Z3 runtime notice
+
+The [runtime supplement](z3-linux-arm64-runtime.txt) preserves the glibc
+and GCC notices for selected functions in the Linux ARM64 CLI. See the
+[comparison](https://github.com/toiroakr/chisel/blob/main/docs/z3-linux-arm64-notices.md).
+On that target the managed cache needs both the source notice and
+`z3-linux-arm64-runtime-78e2af021af1.txt`. For manual recovery copy the
+supplement under that exact name beside the executable. Its SHA-256 is
+`78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158`.
+Other targets do not use this supplement.
+
 ## Windows Z3 source build (not yet distributed)
 
 The reproducibility experiment builds the Z3 5.5.0 CLI from the pinned
