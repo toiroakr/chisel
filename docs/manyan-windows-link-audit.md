@@ -246,8 +246,8 @@ For both Zig objects, group map rows by object, section offset and virtual
 address. Each non-anonymous group has one qualified label. The audit requires
 a source pin for its module, including `compiler_rt/comparef.zig` and
 `compiler_rt/sincos.zig` on x64. Plain exports and weak aliases must share
-the group with that label. The standalone `__anon_N` records remain covered by
-the map fingerprint without a source assignment.
+the group with that label. The map fingerprint covers the standalone `__anon_N` records. The data
+comparison below checks a subset separately.
 
 | Architecture | Zig map rows | Groups with a qualified label | Anonymous groups | Distinct module paths |
 | --- | ---: | ---: | ---: | ---: |
@@ -257,6 +257,38 @@ the map fingerprint without a source assignment.
 The counts include Zig c and compiler_rt only. A shared address can reflect
 folded code. A qualified label identifies a source to review, without proving
 which bytes came from it or covering all imports and inlined functions.
+
+### Anonymous compiler runtime data
+
+For each exact relink, the audit reconstructs seven arrays from four
+SHA-256-pinned Zig 0.17.1 `compiler_rt` sources. It reads the integer,
+decimal and hexadecimal literals and packs them as little-endian i32,
+u16 or binary64 values. The complete arrays match 7,208 disjoint bytes
+per executable at anonymous compiler runtime labels in `.rdata`.
+
+| Source | Array | Bytes | x64 RVA | ARM64 RVA |
+| --- | --- | ---: | --- | --- |
+| `rem_pio2_large.zig` | `init_jk` | 16 | `0x18dc70` | `0x165b10` |
+| `rem_pio2_large.zig` | `ipio2` | 2,760 | `0x18dc80` | `0x165b20` |
+| `rem_pio2_large.zig` | `PIo2` | 64 | `0x18e748` | `0x1665e8` |
+| `sqrt.zig` | `rsqrt_tab` | 256 | `0x18e788` | `0x166628` |
+| `log.zig` | `tab` | 2,048 | `0x18d888` | `0x166728` |
+| `log.zig` | `tab2` | 2,048 | `0x18e088` | `0x166f28` |
+| `exp.zig` | `half` | 16 | `0x18f888` | `0x167728` |
+
+The build log records the table names, RVAs, lengths and SHA-256 hashes.
+The same records were observed in both replicas of
+[run 51768196304](https://github.com/toiroakr/chisel/actions/runs/51768196304)
+and two other builds. To reproduce them, pass the pinned wheel's `lib`
+directory, architecture, executable bytes and link map text to
+`verify_math_tables` in `scripts/manyan_link_audit.py`.
+
+Four later x64 labels have no assignment here. The x64 executable also
+contains a second copy of the 16 bytes encoding 0.5 and −0.5. Matching
+data at a mapped address does not identify a unique source or establish
+all notice obligations.
+
+### Header review
 
 The GCC-derived stdarg header is included in the pinned Zig 0.17.1 wheel (under the installed ziglang library). It contains a
 special exception referring specifically to GCC; the actual driver
