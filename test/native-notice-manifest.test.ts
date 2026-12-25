@@ -71,6 +71,6 @@ it("links each Windows Manyan cache notice in the packaged recovery guide", asyn
   const guide = await readFile(new URL("../licenses/README.md", import.meta.url), "utf8");
   const windows = guide.split(/^## /m).find(section => section.startsWith("Windows Manyan "));
   expect(windows).toContain(manyan.releaseTag);
-  const links = Array.from(windows?.matchAll(/\]\(([^()\s]+\.txt)\)/g) ?? [], match => match[1]);
+  const links = Array.from(windows?.matchAll(/\]\(([^()\s/]+\.txt)\)/g) ?? [], match => match[1]);
   expect(links.sort()).toStrictEqual(manyan.windows.map(pin => pin.cacheName).sort());
 });
