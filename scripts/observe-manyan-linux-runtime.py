@@ -307,6 +307,11 @@ GCC_RUNTIME_SOURCES = {
 
 
 GLIBC_SINGLE_NOTICES = {
+    f"glibc-2.39/sysdeps/{arch}/{name}"
+    for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
+} | {
+    "glibc-2.39/csu/init.c",
+    "glibc-2.39/csu/static-reloc.c",
     "glibc-2.39/time/mktime.c",
 } | {
     "glibc-2.39/posix/" + name for name in (
@@ -487,7 +492,7 @@ def source_payloads(spec, inputs, snapshot, objects):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 58 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 66 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

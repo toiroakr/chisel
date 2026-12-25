@@ -69,7 +69,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 58 sections cover the following sources.
+their originating payloads. The 66 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
@@ -78,6 +78,7 @@ their originating payloads. The 58 sections cover the following sources.
 - Six glibc regular expression notices and one time conversion notice
 - Seven glibc network source headers, including their additional terms
 - The glibc plural grammar notice and the generated Bison parser notice
+- Eight glibc startup comments, including six file-specific linking exceptions
 - Nine GCC runtime copyright comments listed below
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -290,6 +291,33 @@ its leading comment against the source in both snapshots. The relocation
 comparison is a separate observation outside the automated archive counts.
 It does not identify the historical build environment or determine
 exception applicability.
+
+### glibc entry and termination code
+
+I also compared the pinned `libc6-dev` startup objects with the same two
+executables. The ELF entry equals `_start`. The complete relocated
+`crt1.o` text includes the `_dl_relocate_static_pie` stub. The initializer
+and finalizer sections match the joined fragments from `crti.o` and `crtn.o`
+at the ELF section locations. The ARM64 finalizer sequence occurs six
+times in the executable, so searching for those bytes alone is ambiguous.
+
+| Target | Entry file offset | Entry object text | .init bytes | .fini bytes |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 0x7040 | 53 | 27 | 13 |
+| ARM64 | 0x2d40 | 80 | 24 | 20 |
+
+On x64 I replayed the linker relaxations to an immediate load of `main`,
+a direct call to `__libc_start_main` and a zero load for the absent weak
+`__gmon_start__`. On ARM64 the page and low offset identify `__wrap_main`.
+The other relocations target `__libc_start_main`, `abort`, `main` and, in
+the initializer, `call_weak_fn`. The four bytes of `_IO_stdin_used` match
+the object and the value 0x20001 in `csu/init.c` on both targets.
+
+The source check preserves the leading comments of `csu/init.c`,
+`csu/static-reloc.c` and each target's `start.S`, `crti.S` and `crtn.S`
+under `sysdeps/x86_64` and `sysdeps/aarch64`. Each of the six assembly
+comments contains its own linking exception. These observations do not
+extend those terms to any other file.
 
 ## Comparing the signed SPDX observation
 
