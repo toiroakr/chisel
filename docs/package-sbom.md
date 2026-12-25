@@ -6,6 +6,13 @@ inspection can fail while a verified package remains eligible for these
 checks. The workflow verifies an immutable GitHub source
 tag and the actual npm registry tarball's integrity, publish attestation and
 SLSA provenance before issuing an SPDX attestation for those exact bytes.
+After npm verifies the signatures, the workflow checks claims in the
+signed provenance. It requires the GitHub Actions workflow v1 build type,
+the GitHub-hosted builder and the numeric repository and owner IDs
+(`1375054096` and `3090700`) alongside the main push, release workflow
+and tag commit. These IDs distinguish the original project from a reused
+name. The script does not independently extract IDs from certificates.
+A transfer or builder change requires reviewing these pins.
 It checks the issued SBOM attestation before reporting success. Attestations
 are stored separately by GitHub; this workflow has no release-write or
 npm-publish permission and does not change immutable release assets.
