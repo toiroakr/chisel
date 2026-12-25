@@ -287,8 +287,12 @@ registration. I checked each slot against its target value.
 The source candidate is `gcc-13.3.0/libgcc/crtstuff.c`
 (SHA-256 `aae037dc5d57342cfad14bbd951fd68527a0521d3196f6909cbfe7f03540818b`).
 It defines all four routines and credits Ron Guilmette. The audit checks
-its leading comment against the source in both snapshots. The relocation
-comparison is a separate observation outside the automated archive counts.
+its leading comment against the source in both snapshots. The [startup check](../scripts/manyan_startup.py) replays the text
+relocations and checks both array entries during the Linux audit. It also
+compares the glibc entry, initializer, finalizer and constant below. These
+four loose objects are excluded from the archive counts. The check
+uses the addresses for these pinned executables and rejects missing or
+duplicate inputs. The signed archive observation stays unchanged.
 It does not identify the historical build environment or determine
 exception applicability.
 

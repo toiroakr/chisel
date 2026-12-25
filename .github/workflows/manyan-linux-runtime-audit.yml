@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/manyan-linux-runtime-audit.yml
       - scripts/observe-manyan-linux-runtime.py
+      - scripts/manyan_startup.py
       - scripts/verify_ubuntu_snapshot.py
       - scripts/test_verify_ubuntu_snapshot.py
       - scripts/test_linux_rodata.py

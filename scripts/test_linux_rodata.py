@@ -192,3 +192,38 @@ class DataTests(unittest.TestCase):
         self.assertFalse(match([row], [("b.c", data)]))
         self.assertFalse(match([row], [("a.c", data[::-1])]))
         self.assertFalse(match([(*row[:3], bytes(32), False)], [("a.c", bytes(32))]))
+
+
+class StartupTests(unittest.TestCase):
+    def test_missing_startup_objects_are_rejected_before_opening_the_elf(self):
+        from manyan_startup import STARTUP, verify_startup
+        for missing in ("crt1.o", "crti.o", "crtn.o", "crtbeginT.o"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "inventory"):
+                verify_startup(b"", dict.fromkeys(STARTUP - {missing}, b""))
+
+    def test_arm_forward_and_backward_branches(self):
+        from manyan_startup import branch
+        self.assertEqual(branch(0x14000000, 8), 0x14000002)
+        self.assertEqual(branch(0x94000000, -4), 0x97ffffff)
+        for delta in (3, 1 << 27, -(1 << 27) - 4):
+            with self.subTest(delta=delta), self.assertRaisesRegex(ValueError, "branch"):
+                branch(0x94000000, delta)
+
+    def test_arm_got_offsets_are_scaled_and_checked(self):
+        from manyan_startup import arm_fixup
+        self.assertEqual(arm_fixup(0xf9400000, 312, 0x6bfe40, 0), 0xf9472000)
+        with self.assertRaisesRegex(ValueError, "alignment"):
+            arm_fixup(0xf9400000, 312, 0x6bfe41, 0)
+        with self.assertRaisesRegex(ValueError, "relocation"):
+            arm_fixup(0, 1, 0, 0)
+
+    def test_reads_cannot_wrap_to_the_end_of_a_section(self):
+        from manyan_startup import at
+        from unittest.mock import MagicMock
+        section = MagicMock()
+        section.__getitem__.side_effect = {"sh_addr": 16, "sh_size": 8}.__getitem__
+        section.data.return_value = b"12345678"
+        self.assertEqual(at(section, 20, 4), b"5678")
+        for offset in (12, 21):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                at(section, offset, 4)
