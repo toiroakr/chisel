@@ -56,7 +56,7 @@ The [Manyan Linux runtime audit workflow](../.github/workflows/manyan-linux-runt
 downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
-repository root requires Python with pyelftools 0.32, `zstd`, and `curl`.
+repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, `zstd` and `curl`.
 
 ```sh
 python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
@@ -66,13 +66,14 @@ python3 scripts/observe-manyan-linux-runtime.py arm64 ./audit-inputs --fetch
 ## Source notices
 
 Both architectures must reproduce [the packaged notice file](../licenses/manyan-linux-runtime.txt)
-byte for byte from the verified source payloads. Each section starts with
+byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
-The sections are sorted by path. The report records each text's SHA-256 under
-its originating payload. The 27 sections cover the following sources.
+The sections are sorted by path. The report records source notice digests under
+their originating payloads. The 29 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - Twelve glibc locale and math table notices listed below
+- The glibc plural grammar notice and the generated Bison parser notice
 - Eight GCC runtime copyright comments listed below
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -102,6 +103,30 @@ archive, including the IBM Accurate Mathematical Library credits.
 The twelve files include build inputs. Reproducing these comments does
 not establish the historical compiler configuration or resolve the
 source and relinking questions.
+
+### Plural expression parser
+
+The audit runs GNU Bison 3.8.2 on the checksum-pinned
+`glibc-2.39/intl/plural.y` in a temporary directory. It reads the generated
+C as data without compiling it. Each of the five signed byte arrays must
+match a read-only object in both `libc.a(plural.o)` and the corresponding
+Manyan executable, including the local file context.
+
+| Table | Bytes on each architecture |
+| --- | ---: |
+| `yytranslate` | 263 |
+| `yypact` | 27 |
+| `yydefact` | 27 |
+| `yytable` | 57 |
+| `yycheck` | 57 |
+
+The report records the grammar and generated notice digests under
+`pluralParser`. The packaged notice retains the original glibc credit,
+the Bison skeleton credit and the full special exception. The generated
+section is labeled separately because the Ubuntu glibc source archive
+contains the grammar only. These 431 matching bytes per executable
+do not identify the historical Bison version or establish how much of
+the parser skeleton survived compilation.
 
 ### GCC runtime source comments
 

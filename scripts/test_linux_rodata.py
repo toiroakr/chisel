@@ -8,6 +8,33 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_generated_plural_tables_must_match_each_libc_object_once(self):
+        names = ("yytranslate", "yypact", "yydefact", "yytable", "yycheck")
+        rows = [dict(archive="libc.a", member="plural.o", symbol=name, length=2,
+                     sha256=audit.digest(bytes([i, 255])), localFileContext=True)
+                for i, name in enumerate(names)]
+        definitions = [f"static const yytype_int8 {name}[] =\n{{ {i}, -1 }};\n".encode()
+                       for i, name in enumerate(names)]
+        output = b"".join(definitions)
+        audit.check_plural_tables(output, rows[::-1])
+        for changed in (rows[1:], [*rows, rows[0]], [dict(rows[0], member="other.o"), *rows[1:]],
+                        [dict(rows[0], archive="other.a"), *rows[1:]],
+                        [dict(rows[0], localFileContext=False), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                audit.check_plural_tables(output, changed)
+        for altered in (output + definitions[0], b"".join(definitions[1:]),
+                        output.replace(b"-1", b"255"), output.replace(b"-1", b"-2"),
+                        output.replace(b"-1", b"-1, 0"), output.replace(b"-1", b"0xFF")):
+            with self.assertRaises(ValueError):
+                audit.check_plural_tables(altered, rows)
+
+    def test_unreviewed_grammar_never_reaches_bison(self):
+        from unittest.mock import patch
+        with patch.object(audit.subprocess, "run") as generate:
+            with self.assertRaisesRegex(ValueError, "grammar"):
+                audit.plural_parser(b"%{\n/* untrusted */", [])
+            generate.assert_not_called()
+
     def test_glibc_table_notices_preserve_the_first_complete_block(self):
         credit = b"Copyright (C) Free Software Foundation"
         terms = b"GNU Lesser General Public License <https://www.gnu.org/licenses/>."

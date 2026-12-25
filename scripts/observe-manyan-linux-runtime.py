@@ -2,11 +2,12 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
@@ -229,6 +230,7 @@ def correlate(spec, inputs, fetch):
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
         raise ValueError("Unexpected archive-member correlation count")
+    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects)
     return {
         "archives": inventory,
         "executableSha256": spec["executable"],
@@ -241,7 +243,8 @@ def correlate(spec, inputs, fetch):
         "packageSha256": spec["packages"],
         "releaseSha256": release_hash,
         "snapshot": spec["snapshot"],
-        "sources": source_payloads(spec, inputs, snapshot if fetch else None),
+        "sources": sources,
+        "pluralParser": parser,
     }
 
 
@@ -306,13 +309,53 @@ def libgcc_notice(data):
     raise ValueError("Missing libgcc copyright or exception statement")
 
 
+PLURAL_GRAMMAR = "glibc-2.39/intl/plural.y"
+PARSER_NOTICE = "generated/bison-3.8.2/intl/plural.c"
+
+
+def check_plural_tables(output, objects):
+    rows = [row for row in objects if row["archive"] == "libc.a" and row["member"] == "plural.o"]
+    names = {"yytranslate", "yypact", "yydefact", "yytable", "yycheck"}
+    if len(rows) != len(names) or {row["symbol"] for row in rows} != names:
+        raise ValueError("Unexpected plural.o table inventory")
+    for row in rows:
+        name = row["symbol"].encode("ascii")
+        pattern = rb"^static const yytype_int8 " + name + rb"\[\] =\s*\{([^{}]+)\};"
+        bodies = re.findall(pattern, output, re.MULTILINE)
+        if len(bodies) != 1:
+            raise ValueError("Missing or duplicate generated plural table")
+        tokens = [token.strip() for token in bodies[0].split(b",")]
+        if not all(re.fullmatch(rb"0|-?[1-9][0-9]*", token) for token in tokens):
+            raise ValueError("Expected decimal plural table entries")
+        values = [int(token) for token in tokens]
+        if any(value < -128 or value > 127 for value in values):
+            raise ValueError("Invalid signed byte in plural table")
+        table = bytes(value & 255 for value in values)
+        if not row["localFileContext"] or row["length"] != len(table) or row["sha256"] != digest(table):
+            raise ValueError("Generated plural table differs from the observed object")
+
+
+def plural_parser(grammar, objects):
+    if digest(grammar) != "812ee43dc34e41b65e2fd62cfb36b971acf471ce4c24887fb19d187865e4c432":
+        raise ValueError("Unexpected glibc plural grammar")
+    with TemporaryDirectory() as directory:
+        Path(directory, "plural.y").write_bytes(grammar)
+        subprocess.run(["bison", "-o", "plural.c", "plural.y"], cwd=directory, check=True, timeout=30)
+        output = Path(directory, "plural.c").read_bytes()
+    header = output.partition(b"\n\n/* DO NOT RELY ON FEATURES")[0]
+    if digest(header) != "07fde654b40bc4cddfc18fbb189ef14d0be6bb4d704ebe3837fb403a23523d19":
+        raise ValueError("Unexpected Bison parser notice or exception")
+    check_plural_tables(output, objects)
+    return header
+
+
 def source_notices(package, name, data):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
-        files = notice_files(data, GLIBC_TABLE_SOURCES | licenses)
+        files = notice_files(data, GLIBC_TABLE_SOURCES | licenses | {PLURAL_GRAMMAR})
         for path in GLIBC_TABLE_SOURCES:
             files[path] = glibc_notice(files[path])
         return files
@@ -331,7 +374,8 @@ def notice_corpus(notices):
                     for path, text in sorted(notices.items()))
 
 
-def source_payloads(spec, inputs, snapshot):
+def source_payloads(spec, inputs, snapshot, objects):
+    parser = None
     notices = {}
     records = {}
     for descriptor, expected in spec["sources"].items():
@@ -349,6 +393,12 @@ def source_payloads(spec, inputs, snapshot):
             if len(payload) != size:
                 raise ValueError(f"Unexpected source payload size for {name}")
             texts = source_notices(package, name, payload)
+            if PLURAL_GRAMMAR in texts:
+                grammar = texts[PLURAL_GRAMMAR]
+                header = plural_parser(grammar, objects)
+                texts[PLURAL_GRAMMAR] = glibc_notice(grammar.removeprefix(b"%{\n"))
+                notices[PARSER_NOTICE] = header
+                parser = {"grammarSha256": digest(grammar), "generatedNoticeSha256": digest(header)}
             if notices.keys() & texts.keys():
                 raise ValueError(f"Duplicate attribution source in {name}")
             notices.update(texts)
@@ -359,9 +409,9 @@ def source_payloads(spec, inputs, snapshot):
             raise ValueError(f"No source payloads listed in {descriptor}")
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if len(notices) != 27 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 29 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
-    return records
+    return records, parser
 
 
 def runtime_evidence(report):
