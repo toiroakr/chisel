@@ -1041,14 +1041,15 @@ dependencies, including sizes and repetitions. All 12 generated headers
 must disappear from those records. Other headers disappear too, so
 this experiment cannot isolate the effect of any one header.
 
-The original Z3 link selected 108 x64 and 105 ARM64 archive members.
-The audit uses that link's `runtime-archive-objects.json` to find the
-corresponding members in the probe's rebuilt archives. It compares
-lengths and SHA-256 hashes, preserving duplicate member names. All
-payloads matched locally. Both cached copies of `crt2.obj` per target
-also matched the original startup object. The control does not verify
-which members the probe's own linker selects, cover the 904 direct
-Z3 C++ objects or determine redistribution obligations.
+The original Z3 link selected 107 archive member names on x64 and
+104 on ARM64. Both `libmingw32:misc.obj` entries match the same name,
+so `runtime-archive-objects.json` contains 108 and 105 payloads,
+respectively. The audit uses this list to compare lengths and SHA-256
+hashes against the probe's rebuilt archives. All payloads matched
+locally. Both cached copies of `crt2.obj` per target also matched the
+original startup object. The control does not verify which members
+the probe's own linker selects, cover the 904 direct Z3 C++ objects
+or determine redistribution obligations.
 
 #### Dependencies outside the direct Z3 build
 
