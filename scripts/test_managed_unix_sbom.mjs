@@ -16,11 +16,11 @@ const manyanNotices = {
 const linuxManyanNotices = {
   ...manyanNotices,
   cachedRuntimeNotices: {
-    "manyan-linux-runtime-c7e777fc143f.txt": "c7e777fc143f96a3016d030102af9247731db73b7344605c65124334d3838c41",
+    "manyan-linux-runtime-a43831e59a82.txt": "a43831e59a82fe4e9d5c40e1360468775f6abd8e6771b313284a6572dd31fad4",
   },
   packagedNoticeSha256: {
     ...manyanNotices.packagedNoticeSha256,
-    "licenses/manyan-linux-runtime.txt": "c7e777fc143f96a3016d030102af9247731db73b7344605c65124334d3838c41",
+    "licenses/manyan-linux-runtime.txt": "a43831e59a82fe4e9d5c40e1360468775f6abd8e6771b313284a6572dd31fad4",
   },
 };
 const z3Notices = {

@@ -282,6 +282,7 @@ def correlate(spec, inputs, fetch, calls=None):
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
         raise ValueError("Unexpected archive-member correlation count")
+    check_numeric_members(matches, spec["machine"])
     check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
     sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches)
     return {
@@ -406,6 +407,39 @@ def check_function_members(matches, expected):
         raise ValueError("Unexpected glibc function member inventory")
 
 
+NUMERIC_NOTICES = {
+    "glibc-2.39/" + path for path in (
+        "stdlib/add_n.c", "stdlib/addmul_1.c", "stdlib/cmp.c", "stdlib/gmp-impl.h", "stdlib/gmp.h",
+        "stdlib/longlong.h", "stdlib/lshift.c", "stdlib/mul_1.c", "stdlib/sub_n.c", "stdlib/submul_1.c",
+        "sysdeps/aarch64/fpu/s_llround.c", "sysdeps/ieee754/dbl-64/dbl2mpn.c",
+        "sysdeps/ieee754/dbl-64/e_sqrt.c", "sysdeps/ieee754/dbl-64/lgamma_product.c",
+        "sysdeps/ieee754/dbl-64/math_err.c", "sysdeps/ieee754/dbl-64/mpn2dbl.c",
+        "sysdeps/ieee754/flt-32/mpn2flt.c", "sysdeps/ieee754/ldbl-128/ldbl2mpn.c",
+        "sysdeps/ieee754/ldbl-128/mpn2ldbl.c", "sysdeps/unix/syscall-template.S",
+        "sysdeps/unix/sysv/linux/aarch64/sysdep.h",
+    )
+}
+MATH_MEMBERS = {"math_err.o", "e_sqrt.o", "s_llround.o", "lgamma_product.o"}
+MP_MEMBERS = {Path(name).stem + ".o" for name in NUMERIC_NOTICES if name.endswith(".c")} - MATH_MEMBERS
+SYSCALL_MEMBERS = {"getpid.o", "getgid.o", "getuid.o"}
+
+
+def numeric_members(machine):
+    if machine == "EM_X86_64":
+        return {("libm-2.39.a", "math_err.o")}
+    if machine != "EM_AARCH64":
+        raise ValueError("Unknown numeric comparison target")
+    return ({("libc.a", member) for member in MP_MEMBERS | SYSCALL_MEMBERS}
+            | {("libm-2.39.a", member) for member in MATH_MEMBERS})
+
+
+def check_numeric_members(matches, machine):
+    names = MP_MEMBERS | SYSCALL_MEMBERS | MATH_MEMBERS
+    rows = {(m["archive"], m["member"]) for m in matches if m["member"] in names}
+    if rows != numeric_members(machine):
+        raise ValueError("Unexpected glibc numeric or syscall members")
+
+
 READ_ONLY_NOTICES = {
     "glibc-2.39/" + path for path in (
         "csu/libc-start.c", "elf/dl-find_object.c", "elf/dl-lookup.c", "elf/dl-misc.c", "elf/dl-open.c",
@@ -422,7 +456,7 @@ READ_ONLY_NOTICES = {
         "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
     )
 }
-GLIBC_SINGLE_NOTICES = FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -873,12 +907,12 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 195:
+            if debian is None or len(originals) != 216:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 222 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 243 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

@@ -48,6 +48,22 @@ class DataTests(unittest.TestCase):
             with self.subTest(series=series), self.assertRaises(ValueError):
                 audit.patch_names(series, 2)
 
+    def test_numeric_and_syscall_evidence_is_specific_to_each_platform_and_archive(self):
+        self.assertEqual(len(audit.NUMERIC_NOTICES), 21)
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in audit.NUMERIC_NOTICES:
+            self.assertEqual(corpus.count(f"===== {name} =====\n".encode()), 1)
+        for machine, expected in (("EM_X86_64", 1), ("EM_AARCH64", 19)):
+            rows = [{"archive": a, "member": n} for a, n in audit.numeric_members(machine)]
+            self.assertEqual(len(rows), expected)
+            audit.check_numeric_members(rows + rows, machine)
+            for bad in (rows[1:], [{**rows[0], "archive": "libgcc.a"}, *rows[1:]]):
+                with self.assertRaisesRegex(ValueError, "numeric"):
+                    audit.check_numeric_members(bad, machine)
+        with self.assertRaisesRegex(ValueError, "numeric"):
+            audit.check_numeric_members([{"archive": "libm-2.39.a", "member": "math_err.o"},
+                                         {"archive": "libc.a", "member": "getuid.o"}], "EM_X86_64")
+
     def test_function_notice_inventory_covers_the_reviewed_libc_members(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         self.assertEqual(len(audit.FUNCTION_NOTICES), 54)

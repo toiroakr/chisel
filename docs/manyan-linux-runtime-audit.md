@@ -39,6 +39,26 @@ comparison paths in `FUNCTION_NOTICES`. It checks the member sets separately
 from the source text. A matching name and object range cannot establish
 which source revision or header the original compiler used.
 
+### Numeric routines and syscall wrappers
+
+The audit checks a separate group of 19 archive members. On x64, only
+`libm-2.39.a(math_err.o)` matches in this group. On ARM64 all 19 match.
+
+| Archive | ARM64 members | Comparison inputs |
+| --- | ---: | --- |
+| `libc.a` | 12 | Seven GNU MP operations under `stdlib/` and five IEEE 754 conversion sources for binary32, binary64 and binary128 |
+| `libc.a` | 3 | The syscall template and AArch64 Linux definitions for the PID, UID and GID wrappers |
+| `libm-2.39.a` | 4 | `e_sqrt.c`, `lgamma_product.c`, `math_err.c` and the AArch64 `s_llround.c` |
+
+The supplement also includes the leading comments from `stdlib/gmp.h`,
+`stdlib/gmp-impl.h` and `stdlib/longlong.h`. The latter is distinct from
+the GCC header. The glibc syscall lists name `getpid`, `getuid` and
+`getgid` with the `Ei:` signature. Each 16-byte wrapper has two matching
+names in the ARM64 report. The AArch64 setting `USE_SQRT_BUILTIN`
+selects the builtin path in the comparison source. The matches do not
+establish use of the generic square root algorithm or identify the
+compiler's exact inputs.
+
 ## Read-only data
 
 The same comparison also checks named ELF `STT_OBJECT` symbols, separately
@@ -176,7 +196,7 @@ identify the historical build inputs or settle redistribution terms.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 195 original glibc files
+in a temporary directory containing only the 216 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -222,12 +242,13 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 222 sections cover the following sources.
+their originating payloads. The 243 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - 54 glibc notices for matched function members and associated files
+- 21 glibc notices for numeric routines, headers and syscall wrappers
 - 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices
