@@ -18,9 +18,13 @@ class UnwindTests(unittest.TestCase):
 
     def test_rejects_unsupported_x64_relocations_and_dirty_fields(self):
         for data, pos, kind in [("90 00000000", 1, 4), ("e8 00000001", 1, 4),
-                                ("488905 00000000", 3, 42), ("00000000", 0, 7)]:
+                                ("488b05 00000000", 3, 42), ("00000000", 0, 7)]:
             with self.assertRaises(ValueError):
                 x64_fixup(bytearray.fromhex(data), pos, kind, 0x1000, 0)
+
+    def test_relaxation_rejects_a_store_at_a_valid_address(self):
+        with self.assertRaisesRegex(ValueError, "relaxed load"):
+            x64_fixup(bytearray.fromhex("488905 00000000"), 3, 42, 0x1000, 0x557550)
 
     def test_arm_page_and_scaled_loads(self):
         self.assertEqual(arm_word(0x90000010, 311, 0x5004, 0x4ff8), 0xf0fffff0)
