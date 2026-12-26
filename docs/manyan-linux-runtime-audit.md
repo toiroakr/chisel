@@ -1134,6 +1134,21 @@ covers function and object identities, byte hashes, file context, static archive
 and source payloads, including the notice inventory. Changing just one
 match while retaining the same totals changes the digest.
 
+The nested `ubuntuArchiveComparison.relink` records the two object hashes,
+the object-only executable hash and the offsets and hashes of the modified
+libc control. Its counts cover selected archive members, linked text ranges
+and matching data ranges in the rebuild. To check `relink.reportSha256`,
+take `manyan-relink.json` from the [reference audit](https://github.com/toiroakr/chisel/actions/runs/51990963952)
+or a new audit for the same architecture. Verify the workflow's `sourceCommit`
+against the checked-out `GITHUB_SHA` (the test merge for a pull request),
+then remove that field and the host `binutils`
+package version. Keep `architecture` and every list in its original order.
+Apply the same JSON serialization and SHA-256 as above without any other
+normalization. This binds the input packages, member identities, ranges and
+control results even when the counts stay constant. A different host tool
+version is allowed only if the compared results still match. The audit
+checks this summary before exporting any local relink inputs.
+
 The signing job reads the pinned summary from its own checkout and checks
 both input hashes. It does not consume the read-only audit job's artifacts.
 

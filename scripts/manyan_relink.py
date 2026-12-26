@@ -324,7 +324,7 @@ def runtime_probe(work, report, ar_members, driver, env):
             "modifiedExecutableSha256": hashlib.sha256(linked).hexdigest()}
 
 
-def replay_objects(work, sources, objects, driver, env, expected, save):
+def replay_objects(work, sources, objects, driver, env, expected):
     names = [src + ".o" for src in C_FILES]
     if set(sources) != SOURCE_FILES or set(objects) != set(names):
         raise ValueError("Unexpected relink inventory")
@@ -343,12 +343,37 @@ def replay_objects(work, sources, objects, driver, env, expected, save):
             (clean / name).write_bytes(verified[name])
         subprocess.run([*driver, *names, "-lm", "-o", "manyan"], cwd=clean, env=env, check=True)
         digest = compare(clean / "manyan", expected)
+    return digest, verified
+
+
+def relink_evidence(report):
+    if report["objectOnlySha256"] != report["executableSha256"]:
+        raise ValueError("Object-only relink differs from the executable")
+    comparison = report.copy()
+    comparison.pop("binutils")
+    data = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+    return {
+        "reportSha256": hashlib.sha256(data).hexdigest(),
+        "selectedMembers": sum(len(rows) for rows in report["selectedMembers"].values()),
+        "textRanges": len(report["linkedText"]),
+        "dataRanges": len(report["matchingObjects"]),
+        "objects": report["objects"],
+        "objectOnlySha256": report["objectOnlySha256"],
+        "runtimeProbe": report["runtimeProbe"],
+    }
+
+
+def finish_replay(report, expected, verified, save):
+    if (report["executableSha256"] != expected["executableSha256"]
+            or report["snapshot"] != expected["snapshot"]
+            or relink_evidence(report) != expected["relink"]):
+        raise ValueError("Linux Manyan relink differs from the SPDX evidence")
     if save is not None:
         save.mkdir(mode=0o700)
         for name, data in verified.items():
             with (save / name).open("xb") as stream:
                 stream.write(data)
-    return digest
+    return report
 
 
 def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
@@ -402,5 +427,6 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
                                                      text=True).strip()}
         report["runtimeProbe"] = runtime_probe(work, report, observer["ar_members"], driver, env)
-        report["objectOnlySha256"] = replay_objects(work, sources, objects, driver, env, digest, save_relink_inputs)
-        return report
+        report["objectOnlySha256"], verified = replay_objects(work, sources, objects, driver, env, digest)
+        pins = scripts / "manyan-linux-runtime-evidence.json"
+        return finish_replay(report, json.loads(pins.read_bytes())[arch], verified, save_relink_inputs)

@@ -23,6 +23,23 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
     },
     "releaseSha256": "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
+    "relink": {
+      "dataRanges": 47,
+      "objectOnlySha256": "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
+      "objects": {
+        "manyan-std.c.o": "bd50a41f058ad0525a7825b0f8cc074660b03e8adb0eb486200a9dcfe70c021f",
+        "manyan.c.o": "28d8c95353a41d16fc5806fc8b18f25cd6f888511df82941525742907ce17f7d"
+      },
+      "reportSha256": "655eca85ed8c76bfae2e13f427e72bdb7e6e965e6f9c62c8fd397a696d5d1233",
+      "runtimeProbe": {
+        "archiveOffset": 330676,
+        "executableOffset": 2483088,
+        "modifiedArchiveSha256": "ceea697062a566280ec373d727d94a299401cc15a6b84ba69a5af53ffb54e611",
+        "modifiedExecutableSha256": "a723f3fbb9d8ca2359469fd3e4a8af630dff6a119343c52f74bb871f0f8d9a45"
+      },
+      "selectedMembers": 786,
+      "textRanges": 792
+    },
     "reportSha256": "c07e3794abcad38668799f25abde6eaa5be5b9162cf748152073e49ec468736c",
     "snapshot": "20261204T125219Z",
     "sourceDescriptorSha256": {
@@ -61,6 +78,23 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb"
     },
     "releaseSha256": "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
+    "relink": {
+      "dataRanges": 46,
+      "objectOnlySha256": "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
+      "objects": {
+        "manyan-std.c.o": "10229afa29993d3690d2cfb00d2fffe5254bfbf4987a7631bb8c838e166a8c6e",
+        "manyan.c.o": "ee94e4bd4caacce10fd20fc5d16019e8d4a96de279b0f95f2d578992b11cf456"
+      },
+      "reportSha256": "75e7442deca6d44bb15dcd0f2ffb84e31d9d593c6a0cf7599bc799935a5a4276",
+      "runtimeProbe": {
+        "archiveOffset": 299062,
+        "executableOffset": 2483120,
+        "modifiedArchiveSha256": "51008081de803d99a28a0117aa9d26c5021b9070b633c668772d7e904637c444",
+        "modifiedExecutableSha256": "0819f299ad9c6e355382522f6e23967eef6c36d77d1331a6f4de2d0190b4a3c2"
+      },
+      "selectedMembers": 687,
+      "textRanges": 649
+    },
     "reportSha256": "74b6bb905841780c1b7a9627de71461b39bad6d30383aaadc3b4e531541b338d",
     "snapshot": "20261218T115810Z",
     "sourceDescriptorSha256": {
