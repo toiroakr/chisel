@@ -40,6 +40,14 @@ const noticePins = {
 function expectedNotices(solver, platform, arch) {
   if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unexpected solver or target");
   const pins = noticePins[solver];
+  if (platform === "darwin" && solver === "z3") {
+    const runtimeHash = "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b";
+    return {
+      ...pins,
+      cachedRuntimeNotices: { "z3-macos-libcxx-539dd7aed86e.txt": runtimeHash },
+      packagedNoticeSha256: { ...pins.packagedNoticeSha256, "licenses/zig-libcxx.txt": runtimeHash },
+    };
+  }
   if (platform !== "linux") return pins;
   if (solver === "z3") {
     const runtimeHash = arch === "x64"
