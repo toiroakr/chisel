@@ -62,6 +62,52 @@ def link_inputs(text, work, root, arch):
     return sorted(str(p.relative_to(work)) for p in loaded)
 
 
+def selected_members(table, trace, loaded, work, ar_members):
+    marker = "Archive member included to satisfy reference by file (symbol)"
+    if table.count(marker + "\n\n") != 1:
+        raise ValueError("Missing archive selection table")
+    rows, boundary, _ = table.split(marker + "\n\n")[1].partition("\n\n")
+    if not boundary:
+        raise ValueError("Unterminated archive selection table")
+    archives = {work / path for path in loaded if path.endswith(".a")}
+    chosen = {}
+    order = []
+    for line in rows.splitlines():
+        if line.startswith(" "):
+            continue
+        match = re.fullmatch(r"(.+\.a)\(([^()/\s]+\.o)\)(?:\s+.*)?", line)
+        if not match:
+            raise ValueError(f"Unexpected selection row: {line}")
+        path = (work / match[1]).resolve(strict=True)
+        if path not in archives or match[2] in chosen.setdefault(path, set()):
+            raise ValueError(f"Unknown archive or duplicate member: {line}")
+        chosen[path].add(match[2])
+        order.append((path, match[2]))
+    traced = []
+    for line in trace.splitlines():
+        if line.startswith("("):
+            match = re.fullmatch(r"\((.+\.a)\)([^()/\s]+\.o)", line)
+            if not match:
+                raise ValueError(f"Unexpected trace entry: {line}")
+            traced.append(((work / match[1]).resolve(strict=True), match[2]))
+    if traced != order:
+        raise ValueError("Linker trace and map disagree")
+    if not ARCHIVES <= {p.name for p in chosen}:
+        raise ValueError("Missing runtime archive selection")
+    result = {}
+    for archive, members in chosen.items():
+        selected = {}
+        for name, data in ar_members(archive.read_bytes()):
+            if name in members:
+                if name in selected or not data.startswith(b"\x7fELF"):
+                    raise ValueError(f"Ambiguous or invalid archive object: {name}")
+                selected[name] = hashlib.sha256(data).hexdigest()
+        if selected.keys() != members:
+            raise ValueError(f"Missing selected object in {archive.name}")
+        result[str(archive.relative_to(work))] = selected
+    return result
+
+
 def compare(path, expected):
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
@@ -105,11 +151,14 @@ def relink(arch, inputs, snapshot, index):
             if "-Wmissing-profile" not in result.stderr:
                 raise ValueError(f"Expected missing profile diagnostic for {src}")
             objects[name] = hashlib.sha256((work / name).read_bytes()).hexdigest()
-        subprocess.run([*driver, *objects, "-lm", "-Wl,-Map=link.map", "-o", "manyan"],
-                       check=True, cwd=work, env=env)
+        trace = subprocess.check_output([*driver, *objects, "-lm", "-Wl,-Map=link.map,-t,-t", "-o", "manyan"],
+                                        cwd=work, env=env, text=True)
         digest = compare(work / "manyan", spec["executable"])
-        loaded = link_inputs((work / "link.map").read_text(), work, root, arch)
+        table = (work / "link.map").read_text()
+        loaded = link_inputs(table, work, root, arch)
+        selected = selected_members(table, trace, loaded, work, observer["ar_members"])
         return {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
+                "selectedMembers": selected,
                 "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
                                                      text=True).strip()}

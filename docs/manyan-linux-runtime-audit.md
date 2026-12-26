@@ -757,6 +757,21 @@ original build input, establish which archive members survived, or
 determine the terms applicable to redistribution. The temporary
 objects are removed after the check.
 
+### Archive members selected during the rebuild
+
+The audit compares two records from the same GNU linker invocation.
+The first table of the map describes each selected archive member as
+`archive(member)`. With tracing enabled twice, the linker prints
+`(archive)member` on standard output. The records must agree in order
+and both must resolve to the archives in the list of loaded files.
+They describe the same link and share a source of information.
+
+The `selectedMembers` field of `manyan-relink.json` groups the selected
+objects by archive path. Each entry gives the SHA-256 of the unmodified
+ELF member extracted from the archive. Missing, duplicate and ambiguous
+entries fail the check. Selection alone does not show that a particular
+section survived or identify the source file that produced its bytes.
+
 ### Replaying the GCC exception handling sections
 
 The [unwind comparison](../scripts/manyan_unwind.py) reads three members
