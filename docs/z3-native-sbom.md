@@ -2,7 +2,7 @@
 
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
-208 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
+210 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
 CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
@@ -432,7 +432,13 @@ give the same 5,924 bytes on both targets.
 The alphabet occurs seven times per executable. Only the section with
 the matching member and label counts here. The first five records use
 `to_chars_floating_point.h`, which credits Microsoft under Apache-2.0
-with the LLVM exception. The last range starts at `POWERS_OF_TWO`,
+with the LLVM exception. The [runtime supplement](../licenses/zig-windows-runtime.txt)
+preserves the Microsoft copyright and SPDX lines shared by that header
+and `libcxx/src/charconv.cpp`. The [LLVM license](../licenses/zig-libcxx.txt)
+contains the full terms. The [Ryu notices](../licenses/zig-libcxx-ryu.txt)
+describe separate source files.
+
+The last range starts at `POWERS_OF_TWO`,
 immediately after the 696 powers of ten. It compares the 19 exponents
 from `str_to_float.h` and the NUL-terminated sequence of an empty string
 and the decimal digits of 5¹ through 5⁶⁰ from `high_precision_decimal.h`.
@@ -748,8 +754,8 @@ The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
 check cover all 57 MinGW C files in the union of the two source inventories.
 The verifier checks a separate digest of the 57 paths, sizes and SHA-256
 values before reading their original bytes from the pinned Zig 0.15.2 wheel.
-Twelve of these appear among the 208 source pins in the build tool entry.
-The wheel check covers 253 distinct files across those two lists.
+Twelve of these appear among the 210 source pins in the build tool entry.
+The wheel check covers 255 distinct files across those two lists.
 
 - Twelve gdtoa files share six existing notice bodies. The verifier checks
   those bodies without their decorative opening and closing lines.

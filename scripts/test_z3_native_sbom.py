@@ -54,8 +54,18 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "d26892806c4b9f76709b0c9895ac2c08667b4241ce9bfb76678ac29241d71926",
+            "licenses/zig-windows-runtime.txt": "6c05b5c1756ebab07cf2a0026e2a77ac2e3e5f8983eb02496b671526cc29b50a",
         }
+
+    def test_floating_charconv_credit_is_separate_from_the_ryu_grant(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        notice = (root / "licenses/zig-windows-runtime.txt").read_text()
+        paths = ("lib/libcxx/src/charconv.cpp", "lib/libcxx/src/include/to_chars_floating_point.h")
+        credit = ("// Copyright (c) Microsoft Corporation.\n"
+                  "// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception\n")
+        self.assertEqual(notice.count("\n".join(paths) + "\n\n" + credit), 1)
+        for path in paths:
+            self.assertIn(path, sbom.NOTICES.SOURCES)
 
     def test_exact_audited_notice_pins(self):
         self.assertEqual(sbom.NOTICES.NOTICES, self.reviewed_notice_pins())

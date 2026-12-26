@@ -7,6 +7,8 @@ import pathlib
 import re
 
 SOURCES = {
+    "lib/libcxx/src/charconv.cpp": "347b5c9eaa719e28554cb911be699afd2ff6dc40d5d0c12eaee9522e830a82d1",
+    "lib/libcxx/src/include/to_chars_floating_point.h": "16b3b4882654a6f0ef6a450bd158eb32720b8586f1cbcaafa06e84765bbda601",
     "lib/libc/include/any-windows-any/pthread_compat.h": "7371f2fe2c4fba1a573e43d37ee22c633ae70fdd161996446e604aeb6da126ba",
     "lib/libc/include/any-windows-any/pthread_signal.h": "46915f25fb94f61ac4bdfa9b38736e6524a5b36bc42b00f7e87526fbc24287a6",
     "lib/libc/include/any-windows-any/pthread_time.h": "08f987b1f590419dd1e9f7b55871422aacf96b476e99b0bca9fe58743a5c8657",
@@ -231,7 +233,7 @@ NOTICES = {
     "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
     "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
     "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-    "licenses/zig-windows-runtime.txt": "d26892806c4b9f76709b0c9895ac2c08667b4241ce9bfb76678ac29241d71926",
+    "licenses/zig-windows-runtime.txt": "6c05b5c1756ebab07cf2a0026e2a77ac2e3e5f8983eb02496b671526cc29b50a",
 }
 
 

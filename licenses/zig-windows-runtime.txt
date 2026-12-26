@@ -2394,3 +2394,15 @@ Copyright 2020 The Wuffs Authors.
 
    END OF TERMS AND CONDITIONS
 --- END Wuffs LICENSE ---
+
+Floating-point character conversion in Zig 0.15.2 libc++ (Windows Z3)
+===================================================================
+
+lib/libcxx/src/charconv.cpp
+lib/libcxx/src/include/to_chars_floating_point.h
+
+// Copyright (c) Microsoft Corporation.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+The Apache License 2.0 and LLVM exceptions are in zig-libcxx.txt.
+See zig-libcxx-ryu.txt for the separate Ryu source notices.
