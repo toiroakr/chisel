@@ -12,6 +12,7 @@ import shlex
 import struct
 import subprocess
 import sys
+from fractions import Fraction
 
 import manyan_zig_text
 import pe_runtime
@@ -270,11 +271,45 @@ def match_math_tables(arch, binary, map_text, tables):
     return result
 
 
+ATAN_SHA256 = "092c689cd1bd8f648fd7535947dd8bff3785dea4ee73bbec2cb20cc5be24e45b"
+
+
+def atan_coefficient(literal):
+    value = Fraction(literal)
+    magnitude = abs(value)
+    exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+    if magnitude < Fraction(2) ** exponent:
+        exponent -= 1
+    significand = round(magnitude * Fraction(2) ** (63 - exponent))
+    if not 2**63 <= significand < 2**64:
+        raise RuntimeError("Unexpected atan coefficient magnitude")
+    return struct.pack("<QH", significand, (0x8000 if value < 0 else 0) + 16383 + exponent)
+
+
+def verify_atan(root, binary):
+    source = (root / "std/math/atan.zig").read_bytes()
+    if hashlib.sha256(source).hexdigest() != ATAN_SHA256:
+        raise RuntimeError("Unexpected atan source")
+    body = source.decode().split("const aT: []const f80 = &.{", 1)[1].split("};", 1)[0]
+    values = [atan_coefficient(v.strip()) for v in body.split(",") if v.strip()]
+    if len(values) != 13:
+        raise RuntimeError("Unexpected atan coefficient count")
+    locate = pe_runtime.interval_locator(binary)
+    for slot, index in enumerate((12, 10, 8, 6, 4, 2, 0, 11, 9, 7, 5, 3, 1)):
+        rva = 0x18b090 + 16 * slot
+        offset = locate(rva, 10)
+        if binary[offset:offset + 10] != values[index] or binary.count(values[index]) != 1:
+            raise RuntimeError(f"Unexpected atan coefficient {index} at {rva:#x}")
+    print("x64: verified 13 extended precision atan coefficients")
+
+
 def verify_math_tables(root, arch, binary, map_text):
     expected = {
         "x64": "8e989bef0b42ba5e893f148db8859da97015c487a2035e3406704887e33320a4",
         "arm64": "bcddd06701b13607ec73f246617d50b55c6581f5396f2e4f191c5af788cd0f61",
     }
+    if arch == "x64":
+        verify_atan(root, binary)
     records = match_math_tables(arch, binary, map_text, math_tables(root))
     if pe_runtime.canonical_sha256(records) != expected[arch]:
         raise RuntimeError("Unexpected compiler runtime table evidence")
