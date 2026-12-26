@@ -530,6 +530,57 @@ ADDITIONAL_SOURCES = {
     )
 }
 
+LINKED_LIBC_NOTICES = {
+    "glibc-2.39/" + name for name in (
+        "assert/__libc_assert_fail.c", "ctype/ctype-info.c", "debug/asprintf_chk.c", "debug/chk_fail.c",
+        "debug/fortify_fail.c", "debug/fprintf_chk.c", "debug/printf_chk.c", "debug/snprintf_chk.c",
+        "debug/sprintf_chk.c", "debug/stack_chk_fail.c", "debug/stpcpy_chk.c", "dlfcn/dlclose.c",
+        "dlfcn/dlerror.c", "dlfcn/libc_dlerror_result.c", "elf/dl-addr.c", "elf/dl-call-libc-early-init.c",
+        "elf/dl-call_fini.c", "elf/dl-close.c", "elf/dl-object.c", "elf/dl-scope.c", "elf/dl-setup_hash.c",
+        "elf/libc_early_init.c", "elf/rtld_static_init.c", "iconv/gconv.c", "iconv/gconv_builtin.c",
+        "iconv/gconv_cache.c", "iconv/gconv_open.c", "iconv/gconv_trans.c", "inet/idna_name_classify.c",
+        "inet/inet6_scopeid_pton.c", "intl/finddomain.c", "intl/loadmsgcat.c", "intl/localealias.c",
+        "intl/plural-exp.c", "libio/fputc.c", "libio/fseek.c", "libio/fseeko.c", "libio/ftello.c", "libio/getc.c",
+        "libio/iofclose.c", "libio/iofdopen.c", "libio/iofflush.c", "libio/iofgetpos.c", "libio/iofputs.c",
+        "libio/iofread.c", "libio/iofsetpos.c", "libio/ioftell.c", "libio/iofwrite.c", "libio/iogetdelim.c",
+        "libio/iopopen.c", "libio/ioputs.c", "libio/ioseekoff.c", "libio/ioseekpos.c", "libio/ioungetc.c",
+        "libio/iovsprintf.c", "libio/putc.c", "libio/rewind.c", "libio/vtables.c", "locale/lc-ctype.c",
+        "locale/uselocale.c", "malloc/alloc_buffer_copy_bytes.c", "malloc/alloc_buffer_copy_string.c",
+        "malloc/alloc_buffer_create_failure.c", "malloc/dynarray_at_failure.c", "malloc/thread-freeres.c",
+        "misc/init-misc.c", "nptl/futex-internal.c", "nptl/nptl-stack.c", "nptl/nptl_setxid.c",
+        "nptl/pthread_attr_copy.c", "nptl/pthread_attr_setaffinity.c", "nptl/pthread_cleanup_upto.c",
+        "nptl/pthread_getaffinity.c", "nptl/pthread_getattr_default_np.c", "nptl/pthread_getattr_np.c",
+        "nptl/pthread_getspecific.c", "nptl/pthread_key_create.c", "nptl/pthread_key_delete.c",
+        "nptl/pthread_mutex_conf.c", "nptl/pthread_mutex_trylock.c", "nptl/pthread_rwlock_init.c",
+        "nptl/pthread_rwlock_rdlock.c", "nptl/pthread_rwlock_unlock.c", "nptl/pthread_rwlock_wrlock.c",
+        "nptl/pthread_setspecific.c", "nptl/pthread_sigmask.c", "nscd/nscd_getai.c", "nss/fgetgrent_r.c",
+        "nss/fgetpwent_r.c", "nss/gethstbynm2_r.c", "nss/hosts-lookup.c", "nss/nss_action.c",
+        "nss/nss_action_parse.c", "nss/nss_fgetent_r.c", "nss/nss_files/files-initgroups.c",
+        "nss/nss_files_fopen.c", "nss/nss_files_functions.c", "nss/nss_parse_line_result.c",
+        "nss/service-lookup.c", "posix/execlp.c", "posix/execvp.c", "posix/fork.c", "posix/register-atfork.c",
+        "resolv/ns_rr_cursor_next.c", "resolv/nss_dns/dns-canon.c", "resolv/nss_dns_functions.c",
+        "resolv/res-noaaaa.c", "resolv/res_get_nsaddr.c", "resolv/resolv_context.c", "stdio-common/asprintf.c",
+        "stdio-common/fxprintf.c", "stdio-common/isoc23_sscanf.c", "stdio-common/isoc99_fscanf.c",
+        "stdio-common/printf-parsemb.c", "stdio-common/printf_buffer_flush.c",
+        "stdio-common/printf_buffer_pad_1.c", "stdio-common/printf_buffer_putc_1.c",
+        "stdio-common/printf_buffer_puts_1.c", "stdio-common/printf_buffer_write.c",
+        "stdio-common/printf_function_invoke.c", "stdio-common/reg-modifier.c", "stdio-common/reg-type.c",
+        "stdio-common/snprintf.c", "stdio-common/translated_number_width.c", "stdio-common/wprintf_buffer_flush.c",
+        "stdio-common/wprintf_buffer_pad_1.c", "stdio-common/wprintf_buffer_putc_1.c",
+        "stdio-common/wprintf_buffer_write.c", "stdio-common/wprintf_function_invoke.c", "stdlib/abort.c",
+        "stdlib/cxa_atexit.c", "stdlib/divrem.c", "stdlib/exit.c", "stdlib/getenv.c", "stdlib/grouping.c",
+        "stdlib/mul.c", "stdlib/secure-getenv.c", "stdlib/strtod_nan.c", "stdlib/strtof_nan.c",
+        "stdlib/strtold_nan.c", "string/argz-addsep.c", "string/argz-ctsep.c", "string/strdup.c",
+        "string/strtok.c", "sysdeps/unix/sysv/linux/clone-pidfd-support.c",
+        "sysdeps/unix/sysv/linux/closefrom_fallback.c", "sysdeps/unix/sysv/linux/netlink_assert_response.c",
+        "sysdeps/unix/sysv/linux/open64_nocancel.c", "sysdeps/unix/sysv/linux/openat64_nocancel.c",
+        "sysdeps/unix/sysv/linux/setvmaname.c", "time/alt_digit.c", "time/offtime.c", "time/tzset.c",
+        "wcsmbs/btowc.c", "wcsmbs/mbrlen.c", "wcsmbs/mbrtowc.c", "wcsmbs/mbsrtowcs.c", "wcsmbs/mbsrtowcs_l.c",
+        "wcsmbs/wcsrtombs.c", "wcsmbs/wmemcpy.c", "wcsmbs/wmemmove.c", "wcsmbs/wmempcpy.c", "wctype/wctrans.c",
+        "wctype/wctype.c",
+    )
+}
+
 DATA_NOTICES = {
     "glibc-2.39/" + name for name in (
         "csu/errno.c", "elf/dl-debug-symbols.S", "elf/enbl-secure.c", "inet/herrno.c", "inet/in6_addr.c",
@@ -576,7 +627,18 @@ def fdlibm_notice(path, data):
     return header
 
 
-GLIBC_SINGLE_NOTICES = ERROR_NOTICES | DATA_NOTICES | LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = LINKED_LIBC_NOTICES | {
+    "glibc-2.39/nptl/pthread_rwlock_common.c",
+    "glibc-2.39/nss/XXX-lookup.c",
+    "glibc-2.39/nss/getXXbyYY_r.c",
+    "glibc-2.39/stdio-common/Xprintf_buffer_flush.c",
+    "glibc-2.39/stdio-common/Xprintf_buffer_pad_1.c",
+    "glibc-2.39/stdio-common/Xprintf_buffer_putc_1.c",
+    "glibc-2.39/stdio-common/Xprintf_buffer_puts_1.c",
+    "glibc-2.39/stdio-common/Xprintf_buffer_write.c",
+    "glibc-2.39/stdio-common/Xprintf_function_invoke.c",
+    "glibc-2.39/stdlib/strtod_nan_main.c",
+} | ERROR_NOTICES | DATA_NOTICES | LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -696,7 +758,7 @@ def leading_notice(data, count):
 
 
 def glibc_notice(data):
-    if data.startswith(b"/*"):
+    if data.lstrip(b" ").startswith(b"/*"):
         body, end, _ = data.partition(b"*/")
         text = body + end
     else:
@@ -937,6 +999,13 @@ SYSCALL_BRANCHES = {
 SYSCALL_LISTS = ("glibc-2.39/sysdeps/unix/syscalls.list", "glibc-2.39/sysdeps/unix/sysv/linux/syscalls.list")
 
 
+def check_linked_libc(text):
+    expected = {Path(name).stem + ".o" for name in LINKED_LIBC_NOTICES}
+    linked = {row["member"] for row in text if Path(row["archive"]).name == "libc.a"}
+    if len(expected) != 164 or not expected <= linked:
+        raise ValueError("Missing linked libc members for the notice inventory")
+
+
 def check_additional_members(records, machine):
     libc = {Path(path).stem + ".o" for path in ADDITIONAL_SOURCES} - {"printf-parse.o", "vfprintf-process-arg.o"}
     libc.update(name + ".o" for name in SYSCALL_BRANCHES)
@@ -991,6 +1060,8 @@ def check_syscall_names(files, records):
 
 
 NONLOCAL_IMPLEMENTATIONS = {
+    **{("stdlib/" + file, "<", "strtod_nan_main.c"): ("stdlib/strtod_nan_main.c",)
+       for file in ("strtod_nan.c", "strtof_nan.c", "strtold_nan.c")},
     ("sysdeps/x86_64/varshift.c", '"', "multiarch/varshift.c"): ("sysdeps/x86_64/multiarch/varshift.c",),
     ("intl/dcigettext.c", '"', "tsearch.c"): ("misc/tsearch.c",),
     ("elf/dl-support.c", "<", "dl-procinfo.c"): (
@@ -1215,14 +1286,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 471:
+            if debian is None or len(originals) != 645:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 517 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 691 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

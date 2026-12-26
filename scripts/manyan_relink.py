@@ -421,6 +421,7 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
         loaded = link_inputs(table, work, root, arch)
         selected = selected_members(table, trace, loaded, work, observer["ar_members"])
         text = linked_text(table, work, selected, observer["ar_members"])
+        observer["check_linked_libc"](text)
         report = {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
                 "selectedMembers": selected,
                 "linkedText": text,

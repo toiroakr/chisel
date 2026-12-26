@@ -329,7 +329,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 471 original glibc files
+in a temporary directory containing only the 645 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -375,7 +375,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 517 sections cover the following sources.
+their originating payloads. The 691 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -386,6 +386,7 @@ their originating payloads. The 517 sections cover the following sources.
 - Four glibc notices for the error table generator and its headers
 - 31 glibc notices for data objects and associated headers
 - 13 glibc notices for additional libc inputs selected in the relink
+- 164 additional glibc notices for source candidates with linked code on both targets and ten for included implementations
 - 53 glibc notices for the direct branch comparisons
 - 47 glibc notices for additional branch members and formatted output
 - 38 glibc notices associated with NSS and other read-only objects
@@ -916,6 +917,31 @@ linking exception and a separate University of California notice.
 The `atexit.c` header includes its own linking exception. These source
 choices follow the member inventory. The selection records alone cannot
 identify every retained section or determine which exceptions apply.
+
+### Additional glibc source candidates shared by both architectures
+
+For each [Linux relink report](https://github.com/toiroakr/chisel/actions/runs/52001513391),
+select the members of `libc.a` in `linkedText`. Each of the 164 paths in
+`LINKED_LIBC_NOTICES` has a different basename. Replace its `.c` suffix
+with `.o` and check that both targets have a mapped executable section
+for that member. The check runs on every new relink.
+
+Each selected stem occurs in just one regular `.c` or `.S` source in
+the glibc 2.39 archive. Exclude the generic stubs for `madvise`,
+`sched_getp`, `sched_setp`, `sched_primax` and `sched_primin`.
+Those names also occur in the Linux syscall comparison. The objects
+lack source file symbols, so this correspondence provides candidates
+for conservative attribution. It cannot determine the historical source
+path or which exceptions apply.
+
+The supplement also preserves ten included implementations. Three
+reader-writer lock operations include `pthread_rwlock_common.c`.
+The name service wrappers use `getXXbyYY_r.c` and `XXX-lookup.c`.
+The printf wrappers use six `Xprintf_` implementations, and the floating
+point parsers use `strtod_nan_main.c`. The 174 sections preserve 99
+distinct first comment blocks, including the leading space in
+`pthread_key_create.c`, the author credits in `finddomain.c` and
+`plural-exp.c`, and 22 file-specific linking exceptions in `libio`.
 
 ### Double-precision math functions
 
