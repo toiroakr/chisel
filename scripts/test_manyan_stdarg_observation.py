@@ -12,6 +12,45 @@ spec.loader.exec_module(experiment)
 
 
 class StdargEvidenceTests(unittest.TestCase):
+    def test_runtime_control_limits_mutation_and_restores_sources_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "a.c").write_bytes(b"a")
+            (root / "b.c").write_bytes(b"b")
+            initial = experiment.inventory(root)
+            pin = experiment.sha(json.dumps({"a.c": initial["a.c"]}, separators=(",", ":")).encode())
+            with patch.object(experiment, "CONTROL_SOURCES", ("a.c",)), patch.object(experiment, "SOURCE_PIN", pin):
+                with self.assertRaisesRegex(RuntimeError, "changed"):
+                    with experiment.runtime_sources(root, initial) as expected:
+                        self.assertEqual(expected, experiment.inventory(root))
+                        self.assertEqual((root / "a.c").read_bytes(), experiment.PREFIX + b"a")
+                        (root / "b.c").write_bytes(b"changed")
+                self.assertEqual((root / "a.c").read_bytes(), b"a")
+                (root / "a.c").write_bytes(b"unexpected")
+                with self.assertRaisesRegex(RuntimeError, "source"):
+                    with experiment.runtime_sources(root, initial):
+                        self.fail("Unreviewed runtime source")
+
+    def test_runtime_payloads_retain_duplicate_names_and_both_startup_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = pathlib.Path(tmp)
+            (cache / "libmingw32.lib").write_bytes(b"archive")
+            for sub in ("a", "b"):
+                (cache / sub).mkdir()
+                (cache / sub / "crt2.obj").write_bytes(b"startup")
+            members = [("misc.obj", b"one"), ("misc.obj", b"two")]
+            with patch.object(experiment, "archive_members", return_value=members):
+                expected = experiment.runtime_payloads(cache, 2)
+                self.assertEqual(len(expected["members"]), 2)
+                self.assertNotEqual(*expected["members"])
+                with self.assertRaisesRegex(RuntimeError, "archive"):
+                    experiment.runtime_payloads(cache, 3)
+                members[0] = ("misc.obj", b"other")
+                self.assertNotEqual(expected, experiment.runtime_payloads(cache, 2))
+                (cache / "a/crt2.obj").write_bytes(b"other")
+                with self.assertRaisesRegex(RuntimeError, "startup"):
+                    experiment.runtime_payloads(cache, 2)
+
     def test_guid_manifest_is_bound_to_the_first_source_and_header_mapping(self):
         header = "libc/include/any-windows-any/ddraw.h"
         rows = [("unit.c", 1, "a", 4), (header, 2, "b", 4)]
@@ -68,7 +107,16 @@ class StdargEvidenceTests(unittest.TestCase):
         report = self.assert_failed_observation(True, ValueError)
         self.assertEqual(report["validationError"], "Truncated cache manifest")
 
-    def assert_failed_observation(self, truncated_manifest, error):
+    def test_reduced_runtime_fails_closed_on_changed_objects_or_inputs(self):
+        with patch.object(experiment, "input_digest", return_value="wrong"):
+            report = self.assert_failed_observation(False, RuntimeError, "lean-runtime")
+            self.assertIn("compilation inputs", report["validationError"])
+        with (patch.object(experiment, "input_digest", return_value=experiment.RUNTIME_INPUT_PINS["x64"]),
+              patch.object(experiment, "runtime_payloads", return_value={"members": ["changed"]})):
+            report = self.assert_failed_observation(False, RuntimeError, "lean-runtime")
+            self.assertIn("original objects", report["validationError"])
+
+    def assert_failed_observation(self, truncated_manifest, error, variant="original"):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             work, evidence, root = (base / path for path in ("work", "evidence", "lib"))
@@ -97,8 +145,8 @@ class StdargEvidenceTests(unittest.TestCase):
                   patch.object(experiment, "verify_inputs", return_value="digest"),
                   patch.object(experiment, "guid_references", return_value=[]),
                   patch("builtins.print"), self.assertRaises(error)):
-                experiment.run_build(work, evidence, "x64", "original", root, b"header", b"", initial)
-            report = json.loads((evidence / "original/observation.json").read_text())
+                experiment.run_build(work, evidence, "x64", variant, root, b"header", initial, baseline={})
+            report = json.loads((evidence / variant / "observation.json").read_text())
             self.assertEqual(report["outcome"], "build-or-verification-failed")
             self.assertNotIn("guidExclusion", report)
             return report

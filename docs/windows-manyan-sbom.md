@@ -291,8 +291,14 @@ the four Manyan sources and restores the original size and digest only
 for the verified Windows header. The other inputs must match, including
 those in manifests that never reference this header.
 
+A third build restores the original Windows header and
+[reduces the runtime header dependencies](manyan-windows-link-audit.md#reducing-the-windows-headers-used-by-the-selected-runtime).
+Its `lean-runtime` observation has a separate `compilationInputsSha256`
+per architecture because ten source files and their dependencies change.
+Compare the MinGW and startup object hashes with the original build.
+
 Actions retains the raw manifests and logs as advisory artifacts and
 discards the variant executables. The experiment fails if
-either build is not the historical exact executable. Identical output
+any build differs from the historical executable. Identical output
 does not establish a license exception, complete attribution, or
 permission to distribute; the #543 release gate remains in force.
