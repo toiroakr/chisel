@@ -63,7 +63,7 @@ def pe_fixture(machine=0x8664):
 
 
 class ZigTextTests(unittest.TestCase):
-    def initenv_fixture(self, arch):
+    def initenv_fixture(self, arch, *, above=False):
         image = bytearray(pe_fixture(0x8664 if arch == "x64" else 0xaa64))
         image.extend(bytes(64))
         struct.pack_into("<H", image, 70, 3)
@@ -72,23 +72,30 @@ class ZigTextTests(unittest.TestCase):
         struct.pack_into("<Q", image, 112, base)
         struct.pack_into("<Q", image, 1920, base + 0x3000)
         struct.pack_into("<Q", image, 2560, base + 0x3040)
-        image[2112:2128] = bytes.fromhex("554889e5 488b05 35f5ffff 488b00 5dc3" if arch == "x64" else
-                                         "e8fffff0 08c142f9 000140f9 c0035fd6")
+        reference = 0x5580 if above else 0x1580
+        struct.pack_into("<I", image, 340, reference - 0x580)
+        if arch == "x64":
+            code = "554889e5 488b05 35350000 488b00 5dc3" if above else "554889e5 488b05 35f5ffff 488b00 5dc3"
+        else:
+            code = "080000f0 08c142f9 000140f9 c0035fd6" if above else "e8fffff0 08c142f9 000140f9 c0035fd6"
+        image[2112:2128] = bytes.fromhex(code)
         link = ("0002:00000040 __p___initenv 0000000140002040 libmingw32:__p___initenv.obj\n"
-                "0001:00000580 .refptr.__imp___initenv 0000000140001580 libmingw32:__p___initenv.obj\n"
+                f"0001:00000580 .refptr.__imp___initenv {base+reference:016x} libmingw32:__p___initenv.obj\n"
                 "0003:00000000 __imp___initenv 0000000140003000 libmingw32:__initenv.obj\n"
                 "0003:00000040 local__initenv 0000000140003040 libmingw32:__initenv.obj\n")
         return image, link
 
     def test_initenv_accessor_follows_both_pointers_to_zero_fill(self):
         for arch in ("x64", "arm64"):
-            image, link = self.initenv_fixture(arch)
-            audit.verify_initenv(image, arch, link)
-            for offset in (2112, 2119, 2120, 2127, 1920, 1927, 2560, 2567):
-                changed = image.copy()
-                changed[offset] ^= 1
-                with self.subTest(arch=arch, offset=offset), self.assertRaises(RuntimeError):
-                    audit.verify_initenv(changed, arch, link)
+            for above in (False, True):
+                with self.subTest(arch=arch, above=above):
+                    image, link = self.initenv_fixture(arch, above=above)
+                    audit.verify_initenv(image, arch, link)
+                    for offset in (2112, 2119, 2120, 2127, 1920, 1927, 2560, 2567):
+                        changed = image.copy()
+                        changed[offset] ^= 1
+                        with self.subTest(offset=offset), self.assertRaises(RuntimeError):
+                            audit.verify_initenv(changed, arch, link)
 
     def test_initenv_requires_member_identity_and_complete_zero_fill(self):
         image, link = self.initenv_fixture("arm64")
