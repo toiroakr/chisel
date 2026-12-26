@@ -751,7 +751,10 @@ class AuditTests(unittest.TestCase):
                     patch.object(audit, "coff_members", return_value=rows):
                 return audit.verify_archive_payloads(paths, [pathlib.Path(archive)], pin)
 
-        self.assertEqual(check(entries[::-1]), sorted(expected))
+        rows, inventory = check(entries[::-1])
+        self.assertEqual(rows, sorted(expected))
+        other = ["c++:bar.obj", 5, hashlib.sha256(b"other").hexdigest()]
+        self.assertEqual(inventory, sorted(expected + [other]))
         for rows in [entries[1:], entries + entries[:1], [("/cache/foo.obj", b"two"), *entries[1:]],
                      [("/unexpected/foo.obj", b"one"), *entries[1:]]]:
             with self.subTest(rows=rows), self.assertRaises(RuntimeError):

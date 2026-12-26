@@ -151,8 +151,12 @@ name from [the Z3 trace](https://github.com/toiroakr/chisel/actions/runs/5188403
 `runtime-archive-objects.json` contains sorted triples of archive stem
 and member basename joined by a colon, byte count and SHA-256 of the
 entire member payload. The count and compact JSON digest appear in
-`observed-link.json` under `archivePayloads`. These are pre-link input
-comparisons. They cannot establish which bytes reached the executable
+`observed-link.json` under `archivePayloads`.
+
+For comparison, `runtime-archive-inventory.json` lists all objects in
+`libmingw32`, `c++`, `c++abi`, `compiler_rt`, `unwind` and `zigc` in the
+same format. Only the matching subset above is pinned. These are pre-link
+input comparisons. They cannot establish which bytes reached the executable
 or resolve the notice review.
 
 ### Checking the runtime comparisons in SPDX

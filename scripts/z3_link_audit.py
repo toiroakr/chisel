@@ -174,21 +174,23 @@ def verify_archive_payloads(paths, libs, expected):
     pending = dict(paths)
     selected = set(paths.values())
     rows = []
+    inventory = []
     for archive in libs:
-        prefix = archive.stem + ":"
-        if not any(key.startswith(prefix) for key in selected):
+        if archive.name not in {"libmingw32.lib", "c++.lib", "c++abi.lib", "compiler_rt.lib", "unwind.lib", "zigc.lib"}:
             continue
         for path, data in coff_members(archive.read_bytes(), full_paths=True):
-            key = prefix + Path(path).name
+            key = archive.stem + ":" + Path(path).name
+            row = [key, len(data), hashlib.sha256(data).hexdigest()]
+            inventory.append(row)
             if key not in selected:
                 continue
             if pending.pop(path, None) != key:
                 raise RuntimeError("Unexpected or repeated archive member path")
-            rows.append([key, len(data), hashlib.sha256(data).hexdigest()])
+            rows.append(row)
     rows.sort()
     if pending or {"count": len(rows), "sha256": canonical_sha256(rows)} != expected:
         raise RuntimeError("Runtime archive objects differ from the reviewed payloads")
-    return rows
+    return rows, sorted(inventory)
 
 
 def selected_paths(selected, libs):
@@ -1080,8 +1082,9 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
     archives = [build / lib for lib in libs]
     paths = selected_paths(selected, archives)
-    payloads = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch])
+    payloads, inventory = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch])
     write_json(out / "runtime-archive-objects.json", payloads)
+    write_json(out / "runtime-archive-inventory.json", inventory)
     table = (out / "link.lldmap").read_text()
     sections = runtime_input_sections(binary, paths, rows, table, objects)
     inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
