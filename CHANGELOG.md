@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.32
+
+### Patch Changes
+
+- d2f1bd6: Preserve the MinGW source attributions, disclaimers and pthread grant for 21 Windows Z3 runtime headers, including the status code reference in ntstatus.h.
+
 ## 0.9.31
 
 ### Patch Changes
