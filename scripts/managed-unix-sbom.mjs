@@ -626,11 +626,12 @@ function z3Evidence(binary, info) {
 }
 
 export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "329fa6a6062a1310a214188189ced316e2f1becb9f0708dda64b11bdbdf3aa4a") {
+  if (hash(bytes) !== "9fb60b09126a9f5f389c93130ed5024510a5ddef91cdc21633c5d182e35115fc") {
     throw new Error("Review changed Linux Manyan archive comparison");
   }
   const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
-  if (!evidence || evidence.executableSha256 !== info.binarySha256 || evidence.releaseSha256 !== info.archiveSha256) {
+  if (!evidence || evidence.executableSha256 !== info.binarySha256 ||
+      evidence.relink?.objectOnlySha256 !== info.binarySha256 || evidence.releaseSha256 !== info.archiveSha256) {
     throw new Error("Linux Manyan archive comparison has different inputs");
   }
   return evidence;
@@ -662,7 +663,7 @@ function pkg(id, name, comment, checksum, version, url) {
 }
 export function observationComment(observation) {
   const comparison = observation.ubuntuArchiveComparison
-    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover direct branches and functions with thread-local storage references. Only symbol totals include aliases. Historical package identity is unknown."
+    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover direct branches and functions with thread-local storage references. Only symbol totals include aliases. The relink comparison records a matching object-only rebuild and a modified libc control. Historical package identity is unknown."
     : "";
   const z3 = observation.z3ObjectComparison
     ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."

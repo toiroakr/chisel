@@ -669,6 +669,17 @@ test("Linux Manyan archive comparisons are bound to both exact inputs and the fu
     assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
     assert.equal(Object.values(evidence.matchingReadOnlyObjects).reduce((a, b) => a + b), objects);
     assert.equal(evidence.matchingDataMembers, members);
+    const { relink } = evidence;
+    assert.equal(relink.objectOnlySha256, info.binarySha256);
+    assert.deepEqual([relink.selectedMembers, relink.textRanges, relink.dataRanges],
+      arch === "x64" ? [786, 792, 47] : [687, 649, 46]);
+    assert.deepEqual(Object.keys(relink.objects).sort(), ["manyan-std.c.o", "manyan.c.o"]);
+    assert.notEqual(relink.runtimeProbe.modifiedExecutableSha256, info.binarySha256);
+    for (const digest of [relink.reportSha256, ...Object.values(relink.objects),
+      relink.runtimeProbe.modifiedArchiveSha256, relink.runtimeProbe.modifiedExecutableSha256]) {
+      assert.match(digest, /^[a-f0-9]{64}$/);
+      assert.throws(() => archiveComparison(info, bytes.toString().replace(digest, "0".repeat(64))), /archive comparison/);
+    }
     const { recordsSha256, ...counts } = evidence.branchComparison;
     assert.deepEqual(counts, arch === "x64"
       ? { symbolMatches: 152, functionStarts: 136, branchSites: 572 }

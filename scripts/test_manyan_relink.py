@@ -176,6 +176,36 @@ class RelinkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 relink.verify_probe(binary, bad, 92, 16)
 
+    def test_relink_evidence_detects_changed_inputs_even_at_the_same_counts(self):
+        report = {
+            "architecture": "arm64", "snapshot": "snapshot", "binutils": "version",
+            "executableSha256": "binary", "objectOnlySha256": "binary",
+            "selectedMembers": {"libc.a": {"member.o": "hash"}},
+            "linkedText": [{"bytes": 4}], "matchingObjects": [{"offset": 12}],
+            "runtimeProbe": {"modifiedExecutableSha256": "modified"},
+            "objects": {"manyan.c.o": "object"},
+        }
+        expected = relink.relink_evidence(report)
+        pins = {"executableSha256": "binary", "snapshot": "snapshot", "relink": expected}
+        saved = self.work / "saved"
+        self.assertEqual(expected["selectedMembers"], 1)
+        self.assertEqual(expected["textRanges"], 1)
+        self.assertEqual(expected["dataRanges"], 1)
+        self.assertEqual(expected, relink.relink_evidence(dict(reversed(report.items()))))
+        self.assertEqual(expected, relink.relink_evidence(report | {"binutils": "new package revision"}))
+        for change in ({"architecture": "amd64"}, {"snapshot": "other"},
+                       {"selectedMembers": {"libc.a": {"other.o": "hash"}}},
+                       {"linkedText": [{"bytes": 5}]}, {"matchingObjects": [{"offset": 16}]},
+                       {"runtimeProbe": {"modifiedExecutableSha256": "different"}},
+                       {"objects": {"manyan.c.o": "changed"}}):
+            with self.subTest(change=change):
+                self.assertNotEqual(relink.relink_evidence(report | change)["reportSha256"], expected["reportSha256"])
+                with self.assertRaisesRegex(ValueError, "SPDX evidence"):
+                    relink.finish_replay(report | change, pins, {}, saved)
+                self.assertFalse(saved.exists())
+        with self.assertRaisesRegex(ValueError, "executable"):
+            relink.relink_evidence(report | {"objectOnlySha256": "different"})
+
     def prepare_replay(self):
         names = ["manyan.c", "manyan-std.c", "manyan.h", "manyan-std.h", "LICENSE"]
         for name in names + self.inputs[:2]:
@@ -196,8 +226,13 @@ class RelinkTests(unittest.TestCase):
 
         output = self.work / "saved" if save else None
         with patch.object(relink.subprocess, "run", side_effect=link):
-            return relink.replay_objects(self.work, sources, objects, ["cc"], {},
-                                         hashlib.sha256(b"exe").hexdigest(), output)
+            digest, verified = relink.replay_objects(self.work, sources, objects, ["cc"], {},
+                                                      hashlib.sha256(b"exe").hexdigest())
+        report = {"objectOnlySha256": digest, "executableSha256": digest, "objects": objects,
+                  "snapshot": "snapshot", "binutils": "version", "runtimeProbe": {},
+                  "selectedMembers": {}, "linkedText": [], "matchingObjects": []}
+        pins = {"executableSha256": digest, "snapshot": "snapshot", "relink": relink.relink_evidence(report)}
+        return relink.finish_replay(report, pins, verified, output)["objectOnlySha256"]
 
     def test_replay_links_only_the_two_objects_and_can_save_seven_verified_files(self):
         sources, objects = self.prepare_replay()
@@ -217,12 +252,12 @@ class RelinkTests(unittest.TestCase):
                                       (sources, objects | {"manyan.c.o": ""}),
                                       (sources | {"../extra": ""}, objects)]:
                 with self.assertRaises(ValueError):
-                    relink.replay_objects(self.work, altered, compiled, [], {}, "", self.work / "saved")
+                    relink.replay_objects(self.work, altered, compiled, [], {}, "")
             src = self.work / "manyan.c"
             src.rename(self.work / "alias")
             src.symlink_to("alias")
             with self.assertRaises(ValueError):
-                relink.replay_objects(self.work, sources, objects, [], {}, "", self.work / "saved")
+                relink.replay_objects(self.work, sources, objects, [], {}, "")
             run.assert_not_called()
         self.assertFalse((self.work / "saved").exists())
 

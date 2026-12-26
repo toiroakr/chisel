@@ -1251,6 +1251,8 @@ if __name__ == "__main__":
         (args.inputs / "sources").mkdir(parents=True, exist_ok=True)
     report = correlate(PINS[args.arch], args.inputs, args.fetch, args.calls)
     pins = Path(__file__).with_name("manyan-linux-runtime-evidence.json")
-    if runtime_evidence(report) != json.loads(pins.read_bytes())[args.arch]:
+    expected = json.loads(pins.read_bytes())[args.arch]
+    relink = expected.pop("relink")
+    if relink["objectOnlySha256"] != report["executableSha256"] or runtime_evidence(report) != expected:
         raise ValueError("Linux Manyan observation differs from the SPDX evidence")
     print(json.dumps(report, indent=2, sort_keys=True))
