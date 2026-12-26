@@ -864,6 +864,36 @@ comparison. Do not add the totals. Short constants and pooled strings
 can have other sources. Even an exact match cannot establish unique
 provenance, and the comparison excludes objects requiring relocation.
 
+### Relocated objects and zero-initialized storage
+
+Subtract the archive and member pairs in `linkedText` and `matchingObjects`
+from `selectedMembers` in the [reference reports](https://github.com/toiroakr/chisel/actions/runs/51995721072).
+On each target the same 22 members remain. [The check](../scripts/manyan_static_data.py)
+reads their nonempty object and TLS definitions and finds a unique
+output symbol with the same name, type and size. For TLS symbols, add the
+TLS segment base to the symbol value before looking up section bytes.
+
+Fifteen members contain 4,120 distinct file-backed bytes per target,
+including 24 bytes of initialized TLS. For each absolute 64-bit relocation,
+check the output pointer against the resolved symbol plus addend (89 slots),
+the object at a section offset (6 slots), or the pointed-to read-only
+bytes (200 slots). The latter comparison includes the terminating zero
+of narrow and wide literals and allows the linker to pool equal strings.
+Compare every other byte directly to the archive member.
+
+Seven members have only zero-initialized objects. For these and the stream
+locks in `stdfiles.o`, check the symbol ranges in the zero-fill portions
+of the load or TLS segment. They add no file bytes to this count.
+
+The audit logs a separate digest of the symbol ranges, file-backed hashes
+and relocation positions and kinds. To reproduce it, use the library
+archives from the signed Ubuntu snapshot and the matching executable in
+the relink working directory. Call `manyan_static_data.inventory` with
+the architecture, working directory, relink report and the observer's
+`ar_members` reader. Serialize its result with sorted keys and compact
+JSON separators and hash the UTF-8 bytes with SHA-256. The comparison
+does not identify the historical inputs or establish source authorship.
+
 ### Additional libc inputs in the relink
 
 Both [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)
