@@ -39,6 +39,34 @@ that component gives SHA-256
 `bdf2fdca1ccb74e44156820679e9a29d9c046dc6e4f36ef663554bd67f23cea9`.
 The underlying archive selection is identical.
 
+## Data in the published WASM
+
+The attribution check reads `manyan.wasm` next to the supplied
+`manyan.mjs`. It checks both product hashes before comparing data.
+It builds the initial memory image by applying active segments in order
+to zero-filled memory, without executing the module. This handles gaps
+left by the optimizer inside a mapped range.
+
+For each SDK data contribution, the check looks up the archive member in
+the pinned SDK and identifies its data segment by name from the object's
+linking section. It compares that segment with the initial memory at the
+address from the map. The SHA-256 pin covers the ordered address, size and
+full archive/member/segment spelling of all 74 rows. Each line uses the
+map's hex digits, single spaces between fields and a final LF.
+
+| Range | Count | Bytes | Excluded 32-bit relocations |
+| --- | ---: | ---: | ---: |
+| `.rodata` | 35 | 26,270 | 16 |
+| `.data` | 8 | 452 | 16 |
+| `.bss` | 31 | 4,203 | 0 |
+
+The comparison covers 26,594 initialized bytes and checks that 4,203
+bytes of storage start at zero. Object `reloc.DATA` entries identify
+22 memory addresses and 10 table indices whose final values depend on
+linking. The 128 bytes at those positions are excluded. A match does
+not establish the origin of identical constants, stored bytes for zero
+initialization, retention of executable code or use after startup.
+
 ## SDK and actual object evidence
 
 Emscripten SDK 7.0.0 AMD64 image manifest

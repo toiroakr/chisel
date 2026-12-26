@@ -9,6 +9,8 @@ on:
       - "scripts/test_manyan_wasm_observation.py"
       - "scripts/verify-manyan-wasm-attribution.py"
       - "scripts/test_manyan_wasm_attribution.py"
+      - "scripts/manyan_wasm_data.py"
+      - "scripts/test_manyan_wasm_data.py"
       - "docs/audit/manyan-wasm-*.json"
       - "licenses/emscripten-7.0.0-manyan-wasm.txt"
   push:
@@ -19,6 +21,8 @@ on:
       - "scripts/test_manyan_wasm_observation.py"
       - "scripts/verify-manyan-wasm-attribution.py"
       - "scripts/test_manyan_wasm_attribution.py"
+      - "scripts/manyan_wasm_data.py"
+      - "scripts/test_manyan_wasm_data.py"
       - "docs/audit/manyan-wasm-*.json"
       - "licenses/emscripten-7.0.0-manyan-wasm.txt"
   workflow_dispatch:
