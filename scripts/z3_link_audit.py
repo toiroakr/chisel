@@ -1149,16 +1149,20 @@ def ryu_table(binary, sections, header, member, name, bits, count, label):
     if len(numbers) != count:
         raise RuntimeError("Unexpected Ryu table size: " + name)
     data = b"".join(int(n).to_bytes(bits // 8, "little") for n in numbers)
+    return labeled_table(binary, sections, member, name, label, data)
+
+
+def labeled_table(binary, sections, member, name, label, data):
     matches = [row for row in sections if row["member"] == f"c++:{member}.obj"
                and row["section"] == ".rdata$" + label]
     if len(matches) != 1:
-        raise RuntimeError("Missing or ambiguous Ryu section: " + name)
+        raise RuntimeError("Missing or ambiguous decimal section: " + name)
     row = matches[0]
     offset = row["offset"]
     if (row["labels"] != [[row["rva"], label]] or row["bytes"] != len(data) or
             offset is None or offset < 0 or binary[offset:offset + len(data)] != data or
             row["sha256"] != hashlib.sha256(data).hexdigest()):
-        raise RuntimeError("Ryu section differs from source: " + name)
+        raise RuntimeError("Decimal section differs from source: " + name)
     return {"name": name, **{key: row[key] for key in ("rva", "offset", "bytes", "sha256")}}
 
 
@@ -1212,6 +1216,67 @@ def match_detailed_powers(binary, sections, raw):
         raise RuntimeError("Detailed powers differ from charconv bytes")
     return {"name": "DETAILED_POWERS_OF_TEN", "rva": rva, "offset": offset,
             "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+CHARCONV_HEADERS = {
+    "libcxx/src/include/to_chars_floating_point.h": "16b3b4882654a6f0ef6a450bd158eb32720b8586f1cbcaafa06e84765bbda601",
+    "libcxx/libc/src/__support/str_to_float.h": "058070c59e29fcd69bbd6b658c5f69f9ef38ac6812b79efa786912b7059c4f36",
+    "libcxx/libc/src/__support/high_precision_decimal.h": "ebf69be6c3fa7366d58b8679db7c4d152f9d45da35d20041b79ba309708ba48f",
+}
+
+
+def precision_tables(header):
+    digits, = re.findall(rb"_Charconv_digits\[\] = \{([^}]+)\};", header)
+    alphabet = b"".join(re.findall(rb"'([0-9a-z])'", digits))
+    if alphabet != b"0123456789abcdefghijklmnopqrstuvwxyz":
+        raise RuntimeError("Unexpected charconv digits")
+    yield "_ZNSt3__16__itoa16_Charconv_digitsE", alphabet
+    for kind, bits, special, ordinary in (("f", 32, 63, 44), ("d", 64, 195, 314)):
+        for name, count in (("_Special_X_table", special), ("_Ordinary_X_table", ordinary)):
+            pattern = rf"constexpr uint{bits}_t {name}\[{count}\] = \{{([^}}]+)\}};"
+            body, = re.findall(pattern.encode(), header)
+            words = re.findall(rb"0x[0-9A-F]+", body)
+            if len(words) != count:
+                raise RuntimeError("Unexpected precision table length")
+            label = f"_ZNSt3__125_General_precision_tablesI{kind}E{len(name)}{name}E"
+            yield label, b"".join(int(word, 16).to_bytes(bits // 8, "little") for word in words)
+
+
+def shift_digits(str_to_float, decimal):
+    powers = bytes((10 ** i).bit_length() - 1 for i in range(19))
+    body, = re.findall(rb"POWERS_OF_TWO\[19\] = \{([^}]+)\};", str_to_float)
+    if bytes(map(int, re.findall(rb"\d+", body))) != powers:
+        raise RuntimeError("Unexpected powers of two")
+    entries = re.findall(rb'\{(\d+), "(\d*)"\}', decimal.split(b"LEFT_SHIFT_DIGIT_TABLE[] = {")[1].split(b"};")[0])
+    expected = [(b"0", b"")] + [(str(len(str(2 ** i))).encode(), str(5 ** i).encode()) for i in range(1, 61)]
+    if entries != expected:
+        raise RuntimeError("Unexpected high precision decimal digits")
+    return powers + b"".join(digits + b"\0" for _, digits in entries)
+
+
+def match_charconv(binary, sections, root):
+    header, floats, decimal = [decimal_source(root, path, pin) for path, pin in CHARCONV_HEADERS.items()]
+    tables = [labeled_table(binary, sections, "charconv", label, label, data)
+              for label, data in precision_tables(header)]
+    matches = [r for r in sections if r["member"] == "c++:charconv.obj" and r["section"] == ".rdata"]
+    if len(matches) != 1:
+        raise RuntimeError("Missing or ambiguous charconv data")
+    row = matches[0]
+    labels = row["labels"]
+    if len(labels) != 2 or labels[0][1] != DETAILED_LABEL or labels[1] != [labels[0][0] + 11136, NEXT_LABEL]:
+        raise RuntimeError("Unexpected charconv shift table labels")
+    rva = labels[1][0]
+    start = row["offset"]
+    delta = rva - row["rva"]
+    data = shift_digits(floats, decimal)
+    if (start is None or start < 0 or delta < 11136 or delta + len(data) > row["bytes"] or
+            start + row["bytes"] > len(binary) or
+            hashlib.sha256(binary[start:start + row["bytes"]]).hexdigest() != row["sha256"] or
+            binary[start + delta:start + delta + len(data)] != data):
+        raise RuntimeError("Unexpected charconv shift data")
+    tables.append({"name": "POWERS_OF_TWO and adjacent strings", "offset": start + delta, "rva": rva,
+                   "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    return {"sources": CHARCONV_HEADERS, "tables": tables}
 
 
 def match_decimal_tables(binary, sections, root, sources):
@@ -1417,6 +1482,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "mathErrors": match_math_errors(binary, data, root, pins["sources"], mapped),
         "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"], mapped, arch),
     }
+    write_json(out / "charconv-tables.json", match_charconv(binary, data, root))
     write_json(out / "observed-link.json", {
         **verify_runtime_matches(references, target["runtimeReferences"]),
         "runtimeDataSections": verify_runtime_data(data, target["runtimeDataSections"]),
