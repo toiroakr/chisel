@@ -2,7 +2,6 @@
 import datetime
 import importlib.util
 import json
-import re
 import tarfile
 from pathlib import Path
 
@@ -44,10 +43,7 @@ COMMENT_PINS = {
 }
 
 
-GRAPH_PINS = {
-    "x64": "ce0deceea6bb495c493e312391581ab95a00821669d29b117ce8e19e05d060bf",
-    "arm64": "ff900a34ae53eebfb91f80d69602607724a3033c040a52359a7c3660eaf1f3e6",
-}
+GRAPH_PINS = audit.GRAPH_PINS
 
 
 CACHE_PINS = {
@@ -96,30 +92,9 @@ def verify_cache_archive(path, summary, arch):
 
 
 def dependency_graph(deps, root, build_work, arch):
-    prefixes = {
-        f"{root}/": "zig/",
-        f"{build_work}/z3-z3-{sbom.BUILD.VERSION}/": "source/",
-        f"{build_work}/{arch}/build/": "generated/",
-    }
-    targets = {}
-    with deps.open(encoding="utf-8") as stream:
-        for line in stream:
-            if line == "\n":
-                continue
-            match = re.fullmatch(r"([^: ]+): #deps ([0-9]+), deps mtime [0-9]+ \(VALID\)\n", line)
-            if not match or match[1] in targets:
-                raise RuntimeError("Unexpected Ninja dependency target")
-            inputs = []
-            for _ in range(int(match[2])):
-                entry = stream.readline().removesuffix("\n")
-                for prefix, kind in prefixes.items():
-                    if entry.startswith("    " + prefix):
-                        inputs.append(kind + entry[len(prefix) + 4:])
-                        break
-                else:
-                    raise RuntimeError("Unexpected Ninja dependency path")
-            targets[match[1]] = audit.canonical_sha256(sorted(inputs))
-    return audit.canonical_sha256(targets)
+    roots = audit.dependency_roots(root, build_work / f"z3-z3-{sbom.BUILD.VERSION}", build_work / arch / "build")
+    return audit.canonical_sha256({name: audit.canonical_sha256(inputs)
+                                   for name, inputs in audit.ninja_dependencies(deps, roots)})
 
 
 def compare_headers(arch, root, summary, headers, comments, baseline):

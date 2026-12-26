@@ -1130,6 +1130,105 @@ def match_ryu_data(binary, sections, root):
     return {"source": source, "sourceSha256": RYU_HEADER_SHA256, "tables": tables}
 
 
+GRAPH_PINS = {
+    "x64": "ce0deceea6bb495c493e312391581ab95a00821669d29b117ce8e19e05d060bf",
+    "arm64": "ff900a34ae53eebfb91f80d69602607724a3033c040a52359a7c3660eaf1f3e6",
+}
+
+
+CONTROL_UNITS = {
+    "src/util/CMakeFiles/util.dir/debug.cpp.obj": "src/util/debug.cpp",
+    "src/util/CMakeFiles/util.dir/memory_manager.cpp.obj": "src/util/memory_manager.cpp",
+    "src/muz/base/CMakeFiles/muz.dir/dl_util.cpp.obj": "src/muz/base/dl_util.cpp",
+}
+REMOVED_HEADERS_SHA256 = "70272eec5804f39892fb1bc8a72cbda507a8cea52e5130f6dd5f95b860fdd13d"
+
+
+def dependency_roots(root, source, build):
+    return {f"{root}/": "zig/", f"{source}/": "source/", f"{build}/": "generated/"}
+
+
+def dependency_path(path, roots):
+    for prefix, kind in roots.items():
+        if path.startswith(prefix):
+            return kind + path[len(prefix):]
+    raise RuntimeError("Unexpected Ninja dependency path")
+
+
+def ninja_dependencies(deps, roots):
+    seen = set()
+    with deps.open(encoding="utf-8") as stream:
+        for line in stream:
+            if line == "\n":
+                continue
+            match = re.fullmatch(r"([^: ]+): #deps ([0-9]+), deps mtime [0-9]+ \(VALID\)\n", line)
+            if not match or match[1] in seen:
+                raise RuntimeError("Unexpected Ninja dependency target")
+            seen.add(match[1])
+            inputs = []
+            for _ in range(int(match[2])):
+                entry = stream.readline().removesuffix("\n")
+                if not entry.startswith("    "):
+                    raise RuntimeError("Unexpected Ninja dependency path")
+                inputs.append(dependency_path(entry[4:], roots))
+            yield match[1], sorted(inputs)
+
+
+def direct_dependencies(deps, roots, direct, arch):
+    graph, controls = {}, {}
+    for name, inputs in ninja_dependencies(deps, roots):
+        graph[name] = canonical_sha256(inputs)
+        if name in CONTROL_UNITS:
+            controls[name] = inputs
+    linked = [row["path"] for row in direct if Path(row["path"]).name != "crt2.obj"]
+    if sorted(linked) != sorted(graph):
+        raise RuntimeError("Ninja targets differ from linked objects")
+    if canonical_sha256(graph) != GRAPH_PINS[arch] or controls.keys() != CONTROL_UNITS.keys():
+        raise RuntimeError("Unexpected direct Z3 dependency graph")
+    return controls
+
+
+def check_control(baseline, depfile, roots, expected, actual):
+    if actual != expected:
+        raise RuntimeError("Reduced-header object differs from linked object")
+    fields = shlex.split(depfile.replace("\\\n", " "))
+    if not fields or fields[0] != "control:":
+        raise RuntimeError("Unexpected control dependency target")
+    current = [dependency_path(path, roots) for path in fields[1:]]
+    dropped = sorted(set(baseline) - set(current))
+    if (sorted(current + dropped) != baseline or any(not path.startswith("zig/") for path in dropped)
+            or canonical_sha256([path[4:] for path in dropped]) != REMOVED_HEADERS_SHA256):
+        raise RuntimeError("Unexpected reduced-header dependency delta")
+    return [path[4:] for path in dropped]
+
+
+def verify_direct_control(builder, root, work, out, arch):
+    source = work / f"z3-z3-{builder.VERSION}"
+    build = work / arch / "build"
+    roots = dependency_roots(root, source, build)
+    direct = json.loads((out / "observed-link.json").read_bytes())["directObjects"]
+    controls = direct_dependencies(out / "ninja-deps.txt", roots, direct, arch)
+    hashes = {row["path"]: row["sha256"] for row in direct}
+    flags = ["-D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR", "-D_EXTERNAL_RELEASE", "-D_MP_INTERNAL", "-D_WINDOWS",
+             f"-I{build}/src", f"-I{source}/src", "-O3", "-DNDEBUG", "-g0", f"-ffile-prefix-map={source}=/z3-source",
+             f"-ffile-prefix-map={build}=/z3-build", "-std=gnu++20", "-fvisibility=hidden", "-fvisibility-inlines-hidden"]
+    if arch == "x64":
+        flags.extend(["-mfpmath=sse", "-msse", "-msse2"])
+    control = work / arch / "header-control"
+    control.mkdir()
+    env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(control / "global"), ZIG_LOCAL_CACHE_DIR=str(control / "local"))
+    results = {}
+    for target, unit in CONTROL_UNITS.items():
+        obj = control / Path(target).name
+        dep = obj.with_suffix(".d")
+        subprocess.run([str(work / arch / "cxx"), *flags, "-DWIN32_LEAN_AND_MEAN=1",
+                        "-MD", "-MT", "control", "-MF", str(dep), "-o", str(obj), "-c", str(source / unit)],
+                       cwd=build, env=env, check=True)
+        removed = check_control(controls[target], dep.read_text(), roots, hashes[target], digest(obj))
+        results[target] = {"sha256": hashes[target], "removed": removed}
+    write_json(out / "direct-header-control.json", {"arch": arch, "objects": results, "graph": GRAPH_PINS[arch]})
+
+
 def verify_source_objects(direct, expected):
     objects = [row for row in direct if Path(row["path"]).name != "crt2.obj"]
     observed = {"count": len(objects), "sha256": canonical_sha256(objects)}
@@ -1303,6 +1402,7 @@ def main():
     write_json(out / "msxml-pattern-observation.json", msxml)
     if msxml["guidMatches"] or msxml["mapWrapperSubstringMatches"]:
         raise RuntimeError("MSXML pattern observation changed; review retained-code evidence")
+    verify_direct_control(builder, root, work, out, args.arch)
     print(f"{args.arch}: verified {len(verified)} reviewed source files")
     print(f"{args.arch}: exact binary and audited replay verified; {len(members)} selected member records, {len(headers)} observed headers")
 

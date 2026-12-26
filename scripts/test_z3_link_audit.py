@@ -91,6 +91,48 @@ class WidlInputs(unittest.TestCase):
             self.check([self.unit, self.row], [self.empty])
 
 
+class DirectHeaderControl(unittest.TestCase):
+    def test_ninja_requires_every_linked_object_and_its_reviewed_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deps = pathlib.Path(tmp) / "ninja-deps.txt"
+            unit = "src/util/CMakeFiles/util.dir/debug.cpp.obj"
+            row = f"{unit}: #deps 2, deps mtime 3 (VALID)\n    /source/src/util/debug.cpp\n    /zig/a.h\n"
+            other = "other.obj: #deps 1, deps mtime 2 (VALID)\n    /source/other.cpp\n"
+            direct = [{"path": name, "sha256": "a" * 64} for name in (unit, "other.obj", "crt2.obj")]
+            roots = {"/zig/": "zig/", "/source/": "source/"}
+            graph = {unit: ["source/src/util/debug.cpp", "zig/a.h"], "other.obj": ["source/other.cpp"]}
+            pin = audit.canonical_sha256({k: audit.canonical_sha256(v) for k, v in graph.items()})
+            with patch.dict(audit.GRAPH_PINS, x64=pin), patch.object(audit, "CONTROL_UNITS", {unit: "src/util/debug.cpp"}):
+                deps.write_text(row + other)
+                self.assertEqual(audit.direct_dependencies(deps, roots, direct, "x64"), {unit: graph[unit]})
+                for bad in (direct[1:], direct + direct[:1], direct + [{"path": "new.obj"}]):
+                    with self.assertRaisesRegex(RuntimeError, "linked objects"):
+                        audit.direct_dependencies(deps, roots, bad, "x64")
+                for bad in (row, row + other + other, row + other.replace("other.cpp", "new.cpp"),
+                            row.replace("/zig/a.h", "/other/a.h") + other):
+                    deps.write_text(bad)
+                    with self.assertRaises(RuntimeError):
+                        audit.direct_dependencies(deps, roots, direct, "x64")
+
+    def test_control_requires_exact_header_delta_and_object_bytes(self):
+        roots = {"/zig/": "zig/", "/source/": "source/"}
+        baseline = ["source/test.cpp", "zig/a.h", "zig/b.h"]
+        pin = audit.canonical_sha256(["a.h"])
+        with patch.object(audit, "REMOVED_HEADERS_SHA256", pin):
+            deps = "control: /source/test.cpp \\\n  /zig/b.h\n"
+            self.assertEqual(audit.check_control(baseline, deps, roots, "abc", "abc"), ["a.h"])
+            spaced = deps.replace("/zig/", r"/tools\ with\ spaces/zig/")
+            spaced_roots = {"/tools with spaces/zig/": "zig/", "/source/": "source/"}
+            self.assertEqual(audit.check_control(baseline, spaced, spaced_roots, "abc", "abc"), ["a.h"])
+            with self.assertRaisesRegex(RuntimeError, "object"):
+                audit.check_control(baseline, deps, roots, "abc", "abd")
+            for bad in (deps.replace("b.h", "a.h"), deps.replace("control:", "stale:"),
+                        deps + " /zig/b.h", deps + " /zig/new.h", deps + " /zig/a.h",
+                        deps.replace("/source/test.cpp", ""), deps.replace("/zig/", "/other/")):
+                with self.assertRaises(RuntimeError):
+                    audit.check_control(baseline, bad, roots, "abc", "abc")
+
+
 class ArchiveInventory(unittest.TestCase):
     def test_header_variants_share_every_other_object_including_duplicates(self):
         shared = [["libmingw32:misc.obj", 2, "a" * 64], ["libmingw32:misc.obj", 3, "b" * 64]]

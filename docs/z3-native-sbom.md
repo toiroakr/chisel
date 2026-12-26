@@ -915,6 +915,35 @@ archive payloads and both direct startup object hashes matched the
 hosted audit. This comparison does not cover the 904 direct Z3 C++
 objects or determine redistribution obligations.
 
+#### Rebuilding the direct Z3 inputs without generated headers
+
+The [main audit after #755](https://github.com/toiroakr/chisel/actions/runs/51927924554)
+has 904 direct C++ objects on each architecture. Three of them depend
+on the same 12 WIDL headers as the runtime sources. Their translation
+units are `src/util/debug.cpp`, `src/util/memory_manager.cpp` and
+`src/muz/base/dl_util.cpp`. The other 901 Ninja targets have no
+WIDL header in their recorded dependencies.
+
+The exact audit compares the complete Ninja target set with the direct
+link inputs, excluding the separately verified startup object. It checks
+each target's sorted dependencies against the same graph digests as
+the combined experiment. The path lists matched across the two builds
+even though the combined build changed header contents.
+
+After collecting the original evidence, the audit recompiles the three
+sources separately with `-DWIN32_LEAN_AND_MEAN=1` and fresh Zig caches.
+It requires each object to match its corresponding linked SHA-256 and
+checks the compiler dependency file against the original Ninja list.
+Each compilation removes the same 64 Zig library paths, including all
+12 generated headers, and adds none. The sorted list of removed paths
+relative to the Zig library root has compact JSON SHA-256
+`70272eec5804f39892fb1bc8a72cbda507a8cea52e5130f6dd5f95b860fdd13d`.
+
+A successful exact audit includes `direct-header-control.json` with
+the graph digest, object hashes and removed paths. This comparison
+covers those object bytes for the pinned builds. It leaves the
+production compiler flags and redistribution review unchanged.
+
 ### Tracing the Windows Imaging Component decoder identifier
 
 The MinGW archive build also compiles `libsrc/windowscodecs.c`. Its
