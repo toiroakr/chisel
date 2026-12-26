@@ -148,6 +148,34 @@ class RelinkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             relink.checked_text(rows + [{"address": 11, "bytes": 1}], {})
 
+    def test_substitute_one_byte_in_only_the_verified_member(self):
+        table = bytes(range(92))
+        member = b"ELF" + table
+        archive = b"ar" + member
+        sha = hashlib.sha256(member).hexdigest()
+        changed, offset = relink.changed_libc(archive, member, sha, table)
+        self.assertEqual(offset, 85)
+        self.assertEqual(changed, archive[:85] + b"Q" + archive[86:])
+        for lib, obj, digest, block in [(archive * 2, member, sha, table), (archive, member, "", table),
+                                        (archive, member, sha, table[1:]), (archive, member, sha, table[::-1])]:
+            with self.assertRaises(ValueError):
+                relink.changed_libc(lib, obj, digest, block)
+
+    def test_modified_link_must_change_only_the_probe_byte_and_build_id(self):
+        binary = bytes(range(128))
+        changed = bytearray(binary)
+        changed[92] ^= 1
+        changed[16:36] = b"x" * 20
+        relink.verify_probe(binary, changed, 92, 16)
+        for data in (binary, changed[:-1], changed[:92] + binary[92:], binary[:36] + changed[36:]):
+            with self.assertRaises(ValueError):
+                relink.verify_probe(binary, data, 92, 16)
+        for index in (0, 15, 36, 91, 92, 93, 127):
+            bad = changed.copy()
+            bad[index] ^= 2
+            with self.assertRaises(ValueError):
+                relink.verify_probe(binary, bad, 92, 16)
+
     def prepare_replay(self):
         names = ["manyan.c", "manyan-std.c", "manyan.h", "manyan-std.h", "LICENSE"]
         for name in names + self.inputs[:2]:
