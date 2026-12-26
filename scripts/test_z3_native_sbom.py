@@ -54,7 +54,7 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "0de67543e06643eafefc4e86dd61bd718c5f3e1095b2b91a28a357411435db6f",
+            "licenses/zig-windows-runtime.txt": "d26892806c4b9f76709b0c9895ac2c08667b4241ce9bfb76678ac29241d71926",
         }
 
     def test_exact_audited_notice_pins(self):
@@ -140,6 +140,25 @@ class NativeSBOM(unittest.TestCase):
              *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
              *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
         )
+
+    def test_decimal_table_source_credits_on_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        pins = json.loads((root / "scripts/z3-link-audit-pins.json").read_bytes())
+        for arch in ("arm64", "x64"):
+            matches = pins["architectures"][arch]["runtimeDataMatches"]["libcxxDecimalTables"]
+            table, = [row for row in matches if row["name"] == "DETAILED_POWERS_OF_TEN"]
+            self.assertEqual(table["sha256"], "3f7be0defb24b49fe3018d816f7ea9aa84b406be6b25788b19dd9c41660fed20")
+        runtime = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        for name, copyright_line, checksum in (
+            (b"Go 1.16", b"Copyright 2020 The Go Authors. All rights reserved.",
+             "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"),
+            (b"Wuffs", b"Copyright 2020 The Wuffs Authors.",
+             "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"),
+        ):
+            before, rest = runtime.split(b"--- BEGIN " + name + b" LICENSE ---\n")
+            self.assertTrue(before.endswith(copyright_line + b"\n\n"))
+            text, _ = rest.split(b"--- END " + name + b" LICENSE ---\n")
+            self.assertEqual(hashlib.sha256(text).hexdigest(), checksum)
 
     def test_exp2_table_notice_for_both_architectures(self):
         root = pathlib.Path(__file__).resolve().parents[1]
