@@ -276,6 +276,33 @@ class DataTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "included implementation"):
                 audit.check_included_sources({k: v for k, v in files.items() if k != name})
 
+    def test_quoted_implementation_requires_its_sibling_or_reviewed_exception(self):
+        for wrapper, name, target in (
+            ("malloc/malloc.c", "arena.c", "malloc/arena.c"),
+            ("sysdeps/aarch64/stpcpy.S", "strcpy.S", "sysdeps/aarch64/strcpy.S"),
+            ("intl/dcigettext.c", "tsearch.c", "misc/tsearch.c"),
+        ):
+            with self.subTest(wrapper=wrapper):
+                files = {wrapper: f'#include "{name}"'.encode(), "other/" + name: b""}
+                with self.assertRaisesRegex(ValueError, "included implementation"):
+                    audit.check_included_sources(files)
+                audit.check_included_sources({**files, target: b""})
+
+    def test_loader_requires_each_reviewed_processor_source(self):
+        files = {"elf/dl-support.c": b"#include <dl-procinfo.c>"}
+        paths = ("sysdeps/unix/sysv/linux/aarch64/dl-procinfo.c",
+                 "sysdeps/x86_64/dl-procinfo.c", "sysdeps/x86/dl-procinfo.c")
+        files.update(dict.fromkeys(paths, b""))
+        audit.check_included_sources(files)
+        for path in paths:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, path):
+                audit.check_included_sources({k: v for k, v in files.items() if k != path})
+
+    def test_unreviewed_angle_include_cannot_borrow_another_wrappers_targets(self):
+        files = {"other.c": b"#include <__longjmp.S>", "sysdeps/x86_64/__longjmp.S": b""}
+        with self.assertRaisesRegex(ValueError, "included implementation"):
+            audit.check_included_sources(files)
+
     def test_explicit_implementation_paths_cannot_be_replaced_by_namesakes(self):
         cases = (
             ("sysdeps/aarch64/libc-tls.c", b"#include <csu/libc-tls.c>", "csu/libc-tls.c"),
