@@ -544,6 +544,13 @@ DATA_NOTICES = {
     )
 }
 
+ERROR_NOTICES = {
+    "glibc-2.39/" + name for name in (
+        "include/array_length.h", "intl/libintl.h", "stdio-common/err_map.h",
+        "stdio-common/errlist-data-gen.c",
+    )
+}
+
 LIBM_NOTICES = {
     "glibc-2.39/" + path for path in (
         "math/w_exp_template.c", "math/w_lgamma_template.c", "math/w_log_template.c",
@@ -569,7 +576,7 @@ def fdlibm_notice(path, data):
     return header
 
 
-GLIBC_SINGLE_NOTICES = DATA_NOTICES | LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = ERROR_NOTICES | DATA_NOTICES | LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -1208,14 +1215,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 467:
+            if debian is None or len(originals) != 471:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 513 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 517 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

@@ -97,6 +97,16 @@ class DataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "fdlibm"):
                     audit.fdlibm_notice(name, source[:source.rindex(b"*/", 0, len(header))])
 
+    def test_error_table_generator_and_headers_have_separate_credits(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in ("stdio-common/errlist-data-gen.c", "stdio-common/err_map.h",
+                     "include/array_length.h", "intl/libintl.h"):
+            path = "glibc-2.39/" + name
+            self.assertIn(path, audit.GLIBC_SINGLE_NOTICES, name)
+            self.assertEqual(corpus.count(f"===== {path} =====\n".encode()), 1, name)
+        header = corpus.split(b"===== glibc-2.39/intl/libintl.h =====\n")[1].split(b"\n=====", 1)[0]
+        self.assertIn(b"libgettext.h in the GNU gettext package", header)
+
     def test_data_objects_preserve_locale_categories_and_the_stream_exception(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         self.assertEqual(len(audit.DATA_NOTICES), 30)
