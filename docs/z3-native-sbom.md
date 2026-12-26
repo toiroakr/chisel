@@ -874,6 +874,47 @@ The source path mapping gives
 `ffd319e5b183c13307d1fd3458fa837f191043d1fbe4c75e96d3715910e08321`.
 Neither cache membership nor a matching attribution identifies retained code.
 
+#### Reproducing the full header set
+
+Build WIDL 10.4 as in the MSXML procedure. Use the 129 source paths
+above from 38c8142f, plus `include/winapifamily.h`, `crt/_mingw_mac.h`,
+`crt/_mingw_secapi.h`, `crt/vadefs.h` and the configured `crt/_mingw.h`
+from that same snapshot. The 134-file input mapping has digest
+`ff0d0191653aaa5e6bd43ef99de24f5e37e2c23ef67fd8b76246adbb9ed450a8`.
+Run the MSXML command with the output basename and IDL from each
+header's first line. Keep all reference headers outside the search path.
+All 108 outputs matched the Zig files, totaling 17,425,005 bytes.
+Omitting `winapifamily.h` prevented 14 outputs. The five extra opening
+notices appear in the [Z3 supplement](../licenses/zig-0.15.2-z3-header-notices.txt).
+
+#### Checking individual runtime inputs
+
+The exact link audit checks the generated header mapping above against
+the installed toolchain and the cache. To reproduce the second digest,
+start with the distinct sources in `mappedArchiveSources` and add
+`libc/mingw/crt/crtexe.c` for the direct startup object. Require a
+single-source record for each path (107 x64, 104 ARM64). Aggregate
+records can associate one file's dependencies with unrelated sources.
+For example, the aggregate for libc++ begins with `algorithm.cpp`,
+but that file's own record has no WIDL headers.
+
+Map each source to its sorted list of generated header paths from
+library prefix 1. Require repeated records to agree, then omit empty
+lists. The same 15 paths use the same 12 headers on both architectures.
+The sorted compact JSON digest is
+`ea13902f3d4bc46d65e34254680698931f2405f010c967941a9efbd758e32eec`.
+The [#755 audit](https://github.com/toiroakr/chisel/actions/runs/51924652248)
+provides both exact cache archives.
+
+In a local control, defining `WIN32_LEAN_AND_MEAN` for those 15 sources
+removed all 12 generated headers from their individual records.
+`Unwind-seh.cpp` needed an explicit `ntdef.h` after `ntstatus.h` for
+`NTSTATUS`. I rebuilt the static runtime with an iostream driver and
+fresh caches for both targets. All 108 x64 and 105 ARM64 selected
+archive payloads and both direct startup object hashes matched the
+hosted audit. This comparison does not cover the 904 direct Z3 C++
+objects or determine redistribution obligations.
+
 ### Tracing the Windows Imaging Component decoder identifier
 
 The MinGW archive build also compiles `libsrc/windowscodecs.c`. Its
