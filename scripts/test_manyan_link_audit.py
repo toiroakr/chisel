@@ -610,6 +610,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "verify_math_tables") as math,
+                      patch.object(audit, "verify_initenv") as initenv,
                       patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
                     if replay != b"original":
                         with self.assertRaisesRegex(RuntimeError, "relink differs"):
@@ -623,6 +624,7 @@ class LinkAuditTests(unittest.TestCase):
                     inventory.assert_called_once_with(trace.decode(), "x64", root / "lib")
                     notice.assert_called_once_with(root / "lib")
                     math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
+                    initenv.assert_called_once_with(b"original", "x64", link_map.decode())
                     rows.assert_called_once_with(b"original", b"table", {})
                     source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)

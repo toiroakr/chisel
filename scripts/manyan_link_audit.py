@@ -284,6 +284,47 @@ def verify_math_tables(root, arch, binary, map_text):
 MATH_HEADER_SHA256 = "78c02aba46623338ff401fc63bf7f9a0473e3dd7e204b43e0a8104d1b1957e9c"
 
 
+def verify_initenv(binary, arch, link_map):
+    accessor = "libmingw32:__p___initenv.obj"
+    storage = "libmingw32:__initenv.obj"
+    marker = re.compile(r"\s+libmingw32:(?:__p_)?__initenv\.obj\b")
+    rows = pe_runtime.map_rows(binary, arch, link_map, marker, {accessor, storage})
+    locate = pe_runtime.interval_locator(binary)
+    optional = struct.unpack_from("<I", binary, 60)[0] + 24
+    base = struct.unpack_from("<Q", binary, optional + 24)[0]
+
+    def label(member, symbol, section):
+        matches = [r for r in rows if r[0] == member and r[1] == symbol and r[3] == section]
+        if len(matches) != 1:
+            raise RuntimeError("Missing or ambiguous MinGW environment label: " + symbol)
+        return matches[0]
+
+    start = label(accessor, "__p___initenv", ".text")[5]
+    ref = label(accessor, ".refptr.__imp___initenv", ".rdata")[5]
+    slot = label(storage, "__imp___initenv", ".data")[5]
+    _, _, index, _, delta, local, offset = label(storage, "local__initenv", ".data")
+    size, _, raw_size = struct.unpack_from("<III", binary, optional + 240 + 40*(index-1) + 8)
+    if offset is not None or delta < raw_size or delta + 8 > size or (ref | slot | local) & 7:
+        raise RuntimeError("Invalid MinGW environment storage")
+    for source, target in ((ref, slot), (slot, local)):
+        if struct.unpack_from("<Q", binary, locate(source, 8))[0] != base + target:
+            raise RuntimeError("MinGW environment pointer differs from its mapped destination")
+    if arch == "x64":
+        displacement = ref - (start + 11)
+        if not -(1 << 31) <= displacement < (1 << 31):
+            raise RuntimeError("MinGW environment displacement out of range")
+        code = bytes.fromhex("554889e5488b05") + struct.pack("<i", displacement) + bytes.fromhex("488b005dc3")
+    else:
+        pages = (ref >> 12) - (start >> 12)
+        if start % 4 or not -(1 << 20) <= pages < (1 << 20):
+            raise RuntimeError("Invalid ARM64 environment reference")
+        page = 0x90000008 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
+        code = struct.pack("<IIII", page, 0xf9400108 | ((ref & 0xfff) << 7), 0xf9400100, 0xd65f03c0)
+    position = locate(start, len(code), True)
+    if binary[position:position + len(code)] != code:
+        raise RuntimeError("Unexpected MinGW environment accessor")
+
+
 def verify_source_data(root, arch, rows, binary):
     def source(member, path):
         item = INVENTORY["targets"][arch][f"libmingw32.lib({member})"]
@@ -427,6 +468,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     runtime_symbols = check_runtime_evidence(root, arch, map_text, notice_path.parent)
     binary = (work / original).read_bytes()
     verify_math_tables(root, arch, binary, map_text)
+    verify_initenv(binary, arch, map_text)
     gdtoa = INVENTORY["gdtoa"][arch]
     mingw_text = manyan_zig_text.observe_mingw(args, binary, arch, map_text, actual, gdtoa)
     if mingw_text != INVENTORY["mingwText"][arch]:
