@@ -1,4 +1,5 @@
 import importlib.util
+import struct
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -771,7 +772,36 @@ class StringAssemblyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.memory_functions(stem, rows)
 
-    def test_thunderx2_excludes_only_the_relocated_copy(self):
+    def test_thunderx2_replays_the_page_crossing_and_all_relative_table_entries(self):
+        code = bytearray(1748)
+        code[632:640] = bytes.fromhex("06000090 c6000091")
+        linked = code.copy()
+        linked[632:640] = bytes.fromhex("a6050090 c6400391")
+        offsets = [0x5a6f80 + 724 + 64 * i - (0x65b0d4 + 4 * i) for i in range(15)]
+        table = struct.pack("<16i", 0, *offsets)
+        changes = [(".text", 696, 275, ".rodata", 0), (".text", 700, 277, ".rodata", 0)]
+        changes += [(".rodata", 4 * i, 261, ".text", 660 + 64 * i) for i in range(1, 16)]
+        self.assertEqual(audit.replay_thunderx2(code, changes[::-1]), (linked, table))
+        for entry in changes:
+            missing = [r for r in changes if r != entry]
+            for bad in (missing, changes + [entry], missing + [(*entry[:-1], entry[-1] + 4)],
+                        missing + [(*entry[:2], 283, *entry[3:])]):
+                with self.subTest(entry=entry), self.assertRaises(ValueError):
+                    audit.replay_thunderx2(code, bad)
+        for offset in (632, 636):
+            bad = code.copy()
+            bad[offset] ^= 1
+            with self.assertRaises(ValueError):
+                audit.replay_thunderx2(bad, changes)
+
+    def test_thunderx2_requires_one_relocated_member_from_libc(self):
+        member = ("libc.a", "memcpy_thunderx2.o", None, b"", True)
+        for rows in ([], [member, member], [("libm.a", *member[1:])], [(*member[:-1], False)],
+                     [(member[0], "memcpy_generic.o", *member[2:])]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                audit.verify_thunderx2(b"", {audit.THUNDERX2_COPY: rows}, {})
+
+    def test_thunderx2_routes_only_the_relocated_copy_to_separate_verification(self):
         move = ("STT_FUNC", "__memmove_thunderx2", 32), None, b"m" * 32, False
         copy = ("STT_FUNC", "__memcpy_thunderx2", 1748), None, b"c" * 1748, True
         self.assertEqual(audit.memory_functions("memcpy_thunderx2", [move, copy]),

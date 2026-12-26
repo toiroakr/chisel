@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
 from elftools.elf.constants import P_FLAGS, SH_FLAGS
 from elftools.elf.elffile import ELFFile
+from elftools.elf.enums import ENUM_RELOC_TYPE_AARCH64
 from elftools.elf.relocation import RelocationSection
 
 from manyan_calls import observations
@@ -281,6 +282,7 @@ def correlate(spec, inputs, fetch, calls=None):
     check_additional_members(records["records"], spec["machine"])
     if spec["machine"] == "EM_AARCH64":
         check_syscall_branches(records["records"], executable)
+        verify_thunderx2(executable, members, objects_by_function)
     check_tls_members(records["tlsRecords"], GLIBC_SINGLE_NOTICES | LEADING_COMMENTS.keys())
     if calls is not None:
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
@@ -1219,10 +1221,95 @@ def check_string_code(stem, symbol, code, matches):
         raise ValueError(f"Reassembled {symbol} differs from the matched function")
 
 
+THUNDERX2_COPY = ("STT_FUNC", "__memcpy_thunderx2", 1748)
+THUNDERX2_ADDRESS = 0x5a6fc0
+THUNDERX2_TABLE = 0x65b0d0
+
+
+def replay_thunderx2(code, changes):
+    kinds = ENUM_RELOC_TYPE_AARCH64
+    expected = [
+        (".text", 696, kinds["R_AARCH64_ADR_PREL_PG_HI21"], ".rodata", 0),
+        (".text", 700, kinds["R_AARCH64_ADD_ABS_LO12_NC"], ".rodata", 0),
+    ]
+    expected.extend((".rodata", 4 * (i + 1), kinds["R_AARCH64_PREL32"], ".text", 724 + 64 * i)
+                    for i in range(15))
+    if sorted(changes) != sorted(expected) or len(code) != THUNDERX2_COPY[2]:
+        raise ValueError("Unexpected ThunderX2 relocation layout")
+    adrp, add = struct.unpack_from("<II", code, 632)
+    if (adrp, add) != (0x90000006, 0x910000c6):
+        raise ValueError("Unexpected ThunderX2 table reference")
+    page_delta = (THUNDERX2_TABLE >> 12) - ((THUNDERX2_ADDRESS + 632) >> 12)
+    linked = bytearray(code)
+    struct.pack_into("<II", linked, 632, adrp | (page_delta & 3) << 29 | (page_delta >> 2) << 5,
+                     add | (THUNDERX2_TABLE & 4095) << 10)
+    table = bytearray(64)
+    for section, offset, _, _, addend in changes:
+        if section == ".rodata":
+            target = THUNDERX2_ADDRESS - 64 + addend
+            struct.pack_into("<i", table, offset, target - (THUNDERX2_TABLE + offset))
+    return bytes(linked), bytes(table)
+
+
+def thunderx2_input(data):
+    elf = ELFFile(io.BytesIO(data))
+    if (elf["e_type"], elf["e_machine"], elf.elfclass, elf.little_endian) != ("ET_REL", "EM_AARCH64", 64, True):
+        raise ValueError("Unexpected ThunderX2 object")
+    sections = list(elf.iter_sections())
+    [text] = [s for s in sections if s.name == ".text"]
+    [rodata] = [s for s in sections if s.name == ".rodata"]
+    [symbol] = elf.get_section_by_name(".symtab").get_symbol_by_name(THUNDERX2_COPY[1]) or []
+    if (not readonly(rodata, None) or rodata.data() != bytes(64)
+            or text["sh_type"] != "SHT_PROGBITS" or text["sh_flags"] != 6 or text["sh_size"] != 1812
+            or symbol["st_shndx"] != elf.get_section_index(".text")
+            or (symbol["st_info"]["type"], symbol["st_value"], symbol["st_size"]) != ("STT_FUNC", 64, 1748)):
+        raise ValueError("Unexpected ThunderX2 sections")
+    changes = []
+    for section in sections:
+        if not isinstance(section, RelocationSection):
+            continue
+        name = sections[section["sh_info"]].name
+        if name not in (".text", ".rodata"):
+            continue
+        syms = elf.get_section(section["sh_link"])
+        for row in section.iter_relocations():
+            target = syms.get_symbol(row["r_info_sym"])
+            if (not row.is_RELA() or not isinstance(target["st_shndx"], int)
+                    or target["st_info"]["type"] != "STT_SECTION"
+                    or target["st_info"]["bind"] != "STB_LOCAL" or target["st_value"] != 0):
+                raise ValueError("Unexpected ThunderX2 relocation target")
+            changes.append((name, row["r_offset"], row["r_info_type"],
+                            sections[target["st_shndx"]].name, row["r_addend"]))
+    code = text.data()[64:]
+    if digest(code) != "8a5f96f41326ea21e3f921882d04e080272e0ba95f8f634f56b27e9d5bc74ff5":
+        raise ValueError("Unexpected ThunderX2 copy bytes")
+    return replay_thunderx2(code, changes)
+
+
+def verify_thunderx2(executable, members, objects):
+    [(library, member, _, _, relocated)] = members[THUNDERX2_COPY]
+    if (library, member, relocated) != ("libc.a", "memcpy_thunderx2.o", True):
+        raise ValueError("Unexpected ThunderX2 archive member")
+    code, table = thunderx2_input(objects[THUNDERX2_COPY])
+    elf = ELFFile(io.BytesIO(executable))
+    [symbol] = elf.get_section_by_name(".symtab").get_symbol_by_name(THUNDERX2_COPY[1]) or []
+    text = elf.get_section_by_name(".text")
+    rodata = elf.get_section_by_name(".rodata")
+    start = THUNDERX2_ADDRESS - text["sh_addr"]
+    offset = THUNDERX2_TABLE - rodata["sh_addr"]
+    if (symbol["st_shndx"] != elf.get_section_index(".text") or text["sh_flags"] != 6
+            or symbol["st_value"] != THUNDERX2_ADDRESS
+            or (symbol["st_info"]["type"], symbol.name, symbol["st_size"]) != THUNDERX2_COPY
+            or start < 0 or text.data()[start:start + len(code)] != code
+            or not readonly(rodata, list(elf.iter_segments())) or offset < 0
+            or rodata.data()[offset:offset + len(table)] != table):
+        raise ValueError("ThunderX2 copy or jump table differs from the executable")
+
+
 def memory_functions(stem, rows):
     functions = {}
     exclusions = {
-        "memcpy_thunderx2": ("STT_FUNC", "__memcpy_thunderx2", 1748, True),
+        "memcpy_thunderx2": (*THUNDERX2_COPY, True),
         "dl-tlsdesc": ("STT_FUNC", "_dl_tlsdesc_return", 12, False),
     }
     excluded = False
@@ -1253,7 +1340,10 @@ def verify_memory_assembly(directory, sources, matches):
              "-c", root / unit, "-o", "memory.o"],
             cwd=directory, check=True, timeout=30,
         )
-        rows = symbols((directory / "memory.o").read_bytes(), "EM_AARCH64", True)
+        data = (directory / "memory.o").read_bytes()
+        if stem == "memcpy_thunderx2":
+            thunderx2_input(data)
+        rows = symbols(data, "EM_AARCH64", True)
         for symbol, code in memory_functions(stem, rows).items():
             check_string_code(stem, symbol, code, matches)
 
