@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.28
+
+### Patch Changes
+
+- 17148c6: Preserve individual math source notices alongside the Windows Manyan executable. Existing verified caches can install the additional file offline.
+
 ## 0.9.27
 
 ### Patch Changes
