@@ -608,8 +608,19 @@ through `__gcc_personality_v0` and `base_of_encoded_value`. This object
 is separate from the glibc thread cancellation routines in `unwind.o`.
 The supplement includes the upstream comments in `libgcc/unwind-c.c`,
 `libgcc/unwind-pe.h` and `libgcc/unwind-generic.h`. The last is a candidate
-for the included `unwind.h`. The glibc patch replay does not cover GCC
-configuration or patches.
+for the included `unwind.h`.
+
+I compared unified diff headers in both GCC packaging archives. The only
+match for these three filenames was `debian/patches/cross-fixes.diff`,
+identical in both snapshots. To check it separately from the automated
+glibc patch replay, copy the verified upstream header to
+`src/libgcc/unwind-generic.h` in a temporary directory and run
+`git apply --include=src/libgcc/unwind-generic.h cross-fixes.diff` there.
+The result has SHA-256
+`108a84e58e7212d5e66cc9b4c5df894fa2c055d7b03f2a73f536792df9e803ae`.
+The diff adds a guard for `inhibit_libc` within the IA-64 conditional
+and preserves the leading notice. This does not establish which patches
+or configuration the original GCC build used.
 
 ### ARM64 software floating-point comparisons
 
