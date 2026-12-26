@@ -18,6 +18,7 @@ from elftools.elf.relocation import RelocationSection
 
 from manyan_calls import observations
 from manyan_startup import STARTUP, verify_startup
+from manyan_unwind import verify_unwind
 
 
 PINS = {
@@ -262,6 +263,8 @@ def correlate(spec, inputs, fetch, calls=None):
             if library in inventory:
                 raise ValueError(f"Duplicate library {library}")
             inventory[library] = digest(archive)
+            if library == "libgcc_eh.a":
+                verify_unwind(executable, ar_members(archive))
             for member, object_bytes in ar_members(archive):
                 if not object_bytes.startswith(b"\x7fELF"):
                     continue

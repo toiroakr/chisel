@@ -716,6 +716,51 @@ The diff adds a guard for `inhibit_libc` within the IA-64 conditional
 and preserves the leading notice. This does not establish which patches
 or configuration the original GCC build used.
 
+### Replaying the GCC exception handling sections
+
+The [unwind comparison](../scripts/manyan_unwind.py) reads three members
+of each pinned Ubuntu `libgcc_eh.a`: `unwind-dw2.o`, `unwind-dw2-fde-dip.o`
+and `unwind-c.o`. The comparison includes cold and exit code where present.
+It uses the section addresses from the [initial comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8075503605).
+Each code or zero-initialized section needs at least one symbol whose name,
+type and size identify a single definition in the executable. For repeated
+names the symbol offset must identify exactly one matching address.
+
+| Target | Code sections | Code bytes | Code relocations | Table relocations |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 7 | 29,876 | 284 | 251 |
+| ARM64 | 4 | 26,956 | 213 | 0 |
+
+The check starts from the archive bytes. It applies the relocations at
+the reviewed addresses and compares the complete result with the
+executable. The x64 comparison includes the two relaxed loads of
+`__pthread_key_create` and the relative entries in the read-only tables.
+On ARM64 the comparison reconstructs page addresses and scaled offsets.
+Calls to the two undefined weak condition-variable functions resolve
+to address zero on x64 and become no-ops on ARM64. For indirect functions
+the check follows each selected PLT stub to its resolver relocation.
+It does not predict which implementation a resolver will select at run time.
+
+The second slot of the executable's `.fini_array` points to
+`release_registered_frames`. The relocation in `unwind-dw2-fde-dip.o`
+selects offset 208 in `.text.exit` on x64 and offset 260 on ARM64. The
+first slot belongs to the separate startup comparison.
+
+For `.eh_frame`, the three objects use the same common information entry
+as the start of the executable's section. The check resolves the initial
+address of each frame from its section relocation and compares the range
+length and the rest of the record with the linked entry. This covers
+96 records on x64 and 68 on ARM64. Four records differ in length by
+exactly four trailing zero bytes. Compared with the archive, the linked
+record at `0x625010` is longer. Those at `0x405785`, `0x627630` and
+`0x6281e4` are shorter. No other padding changes are accepted.
+
+The zero-initialized storage comparison checks symbol placement and size.
+It contributes no file bytes. These checks run before the existing report
+is written and preserve its format and signed digest. They do not identify
+the historical linker invocation, determine which source exceptions apply
+or establish a procedure for relinking the distributed executable.
+
 ### Headers for exception handling and startup
 
 The supplement preserves 13 more GCC 13.3.0 source comments for both
