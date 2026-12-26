@@ -173,7 +173,9 @@ conservatively for the Windows Z3 binary distribution:
   the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
   notices identified by scanning the union of both build-cache inventories.
   The file also preserves the [earlier musl math notices](../docs/z3-native-sbom.md#earlier-exp2-table)
-  for the `exp2` table and related comparison sources.
+  for the `exp2` table and related comparison sources. The
+  [decimal conversion references](../docs/z3-native-sbom.md#decimal-conversion-references)
+  include the Go 1.16 and Wuffs credits cited by LLVM libc.
 
 The cache also contains Wine-derived LGPL-tagged interface headers used by
 six GUID/property-key compilation units. The exact candidates were checked

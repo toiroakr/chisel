@@ -502,6 +502,26 @@ to `POWERS_OF_TWO` in each PE. This tests table values and placement.
 It cannot identify the generator used for a build or establish which
 implementation code survived the link.
 
+### Decimal conversion references
+
+The [LLVM parser](https://github.com/ziglang/zig/blob/e4cbd752c8c05f131051f8c873cff7823177d7d3/lib/libcxx/libc/src/__support/str_to_float.h#L81-L88)
+cites Nigel Tao's Go implementation. In the [Go 1.16 branch snapshot](https://github.com/golang/go/blob/7de0c90a1771146bcba5663fb257c52acffe6161/src/strconv/eisel_lemire.go#L169-L884),
+all 696 pairs in `detailedPowersOfTen` match the LLVM table and the two
+candidate executables. Encoding each low and high word as a little-endian
+64-bit integer gives 11,136 bytes with SHA-256
+`3f7be0defb24b49fe3018d816f7ea9aa84b406be6b25788b19dd9c41660fed20`.
+
+The [generator cited by Go](https://github.com/google/wuffs/blob/ba3818cb6b473a2ed0b38ecfc07dbbd3a97e8ae7/script/print-mpb-powers-of-10.go)
+differs from the version cited by LLVM only in a Go build directive.
+Both use the shorter range above. Running the LLVM reference with only
+the count and loop bounds extended to −348 through 347 reproduces the
+full table. This does not identify which version was used historically.
+
+The [runtime supplement](../licenses/zig-windows-runtime.txt) preserves
+the original Go file credit and Go 1.16 license separately from the newer
+Go license for Zig math ports. It also carries the Wuffs generator credit
+and the license common to both revisions.
+
 ### MinGW data compared with source
 
 The exact replay compares six ranges against three files from the pinned
