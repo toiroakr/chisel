@@ -152,6 +152,29 @@ local definitions alongside the external imports. It cannot identify
 the exact header revision, assign function sizes or establish which
 license exceptions apply. The tag count is a literal substring search.
 
+For each distinct address, `localStdSymbols.functionStarts` also
+checks that the address is a function start in the file-backed executable
+first section. The reader decodes the unsigned deltas in
+`LC_FUNCTION_STARTS` from the base of `__TEXT`. It hashes each selected
+interval up to the next start in the full table or the end of `__text`.
+Aliases contribute once. Intervals can include padding and are not
+exact function sizes or a total for all libc++ code.
+
+| Architecture | All function starts | Bytes in selected intervals |
+| --- | ---: | ---: |
+| arm64 | 61,120 | 1,437,792 |
+| x64 | 61,890 | 1,544,240 |
+
+To reproduce the interval digest, take function addresses from
+`dyld_info -function_starts "$binary"` and the section address, file
+offset and size from `otool -l "$binary"`. Intersect the starts with
+the addresses from `nm` above. For each match in ascending address
+order, read the interval at the section file offset plus the start
+address minus the section address. Hash the concatenated ASCII records
+with SHA-256. Each record has the 16-digit lowercase hexadecimal address,
+decimal byte length and lowercase SHA-256 of the interval, separated by
+single spaces and terminated by LF.
+
 ### Z3 chained imports
 
 The Z3 observations also record the import table in

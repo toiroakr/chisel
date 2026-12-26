@@ -163,7 +163,52 @@ function elfImports(buf, arch) {
   return { format: "ELF64", libraries: sortedUnique(needed.map(i => cString(buf, base + i, stringSize - i))), loaders: interpreters };
 }
 
-function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
+function functionIntervals(buf, segment, starts, commandEnd, fixups, symtab, addresses) {
+  if (!segment || !starts) throw new Error("Missing Mach-O text or function starts");
+  const section = segment + 72;
+  const name = at => cString(buf, at, 16);
+  const base = U64(buf, segment + 24), size = U64(buf, segment + 48);
+  const text = buf.readUInt32LE(section + 48), end = text + U64(buf, section + 40);
+  if (name(segment + 8) !== "__TEXT" || name(section) !== "__text" || name(section + 16) !== "__TEXT" ||
+      buf.readUInt32LE(segment + 60) !== 5 || buf.readUInt32LE(section + 64) !== 0x80000400 ||
+      U64(buf, segment + 40) !== 0 || size !== U64(buf, segment + 32) || size > fixups[0] ||
+      text < commandEnd || end <= text || end > size || !Number.isSafeInteger(base + end) ||
+      U64(buf, section + 32) !== base + text) throw new Error("Unexpected Mach-O executable section");
+  const [offset, length] = starts;
+  bounded(buf, offset, length);
+  if (offset < fixups[0] + fixups[1] || offset + length > symtab) throw new Error("Invalid Mach-O function starts range");
+  const data = buf.subarray(offset, offset + length);
+  const digest = createHash("sha256");
+  let count = 0, matched = 0, intervalBytes = 0, previous = 0, at = 0;
+  function record(next) {
+    const address = (base + previous).toString(16).padStart(16, "0");
+    if (addresses.has(address)) {
+      matched++;
+      intervalBytes += next - previous;
+      digest.update(`${address} ${next - previous} ${hash(buf.subarray(previous, next))}\n`);
+    }
+  }
+  while (at < length && data[at] !== 0) {
+    let delta = 0, factor = 1, byte;
+    do {
+      if (at >= length || factor > end) throw new Error("Invalid Mach-O function start delta");
+      byte = data[at++];
+      delta += (byte & 127) * factor;
+      factor *= 128;
+    } while (byte & 128);
+    const next = previous + delta;
+    if (!byte || next < text || next >= end) throw new Error("Invalid Mach-O function start");
+    if (count) record(next);
+    previous = next;
+    count++;
+  }
+  if (!count || at === length || data.subarray(at).some(b => b !== 0)) throw new Error("Invalid Mach-O function starts terminator");
+  record(end);
+  if (matched !== addresses.size) throw new Error("Local std symbol is not a Mach-O function start");
+  return { count, intervalBytes, sha256: digest.digest("hex") };
+}
+
+function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups, segment, starts) {
   const flags = buf.readUInt32LE(24);
   if (!symtab || !dysymtab || (flags & 0x180) !== 0x80 || libraries.length > 253) {
     throw new Error("Expected two-level Mach-O symbol tables");
@@ -227,6 +272,7 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups) {
   }
   const data = buf.subarray(offset, offset + lengthFixups);
   const localStdSymbols = {
+    ...(addresses.size ? { functionStarts: functionIntervals(buf, segment, starts, commandEnd, fixups, start, addresses) } : {}),
     count: records.length,
     distinctAddresses: addresses.size,
     taggedNe190102: records.filter(row => row.includes("B8ne190102")).length,
@@ -274,13 +320,19 @@ function machoImports(buf, arch) {
   if (!count || count > size / 8) throw new Error("Invalid Mach-O load command count");
   const libraries = [], loaders = [];
   const dylib = new Set([0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023]);
-  let symtab, dysymtab, fixups;
+  let symtab, dysymtab, fixups, segment, starts;
   let at = 32;
   for (let i = 0; i < count; i++) {
     if (at + 8 > 32 + size) throw new Error("Truncated Mach-O load command");
     const command = buf.readUInt32LE(at), length = buf.readUInt32LE(at + 4);
     if (length < 8 || length % 8 !== 0 || length > 32 + size - at) throw new Error("Invalid Mach-O load command size");
-    if (command === 2) {
+    if (command === 0x19) {
+      if (length < 72 || length !== 72 + 80 * buf.readUInt32LE(at + 64)) throw new Error("Invalid Mach-O LC_SEGMENT_64");
+      if (!segment && length > 72) segment = at;
+    } else if (command === 0x26) {
+      if (starts || length !== 16) throw new Error("Invalid Mach-O LC_FUNCTION_STARTS");
+      starts = [buf.readUInt32LE(at + 8), buf.readUInt32LE(at + 12)];
+    } else if (command === 2) {
       if (symtab || length !== 24) throw new Error("Invalid Mach-O LC_SYMTAB");
       symtab = at;
     } else if (command === 0xb) {
@@ -299,7 +351,7 @@ function machoImports(buf, arch) {
     at += length;
   }
   if (at !== 32 + size || loaders.length > 1) throw new Error("Invalid Mach-O command table");
-  const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at, fixups);
+  const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at, fixups, segment, starts);
   return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders, ...symbols };
 }
 export function imports(binary, platform, arch) {
@@ -671,8 +723,12 @@ async function main() {
     if (platform === "darwin" && solver === "z3") {
       const expected = {
         arm64: { count: 5992, distinctAddresses: 5628, taggedNe190102: 1662,
+          functionStarts: { count: 61120, intervalBytes: 1437792,
+            sha256: "272abce5c4f6d656a41f38428a8d48ac45c416ed473e4c8cdfaed27d61cfdd76" },
           sha256: "2241ab4a8c1fc5d92882ad71b672da8cb9ca4f772cfc9da4248522101c2604ec" },
         x64: { count: 5988, distinctAddresses: 5745, taggedNe190102: 1662,
+          functionStarts: { count: 61890, intervalBytes: 1544240,
+            sha256: "ba43280ae4f2aa0968e0589e21ca63af742112db742ec7f6f8d652c0a29a4b1f" },
           sha256: "0f0b0216f6be15b23d806a2e1d7497979596a56505d2dd8ca093b04a709fb644" },
       };
       if (!isDeepStrictEqual(observed.localStdSymbols, expected[arch])) throw new Error("Unexpected Z3 local std symbols");

@@ -274,16 +274,59 @@ test("Mach-O local section-one std symbols preserve aliases and exclude unrelate
     binary.writeUInt32LE(names.length, dysymtab + 12);
     binary.writeUInt32LE(names.length, dysymtab + 16);
     binary.writeUInt32LE(count - 1, dysymtab + 24);
-    const buf = Buffer.concat([binary.subarray(0, start), records, binary.subarray(start), Buffer.from(names.join("\0") + "\0")]);
+    const segment = fixups, command = segment + 152, text = 0x1234;
+    const section = segment + 72, data = text + 16, starts = data + start - fixups;
+    const symbols = starts + 8;
+    const buf = Buffer.concat([binary.subarray(0, segment), Buffer.alloc(data - segment),
+      binary.subarray(fixups, start), Buffer.from([0xb4, 0x24, 8, 0, 0, 0, 0, 0]),
+      records, binary.subarray(start), Buffer.from(names.join("\0") + "\0")]);
+    buf.writeUInt32LE(buf.readUInt32LE(16) + 2, 16);
+    buf.writeUInt32LE(command + 16 - 32, 20);
+    buf.writeUInt32LE(symbols, symtab + 8);
+    buf.writeUInt32LE(symbols + count * 16, symtab + 16);
+    buf.writeUInt32LE(data, fixups - 8);
+    buf.writeUInt32LE(0x19, segment);
+    buf.writeUInt32LE(152, segment + 4);
+    buf.write("__TEXT", segment + 8);
+    buf.writeBigUInt64LE(0x100000000n, segment + 24);
+    buf.writeUInt32LE(data, segment + 32);
+    buf.writeUInt32LE(data, segment + 48);
+    buf.writeUInt32LE(5, segment + 60);
+    buf.writeUInt32LE(1, segment + 64);
+    buf.write("__text", section);
+    buf.write("__TEXT", section + 16);
+    buf.writeBigUInt64LE(0x100001234n, section + 32);
+    buf.writeUInt32LE(16, section + 40);
+    buf.writeUInt32LE(text, section + 48);
+    buf.writeUInt32LE(0x80000400, section + 64);
+    [0x26, 16, starts, 8].forEach((v, i) => buf.writeUInt32LE(v, command + i * 4));
     const observe = () => imports(buf, "darwin", arch).localStdSymbols;
+    const first = "0000000100001234 8 " + sha(Buffer.alloc(8)) + "\n";
+    const last = "000000010000123c 8 " + sha(Buffer.alloc(8)) + "\n";
     assert.deepEqual(observe(), { count: 2, distinctAddresses: 1, taggedNe190102: 1,
+      functionStarts: { count: 2, intervalBytes: 8, sha256: sha(first) },
       sha256: sha("__ZNKSt3__11bB8ne190102Ev 0000000100001234\n__ZNSt3__11aEv 0000000100001234\n") });
-    buf[start + 8]++;
+    buf[symbols + 8] += 8;
     assert.equal(observe().distinctAddresses, 2);
-    buf.writeUInt32LE(1, dysymtab + 8);
-    assert.throws(observe, /local symbol range/);
-    buf.writeUInt32LE(0, dysymtab + 8);
-    buf.writeUInt32LE(size, start);
+    assert.deepEqual(observe().functionStarts, { count: 2, intervalBytes: 16, sha256: sha(first + last) });
+    buf[text + 15]++;
+    assert.notEqual(observe().functionStarts.sha256, sha(first + last));
+    for (const [pos, value, error] of [
+      [symbols + 8, 0x35, /not a Mach-O function start/],
+      [section, 65, /executable section/], [section + 48, 1, /executable section/],
+      [segment + 60, 1, /executable section/], [segment + 64, 2, /LC_SEGMENT_64/],
+      [command, 0, /Missing Mach-O/], [command + 8, 0, /function starts range/],
+      [command + 12, 2, /terminator/], [starts + 7, 1, /terminator/],
+      [starts + 1, 0, /function start/], [starts + 2, 16, /function start/],
+      [starts + 2, 128, /function start/], [starts + 1, 255, /delta/],
+      [dysymtab + 8, 1, /local symbol range/],
+    ]) {
+      const saved = buf[pos];
+      buf[pos] = value;
+      assert.throws(observe, error);
+      buf[pos] = saved;
+    }
+    buf.writeUInt32LE(size, symbols);
     assert.throws(observe, /name offset/);
   }
 });
