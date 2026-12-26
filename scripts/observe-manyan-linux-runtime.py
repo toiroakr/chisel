@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import struct
 import subprocess
@@ -922,12 +923,19 @@ def check_syscall_names(files, records):
 
 
 def check_included_sources(files):
+    files = {path.removeprefix("glibc-2.39/"): data for path, data in files.items()}
     names = {Path(path).name for path in files}
     for path, data in files.items():
         for target in re.findall(rb'^[ \t]*#[ \t]*include[ \t]*[<"]([^">\r\n]+\.(?:c|S))[">]', data, re.M):
-            name = Path(target.decode("ascii")).name
-            if name not in names:
-                raise ValueError(f"Missing included implementation {name} from {path}")
+            name = target.decode("ascii")
+            if "/" in name:
+                if name.startswith(("../", "./")):
+                    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), name))
+                if name in files:
+                    continue
+            elif name in names:
+                continue
+            raise ValueError(f"Missing included implementation {name} from {path}")
 
 
 def check_tls_members(records, paths):

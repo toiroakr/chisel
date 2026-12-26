@@ -276,6 +276,21 @@ class DataTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "included implementation"):
                 audit.check_included_sources({k: v for k, v in files.items() if k != name})
 
+    def test_explicit_implementation_paths_cannot_be_replaced_by_namesakes(self):
+        cases = (
+            ("sysdeps/aarch64/libc-tls.c", b"#include <csu/libc-tls.c>", "csu/libc-tls.c"),
+            ("sysdeps/x86_64/dl-procinfo.c", b"#include <sysdeps/x86/dl-procinfo.c>", "sysdeps/x86/dl-procinfo.c"),
+            ("nptl/pthread_create.c", b'#include "../nptl_db/db_info.c"', "nptl_db/db_info.c"),
+            ("sysdeps/aarch64/multiarch/memset_generic.S", b"#include <../memset.S>", "sysdeps/aarch64/memset.S"),
+        )
+        for wrapper, directive, target in cases:
+            with self.subTest(wrapper=wrapper):
+                files = {"glibc-2.39/" + wrapper: directive, "glibc-2.39/other/" + Path(target).name: b""}
+                with self.assertRaisesRegex(ValueError, "included implementation"):
+                    audit.check_included_sources(files)
+                files["glibc-2.39/" + target] = b""
+                audit.check_included_sources(files)
+
     def test_tls_members_need_implementation_notices_even_when_headers_have_the_same_stem(self):
         paths = audit.GLIBC_SINGLE_NOTICES | audit.NETWORK_COMMENTS.keys()
         rows = [{"lib": "libc.a", "member": "sysdep.o"},
