@@ -96,6 +96,10 @@ class NativeSBOM(unittest.TestCase):
             name = "Z3-SOURCE-NOTICES.txt" if source == "licenses/z3-windows-source.txt" else pathlib.Path(source).name
             expected.append({"source": source, "cacheName": name, "size": len(original), "sha256": digest})
         self.assertEqual(manifest["windows"], expected)
+        guide = (root / "licenses/README.md").read_text().split("## Windows Z3 ", 1)[1].split("\n## ", 1)[0]
+        for source in pins:
+            with self.subTest(source=source):
+                self.assertIn(f"]({pathlib.Path(source).name})", guide)
 
     def test_notice_rejects_coordinated_checksum_replacement(self):
         pins = self.reviewed_notice_pins()
