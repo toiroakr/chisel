@@ -1,0 +1,71 @@
+import hashlib
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import manyan_relink as relink
+
+
+class RelinkTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name).resolve()
+        self.root = self.work / "sysroot"
+        self.root.mkdir()
+        self.inputs = ["manyan.c.o", "manyan-std.c.o"]
+        for name in ("crt1.o", "crti.o", "crtbeginT.o", "crtend.o", "crtn.o",
+                     "libm-2.39.a", "libc.a", "libgcc.a", "libgcc_eh.a"):
+            self.inputs.append("sysroot/" + name)
+        for name in self.inputs:
+            (self.work / name).touch()
+
+    def loads(self, names):
+        text = "\n".join("LOAD " + name for name in names)
+        return relink.link_inputs(text, self.work, self.root)
+
+    def test_accepts_repeated_runtime_archives(self):
+        self.assertEqual(self.loads(self.inputs + ["sysroot/libgcc.a"]), sorted(self.inputs))
+
+    def test_missing_objects_or_runtime(self):
+        for excluded in self.inputs:
+            with self.subTest(excluded=excluded), self.assertRaisesRegex(ValueError, "Incomplete static link"):
+                self.loads([name for name in self.inputs if name != excluded])
+
+    def test_rejects_host_inputs_even_via_a_symlink(self):
+        outside = self.work / "libc.a"
+        outside.touch()
+        (self.root / "alias.a").symlink_to(outside)
+        for name in (str(outside), "sysroot/alias.a"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unexpected linker input"):
+                self.loads(self.inputs + [name])
+
+    def test_only_the_exact_executable_matches(self):
+        executable = self.work / "manyan"
+        pin = hashlib.sha256(b"manyan").hexdigest()
+        executable.write_bytes(b"manyan")
+        self.assertEqual(relink.compare(executable, pin), pin)
+        executable.write_bytes(b"manyan\0")
+        with self.assertRaisesRegex(ValueError, "Rebuilt manyan"):
+            relink.compare(executable, pin)
+
+    def test_source_manifest_rejects_unexpected_paths_before_fetching(self):
+        manifest = {"sourceCommit": relink.SOURCE, "sources": {"../outside": ""}}
+        with self.assertRaisesRegex(ValueError, "Unexpected Manyan sources"):
+            relink.verified_sources(self.work, {"MANIFEST": manifest})
+
+    def test_signed_index_must_match_runtime_pins_and_architecture(self):
+        for arch, triple in [("amd64", "x86-64"), ("arm64", "aarch64")]:
+            packages = ["libgcc-13-dev", "libc6-dev", "linux-libc-dev",
+                        f"cpp-13-{triple}-linux-gnu", f"gcc-13-{triple}-linux-gnu"]
+            files = {name: f"{name}_1_{arch}.deb" for name in packages}
+            records = "".join(f"Package: {name}\nArchitecture: {arch}\n"
+                              f"Filename: pool/main/g/gcc-13/{files[name]}\nSHA256: {name}\n\n" for name in packages)
+            pins = {files[name]: name for name in packages[:2]}
+            self.assertEqual(len(relink.toolchain(arch, records, pins)), 5)
+            with self.assertRaises(ValueError):
+                relink.toolchain(arch, records, {})
+            with self.assertRaises(ValueError):
+                relink.toolchain(arch, records.replace(f"Architecture: {arch}", "Architecture: i386"), pins)
+            with self.assertRaises(ValueError):
+                relink.toolchain(arch, records + records, pins)

@@ -1,8 +1,8 @@
+import argparse
 import hashlib
 import json
 import lzma
 import subprocess
-import sys
 from email.parser import Parser
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,7 +91,7 @@ def compare(report, inputs, arch, binaries, sources):
     return {"packages": debs, "descriptors": descriptors}
 
 
-def verify(arch, inputs, report):
+def verify(arch, inputs, report, relink_output=None):
     snapshot, digest = RELEASES[arch]
     if report["snapshot"] != snapshot:
         raise ValueError("Wrong snapshot")
@@ -101,10 +101,19 @@ def verify(arch, inputs, report):
         entries = index_entries(release, arch)
         indexes = [lzma.decompress(fetch(root, snapshot, name, *pin).read_bytes()).decode()
                    for name, pin in entries.items()]
-        return {"signer": SIGNER, "snapshot": snapshot, "inReleaseSha256": digest, "indexes": entries,
-                **compare(report, inputs, arch, *indexes)}
+    verified = compare(report, inputs, arch, *indexes)
+    if relink_output is not None:
+        from manyan_relink import relink
+        evidence = relink(arch, inputs, snapshot, indexes[0])
+        relink_output.write_text(json.dumps(evidence, indent=2) + "\n")
+    return {"signer": SIGNER, "snapshot": snapshot, "inReleaseSha256": digest, "indexes": entries, **verified}
 
 
 if __name__ == "__main__":
-    architecture, directory, observation = sys.argv[1:]
-    print(json.dumps(verify(architecture, Path(directory), json.loads(Path(observation).read_bytes())), indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("architecture", choices=RELEASES)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("observation", type=Path)
+    parser.add_argument("--relink", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(verify(args.architecture, args.directory, json.loads(args.observation.read_bytes()), args.relink), indent=2))
