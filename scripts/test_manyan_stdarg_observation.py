@@ -30,6 +30,26 @@ class StdargEvidenceTests(unittest.TestCase):
         self.assertNotEqual(experiment.constant_digest([a, b]),
                             experiment.constant_digest([data[:20], data[20:]]))
 
+    def test_supplement_requires_a_unique_direct_compilation_record(self):
+        source = "libc/mingw/libsrc/sensorsapi.c"
+        row = (source, 1, "a", 4)
+        good = ("ZIG_GLOBAL_CACHE_DIR", [row])
+        experiment.check_libsrc_records([good], {"sensorsapi"})
+        for records in ([], [good, good], [("ZIG_LOCAL_CACHE_DIR", [row])],
+                        [(good[0], [(source, 1, "a", 0)])],
+                        [(good[0], [row, ("other.c", 1, "b", 4)])]):
+            with self.subTest(records=records), self.assertRaisesRegex(RuntimeError, "sensorsapi"):
+                experiment.check_libsrc_records(records, {"sensorsapi"})
+
+    def test_supplement_binds_each_unit_even_if_the_union_is_unchanged(self):
+        a, b = bytes(range(16)), bytes(range(16, 32))
+        values = {"one": {a}, "two": {b}}
+        with patch.object(experiment, "LIBSRC_DIGEST", experiment.libsrc_digest(values)):
+            experiment.check_libsrc_values(values)
+            for changed in ({"one": {b}, "two": {a}}, {"one": {a, b}}, {"one": {a}, "two": {a, b}}):
+                with self.subTest(keys=changed.keys()), self.assertRaisesRegex(RuntimeError, "libsrc"):
+                    experiment.check_libsrc_values(changed)
+
     def test_missing_or_ambiguous_guid_objects_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(experiment, "guid_references", return_value=[]):
             cache = pathlib.Path(tmp)
