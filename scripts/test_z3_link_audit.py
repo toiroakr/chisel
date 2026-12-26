@@ -492,6 +492,65 @@ class AuditTests(unittest.TestCase):
         struct.pack_into("<I", data, 1280, 5)
         return data
 
+    def stdio_fixture(self, arch):
+        binary = self.unwind_image(arch, [])
+        struct.pack_into("<8sIIII12xI", binary, 368, b".data", 512, 8192, 512, 1024, 0xc0000040)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = pathlib.Path(directory.name)
+        code, data, sources, mapped = [], [], {}, {}
+        for i, (kind, value) in enumerate((("printf", 36), ("scanf", 2))):
+            symbol = f"__local_stdio_{kind}_options"
+            name = "ucrt_" + symbol
+            source = f"libc/mingw/stdio/{name}.c"
+            path = root / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(kind)
+            sources[source] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            mapped[f"libmingw32.lib/{name}.obj"] = source
+            member = "libmingw32:" + name + ".obj"
+            if arch == "arm64":
+                body = bytes.fromhex(("000000b0 00800091" if i else "000000b0 00400091") + " c0035fd6")
+            else:
+                body = bytes.fromhex("554889e5488d05 05100000 5dc3")
+            pos = 16 * i
+            binary[512+pos:512+pos+len(body)] = body
+            struct.pack_into("<Q", binary, 1040+pos, value)
+            code.append(dict(member=member, section=".text", bytes=len(body), rva=4096+pos,
+                             offset=512+pos, labels=[[4096+pos, symbol]]))
+            data.append(dict(member=member, section=".data", bytes=8, rva=8208+pos,
+                             offset=1040+pos, labels=[[8208+pos, "options"]]))
+        return binary, arch, code, data, root, sources, mapped
+
+    def test_stdio_accessors_reference_their_own_options(self):
+        for arch in ("x64", "arm64"):
+            args = self.stdio_fixture(arch)
+            results = audit.stdio_options(*args)
+            self.assertEqual([(r["accessorRva"], r["rva"]) for r in results], [(4096, 8208), (4112, 8224)])
+            for offset in (512, 519, 528, 535, 1040, 1063):
+                with self.subTest(arch=arch, offset=offset), self.assertRaises(RuntimeError):
+                    args[0][offset] ^= 1
+                    try:
+                        audit.stdio_options(*args)
+                    finally:
+                        args[0][offset] ^= 1
+
+    def test_stdio_requires_exact_inputs_and_reviewed_source(self):
+        args = self.stdio_fixture("arm64")
+        for row, changes in ((args[2][0], ({"bytes": 16}, {"offset": 528}, {"labels": []})),
+                             (args[3][0], ({"bytes": 9}, {"offset": 1056}, {"labels": [[8209, "options"]]}))):
+            for change in changes:
+                with patch.dict(row, change), self.assertRaises(RuntimeError):
+                    audit.stdio_options(*args)
+        for items in args[2:4]:
+            items.append(items[0])
+            with self.assertRaises(RuntimeError):
+                audit.stdio_options(*args)
+            items.pop()
+        args[-1].clear()
+        with self.assertRaises(RuntimeError):
+            audit.stdio_options(*args)
+
     def crt_exit_image(self, arch):
         binary = self.unwind_image(arch, [])
         if arch == "arm64":
