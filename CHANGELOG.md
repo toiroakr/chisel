@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.18
+
+### Patch Changes
+
+- db54c46: Include 36 additional glibc source notices in the Linux Manyan cache. Existing verified executables can receive the updated text offline.
+
 ## 0.9.17
 
 ### Patch Changes
