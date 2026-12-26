@@ -273,6 +273,7 @@ def correlate(spec, inputs, fetch, calls=None):
         raise ValueError("Incomplete library inventory")
     verify_startup(executable, startup)
     records, summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
+    check_branch_members(records["records"], spec["machine"])
     if calls is not None:
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
@@ -440,6 +441,43 @@ def check_numeric_members(matches, machine):
         raise ValueError("Unexpected glibc numeric or syscall members")
 
 
+SHARED_BRANCH_SOURCES = {
+    "dlfcn/dlsym.c", "dlfcn/dlvsym.c", "elf/dl-catch.c", "elf/dl-deps.c", "elf/dl-exception.c",
+    "elf/dl-libc.c", "elf/dl-version.c", "iconv/gconv_charset.c", "iconv/gconv_db.c", "inet/idna.c",
+    "nptl/pthread_cancel.c", "nptl/tpp.c", "nscd/nscd_helper.c", "nss/nss_files_data.c",
+    "stdio-common/printf_fp.c", "stdio-common/printf_fphex.c", "stdio-common/vfscanf-internal.c",
+    "stdlib/qsort.c", "sysdeps/unix/sysv/linux/clone-internal.c", "sysdeps/unix/sysv/linux/ifaddrs.c",
+}
+X64_BRANCH_SOURCES = {
+    "dlfcn/dlinfo.c", "dlfcn/dlmopen.c", "dlfcn/dlopen.c", "nscd/nscd_getserv_r.c",
+    "sysdeps/unix/sysv/linux/getsysstats.c", "time/strftime_l.c", "wcsmbs/wcsmbsload.c",
+}
+ARM64_BRANCH_SOURCES = {
+    "dlfcn/dladdr.c", "dlfcn/dladdr1.c", "iconv/gconv_close.c", "nptl/cancellation.c",
+    "nptl/libc-cleanup.c", "nptl/nptl_free_tcb.c", "nptl/pthread_attr_destroy.c",
+    "nptl/pthread_attr_init.c", "nptl/pthread_attr_setsigmask_internal.c", "nptl/pthread_join.c",
+    "nptl/pthread_mutex_unlock.c", "nptl/pthread_setcancelstate.c", "nss/digits_dots.c",
+    "nss/nss_files/files-alias.c", "nss/nss_files/files-ethers.c", "nss/nss_files/files-grp.c",
+    "nss/nss_files/files-netgrp.c", "nss/nss_files/files-network.c", "nss/nss_files/files-proto.c",
+    "nss/nss_files/files-pwd.c", "nss/nss_files/files-rpc.c", "nss/nss_files/files-service.c",
+    "nss/nss_files/files-sgrp.c", "nss/nss_files/files-spwd.c", "nss/nsswitch.c",
+    "sysdeps/unix/sysv/linux/if_index.c",
+}
+
+BRANCH_NOTICES = {
+    "glibc-2.39/" + path for path in SHARED_BRANCH_SOURCES | X64_BRANCH_SOURCES | ARM64_BRANCH_SOURCES
+}
+
+
+def check_branch_members(records, machine):
+    specific = {"EM_X86_64": X64_BRANCH_SOURCES, "EM_AARCH64": ARM64_BRANCH_SOURCES}[machine]
+    expected = {("libc.a", Path(path).stem + ".o") for path in SHARED_BRANCH_SOURCES | specific}
+    names = {Path(path).stem + ".o" for path in BRANCH_NOTICES}
+    observed = {(row["lib"], row["member"]) for row in records if row["member"] in names}
+    if observed != expected:
+        raise ValueError("Unexpected glibc branch comparison members")
+
+
 READ_ONLY_NOTICES = {
     "glibc-2.39/" + path for path in (
         "csu/libc-start.c", "elf/dl-find_object.c", "elf/dl-lookup.c", "elf/dl-misc.c", "elf/dl-open.c",
@@ -456,7 +494,7 @@ READ_ONLY_NOTICES = {
         "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
     )
 }
-GLIBC_SINGLE_NOTICES = NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -727,8 +765,8 @@ def patched_glibc_files(originals, notices, patches):
 
 def verify_glibc_patches(originals, notices, debian, machine):
     count, expected = {
-        "EM_X86_64": (125, "10a2f3fd2db0e895dff8c20d32869e7db5baac1af529f9690e2df12a447d1130"),
-        "EM_AARCH64": (134, "670a1e327e843b665765e0882058669916b5c491cc56f2d9d053e0f93256ceb2"),
+        "EM_X86_64": (125, "250c9e8b28324b211fdc716706e36c769ee7b1e90d285387a5ca8ffebf5d4470"),
+        "EM_AARCH64": (134, "5eb9c377e8c93bf5c0d46a1c55d193681b7569c2375555f7830206c090186df1"),
     }[machine]
     series = "debian/patches/series"
     names = patch_names(notice_files(debian, {series})[series], count)
@@ -907,12 +945,12 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 216:
+            if debian is None or len(originals) != 269:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 243 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 296 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
