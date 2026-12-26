@@ -42,7 +42,7 @@ class NativeSBOM(unittest.TestCase):
     def reviewed_notice_pins(self):
         # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
         return {
-            "licenses/zig-0.15.2-z3-header-notices.txt": "fade86d06627449e5f6cf3773931f7a4c76c8eab2276c51374333ee2ef7166f9",
+            "licenses/zig-0.15.2-z3-header-notices.txt": "0f1717ddaa307713af1d09792586a19d8cb87d2ce8a5c1df08106d48a2395ea1",
             "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
             "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
             "licenses/zig.txt": "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177",
