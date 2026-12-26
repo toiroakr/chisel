@@ -267,6 +267,42 @@ class DataTests(unittest.TestCase):
             self.assertEqual(corpus.count(marker), 1)
             self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
 
+    def test_included_implementation_names_require_separate_notices(self):
+        files = {"nss/files-hosts.c": b'#include "files-XXX.c"\n# include <malloc/dynarray-skeleton.c>',
+                 "nss/files-XXX.c": b"", "malloc/dynarray-skeleton.c": b'#include "../copy.S"',
+                 "copy.S": b"", "copy.h": b""}
+        audit.check_included_sources(files)
+        for name in ("nss/files-XXX.c", "malloc/dynarray-skeleton.c", "copy.S"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "included implementation"):
+                audit.check_included_sources({k: v for k, v in files.items() if k != name})
+
+    def test_tls_members_need_implementation_notices_even_when_headers_have_the_same_stem(self):
+        paths = audit.GLIBC_SINGLE_NOTICES | audit.NETWORK_COMMENTS.keys()
+        rows = [{"lib": "libc.a", "member": "sysdep.o"},
+                {"lib": "libc.a", "member": "vfwprintf-internal.o"},
+                {"lib": "libm-2.39.a", "member": "w_sqrt.o"}]
+        audit.check_tls_members(rows, paths)
+        for source in ("sysdeps/unix/sysv/linux/aarch64/sysdep.c", "stdio-common/vfprintf-internal.c",
+                       "math/w_sqrt_compat.c", "math/w_sqrt_template.c"):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "TLS member"):
+                audit.check_tls_members(rows, paths - {"glibc-2.39/" + source})
+        with self.assertRaisesRegex(ValueError, "TLS member"):
+            audit.check_tls_members([dict(rows[0], lib="libgcc.a")], paths)
+
+    def test_thread_local_storage_sources_retain_all_resolver_credits(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name, count in (("ns_name_ntop", 1), ("ns_name_pton", 1), ("ns_name_skip", 1),
+                            ("res_libc", 2), ("res_query", 3), ("nss_dns/dns-network", 4)):
+            with self.subTest(source=name):
+                path = f"glibc-2.39/resolv/{name}.c"
+                self.assertEqual(audit.NETWORK_COMMENTS[path], count)
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(notice.count(b"/*"), count)
+                self.assertEqual(notice.count(b"*/"), count)
+                self.assertIn(b"Copyright", notice)
+
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
         body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"

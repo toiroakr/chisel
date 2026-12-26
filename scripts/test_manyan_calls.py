@@ -1,10 +1,10 @@
 import struct
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from elftools.elf.relocation import RelocationSection
 
-from manyan_calls import branches, branch_summary, relocate
+from manyan_calls import branches, branch_summary, relax_tls, relocate, thread_offsets
 
 
 class CallTests(unittest.TestCase):
@@ -40,6 +40,78 @@ class CallTests(unittest.TestCase):
                     section.iter_relocations.return_value = [prior, current]
                     result = branches(obj, symbol, {"destination": [256]})
                     self.assertEqual(result, [(4, kind, 0, 256, "destination")] if allowed else None)
+
+    def test_thread_offsets_require_the_pinned_segment_and_global_definitions(self):
+        elf = MagicMock()
+        segment = dict(p_type="PT_TLS", p_vaddr=0x4000, p_filesz=40, p_align=8, p_memsz=120)
+        elf.iter_segments.return_value = [segment]
+        section = dict(sh_addr=0x4028, sh_size=80, sh_flags=0x403, sh_type="SHT_NOBITS")
+        elf.get_section.return_value = section
+        sym = MagicMock()
+        sym.name = "errno"
+        fields = dict(st_shndx=1, st_value=40, st_size=4, st_info=dict(type="STT_TLS", bind="STB_GLOBAL"))
+        sym.__getitem__.side_effect = fields.__getitem__
+        table = elf.get_section_by_name.return_value
+        table.iter_symbols.return_value = [sym]
+        for machine, expected in [("EM_X86_64", -80), ("EM_AARCH64", 56)]:
+            elf.__getitem__.return_value = machine
+            self.assertEqual(thread_offsets(elf)["errno"], [expected])
+        for item, key, bad in [(section, "sh_flags", 3), (section, "sh_addr", 0x4029),
+                               (fields, "st_size", 0), (fields, "st_value", 117),
+                               (segment, "p_align", 16), (segment, "p_memsz", 128)]:
+            with self.subTest(key=key), patch.dict(item, {key: bad}), self.assertRaises(ValueError):
+                thread_offsets(elf)
+        elf.iter_segments.return_value = [segment, segment]
+        with self.assertRaises(ValueError):
+            thread_offsets(elf)
+
+    def test_tls_references_do_not_fall_back_to_functions_or_ambiguous_definitions(self):
+        obj = MagicMock()
+        obj.__getitem__.return_value = "EM_X86_64"
+        section = MagicMock(spec=RelocationSection)
+        section.__getitem__.side_effect = {"sh_info": 1, "sh_link": 2}.__getitem__
+        section.is_RELA.return_value = True
+        section.iter_relocations.return_value = [dict(r_offset=3, r_info_type=22, r_info_sym=1, r_addend=-4)]
+        obj.get_section.return_value.name = ".symtab"
+        obj.iter_sections.return_value = [section]
+        symbol = dict(st_shndx=1, st_value=0, st_size=7)
+        ref = obj.get_section_by_name.return_value.get_symbol.return_value
+        ref.name = "errno"
+        ref.__getitem__.return_value = dict(bind="STB_GLOBAL", type="STT_TLS")
+        self.assertEqual(branches(obj, symbol, {}, {"errno": [-80]}), [(3, 22, -4, -80, "errno")])
+        for tls in [None, {}, {"errno": [None]}, {"errno": [-80, -80]}]:
+            self.assertIsNone(branches(obj, symbol, {"errno": [32]}, tls))
+        ref.__getitem__.return_value = dict(bind="STB_GLOBAL", type="STT_FUNC")
+        self.assertIsNone(branches(obj, symbol, {}, {"errno": [-80]}))
+
+    def test_x64_thread_offsets_keep_the_destination_and_adjacent_call(self):
+        raw = bytes.fromhex("4c8b3500000000e800000000")
+        load = (3, 22, -4, -80, "errno")
+        call = (8, 4, -4, 512, "fail")
+        self.assertEqual(relax_tls("EM_X86_64", raw, 256, [call, load]),
+                         bytes.fromhex("49c7c6b0ffffffe8f4000000"))
+        for bad in [(3, 22, 0, -80, "errno"), (3, 22, -4, 0, "errno"), (2, 22, -4, -80, "errno"),
+                    (3, 23, -4, -80, "errno"), (3, 22, -4, -2**32, "errno")]:
+            self.assertIsNone(relax_tls("EM_X86_64", raw, 256, [bad]))
+        for i in range(7):
+            changed = bytearray(raw)
+            changed[i] ^= 1
+            self.assertIsNone(relax_tls("EM_X86_64", changed, 256, [load]))
+        self.assertIsNone(relax_tls("EM_X86_64", raw, 256, [load, load]))
+
+    def test_arm64_requires_a_complete_pair_for_the_same_thread_variable(self):
+        raw = bytes.fromhex("02000090420040f9")
+        hi, lo = (0, 541, 0, 56, "errno"), (4, 542, 0, 56, "errno")
+        self.assertEqual(relax_tls("EM_AARCH64", raw, 256, [hi, lo]), bytes.fromhex("0200a0d2020780f2"))
+        for bad in [[hi], [lo], [hi, hi, lo], [hi, (4, 542, 0, 56, "alias")],
+                    [hi, (4, 542, 0, 60, "errno")], [hi, (4, 542, 1, 56, "errno")],
+                    [hi, (8, 542, 0, 56, "errno")], [(0, 541, 1, 56, "errno"), lo]]:
+            self.assertIsNone(relax_tls("EM_AARCH64", raw, 256, bad))
+        for i in range(8):
+            changed = bytearray(raw)
+            changed[i] ^= 1
+            self.assertIsNone(relax_tls("EM_AARCH64", changed, 256, [hi, lo]))
+        self.assertIsNone(relax_tls("EM_AARCH64", raw, 258, [hi, lo]))
 
     def test_x64_call_and_backward_tail_jump(self):
         code = bytes.fromhex("e800000000e900000000")

@@ -23,11 +23,17 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
     },
     "releaseSha256": "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
-    "reportSha256": "d34fb5de5c8604be6e9c5496bf79365bd0d2778bf6a052ccd30b7e6e0b0c5664",
+    "reportSha256": "b9de280b85a96276a1b3e440d4677a6d144c5ddaf821c1104e9582f92d90f0f8",
     "snapshot": "20261204T125219Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.1.dsc": "86b4012c312ac13e3e092877719a62a5b5dbab082ae7e9680780a25c6a13ddc6",
       "glibc_2.39-0ubuntu8.12.dsc": "2dd63e1aef4623627bd67c1b8479baa585a68e98f27d2d4fe60d7cde57bcf7fc"
+    },
+    "tlsComparison": {
+      "functionStarts": 32,
+      "recordsSha256": "61bd9d8c9df16c01fb76ffea7f5712d64d7e12474be3a7ed25dd640781ff142c",
+      "relocationSites": 182,
+      "symbolMatches": 43
     }
   },
   "arm64": {
@@ -55,11 +61,17 @@
       "libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_arm64.deb": "adca1bc1b7e050e438768a0d5c3c1ceee1823ae7d9ee2e1ec1ae98255a943eeb"
     },
     "releaseSha256": "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
-    "reportSha256": "189902eddf3eae25ab8678cc200473c0bd8f299a7c04a519c793dfd3e7a3917e",
+    "reportSha256": "9b65c00120e0b97a8694a45610cc516aaa3e7264908c8e395625edd7e4ad619d",
     "snapshot": "20261218T115810Z",
     "sourceDescriptorSha256": {
       "gcc-13_13.3.0-6ubuntu2~24.04.2.dsc": "ecb2742f6afe4629ea8302c7d7def886c43104bd452005b612cd141cba9096c4",
       "glibc_2.39-0ubuntu8.13.dsc": "94247f84ef4e06270320dfffbc608d7fefa5f3afa5426a1699e87ca9aedbe28b"
+    },
+    "tlsComparison": {
+      "functionStarts": 118,
+      "recordsSha256": "1d528e66050eec97fce6ea2550ac5cd529a4803b50f043b5521fbdc568ed23ee",
+      "relocationSites": 426,
+      "symbolMatches": 225
     }
   }
 }

@@ -51,7 +51,79 @@ def code_section(elf, symbol):
             and 0 <= start < section["sh_size"] and start + symbol["st_size"] <= section["sh_size"])
 
 
-def branches(obj, symbol, targets):
+TLS_EXPECTED = {
+    "EM_X86_64": "61bd9d8c9df16c01fb76ffea7f5712d64d7e12474be3a7ed25dd640781ff142c",
+    "EM_AARCH64": "1d528e66050eec97fce6ea2550ac5cd529a4803b50f043b5521fbdc568ed23ee",
+}
+TLS_TYPES = {"EM_X86_64": (22,), "EM_AARCH64": (541, 542)}
+
+
+def thread_offsets(elf):
+    segments = [p for p in elf.iter_segments() if p["p_type"] == "PT_TLS"]
+    if len(segments) != 1:
+        raise ValueError("Expected one TLS segment")
+    segment, = segments
+    base, length = segment["p_vaddr"], segment["p_memsz"]
+    if (length, segment["p_align"], base % 8) != (120, 8, 0) or segment["p_filesz"] > length:
+        raise ValueError("Unexpected TLS layout")
+    bias = -length if elf["e_machine"] == "EM_X86_64" else 16
+    offsets = defaultdict(list)
+    for sym in elf.get_section_by_name(".symtab").iter_symbols():
+        if not isinstance(sym["st_shndx"], int):
+            continue
+        offset = None
+        if sym["st_info"]["type"] == "STT_TLS" and sym["st_info"]["bind"] == "STB_GLOBAL":
+            section = elf.get_section(sym["st_shndx"])
+            start = section["sh_addr"] - base
+            value = sym["st_value"]
+            if (section["sh_flags"] & 0x402 != 0x402 or section["sh_type"] not in ("SHT_PROGBITS", "SHT_NOBITS")
+                    or not 0 <= start <= value < value + sym["st_size"] <= start + section["sh_size"] <= length):
+                raise ValueError("Unexpected TLS definition")
+            offset = value + bias
+        offsets[sym.name].append(offset)
+    return offsets
+
+
+def relax_tls(machine, original, address, changes):
+    if not any(r[1] in TLS_TYPES[machine] for r in changes):
+        return None
+    code = bytearray(original)
+    calls = []
+    end = 0
+    pending = iter(sorted(changes))
+    for offset, kind, addend, target, name in pending:
+        if offset < end or offset + 4 > len(code):
+            return None
+        if machine == "EM_X86_64" and kind == 22:
+            if (offset - 3 < end or addend != -4 or not -(1 << 31) <= target < 0
+                    or code[offset:offset + 4] != bytes(4)):
+                return None
+            rex, opcode, modrm = code[offset - 3:offset]
+            if rex not in (0x48, 0x4c) or opcode != 0x8b or modrm & 0xc7 != 5:
+                return None
+            struct.pack_into("<BBBi", code, offset - 3, 0x48 | ((rex & 4) >> 2), 0xc7,
+                             0xc0 | (modrm >> 3), target)
+        elif machine == "EM_AARCH64" and kind == 541:
+            if (address % 4 or offset % 4 or addend or not 0 <= target < 1 << 32
+                    or offset + 8 > len(code)
+                    or next(pending, None) != (offset + 4, 542, 0, target, name)):
+                return None
+            page, load = struct.unpack_from("<II", code, offset)
+            reg = page & 31
+            if reg == 31 or page != 0x90000000 | reg or load != 0xf9400000 | reg << 5 | reg:
+                return None
+            struct.pack_into("<II", code, offset, 0xd2a00000 | target >> 16 << 5 | reg,
+                             0xf2800000 | (target & 0xffff) << 5 | reg)
+            offset += 4
+        else:
+            if machine == "EM_X86_64" and offset <= end:
+                return None
+            calls.append((offset, kind, addend, target))
+        end = offset + 4
+    return relocate(machine, code, address, calls) if calls else bytes(code)
+
+
+def branches(obj, symbol, targets, tls=None):
     table = obj.get_section_by_name(".symtab")
     branch_types = {"EM_X86_64": (4,), "EM_AARCH64": (282, 283)}[obj["e_machine"]]
     changes = []
@@ -69,7 +141,12 @@ def branches(obj, symbol, targets):
             if offset < 0:
                 return
             ref = table.get_symbol(rel["r_info_sym"])
-            found = targets.get(ref.name, [])
+            if rel["r_info_type"] in TLS_TYPES[obj["e_machine"]]:
+                if tls is None or ref["st_info"]["type"] != "STT_TLS" or ref["st_info"]["bind"] != "STB_GLOBAL":
+                    return
+                found = tls.get(ref.name, [])
+            else:
+                found = targets.get(ref.name, [])
             if (not ref.name or ref["st_info"]["bind"] not in bindings or len(found) != 1
                     or found[0] is None):
                 return
@@ -77,13 +154,13 @@ def branches(obj, symbol, targets):
     return changes
 
 
-def branch_summary(records):
+def branch_summary(records, *, sites="branchSites"):
     canonical = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
     return {
         "recordsSha256": sha256(canonical).hexdigest(),
         "symbolMatches": len(records),
         "functionStarts": len({row["address"] for row in records}),
-        "branchSites": len({row["address"] + offset for row in records for offset, *_ in row["relocs"]}),
+        sites: len({row["address"] + offset for row in records for offset, *_ in row["relocs"]}),
     }
 
 
@@ -103,7 +180,9 @@ def observations(executable, objects, members, linked, markers):
         if function:
             functions["STT_FUNC", sym.name, sym["st_size"]].append(sym)
 
+    tls = thread_offsets(elf)
     results = []
+    relaxed = []
     for key, data in objects.items():
         _, name, size = key
         if len(members[key]) != 1 or len(linked[key]) != 1 or len(functions[key]) != 1:
@@ -122,13 +201,16 @@ def observations(executable, objects, members, linked, markers):
         address = target["st_value"]
         section = elf.get_section(target["st_shndx"])
         offset = section["sh_offset"] + address - section["sh_addr"]
-        changes = branches(obj, symbol, targets)
+        changes = branches(obj, symbol, targets, tls)
         if not changes:
             continue
-        rebuilt = relocate(machine, original, address, [r[:4] for r in changes])
+        has_tls = any(r[1] in TLS_TYPES[machine] for r in changes)
+        rebuilt = (relax_tls(machine, original, address, changes) if has_tls else
+                   relocate(machine, original, address, [r[:4] for r in changes]))
         if rebuilt != actual:
             continue
-        results.append(dict(lib=library, member=member, source=source, name=name, context=context,
+        output = relaxed if has_tls else results
+        output.append(dict(lib=library, member=member, source=source, name=name, context=context,
                             address=address, offset=offset, size=size, sha256=sha256(actual).hexdigest(),
                             original=sha256(original).hexdigest(), relocs=[[p, k, n, t] for p, k, _, t, n in changes]))
     results.sort(key=lambda row: (row["address"], row["name"]))
@@ -136,4 +218,9 @@ def observations(executable, objects, members, linked, markers):
     digest = summary["recordsSha256"]
     if digest != EXPECTED[machine]:
         raise ValueError(f"Unexpected Linux branch observations: {len(results)} records, {digest}")
-    return {"executableSha256": sha256(executable).hexdigest(), "recordsSha256": digest, "records": results}, summary
+    relaxed.sort(key=lambda row: (row["address"], row["name"]))
+    tls_summary = branch_summary(relaxed, sites="relocationSites")
+    if tls_summary["recordsSha256"] != TLS_EXPECTED[machine]:
+        raise ValueError("Unexpected Linux thread-local storage observations")
+    return {"executableSha256": sha256(executable).hexdigest(), "recordsSha256": digest,
+            "records": results, "tlsRecords": relaxed}, summary, tls_summary
