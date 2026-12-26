@@ -129,6 +129,7 @@ export async function scan(api, log, now = Date.now()) {
       log("Run " + run.id + " aggregate passed on attempt " + run.run_attempt + ".");
     if (run.conclusion !== "failure") continue;
     try {
+      if (!await retryRead(() => current(run, api), log)) continue;
       await recover(run, api, log);
     } catch (error) {
       errors.push(error);

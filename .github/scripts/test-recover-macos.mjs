@@ -193,3 +193,22 @@ test("a changed count, repeated run, missing last page or capped search prevents
     assert.deepEqual(f.posts, []);
   }
 });
+
+test("a stale head avoids individual run reads and a moving head still prevents a retry", async () => {
+  for (const initiallyCurrent of [false, true]) {
+    const f = fixture();
+    let reads = 0;
+    const api = async (path, method) => {
+      if (path.includes("/runs?")) return { total_count: 1, workflow_runs: [f.run] };
+      if (path === "branches/main") {
+        reads++;
+        return { commit: { sha: initiallyCurrent && reads === 1 ? f.run.head_sha : "b".repeat(40) } };
+      }
+      return f.api(path, method);
+    };
+    await scan(api, () => {});
+    assert.equal(reads, initiallyCurrent ? 2 : 1);
+    if (!initiallyCurrent) assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.posts, []);
+  }
+});
