@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import struct
 import subprocess
@@ -632,13 +633,72 @@ def check_glibc_tables(tables, objects):
             raise ValueError("Unexpected glibc table: " + symbol)
 
 
-def source_notices(package, name, data, objects, machine):
+def comparison_path(name):
+    return all(part not in (".", "..") and re.fullmatch(r"[A-Za-z0-9_+@.-]+", part)
+               for part in name.split("/"))
+
+
+def patch_names(series, count):
+    names = [line.strip() for line in series.decode("ascii").splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    if len(names) != count or len(set(names)) != count or not all(map(comparison_path, names)):
+        raise ValueError("Unexpected glibc patch series")
+    return names
+
+
+def patched_glibc_files(originals, notices, patches):
+    changed = {}
+    with TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        env = {"PATH": os.environ["PATH"], "GIT_CEILING_DIRECTORIES": str(root.parent),
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        targets = {}
+        for name, contents in originals.items():
+            relative = name.removeprefix("glibc-2.39/")
+            if relative == name or not comparison_path(relative):
+                raise ValueError("Invalid glibc comparison path")
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents)
+            targets[relative] = name
+        command = ["git", "apply", "--whitespace=nowarn", "--allow-empty",
+                   *("--include=" + path for path in sorted(targets))]
+        for patch in patches:
+            subprocess.run(command, input=patch, cwd=root, env=env, check=True, capture_output=True, timeout=30)
+        for relative, name in targets.items():
+            target = root / relative
+            if not target.is_file() or target.resolve() != target:
+                raise ValueError("Unexpected glibc patch output")
+            data = target.read_bytes()
+            if data != originals[name]:
+                if not data.startswith(notices[name]):
+                    raise ValueError("Ubuntu patch changed a glibc notice")
+                changed[relative] = digest(data)
+    return changed
+
+
+def verify_glibc_patches(originals, notices, debian, machine):
+    count, expected = {
+        "EM_X86_64": (125, "10a2f3fd2db0e895dff8c20d32869e7db5baac1af529f9690e2df12a447d1130"),
+        "EM_AARCH64": (134, "670a1e327e843b665765e0882058669916b5c491cc56f2d9d053e0f93256ceb2"),
+    }[machine]
+    series = "debian/patches/series"
+    names = patch_names(notice_files(debian, {series})[series], count)
+    paths = ["debian/patches/" + name for name in names]
+    files = notice_files(debian, paths)
+    changed = patched_glibc_files(originals, notices, (files[path] for path in paths))
+    if digest(json.dumps(changed, sort_keys=True).encode()) != expected:
+        raise ValueError("Review the Ubuntu glibc patch results")
+
+
+def source_notices(package, name, data, objects, machine, originals):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
         files = notice_files(data, GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
+        originals.update(files)
         tables = locale_tables(files["glibc-2.39/iconv/gconv_builtin.h"], files["glibc-2.39/locale/categories.def"])
         tables["nss_database_name_array"] = ("nss_database.o", nss_names(
             files["glibc-2.39/nss/databases.def"], b"DEFINE_DATABASE", 17, 14))
@@ -758,6 +818,8 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
         data = pinned_file(inputs / "sources" / descriptor, expected, origin)
         fields = data.decode("utf-8").split("\nChecksums-Sha256:\n", 1)[1].split("\nFiles:", 1)[0]
         files = {}
+        originals = {}
+        debian = None
         for line in fields.splitlines():
             sha256, size, name = line.split()
             if Path(name).name != name or not name.startswith(package + "_") or name in files:
@@ -768,7 +830,9 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
                 raise ValueError(f"Unexpected source payload size for {name}")
             if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
                 verify_string_assembly(payload, matches)
-            texts = source_notices(package, name, payload, objects, spec["machine"])
+            if package == "glibc" and name.endswith(".debian.tar.xz"):
+                debian = payload
+            texts = source_notices(package, name, payload, objects, spec["machine"], originals)
             if PLURAL_GRAMMAR in texts:
                 grammar = texts[PLURAL_GRAMMAR]
                 header = plural_parser(grammar, objects)
@@ -783,6 +847,10 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
                 files[name]["notices"] = {path: digest(text) for path, text in texts.items()}
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
+        if package == "glibc":
+            if debian is None or len(originals) != 174:
+                raise ValueError("Incomplete Ubuntu glibc comparison inputs")
+            verify_glibc_patches(originals, notices, debian, spec["machine"])
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
     if parser is None or len(notices) != 201 or notice.read_bytes() != notice_corpus(notices):
