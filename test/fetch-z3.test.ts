@@ -67,3 +67,33 @@ it("does not start another request after the deadline", async () => {
   await check;
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+const connectTimeout = () => new TypeError("fetch failed", {
+  cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }),
+});
+
+it("reuses the original deadline after a connection timeout", async () => {
+  vi.useFakeTimers();
+  const response = new Response("wheel");
+  const request = vi.fn().mockRejectedValueOnce(connectTimeout()).mockResolvedValue(response);
+  vi.stubGlobal("fetch", request);
+  const options = { signal: new AbortController().signal };
+  const result = fetchZ3(url, options);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(request).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toBe(response);
+  expect(request.mock.calls).toEqual([[url, options], [url, options]]);
+});
+
+it("shares the three-request limit across DNS failures and connection timeouts", async () => {
+  vi.useFakeTimers();
+  const last = connectTimeout();
+  const request = vi.fn().mockRejectedValueOnce(connectTimeout())
+    .mockRejectedValueOnce(dns("EAI_AGAIN")).mockRejectedValue(last);
+  vi.stubGlobal("fetch", request);
+  const check = expect(fetchZ3(url)).rejects.toBe(last);
+  await vi.runAllTimersAsync();
+  await check;
+  expect(request).toHaveBeenCalledTimes(3);
+});
