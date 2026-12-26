@@ -41,6 +41,40 @@ class RelinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected linker input"):
             self.loads(self.inputs + [stub.name], "arm64")
 
+    def test_aliases_count_once_but_different_inputs_cannot_claim_one_range(self):
+        rows = {}
+        args = ("libc.a", "in6_addr.o", 0x4000, 128, b"\0\1")
+        for name in ("loopback", "__loopback"):
+            relink.add_object(rows, name, *args)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[128]["symbols"], ["__loopback", "loopback"])
+        for variant in (args, ("libc.a", "other.o", *args[2:]), (*args[:-1], b"\0\2")):
+            with self.assertRaisesRegex(ValueError, "object"):
+                relink.add_object(rows, "loopback", *variant)
+        with self.assertRaisesRegex(ValueError, "object"):
+            relink.add_object(rows, "different", "libc.a", "other.o", *args[2:])
+
+    def test_data_ranges_cannot_overlap_or_disappear(self):
+        rows = {}
+        relink.add_object(rows, "a", "libc.a", "a.o", 0x100, 4, b"ab")
+        relink.add_object(rows, "b", "libc.a", "b.o", 0x101, 5, b"c")
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            relink.checked_objects(rows, "amd64")
+        for records in ({}, {4: rows[4]}):
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                relink.checked_objects(records, "amd64")
+
+    def test_data_slices_require_full_non_executable_file_storage(self):
+        section = dict(sh_addr=16, sh_offset=2, sh_size=2, sh_type="SHT_PROGBITS", sh_flags=2)
+        self.assertEqual(relink.object_bytes(b"00abc", section, 16, 2), (2, b"ab"))
+        for address, size in ((15, 1), (17, 2), (18, 1)):
+            with self.assertRaisesRegex(ValueError, "bounds"):
+                relink.object_bytes(b"00abc", section, address, size)
+        with self.assertRaisesRegex(ValueError, "bounds"):
+            relink.object_bytes(b"00a", section, 16, 2)
+        for changes in (dict(sh_type="SHT_NOBITS"), dict(sh_flags=0), dict(sh_flags=6)):
+            self.assertIsNone(relink.object_bytes(b"00abc", section | changes, 16, 2))
+
     def test_missing_objects_or_runtime(self):
         for excluded in self.inputs:
             with self.subTest(excluded=excluded), self.assertRaisesRegex(ValueError, "Incomplete static link"):
@@ -80,6 +114,38 @@ class RelinkTests(unittest.TestCase):
                 selected(objects=invalid)
         with self.assertRaisesRegex(ValueError, "Unknown archive"):
             selected(inputs=[])
+
+    def test_archive_text_requires_the_live_map_and_selected_member(self):
+        marker = "Linker script and memory map\n\n"
+        row = " .text          0x0000000000401000       0x20 sysroot/libc.a(foo.o)\n"
+        cold = " .text.unlikely\n                0x0000000000401020        0x5 sysroot/libc.a(foo.o)\n"
+        mapping = marker + row + cold
+        selected = {"sysroot/libc.a": {"foo.o": "hash"}}
+        expected = {("sysroot/libc.a", "foo.o", ".text"): (0x401000, 32),
+                    ("sysroot/libc.a", "foo.o", ".text.unlikely"): (0x401020, 5)}
+        self.assertEqual(relink.mapped_text(row + mapping + row.replace("0x20 ", "0x0 "), self.work, selected),
+                         expected)
+        for text in (marker, row, mapping + marker, mapping + row, mapping.replace("foo.o", "other.o"),
+                     mapping.replace("libc.a", "libgcc.a")):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                relink.mapped_text(text, self.work, selected)
+
+    def test_text_address_needs_symbol_support_and_complete_output_bytes(self):
+        addresses = [{0x1010, 0x1020}, {0x1010, 0x1040}]
+        self.assertEqual(relink.text_location(0x1010, 16, 0x1000, 32, addresses), (16, 1))
+        self.assertEqual(relink.text_location(0x1020, 4, 0x1000, 36, addresses[:1]), (32, 2))
+        for address, length, candidates in ((0x1010, 16, []), (0x1020, 1, addresses),
+                                            (0x1010, 17, addresses), (0xfff, 1, [{0xfff}])):
+            with self.assertRaises(ValueError):
+                relink.text_location(address, length, 0x1000, 32, candidates)
+
+    def test_text_sections_must_exhaust_mapping_without_overlaps(self):
+        rows = [{"address": 10, "bytes": 2}, {"address": 8, "bytes": 2}]
+        self.assertEqual(relink.checked_text(rows, {}), list(reversed(rows)))
+        with self.assertRaises(ValueError):
+            relink.checked_text(rows, {"extra": (14, 4)})
+        with self.assertRaises(ValueError):
+            relink.checked_text(rows + [{"address": 11, "bytes": 1}], {})
 
     def test_only_the_exact_executable_matches(self):
         executable = self.work / "manyan"

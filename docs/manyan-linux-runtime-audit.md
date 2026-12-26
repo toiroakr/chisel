@@ -329,7 +329,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 467 original glibc files
+in a temporary directory containing only the 471 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -375,7 +375,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 513 sections cover the following sources.
+their originating payloads. The 517 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -383,6 +383,7 @@ their originating payloads. The 513 sections cover the following sources.
 - 54 glibc notices for matched function members and associated files
 - 21 glibc notices for numeric routines, headers and syscall wrappers
 - 19 glibc notices for double-precision math functions, wrappers and dispatch
+- Four glibc notices for the error table generator and its headers
 - 31 glibc notices for data objects and associated headers
 - 13 glibc notices for additional libc inputs selected in the relink
 - 53 glibc notices for the direct branch comparisons
@@ -775,6 +776,58 @@ ELF member extracted from the archive. Missing, duplicate and ambiguous
 entries fail the check. Selection alone does not show that a particular
 section survived or identify the source file that produced its bytes.
 
+### Archive code in the rebuilt executable
+
+The `linkedText` list in `manyan-relink.json` describes nonempty,
+allocated executable sections of the selected archive members. Each row
+identifies the archive, member and input section and gives the virtual
+address, file offset and byte count in the rebuilt executable. The input
+digest covers the relocatable section. The linked digest covers the final
+bytes, which can differ after relocation.
+
+The check reads the live memory map after the discarded sections and
+matches each input to the selected object and its section size. It rejects
+unmatched or overlapping ranges. For a named, nonempty symbol in the input,
+the possible section addresses are the final addresses of symbols with
+the same name, type and size in the output text section, minus the input
+symbol offset. The map address must occur in every nonempty set and at
+least one set must exist. `symbolCandidates` counts addresses in the
+intersection. When several addresses remain, the map distinguishes them.
+
+Hash the indicated ranges of the corresponding pinned upstream executable
+to check the linked digests. The ranges include any internal padding and
+can overlap the separate function comparisons. They exclude unmapped
+alignment gaps between sections, startup files outside the archives and
+the two application objects. These observations describe the reproducible
+link. They do not identify every source or establish the build history.
+
+### Matching data objects outside the code comparison
+
+For selected archive members without an entry in `linkedText`, the relink
+also compares nonempty `STT_OBJECT` symbols to the rebuilt executable.
+Each match needs exactly one output object with the same name and size.
+Both ranges must be in allocated, non-executable `SHT_PROGBITS` sections.
+The comparison skips input sections with relocations and all-zero objects.
+It compares the full bytes at the two symbol addresses.
+
+The `matchingObjects` list gives each matching output range once, with
+the input archive and member, symbol names, address, file offset, size
+and SHA-256. For example, `in6addr_loopback` and `__in6addr_loopback`
+are aliases for the same 16 bytes. Overlaps and changes to the pinned
+inventory fail the check. To reproduce the inventory hash, serialize the
+array in file offset order using Python's `json.dumps` with sorted keys
+and separators `(",", ":")`, encode as UTF-8 and hash with SHA-256.
+
+| Target | Members with matches | Symbols | Distinct ranges | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 19 | 48 | 47 | 82,334 |
+| ARM64 | 18 | 47 | 46 | 80,255 |
+
+These observations include matches from the separate read-only data
+comparison. Do not add the totals. Short constants and pooled strings
+can have other sources. Even an exact match cannot establish unique
+provenance, and the comparison excludes objects requiring relocation.
+
 ### Additional libc inputs in the relink
 
 Both [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)
@@ -853,6 +906,16 @@ separate section. Both caches receive the same supplement.
 
 These source notices cover the selected inputs conservatively. Archive
 selection alone cannot tell which bytes survived in the distributed binary.
+
+### Error table generator
+
+The static `errlist-data.o` rule in glibc 2.39's `stdio-common/Makefile`
+uses `errlist-data-aux.S`, generated by compiling `errlist-data-gen.c`
+to assembly. The separate `errlist.c` lookup reads the resulting array
+length. The supplement includes the generator, `stdio-common/err_map.h`,
+`include/array_length.h` and `intl/libintl.h`. The last header credits
+the GNU gettext source. The Linux compatibility data header is already
+included with the data objects.
 
 ### Replaying the GCC exception handling sections
 
