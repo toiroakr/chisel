@@ -381,6 +381,28 @@ class LinkAuditTests(unittest.TestCase):
                       "sha256": "81d865f68876570bdc7ef35ed81016e27f067946a379e7cd8aaf7511e68c4808"},
         })
 
+    def test_widl_notice_paths_and_verbatim_blocks(self):
+        path = pathlib.Path(__file__).parents[1] / "licenses/zig-0.17.1-manyan-widl.txt"
+        groups, license_text = path.read_bytes().split(
+            b"GNU Lesser General Public License, version 2.1 (glibc 2.39 COPYING.LIB)\n")
+        self.assertEqual(hashlib.sha256(license_text).hexdigest(),
+                         "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551")
+        pins = {}
+        for group in groups.split(b"\n\n"):
+            if not group.startswith(b"include/"):
+                continue
+            names = []
+            while group.startswith(b"include/"):
+                name, group = group.split(b"\n", 1)
+                names.append(name.decode())
+            for name in names:
+                self.assertNotIn(name, pins)
+                pins[name] = hashlib.sha256(group).hexdigest()
+        self.assertEqual(len(pins), 130)
+        canonical = json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(),
+                         "06bffc0fe31e473fff89e617473e45e32173e440478546f270c0b33695576629")
+
     def test_committed_notice_bytes(self):
         notices = pathlib.Path(__file__).parents[1] / "licenses"
         for filename, expected in {

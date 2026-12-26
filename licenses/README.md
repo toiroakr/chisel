@@ -20,17 +20,18 @@ pinned digests, and native Windows CI executes those exact artifacts.
 The immutable [manyan-v0.33.2-zig.2 release](https://github.com/toiroakr/chisel/releases/tag/manyan-v0.33.2-zig.2)
 contains two executables, its original README and three notices for
 [Manyan](manyan.txt), [MinGW-w64](mingw-w64.txt) and [Zig](zig.txt).
-Chisel takes the executable from that release and installs the ten notice
+Chisel takes the executable from that release and installs the eleven notice
 files from the Chisel package beside `manyan.exe`.
 
 In addition to the three notices above, this package includes the
-[libc++ license](zig-libcxx.txt) and six supplements from the Zig 0.17.1
+[libc++ license](zig-libcxx.txt) and seven supplements from the Zig 0.17.1
 audit of byte-identical rebuilds.
 
 - [Selected MinGW source notices](zig-0.17.1-manyan-mingw-selected.txt)
 - [MinGW disclaimers and authors](zig-0.17.1-manyan-mingw-references.txt)
 - [Observed header comments](zig-0.17.1-manyan-headers.txt)
 - [Direct CRT and GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt)
+- [WIDL source notices](zig-0.17.1-manyan-widl.txt)
 - [musl copyright](zig-0.17.1-manyan-musl.txt)
 - [LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt)
 

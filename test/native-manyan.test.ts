@@ -14,6 +14,7 @@ const windowsNotices = [
   "zig-0.17.1-manyan-crt-stdarg.txt", "zig-0.17.1-manyan-headers.txt",
   "zig-0.17.1-manyan-mingw-references.txt", "zig-0.17.1-manyan-mingw-selected.txt",
   "zig-0.17.1-manyan-llvm.txt", "zig-0.17.1-manyan-musl.txt",
+  "zig-0.17.1-manyan-widl.txt",
 ];
 const windowsFiles = ["manyan.exe", ...windowsNotices].sort();
 

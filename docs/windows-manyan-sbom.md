@@ -95,7 +95,7 @@ a network download; stop and recover it from trusted pinned bytes rather
 than weakening checks. Explicit Z3 overrides and executables found on
 PATH are user-managed, not established by Chisel's managed-download pins.
 
-For managed Windows Manyan, keep all ten files listed in
+For managed Windows Manyan, keep all eleven files listed in
 [`src/manyan-notices.json`](../src/manyan-notices.json) beside `manyan.exe`.
 Under `CHISEL_MANYAN_CACHE`, the directory is
 `<releaseTag>/windows-<arch>` (`x64` or `arm64`). These supplemental
