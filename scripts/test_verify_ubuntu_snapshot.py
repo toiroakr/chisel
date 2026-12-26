@@ -13,6 +13,23 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires --relink"):
             archive.verify("amd64", self.root, {}, save_relink_inputs=self.root / "saved")
 
+    def test_reject_output_collisions_before_fetch_or_export(self):
+        saved = self.root / "saved"
+        report = self.root / "report.json"
+        report.write_bytes(b"keep")
+        alias = self.root / "dangling"
+        alias.symlink_to(self.root / "missing")
+        for path in (report, alias, saved, saved / "manyan.c"):
+            with self.subTest(path=path), self.assertRaises(FileExistsError):
+                archive.verify("amd64", self.root, {}, path, saved)
+        self.assertEqual(report.read_bytes(), b"keep")
+        self.assertFalse(saved.exists())
+        with self.assertRaises(NotADirectoryError):
+            archive.verify("amd64", self.root, {}, self.root / "missing" / "new.json", saved)
+        saved.mkdir()
+        with self.assertRaises(FileExistsError):
+            archive.verify("amd64", self.root, {}, self.root / "new.json", saved)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -92,8 +92,17 @@ def compare(report, inputs, arch, binaries, sources):
 
 
 def verify(arch, inputs, report, relink_output=None, save_relink_inputs=None):
-    if save_relink_inputs is not None and relink_output is None:
-        raise ValueError("--save-relink-inputs requires --relink")
+    if save_relink_inputs is not None:
+        if relink_output is None:
+            raise ValueError("--save-relink-inputs requires --relink")
+        for path in (relink_output, save_relink_inputs):
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(path)
+        if relink_output.resolve().is_relative_to(save_relink_inputs.resolve()):
+            raise FileExistsError("Choose a report path outside the saved inputs")
+        for path in (relink_output, save_relink_inputs):
+            if not path.parent.is_dir():
+                raise NotADirectoryError(path.parent)
     snapshot, digest = RELEASES[arch]
     if report["snapshot"] != snapshot:
         raise ValueError("Wrong snapshot")
