@@ -256,6 +256,35 @@ JSON array with comma and colon separators. Both replicas must match the
 reviewed summaries. The Zig runtime package in the SPDX document records
 them under `mappedRelocationFreeText`.
 
+## Comparing linked archive text across relocations
+
+The relink also checks every nonempty archive text contribution in the
+LLD map. This comparison includes the sections without relocations above.
+Do not add the two counts.
+
+| Target | Sections | Linked bytes | Relocation fields | Bytes compared directly |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 185 | 105,424 | 1,744 | 98,448 |
+| ARM64 | 114 | 60,348 | 1,241 | 55,384 |
+
+For each input, follow the full path in the current link, including
+the separately pinned gdtoa object. Match the section name, size and
+a function label at offset zero. Labels at the same RVA can refer to
+the same section. Two different section indices are ambiguous, even
+if their bytes match. This matters for several 16-byte ARM64 helpers.
+
+Compare the spans before, between and after relocation fields. Each
+observed relocation excludes four bytes, including the whole affected
+instruction on ARM64. Reject unknown types and overlapping fields.
+The digest in `manyan_zig_text.ARCHIVE_CODE` covers the ordered rows from
+`code_rows`, including the object basename, one-based section index,
+section name, RVA, size, offset and type of each relocation, and hashes
+of the complete input and linked text. Reproduce it with
+`pe_runtime.canonical_sha256` before removing the build cache.
+
+These results exclude the three direct objects. They do not reconstruct
+relocation targets or decide which headers supplied inline code.
+
 ## Relocation-free MinGW code
 
 Both Windows builds read the actual `libmingw32.lib` passed to LLD. For a

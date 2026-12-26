@@ -600,7 +600,9 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     if zig_text != INVENTORY["zigText"][arch]:
         raise RuntimeError("Zig runtime sections differ from the reviewed executable")
     table = (directory / "link.lldmap").read_bytes()
-    paths = manyan_zig_text.data_inputs(args, actual, gdtoa)
+    objects = {}
+    paths = manyan_zig_text.data_inputs(args, actual, gdtoa, objects=objects)
+    manyan_zig_text.verify_archive_code(binary, arch, table, paths, objects)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
     verify_source_data(root, arch, rows, binary)
     if arch == "x64":

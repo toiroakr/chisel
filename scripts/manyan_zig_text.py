@@ -60,7 +60,7 @@ def single_member(data, filename):
     return members[0][1]
 
 
-def text_symbols(data, arch, *, subsections=False):
+def text_symbols(data, arch, *, subsections=False, with_relocations=False):
     machine, sections, _, start, count, optional, _ = struct.unpack_from("<HHIIIHH", data)
     strings = start + count * 18
     if (machine != {"x64": 0x8664, "arm64": 0xaa64}[arch] or optional or not sections
@@ -107,16 +107,21 @@ def text_symbols(data, arch, *, subsections=False):
         if section < 1 or value or kind != 0x20 or storage not in (2, 3):
             continue
         label = symbol_name(raw).decode("ascii")
-        name, _, _, size, pointer, _, _, relocations, _, flags = struct.unpack_from(
+        name, _, _, size, pointer, rel, _, relocations, _, flags = struct.unpack_from(
             "<8sIIIIIIHHI", data, 20 + (section - 1) * 40)
         name = section_name(name)
-        if (not is_text(name) or relocations or flags & 0x01000000 or not size
+        if (not is_text(name) or (relocations and not with_relocations) or flags & 0x01000000 or not size
                 or flags & 0x20000020 != 0x20000020):
             continue
         if pointer < 20 + sections * 40 or pointer + size > start or label in result:
             raise ValueError("Invalid or duplicate runtime section")
         selected[section] = (name, size, relocations)
-        result[label] = data[pointer:pointer + size]
+        code = data[pointer:pointer + size]
+        if with_relocations:
+            fields = relocation_fields(data, arch, rel, relocations, pointer + size, start, size)
+            result[label] = section, name.decode("ascii"), code, fields
+        else:
+            result[label] = code
     if any(definitions.get(section) != header for section, header in selected.items()):
         raise ValueError("Missing or inconsistent .text section definition")
     return result
@@ -146,7 +151,77 @@ def archive(args, stem):
     return paths[0].read_bytes()
 
 
-def data_inputs(args, selected, gdtoa):
+def relocation_fields(data, arch, pointer, count, start, symbols, size):
+    if count and (pointer < start or pointer + 10 * count > symbols):
+        raise ValueError("Invalid runtime relocation table")
+    result = []
+    for index in range(count):
+        offset, target, kind = struct.unpack_from("<IIH", data, pointer + 10 * index)
+        if target >= struct.unpack_from("<I", data, 12)[0] or kind not in {"x64": {4}, "arm64": {3, 4, 6, 7}}[arch]:
+            raise ValueError("Unknown runtime relocation")
+        result.append((offset, kind))
+    end = 0
+    for offset, _ in sorted(result):
+        if offset < end or offset + 4 > size:
+            raise ValueError("Invalid or overlapping runtime relocation")
+        end = offset + 4
+    return sorted(result)
+
+
+def code_rows(binary, table, paths, symbols):
+    locate = pe_runtime.interval_locator(binary)
+    contributions = []
+    labels = {}
+    end = 0
+    for line in table.decode().splitlines():
+        label = re.fullmatch(r"([0-9a-fA-F]{8}) 00000000 +0 +(\S+)", line)
+        if label:
+            labels.setdefault(int(label[1], 16), set()).add(label[2])
+        if ":(.text" not in line:
+            continue
+        match = re.fullmatch(r"([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +(.+):\((\.text(?:\$[^)]*)?)\)", line)
+        if not match or ":(" in match[3]:
+            raise ValueError("Malformed runtime code contribution")
+        rva, size = int(match[1], 16), int(match[2], 16)
+        if not size:
+            continue
+        name = Path(match[3]).name
+        if paths.get(name) != match[3] or rva < end:
+            raise ValueError("Unexpected runtime code input or overlap")
+        end = rva + size
+        if name not in ("manyan.obj", "manyan-std.obj", "crt2.obj"):
+            contributions.append((name, match[4], rva, size))
+    rows = []
+    used = set()
+    for name, section, rva, size in contributions:
+        matches = {}
+        for label in labels.get(rva, set()) & symbols[name].keys():
+            index, key, code, fields = symbols[name][label]
+            if key == section and len(code) == size:
+                matches[index] = code, fields
+        if len(matches) != 1:
+            raise ValueError("Missing or ambiguous runtime function")
+        (index, (code, fields)), = matches.items()
+        if (name, index) in used:
+            raise ValueError("Repeated runtime code section")
+        used.add((name, index))
+        offset = locate(rva, size, code=True)
+        linked = binary[offset:offset + size]
+        cursor = 0
+        for pos, _ in fields:
+            if linked[cursor:pos] != code[cursor:pos]:
+                raise ValueError("Runtime code mismatch before relocation")
+            cursor = pos + 4
+        if len(linked) != size or linked[cursor:] != code[cursor:]:
+            raise ValueError("Runtime code mismatch")
+        rows.append([name, index, section, rva, size, fields, hashlib.sha256(code).hexdigest(),
+                     hashlib.sha256(linked).hexdigest()])
+    if not rows:
+        raise ValueError("Missing archive code contributions")
+    return rows
+
+
+def data_inputs(args, selected, gdtoa, *, objects=None):
     direct = [arg for arg in args if arg.lower().endswith(".obj") and not arg.startswith("-")]
     if sorted(Path(arg).name for arg in direct) != ["crt2.obj", "manyan-std.obj", "manyan.obj"]:
         raise ValueError("Missing direct Manyan data input")
@@ -161,7 +236,25 @@ def data_inputs(args, selected, gdtoa):
             if name in paths:
                 raise ValueError("Ambiguous Manyan data input")
             paths[name] = path
+            if objects is not None:
+                objects[name] = body
     return paths
+
+
+ARCHIVE_CODE = {
+    "x64": "4856fd17319b121c08629a099bd49837bbddd5b126ccbcbc63aa63dfe2609434",
+    "arm64": "d60278c46249ae8cee91df2772558652f1e60044ed7e588cb7c653ed5b95c6fc",
+}
+
+
+def verify_archive_code(binary, arch, table, paths, objects):
+    symbols = {
+        name: text_symbols(body, arch, subsections=True, with_relocations=True)
+        for name, body in objects.items()
+    }
+    rows = code_rows(binary, table, paths, symbols)
+    if pe_runtime.canonical_sha256(rows) != ARCHIVE_CODE[arch]:
+        raise ValueError("Review the Windows Manyan archive code comparison")
 
 
 def initialized_rows(binary, table, paths=None):
