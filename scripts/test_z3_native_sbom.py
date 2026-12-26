@@ -54,7 +54,7 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "bf32a85464ec325537efdb5f0d8adb9f8c16b75ae1ea672d901702bef9fa5ca6",
+            "licenses/zig-windows-runtime.txt": "0de67543e06643eafefc4e86dd61bd718c5f3e1095b2b91a28a357411435db6f",
         }
 
     def test_exact_audited_notice_pins(self):
@@ -140,6 +140,20 @@ class NativeSBOM(unittest.TestCase):
              *((tool, "BUILD_DEPENDENCY_OF", root) for tool in tools),
              *((root, "DYNAMIC_LINK", dll) for dll in dlls)],
         )
+
+    def test_exp2_table_notice_for_both_architectures(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        pins = json.loads((root / "scripts/z3-link-audit-pins.json").read_bytes())
+        for arch in ("arm64", "x64"):
+            tables = pins["architectures"][arch]["runtimeMatches"]["compilerRuntimeData"]
+            table, = [row for row in tables if row["array"] == "exp2dt"]
+            self.assertEqual(table["sha256"], "19876a7d5a51022bcc6f12a056ef2195f77efc54ac642443aabbf39e38165551")
+        runtime = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        heading = b"===== musl-1.1.19/src/math/exp2.c =====\n"
+        self.assertEqual(runtime.count(heading), 1)
+        credit = runtime.split(heading)[1].split(b"\n=====", 1)[0]
+        self.assertEqual(hashlib.sha256(credit).hexdigest(),
+                         "38c4392be0525d861889628b940b1192b014ebb180b8c801e4e74d3518c11ac1")
 
     def test_llvm_8_compiler_rt_terms_cover_both_referenced_ports(self):
         root = pathlib.Path(__file__).resolve().parents[1]

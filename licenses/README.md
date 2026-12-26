@@ -171,6 +171,8 @@ conservatively for the Windows Z3 binary distribution:
 - [Additional Windows runtime notices](zig-windows-runtime.txt), including
   the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
   notices identified by scanning the union of both build-cache inventories.
+  The file also preserves the [earlier musl math notices](../docs/z3-native-sbom.md#earlier-exp2-table)
+  for the `exp2` table and related comparison sources.
 
 The cache also contains Wine-derived LGPL-tagged interface headers used by
 six GUID/property-key compilation units. The exact candidates were checked
