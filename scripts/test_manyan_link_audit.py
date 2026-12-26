@@ -201,6 +201,62 @@ class SourceDataTests(unittest.TestCase):
             file.write_text(text)
 
 
+class RuntimeDataTests(unittest.TestCase):
+    def test_rel32_uses_signed_addend_and_end_of_field(self):
+        data = struct.pack("<iii", 3, 0, -2)
+        result = audit.replay_rel32(data, 0x100, [(0, 2, 4), (8, 1, 4)], {1: 0x200, 2: 0x80})
+        self.assertEqual(result, struct.pack("<iii", -129, 0, 242))
+
+    def test_invalid_rel32_records_are_rejected(self):
+        for records in [[(1, 0, 4), (4, 0, 4)], [(5, 0, 4)], [(0, 1, 4)], [(0, 0, 5)]]:
+            with self.subTest(records=records), self.assertRaisesRegex(ValueError, "REL32"):
+                audit.replay_rel32(bytes(8), 0x100, records, {0: 0x80})
+
+
+    def test_both_half_tables_require_coff_linker_and_executable_agreement(self):
+        pair = struct.pack("<dd", 0.5, -0.5)
+        raw = bytearray(10880)
+        raw[0x1300:0x1310] = pair
+        binary = bytearray(raw + pair)
+        binary.extend(b"\x48\x8d\x0d" + struct.pack("<i", 0x18f888 - (0x1000 + 0xc7 + 7)))
+        symbols = bytearray()
+        relocations = bytearray()
+        mapped = []
+        sections = bytearray()
+        for index in range(32):
+            label = f"f{index}"
+            address = 0x2000 + 16 * index
+            mapped.append(["member", label, 1, ".text", 0, address, 0])
+            sections.extend(b".text" + bytes(35))
+            symbols.extend(struct.pack("<8sIhHBB", b".text", 0, index + 1, 0, 3, 1) + bytes(18))
+            symbols.extend(struct.pack("<8sIhHBB", label.encode(), 0, index + 1, 32, 3, 0))
+        for index in range(148):
+            relocations.extend(struct.pack("<IIH", index * 4, 3 * (index % 32), 4))
+            struct.pack_into("<i", binary, index * 4, mapped[index % 32][5] - (0x18b1f0 + index * 4 + 4))
+        mapped.append(["member", "compiler_rt.exp.exp", 1, ".text", 0, 0x1000, 0])
+        start = 20 + 34 * 40
+        end = start + len(raw) + len(relocations)
+        sections.extend(struct.pack("<8s8xIII4xH2xI", b".rdata", len(raw), start, start + len(raw), 148, 0x40500040))
+        sections.extend(struct.pack("<8s8xIII4xH2xI", b".rdata", 16, end, 0, 0, 0x40401040))
+        header = struct.pack("<HH4xII4x", 0x8664, 34, end + 16, 96)
+        obj = header + sections + raw + relocations + pair + symbols + struct.pack("<I", 4)
+        rows = [["compiler_rt_zcu.obj", ".rdata", 0x18b1f0, len(raw), 0],
+                ["compiler_rt_zcu.obj", ".rdata", 0x18f888, 16, len(raw)]]
+        with (patch.object(audit.manyan_zig_text, "archive"),
+              patch.object(audit.manyan_zig_text, "single_member", return_value=obj),
+              patch.object(audit.pe_runtime, "map_rows", return_value=mapped),
+              patch.object(audit.pe_runtime, "interval_locator", return_value=lambda *a, **kw: len(raw) + 16)):
+            audit.verify_x64_runtime_data([], binary, "", rows)
+            for offset in (0, 800, len(binary) - 1):
+                corrupt = binary.copy()
+                corrupt[offset] ^= 1
+                with self.subTest(offset=offset), self.assertRaises(ValueError):
+                    audit.verify_x64_runtime_data([], corrupt, "", rows)
+            mapped[0][5] += 1
+            with self.assertRaisesRegex(ValueError, "Relocated"):
+                audit.verify_x64_runtime_data([], binary, "", rows)
+
+
 class AtanTests(unittest.TestCase):
     def test_extended_precision_without_binary64_intermediate(self):
         self.assertEqual(audit.atan_coefficient("3.33333333333333333017e-01").hex(), "9faaaaaaaaaaaaaafd3f")
@@ -664,6 +720,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "verify_math_tables") as math,
+                      patch.object(audit, "verify_x64_runtime_data") as halves,
                       patch.object(audit, "verify_initenv") as initenv,
                       patch.object(audit, "check_runtime_evidence", return_value=runtime) as checked):
                     if replay != b"original":
@@ -677,6 +734,7 @@ class LinkAuditTests(unittest.TestCase):
                                      [(name, target) for name in (exe, "audit-relink.exe", exe, "out.exe")])
                     inventory.assert_called_once_with(trace.decode(), "x64", root / "lib")
                     notice.assert_called_once_with(root / "lib")
+                    halves.assert_called_once()
                     math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
                     initenv.assert_called_once_with(b"original", "x64", link_map.decode())
                     rows.assert_called_once_with(b"original", b"table", {})

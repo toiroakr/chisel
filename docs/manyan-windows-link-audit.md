@@ -468,10 +468,31 @@ offsets below are relative to the respective function labels.
 
 These observations are consistent with the optional comparison results
 in the pinned `compiler_rt/comparef.zig`. They leave the bytes between
-the nine-byte ranges unassigned. The x64 executable also contains a second
-copy of the 16 bytes encoding 0.5 and −0.5. Neither the references nor the
-matching math tables establish unique authorship or resolve the remaining
-notice obligations.
+the nine-byte ranges unassigned.
+
+### Both copies of the half constants on x64
+
+The x64 executable contains the binary64 pair `0.5, -0.5` twice.
+Both copies occur in read-only contributions from `compiler_rt_zcu.obj`.
+The [two link maps](https://github.com/toiroakr/chisel/actions/runs/51957469234)
+and the local Zig 0.17.1 archive give the following comparison.
+
+| File offset of pair | Contribution RVA | Bytes compared | Offset in contribution |
+| --- | --- | ---: | --- |
+| `0x18b4f0` | `0x18b1f0` | 10,880 | `0x1300` |
+| `0x18e888` | `0x18f888` | 16 | 0 |
+
+The first contribution has 148 AMD64 REL32 relocations. For each
+referenced COFF section symbol, use the static function at offset zero
+in that section to look up its RVA in the map. The 32 resulting targets
+are in executable text. Add the signed 32-bit addend and subtract the
+RVA immediately after the four-byte field. Replaying all 148 fields
+reproduces the entire contribution, including the bytes between fields.
+
+The second contribution has no relocations. The RIP-relative `lea` at
+offset `0xc7` in `compiler_rt.exp.exp` resolves to its start. The audit
+does not assign the first copy to that function. These matches do not
+establish unique authorship or resolve the remaining notice obligations.
 
 ### Header review
 
