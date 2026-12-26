@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.20
+
+### Patch Changes
+
+- 0bd78ff: Include 53 additional glibc source notices in the Linux Manyan cache. Existing verified executables receive the new notices offline.
+
 ## 0.9.19
 
 ### Patch Changes
