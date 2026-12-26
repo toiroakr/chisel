@@ -81,6 +81,38 @@ class RelinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown archive"):
             selected(inputs=[])
 
+    def test_archive_text_requires_the_live_map_and_selected_member(self):
+        marker = "Linker script and memory map\n\n"
+        row = " .text          0x0000000000401000       0x20 sysroot/libc.a(foo.o)\n"
+        cold = " .text.unlikely\n                0x0000000000401020        0x5 sysroot/libc.a(foo.o)\n"
+        mapping = marker + row + cold
+        selected = {"sysroot/libc.a": {"foo.o": "hash"}}
+        expected = {("sysroot/libc.a", "foo.o", ".text"): (0x401000, 32),
+                    ("sysroot/libc.a", "foo.o", ".text.unlikely"): (0x401020, 5)}
+        self.assertEqual(relink.mapped_text(row + mapping + row.replace("0x20 ", "0x0 "), self.work, selected),
+                         expected)
+        for text in (marker, row, mapping + marker, mapping + row, mapping.replace("foo.o", "other.o"),
+                     mapping.replace("libc.a", "libgcc.a")):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                relink.mapped_text(text, self.work, selected)
+
+    def test_text_address_needs_symbol_support_and_complete_output_bytes(self):
+        addresses = [{0x1010, 0x1020}, {0x1010, 0x1040}]
+        self.assertEqual(relink.text_location(0x1010, 16, 0x1000, 32, addresses), (16, 1))
+        self.assertEqual(relink.text_location(0x1020, 4, 0x1000, 36, addresses[:1]), (32, 2))
+        for address, length, candidates in ((0x1010, 16, []), (0x1020, 1, addresses),
+                                            (0x1010, 17, addresses), (0xfff, 1, [{0xfff}])):
+            with self.assertRaises(ValueError):
+                relink.text_location(address, length, 0x1000, 32, candidates)
+
+    def test_text_sections_must_exhaust_mapping_without_overlaps(self):
+        rows = [{"address": 10, "bytes": 2}, {"address": 8, "bytes": 2}]
+        self.assertEqual(relink.checked_text(rows, {}), list(reversed(rows)))
+        with self.assertRaises(ValueError):
+            relink.checked_text(rows, {"extra": (14, 4)})
+        with self.assertRaises(ValueError):
+            relink.checked_text(rows + [{"address": 11, "bytes": 1}], {})
+
     def test_only_the_exact_executable_matches(self):
         executable = self.work / "manyan"
         pin = hashlib.sha256(b"manyan").hexdigest()

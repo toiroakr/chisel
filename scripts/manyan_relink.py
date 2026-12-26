@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import re
 import runpy
@@ -108,6 +109,84 @@ def selected_members(table, trace, loaded, work, ar_members):
     return result
 
 
+def mapped_text(table, work, selected):
+    marker = "Linker script and memory map\n"
+    if table.count(marker) != 1:
+        raise ValueError("Missing or ambiguous linker memory map")
+    pattern = re.compile(r"^ (\.text(?:\.[^\s]+)?)[ \t]*\n?[ \t]+(0x[\da-f]+)[ \t]+"
+                         r"(0x[\da-f]+)[ \t]+([^\s]+\.a)\(([^()/\s]+\.o)\)[ \t]*$", re.MULTILINE)
+    result = {}
+    for section, address, size, path, member in pattern.findall(table.split(marker)[1]):
+        if int(size, 16) == 0:
+            continue
+        archive = str((work / path).resolve(strict=True).relative_to(work))
+        key = archive, member, section
+        if member not in selected.get(archive, {}) or key in result:
+            raise ValueError(f"Unexpected or repeated mapped input: {key}")
+        result[key] = int(address, 16), int(size, 16)
+    if not result:
+        raise ValueError("Empty archive text map")
+    return result
+
+
+def symbol_key(symbol):
+    return symbol.name, symbol["st_info"]["type"], symbol["st_size"]
+
+
+def linked_text(table, work, selected, ar_members):
+    from elftools.elf.elffile import ELFFile
+
+    mapped = mapped_text(table, work, selected)
+    executable = ELFFile(io.BytesIO((work / "manyan").read_bytes()))
+    target = executable.get_section_by_name(".text")
+    target_index = executable.get_section_index(".text")
+    symbols = {}
+    for symbol in executable.get_section_by_name(".symtab").iter_symbols():
+        if symbol["st_shndx"] == target_index and symbol.name and symbol["st_size"]:
+            symbols.setdefault(symbol_key(symbol), set()).add(symbol["st_value"])
+    text = target.data()
+    records = []
+    for archive, members in selected.items():
+        for member, data in ar_members((work / archive).read_bytes()):
+            if member not in members:
+                continue
+            if hashlib.sha256(data).hexdigest() != members[member]:
+                raise ValueError("Selected archive member changed before text comparison")
+            obj = ELFFile(io.BytesIO(data))
+            definitions = list(obj.get_section_by_name(".symtab").iter_symbols())
+            for index, section in enumerate(obj.iter_sections()):
+                size = section["sh_size"]
+                if not size or section["sh_flags"] & 6 != 6:
+                    continue
+                key = archive, member, section.name
+                address, length = mapped.pop(key, (None, None))
+                if length != size or section["sh_type"] != "SHT_PROGBITS":
+                    raise ValueError(f"Missing or resized archive text: {key}")
+                candidates = [set(value - s["st_value"] for value in symbols[symbol_key(s)])
+                              for s in definitions if s["st_shndx"] == index and symbol_key(s) in symbols]
+                delta, count = text_location(address, size, target["sh_addr"], len(text), candidates)
+                records.append({"archive": archive, "member": member, "section": section.name,
+                                "address": address, "offset": target["sh_offset"] + delta, "bytes": size,
+                                "symbolCandidates": count,
+                                "inputSha256": hashlib.sha256(section.data()).hexdigest(),
+                                "linkedSha256": hashlib.sha256(text[delta:delta + size]).hexdigest()})
+    return checked_text(records, mapped)
+
+
+def text_location(address, size, start, length, candidates):
+    delta = address - start
+    if delta < 0 or delta + size > length or not candidates or not all(address in values for values in candidates):
+        raise ValueError(f"Unconfirmed archive text address: {address:#x}")
+    return delta, len(set.intersection(*candidates))
+
+
+def checked_text(records, mapped):
+    records = sorted(records, key=lambda r: r["address"])
+    if mapped or any(x["address"] + x["bytes"] > y["address"] for x, y in zip(records, records[1:])):
+        raise ValueError("Unexpected or overlapping archive text")
+    return records
+
+
 def compare(path, expected):
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
@@ -159,6 +238,7 @@ def relink(arch, inputs, snapshot, index):
         selected = selected_members(table, trace, loaded, work, observer["ar_members"])
         return {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
                 "selectedMembers": selected,
+                "linkedText": linked_text(table, work, selected, observer["ar_members"]),
                 "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
                                                      text=True).strip()}

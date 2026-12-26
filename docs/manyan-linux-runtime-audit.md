@@ -774,6 +774,31 @@ ELF member extracted from the archive. Missing, duplicate and ambiguous
 entries fail the check. Selection alone does not show that a particular
 section survived or identify the source file that produced its bytes.
 
+### Archive code in the rebuilt executable
+
+The `linkedText` list in `manyan-relink.json` describes nonempty,
+allocated executable sections of the selected archive members. Each row
+identifies the archive, member and input section and gives the virtual
+address, file offset and byte count in the rebuilt executable. The input
+digest covers the relocatable section. The linked digest covers the final
+bytes, which can differ after relocation.
+
+The check reads the live memory map after the discarded sections and
+matches each input to the selected object and its section size. It rejects
+unmatched or overlapping ranges. For a named, nonempty symbol in the input,
+the possible section addresses are the final addresses of symbols with
+the same name, type and size in the output text section, minus the input
+symbol offset. The map address must occur in every nonempty set and at
+least one set must exist. `symbolCandidates` counts addresses in the
+intersection. When several addresses remain, the map distinguishes them.
+
+Hash the indicated ranges of the corresponding pinned upstream executable
+to check the linked digests. The ranges include any internal padding and
+can overlap the separate function comparisons. They exclude unmapped
+alignment gaps between sections, startup files outside the archives and
+the two application objects. These observations describe the reproducible
+link. They do not identify every source or establish the build history.
+
 ### Additional libc inputs in the relink
 
 Both [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)
