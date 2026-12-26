@@ -172,7 +172,7 @@ def audit_candidate(arch, root, candidate, out, report, commit, build_work):
         "driver.log", "link.trace", "link.map", "link.lldmap", "observed-link.json",
         "runtime-ranges.json", "runtime-input-sections.json", "runtime-data-sections.json",
         "runtime-archive-objects.json", "runtime-archive-inventory.json", "charconv-tables.json",
-        "runtime-coff-code.json")}
+        "runtime-coff-code.json", "runtime-coff-data.json")}
     zig = packages["SPDXRef-ZigToolchain"]
     claims = json.loads(zig["comment"])
     claims["originalWheelSourceSha256"] = claims.pop("auditedSourceSha256")
