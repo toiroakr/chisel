@@ -411,8 +411,11 @@ The table excludes these mapped inputs, which remain in the report.
 - Multiple COFF sections share a name and size within the same object
   for 18 x64 contributions (1,000 bytes) and four ARM64 contributions
   (372 bytes). Record the candidate indices without choosing one.
-- The 48-byte TLS directory in `tlssup.obj` differs at byte offset 38
-  on each target. Preserve its input and output digests separately.
+- The 48-byte `.rdata` contribution from `tlssup.obj` contains the
+  40-byte TLS directory (`_tls_used`) followed by the eight-byte
+  `__dyn_tls_init_callback` pointer. Outside the five relocation fields,
+  only byte 38 changes, from `0x00` to `0x40` on both targets. Preserve
+  the input and output digests for the entire contribution separately.
 
 Direct objects, zero-fill storage and `.pdata` are outside this comparison.
 The linker can reorder exception entries. The map alone cannot identify

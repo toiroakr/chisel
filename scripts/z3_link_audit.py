@@ -347,8 +347,8 @@ COFF_CODE = {
 
 
 COFF_DATA = {
-    "x64": "9c922568aca908ba87e35954b4d539eff3d00bc10e192de2e9b948a174076844",
-    "arm64": "595141fa2053ce6b31d41030977aeeb1ed1513267a9f2f46dc9e1f9e7e1aa619",
+    "x64": "a689ac383f6d91a9bb96d947171dceffededc28076de695ad9f89f0b24fcf294",
+    "arm64": "0d1c280bb1a586520077d958d2bdaca89f2b6936517d04ca4e1a5a2bfc8926fa",
 }
 
 
@@ -441,7 +441,7 @@ def compare_coff(binary, arch, sections, contributors, objects, widths, *, initi
         index, raw, fixups = pending[path].pop(key)[0]
         record.update(index=index, inputSha256=hashlib.sha256(raw).hexdigest(), relocations=fixups)
         if initialized and member == "libmingw32:tlssup.obj" and key == (".rdata", 48):
-            records.append({**record, "omitted": "TLS directory"})
+            records.append({**record, "omitted": "TLS directory and callback pointer"})
             continue
         cursor = excluded = 0
         for offset, kind in fixups:

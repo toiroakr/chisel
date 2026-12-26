@@ -908,7 +908,7 @@ class CoffCodeTest(unittest.TestCase):
                 row["member"] = name
                 if name == member:
                     item, = audit.coff_data(exe, "x64", [row], {name: "obj"}, {"obj": b"object"})
-                    self.assertEqual(item["omitted"], "TLS directory")
+                    self.assertEqual(item["omitted"], "TLS directory and callback pointer")
                     self.assertNotIn("compared", item)
                 else:
                     with self.assertRaises(RuntimeError):
