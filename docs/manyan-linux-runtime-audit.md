@@ -328,18 +328,22 @@ by literal includes. Examples include `nss/nss_files/files-XXX.c` and
 `malloc/dynarray-skeleton.c` in `files-hosts.c`, the iconv loop and
 skeleton, and the x64 `__longjmp.S` implementation. The audit checks
 literal single-line includes of `.c` and `.S` files in the reviewed
-glibc inputs, including conditional references. It requires all 13
-distinct explicit paths in the inventory. Paths beginning with `../`
-or `./` count from the including file's directory. Other paths with
-a slash count from the source root. For example, the AArch64 wrapper
-`sysdeps/aarch64/libc-tls.c` cannot satisfy its own reference to
-`csu/libc-tls.c`.
+glibc inputs, including conditional references. Each referenced
+implementation must be present in the inventory. The audit first checks
+the explicit rules in `NONLOCAL_IMPLEMENTATIONS`, keyed by the including
+file, delimiter and filename. For example, `sysdeps/x86_64/varshift.c`
+quotes `multiarch/varshift.c` relative to its own directory.
 
-Of the 37 references without a directory, 32 quote a file in the
-including file's directory. The audit requires that sibling. The other
-five references have explicit inventory rules keyed by the including
-file, delimiter and filename.
+For the other paths, `../` and `./` are relative to the including file.
+Other names with a slash are relative to the source root. For example,
+the AArch64 wrapper `sysdeps/aarch64/libc-tls.c` cannot satisfy its own
+reference to `csu/libc-tls.c`. A quoted filename without a directory
+requires a sibling file unless an explicit rule applies.
 
+The explicit rules for filenames without a directory cover these cases.
+
+- `stdlib/strtod_nan.c`, `stdlib/strtof_nan.c` and `stdlib/strtold_nan.c`
+  include `<strtod_nan_main.c>` from `stdlib`.
 - `intl/dcigettext.c` quotes `tsearch.c`, covered by `misc/tsearch.c`.
 - `elf/dl-support.c` references `dl-procinfo.c` for which the inventory
   requires all three reviewed inputs under `sysdeps/unix/sysv/linux/aarch64`,
