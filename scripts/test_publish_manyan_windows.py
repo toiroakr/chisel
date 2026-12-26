@@ -517,6 +517,56 @@ class Tests(unittest.TestCase):
         self.remote.update({n: NOTICE_CONTENTS[p] + b"@" + self.old.encode()
                             for n, p in EXPECTED_NOTICE_PATHS.items()})
 
+    def test_download_retries_server_error_without_reusing_partial_file(self):
+        self.fill_published()
+        binary = "manyan-arm64.exe"
+        attempts = []
+
+        def download(command, tag, *args):
+            if command == "download" and binary in args:
+                path = pathlib.Path(args[-1]) / binary
+                self.assertFalse(path.exists())
+                attempts.append(path)
+                if len(attempts) == 1:
+                    path.write_bytes(b"partial")
+                    detail = b"HTTP 500 (https://api.github.com/repos/owner/repo/releases/assets/1)\n"
+                    raise subprocess.CalledProcessError(1, "gh", stderr=detail)
+            self.release(command, tag, *args)
+
+        self.publisher.release.side_effect = download
+        with mock.patch.object(m.time, "sleep") as sleep:
+            self.publisher.verify()
+        self.assertEqual(len(attempts), 2)
+        sleep.assert_called_once()
+        self.assertEqual(self.actions().count("verify-asset"), 6)
+        self.assertEqual(self.actions().count("provenance"), 2)
+
+    def test_download_only_retries_transient_errors_and_stops(self):
+        self.fill_published()
+        for detail, count in [(b"HTTP 503 (url)", 3), (b"HTTP 403 (url)", 1), (b"not found", 1), (None, 1)]:
+            with self.subTest(detail=detail), mock.patch.object(m.time, "sleep") as sleep:
+                self.publisher.release.reset_mock()
+                self.publisher.release.side_effect = subprocess.CalledProcessError(1, "gh", stderr=detail)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.publisher.preflight()
+                self.assertEqual(self.publisher.release.call_count, count)
+                self.assertEqual(sleep.call_count, count - 1)
+
+    def test_only_downloads_capture_gh_errors(self):
+        with mock.patch.object(subprocess, "run") as run:
+            m.gh("release", "download", self.tag)
+            self.assertIs(run.call_args.kwargs["stderr"], subprocess.PIPE)
+            m.gh("release", "upload", self.tag)
+            self.assertIsNone(run.call_args.kwargs["stderr"])
+
+    def test_successful_download_with_changed_bytes_is_not_retried(self):
+        self.fill_published()
+        self.remote["manyan-arm64.exe"] = b"broken"
+        with mock.patch.object(m.time, "sleep") as sleep, self.assertRaises(RuntimeError):
+            self.publisher.preflight()
+        self.assertEqual(sum("manyan-arm64.exe" in call for call in self.calls), 1)
+        sleep.assert_not_called()
+
     def test_required_notice_inventory_and_expected_bytes(self):
         self.assertEqual(m.NOTICE_PATHS, EXPECTED_NOTICE_PATHS)
         self.assertEqual(self.publisher.names, EXPECTED_ASSETS)

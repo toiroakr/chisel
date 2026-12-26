@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -19,7 +20,8 @@ def gh(*args, capture=False, token=None):
     if token:
         env["GH_TOKEN"] = token
     return subprocess.run(["gh", *args], env=env, check=True,
-                          stdout=subprocess.PIPE if capture else None).stdout
+                          stdout=subprocess.PIPE if capture else None,
+                          stderr=subprocess.PIPE if args[:2] == ("release", "download") else None).stdout
 
 
 class Publisher:
@@ -134,6 +136,23 @@ class Publisher:
             raise RuntimeError("Incomplete asset: stop concurrent uploads and review the abandoned placeholder manually")
         return set(names)
 
+    def download(self, name, directory):
+        for attempt in range(3):
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                try:
+                    self.release("download", self.tag, "--pattern", name, "--dir", tmp)
+                except subprocess.CalledProcessError as error:
+                    status = re.search(rb"^HTTP (500|502|503|504)\b", error.stderr or b"", re.MULTILINE)
+                    if not status or attempt == 2:
+                        if error.stderr:
+                            print(error.stderr.decode(errors="replace").rstrip(), file=sys.stderr)
+                        raise
+                    print(f"Retrying download of {name} after HTTP {status[1].decode()}", flush=True)
+                else:
+                    (pathlib.Path(tmp) / name).rename(directory / name)
+                    return
+            time.sleep(2 ** attempt)
+
     def compare(self, release, ref, directory, *, allow_missing=False):
         current = self.uploaded(release)
         missing = self.names - current
@@ -141,7 +160,7 @@ class Publisher:
             raise RuntimeError(f"Missing release assets: {sorted(missing)}")
         notices = self.expected_notices(ref)
         for name in sorted(current):
-            self.release("download", self.tag, "--pattern", name, "--dir", str(directory))
+            self.download(name, directory)
             data = (directory / name).read_bytes()
             if name in self.targets:
                 self.verify_binary(name, data)
