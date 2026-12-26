@@ -20,7 +20,14 @@ independent pin. A coordinated cache and package replacement fails the check.
 | Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
 | Z3 (Linux ARM64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-arm64-runtime.txt` |
 | Z3 (Linux x64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-x64-runtime.txt` |
-| Z3 (macOS) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` |
+| Z3 (macOS) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/zig-libcxx.txt` |
+
+The macOS Z3 cache also retains the full libc++ license from
+`licenses/zig-libcxx.txt` as `z3-macos-libcxx-539dd7aed86e.txt`.
+Both macOS targets verify the same file and record it in
+`cachedRuntimeNotices`. See the [cache migration instructions](../licenses/README.md#macos-z3-libc-notice).
+The local definitions below motivate this precaution. The name
+of the existing package file does not imply the macOS wheels used Zig.
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.

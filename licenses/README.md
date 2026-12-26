@@ -97,6 +97,22 @@ Chisel is stopped and restore the exact regular file; retain the verified
 executable. Chisel checks the notice again on use. This does not establish complete
 wheel-specific linked-runtime attribution or authorize Windows redistribution.
 
+### macOS Z3 libc++ notice
+
+Both macOS executables contain local definitions in the libc++ ABI
+namespace. Chisel also caches [the libc++ license](zig-libcxx.txt) as
+`z3-macos-libcxx-539dd7aed86e.txt` next to each executable. For manual
+migration, follow the same steps as for the source notice above. The
+SHA-256 of this additional file is
+`539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b`.
+
+The filename reflects an existing copy in this package. Its bytes also
+match [LLVM 19.1.2](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.2/libcxx/LICENSE.TXT)
+and [LLVM 19.1.7](https://github.com/llvm/llvm-project/blob/llvmorg-19.1.7/libcxx/LICENSE.TXT).
+These are comparison points. The [macOS audit](https://github.com/toiroakr/chisel/blob/main/docs/managed-unix-sbom.md#local-c-symbols-in-the-macos-z3-wheels)
+does not identify the exact headers used in the build or determine
+whether any license exception applies.
+
 ### Linux x64 Z3 runtime notice
 
 The [x64 supplement](z3-linux-x64-runtime.txt) preserves the glibc and

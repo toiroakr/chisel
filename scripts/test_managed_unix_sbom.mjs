@@ -32,6 +32,16 @@ const z3Notices = {
   },
 };
 
+const macZ3Notices = {
+  ...z3Notices,
+  cachedRuntimeNotices: {
+    "z3-macos-libcxx-539dd7aed86e.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+  },
+  packagedNoticeSha256: {
+    ...z3Notices.packagedNoticeSha256,
+    "licenses/zig-libcxx.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+  },
+};
 const linuxArmZ3Notices = {
   ...z3Notices,
   cachedRuntimeNotices: {
@@ -68,7 +78,8 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
     ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
     ["z3", "linux", linuxX64Z3Notices, "z3-windows-source.txt", "x64", "z3-linux-x64-runtime.txt"],
     ["z3", "linux", linuxArmZ3Notices, "z3-windows-source.txt", "arm64", "z3-linux-arm64-runtime.txt"],
-    ["z3", "darwin", z3Notices, "z3-windows-source.txt"],
+    ["z3", "darwin", macZ3Notices, "z3-windows-source.txt", "x64", "zig-libcxx.txt"],
+    ["z3", "darwin", macZ3Notices, "z3-windows-source.txt", "arm64", "zig-libcxx.txt"],
   ]) {
     const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
     try {
@@ -363,11 +374,11 @@ test("chained imports reject mismatched symbols, ordinals, flags and out-of-rang
   }
 });
 
-test("Unix Z3 observation includes the cached supplement and both package notices", () => {
+test("macOS Z3 binds the source and libc++ notices in both the cache and the package", () => {
   const { binary } = chainedMachO();
   const info = { solver: "z3", platform: "darwin", arch: "x64", version: "5.5.0", executable: "z3",
     archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
-    binarySha256: sha(binary), binarySize: binary.length, ...z3Notices };
+    binarySha256: sha(binary), binarySize: binary.length, ...macZ3Notices };
   const commit = "c".repeat(40);
   const result = document(binary, info, commit, "2026-12-24T00:00:00Z");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
@@ -375,8 +386,8 @@ test("Unix Z3 observation includes the cached supplement and both package notice
   const missing = macho("x64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
   assert.throws(() => document(missing, { ...info, binarySha256: sha(missing), binarySize: missing.length },
     commit, result.creationInfo.created), /Missing Z3 chained/);
-  for (const [key, value] of Object.entries(z3Notices)) assert.deepEqual(observation[key], value);
-  for (const wrong of [{...manyanNotices}, { cachedNotice: "LICENSE" }, { packagedNoticeSha256: {} },
+  for (const [key, value] of Object.entries(macZ3Notices)) assert.deepEqual(observation[key], value);
+  for (const wrong of [{...z3Notices, cachedRuntimeNotices: undefined}, {...manyanNotices}, { cachedNotice: "LICENSE" }, { packagedNoticeSha256: {} },
     { packagedNoticeSha256: { ...info.packagedNoticeSha256, "licenses/z3.txt": "b".repeat(64) } }]) {
     assert.throws(() => document(binary, { ...info, ...wrong }, commit, result.creationInfo.created), /cached or packaged notice/);
   }
@@ -632,7 +643,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/zig-libcxx.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

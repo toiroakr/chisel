@@ -13,7 +13,7 @@ const binary = Buffer.from("fixture");
 const hash = createHash("sha256").update(binary).digest("hex");
 const sourceName = "Z3-SOURCE-NOTICES.txt";
 
-it.each(["linux-x64", "linux-arm64", "win32-x64", "win32-arm64"] as const)(
+it.each(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"] as const)(
   "rejects a missing Z3 notice in %s before downloading or reusing an executable", async key => {
     const cache = await mkdtemp(join(tmpdir(), "notice-manifest-"));
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
@@ -24,7 +24,8 @@ it.each(["linux-x64", "linux-arm64", "win32-x64", "win32-arm64"] as const)(
     const original = z3.windows.slice();
     try {
       const directory = join(cache, z3.version, key);
-      const remove = key.startsWith("win32") ? "zig-mingw-stdarg.txt" : sourceName;
+      const remove = key.startsWith("win32") ? "zig-mingw-stdarg.txt"
+        : key.startsWith("darwin") ? "zig-libcxx.txt" : sourceName;
       z3.windows.splice(z3.windows.findIndex(p => p.cacheName === remove), 1);
       await expect(prepare()).rejects.toThrow(/notice inventory/);
       expect(fetcher).not.toHaveBeenCalled();

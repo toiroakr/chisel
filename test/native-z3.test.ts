@@ -90,12 +90,15 @@ describe("managed native Z3", () => {
     } finally { await rm(cache, { recursive: true, force: true }); }
   }, 15_000);
   it.each([
-    ["linux-arm64", "linux-x64", "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158"],
-    ["linux-x64", "linux-arm64", "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"],
-  ])("installs the %s runtime notice and repairs it offline without touching the CLI", async (targetKey, otherKey, digest) => {
+    ["darwin-x64", ["linux-x64", "linux-arm64"], "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"],
+    ["darwin-arm64", ["linux-x64", "linux-arm64"], "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"],
+    ["linux-arm64", ["linux-x64", "darwin-arm64"], "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158"],
+    ["linux-x64", ["linux-arm64", "darwin-arm64"], "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"],
+  ] as const)("installs the %s runtime notice and repairs it offline without touching the CLI", async (targetKey, otherKeys, digest) => {
     const { target, binary, archive } = fixture();
-    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-linux-"));
-    const noticeName = `z3-${targetKey}-runtime-${digest.slice(0, 12)}.txt`;
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-unix-"));
+    const mac = targetKey.startsWith("darwin");
+    const noticeName = mac ? "z3-macos-libcxx-539dd7aed86e.txt" : `z3-${targetKey}-runtime-${digest.slice(0, 12)}.txt`;
     const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(archive)));
     try {
       const options = { target, cache, key: targetKey, fetcher };
@@ -113,7 +116,7 @@ describe("managed native Z3", () => {
       await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 source notice");
       expect(await readFile(notice, "utf8")).toBe("corrupt");
       expect(fetcher).toHaveBeenCalledTimes(1);
-      for (const key of [otherKey, "darwin-arm64"]) {
+      for (const key of otherKeys) {
         const other = (await prepareZ3({ ...options, key }))!;
         expect(await readdir(dirname(other))).not.toContain(noticeName);
       }

@@ -22,6 +22,7 @@ on:
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
+      - "licenses/zig-libcxx.txt"
       - "CHANGELOG.md"
   push:
     branches: [main]
@@ -45,6 +46,7 @@ on:
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"
       - "licenses/z3-windows-source.txt"
+      - "licenses/zig-libcxx.txt"
       - "CHANGELOG.md"
   workflow_dispatch:
 
