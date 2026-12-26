@@ -63,6 +63,46 @@ def pe_fixture(machine=0x8664):
 
 
 class ZigTextTests(unittest.TestCase):
+    def initenv_fixture(self, arch):
+        image = bytearray(pe_fixture(0x8664 if arch == "x64" else 0xaa64))
+        image.extend(bytes(64))
+        struct.pack_into("<H", image, 70, 3)
+        struct.pack_into("<8sIIII12xI", image, 408, b".data", 128, 0x3000, 64, 2560, 0xc0000040)
+        base = 0x140000000
+        struct.pack_into("<Q", image, 112, base)
+        struct.pack_into("<Q", image, 1920, base + 0x3000)
+        struct.pack_into("<Q", image, 2560, base + 0x3040)
+        image[2112:2128] = bytes.fromhex("554889e5 488b05 35f5ffff 488b00 5dc3" if arch == "x64" else
+                                         "e8fffff0 08c142f9 000140f9 c0035fd6")
+        link = ("0002:00000040 __p___initenv 0000000140002040 libmingw32:__p___initenv.obj\n"
+                "0001:00000580 .refptr.__imp___initenv 0000000140001580 libmingw32:__p___initenv.obj\n"
+                "0003:00000000 __imp___initenv 0000000140003000 libmingw32:__initenv.obj\n"
+                "0003:00000040 local__initenv 0000000140003040 libmingw32:__initenv.obj\n")
+        return image, link
+
+    def test_initenv_accessor_follows_both_pointers_to_zero_fill(self):
+        for arch in ("x64", "arm64"):
+            image, link = self.initenv_fixture(arch)
+            audit.verify_initenv(image, arch, link)
+            for offset in (2112, 2119, 2120, 2127, 1920, 1927, 2560, 2567):
+                changed = image.copy()
+                changed[offset] ^= 1
+                with self.subTest(arch=arch, offset=offset), self.assertRaises(RuntimeError):
+                    audit.verify_initenv(changed, arch, link)
+
+    def test_initenv_requires_member_identity_and_complete_zero_fill(self):
+        image, link = self.initenv_fixture("arm64")
+        for invalid in (link + link, link.splitlines()[0], link.replace("__p___initenv.obj", "__initenv.obj"),
+                        link.replace("local__initenv", "other")):
+            with self.assertRaises(RuntimeError):
+                audit.verify_initenv(image, "arm64", invalid)
+        for virtual_size, raw_size in ((71, 64), (128, 72)):
+            changed = image.copy()
+            changed.extend(bytes(8))
+            struct.pack_into("<III", changed, 416, virtual_size, 0x3000, raw_size)
+            with self.assertRaises(RuntimeError):
+                audit.verify_initenv(changed, "arm64", link)
+
     def archive(self, stem, *, machine=0x8664, relocations=0, pointer=60, aux=0,
                 definitions=1, length=4, reloc_count=None):
         def entry(name, data):

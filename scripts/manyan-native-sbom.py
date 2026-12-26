@@ -348,9 +348,11 @@ def main():
         for replica in (args.audit_a, args.audit_b):
             path = replica / arch
             evidence = load_unique_json((path / "selected.json").read_text())
+            link_map = (path / "link.map").read_bytes()
             verify_observed(arch, data, inv, evidence, (path / "link.trace").read_bytes(),
-                            (path / "link.map").read_bytes(), audit.parse_static_members, audit.runtime_map_fingerprint,
+                            link_map, audit.parse_static_members, audit.runtime_map_fingerprint,
                             (path / "link.lldmap").read_bytes())
+            audit.verify_initenv(data, arch, link_map.decode())
             verified.append(evidence)
         if args.audit_a.resolve() == args.audit_b.resolve():
             raise ValueError("Independent audit replica directories required")

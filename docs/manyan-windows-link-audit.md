@@ -165,6 +165,35 @@ Use integers for addresses and offsets and JSON `null` for a zero-filled
 location. Hash the UTF-8 bytes of Python
 `json.dumps(sorted(rows), separators=(",", ":"))` with SHA-256.
 
+### Environment pointer in the MinGW runtime
+
+The relink and the SPDX generator check the 16-byte `__p___initenv`
+accessor and both file-backed pointers for each build. To reproduce
+the comparison, read these RVAs from `link.map` and use the PE section
+headers to locate the bytes. I checked both replicas from
+[run 51873883375](https://github.com/toiroakr/chisel/actions/runs/51873883375)
+and the [Release workflow](https://github.com/toiroakr/chisel/actions/runs/51872854582).
+
+| Symbol | Member | x64 RVA | ARM64 RVA |
+| --- | --- | --- | --- |
+| `__p___initenv` | `__p___initenv.obj` | `0x1468d0` | `0x12efcc` |
+| `.refptr.__imp___initenv` | `__p___initenv.obj` | `0x18ac60` | `0x164f00` |
+| `__imp___initenv` | `__initenv.obj` | `0x19b368` | `0x171350` |
+| `local__initenv` | `__initenv.obj` | `0x22e390` | `0x204280` |
+
+The x64 load uses a displacement relative to the address 11 bytes after
+entry. ARM64 forms the page address in X8 and uses a scaled load. Both
+accessors load through the reference and return the pointer in the
+import slot. Each stored address includes the PE image base. The final
+eight-byte variable lies in the zero-filled tail of `.data` and has no
+file bytes to hash.
+
+The source pins identify `libc/mingw/misc/__p___initenv.c` and
+`libc/mingw/misc/__initenv.c`. Both opening comments and paths appear in
+the [selected MinGW notices](../licenses/zig-0.17.1-manyan-mingw-selected.txt).
+The comparison covers the image before runtime initialization. It does
+not attribute any environment strings or establish redistribution terms.
+
 ## Runtime ranges in the Windows binaries
 
 Both build replicas must reproduce the same ranges as the released
