@@ -107,6 +107,13 @@ class StdargEvidenceTests(unittest.TestCase):
         report = self.assert_failed_observation(True, ValueError)
         self.assertEqual(report["validationError"], "Truncated cache manifest")
 
+    def test_llvm_header_cannot_change_the_runtime_even_if_the_executable_matches(self):
+        with (patch.object(experiment, "runtime_payloads", return_value={"members": ["changed"]}),
+              patch.object(experiment, "guid_observation", return_value={})):
+            report = self.assert_failed_observation(False, RuntimeError, "llvm-header")
+            self.assertIn("original objects", report["validationError"])
+            self.assertNotIn("runtimeObjectsSha256", report)
+
     def test_reduced_runtime_fails_closed_on_changed_objects_or_inputs(self):
         with patch.object(experiment, "input_digest", return_value="wrong"):
             report = self.assert_failed_observation(False, RuntimeError, "lean-runtime")

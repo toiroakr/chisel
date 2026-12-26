@@ -648,9 +648,14 @@ No source gained a dependency. The local and hosted caches use
 different paths for the same generated `builtin.zig`. The hosted check
 retains its exact path in the digest.
 
-The two `runtime-objects.json` files must agree. They contain the
+For each target, compare `runtime-objects.json` in `original`,
+`llvm-header` and `lean-runtime` and verify its SHA-256 against
+`runtimeObjectsSha256` in the corresponding `observation.json`. The
+three files must agree even if a changed archive member would be
+discarded during linking. They contain the
 sorted list of member names and SHA-256 digests for all 440 x64 or
 388 ARM64 MinGW archive members, including both `misc.obj` entries,
-and hashes of both copies of `crt2.obj`. Both executables must still
-match the published pins. Only evidence is uploaded. The control
-leaves the production sources, notice set and release assets unchanged.
+and hashes of both copies of `crt2.obj`. All three builds for each target
+must reproduce the published executable. Only evidence is uploaded.
+The control leaves the production sources, notice set and release
+assets unchanged.
