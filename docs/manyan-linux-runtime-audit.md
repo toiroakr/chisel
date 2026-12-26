@@ -745,7 +745,10 @@ for GCC and glibc, and Linux headers from the same signed index into
 temporary storage. It compiles two objects, links them against the
 extracted runtime, and checks the SHA-256 of the entire executable.
 It rejects linker map LOAD entries outside the extracted root and the
-two compiled objects. The executable is never run or uploaded.
+two compiled objects. On ARM64 the linker also emits a synthetic
+`LOAD linker stubs` entry. The check accepts this exact entry only when
+there is no file or symlink at that name. The executable is never run or
+uploaded.
 
 The additional report identifies the sources, packages, host binutils
 version, object hashes, linker inputs and executable. A matching rebuild

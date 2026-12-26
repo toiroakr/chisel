@@ -20,12 +20,26 @@ class RelinkTests(unittest.TestCase):
         for name in self.inputs:
             (self.work / name).touch()
 
-    def loads(self, names):
+    def loads(self, names, arch="amd64"):
         text = "\n".join("LOAD " + name for name in names)
-        return relink.link_inputs(text, self.work, self.root)
+        return relink.link_inputs(text, self.work, self.root, arch)
 
     def test_accepts_repeated_runtime_archives(self):
         self.assertEqual(self.loads(self.inputs + ["sysroot/libgcc.a"]), sorted(self.inputs))
+
+    def test_arm_linker_stub_entry_is_not_a_file(self):
+        self.assertEqual(self.loads(self.inputs + ["linker stubs"], "arm64"), sorted(self.inputs))
+        for arch, name in [("amd64", "linker stubs"), ("arm64", "./linker stubs"), ("arm64", "unknown")]:
+            with self.subTest(arch=arch, name=name), self.assertRaises(FileNotFoundError):
+                self.loads(self.inputs + [name], arch)
+        stub = self.work / "linker stubs"
+        stub.touch()
+        with self.assertRaisesRegex(ValueError, "Unexpected linker input"):
+            self.loads(self.inputs + [stub.name], "arm64")
+        stub.unlink()
+        stub.symlink_to(self.work / "missing")
+        with self.assertRaisesRegex(ValueError, "Unexpected linker input"):
+            self.loads(self.inputs + [stub.name], "arm64")
 
     def test_missing_objects_or_runtime(self):
         for excluded in self.inputs:

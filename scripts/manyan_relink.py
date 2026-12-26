@@ -41,11 +41,17 @@ def verified_sources(work, builder):
     return manifest["sources"]
 
 
-def link_inputs(text, work, root):
+def link_inputs(text, work, root, arch):
     paths = [line[5:] for line in text.splitlines() if line.startswith("LOAD ")]
     objects = {work / (name + ".o") for name in C_FILES}
     loaded = set()
     for name in paths:
+        if arch == "arm64" and name == "linker stubs":
+            try:
+                (work / name).lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError(f"Unexpected linker input: {name}")
         path = (work / name).resolve(strict=True)
         if not path.is_relative_to(root) and path not in objects:
             raise ValueError(f"Unexpected linker input: {name}")
@@ -102,7 +108,7 @@ def relink(arch, inputs, snapshot, index):
         subprocess.run([*driver, *objects, "-lm", "-Wl,-Map=link.map", "-o", "manyan"],
                        check=True, cwd=work, env=env)
         digest = compare(work / "manyan", spec["executable"])
-        loaded = link_inputs((work / "link.map").read_text(), work, root)
+        loaded = link_inputs((work / "link.map").read_text(), work, root, arch)
         return {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
                 "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
