@@ -174,13 +174,40 @@ eight-byte pointers, suppresses unwinding directives and supplies empty
 `tls.h` and `tlsdesc.h` inputs. It excludes the 12-byte
 `_dl_tlsdesc_return` below the matching threshold.
 
-The 1,748-byte ThunderX2 copy function contains a relocation. The audit
-requires that observation and excludes the function from these matches.
 The 21 assembly units include five additional shared inputs (`memchr.S`,
 `memcpy.S`, `memset.S`, `memset-reg.h` and `strlen.S`) and reuse the
 already covered `strcpy.S`. The supplement preserves the 26 leading
 comments. The presence of several implementations in the executable cannot
 tell us which one a particular CPU runs.
+
+### ThunderX2 copy and jump table
+
+The original selection of 25 functions counts only the 32-byte move
+routine in `memcpy_thunderx2.o`. The copy routine in the same object
+needs two instructions fixed up at link time. The audit checks it
+separately against the pinned Linux ARM64 executable.
+
+Both Clang's reassembly of `multiarch/memcpy_thunderx2.S` and Ubuntu's
+`libc.a` member must have the same 1,748 copy bytes starting at offset
+64, a zero-filled 64-byte `.rodata` section and the same 17 relocations
+for these two sections. The copy bytes before relocation have SHA-256
+`8a5f96f41326ea21e3f921882d04e080272e0ba95f8f634f56b27e9d5bc74ff5`.
+
+The copy function starts at `0x5a6fc0`. Its `ADRP` at offset 632 is
+on the next page. The audit uses that instruction's page to reconstruct
+the high part of the table address. The following `ADD` supplies the
+low 12 bits. Together they point to `0x65b0d0` in read-only data.
+The first word stays zero. For each of the 15 `R_AARCH64_PREL32`
+entries, subtract the address of the entry from its target address.
+The targets start at offset 724 in the object's text and advance by 64.
+
+The audit compares the entire copy routine and table at those addresses.
+The resulting SHA-256 digests are
+`01024692abb6721f7f3c2f5e6d9735da487724ac54c8c36c0027dbbc9e7bcf1d`
+and `cbe3393ec09b4fb293b04340a24493c0c05dd4324f628ab953fcc2bb23f68bae`,
+respectively. This adds no entries to the relocation-free or direct
+branch counts. The existing supplement already includes the source
+notice. The comparison cannot identify which CPU runs this routine.
 
 ## Direct branch comparisons
 
