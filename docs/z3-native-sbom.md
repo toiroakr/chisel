@@ -361,6 +361,36 @@ the counts are 463 for libc++, 195 for libc++abi, 26 for libmingw32, 21 for
 libunwind and two each for compiler_rt and `crt2.obj`. Section bytes and
 unwind bytes overlap. Adding them would double count code.
 
+### Comparing runtime object code before and after linking
+
+Both the exact replay and the combined header experiment write
+`runtime-coff-code.json`. For each nonempty archive text contribution
+in the LLD map, follow the full object path into the reviewed COFF
+archive. This distinguishes the two MinGW objects named `misc.obj`.
+Match the section name and size within that object and use each matching
+section at most once. The record includes the one-based section index,
+the object digest, the input and output text digests, the linked RVA and
+the relocation offsets and types. The combined SPDX evidence includes
+the report digest.
+
+| Target | Archive members with text | Sections | Linked bytes | Relocations | Bytes compared |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 95 | 828 | 516,660 | 11,303 | 471,448 |
+| ARM64 | 92 | 823 | 502,252 | 13,692 | 447,484 |
+
+The [original maps](https://github.com/toiroakr/chisel/actions/runs/52016034325)
+and the [combined experiment](https://github.com/toiroakr/chisel/actions/runs/51998376094)
+give the same records per target. Compare each span between relocations
+byte for byte, including the first and last spans. Each observed relocation
+excludes four bytes. On ARM64 this excludes the whole affected instruction.
+An unknown relocation type, overlap or out-of-range field fails the audit.
+The complete input and output hashes still cover those excluded bytes.
+
+This check does not reconstruct the relocation targets, count direct
+objects such as `crt2.obj`, or attribute inlined header code. The numbers
+overlap the mapped sections above. The Windows publication block remains
+in place.
+
 ### Exit forwarding and the invalid parameter handler
 
 Both the exact and combined replays check the last two labels of the

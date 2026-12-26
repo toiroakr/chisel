@@ -206,7 +206,7 @@ def verify_archive_inventory(inventory, selected, variant, pins):
     return {"variant": variant, "shared": pins["shared"], "headerObjects": pins[variant]}
 
 
-def verify_archive_payloads(paths, libs, expected):
+def verify_archive_payloads(paths, libs, expected, *, objects=None):
     pending = dict(paths)
     selected = set(paths.values())
     rows = []
@@ -222,6 +222,8 @@ def verify_archive_payloads(paths, libs, expected):
                 continue
             if pending.pop(path, None) != key:
                 raise RuntimeError("Unexpected or repeated archive member path")
+            if objects is not None:
+                objects[path] = data
             rows.append(row)
     rows.sort()
     if pending or {"count": len(rows), "sha256": canonical_sha256(rows)} != expected:
@@ -279,12 +281,12 @@ def runtime_data_locator(binary):
     return locate
 
 
-def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
+def runtime_input_sections(binary, paths, rows, table, objects, *, data=False, contributors=None):
     owners = {path: "crt2.obj" if Path(path).name == "crt2.obj" else None for path in objects}
     if owners.keys() & paths.keys():
         raise RuntimeError("Ambiguous direct and archived runtime object")
     owners.update(paths)
-    used = {}
+    used = {} if contributors is None else contributors
 
     locate = runtime_data_locator(binary) if data else interval_locator(binary)
     sections = []
@@ -336,6 +338,87 @@ def runtime_input_sections(binary, paths, rows, table, objects, *, data=False):
     for item in sections:
         item["labels"].sort()
     return sections
+
+
+COFF_CODE = {
+    "x64": "d03a37360278589fd06e9789711748f455ac01cf7aff9416f444edf410b616f3",
+    "arm64": "6bd9881c4f39c2ff6cca7d6f0b464315284705e6f99b3a9af79bfff4d5fa1d0b",
+}
+
+
+def coff_text(data, arch):
+    if len(data) < 20:
+        raise RuntimeError("Missing COFF header")
+    machine, count, _, symbols, entries, optional, _ = struct.unpack_from("<HHIIIHH", data)
+    end = 20 + 40 * count
+    strings = symbols + 18 * entries
+    if (machine != {"x64": 0x8664, "arm64": 0xaa64}[arch] or optional or symbols < end
+            or strings + 4 > len(data) or strings + struct.unpack_from("<I", data, strings)[0] != len(data)):
+        raise RuntimeError("Unexpected COFF object layout")
+    result = {}
+    for i in range(count):
+        name, _, _, size, raw, rel, _, n, _, flags = struct.unpack_from("<8s6I2HI", data, 20 + 40 * i)
+        name = name.rstrip(b"\0")
+        if name.startswith(b"/"):
+            if not name[1:].isdigit() or int(name[1:]) < 4:
+                raise RuntimeError("Invalid COFF string offset")
+            start = strings + int(name[1:])
+            stop = data.find(b"\0", start)
+            if stop <= start:
+                raise RuntimeError("Invalid COFF section name")
+            name = data[start:stop]
+        if not name.startswith(b".text") or not size:
+            continue
+        key = (name.decode("ascii"), size)
+        if (key in result or flags & 0x61000020 != 0x60000020 or raw < end or raw + size > symbols
+                or (n and (rel < raw + size or rel + 10 * n > symbols))):
+            raise RuntimeError("Ambiguous or invalid COFF text section")
+        fixups = []
+        for j in range(n):
+            offset, index, kind = struct.unpack_from("<IIH", data, rel + 10 * j)
+            if index >= entries:
+                raise RuntimeError("Invalid COFF symbol index")
+            fixups.append([offset, kind])
+        result[key] = (i + 1, data[raw:raw + size], sorted(fixups))
+    return result
+
+
+def coff_code(binary, arch, sections, contributors, objects):
+    kinds = {"x64": {4, 11}, "arm64": {3, 4, 6, 7, 9, 10}}[arch]
+    pending = {}
+    records = []
+    for row in sections:
+        member = row["member"]
+        if member == "crt2.obj":
+            continue
+        path = contributors[member]
+        if path not in pending:
+            pending[path] = coff_text(objects[path], arch)
+        key = row["section"], row["bytes"]
+        if key not in pending[path]:
+            raise RuntimeError(f"Missing or reused COFF text section in {member}")
+        index, code, fixups = pending[path].pop(key)
+        start = row["offset"]
+        linked = binary[start:start + len(code)]
+        if start < 0 or len(linked) != len(code) or hashlib.sha256(linked).hexdigest() != row["sha256"]:
+            raise RuntimeError("Unexpected linked text")
+        cursor = excluded = 0
+        for offset, kind in fixups:
+            if kind not in kinds or not cursor <= offset <= len(code) - 4:
+                raise RuntimeError("Unknown, overlapping or out-of-bounds COFF relocation")
+            if linked[cursor:offset] != code[cursor:offset]:
+                raise RuntimeError(f"COFF text differs before relocation in {member}")
+            cursor = offset + 4
+            excluded += 4
+        if linked[cursor:] != code[cursor:]:
+            raise RuntimeError(f"COFF text differs in {member}")
+        records.append({
+            "member": member, "section": key[0], "index": index, "rva": row["rva"],
+            "objectSha256": hashlib.sha256(objects[path]).hexdigest(),
+            "linkedSha256": row["sha256"], "inputSha256": hashlib.sha256(code).hexdigest(),
+            "compared": len(code) - excluded, "relocations": fixups,
+        })
+    return records
 
 
 def crt_exit(binary, arch, sections, link_map):
@@ -1460,12 +1543,18 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
     archives = [build / lib for lib in libs]
     paths = selected_paths(selected, archives)
-    payloads, inventory = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch])
+    selected_objects = {}
+    payloads, inventory = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch], objects=selected_objects)
     comparison = verify_archive_inventory(inventory, selected, variant, ARCHIVE_INVENTORY[arch])
     write_json(out / "runtime-archive-objects.json", payloads)
     write_json(out / "runtime-archive-inventory.json", inventory)
     table = (out / "link.lldmap").read_text()
-    sections = runtime_input_sections(binary, paths, rows, table, objects)
+    contributors = {}
+    sections = runtime_input_sections(binary, paths, rows, table, objects, contributors=contributors)
+    code = coff_code(binary, arch, sections, contributors, selected_objects)
+    if canonical_sha256(code) != COFF_CODE[arch]:
+        raise RuntimeError("Review the runtime COFF comparison")
+    write_json(out / "runtime-coff-code.json", code)
     inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
                                      sections_path=out / "runtime-input-sections.json")
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
