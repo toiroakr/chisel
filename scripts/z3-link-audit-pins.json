@@ -151,6 +151,79 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17699511191,
+      "runtimeDataMatches": {
+        "gdtoaTables": [
+          {
+            "bytes": 92,
+            "label": "fivesbits",
+            "offset": 29884652,
+            "rva": 29889772,
+            "sha256": "feb02aa50c3cc2ccb7bb8cec472d08de7f76caad31830263d8f34526224da776",
+            "source": "libc/mingw/gdtoa/strtodg.c",
+            "sourceSha256": "8d2b5adcd5460558f2e1e8ab559322b7426beef13a39feb1c6527357a8f2f0e7"
+          }
+        ],
+        "libcxxRyuData": {
+          "source": "libcxx/src/include/ryu/d2fixed_full_table.h",
+          "sourceSha256": "b68007164e979c0cca68b19f52057065b412395d819c9900810e1729f1991726",
+          "tables": [
+            {
+              "bytes": 128,
+              "name": "__POW10_OFFSET",
+              "offset": 29788776,
+              "rva": 29793896,
+              "sha256": "d608fffeb1a2a2b980b5faf6799cd53f83f6597abc6afd8b199af1710083e0bb"
+            },
+            {
+              "bytes": 29376,
+              "name": "__POW10_SPLIT",
+              "offset": 29759400,
+              "rva": 29764520,
+              "sha256": "5ab692112f18581580e29732ca57015fc2aa2d70c5c85acc78cc83f57816c845"
+            },
+            {
+              "bytes": 138,
+              "name": "__POW10_OFFSET_2",
+              "offset": 29788974,
+              "rva": 29794094,
+              "sha256": "70b2878e3b0cdf39a50d2cd032952d40a0ac70d3de2404d14a50c9bde83800f1"
+            },
+            {
+              "bytes": 69,
+              "name": "__MIN_BLOCK_2",
+              "offset": 29788904,
+              "rva": 29794024,
+              "sha256": "2ec90fef7ef2931c1b214e4a91cb4f505a84ee9039d5167b36c7324e44e92f4a"
+            },
+            {
+              "bytes": 75192,
+              "name": "__POW10_SPLIT_2",
+              "offset": 29789112,
+              "rva": 29794232,
+              "sha256": "d24fd5c6136ef9a9f771562d76f4d6d316595c1320327a1de78dab4fc8a97717"
+            }
+          ]
+        },
+        "mathErrors": {
+          "bytes": 300,
+          "headerSha256": "f17a7f284474143715b314e5ed4be8563f221825def61a48d3926a403cdc0479",
+          "label": null,
+          "messageOffsets": [
+            0,
+            31,
+            59,
+            163,
+            128,
+            91
+          ],
+          "offset": 29684076,
+          "rva": 29689196,
+          "sha256": "1084a93fccb3e45fcd4a56de89ceb1e606c7328f6b9d7afbe57df2478f784eeb",
+          "source": "libc/mingw/crt/merr.c",
+          "sourceSha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea",
+          "tableOffset": 29684352
+        }
+      },
       "runtimeDataSections": {
         "count": 1658,
         "fileBytes": 253514,
@@ -494,6 +567,88 @@
         "unwind.lib/libunwind.obj": "libunwind/src/libunwind.cpp"
       },
       "observedArtifact": 17698072362,
+      "runtimeDataMatches": {
+        "gdtoaTables": [
+          {
+            "bytes": 92,
+            "label": "fivesbits",
+            "offset": 31439952,
+            "rva": 31446608,
+            "sha256": "feb02aa50c3cc2ccb7bb8cec472d08de7f76caad31830263d8f34526224da776",
+            "source": "libc/mingw/gdtoa/strtodg.c",
+            "sourceSha256": "8d2b5adcd5460558f2e1e8ab559322b7426beef13a39feb1c6527357a8f2f0e7"
+          },
+          {
+            "bytes": 16,
+            "label": "__add_nanbits_D2A.Hexdig",
+            "offset": 31440144,
+            "rva": 31446800,
+            "sha256": "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f",
+            "source": "libc/mingw/gdtoa/g__fmt.c",
+            "sourceSha256": "a88e1635fff22d637e51e9f3d79fa5224f312a49df5dabe282e895151a003934"
+          }
+        ],
+        "libcxxRyuData": {
+          "source": "libcxx/src/include/ryu/d2fixed_full_table.h",
+          "sourceSha256": "b68007164e979c0cca68b19f52057065b412395d819c9900810e1729f1991726",
+          "tables": [
+            {
+              "bytes": 128,
+              "name": "__POW10_OFFSET",
+              "offset": 31342016,
+              "rva": 31348672,
+              "sha256": "d608fffeb1a2a2b980b5faf6799cd53f83f6597abc6afd8b199af1710083e0bb"
+            },
+            {
+              "bytes": 29376,
+              "name": "__POW10_SPLIT",
+              "offset": 31312640,
+              "rva": 31319296,
+              "sha256": "5ab692112f18581580e29732ca57015fc2aa2d70c5c85acc78cc83f57816c845"
+            },
+            {
+              "bytes": 138,
+              "name": "__POW10_OFFSET_2",
+              "offset": 31342224,
+              "rva": 31348880,
+              "sha256": "70b2878e3b0cdf39a50d2cd032952d40a0ac70d3de2404d14a50c9bde83800f1"
+            },
+            {
+              "bytes": 69,
+              "name": "__MIN_BLOCK_2",
+              "offset": 31342144,
+              "rva": 31348800,
+              "sha256": "2ec90fef7ef2931c1b214e4a91cb4f505a84ee9039d5167b36c7324e44e92f4a"
+            },
+            {
+              "bytes": 75192,
+              "name": "__POW10_SPLIT_2",
+              "offset": 31342368,
+              "rva": 31349024,
+              "sha256": "d24fd5c6136ef9a9f771562d76f4d6d316595c1320327a1de78dab4fc8a97717"
+            }
+          ]
+        },
+        "mathErrors": {
+          "bytes": 300,
+          "headerSha256": "f17a7f284474143715b314e5ed4be8563f221825def61a48d3926a403cdc0479",
+          "label": null,
+          "messageOffsets": [
+            0,
+            31,
+            59,
+            163,
+            128,
+            91
+          ],
+          "offset": 31236996,
+          "rva": 31243652,
+          "sha256": "1084a93fccb3e45fcd4a56de89ceb1e606c7328f6b9d7afbe57df2478f784eeb",
+          "source": "libc/mingw/crt/merr.c",
+          "sourceSha256": "37d23d36e2041d5ea6e04e6674d84c227937ec477d246742fa062b5e61e1f5ea",
+          "tableOffset": 31237272
+        }
+      },
       "runtimeDataSections": {
         "count": 2205,
         "fileBytes": 278432,
@@ -695,6 +850,7 @@
     "libc/include/any-windows-any/sdks/_mingw_ddk.h"
   ],
   "observedRun": 51413914248,
+  "runtimeDataMatchesObservedRun": 51864415819,
   "runtimeDataSectionsObservedRun": 51788337161,
   "runtimeInputSectionsObservedRun": 51783163392,
   "runtimeMatchesObservedRun": 51806121365,

@@ -123,6 +123,23 @@ used to generate the candidate SBOM.
 | `contextSave` | Assembled libunwind register save | 218 | 152 |
 | `stackProbe` | Assembled compiler runtime probe body | 48 | 28 |
 
+The additional `runtimeDataMatches` field records data from the
+[exact and combined replays](https://github.com/toiroakr/chisel/actions/runs/51864415819)
+identified by `runtimeDataMatchesObservedRun`. Both replays compare the
+three groups against the reviewed architecture-specific records. In
+`observed-link.json` look up each group at the top level.
+
+| Group | x64 bytes | ARM64 bytes |
+| --- | ---: | ---: |
+| `libcxxRyuData.tables` | 104,903 | 104,903 |
+| `gdtoaTables` | 108 | 92 |
+| `mathErrors` | 300 | 300 |
+
+The math error record includes the 274-byte message prefix already
+present in `runtimeMatches.mingwData`. Count it once. Including both
+sets of comparisons gives 113,061 distinct bytes on x64 and 112,959
+on ARM64. Older predicates only contain the original comparisons.
+
 After verifying the signed subject, hash `bytes` bytes at each file
 `offset` in the corresponding executable and compare with `sha256`.
 The ARM64 probe's separate forwarding branch is outside the recorded
@@ -331,8 +348,7 @@ partial loss), the messages start at bytes 0, 31, 59, 163, 128 and 91
 of the contribution. The table starts at file offset 29,684,352 on
 ARM64 and 31,237,272 on x64. Both [exact and combined maps](https://github.com/toiroakr/chisel/actions/runs/51841290215)
 match the [candidate](https://github.com/toiroakr/chisel/actions/runs/51827941046).
-This comparison does not establish which header the compiler used or
-extend the signed ranges.
+This comparison does not establish which header the compiler used.
 
 #### Additional gdtoa tables
 
