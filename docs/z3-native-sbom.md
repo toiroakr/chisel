@@ -391,6 +391,38 @@ objects such as `crt2.obj`, or attribute inlined header code. The numbers
 overlap the mapped sections above. The Windows publication block remains
 in place.
 
+### Comparing initialized runtime data
+
+The exact and combined replays also produce `runtime-coff-data.json`.
+The [two builds](https://github.com/toiroakr/chisel/actions/runs/52020353270)
+give identical records per target. For each file-backed archive contribution
+in `.data`, `.rdata`, `.xdata`, `.CRT`, `.tls` and constructor sections,
+use the same object path and section lookup as for code. Compare the spans
+outside the four-byte and eight-byte relocation fields. Pin the full
+record list, including omissions, and bind its digest in the combined SPDX.
+
+| Target | Matched sections | Linked bytes in matches | Four-byte fields | Eight-byte fields | Bytes compared |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 1,289 | 252,740 | 1,698 | 3,175 | 220,548 |
+| ARM64 | 1,016 | 242,314 | 530 | 3,165 | 214,874 |
+
+The table excludes these mapped inputs, which remain in the report.
+
+- Multiple COFF sections share a name and size within the same object
+  for 18 x64 contributions (1,000 bytes) and four ARM64 contributions
+  (372 bytes). Record the candidate indices without choosing one.
+- The 48-byte `.rdata` contribution from `tlssup.obj` contains the
+  40-byte TLS directory (`_tls_used`) followed by the eight-byte
+  `__dyn_tls_init_callback` pointer. Outside the five relocation fields,
+  only byte 38 changes, from `0x00` to `0x40` on both targets. Preserve
+  the input and output digests for the entire contribution separately.
+
+Direct objects, zero-fill storage and `.pdata` are outside this comparison.
+The linker can reorder exception entries. The map alone cannot identify
+each final entry by its original position. The existing PE unwind checks
+remain separate. Matching data does not establish source attribution for
+relocated pointers or change the publication gate.
+
 ### Exit forwarding and the invalid parameter handler
 
 Both the exact and combined replays check the last two labels of the
@@ -1363,11 +1395,12 @@ the candidate through the verbose driver and replays the linker with two
 maps and a trace. Both results must match the pinned executable. The selected
 archive members and triggers, direct CRT object and entry point, mapped
 symbols and unwind ranges must match the original audit pins.
-`combinedHeaderAudit.linkReplaySha256` binds twelve additional files.
+`combinedHeaderAudit.linkReplaySha256` binds thirteen additional files.
 They are `driver.log`, `link.trace`, `link.map`, `link.lldmap`,
 `observed-link.json`, `runtime-archive-objects.json`,
 `runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`,
-`runtime-data-sections.json`, `charconv-tables.json` and `runtime-coff-code.json`.
+`runtime-data-sections.json`, `charconv-tables.json`, `runtime-coff-code.json`
+and `runtime-coff-data.json`.
 The first build's cache and Ninja observations are
 captured before the two relinks. The separate static runtime package still
 describes the original replay. Agreement between replays does not establish

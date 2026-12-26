@@ -844,10 +844,10 @@ class MingwDataTest(unittest.TestCase):
 
 
 class CoffCodeTest(unittest.TestCase):
-    def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b""):
+    def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b"", flags=0x60000020):
         size = 72 + 10 * len(relocations)
         header = struct.pack("<HHIIIHH", machine, 1, 0, size, 1, 0, 0)
-        section = struct.pack("<8s6I2HI", name, 0, 0, 12, 60, 72, 0, len(relocations), 0, 0x60000020)
+        section = struct.pack("<8s6I2HI", name, 0, 0, 12, 60, 72, 0, len(relocations), 0, flags)
         rel = b"".join(struct.pack("<IIH", pos, 0, kind) for pos, kind in relocations)
         return header + section + b"abcd....efgh" + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
 
@@ -875,6 +875,54 @@ class CoffCodeTest(unittest.TestCase):
                 self.compare(obj)
         with self.assertRaises(RuntimeError):
             self.compare(self.obj(), path="b/misc.obj")
+
+    def test_archive_data_compares_only_outside_observed_relocations(self):
+        for arch, machine, kind in (("x64", 0x8664, 1), ("arm64", 0xaa64, 14)):
+            obj = self.obj(((2, kind),), machine, b".rdata", flags=0x40000040)
+            item, = self.compare_data(obj, b"ab12345678gh", arch)
+            self.assertEqual((item["compared"], item["relocations"]), (4, [[2, kind]]))
+            for exe in (b"aX12345678gh", b"ab12345678Xh"):
+                with self.assertRaises(RuntimeError):
+                    self.compare_data(obj, exe, arch)
+        item, = self.compare_data(self.obj(name=b".rdata", flags=0x40000040))
+        self.assertEqual(item["compared"], 8)
+
+    def compare_data(self, obj, exe=b"abcd1234efgh", arch="x64", copies=1):
+        row = {"section": ".rdata", "member": "runtime:x.obj", "offset": 0, "bytes": 12,
+               "rva": 8192, "sha256": hashlib.sha256(exe).hexdigest()}
+        return audit.coff_data(exe, arch, [row] * copies, {"runtime:x.obj": "a/x.obj"}, {"a/x.obj": obj})
+
+    def test_records_unresolved_data_without_counting_a_comparison(self):
+        first = (2, b"x" * 12, [])
+        second = (5, b"y" * 12, [])
+        with patch.object(audit, "coff_sections", return_value={(".rdata", 12): [first, second]}):
+            item, = self.compare_data(b"object")
+        self.assertEqual((item["omitted"], item["indices"]), ("ambiguous", [2, 5]))
+        self.assertNotIn("compared", item)
+        member = "libmingw32:tlssup.obj"
+        exe = bytes(38) + b"@" + bytes(9)
+        row = {"section": ".rdata", "member": member, "offset": 0, "bytes": 48,
+               "rva": 8192, "sha256": hashlib.sha256(exe).hexdigest()}
+        for name in (member, "libmingw32:other.obj"):
+            with patch.object(audit, "coff_sections", return_value={(".rdata", 48): [(2, bytes(48), [])]}):
+                row["member"] = name
+                if name == member:
+                    item, = audit.coff_data(exe, "x64", [row], {name: "obj"}, {"obj": b"object"})
+                    self.assertEqual(item["omitted"], "TLS directory and callback pointer")
+                    self.assertNotIn("compared", item)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        audit.coff_data(exe, "x64", [row], {name: "obj"}, {"obj": b"object"})
+
+    def test_rejects_wrong_data_flags_relocations_and_reuse(self):
+        for flags in (0x60000020, 0x41000040, 0xc0000040):
+            with self.assertRaises(RuntimeError):
+                self.compare_data(self.obj(name=b".rdata", flags=flags))
+        for relocations in (((4, 14),), ((5, 1),), ((0, 1), (7, 4))):
+            with self.assertRaises(RuntimeError):
+                self.compare_data(self.obj(relocations, name=b".rdata", flags=0x40000040))
+        with self.assertRaises(RuntimeError):
+            self.compare_data(self.obj(name=b".rdata", flags=0x40000040), copies=2)
 
 
 class AuditTests(unittest.TestCase):

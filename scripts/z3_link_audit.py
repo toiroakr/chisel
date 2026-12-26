@@ -346,7 +346,13 @@ COFF_CODE = {
 }
 
 
-def coff_text(data, arch):
+COFF_DATA = {
+    "x64": "a689ac383f6d91a9bb96d947171dceffededc28076de695ad9f89f0b24fcf294",
+    "arm64": "0d1c280bb1a586520077d958d2bdaca89f2b6936517d04ca4e1a5a2bfc8926fa",
+}
+
+
+def coff_sections(data, arch, *, initialized):
     if len(data) < 20:
         raise RuntimeError("Missing COFF header")
     machine, count, _, symbols, entries, optional, _ = struct.unpack_from("<HHIIIHH", data)
@@ -367,24 +373,47 @@ def coff_text(data, arch):
             if stop <= start:
                 raise RuntimeError("Invalid COFF section name")
             name = data[start:stop]
-        if not name.startswith(b".text") or not size:
+        if not size:
+            continue
+        if initialized:
+            if name.startswith((b".rdata", b".xdata")):
+                expected = 0x40000040
+            elif name.startswith((b".data", b".CRT", b".tls", b".ctors")):
+                expected = 0xc0000040
+            else:
+                continue
+        elif name.startswith(b".text"):
+            expected = 0x60000020
+        else:
             continue
         key = (name.decode("ascii"), size)
-        if (key in result or flags & 0x61000020 != 0x60000020 or raw < end or raw + size > symbols
+        if (flags & 0xe10000e0 != expected or raw < end or raw + size > symbols
                 or (n and (rel < raw + size or rel + 10 * n > symbols))):
-            raise RuntimeError("Ambiguous or invalid COFF text section")
+            raise RuntimeError("Invalid COFF section")
+        if not initialized and key in result:
+            raise RuntimeError("Ambiguous COFF text section")
         fixups = []
         for j in range(n):
             offset, index, kind = struct.unpack_from("<IIH", data, rel + 10 * j)
             if index >= entries:
                 raise RuntimeError("Invalid COFF symbol index")
             fixups.append([offset, kind])
-        result[key] = (i + 1, data[raw:raw + size], sorted(fixups))
+        result.setdefault(key, []).append((i + 1, data[raw:raw + size], sorted(fixups)))
     return result
 
 
 def coff_code(binary, arch, sections, contributors, objects):
     kinds = {"x64": {4, 11}, "arm64": {3, 4, 6, 7, 9, 10}}[arch]
+    return compare_coff(binary, arch, sections, contributors, objects, dict.fromkeys(kinds, 4), initialized=False)
+
+
+def coff_data(binary, arch, sections, contributors, objects):
+    widths = {"x64": {1: 8, 3: 4, 4: 4}, "arm64": {2: 4, 14: 8}}[arch]
+    mapped = [row for row in sections if row["offset"] is not None and not row["section"].startswith(".pdata")]
+    return compare_coff(binary, arch, mapped, contributors, objects, widths, initialized=True)
+
+
+def compare_coff(binary, arch, sections, contributors, objects, widths, *, initialized):
     pending = {}
     records = []
     for row in sections:
@@ -393,31 +422,39 @@ def coff_code(binary, arch, sections, contributors, objects):
             continue
         path = contributors[member]
         if path not in pending:
-            pending[path] = coff_text(objects[path], arch)
+            pending[path] = coff_sections(objects[path], arch, initialized=initialized)
         key = row["section"], row["bytes"]
         if key not in pending[path]:
-            raise RuntimeError(f"Missing or reused COFF text section in {member}")
-        index, code, fixups = pending[path].pop(key)
+            raise RuntimeError(f"Missing or reused COFF section in {member}")
         start = row["offset"]
-        linked = binary[start:start + len(code)]
-        if start < 0 or len(linked) != len(code) or hashlib.sha256(linked).hexdigest() != row["sha256"]:
-            raise RuntimeError("Unexpected linked text")
+        linked = binary[start:start + key[1]]
+        if start < 0 or len(linked) != key[1] or hashlib.sha256(linked).hexdigest() != row["sha256"]:
+            raise RuntimeError("Unexpected linked section")
+        record = {
+            "member": member, "section": key[0], "rva": row["rva"],
+            "objectSha256": hashlib.sha256(objects[path]).hexdigest(), "linkedSha256": row["sha256"],
+        }
+        matches = pending[path][key]
+        if len(matches) > 1:
+            records.append({**record, "omitted": "ambiguous", "indices": [m[0] for m in matches]})
+            continue
+        index, raw, fixups = pending[path].pop(key)[0]
+        record.update(index=index, inputSha256=hashlib.sha256(raw).hexdigest(), relocations=fixups)
+        if initialized and member == "libmingw32:tlssup.obj" and key == (".rdata", 48):
+            records.append({**record, "omitted": "TLS directory and callback pointer"})
+            continue
         cursor = excluded = 0
         for offset, kind in fixups:
-            if kind not in kinds or not cursor <= offset <= len(code) - 4:
+            width = widths.get(kind)
+            if not width or not cursor <= offset <= len(raw) - width:
                 raise RuntimeError("Unknown, overlapping or out-of-bounds COFF relocation")
-            if linked[cursor:offset] != code[cursor:offset]:
-                raise RuntimeError(f"COFF text differs before relocation in {member}")
-            cursor = offset + 4
-            excluded += 4
-        if linked[cursor:] != code[cursor:]:
-            raise RuntimeError(f"COFF text differs in {member}")
-        records.append({
-            "member": member, "section": key[0], "index": index, "rva": row["rva"],
-            "objectSha256": hashlib.sha256(objects[path]).hexdigest(),
-            "linkedSha256": row["sha256"], "inputSha256": hashlib.sha256(code).hexdigest(),
-            "compared": len(code) - excluded, "relocations": fixups,
-        })
+            if linked[cursor:offset] != raw[cursor:offset]:
+                raise RuntimeError(f"COFF section differs before relocation in {member}")
+            cursor = offset + width
+            excluded += width
+        if linked[cursor:] != raw[cursor:]:
+            raise RuntimeError(f"COFF section differs in {member}")
+        records.append({**record, "compared": len(raw) - excluded})
     return records
 
 
@@ -1559,6 +1596,10 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         raise RuntimeError("Review the runtime COFF comparison")
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
     write_json(out / "runtime-data-sections.json", data)
+    compared = coff_data(binary, arch, data, contributors, selected_objects)
+    write_json(out / "runtime-coff-data.json", compared)
+    if canonical_sha256(compared) != COFF_DATA[arch]:
+        raise RuntimeError("Review the runtime COFF data comparison")
     target = pins["architectures"][arch]
     mapped = target["mappedArchiveSources"]
     references = {
