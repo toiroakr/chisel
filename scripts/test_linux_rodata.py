@@ -35,11 +35,40 @@ class DataTests(unittest.TestCase):
         other = patch.replace(b"sample.c", b"other.c")
         second = patch.replace(b"int b;", b"int c;").replace(b"int a;", b"int b;")
         expected = {"net/sample.c": audit.digest(first + b"int c;\n")}
-        self.assertEqual(audit.patched_glibc_files(files, notices, [patch, other, second]), expected)
+
+        def replay(diffs):
+            return audit.patched_files(files, notices, diffs, prefix="glibc-2.39/")
+
+        self.assertEqual(replay([patch, other, second]), expected)
         with self.assertRaisesRegex(ValueError, "notice"):
-            audit.patched_glibc_files(files, notices, [patch.replace(b" /* B */", b"-/* B */\n+/* C */")])
+            replay([patch.replace(b" /* B */", b"-/* B */\n+/* C */")])
         with self.assertRaises(audit.subprocess.CalledProcessError):
-            audit.patched_glibc_files(files, notices, [second, patch])
+            replay([second, patch])
+
+    def test_gcc_patch_checks_the_exact_header_and_notice(self):
+        name = "gcc-13.3.0/libgcc/unwind-generic.h"
+        notice = b"/* Copyright and exception */"
+        original = notice + b"\nint a;\n"
+        expected = audit.digest(notice + b"\nint b;\n")
+        change = (b"--- a/src/libgcc/unwind-generic.h\n+++ b/src/libgcc/unwind-generic.h\n"
+                  b"@@ -1,2 +1,2 @@\n /* Copyright and exception */\n-int a;\n+int b;\n")
+
+        def replay(diff):
+            with patch.object(audit, "notice_files", return_value={"debian/patches/cross-fixes.diff": diff}):
+                audit.verify_gcc_patch({name: original}, {name: notice}, b"package")
+
+        with patch.object(audit, "PATCHED_UNWIND_SHA256", expected):
+            replay(change)
+            with self.assertRaisesRegex(ValueError, "notice"):
+                replay(change.replace(b" /* Copyright and exception */", b"-/* Copyright and exception */\n+/* Other */"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                replay(change.replace(b"int b;", b"int c;"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                replay(change.replace(b"unwind-generic.h", b"another-header.h"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                audit.verify_gcc_patch({}, {name: notice}, b"package")
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                audit.verify_gcc_patch({name: original}, {name: notice}, None)
 
     def test_glibc_patch_series_is_complete_and_unique(self):
         self.assertEqual(audit.patch_names(b"# notes\n\nfoo.patch\nsub/ug_CN@latin.diff\n", 2),
@@ -58,12 +87,12 @@ class DataTests(unittest.TestCase):
         self.assertEqual(len(names), 45)
         arm = [{"lib": "libc.a", "member": n + ".o"} for n in names | audit.SYSCALL_BRANCHES.keys()]
         unwind = {"lib": "libgcc_eh.a", "member": "unwind-c.o"}
-        audit.check_additional_members(arm + [unwind], "EM_AARCH64")
-        for bad in (arm, arm + [dict(unwind, lib="libc.a")], arm[1:] + [unwind]):
+        audit.check_additional_members([*arm, unwind], "EM_AARCH64")
+        for bad in (arm, [*arm, dict(unwind, lib="libc.a")], [*arm[1:], unwind]):
             with self.assertRaisesRegex(ValueError, "branch members"):
                 audit.check_additional_members(bad, "EM_AARCH64")
         with self.assertRaisesRegex(ValueError, "branch members"):
-            audit.check_additional_members(rows + [unwind], "EM_X86_64")
+            audit.check_additional_members([*rows, unwind], "EM_X86_64")
 
     def test_arm64_syscall_wrappers_check_both_aliases_and_error_branch(self):
         self.assertEqual(len(audit.SYSCALL_BRANCHES), 21)

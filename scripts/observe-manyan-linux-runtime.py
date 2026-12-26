@@ -757,7 +757,7 @@ def patch_names(series, count):
     return names
 
 
-def patched_glibc_files(originals, notices, patches):
+def patched_files(originals, notices, patches, *, prefix, directory=""):
     changed = {}
     with TemporaryDirectory() as folder:
         root = Path(folder).resolve()
@@ -765,9 +765,9 @@ def patched_glibc_files(originals, notices, patches):
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         targets = {}
         for name, contents in originals.items():
-            relative = name.removeprefix("glibc-2.39/")
-            if relative == name or not comparison_path(relative):
-                raise ValueError("Invalid glibc comparison path")
+            relative = directory + name.removeprefix(prefix)
+            if not name.startswith(prefix) or not comparison_path(relative):
+                raise ValueError("Invalid source comparison path")
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(contents)
@@ -779,13 +779,27 @@ def patched_glibc_files(originals, notices, patches):
         for relative, name in targets.items():
             target = root / relative
             if not target.is_file() or target.resolve() != target:
-                raise ValueError("Unexpected glibc patch output")
+                raise ValueError("Unexpected source patch output")
             data = target.read_bytes()
             if data != originals[name]:
                 if not data.startswith(notices[name]):
-                    raise ValueError("Ubuntu patch changed a glibc notice")
+                    raise ValueError("Ubuntu patch changed a source notice")
                 changed[relative] = digest(data)
     return changed
+
+
+GCC_UNWIND = "gcc-13.3.0/libgcc/unwind-generic.h"
+PATCHED_UNWIND_SHA256 = "108a84e58e7212d5e66cc9b4c5df894fa2c055d7b03f2a73f536792df9e803ae"
+
+
+def verify_gcc_patch(originals, notices, debian):
+    if debian is None or set(originals) != {GCC_UNWIND}:
+        raise ValueError("Incomplete Ubuntu GCC comparison inputs")
+    path = "debian/patches/cross-fixes.diff"
+    patch = notice_files(debian, {path})[path]
+    changed = patched_files(originals, notices, [patch], prefix="gcc-13.3.0/", directory="src/")
+    if changed != {"src/libgcc/unwind-generic.h": PATCHED_UNWIND_SHA256}:
+        raise ValueError("Review the Ubuntu GCC unwinding header patch")
 
 
 def verify_glibc_patches(originals, notices, debian, machine):
@@ -797,7 +811,7 @@ def verify_glibc_patches(originals, notices, debian, machine):
     names = patch_names(notice_files(debian, {series})[series], count)
     paths = ["debian/patches/" + name for name in names]
     files = notice_files(debian, paths)
-    changed = patched_glibc_files(originals, notices, (files[path] for path in paths))
+    changed = patched_files(originals, notices, (files[path] for path in paths), prefix="glibc-2.39/")
     if digest(json.dumps(changed, sort_keys=True).encode()) != expected:
         raise ValueError("Review the Ubuntu glibc patch results")
 
@@ -893,6 +907,7 @@ def source_notices(package, name, data, objects, machine, originals, branches):
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
         files = notice_files(gcc, GCC_RUNTIME_SOURCES | SOFT_FP_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        originals[GCC_UNWIND] = files[GCC_UNWIND]
         for path in GCC_RUNTIME_SOURCES:
             files[path] = libgcc_notice(files[path])
         for path in SOFT_FP_SOURCES:
@@ -1019,7 +1034,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
                 raise ValueError(f"Unexpected source payload size for {name}")
             if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
                 verify_string_assembly(payload, matches)
-            if package == "glibc" and name.endswith(".debian.tar.xz"):
+            if name.endswith(".debian.tar.xz"):
                 debian = payload
             texts = source_notices(package, name, payload, objects, spec["machine"], originals, branches)
             if PLURAL_GRAMMAR in texts:
@@ -1040,6 +1055,8 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
             if debian is None or len(originals) != 316:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
+        elif package == "gcc-13":
+            verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
     if parser is None or len(notices) != 346 or notice.read_bytes() != notice_corpus(notices):

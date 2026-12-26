@@ -610,11 +610,13 @@ The supplement includes the upstream comments in `libgcc/unwind-c.c`,
 `libgcc/unwind-pe.h` and `libgcc/unwind-generic.h`. The last is a candidate
 for the included `unwind.h`.
 
-I compared unified diff headers in both GCC packaging archives. The only
-match for these three filenames was `debian/patches/cross-fixes.diff`,
-identical in both snapshots. To check it separately from the automated
-glibc patch replay, copy the verified upstream header to
-`src/libgcc/unwind-generic.h` in a temporary directory and run
+Among the unified diff headers in both GCC packaging archives, only
+`debian/patches/cross-fixes.diff` names one of these three files. The
+audit reads that patch from each verified archive and applies it only
+to the upstream header in a temporary directory. The leading notice
+must stay intact and the entire patched file must match the reviewed
+digest. To reproduce the comparison, copy the verified upstream header
+to `src/libgcc/unwind-generic.h` in an empty directory and run
 `git apply --include=src/libgcc/unwind-generic.h cross-fixes.diff` there.
 The result has SHA-256
 `108a84e58e7212d5e66cc9b4c5df894fa2c055d7b03f2a73f536792df9e803ae`.
