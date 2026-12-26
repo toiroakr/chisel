@@ -123,7 +123,51 @@ class StdargEvidenceTests(unittest.TestCase):
             report = self.assert_failed_observation(False, RuntimeError, "lean-runtime")
             self.assertIn("original objects", report["validationError"])
 
-    def assert_failed_observation(self, truncated_manifest, error, variant="original"):
+    def test_combined_build_binds_both_inputs_and_the_original_objects(self):
+        with patch.object(experiment, "input_digest", return_value=experiment.INPUT_PINS["x64"]) as digest:
+            report = self.assert_failed_observation(False, RuntimeError, "combined")
+            self.assertIn("compilation inputs", report["validationError"])
+            digest.assert_called_once_with([], experiment.REPLACEMENT[0])
+        with (patch.object(experiment, "input_digest", return_value=experiment.RUNTIME_INPUT_PINS["x64"]),
+              patch.object(experiment, "runtime_payloads", return_value={"members": ["changed"]})):
+            report = self.assert_failed_observation(False, RuntimeError, "combined")
+            self.assertIn("original objects", report["validationError"])
+            self.assertNotIn("runtimeObjectsSha256", report)
+
+        report = self.assert_failed_observation(False, RuntimeError, "combined", wrong_header=True)
+        self.assertIn("Wrong Windows stdarg header", report["validationError"])
+
+    def test_combined_failure_restores_header_and_all_runtime_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            header = root / experiment.HEADER
+            header.parent.mkdir(parents=True)
+            header.write_bytes(b"original")
+            source = root / "a.c"
+            source.write_bytes(b"source")
+            inventory = experiment.inventory(root)
+            pin = experiment.sha(json.dumps({"a.c": inventory["a.c"]}, separators=(",", ":")).encode())
+            seen = []
+
+            def build(work, evidence, arch, variant, library, selected, expected, *, baseline=None):
+                seen.append(variant)
+                header.write_bytes(selected)
+                if variant == "combined":
+                    self.assertEqual(b"llvm", selected)
+                    self.assertEqual(source.read_bytes(), experiment.PREFIX + b"source")
+                    self.assertEqual(expected["a.c"], experiment.sha(source.read_bytes()))
+                    self.assertEqual(baseline, {"members": ["original"]})
+                    raise RuntimeError("combined failure")
+                return {"members": [variant]}
+
+            with (patch.object(experiment, "CONTROL_SOURCES", ("a.c",)), patch.object(experiment, "SOURCE_PIN", pin),
+                  patch.object(experiment, "run_build", side_effect=build),
+                  self.assertRaisesRegex(RuntimeError, "combined failure")):
+                experiment.run_controls(root, root, "arm64", root, b"original", b"llvm")
+            self.assertEqual(seen, ["original", "llvm-header", "lean-runtime", "combined"])
+            self.assertEqual(inventory, experiment.inventory(root))
+
+    def assert_failed_observation(self, truncated_manifest, error, variant="original", wrong_header=False):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             work, evidence, root = (base / path for path in ("work", "evidence", "lib"))
@@ -131,7 +175,9 @@ class StdargEvidenceTests(unittest.TestCase):
                 folder.mkdir()
             target = {"name": "fixture.exe", "size": 3, "sha256": experiment.sha(b"exe")}
             (root / experiment.HEADER).parent.mkdir(parents=True)
-            initial = {experiment.HEADER: experiment.ORIGINAL[1]}
+            original, replacement = b"orig", b"h" * experiment.REPLACEMENT[0]
+            selected = replacement if variant in ("llvm-header", "combined") and not wrong_header else original
+            initial = {experiment.HEADER: experiment.sha(original)}
 
             def build(args, **kwargs):
                 destination = pathlib.Path(args[-1])
@@ -147,12 +193,14 @@ class StdargEvidenceTests(unittest.TestCase):
                 return experiment.subprocess.CompletedProcess(args, 0)
 
             with (patch.dict(experiment.MANIFEST["targets"], {"x64": target}),
+                  patch.object(experiment, "ORIGINAL", (len(original), experiment.sha(original))),
+                  patch.object(experiment, "REPLACEMENT", (len(replacement), experiment.sha(replacement))),
                   patch.object(experiment.subprocess, "run", side_effect=build),
                   patch.object(experiment, "check_observation"),
                   patch.object(experiment, "verify_inputs", return_value="digest"),
                   patch.object(experiment, "guid_references", return_value=[]),
                   patch("builtins.print"), self.assertRaises(error)):
-                experiment.run_build(work, evidence, "x64", variant, root, b"header", initial, baseline={})
+                experiment.run_build(work, evidence, "x64", variant, root, selected, initial, baseline={})
             report = json.loads((evidence / variant / "observation.json").read_text())
             self.assertEqual(report["outcome"], "build-or-verification-failed")
             self.assertNotIn("guidExclusion", report)

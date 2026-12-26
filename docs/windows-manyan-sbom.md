@@ -274,8 +274,8 @@ The PR/manual-only header audit also compares independent, clean, full
 baseline and single-header replacement builds on both Windows target
 architectures. The production pinned wheel and builder remain unchanged.
 A disposable Linux x64 Zig 0.17.1 venv replaces the exact reviewed Windows
-`stdarg.h` with the already bundled LLVM `stdarg.h` only between the
-two builds, validates the whole library file inventory and restores the
+`stdarg.h` with the already bundled LLVM `stdarg.h` for the
+header-only and combined builds, validates the whole library file inventory and restores the
 original bytes. The strict binary-cache parser binds evidence to the
 reviewed cache source and exact Windows header path, size, digest and
 observed manifest count.
@@ -283,7 +283,8 @@ observed manifest count.
 The audit compares all 467 x64 or 415 ARM64 cache manifests with
 [run 51514614137](https://github.com/toiroakr/chisel/actions/runs/51514614137)
 and [run 51521027733](https://github.com/toiroakr/chisel/actions/runs/51521027733).
-For each architecture, both variants must match one `compilationInputsSha256`.
+For each architecture, `original` and `llvm-header` must match the same
+`compilationInputsSha256`.
 The digest includes the cache label, first record, sorted remaining records
 and multiplicities. Each record contributes its path, size, Zig digest and
 prefix flags. The comparison strips the common temporary directory from
@@ -295,7 +296,10 @@ A third build restores the original Windows header and
 [reduces the runtime header dependencies](manyan-windows-link-audit.md#reducing-the-windows-headers-used-by-the-selected-runtime).
 Its `lean-runtime` observation has a separate `compilationInputsSha256`
 per architecture because ten source files and their dependencies change.
-Compare the MinGW and startup object hashes with the original build.
+A fourth build applies the LLVM header replacement to those ten modified
+sources in the same toolchain. Its normalized digest must match
+`lean-runtime`. Compare the MinGW and startup object hashes in all
+three variants with the original build.
 
 Actions retains the raw manifests and logs as advisory artifacts and
 discards the variant executables. The experiment fails if
