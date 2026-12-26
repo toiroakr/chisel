@@ -801,6 +801,33 @@ alignment gaps between sections, startup files outside the archives and
 the two application objects. These observations describe the reproducible
 link. They do not identify every source or establish the build history.
 
+### Matching data objects outside the code comparison
+
+For selected archive members without an entry in `linkedText`, the relink
+also compares nonempty `STT_OBJECT` symbols to the rebuilt executable.
+Each match needs exactly one output object with the same name and size.
+Both ranges must be in allocated, non-executable `SHT_PROGBITS` sections.
+The comparison skips input sections with relocations and all-zero objects.
+It compares the full bytes at the two symbol addresses.
+
+The `matchingObjects` list gives each matching output range once, with
+the input archive and member, symbol names, address, file offset, size
+and SHA-256. For example, `in6addr_loopback` and `__in6addr_loopback`
+are aliases for the same 16 bytes. Overlaps and changes to the pinned
+inventory fail the check. To reproduce the inventory hash, serialize the
+array in file offset order using Python's `json.dumps` with sorted keys
+and separators `(",", ":")`, encode as UTF-8 and hash with SHA-256.
+
+| Target | Members with matches | Symbols | Distinct ranges | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 19 | 48 | 47 | 82,334 |
+| ARM64 | 18 | 47 | 46 | 80,255 |
+
+These observations include matches from the separate read-only data
+comparison. Do not add the totals. Short constants and pooled strings
+can have other sources. Even an exact match cannot establish unique
+provenance, and the comparison excludes objects requiring relocation.
+
 ### Additional libc inputs in the relink
 
 Both [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)

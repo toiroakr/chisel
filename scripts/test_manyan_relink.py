@@ -41,6 +41,40 @@ class RelinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected linker input"):
             self.loads(self.inputs + [stub.name], "arm64")
 
+    def test_aliases_count_once_but_different_inputs_cannot_claim_one_range(self):
+        rows = {}
+        args = ("libc.a", "in6_addr.o", 0x4000, 128, b"\0\1")
+        for name in ("loopback", "__loopback"):
+            relink.add_object(rows, name, *args)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[128]["symbols"], ["__loopback", "loopback"])
+        for variant in (args, ("libc.a", "other.o", *args[2:]), (*args[:-1], b"\0\2")):
+            with self.assertRaisesRegex(ValueError, "object"):
+                relink.add_object(rows, "loopback", *variant)
+        with self.assertRaisesRegex(ValueError, "object"):
+            relink.add_object(rows, "different", "libc.a", "other.o", *args[2:])
+
+    def test_data_ranges_cannot_overlap_or_disappear(self):
+        rows = {}
+        relink.add_object(rows, "a", "libc.a", "a.o", 0x100, 4, b"ab")
+        relink.add_object(rows, "b", "libc.a", "b.o", 0x101, 5, b"c")
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            relink.checked_objects(rows, "amd64")
+        for records in ({}, {4: rows[4]}):
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                relink.checked_objects(records, "amd64")
+
+    def test_data_slices_require_full_non_executable_file_storage(self):
+        section = dict(sh_addr=16, sh_offset=2, sh_size=2, sh_type="SHT_PROGBITS", sh_flags=2)
+        self.assertEqual(relink.object_bytes(b"00abc", section, 16, 2), (2, b"ab"))
+        for address, size in ((15, 1), (17, 2), (18, 1)):
+            with self.assertRaisesRegex(ValueError, "bounds"):
+                relink.object_bytes(b"00abc", section, address, size)
+        with self.assertRaisesRegex(ValueError, "bounds"):
+            relink.object_bytes(b"00a", section, 16, 2)
+        for changes in (dict(sh_type="SHT_NOBITS"), dict(sh_flags=0), dict(sh_flags=6)):
+            self.assertIsNone(relink.object_bytes(b"00abc", section | changes, 16, 2))
+
     def test_missing_objects_or_runtime(self):
         for excluded in self.inputs:
             with self.subTest(excluded=excluded), self.assertRaisesRegex(ValueError, "Incomplete static link"):
