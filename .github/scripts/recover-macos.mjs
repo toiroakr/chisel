@@ -93,17 +93,31 @@ export async function recover(trigger, api, log, pause) {
   log("Requested job " + job.id + " and its dependents. Check the next attempt for the result.");
 }
 
-// Poll a bounded window, newest runs first. A newer run on the same
-// revision supersedes an older failure, including one still in our window.
+async function recentRuns(api, log, now) {
+  const since = new Date(now - 12 * 3600_000).toISOString();
+  const path = "actions/workflows/check.yml/runs?per_page=100&created=" + encodeURIComponent(">=" + since);
+  const runs = new Map();
+  let total;
+  for (let page = 1; ; page++) {
+    const result = await retryRead(() => api(path + "&page=" + page), log);
+    total ??= result.total_count;
+    if (!Number.isSafeInteger(total) || total < 0 || total > 1000 || total !== result.total_count ||
+        !Array.isArray(result.workflow_runs) || result.workflow_runs.length !== Math.min(100, total - runs.size))
+      throw Error("GitHub truncated or changed the check run list; no retries were requested.");
+    for (const run of result.workflow_runs) {
+      if (!isId(run.id) || runs.has(run.id))
+        throw Error("GitHub returned inconsistent check IDs; no retries were requested.");
+      runs.set(run.id, run);
+    }
+    if (runs.size === total) return [...runs.values()];
+  }
+}
+
 export async function scan(api, log, now = Date.now()) {
-  const since = new Date(now - 4 * 3600_000).toISOString();
-  const runs = await retryRead(() => api("actions/workflows/check.yml/runs?per_page=100&created=" +
-    encodeURIComponent(">=" + since)), log);
-  if (runs.total_count !== runs.workflow_runs.length)
-    throw Error("GitHub truncated the four-hour check run list; no retries were requested.");
+  const runs = await recentRuns(api, log, now);
   const seen = new Set();
   const errors = [];
-  const ordered = runs.workflow_runs.sort((a, b) => b.run_number - a.run_number || b.id - a.id);
+  const ordered = runs.sort((a, b) => b.run_number - a.run_number || b.id - a.id);
   for (const run of ordered) {
     if (run.head_repository?.full_name !== repo ||
         !["push", "pull_request"].includes(run.event)) continue;

@@ -150,3 +150,46 @@ test("only transient reads receive a bounded backoff", async () => {
     assert.deepEqual(delays, expected);
   }
 });
+
+function firstPage(run) {
+  return [run, ...Array.from({ length: 99 }, (_, i) => ({ id: 1000 + i, head_repository: null }))];
+}
+
+test("a delayed scan considers the second page and suppresses superseded failures across pages", async () => {
+  for (const superseded of [false, true]) {
+    const f = fixture();
+    const pages = [];
+    const api = async (path, method) => {
+      if (!path.includes("/runs?")) return f.api(path, method);
+      const query = new URLSearchParams(path.split("?")[1]);
+      assert.equal(query.get("created"), ">=2026-12-24T00:00:00.000Z");
+      const page = Number(query.get("page"));
+      pages.push(page);
+      const newer = { ...f.run, run_number: 20, id: 999, status: "queued" };
+      if (!superseded) newer.head_sha = "b".repeat(40);
+      return { total_count: 101, workflow_runs: page === 1
+        ? firstPage(newer) : [{ ...f.run, run_number: 10 }] };
+    };
+    await scan(api, () => {}, Date.parse("2026-12-24T12:00:00Z"));
+    assert.deepEqual(pages, [1, 2]);
+    assert.deepEqual(f.posts, superseded ? [] : ["actions/jobs/456/rerun"]);
+  }
+});
+
+test("a changed count, repeated run, missing last page or capped search prevents all retries", async () => {
+  for (const last of [
+    { total_count: 102, workflow_runs: [{ id: 20 }, { id: 21 }] },
+    { total_count: 101, workflow_runs: [{ id: 1002 }] },
+    { total_count: 101, workflow_runs: [] },
+    { total_count: 1001, workflow_runs: firstPage(fixture().run) },
+  ]) {
+    const f = fixture();
+    const api = async path => {
+      assert.match(path, /^actions\/workflows\/check\.yml\/runs\?/);
+      if (last.total_count === 1001 || path.endsWith("&page=2")) return last;
+      return { total_count: 101, workflow_runs: firstPage(f.run) };
+    };
+    await assert.rejects(scan(api, () => {}), /truncated|inconsistent/);
+    assert.deepEqual(f.posts, []);
+  }
+});
