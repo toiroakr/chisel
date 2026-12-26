@@ -238,22 +238,69 @@ checked by the branch comparison. The 42 records cover 21 distinct
 28-byte functions. These checks apply to the exact binary and do not
 reconstruct the historical assembler invocation.
 
+## Thread-local storage comparisons
+
+Some archive functions load the offset of a thread-local variable through
+the global offset table. A static link can replace that load with instructions
+that encode the offset directly. The audit checks the instructions before
+and after this change and compares the full function, including any direct
+branches. It uses the same symbol, size and file marker checks as the
+direct branch comparison.
+
+| Target | Symbol matches | Distinct starts | Archive members | TLS relocation sites | Direct branch sites |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 43 | 32 | 19 | 59 | 123 |
+| ARM64 | 225 | 118 | 88 | 288 | 138 |
+
+The two pinned executables each have one 120-byte TLS segment aligned to
+eight bytes. The audit requires each referenced variable to have a unique
+global TLS definition within that segment. For this layout, the
+[thread pointer offsets](https://github.com/llvm/llvm-project/blob/main/lld/ELF/InputSection.cpp)
+are the TLS symbol value minus 120 on x64 and plus 16 on ARM64.
+For example, `__libc_errno` has symbol value 40 on both targets, giving
+offsets −80 and 56.
+
+- On [x64](https://github.com/llvm/llvm-project/blob/main/lld/ELF/Arch/X86_64.cpp),
+  the audit accepts a RIP-relative 64-bit MOV with `R_X86_64_GOTTPOFF`
+  and addend −4. It reconstructs an immediate MOV to the same register.
+- On [ARM64](https://github.com/llvm/llvm-project/blob/main/lld/ELF/Arch/AArch64.cpp),
+  it requires adjacent ADRP and LDR instructions with the same register,
+  symbol and zero addends. The two [initial-exec relocations](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)
+  (541 and 542) become a MOVZ and MOVK pair. Each pair counts as two
+  relocation sites.
+
+The existing `records` array in `manyan-calls.json` still covers only
+direct branches. `tlsRecords` uses the same format and digest procedure.
+For a TLS relocation the fourth field is a signed thread pointer offset.
+The corresponding `tlsComparison` in the Linux observation counts distinct
+instruction fields across both TLS and branch relocations as
+`relocationSites`. No function start in this group appears in the
+direct-branch-only group for either pinned executable.
+
+The 75 additional source notices include both the x64 and common Linux
+signal implementations, resolver and DNS code, and files included by
+wrappers. For example, the Linux `remove.c` includes the POSIX implementation,
+and `sgetspent_r.c` and `sgetsgent_r.c` include `nss/nss_files/files-parse.c`.
+The square root notices cover both the template and compatibility wrapper
+as comparison inputs. Function bytes alone do not identify which source
+alternatives the historical build used.
+
 ## Ubuntu glibc patches
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 316 original glibc files
+in a temporary directory containing only the 391 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
 | Package | Target | Series entries | Files with changed bytes |
 | --- | --- | ---: | ---: |
-| 2.39-0ubuntu8.12 | x64 | 125 | 12 |
-| 2.39-0ubuntu8.13 | ARM64 | 134 | 14 |
+| 2.39-0ubuntu8.12 | x64 | 125 | 14 |
+| 2.39-0ubuntu8.13 | ARM64 | 134 | 16 |
 
 Every changed file must still begin with the complete notice extracted
 from the original file. This includes all three leading comments in
-`resolv/nss_dns/dns-host.c`. The audit also checks a digest of the sorted
+`resolv/nss_dns/dns-host.c` and all four in `resolv/nss_dns/dns-network.c`. The audit also checks a digest of the sorted
 JSON mapping from changed paths to SHA-256 hashes of the resulting files.
 The existing source descriptor pins cover the patch archives. The check runs
 before report generation and adds no fields to the signed observation.
@@ -288,7 +335,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 346 sections cover the following sources.
+their originating payloads. The 421 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -302,7 +349,8 @@ their originating payloads. The 346 sections cover the following sources.
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
-- Twelve glibc network source headers, including their additional terms
+- 69 glibc notices for thread-local storage comparisons and related files
+- Eighteen glibc network source headers, including their additional terms
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
@@ -423,6 +471,12 @@ Software Consortium.
 | `resolv/res_init.c` | `res_init.o` | `options.0` | Both |
 | `resolv/res_mkquery.c` | `res_mkquery.o` | `__res_nopt` | ARM64 |
 | `resolv/res_send.c` | `res_send.o` | `sock_eq` | Both |
+| `resolv/ns_name_ntop.c` | `ns_name_ntop.o` | `___ns_name_ntop` | ARM64 |
+| `resolv/ns_name_pton.c` | `ns_name_pton.o` | `___ns_name_pton` | ARM64 |
+| `resolv/ns_name_skip.c` | `ns_name_skip.o` | `___ns_name_skip` | ARM64 |
+| `resolv/nss_dns/dns-network.c` | `dns-network.o` | `_nss_dns_getnetbyname_r` | x64 |
+| `resolv/res_libc.c` | `res_libc.o` | `__res_init` | ARM64 |
+| `resolv/res_query.c` | `res_query.o` | `___res_nquery` | Both |
 
 The member names and source identifiers guide conservative notice selection.
 The byte comparisons concern individual archive and executable symbols.

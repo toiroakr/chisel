@@ -272,7 +272,7 @@ def correlate(spec, inputs, fetch, calls=None):
     if set(inventory) != LIBRARIES:
         raise ValueError("Incomplete library inventory")
     verify_startup(executable, startup)
-    records, summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
+    records, summary, tls_summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
     check_branch_members(records["records"], spec["machine"])
     check_additional_members(records["records"], spec["machine"])
     if spec["machine"] == "EM_AARCH64":
@@ -292,6 +292,7 @@ def correlate(spec, inputs, fetch, calls=None):
     return {
         "archives": inventory,
         "branchComparison": summary,
+        "tlsComparison": tls_summary,
         "executableSha256": spec["executable"],
         "matchingFunctions": dict(counts),
         "matchingMembers": member_count,
@@ -551,6 +552,36 @@ GLIBC_SINGLE_NOTICES = ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | F
     "glibc-2.39/sysdeps/ieee754/dbl-64/" + name for name in (
         "lgamma_neg.c", "branred.h", "branred.c", "sincostab.c", "e_exp_data.c", "e_log_data.c", "math_config.h",
     )
+} | {
+    "glibc-2.39/" + name for name in (
+        "csu/errno-loc.c", "libio/fileno.c", "libio/iofgets_u.c", "locale/localename.c",
+        "malloc/dynarray_emplace_enlarge.c", "malloc/dynarray_resize.c", "malloc/scratch_buffer_grow.c",
+        "malloc/scratch_buffer_grow_preserve.c", "malloc/scratch_buffer_set_array_size.c",
+        "math/w_sqrt_compat.c", "math/w_sqrt_template.c", "nptl/pthread_attr_extension.c",
+        "nss/nss_files/files-parse.c", "nss/nss_readline.c", "nss/sgetsgent_r.c", "nss/sgetspent_r.c",
+        "resolv/ns_name_length_uncompressed.c", "resolv/ns_rr_cursor_init.c", "signal/sigaction.c",
+        "signal/sigfillset.c", "socket/opensock.c", "stdio-common/Xprintf_buffer_done.c",
+        "stdio-common/printf_buffer_done.c", "stdio-common/wprintf_buffer_done.c", "stdlib/setenv.c",
+        "stdlib/strtod.c", "stdlib/strtof.c", "stdlib/strtol.c", "stdlib/strtold.c", "stdlib/strtoul.c",
+        "string/strerror.c", "sysdeps/nptl/_Fork.c", "sysdeps/posix/raise.c", "sysdeps/posix/remove.c",
+        "sysdeps/unix/sysv/linux/_exit.c", "sysdeps/unix/sysv/linux/access.c",
+        "sysdeps/unix/sysv/linux/bind.c", "sysdeps/unix/sysv/linux/close_nocancel.c",
+        "sysdeps/unix/sysv/linux/closedir.c", "sysdeps/unix/sysv/linux/dl-execstack.c",
+        "sysdeps/unix/sysv/linux/dup2.c", "sysdeps/unix/sysv/linux/fstat64.c",
+        "sysdeps/unix/sysv/linux/fstatat64.c", "sysdeps/unix/sysv/linux/ftruncate64.c",
+        "sysdeps/unix/sysv/linux/getdents64.c", "sysdeps/unix/sysv/linux/getpeername.c",
+        "sysdeps/unix/sysv/linux/getrlimit64.c", "sysdeps/unix/sysv/linux/getsockname.c",
+        "sysdeps/unix/sysv/linux/libc_sigaction.c", "sysdeps/unix/sysv/linux/listen.c",
+        "sysdeps/unix/sysv/linux/lseek64.c", "sysdeps/unix/sysv/linux/mkdir.c",
+        "sysdeps/unix/sysv/linux/mmap64.c", "sysdeps/unix/sysv/linux/nanosleep.c",
+        "sysdeps/unix/sysv/linux/pipe.c", "sysdeps/unix/sysv/linux/pread64_nocancel.c",
+        "sysdeps/unix/sysv/linux/read_nocancel.c", "sysdeps/unix/sysv/linux/readdir64.c",
+        "sysdeps/unix/sysv/linux/rename.c", "sysdeps/unix/sysv/linux/rmdir.c",
+        "sysdeps/unix/sysv/linux/setsockopt.c", "sysdeps/unix/sysv/linux/sigprocmask.c",
+        "sysdeps/unix/sysv/linux/socket.c", "sysdeps/unix/sysv/linux/truncate64.c",
+        "sysdeps/unix/sysv/linux/unlink.c", "sysdeps/unix/sysv/linux/write_nocancel.c",
+        "sysdeps/unix/sysv/linux/x86_64/libc_sigaction.c", "time/strftime.c", "wctype/wcfuncs.c",
+    )
 }
 
 
@@ -566,6 +597,12 @@ NETWORK_COMMENTS = {
     "glibc-2.39/resolv/res-name-checking.c": 4,
     "glibc-2.39/resolv/res_init.c": 4,
     "glibc-2.39/resolv/res_mkquery.c": 4,
+    "glibc-2.39/resolv/ns_name_ntop.c": 1,
+    "glibc-2.39/resolv/ns_name_pton.c": 1,
+    "glibc-2.39/resolv/ns_name_skip.c": 1,
+    "glibc-2.39/resolv/nss_dns/dns-network.c": 4,
+    "glibc-2.39/resolv/res_libc.c": 2,
+    "glibc-2.39/resolv/res_query.c": 3,
     "glibc-2.39/resolv/res_send.c": 5,
 }
 
@@ -804,8 +841,8 @@ def verify_gcc_patch(originals, notices, debian):
 
 def verify_glibc_patches(originals, notices, debian, machine):
     count, expected = {
-        "EM_X86_64": (125, "250c9e8b28324b211fdc716706e36c769ee7b1e90d285387a5ca8ffebf5d4470"),
-        "EM_AARCH64": (134, "5eb9c377e8c93bf5c0d46a1c55d193681b7569c2375555f7830206c090186df1"),
+        "EM_X86_64": (125, "04be35e1c66b2551cf958b85181bda49942174e55d10a77a73702c8148218340"),
+        "EM_AARCH64": (134, "2c46a1e26e4dd0792679efe272832640a9f64527d96c53b43210bf54bf1fc03c"),
     }[machine]
     series = "debian/patches/series"
     names = patch_names(notice_files(debian, {series})[series], count)
@@ -1052,21 +1089,21 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 316:
+            if debian is None or len(originals) != 391:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 346 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 421 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
 
 def runtime_evidence(report):
     fields = ("snapshot", "executableSha256", "releaseSha256", "packageSha256", "matchingFunctions", "matchingMembers",
-              "matchingReadOnlyObjects", "matchingDataMembers", "branchComparison")
+              "matchingReadOnlyObjects", "matchingDataMembers", "branchComparison", "tlsComparison")
     summary = {key: report[key] for key in fields}
     summary["sourceDescriptorSha256"] = {name: source["sha256"] for name, source in report["sources"].items()}
     ordered = report.copy()

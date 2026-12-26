@@ -267,6 +267,20 @@ class DataTests(unittest.TestCase):
             self.assertEqual(corpus.count(marker), 1)
             self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
 
+    def test_thread_local_storage_sources_retain_all_resolver_credits(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name, count in (("ns_name_ntop", 1), ("ns_name_pton", 1), ("ns_name_skip", 1),
+                            ("res_libc", 2), ("res_query", 3), ("nss_dns/dns-network", 4)):
+            with self.subTest(source=name):
+                path = f"glibc-2.39/resolv/{name}.c"
+                self.assertEqual(audit.NETWORK_COMMENTS[path], count)
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(notice.count(b"/*"), count)
+                self.assertEqual(notice.count(b"*/"), count)
+                self.assertIn(b"Copyright", notice)
+
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
         body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"

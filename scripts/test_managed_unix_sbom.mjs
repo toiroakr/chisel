@@ -16,11 +16,11 @@ const manyanNotices = {
 const linuxManyanNotices = {
   ...manyanNotices,
   cachedRuntimeNotices: {
-    "manyan-linux-runtime-b1cc9de2716e.txt": "b1cc9de2716eafebe308a5b21ac35fed6afcfb600f69fff8d6fd4dd51940bce7",
+    "manyan-linux-runtime-438b9f299820.txt": "438b9f299820da539ead9d80e1ccbc5cc7648b9143c4f7aa18da46d7e6079de7",
   },
   packagedNoticeSha256: {
     ...manyanNotices.packagedNoticeSha256,
-    "licenses/manyan-linux-runtime.txt": "b1cc9de2716eafebe308a5b21ac35fed6afcfb600f69fff8d6fd4dd51940bce7",
+    "licenses/manyan-linux-runtime.txt": "438b9f299820da539ead9d80e1ccbc5cc7648b9143c4f7aa18da46d7e6079de7",
   },
 };
 const z3Notices = {
@@ -539,6 +539,12 @@ test("Linux Manyan archive comparisons are bound to both exact inputs and the fu
       ? { symbolMatches: 152, functionStarts: 136, branchSites: 572 }
       : { symbolMatches: 355, functionStarts: 253, branchSites: 497 });
     assert.match(recordsSha256, /^[a-f0-9]{64}$/);
+    const { recordsSha256: tlsHash, ...tlsCounts } = evidence.tlsComparison;
+    assert.deepEqual(tlsCounts, arch === "x64"
+      ? { symbolMatches: 43, functionStarts: 32, relocationSites: 182 }
+      : { symbolMatches: 225, functionStarts: 118, relocationSites: 426 });
+    assert.match(tlsHash, /^[a-f0-9]{64}$/);
+    assert.throws(() => archiveComparison(info, bytes.toString().replace(tlsHash, "0".repeat(64))), /archive comparison/);
     const changedBranches = bytes.toString().replace(recordsSha256, "0".repeat(64));
     assert.throws(() => archiveComparison(info, changedBranches), /archive comparison/);
     const comment = observationComment({ ubuntuArchiveComparison: evidence });
