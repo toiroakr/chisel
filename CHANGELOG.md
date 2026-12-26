@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.29
+
+### Patch Changes
+
+- 95afb1f: Preserve individual math source notices for the Windows Z3 candidates, including the earlier musl exp2 table. Windows Z3 distribution remains disabled.
+
 ## 0.9.28
 
 ### Patch Changes
