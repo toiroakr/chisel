@@ -258,7 +258,7 @@ describe("managed native Z3", () => {
   });
   const windowsNotices = [
     "mingw-w64.txt", "z3.txt", "Z3-SOURCE-NOTICES.txt",
-    "zig-0.15.2-z3-header-notices.txt", "zig-libcxx-ryu.txt", "zig-libcxx-unicode.txt",
+    "mingw-w64-widl.txt", "zig-0.15.2-z3-header-notices.txt", "zig-libcxx-ryu.txt", "zig-libcxx-unicode.txt",
     "zig-libcxx.txt", "zig-libcxxabi.txt", "zig-libunwind.txt", "zig-mingw-pthread.txt",
     "zig-mingw-stdarg.txt", "zig-windows-runtime.txt", "zig.txt",
   ] as const;

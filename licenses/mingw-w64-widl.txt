@@ -1,15 +1,24 @@
-Windows Manyan / Zig 0.17.1
+Windows Manyan and Windows Z3
 MinGW-w64 generated header source notices
 
-The 109 WIDL headers observed in the Windows rebuilds match the headers at
-https://github.com/mingw-w64/mingw-w64/tree/9f99c31b34dc0b7c865e7bd6b136980e08da3275/mingw-w64-headers
-Paths below are relative to that directory. The blocks preserve the
-opening notices of the named IDL sources and 21 additional files referenced
-by literal imports and includes in those IDLs. Identical blocks are grouped.
-See zig-0.17.1-manyan-mingw-references.txt for DISCLAIMER and DISCLAIMER.PD.
+The WIDL-generated headers observed in the Windows rebuilds match the
+following source snapshots under mingw-w64-headers/include.
 
-This records source inputs. It does not identify retained code in manyan.exe
-or settle which terms apply to the executable.
+Manyan, Zig 0.17.1, 109 headers
+https://github.com/mingw-w64/mingw-w64/tree/9f99c31b34dc0b7c865e7bd6b136980e08da3275/mingw-w64-headers
+
+Z3, Zig 0.15.2, 108 headers
+https://github.com/mingw-w64/mingw-w64/tree/38c8142f660b6ba11e7c408f2de1e9f8bfaf839e/mingw-w64-headers
+
+Paths are relative to mingw-w64-headers. The blocks preserve the opening
+notices of the named IDL sources and 21 additional files referenced by
+literal imports and includes in those IDLs. Identical blocks are grouped.
+The activscp.idl entry is specific to the Manyan comparison. The other
+129 source paths have identical opening notices across both snapshots.
+
+For the MinGW-w64 disclaimers, see zig-0.17.1-manyan-mingw-references.txt
+with Manyan or zig-0.15.2-z3-header-notices.txt with Z3. This comparison
+does not identify retained code or settle redistribution requirements.
 
 include/activscp.idl
 include/axcore.idl

@@ -31,7 +31,7 @@ audit of byte-identical rebuilds.
 - [MinGW disclaimers and authors](zig-0.17.1-manyan-mingw-references.txt)
 - [Observed header comments](zig-0.17.1-manyan-headers.txt)
 - [Direct CRT and GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt)
-- [WIDL source notices](zig-0.17.1-manyan-widl.txt)
+- [WIDL source notices](mingw-w64-widl.txt)
 - [musl copyright](zig-0.17.1-manyan-musl.txt)
 - [LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt)
 
@@ -164,6 +164,8 @@ conservatively for the Windows Z3 binary distribution:
 - [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
 - [libc++ Ryu sources](zig-libcxx-ryu.txt), including the Boost Software
   License's machine-executable object-code exception;
+- [MinGW WIDL source notices](mingw-w64-widl.txt) for generated headers and
+  their referenced inputs;
 - [Additional Windows runtime notices](zig-windows-runtime.txt), including
   the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
   notices identified by scanning the union of both build-cache inventories.

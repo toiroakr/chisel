@@ -545,7 +545,7 @@ class TestPackageSbom(unittest.TestCase):
         v094 = v092 | {"licenses/manyan-linux-runtime.txt"}
         v098 = v094 | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
         v099 = v098 | {"licenses/zig-0.17.1-manyan-llvm.txt"}
-        required = v099 | {"licenses/zig-0.17.1-manyan-widl.txt"}
+        required = v099 | {"licenses/mingw-w64-widl.txt"}
         prior = {name: "1" * 64 for name in v099}
         prior_files = {"package/" + name: ("", value) for name, value in prior.items()}
         for commit in ("0169c6660cfe83ffcf3fe6498cb23b2af14e036f", "865c1d9d073e4f970393ffe07fcb55b0a459aa77"):

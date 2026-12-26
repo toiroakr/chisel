@@ -190,7 +190,7 @@ V092_NOTICES = V091_NOTICES | {
 V094_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
 V098_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
 V099_NOTICES = V098_NOTICES | {"licenses/zig-0.17.1-manyan-llvm.txt"}
-REQUIRED_NOTICES = V099_NOTICES | {"licenses/zig-0.17.1-manyan-widl.txt"}
+REQUIRED_NOTICES = V099_NOTICES | {"licenses/mingw-w64-widl.txt"}
 
 
 def tagged_notices(commit):

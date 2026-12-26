@@ -40,8 +40,8 @@ class NativeSBOM(unittest.TestCase):
                     sbom.load_unique_json('{"value":' + value + '}')
 
     def reviewed_notice_pins(self):
-        # Twelve notices from artifact 17673322723 plus the reviewed header supplement.
         return {
+            "licenses/mingw-w64-widl.txt": "53b329c6786982d99d7c5dee71491f3b45b7e1a0a5c9c137188c40ae85d8c27f",
             "licenses/zig-0.15.2-z3-header-notices.txt": "0f1717ddaa307713af1d09792586a19d8cb87d2ce8a5c1df08106d48a2395ea1",
             "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
             "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
@@ -88,7 +88,7 @@ class NativeSBOM(unittest.TestCase):
         self.assertEqual(set(manifest), {"version", "windows"})
         self.assertEqual(manifest["version"], "5.5.0")
         pins = self.reviewed_notice_pins()
-        self.assertEqual(len(manifest["windows"]), 13)
+        self.assertEqual(len(manifest["windows"]), 14)
         expected = []
         for source, digest in sorted(pins.items()):
             original = (root / source).read_bytes()
@@ -101,7 +101,7 @@ class NativeSBOM(unittest.TestCase):
         pins = self.reviewed_notice_pins()
         root = pathlib.Path(__file__).resolve().parents[1]
         files = {pathlib.Path(name).name: root / name for name in pins}
-        self.assertEqual(len(files), 13)
+        self.assertEqual(len(files), 14)
         sbom.verify_notice_assets(files, pins)
         with tempfile.TemporaryDirectory() as tmp:
             for name, original in files.items():

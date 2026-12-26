@@ -34,8 +34,8 @@ The v0.9.8 commit also requires the [Linux ARM64 Z3 supplement](../licenses/z3-l
 and the [Linux x64 Z3 supplement](../licenses/z3-linux-x64-runtime.txt)
 for a total of 25. The v0.9.9 through v0.9.24 commits also require the
 [Windows Manyan LLVM notices](../licenses/zig-0.17.1-manyan-llvm.txt), for a total of 26.
-Current builds add the [WIDL source notices](../licenses/zig-0.17.1-manyan-widl.txt)
-for Windows Manyan, bringing the total to 27. Removing any
+Current builds add the [WIDL source notices](../licenses/mingw-w64-widl.txt)
+for Windows Manyan and Z3, bringing the total to 27. Removing any
 required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.

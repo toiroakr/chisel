@@ -509,7 +509,7 @@ or whether code in other objects used these headers.
 
 ### WIDL source notices in the Windows Manyan cache
 
-The [source supplement](../licenses/zig-0.17.1-manyan-widl.txt) preserves the
+The [source supplement](../licenses/mingw-w64-widl.txt) preserves the
 opening notices associated with 109 generated headers and 21 additional
 files referenced by the IDLs. The npm package installs it alongside the
 other ten cache notices. The immutable zig.2 assets have not changed.

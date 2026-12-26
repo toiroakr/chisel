@@ -8,6 +8,12 @@
       "sha256": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"
     },
     {
+      "source": "licenses/mingw-w64-widl.txt",
+      "cacheName": "mingw-w64-widl.txt",
+      "size": 71501,
+      "sha256": "53b329c6786982d99d7c5dee71491f3b45b7e1a0a5c9c137188c40ae85d8c27f"
+    },
+    {
       "source": "licenses/mingw-w64.txt",
       "cacheName": "mingw-w64.txt",
       "size": 2326,
@@ -48,12 +54,6 @@
       "cacheName": "zig-0.17.1-manyan-musl.txt",
       "size": 6204,
       "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
-    },
-    {
-      "source": "licenses/zig-0.17.1-manyan-widl.txt",
-      "cacheName": "zig-0.17.1-manyan-widl.txt",
-      "size": 71122,
-      "sha256": "5debcb34864c6b8611b606013c6cfef7e21720b91562a97c75b001299dc5a233"
     },
     {
       "source": "licenses/zig-libcxx.txt",

@@ -382,7 +382,7 @@ class LinkAuditTests(unittest.TestCase):
         })
 
     def test_widl_notice_paths_and_verbatim_blocks(self):
-        path = pathlib.Path(__file__).parents[1] / "licenses/zig-0.17.1-manyan-widl.txt"
+        path = pathlib.Path(__file__).parents[1] / "licenses/mingw-w64-widl.txt"
         groups, license_text = path.read_bytes().split(
             b"GNU Lesser General Public License, version 2.1 (glibc 2.39 COPYING.LIB)\n")
         self.assertEqual(hashlib.sha256(license_text).hexdigest(),
