@@ -9,6 +9,8 @@ on:
       - scripts/manyan_calls.py
       - scripts/test_manyan_calls.py
       - scripts/manyan_startup.py
+      - scripts/manyan_lse.py
+      - scripts/test_manyan_lse.py
       - scripts/manyan_unwind.py
       - scripts/test_manyan_unwind.py
       - scripts/build-manyan-windows.py
@@ -68,6 +70,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_calls.py
+          "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_lse.py
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_unwind.py
       - name: Compare the pinned inputs and verify source payloads
         env:

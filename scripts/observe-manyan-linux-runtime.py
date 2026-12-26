@@ -18,6 +18,7 @@ from elftools.elf.enums import ENUM_RELOC_TYPE_AARCH64
 from elftools.elf.relocation import RelocationSection
 
 from manyan_calls import observations
+from manyan_lse import HELPERS, verify_lse
 from manyan_startup import STARTUP, verify_startup
 from manyan_unwind import verify_unwind
 
@@ -251,6 +252,7 @@ def correlate(spec, inputs, fetch, calls=None):
     objects_by_function = {}
     inventory = {}
     startup = {}
+    atomics = []
     for package, expected in spec["packages"].items():
         source_dir = "glibc" if package.startswith("libc6-dev_") else "gcc-13"
         path = inputs / package
@@ -267,6 +269,8 @@ def correlate(spec, inputs, fetch, calls=None):
             if library == "libgcc_eh.a":
                 verify_unwind(executable, ar_members(archive))
             for member, object_bytes in ar_members(archive):
+                if library == "libgcc.a" and (member in HELPERS or member == "lse-init.o"):
+                    atomics.append((member, object_bytes))
                 if not object_bytes.startswith(b"\x7fELF"):
                     continue
                 for key, source, code, relocated in symbols(object_bytes, spec["machine"], True):
@@ -297,6 +301,7 @@ def correlate(spec, inputs, fetch, calls=None):
     check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
     sources, parser = source_payloads(
         spec, inputs, snapshot if fetch else None, objects, matches, records["records"], members, symbol_index,
+        executable, atomics,
     )
     return {
         "archives": inventory,
@@ -988,6 +993,7 @@ def patched_files(originals, notices, patches, *, prefix, directory=""):
 
 
 GCC_UNWIND = "gcc-13.3.0/libgcc/unwind-generic.h"
+GCC_LSE = "gcc-13.3.0/libgcc/config/aarch64/lse.S"
 PATCHED_UNWIND_SHA256 = "108a84e58e7212d5e66cc9b4c5df894fa2c055d7b03f2a73f536792df9e803ae"
 
 
@@ -1167,6 +1173,8 @@ def source_notices(package, name, data, objects, machine, originals, branches):
         gcc = notice_files(data, {nested})[nested]
         files = notice_files(gcc, GCC_RUNTIME_SOURCES | SOFT_FP_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
         originals[GCC_UNWIND] = files[GCC_UNWIND]
+        if machine == "EM_AARCH64":
+            originals[GCC_LSE] = files[GCC_LSE]
         for path in GCC_RUNTIME_SOURCES:
             files[path] = libgcc_notice(files[path])
         for path in SOFT_FP_SOURCES:
@@ -1406,7 +1414,7 @@ def verify_x86_assembly(payload, members, symbol_index):
     return result
 
 
-def source_payloads(spec, inputs, snapshot, objects, matches, branches, members, symbol_index):
+def source_payloads(spec, inputs, snapshot, objects, matches, branches, members, symbol_index, executable, atomics):
     parser = None
     notices = {}
     records = {}
@@ -1452,6 +1460,8 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches, members,
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
+            if spec["machine"] == "EM_AARCH64":
+                verify_lse(executable, atomics, originals.pop(GCC_LSE))
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
