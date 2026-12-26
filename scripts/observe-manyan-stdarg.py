@@ -317,7 +317,6 @@ def runtime_payloads(cache, count):
 def run_build(work, evidence, arch, variant, root, selected, initial, *, baseline=None):
     header = root / HEADER
     header.write_bytes(selected)
-    payloads = None
     assert_inventory(initial, inventory(root), selected)
     folder = work / variant
     out = evidence / variant
@@ -365,13 +364,14 @@ def run_build(work, evidence, arch, variant, root, selected, initial, *, baselin
             report["compilationInputsSha256"] = observed
         else:
             report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
-            report["guidExclusion"] = guid_observation(cache, manifests, arch, data)
-        if variant in ("original", "lean-runtime"):
-            payloads = runtime_payloads(cache, {"x64": 440, "arm64": 388}[arch])
-            if variant == "lean-runtime" and payloads != baseline:
-                raise RuntimeError("Reduced runtime differs from original objects")
-            (out / "runtime-objects.json").write_text(json.dumps(payloads, indent=2) + "\n")
-            report["runtimeObjectsSha256"] = sha((out / "runtime-objects.json").read_bytes())
+            guid = guid_observation(cache, manifests, arch, data)
+        payloads = runtime_payloads(cache, {"x64": 440, "arm64": 388}[arch])
+        if variant != "original" and payloads != baseline:
+            raise RuntimeError(f"{variant} runtime differs from original objects")
+        (out / "runtime-objects.json").write_text(json.dumps(payloads, indent=2) + "\n")
+        report["runtimeObjectsSha256"] = sha((out / "runtime-objects.json").read_bytes())
+        if variant != "lean-runtime":
+            report["guidExclusion"] = guid
         report["outcome"] = "exact-byte-match"
     except (RuntimeError, OSError, ValueError, struct.error) as error:
         report["validationError"] = str(error)
@@ -418,7 +418,7 @@ def main():
     initial = inventory(root)
     try:
         baseline = run_build(work, out, args.arch, "original", root, original, initial)
-        run_build(work, out, args.arch, "llvm-header", root, replacement, initial)
+        run_build(work, out, args.arch, "llvm-header", root, replacement, initial, baseline=baseline)
         (root / HEADER).write_bytes(original)
         with runtime_sources(root, initial) as expected:
             run_build(work, out, args.arch, "lean-runtime", root, original, expected, baseline=baseline)
