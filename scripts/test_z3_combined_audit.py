@@ -218,6 +218,13 @@ class CombinedAuditTests(unittest.TestCase):
                 verify_archive.reset_mock()
                 files += ("charconv-tables.json",)
                 (root / "charconv-tables.json").write_text("{}")
+                with self.assertRaisesRegex(FileNotFoundError, "runtime-coff-code"):
+                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+                self.assertFalse((root / "combined.spdx.json").exists())
+                replay.reset_mock()
+                verify_archive.reset_mock()
+                files += ("runtime-coff-code.json",)
+                (root / "runtime-coff-code.json").write_text("{}")
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
             replay.assert_called_once_with(sbom.BUILD, arch, root, root, candidate, len(headers),
                                            json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40,

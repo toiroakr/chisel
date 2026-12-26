@@ -843,6 +843,40 @@ class MingwDataTest(unittest.TestCase):
             self.match()
 
 
+class CoffCodeTest(unittest.TestCase):
+    def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b""):
+        size = 72 + 10 * len(relocations)
+        header = struct.pack("<HHIIIHH", machine, 1, 0, size, 1, 0, 0)
+        section = struct.pack("<8s6I2HI", name, 0, 0, 12, 60, 72, 0, len(relocations), 0, 0x60000020)
+        rel = b"".join(struct.pack("<IIH", pos, 0, kind) for pos, kind in relocations)
+        return header + section + b"abcd....efgh" + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
+
+    def compare(self, obj, exe=b"abcd1234efgh", arch="x64", section=".text", path="a/misc.obj"):
+        member = "libmingw32:misc.obj"
+        row = {"section": section, "member": member, "offset": 0, "bytes": 12, "rva": 4096,
+               "sha256": hashlib.sha256(exe).hexdigest()}
+        return audit.coff_code(exe, arch, [row], {member: path}, {"a/misc.obj": obj, "b/misc.obj": b"bad"})
+
+    def test_only_relocation_fields_are_excluded(self):
+        item, = self.compare(self.obj())
+        self.assertEqual(item["compared"], 8)
+        self.assertEqual(item["relocations"], [[4, 4]])
+        for binary in (b"abcX1234efgh", b"abcd1234Xfgh"):
+            with self.assertRaises(RuntimeError):
+                self.compare(self.obj(), binary)
+        item, = self.compare(self.obj(((4, 3),), 0xaa64, b"/4", b".text$long\0"),
+                             arch="arm64", section=".text$long")
+        self.assertEqual(item["compared"], 8)
+
+    def test_rejects_inconsistent_section_and_relocation_inputs(self):
+        for obj in (self.obj(machine=0xaa64), self.obj(((4, 0xffff),)), self.obj(((9, 4),)),
+                    self.obj(((4, 4), (7, 4))), self.obj(name=b"/99"), self.obj()[:-1]):
+            with self.assertRaises(RuntimeError):
+                self.compare(obj)
+        with self.assertRaises(RuntimeError):
+            self.compare(self.obj(), path="b/misc.obj")
+
+
 class AuditTests(unittest.TestCase):
     def unwind_image(self, arch, records):
         data = bytearray(1536)
@@ -1100,12 +1134,15 @@ class AuditTests(unittest.TestCase):
         expected = [["c++:foo.obj", 3, hashlib.sha256(data).hexdigest()] for data in (b"one", b"two")]
         pin = {"count": 2, "sha256": audit.canonical_sha256(sorted(expected))}
 
+        objects = {}
+
         def check(rows, archive="c++.lib"):
             with patch.object(pathlib.Path, "read_bytes", return_value=b"archive"), \
                     patch.object(audit, "coff_members", return_value=rows):
-                return audit.verify_archive_payloads(paths, [pathlib.Path(archive)], pin)
+                return audit.verify_archive_payloads(paths, [pathlib.Path(archive)], pin, objects=objects)
 
         rows, inventory = check(entries[::-1])
+        self.assertEqual(objects, dict(entries[:2]))
         self.assertEqual(rows, sorted(expected))
         other = ["c++:bar.obj", 5, hashlib.sha256(b"other").hexdigest()]
         self.assertEqual(inventory, sorted([*expected, other]))
