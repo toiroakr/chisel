@@ -267,6 +267,19 @@ class DataTests(unittest.TestCase):
             self.assertEqual(corpus.count(marker), 1)
             self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
 
+    def test_tls_members_need_implementation_notices_even_when_headers_have_the_same_stem(self):
+        paths = audit.GLIBC_SINGLE_NOTICES | audit.NETWORK_COMMENTS.keys()
+        rows = [{"lib": "libc.a", "member": "sysdep.o"},
+                {"lib": "libc.a", "member": "vfwprintf-internal.o"},
+                {"lib": "libm-2.39.a", "member": "w_sqrt.o"}]
+        audit.check_tls_members(rows, paths)
+        for source in ("sysdeps/unix/sysv/linux/aarch64/sysdep.c", "stdio-common/vfprintf-internal.c",
+                       "math/w_sqrt_compat.c", "math/w_sqrt_template.c"):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "TLS member"):
+                audit.check_tls_members(rows, paths - {"glibc-2.39/" + source})
+        with self.assertRaisesRegex(ValueError, "TLS member"):
+            audit.check_tls_members([dict(rows[0], lib="libgcc.a")], paths)
+
     def test_thread_local_storage_sources_retain_all_resolver_credits(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         for name, count in (("ns_name_ntop", 1), ("ns_name_pton", 1), ("ns_name_skip", 1),

@@ -277,6 +277,7 @@ def correlate(spec, inputs, fetch, calls=None):
     check_additional_members(records["records"], spec["machine"])
     if spec["machine"] == "EM_AARCH64":
         check_syscall_branches(records["records"], executable)
+    check_tls_members(records["tlsRecords"], GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys())
     if calls is not None:
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
@@ -566,6 +567,7 @@ GLIBC_SINGLE_NOTICES = ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | F
         "string/strerror.c", "sysdeps/nptl/_Fork.c", "sysdeps/posix/raise.c", "sysdeps/posix/remove.c",
         "sysdeps/unix/sysv/linux/_exit.c", "sysdeps/unix/sysv/linux/access.c",
         "sysdeps/unix/sysv/linux/bind.c", "sysdeps/unix/sysv/linux/close_nocancel.c",
+        "sysdeps/unix/sysv/linux/aarch64/sysdep.c",
         "sysdeps/unix/sysv/linux/closedir.c", "sysdeps/unix/sysv/linux/dl-execstack.c",
         "sysdeps/unix/sysv/linux/dup2.c", "sysdeps/unix/sysv/linux/fstat64.c",
         "sysdeps/unix/sysv/linux/fstatat64.c", "sysdeps/unix/sysv/linux/ftruncate64.c",
@@ -915,6 +917,17 @@ def check_syscall_names(files, records):
         raise ValueError("Unexpected ARM64 syscall names")
 
 
+def check_tls_members(records, paths):
+    sources = {Path(p).stem + ".o" for p in paths if p.endswith((".c", ".S"))}
+    if "vfprintf-internal.o" in sources:
+        sources.add("vfwprintf-internal.o")
+    if {"w_sqrt_compat.o", "w_sqrt_template.o"} <= sources:
+        sources.add("w_sqrt.o")
+    for row in records:
+        if row["lib"] not in {"libc.a", "libm-2.39.a"} or row["member"] not in sources:
+            raise ValueError(f"Missing glibc source notice for TLS member {row['member']}")
+
+
 def source_notices(package, name, data, objects, machine, originals, branches):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
@@ -1089,14 +1102,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 391:
+            if debian is None or len(originals) != 392:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 421 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 422 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

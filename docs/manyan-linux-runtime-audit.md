@@ -277,7 +277,17 @@ instruction fields across both TLS and branch relocations as
 `relocationSites`. No function start in this group appears in the
 direct-branch-only group for either pinned executable.
 
-The 75 additional source notices include both the x64 and common Linux
+The 96 distinct archive members across the two TLS reports must match
+implementation file stems in the glibc notice list or the wrapper inputs
+below. A header alone cannot satisfy this check. For example, the ARM64
+report contains `__syscall_error` from `sysdep.o`. The supplement includes
+both `sysdeps/unix/sysv/linux/aarch64/sysdep.c` and its namesake header.
+For `vfwprintf-internal.o` the check requires the included
+`vfprintf-internal.c`. For `w_sqrt.o` it requires both `w_sqrt_template.c`
+and `w_sqrt_compat.c`. A filename match is a cross-check of the inventory
+and does not establish source provenance.
+
+The 76 additional source notices include both the x64 and common Linux
 signal implementations, resolver and DNS code, and files included by
 wrappers. For example, the Linux `remove.c` includes the POSIX implementation,
 and `sgetspent_r.c` and `sgetsgent_r.c` include `nss/nss_files/files-parse.c`.
@@ -289,7 +299,7 @@ alternatives the historical build used.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 391 original glibc files
+in a temporary directory containing only the 392 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -335,7 +345,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 421 sections cover the following sources.
+their originating payloads. The 422 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -349,7 +359,7 @@ their originating payloads. The 421 sections cover the following sources.
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
-- 69 glibc notices for thread-local storage comparisons and related files
+- 70 glibc notices for thread-local storage comparisons and related files
 - Eighteen glibc network source headers, including their additional terms
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice

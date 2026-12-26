@@ -11,9 +11,9 @@ export const manyanVersion = windowsManifest.version;
 const licenseHash = "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68";
 const linuxRuntime = {
   source: "licenses/manyan-linux-runtime.txt",
-  cacheName: "manyan-linux-runtime-438b9f299820.txt",
-  size: 624152,
-  sha256: "438b9f299820da539ead9d80e1ccbc5cc7648b9143c4f7aa18da46d7e6079de7",
+  cacheName: "manyan-linux-runtime-0dfe09c0fae8.txt",
+  size: 625007,
+  sha256: "0dfe09c0fae852196973f35198922f25c146924bd5193eb0903ca8bb80aaa371",
 };
 interface Target {
   readonly suffix: string;
