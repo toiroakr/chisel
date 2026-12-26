@@ -299,10 +299,17 @@ Twelve of the additional notices cover implementation files referenced
 by literal includes. Examples include `nss/nss_files/files-XXX.c` and
 `malloc/dynarray-skeleton.c` in `files-hosts.c`, the iconv loop and
 skeleton, and the x64 `__longjmp.S` implementation. The audit checks
-that every literal single-line include of a `.c` or `.S` file in the
-reviewed glibc inputs has a corresponding basename in the inventory.
-It includes conditional references and does not expand macros, resolve
-the compiler search path or show which branch the build selected.
+literal single-line includes of `.c` and `.S` files in the reviewed
+glibc inputs, including conditional references. It requires all 13
+distinct explicit paths in the inventory. Paths beginning with `../`
+or `./` count from the including file's directory. Other paths with
+a slash count from the source root. For example, the AArch64 wrapper
+`sysdeps/aarch64/libc-tls.c` cannot satisfy its own reference to
+`csu/libc-tls.c`.
+
+Bare filenames still use a basename check. These inventory rules do
+not expand macros, reconstruct the compiler search path or identify
+which branch the build selected.
 
 ## Ubuntu glibc patches
 
