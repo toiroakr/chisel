@@ -758,8 +758,44 @@ The additional report identifies the sources, packages, host binutils
 version, object hashes, linker inputs and executable. A matching rebuild
 establishes one way to obtain those bytes. It cannot identify every
 original build input, establish which archive members survived, or
-determine the terms applicable to redistribution. The temporary
-objects are removed after the check.
+determine the terms applicable to redistribution.
+
+### Relink with a different static runtime
+
+The audit copies only the two compiled Manyan objects into a second,
+empty directory. There it links them again with the same static runtime,
+without compiling any sources or producing a map. The resulting
+`objectOnlySha256` must equal the complete executable hash.
+
+A separate control uses a disposable copy of glibc's `libc.a`. The
+`_nl_C_LC_CTYPE_width` table has 92 bytes in both builds. The check
+requires the verified `C-ctype.o` member to occur once in the archive
+and the complete table from the executable to occur once in that member.
+It flips the low bit at zero-based table index 80 in the copy, supplies
+that directory first with `-L.` and links the same two Manyan objects.
+Only the corresponding byte at the recorded executable offset and the
+20-byte GNU build ID payload may differ. Both must change. The
+`runtimeProbe` report records the two file offsets and the SHA-256
+of each modified file. Neither file is run, exported or uploaded.
+This tests substitution of one runtime input, without testing whether
+the modified program would work.
+
+To keep the inputs locally, use a fresh report path and a new directory.
+After the observation above, run the following on the same architecture.
+
+```sh
+python3 scripts/verify_ubuntu_snapshot.py "$arch" ./audit-inputs observation.json \
+  --relink saved-relink.json --save-relink-inputs ./manyan-inputs > saved-snapshot.json
+cd manyan-inputs
+cc -static -pthread manyan.c.o manyan-std.c.o -lm -o manyan-local
+```
+
+The directory contains the two objects, both Manyan C sources, both
+headers and the Manyan license. Compare their SHA-256 values with
+`objects` and `sources` in the report. Supply your own compatible compiler
+driver, startup files and libraries for the final command. With a modified
+runtime the output hash may change. The hosted audit keeps these files
+in runner temporary storage and uploads only the JSON reports.
 
 ### Archive members selected during the rebuild
 

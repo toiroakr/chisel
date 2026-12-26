@@ -89,7 +89,8 @@ jobs:
           AUDIT_ARCH: ${{ matrix.arch }}
         run: |
           "$RUNNER_TEMP/elf-audit/bin/python" scripts/verify_ubuntu_snapshot.py "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" \
-            "$RUNNER_TEMP/observation.json" --relink "$RUNNER_TEMP/relink.json" > "$RUNNER_TEMP/ubuntu-archive.json"
+            "$RUNNER_TEMP/observation.json" --relink "$RUNNER_TEMP/relink.json" \
+            --save-relink-inputs "$RUNNER_TEMP/manyan-relink-inputs" > "$RUNNER_TEMP/ubuntu-archive.json"
           jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/relink.json" > "$RUNNER_TEMP/manyan-relink.json"
           jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ubuntu-archive.json" > "$RUNNER_TEMP/ubuntu-snapshot.json"
           cat "$RUNNER_TEMP/ubuntu-snapshot.json"
