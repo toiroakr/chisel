@@ -77,6 +77,32 @@ class DataTests(unittest.TestCase):
             with self.subTest(series=series), self.assertRaises(ValueError):
                 audit.patch_names(series, 2)
 
+    def test_fdlibm_headers_include_the_original_permission_and_log1p_credit(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for stem, count in (("e_lgamma_r", 2), ("s_log1p", 3)):
+            with self.subTest(stem=stem):
+                name = f"glibc-2.39/sysdeps/ieee754/dbl-64/{stem}.c"
+                marker = f"===== {name} =====\n".encode()
+                self.assertIn(marker, corpus)
+                header = corpus.split(marker)[1].split(b"\n=====")[0]
+                self.assertEqual(header.count(b"/*"), count)
+                self.assertIn(b"Sun Microsystems, Inc.", header)
+                self.assertIn(b"provided that this notice", header)
+                if stem == "s_log1p":
+                    self.assertIn(b"Naohiko Shimizu/Tokai University", header)
+                source = header + b"\n\n/* Method */"
+                self.assertEqual(audit.fdlibm_notice(name, source), header)
+                with self.assertRaisesRegex(ValueError, "fdlibm"):
+                    audit.fdlibm_notice(name, source.replace(b"Sun Microsystems", b"Sun"))
+                with self.assertRaisesRegex(ValueError, "fdlibm"):
+                    audit.fdlibm_notice(name, source[:source.rindex(b"*/", 0, len(header))])
+
+    def test_libm_dispatch_and_shared_implementations_have_separate_notices(self):
+        for path in ("sysdeps/ieee754/dbl-64/s_sin.c", "sysdeps/ieee754/dbl-64/usncs.h",
+                     "sysdeps/x86_64/fpu/multiarch/s_sin.c", "sysdeps/x86_64/fpu/multiarch/ifunc-avx-fma4.h",
+                     "math/w_lgamma_template.c"):
+            self.assertIn("glibc-2.39/" + path, audit.GLIBC_SINGLE_NOTICES)
+
     def test_thread_and_exception_unwind_members_are_distinct(self):
         rows = [{"lib": "libc.a", "member": "unwind.o"}]
         audit.check_additional_members(rows, "EM_X86_64")
