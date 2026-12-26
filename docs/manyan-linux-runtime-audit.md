@@ -1037,6 +1037,23 @@ seven filenames shared with x64. The GCC 13.3.0 rules in
 memory model from each helper name and build `lse-init.o` from
 `lse-init.c`. Both source notices credit Linaro Ltd.
 
+The ARM64 observation also reassembles those 20 helpers from the pinned
+GCC source using Clang with `HAVE_AS_LSE` defined. For each member the
+operation, size and memory model select a single function. The combined
+968 bytes of function text and the two relocations per function must
+match Ubuntu's objects. Each pair loads the same one-byte feature flag
+at `0x755380` through an `ADRP` and an `LDRB`. After applying both
+relocations, the comparison covers the entire linked function, including
+both the atomic instructions and their fallback.
+
+The separate 44-byte initializer at `0x402ce0` comes from the comparison
+object `lse-init.o`. The audit resolves the call to `__getauxval`, the
+address and store for the feature flag, and the input constructor slot
+in `.init_array.00090`. It checks the first pointer in the executable's
+`.init_array` against that initializer. This comparison does not rebuild
+`lse-init.c`, identify the original compiler invocation or determine
+which path a given CPU takes. The existing supplement covers both files.
+
 The shared name `sfp-exceptions.o` has two target-specific source rules.
 Each architecture's `t-softfp` names its own `sfp-exceptions.c`. The
 supplement preserves the x64 comment from `libgcc/config/i386/` alongside
