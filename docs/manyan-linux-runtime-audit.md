@@ -388,7 +388,8 @@ downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
 repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, Git with `apply --allow-empty`, `zstd` and `curl`.
-The ARM64 comparison and its tests also require Clang with an AArch64 assembler.
+Clang must support the Linux target and assembler for each architecture
+you check (x86-64 or AArch64). The ARM64 tests also require AArch64 support.
 
 ```sh
 python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
