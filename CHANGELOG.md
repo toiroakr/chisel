@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.34
+
+### Patch Changes
+
+- 92be15f: Include 20 glibc notices for x64 assembly and header files used to reproduce string and memory functions in Linux Manyan.
+
 ## 0.9.33
 
 ### Patch Changes
