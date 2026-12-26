@@ -9,6 +9,26 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_linked_libc_credits_require_code_in_the_correct_archive(self):
+        paths = audit.LINKED_LIBC_NOTICES
+        self.assertEqual(len(paths), 164)
+        self.assertFalse({Path(path).stem for path in paths} & audit.SYSCALL_BRANCHES.keys())
+        self.assertIn("glibc-2.39/intl/finddomain.c", paths)
+        self.assertIn("glibc-2.39/libio/iofclose.c", paths)
+        self.assertIn("glibc-2.39/nptl/pthread_key_create.c", paths)
+        self.assertTrue(paths <= audit.GLIBC_SINGLE_NOTICES)
+        rows = [{"archive": "lib/libc.a", "member": Path(name).stem + ".o"} for name in sorted(paths)]
+        audit.check_linked_libc(rows + [rows[0]])
+        for alternative in ([], [dict(rows[0], archive="lib/libm.a")], [dict(rows[0], member="other.o")]):
+            with self.assertRaisesRegex(ValueError, "Missing linked libc"):
+                audit.check_linked_libc(rows[1:] + alternative)
+
+    def test_source_preamble_keeps_the_original_leading_space(self):
+        notice = b" /* Copyright (C) 2024 GNU Lesser General Public License <https://www.gnu.org/licenses/> */"
+        self.assertEqual(audit.glibc_notice(notice + b"\n#include <stdio.h>"), notice)
+        with self.assertRaises(ValueError):
+            audit.glibc_notice(b"no notice" + notice)
+
     def test_zstd_reads_the_complete_package_from_a_seekable_input(self):
         payload = bytes(range(256)) * 2048
 
