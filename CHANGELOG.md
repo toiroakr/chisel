@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.23
+
+### Patch Changes
+
+- 9910ad0: Preserve the libc++ license alongside managed Z3 executables on macOS. Existing verified caches can add the file offline without downloading Z3 again.
+
 ## 0.9.22
 
 ### Patch Changes
