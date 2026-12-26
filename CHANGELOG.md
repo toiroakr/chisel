@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.25
+
+### Patch Changes
+
+- 5eb0988: Install MinGW WIDL source notices alongside managed Windows Manyan executables and include the same notices in Windows Z3 candidates.
+- 356ec51: Preserve the Windows Imaging Component and DXGI source notices in the Windows Z3 header supplement.
+
 ## 0.9.24
 
 ### Patch Changes
