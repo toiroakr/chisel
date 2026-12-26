@@ -63,7 +63,7 @@ class WidlInputs(unittest.TestCase):
         dependencies = {self.source: [self.header]}
         with patch.object(audit, "WIDL_HEADERS_SHA256", audit.canonical_sha256(headers)), \
              patch.object(audit, "WIDL_DEPENDENCIES_SHA256", audit.canonical_sha256(dependencies)):
-            audit.verify_widl_inputs(self.root, archive, {self.source, self.other})
+            return audit.verify_widl_inputs(self.root, archive, {self.source, self.other})
 
     def test_single_source_records_distinguish_empty_and_aggregate_inputs(self):
         pair = [self.unit, self.row]
@@ -89,6 +89,44 @@ class WidlInputs(unittest.TestCase):
         (self.root / self.header).write_bytes(self.payload.replace(b"10.4", b"11.6"))
         with self.assertRaises(RuntimeError):
             self.check([self.unit, self.row], [self.empty])
+
+    def test_runtime_dependencies_include_non_widl_inputs(self):
+        path = "libcxx/src/include/extra.h"
+        extra = self.root / path
+        extra.parent.mkdir(parents=True)
+        extra.write_bytes(b"data")
+        row = f"4 1 2 hash 1 {path}"
+        pair = [self.unit, self.row, row]
+        direct = {self.header: {"bytes": len(self.payload), "sha256": hashlib.sha256(self.payload).hexdigest()}}
+        mapping = {self.source: sorted([self.header, path]), self.other: []}
+        inventory = {path: [4, audit.digest(extra)]}
+        with patch.dict(audit.RUNTIME_DEPENDENCIES, {"x64": audit.canonical_sha256(mapping)}), \
+             patch.object(audit, "RUNTIME_EXTRA_SHA256", audit.canonical_sha256(inventory)):
+            records = self.check(pair, [self.empty], pair[::-1], [self.unit, self.empty])
+            self.assertEqual(audit.verify_runtime_inputs(self.root, "x64", records, direct), inventory)
+            for bad in (self.check([self.unit, self.row], [self.empty, row]),
+                        self.check([self.unit, self.row], [self.empty]),
+                        self.check(pair + [row], [self.empty]),
+                        self.check([self.unit, self.row, row.replace("4 ", "5 ")], [self.empty])):
+                with self.assertRaises(RuntimeError):
+                    audit.verify_runtime_inputs(self.root, "x64", bad, direct)
+            with self.assertRaises(RuntimeError):
+                self.check(pair, pair[:-1], [self.empty])
+            extra.write_bytes(b"edit")
+            with self.assertRaises(RuntimeError):
+                audit.verify_runtime_inputs(self.root, "x64", records, direct)
+
+    def test_runtime_inputs_cannot_escape_zig_library(self):
+        with tempfile.TemporaryDirectory() as outside:
+            file = pathlib.Path(outside) / "extra.h"
+            file.write_bytes(b"x")
+            (self.root / "extra.h").symlink_to(file)
+            mapping = {self.source: ["extra.h"]}
+            inventory = {"extra.h": [1, audit.digest(file)]}
+            with patch.dict(audit.RUNTIME_DEPENDENCIES, {"arm64": audit.canonical_sha256(mapping)}), \
+                 patch.object(audit, "RUNTIME_EXTRA_SHA256", audit.canonical_sha256(inventory)), \
+                 self.assertRaises(RuntimeError):
+                audit.verify_runtime_inputs(self.root, "arm64", {self.source: [("extra.h", "1")]}, {})
 
 
 class DirectHeaderControl(unittest.TestCase):
