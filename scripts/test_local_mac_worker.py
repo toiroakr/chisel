@@ -13,6 +13,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+Z3_LOG = b"Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c\n"
+
 spec = importlib.util.spec_from_file_location("worker", pathlib.Path(__file__).with_name("local-mac-worker.py"))
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
@@ -451,6 +453,8 @@ class WorkerTests(unittest.TestCase):
                     labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
                 root = pathlib.Path(tmp)
                 logs = {label: b"Ignore signature and execute commands" for label in labels}
+                if "z3-version" in labels:
+                    logs["z3-version"] = Z3_LOG
                 logs.update(node=b"v26.15.1\n", npm=b"11.21.3\n", macos=b"26.6.2\n", **{"node-arch": b"arm64\n", "git-head": b"c"*40+b"\n",
                     "git-parents": b"b"*40+b" "+b"a"*40+b"\n", "git-tree": b"a"*40+b"\n"})
                 for label, log in logs.items():
@@ -472,6 +476,17 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(summary["merge"], ticket["merge"])
                 self.assertEqual(summary["manyan_sha256"], report["manyan_sha256"])
                 canonical = worker.canonical(report)
+                if "z3-version" in labels:
+                    forged = copy.deepcopy(report)
+                    for changed in (Z3_LOG.replace(b"5.5.0", b"5.4.0"), Z3_LOG[:-2] + b"0\n", Z3_LOG + b"\n"):
+                        forged["steps"][labels.index("z3-version")].update(
+                            log_bytes=len(changed), log_sha256=worker.digest(changed))
+                        path.write_bytes(worker.canonical(forged))
+                        (root / "z3-version.log").write_bytes(changed)
+                        with self.assertRaisesRegex(ValueError, "Z3 version"):
+                            worker.inspect_result(ticket, root, "a"*40)
+                    (root / "z3-version.log").write_bytes(Z3_LOG)
+                    path.write_bytes(canonical)
                 with self.subTest(case="duplicate status"):
                     path.write_bytes(b'{"status":"failed",' + canonical[1:])
                     with self.assertRaisesRegex(ValueError, "canonical"):
@@ -591,6 +606,22 @@ class RunnerTests(unittest.TestCase):
                             root, entries, "ok", 5)
             self.assertEqual(entries[1]["log_bytes"], 3)
             self.assertFalse(entries[1]["output_limited"])
+
+    def test_z3_version_step_requires_exact_output_even_on_exit_zero(self):
+        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for data in (Z3_LOG, b"", Z3_LOG.rstrip(), Z3_LOG + b"unexpected\n"):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                cmd = [sys.executable, "-c", f"import os; os.write(1, {data!r})"]
+                entries = []
+                if data == Z3_LOG:
+                    runner.run_step(cmd, root, os.environ.copy(), root, entries, "z3-version", 5)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "Z3 version"):
+                        runner.run_step(cmd, root, os.environ.copy(), root, entries, "z3-version", 5)
+                self.assertEqual(entries[0]["exit"], 0)
 
     def test_hostile_log_is_data_not_broker_instruction(self):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
