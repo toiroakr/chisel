@@ -861,7 +861,8 @@ the other five additional inputs.
 
 Repeat steps 1–3 of the MSXML reproduction above. Add the [seven extra
 inputs](audit/windows-z3-wincodec-extra-inputs.sha256) from the same source
-revision. With all 28 files in place, run the following commands.
+revision. Set `CHISEL` to the repository root and `WIDL` to the built
+executable. Run these commands from the directory containing the 28 inputs.
 
 ```sh
 shasum -a 256 -c "$CHISEL/docs/audit/windows-z3-widl-inputs.sha256"
