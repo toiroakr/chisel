@@ -285,6 +285,38 @@ section map to `.xdata` inputs. The digest also covers inputs without
 labels. These boundaries identify linked objects. They leave source-level
 attribution, header use and redistribution review open.
 
+### MinGW standard I/O options
+
+Both replays check the two MinGW accessors against the addresses of their
+own eight-byte `options` objects. Both labels have the same name. The audit
+uses the archive member to distinguish them, checks the pinned C source
+and compares the full text and initialized data contributions in the PE.
+The resulting records are under `stdioOptions` in `observed-link.json`.
+
+| Target | Accessor | Text RVA | Bytes | Data RVA | Initial value |
+| --- | --- | --- | ---: | --- | --- |
+| x64 | `__local_stdio_printf_options` | `0x15b1060` | 13 | `0x2052070` | `0x24` |
+| x64 | `__local_stdio_scanf_options` | `0x162e650` | 13 | `0x2052348` | `0x02` |
+| ARM64 | `__local_stdio_printf_options` | `0x14339f8` | 12 | `0x1eb2070` | `0x24` |
+| ARM64 | `__local_stdio_scanf_options` | `0x14aa710` | 12 | `0x1eb22b0` | `0x02` |
+
+The x64 load-address instruction uses a displacement from the next
+instruction, 11 bytes after entry. ARM64 uses the page difference and
+the low 12 bits of the target address. Both ARM64 entry points are
+outside the unwind intervals. These byte counts overlap the input
+section totals above.
+
+In the pinned Zig 0.15.2 wheel, `libc/include/any-windows-any/corecrt_stdio_config.h`
+defines the legacy wide specifier flags as 4 for printf and 2 for scanf.
+The printf initializer also includes the standard rounding flag (32).
+The [notice supplement](../licenses/zig-0.15.2-z3-header-notices.txt)
+contains the original opening comments from that Wine header and both
+`libc/mingw/stdio/ucrt___local_stdio_*_options.c` files, plus the referenced
+`DISCLAIMER.PD`. I compared those comments and the candidate bytes using
+the exact and combined maps from [run 51869538554](https://github.com/toiroakr/chisel/actions/runs/51869538554).
+This comparison covers the initial values and accessors only. It cannot
+identify all uses of the macros or settle redistribution obligations.
+
 ### Ryu tables in libc++
 
 The five lookup tables in `libcxx/src/include/ryu/d2fixed_full_table.h`

@@ -660,6 +660,45 @@ def mingw_data_reader(binary, sections, root, verified, mapped):
     return records, contribution
 
 
+def stdio_options(binary, arch, sections, data, root, verified, mapped):
+    records, contribution = mingw_data_reader(binary, data, root, verified, mapped)
+    text_offset = interval_locator(binary)
+    data_offset = runtime_data_locator(binary)
+    for kind, value in (("printf", 0x24), ("scanf", 0x02)):
+        symbol = f"__local_stdio_{kind}_options"
+        name = "ucrt_" + symbol
+        _, compare = contribution(f"stdio/{name}.c", ".data")
+        compare("options", struct.pack("<Q", value), entire=True)
+        record = records[-1]
+        target = record["rva"]
+        if data_offset(target, 8, ".data") != record["offset"] or target % 8:
+            raise RuntimeError("Invalid MinGW stdio options storage")
+        matches = [s for s in sections if s["member"] == f"libmingw32:{name}.obj" and s["section"] == ".text"]
+        if len(matches) != 1:
+            raise RuntimeError("Missing or ambiguous MinGW stdio accessor")
+        item = matches[0]
+        start = item["rva"]
+        if arch == "arm64":
+            pages = (target >> 12) - (start >> 12)
+            if start % 4 or not -(1 << 20) <= pages < (1 << 20):
+                raise RuntimeError("Invalid ARM64 stdio page reference")
+            adrp = 0x90000000 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
+            body = struct.pack("<III", adrp, 0x91000000 | ((target & 0xfff) << 10), 0xd65f03c0)
+        elif arch == "x64":
+            delta = target - (start + 11)
+            if not -(1 << 31) <= delta < (1 << 31):
+                raise RuntimeError("Invalid x64 stdio displacement")
+            body = bytes.fromhex("554889e5488d05") + struct.pack("<i", delta) + bytes.fromhex("5dc3")
+        else:
+            raise RuntimeError("Unknown stdio accessor architecture")
+        offset = text_offset(start, len(body), True)
+        if (item["labels"] != [[start, symbol]] or item["bytes"] != len(body) or item["offset"] != offset or
+                binary[offset:offset + len(body)] != body):
+            raise RuntimeError("MinGW stdio accessor differs from expected reference")
+        record.update(accessorRva=start, accessorBytes=len(body), accessorSha256=hashlib.sha256(body).hexdigest())
+    return records
+
+
 def match_gdtoa_tables(binary, sections, root, verified, mapped, arch):
     records, contribution = mingw_data_reader(binary, sections, root, verified, mapped)
     text, compare = contribution("gdtoa/strtodg.c", ".rdata")
@@ -1026,6 +1065,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     }
     write_json(out / "observed-link.json", {
         **extra,
+        "stdioOptions": stdio_options(binary, arch, sections, data, root, pins["sources"], mapped),
         "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
         **verify_runtime_matches(additional_data, pins["architectures"][arch]["runtimeDataMatches"]),
