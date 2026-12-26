@@ -171,6 +171,28 @@ local archive member. The check pins each set separately and scans the
 entire executable for complete values at every byte offset. Partial and
 transformed values are outside its scope.
 
+### Additional MinGW constants in the Windows Z3 check
+
+The candidate check also recompiles 52 other C files under
+`lib/libc/mingw/libsrc` from Zig 0.15.2. These include `msxml-uuid.c`
+and `sensorsapi.c`. Each object must pass the same COFF checks as the
+original twelve. The local x64 and ARM64 builds yielded identical sets
+per file. The union across all 64 files contains 6,781 distinct 16-byte
+values and 1,456 distinct 20-byte keys. That adds 1,689 values and 14
+nonzero format identifiers to the original check. Both candidates passed
+the scan for all 8,237 values and 521 format identifiers.
+
+To reproduce `Z3_LIBSRC_SHA256`, sort the distinct raw values for each
+additional file. Prefix each value with its length as one byte,
+concatenate and take the SHA-256 hex digest. Map each C basename,
+including the extension, to its digest. Hash this mapping as compact
+JSON with sorted keys and no trailing newline. This preserves which
+values came from each file even if the union stays unchanged.
+
+The scan covers complete byte strings in the executable. Other objects,
+partial values and transformations still need separate evidence. The
+Windows Z3 publication block stays in place.
+
 ### Checking the runtime comparisons in SPDX
 
 Read the JSON comment on `SPDXRef-StaticRuntime`. The

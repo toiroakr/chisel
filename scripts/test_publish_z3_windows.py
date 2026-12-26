@@ -102,6 +102,33 @@ class GuidExclusionTests(unittest.TestCase):
             "dxva-uuid.c", "dmoguids.c", "msxml2.c", "msxml6.c", "wbemuuid.c", "ksuser.c",
         })
 
+    def test_z3_libsrc_inventory_preserves_each_units_values(self):
+        self.assertEqual(len(guid.Z3_LIBSRC_EXTRA), 52)
+        self.assertFalse(guid.Z3_LIBSRC_EXTRA & guid.Z3_GUID_SOURCES.keys())
+        self.assertIn("sensorsapi.c", guid.Z3_LIBSRC_EXTRA)
+        self.assertIn("msxml-uuid.c", guid.Z3_LIBSRC_EXTRA)
+        first, second = {b"a" * 16}, {b"b" * 16}
+        units = {"x.c": first, "y.c": second}
+        pin = guid.libsrc_digest(units)
+        with mock.patch.object(guid, "Z3_LIBSRC_SHA256", pin):
+            self.assertEqual(guid.extra_constants(units), first | second)
+            for change in ({"x.c": second, "y.c": first}, {"x.c": first | second},
+                           {**units, "z.c": first}, {"y.c": second, "z.c": first}):
+                with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "libsrc"):
+                    guid.extra_constants(change)
+
+    def test_extended_z3_scan_checks_format_ids_and_full_keys(self):
+        fmtid = bytes(range(1, 17))
+        values = {fmtid + b"1234", bytes(16) + b"abcd"}
+        pin = hashlib.sha256(fmtid).hexdigest()
+        with mock.patch.object(guid, "Z3_FORMAT_IDS_SHA256", pin):
+            self.assertEqual(guid.verify_z3_exclusions(b"", values), 1)
+            for match in (fmtid + b"xxxx", bytes(16) + b"abcd"):
+                with self.assertRaisesRegex(RuntimeError, "offset 3"):
+                    guid.verify_z3_exclusions(b"abc" + match, values)
+            with self.assertRaisesRegex(RuntimeError, "format IDs"):
+                guid.verify_z3_exclusions(b"", {b"x" * 20})
+
     def test_z3_rejects_changed_inputs_with_the_same_count_and_format_ids(self):
         guids = {n.to_bytes(16, "little") for n in range(1, 6548)}
         fmtid = b"f" * 16

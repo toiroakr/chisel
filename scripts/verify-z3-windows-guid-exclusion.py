@@ -1,13 +1,13 @@
 """Check Windows candidates for GUID, property-key and format-ID byte patterns.
 
-The combined header substitution changes additional MinGW objects beyond
-the original six GUID units. Recompile the union for both targets and
-check that the objects contain only relocation-free constants. Reject a
-complete nonzero value or format identifier in the pinned executable.
+Recompile the reviewed MinGW sources for both targets. Require
+relocation-free constant objects and reject a complete nonzero value
+or format identifier in the pinned executable.
 This test cannot rule out transformed values or determine license terms.
 """
 import argparse
 import hashlib
+import json
 import pathlib
 import struct
 import subprocess
@@ -29,6 +29,18 @@ Z3_GUID_SOURCES = {
     "msxml6.c": "b11257d9910ba0a5becad2531099cc8e50996241085697468397ceefdd8e3391",
     "wbemuuid.c": "33a16be0513f32ba5fb4a5ab710f5fa34e97fc8b3e70ff7a340003e76391d5da",
 }
+Z3_LIBSRC_EXTRA = frozenset("""
+activeds-uuid.c ativscp-uuid.c atsmedia-uuid.c bits.c bth-uuid.c cguid-uuid.c comcat-uuid.c
+ctxtcall-uuid.c devguid.c docobj-uuid.c exdisp-uuid.c extras-uuid.c fwp-uuid.c hlguids-uuid.c
+hlink-uuid.c locationapi.c mfuuid.c mlang-uuid.c msctf-uuid.c mshtmhst-uuid.c mshtml-uuid.c
+msxml-uuid.c netcfg-uuid.c netcon-uuid.c ntddkbd-uuid.c ntddmou-uuid.c ntddpar-uuid.c
+ntddscsi-uuid.c ntddser-uuid.c ntddstor-uuid.c ntddvdeo-uuid.c oaidl-uuid.c objidl-uuid.c
+objsafe-uuid.c ocidl-uuid.c oleacc-uuid.c olectlid-uuid.c oleidl-uuid.c portabledeviceguids.c
+power-uuid.c powrprof-uuid.c sapi.c sensorsapi.c shell32.c taskschd.c uianimation-uuid.c
+usbcamdi-uuid.c usbiodef-uuid.c vds-uuid.c virtdisk-uuid.c vss-uuid.c windowscodecs.c
+""".split())
+Z3_LIBSRC_SHA256 = "4b6aba8d3b789bd2a03780dc4ece58bab97de08ba9b1262a19e5645ac4e1ad67"
+Z3_FORMAT_IDS_SHA256 = "ebdb39589e1ed1d121fae7e0a05975add9fd04c2204145432c8302ee53fcee3a"
 TARGETS = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
 
 
@@ -120,18 +132,41 @@ def verify_excluded(binary, constants):
 
 
 def verify_reviewed_exclusions(binary, constants):
+    return check_format_ids(binary, constants, FORMAT_IDS_SHA256)
+
+
+def verify_z3_exclusions(binary, constants):
+    return check_format_ids(binary, constants, Z3_FORMAT_IDS_SHA256)
+
+
+def check_format_ids(binary, constants, expected):
     fmtids = verify_excluded(binary, constants)
-    if hashlib.sha256(b"".join(sorted(fmtids))).hexdigest() != FORMAT_IDS_SHA256:
+    if hashlib.sha256(b"".join(sorted(fmtids))).hexdigest() != expected:
         raise RuntimeError("Unexpected property format IDs")
     return len(fmtids)
+
+
+def constant_digest(values):
+    encoded = b"".join(bytes([len(value)]) + value for value in sorted(values))
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def libsrc_digest(units):
+    pins = {name: constant_digest(values) for name, values in units.items()}
+    return hashlib.sha256(json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def extra_constants(units):
+    if libsrc_digest(units) != Z3_LIBSRC_SHA256:
+        raise RuntimeError("Unexpected Z3 libsrc constant inventory")
+    return set().union(*units.values())
 
 
 def z3_constants(units):
     if units.keys() != Z3_GUID_SOURCES.keys():
         raise RuntimeError("Unexpected Z3 GUID sources")
     for source, values in units.items():
-        encoded = b"".join(bytes([len(value)]) + value for value in sorted(values))
-        if hashlib.sha256(encoded).hexdigest() != Z3_GUID_SOURCES[source]:
+        if constant_digest(values) != Z3_GUID_SOURCES[source]:
             raise RuntimeError(f"Z3 GUID constants changed for {source}")
     constants = set().union(*units.values())
     if len(constants) != 6548:
@@ -151,14 +186,17 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for arch, (target, machine) in TARGETS.items():
             units = {}
-            for source in Z3_GUID_SOURCES:
+            for source in (*Z3_GUID_SOURCES, *sorted(Z3_LIBSRC_EXTRA)):
                 obj = pathlib.Path(tmp) / f"{arch}-{source}.obj"
                 subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", f"{target}-windows-gnu",
                                 "-O2", "-g0", "-c", str(sources / source), "-o", str(obj)], check=True)
                 units[source] = coff_constants(obj.read_bytes(), machine)
+            extra = extra_constants({name: units.pop(name) for name in Z3_LIBSRC_EXTRA})
             constants = z3_constants(units)
             binary = (args.out_dir / f"z3-5.5.0-windows-{arch}.exe").read_bytes()
-            count = verify_reviewed_exclusions(binary, constants)
+            verify_reviewed_exclusions(binary, constants)
+            constants.update(extra)
+            count = verify_z3_exclusions(binary, constants)
             print(f"{arch}: checked {len(constants)} GUID/property-key values and {count} format IDs")
 
 
