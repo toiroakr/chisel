@@ -530,6 +530,20 @@ ADDITIONAL_SOURCES = {
     )
 }
 
+DATA_NOTICES = {
+    "glibc-2.39/" + name for name in (
+        "csu/errno.c", "elf/dl-debug-symbols.S", "elf/enbl-secure.c", "inet/herrno.c", "inet/in6_addr.c",
+        "libio/stdio.c", "locale/C-address.c", "locale/C-identification.c", "locale/C-measurement.c",
+        "locale/C-messages.c", "locale/C-monetary.c", "locale/C-name.c", "locale/C-numeric.c",
+        "locale/C-paper.c", "locale/C-telephone.c", "locale/C-time.c", "locale/global-locale.c",
+        "locale/lc-collate.c", "locale/lc-numeric.c", "locale/xlocale.c", "misc/single_threaded.c",
+        "misc/sys/single_threaded.h", "nptl/nptl_nthreads.c", "nptl/pthread_keys.c", "nptl/vars.c",
+        "stdio-common/errlist.c", "sysdeps/unix/sysv/linux/errlist-compat-data.h",
+        "sysdeps/x86_64/multiarch/varshift.c", "sysdeps/x86_64/multiarch/varshift.h",
+        "sysdeps/x86_64/varshift.c",
+    )
+}
+
 LIBM_NOTICES = {
     "glibc-2.39/" + path for path in (
         "math/w_exp_template.c", "math/w_lgamma_template.c", "math/w_log_template.c",
@@ -555,7 +569,7 @@ def fdlibm_notice(path, data):
     return header
 
 
-GLIBC_SINGLE_NOTICES = LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = DATA_NOTICES | LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -626,6 +640,7 @@ GLIBC_SINGLE_NOTICES = LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUME
 
 
 LEADING_COMMENTS = {
+    "glibc-2.39/libio/stdfiles.c": 2,
     "glibc-2.39/inet/inet_mkadr.c": 1,
     "glibc-2.39/inet/inet_net.c": 2,
     "glibc-2.39/libio/filedoalloc.c": 3,
@@ -969,6 +984,7 @@ def check_syscall_names(files, records):
 
 
 NONLOCAL_IMPLEMENTATIONS = {
+    ("sysdeps/x86_64/varshift.c", '"', "multiarch/varshift.c"): ("sysdeps/x86_64/multiarch/varshift.c",),
     ("intl/dcigettext.c", '"', "tsearch.c"): ("misc/tsearch.c",),
     ("elf/dl-support.c", "<", "dl-procinfo.c"): (
         "sysdeps/unix/sysv/linux/aarch64/dl-procinfo.c",
@@ -982,13 +998,13 @@ NONLOCAL_IMPLEMENTATIONS = {
 
 
 def included_paths(path, delimiter, name):
+    key = (path, delimiter, name)
+    if key in NONLOCAL_IMPLEMENTATIONS:
+        return NONLOCAL_IMPLEMENTATIONS[key]
     if "/" in name:
         if name.startswith(("../", "./")):
             return (posixpath.normpath(posixpath.join(posixpath.dirname(path), name)),)
         return (name,)
-    key = (path, delimiter, name)
-    if key in NONLOCAL_IMPLEMENTATIONS:
-        return NONLOCAL_IMPLEMENTATIONS[key]
     if delimiter == '"':
         return (posixpath.join(posixpath.dirname(path), name),)
     raise ValueError(f"Unreviewed included implementation {name} from {path}")
@@ -1192,14 +1208,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 436:
+            if debian is None or len(originals) != 467:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 482 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 513 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

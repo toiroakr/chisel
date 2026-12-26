@@ -97,6 +97,21 @@ class DataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "fdlibm"):
                     audit.fdlibm_notice(name, source[:source.rindex(b"*/", 0, len(header))])
 
+    def test_data_objects_preserve_locale_categories_and_the_stream_exception(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        self.assertEqual(len(audit.DATA_NOTICES), 30)
+        for category in ("address", "identification", "measurement", "messages", "monetary",
+                         "name", "numeric", "paper", "telephone", "time"):
+            self.assertIn(f"glibc-2.39/locale/C-{category}.c", audit.DATA_NOTICES)
+        path = "glibc-2.39/libio/stdfiles.c"
+        self.assertEqual(audit.LEADING_COMMENTS[path], 2)
+        for name in audit.DATA_NOTICES | {path}:
+            self.assertEqual(corpus.count(f"===== {name} =====\n".encode()), 1, name)
+        notice = corpus.split(f"===== {path} =====\n".encode())[1].split(b"\n=====", 1)[0]
+        self.assertEqual(notice.count(b"/*"), 2)
+        self.assertIn(b"in files containing the exception", notice)
+        self.assertIn(b"_IO_2_1_stderr_", notice)
+
     def test_libm_dispatch_and_shared_implementations_have_separate_notices(self):
         for path in ("sysdeps/ieee754/dbl-64/s_sin.c", "sysdeps/ieee754/dbl-64/usncs.h",
                      "sysdeps/x86_64/fpu/multiarch/s_sin.c", "sysdeps/x86_64/fpu/multiarch/ifunc-avx-fma4.h",
@@ -366,6 +381,7 @@ class DataTests(unittest.TestCase):
         cases = (
             ("sysdeps/aarch64/libc-tls.c", b"#include <csu/libc-tls.c>", "csu/libc-tls.c"),
             ("sysdeps/x86_64/dl-procinfo.c", b"#include <sysdeps/x86/dl-procinfo.c>", "sysdeps/x86/dl-procinfo.c"),
+            ("sysdeps/x86_64/varshift.c", b'# include "multiarch/varshift.c"', "sysdeps/x86_64/multiarch/varshift.c"),
             ("nptl/pthread_create.c", b'#include "../nptl_db/db_info.c"', "nptl_db/db_info.c"),
             ("sysdeps/aarch64/multiarch/memset_generic.S", b"#include <../memset.S>", "sysdeps/aarch64/memset.S"),
         )
