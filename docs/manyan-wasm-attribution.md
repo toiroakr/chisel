@@ -54,18 +54,36 @@ address from the map. The SHA-256 pin covers the ordered address, size and
 full archive/member/segment spelling of all 74 rows. Each line uses the
 map's hex digits, single spaces between fields and a final LF.
 
-| Range | Count | Bytes | Excluded 32-bit relocations |
+| Range | Count | Bytes | Checked 32-bit relocations |
 | --- | ---: | ---: | ---: |
 | `.rodata` | 35 | 26,270 | 16 |
 | `.data` | 8 | 452 | 16 |
 | `.bss` | 31 | 4,203 | 0 |
 
-The comparison covers 26,594 initialized bytes and checks that 4,203
-bytes of storage start at zero. Object `reloc.DATA` entries identify
-22 memory addresses and 10 table indices whose final values depend on
-linking. The 128 bytes at those positions are excluded. A match does
-not establish the origin of identical constants, stored bytes for zero
-initialization, retention of executable code or use after startup.
+The check covers all 26,722 initialized bytes and verifies that 4,203
+bytes of storage start at zero. It compares each of the 32 mapped
+`reloc.DATA` records with a reviewed offset, kind, object symbol index
+and addend. It writes the expected little-endian word into a copy of the
+object data before comparing the complete range with the module.
+
+* Twelve `tre_macros` pointers select pooled strings. The check pins the
+  observed addresses and compares the bytes through the terminating NUL
+  with the corresponding string segments in `regcomp.o`. Multiple copies
+  of a short string may exist.
+* Five stream pointers use mapped file addresses, three buffers use their
+  mapped starts plus eight, and the locale pointer uses `__libc` plus 32.
+  The initial break equals the end of the last mapped byte of
+  `finished_atexit` (exclusive), aligned up to 16, plus the 64 MiB stack.
+  It also matches the module's initial mutable stack pointer.
+* Ten function pointers select seven table slots. The active element
+  segment starts at slot one. The check pins the observed final function
+  indices for slots 311–314, 320–321 and 324 to 1680, 1679, 1681, 1682,
+  1131, 1609 and 1577, respectively.
+
+Symbol indices refer to the pinned SDK objects. Pooled addresses and
+function indices are observations of this particular build. They do not
+prove a unique source for identical constants, file-backed zero storage,
+preservation of a particular function body or use after startup.
 
 ## SDK and actual object evidence
 

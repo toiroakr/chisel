@@ -41,13 +41,43 @@ class RuntimeDataTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 audit.initial_image(value)
 
-    def test_changes_inside_one_relocation_only(self):
+    def test_relocation_requires_the_reviewed_record_and_final_word(self):
         raw, slots = audit.object_data(fixture())[".rodata.x"]
-        self.assertEqual(slots, [(2, 5)])
-        audit.compare(raw, b"ABxyz!C", slots)
-        for changed in (b"AXxyz!C", b"ABxyz!X", b"ABxyz!"):
+        self.assertEqual(slots, [(2, 5, 0, 0)])
+        resolved = [(2, 5, 0, 0, 0x217A7978)]
+        audit.compare(raw, b"ABxyz!C", slots, resolved)
+        for changed in (b"AXxyz!C", b"ABxyz!X", b"ABxyz!", b"AB0000C", b"ABxyZ!C"):
             with self.assertRaises(ValueError):
-                audit.compare(raw, changed, slots)
+                audit.compare(raw, changed, slots, resolved)
+        for record in ([], [(2, 2, 0, 0)], [(2, 5, 1, 0)], [(2, 5, 0, 1)], [(1, 5, 0, 0)]):
+            with self.assertRaises(ValueError):
+                audit.compare(raw, b"ABxyz!C", record, resolved)
+
+    def test_relocation_addend_contributes_to_address(self):
+        slots = [(0, 5, 2, 32)]
+        targets = [(0, 5, 2, 32, 0x88438)]
+        audit.compare(bytes(4), bytes.fromhex("58840800"), slots, targets)
+        with self.assertRaises(ValueError):
+            audit.compare(bytes(4), bytes.fromhex("38840800"), slots, targets)
+
+    def test_heap_base_follows_aligned_data_and_stack(self):
+        global_section = bytes.fromhex("017f0141c0a9a2200b")
+        self.assertEqual(audit.heap_base(audit.Reader(global_section), 0x894BD), 0x40894C0)
+        for part in (global_section[:-1], global_section + b"x", global_section.replace(b"\xc0", b"\xc1")):
+            with self.assertRaises(ValueError):
+                audit.heap_base(audit.Reader(part), 0x894BD)
+        with self.assertRaises(ValueError):
+            audit.heap_base(audit.Reader(global_section), 0x894C1)
+
+    def test_table_checks_final_function_indices_and_slot_base(self):
+        data = bytearray.fromhex("010041010bc402") + bytes(310)
+        data.extend(bytes.fromhex("900d 8f0d 910d 920d 0000000000 eb08 c90c 0000 a90c"))
+        audit.verify_table(audit.Reader(data))
+        for offset in (3, 5, 317, -2):
+            changed = data.copy()
+            changed[offset] ^= 1
+            with self.assertRaises(ValueError):
+                audit.verify_table(audit.Reader(changed))
 
     def test_relocation_must_fit_a_single_segment(self):
         for obj in (fixture(5), fixture(10), fixture(kind=6)):
