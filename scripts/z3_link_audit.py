@@ -1554,7 +1554,7 @@ def check_control_objects(arch, expected, rows, crt, startup):
 
 
 def verify_runtime_control(builder, root, work, out, arch, records, used):
-    scratch = work / "runtime-control"
+    scratch = work / f"runtime-control-{arch}"
     scratch.mkdir()
     lib = scratch / "lib"
     shutil.copytree(root, lib)

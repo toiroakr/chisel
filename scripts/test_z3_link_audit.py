@@ -174,17 +174,22 @@ class RuntimeHeaderControl(unittest.TestCase):
             raise RuntimeError("probe failed")
 
         empty = audit.canonical_sha256({})
-        builder = SimpleNamespace(TARGETS={"x64": ("x86_64", 0)})
+        builder = SimpleNamespace(TARGETS={"x64": ("x86_64", 0), "arm64": ("aarch64", 0)})
         with tempfile.TemporaryDirectory() as directory, patch.object(audit.subprocess, "run", fail), \
              patch.object(audit, "CONTROL_BEFORE", empty), patch.object(audit, "CONTROL_AFTER", empty):
             work = pathlib.Path(directory)
             (work / "lib").mkdir()
-            with self.assertRaisesRegex(RuntimeError, "probe failed"):
-                audit.verify_runtime_control(builder, work / "lib", work, work, "x64", {}, {})
-            self.assertFalse((work / "runtime-header-control.json").exists())
-            with tarfile.open(work / "runtime-control-manifests.tar.gz") as archive:
-                for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
-                    self.assertEqual(archive.extractfile(f"{var}/h/partial.txt").read(), var.encode())
+            for arch in builder.TARGETS:
+                out = work / arch
+                out.mkdir()
+                with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                    audit.verify_runtime_control(builder, work / "lib", work, out, arch, {}, {})
+                self.assertFalse((out / "runtime-header-control.json").exists())
+                with tarfile.open(out / "runtime-control-manifests.tar.gz") as archive:
+                    for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
+                        self.assertEqual(archive.extractfile(f"{var}/h/partial.txt").read(), var.encode())
+                with self.assertRaises(FileExistsError):
+                    audit.verify_runtime_control(builder, work / "lib", work, out, arch, {}, {})
 
     def test_checks_repeated_objects_and_both_startup_copies(self):
         a = ["libmingw32:misc.obj", 3, "aaa"]
