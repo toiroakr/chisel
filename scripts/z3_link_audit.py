@@ -1012,6 +1012,14 @@ def match_ryu_data(binary, sections, root):
     return {"source": source, "sourceSha256": RYU_HEADER_SHA256, "tables": tables}
 
 
+def verify_source_objects(direct, expected):
+    objects = [row for row in direct if Path(row["path"]).name != "crt2.obj"]
+    observed = {"count": len(objects), "sha256": canonical_sha256(objects)}
+    if observed != expected:
+        raise RuntimeError("Direct Z3 source objects differ from the reviewed build")
+    return observed
+
+
 def replay_link(builder, arch, work, out, original, header_count, pins, commit, *, root):
     build = work / arch / "build"
     cmake, _ = builder.build_tools()
@@ -1033,6 +1041,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         raise RuntimeError("Audited relink differs or lacks map")
     members = archive_members((out / "link.trace").read_text())
     direct = [{"path": p, "sha256": digest(build / p)} for p in objects]
+    source_objects = verify_source_objects(direct, pins["architectures"][arch]["sourceObjects"])
     crt, = [item for item in direct if Path(item["path"]).name == "crt2.obj"]
     binary = original.read_bytes()
     link_map = (out / "link.map").read_text()
@@ -1078,7 +1087,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "sourceCommit": commit,
         "arch": arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
         "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
-        "directObjects": direct, "directCrt": startup,
+        "directObjects": direct, "sourceObjects": source_objects, "directCrt": startup,
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": header_count,
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})

@@ -35,6 +35,19 @@ def driver():
             "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
+class SourceObjects(unittest.TestCase):
+    def test_source_objects_bind_path_order_and_content_separately_from_startup(self):
+        rows = [{"path": f"src/lib/{n}.cpp.obj", "sha256": f"{n:064x}"} for n in range(904)]
+        crt = {"path": "/cache/crt2.obj", "sha256": "f" * 64}
+        expected = {"count": len(rows), "sha256": pe_runtime.canonical_sha256(rows)}
+        self.assertEqual(audit.verify_source_objects(rows + [crt], expected), expected)
+        for changed in (rows[:-1], rows[::-1], [rows[0], *rows[:-1]],
+                        [dict(rows[0], path="src/other.cpp.obj"), *rows[1:]],
+                        [dict(rows[0], sha256="a" * 64), *rows[1:]]):
+            with self.assertRaisesRegex(RuntimeError, "source objects"):
+                audit.verify_source_objects(changed + [crt], expected)
+
+
 class ContextSave(unittest.TestCase):
     def setUp(self):
         self.image = bytes(12) + b"body"
