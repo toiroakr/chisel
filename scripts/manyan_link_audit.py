@@ -306,6 +306,91 @@ def verify_atan(root, binary):
     print("x64: verified 13 extended precision atan coefficients")
 
 
+def replay_rel32(data, base, records, targets):
+    result = bytearray(data)
+    end = 0
+    for offset, symbol, kind in records:
+        if kind != 4 or symbol not in targets or offset < end or offset + 4 > len(result):
+            raise ValueError("Unexpected AMD64 REL32 record")
+        end = offset + 4
+        addend, = struct.unpack_from("<i", result, offset)
+        struct.pack_into("<i", result, offset, targets[symbol] + addend - (base + end))
+    return bytes(result)
+
+
+def runtime_text_targets(obj, records, labels):
+    start, count = struct.unpack_from("<II", obj, 8)
+    strings = start + count * 18
+    required = {symbol for _, symbol, _ in records}
+    definitions = {}
+    functions = {}
+    index = 0
+    while index < count:
+        raw, value, section, kind, storage, aux = struct.unpack_from("<8sIhHBB", obj, start + index * 18)
+        if index in required:
+            if (raw != b".text\0\0\0" or value or kind or storage != 3 or aux != 1 or section <= 0
+                    or obj[20 + 40 * (section - 1):28 + 40 * (section - 1)] != raw):
+                raise ValueError("Invalid runtime relocation target")
+            definitions[index] = section
+        if section > 0 and kind == 0x20 and storage == 3 and not value:
+            if raw[:4] == bytes(4):
+                offset = int.from_bytes(raw[4:], "little")
+                if offset < 4 or strings + offset >= len(obj):
+                    raise ValueError("Invalid runtime symbol offset")
+                raw = obj[strings + offset:obj.index(b"\0", strings + offset)]
+            name = raw.rstrip(b"\0").decode("ascii")
+            if name in labels:
+                functions.setdefault(section, []).append(labels[name])
+        index += 1 + aux
+    if (len(definitions) != 32 or len(set(definitions.values())) != 32
+            or any(len(functions.get(section, [])) != 1 for section in definitions.values())):
+        raise ValueError("Expected 32 unambiguous compiler runtime targets")
+    targets = {symbol: functions[section][0] for symbol, section in definitions.items()}
+    if len(set(targets.values())) != 32:
+        raise ValueError("Aliased compiler runtime targets")
+    return targets
+
+
+def verify_x64_runtime_data(args, binary, link_map, rows):
+    member = "compiler_rt:compiler_rt_zcu.obj"
+    obj = manyan_zig_text.single_member(manyan_zig_text.archive(args, "compiler_rt"), "compiler_rt_zcu.obj")
+    mapped = pe_runtime.map_rows(binary, "x64", link_map, re.compile(re.escape(member)), {member})
+    labels = {row[1]: row[5] for row in mapped if row[3] == ".text"}
+    if len(labels) != sum(row[3] == ".text" for row in mapped):
+        raise ValueError("Duplicate runtime text label")
+
+    pair = struct.pack("<dd", 0.5, -0.5)
+    if binary.count(pair) != 2:
+        raise ValueError("Unexpected runtime constant count")
+    sections, = struct.unpack_from("<H", obj, 2)
+    candidates = []
+    for index in range(sections):
+        name, size, pointer, reloc, count, flags = struct.unpack_from("<8s8xIII4xH2xI", obj, 20 + 40 * index)
+        if name == b".rdata\0\0" and size in (10880, 16) and pair in obj[pointer:pointer + size]:
+            candidates.append((size, pointer, reloc, count, flags))
+    if sorted(item[0] for item in candidates) != [16, 10880]:
+        raise ValueError("Unexpected compiler runtime data sections")
+    for size, pointer, reloc, count, flags in candidates:
+        rva, position, expected = (0x18f888, 0, 0) if size == 16 else (0x18b1f0, 0x1300, 148)
+        data = obj[pointer:pointer + size]
+        if (data[position:position + 16] != pair or count != expected or flags & 0x01000000
+                or (count and reloc != pointer + size)):
+            raise ValueError("Unexpected runtime constant layout")
+        if count:
+            records = list(struct.iter_unpack("<IIH", obj[reloc:reloc + count * 10]))
+            if len(records) != count:
+                raise ValueError("Truncated runtime relocation records")
+            data = replay_rel32(data, rva, records, runtime_text_targets(obj, records, labels))
+        hits = [row[4] for row in rows if row[:4] == ["compiler_rt_zcu.obj", ".rdata", rva, size]]
+        if len(hits) != 1 or binary[hits[0]:hits[0] + size] != data:
+            raise ValueError("Relocated runtime data differs from the executable")
+
+    lea = labels["compiler_rt.exp.exp"] + 0xc7
+    at = pe_runtime.interval_locator(binary)(lea, 7, code=True)
+    if binary[at:at + 3] != b"\x48\x8d\x0d" or lea + 7 + struct.unpack_from("<i", binary, at + 3)[0] != 0x18f888:
+        raise ValueError("Unexpected exp table reference")
+
+
 def verify_math_tables(root, arch, binary, map_text):
     expected = {
         "x64": "8e989bef0b42ba5e893f148db8859da97015c487a2035e3406704887e33320a4",
@@ -518,6 +603,8 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     paths = manyan_zig_text.data_inputs(args, actual, gdtoa)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
     verify_source_data(root, arch, rows, binary)
+    if arch == "x64":
+        verify_x64_runtime_data(args, binary, map_text, rows)
     initialized = manyan_zig_text.summarize_data(rows)
     if initialized != INVENTORY["initializedData"][arch]:
         raise RuntimeError("Initialized data differs from the reviewed input sections")
