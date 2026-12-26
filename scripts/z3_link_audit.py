@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -546,7 +547,7 @@ WIDL_HEADERS_SHA256 = "497064dcafd3ae38913448d2072366d0a1e5e34e9aca929af9dd6d9ce
 WIDL_DEPENDENCIES_SHA256 = "ea13902f3d4bc46d65e34254680698931f2405f010c967941a9efbd758e32eec"
 
 
-def verify_widl_inputs(root, manifests, sources):
+def runtime_records(root, manifests, sources, *, check_sizes=False):
     headers = {}
     dependencies = {}
     records = {}
@@ -584,6 +585,8 @@ def verify_widl_inputs(root, manifests, sources):
                 continue
             prefix, source = units[0]
             if prefix == "1" and source in sources:
+                if check_sizes and (source, str((root / source).stat().st_size)) not in files:
+                    raise RuntimeError(f"Control source size differs: {source}")
                 inputs = sorted(generated)
                 record = sorted(pair for pair in files if pair[0] != source)
                 if records.setdefault(source, record) != record:
@@ -594,11 +597,16 @@ def verify_widl_inputs(root, manifests, sources):
         raise RuntimeError("Missing single-source runtime records")
     inventory = {k: h for k, (_, h) in headers.items() if h is not None}
     used = {k: v for k, v in dependencies.items() if v}
+    return records, inventory, used
+
+
+def verify_widl_inputs(root, manifests, sources, *, include_used=False):
+    records, inventory, used = runtime_records(root, manifests, sources)
     if canonical_sha256(inventory) != WIDL_HEADERS_SHA256:
         raise RuntimeError("WIDL header inventory differs from the reviewed Zig inputs")
     if canonical_sha256(used) != WIDL_DEPENDENCIES_SHA256:
         raise RuntimeError("Runtime WIDL dependencies differ from the reviewed source mapping")
-    return records
+    return (records, used) if include_used else records
 
 
 RUNTIME_DEPENDENCIES = {
@@ -1502,17 +1510,110 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     return members, data
 
 
+CONTROL_RECORDS = {
+    "x64": "43e51eca5776f0e40f00f32ea42bee0f14ca13cb72565f1f638d22f9f7a85cda",
+    "arm64": "e3ef88506d02c7a32ef0607a93737945313a910aa715e9c455b8631d4cbcb79a",
+}
+CONTROL_BEFORE = "606335d8e4276778f3a280bbefd33ac5cfdc70e6c2a299bad2f1062bfefd424e"
+CONTROL_AFTER = "d6f86673be79ae3010589c0ae2ba6c42b261bdfc403404ae27ed1ae9343105aa"
+
+
+def control_source(name, data):
+    if name == "libunwind/src/Unwind-seh.cpp":
+        line = b"#include <ntstatus.h>\n"
+        if data.count(line) != 1:
+            raise RuntimeError("Unexpected NTSTATUS include site")
+        end = data.index(line) + len(line)
+        resume = data[:end].count(b"\n") + 1
+        data = data[:end] + f"#include <ntdef.h>\n#line {resume}\n".encode() + data[end:]
+    return b"#ifndef WIN32_LEAN_AND_MEAN\n#define WIN32_LEAN_AND_MEAN 1\n#endif\n#line 1\n" + data
+
+
+def check_runtime_delta(arch, original, reduced, used):
+    if original.keys() != reduced.keys() or canonical_sha256(reduced) != CONTROL_RECORDS[arch]:
+        raise RuntimeError("Unexpected control runtime inputs")
+    changes = {}
+    for source, entries in original.items():
+        if entries == reduced[source]:
+            continue
+        before = {name for name, _ in entries}
+        after = {name for name, _ in reduced[source]}
+        removed = before - after
+        if source not in used or not set(used[source]) <= removed:
+            raise RuntimeError(f"Unexpected WIDL dependency change for {source}")
+        changes[source] = {"removed": sorted(removed), "added": sorted(after - before)}
+    if changes.keys() != used.keys():
+        raise RuntimeError("Incomplete runtime header control")
+    return changes
+
+
+def check_control_objects(arch, expected, rows, crt, startup):
+    if ({"count": len(expected), "sha256": canonical_sha256(expected)} != ARCHIVE_PAYLOADS[arch]
+            or sorted(rows) != expected or startup != [crt, crt]):
+        raise RuntimeError("Runtime header control changed selected objects")
+
+
+def verify_runtime_control(builder, root, work, out, arch, records, used):
+    scratch = work / "runtime-control"
+    scratch.mkdir()
+    lib = scratch / "lib"
+    shutil.copytree(root, lib)
+    before = {name: digest(lib / name) for name in used}
+    if canonical_sha256(before) != CONTROL_BEFORE:
+        raise RuntimeError("Unexpected runtime sources for header control")
+    for name in used:
+        path = lib / name
+        path.write_bytes(control_source(name, path.read_bytes()))
+    after = {name: digest(lib / name) for name in used}
+    if canonical_sha256(after) != CONTROL_AFTER:
+        raise RuntimeError("Unexpected modified runtime sources")
+    (scratch / "probe.cpp").write_text("#include <iostream>\nint main() { std::cout << 42; }\n")
+    env = dict(os.environ, ZIG_LIB_DIR=str(lib), ZIG_GLOBAL_CACHE_DIR=str(scratch / "global"),
+               ZIG_LOCAL_CACHE_DIR=str(scratch / "local"))
+    target = builder.TARGETS[arch][0] + "-windows-gnu"
+    subprocess.run([sys.executable, "-m", "ziglang", "c++", "-target", target, "-O3", "-DNDEBUG",
+                    "-g0", "-static", "-s", "-Wl,--stack,8388608", "probe.cpp", "-o", "probe.exe"],
+                   check=True, cwd=scratch, env=env)
+    manifests = out / "runtime-control-manifests.tar.gz"
+    write_cache_manifests(manifests, env)
+    reduced, _, remaining = runtime_records(lib, manifests, set(records), check_sizes=True)
+    if remaining:
+        raise RuntimeError("Generated headers remain in control runtime records")
+    changes = check_runtime_delta(arch, records, reduced, used)
+    expected = json.loads((out / "runtime-archive-objects.json").read_bytes())
+    selected = {name for name, _, _ in expected}
+    rows = []
+    for stem in sorted({name.split(":")[0] for name in selected}):
+        archive, = scratch.rglob(stem + ".lib")
+        for member, payload in coff_members(archive.read_bytes()):
+            name = stem + ":" + member
+            if name in selected:
+                rows.append([name, len(payload), hashlib.sha256(payload).hexdigest()])
+    direct = json.loads((out / "observed-link.json").read_bytes())["directObjects"]
+    crt, = [row["sha256"] for row in direct if row["path"].endswith("/crt2.obj")]
+    startup = [digest(path) for path in scratch.rglob("crt2.obj")]
+    check_control_objects(arch, expected, rows, crt, startup)
+    write_json(out / "runtime-header-control.json", {
+        "architecture": arch, "original": before, "modified": after, "changes": changes,
+        "dependenciesSha256": canonical_sha256(reduced), "archiveObjects": sorted(rows),
+        "startup": startup, "scope": "static runtime probe only; no redistribution decision"})
+
+
+def write_cache_manifests(destination, env):
+    with tarfile.open(destination, "w:gz") as archive:
+        for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
+            cache = Path(env[var]).resolve()
+            for path in sorted(cache.glob("**/h/*.txt")):
+                if path.is_file() and not path.is_symlink():
+                    archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
+
+
 @contextmanager
 def capture_replay_manifests(out):
     try:
         yield
     finally:
-        with tarfile.open(out / "zig-cache-manifests.tar.gz", "w:gz") as archive:
-            for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
-                cache = Path(os.environ[var]).resolve()
-                for path in sorted(cache.glob("**/h/*.txt")):
-                    if path.is_file() and not path.is_symlink():
-                        archive.add(path, arcname=f"{var}/{path.relative_to(cache)}")
+        write_cache_manifests(out / "zig-cache-manifests.tar.gz", os.environ)
 
 
 def main():
@@ -1558,7 +1659,7 @@ def main():
     verify_reviewed_comment_index(args.arch, notices, pins, index)
     mapped = pins["architectures"][args.arch]["mappedArchiveSources"]
     manifests = out / "zig-cache-manifests.tar.gz"
-    records = verify_widl_inputs(root, manifests, set(mapped.values()) | {"libc/mingw/crt/crtexe.c"})
+    records, used = verify_widl_inputs(root, manifests, set(mapped.values()) | {"libc/mingw/crt/crtexe.c"}, include_used=True)
     verified = verify_observed_inputs(args.arch, members, headers, root, manifests, pins)
     extra = verify_runtime_inputs(root, args.arch, records, headers)
     write_json(out / "runtime-only-inputs.json", extra)
@@ -1589,6 +1690,7 @@ def main():
     if msxml["guidMatches"] or msxml["mapWrapperSubstringMatches"]:
         raise RuntimeError("MSXML pattern observation changed; review retained-code evidence")
     verify_direct_control(builder, root, work, out, args.arch)
+    verify_runtime_control(builder, root, work, out, args.arch, records, used)
     print(f"{args.arch}: verified {len(verified)} reviewed source files")
     print(f"{args.arch}: exact binary and audited replay verified; {len(members)} selected member records, {len(headers)} observed headers")
 

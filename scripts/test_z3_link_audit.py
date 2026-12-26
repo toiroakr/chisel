@@ -85,6 +85,20 @@ class WidlInputs(unittest.TestCase):
             with self.subTest(records=records), self.assertRaises(RuntimeError):
                 self.check(*records)
 
+    def test_control_matches_the_modified_source_size(self):
+        self.check([self.unit, self.row], [self.empty])
+        archive = self.root / "cache.tar.gz"
+        sources = {self.source, self.other}
+        for name, size in [(self.source, 24), (self.other, 12)]:
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"x" * size)
+        _, _, used = audit.runtime_records(self.root, archive, sources, check_sizes=True)
+        self.assertEqual(used, {self.source: [self.header]})
+        (self.root / self.source).write_bytes(b"x" * 25)
+        with self.assertRaisesRegex(RuntimeError, "Control source size"):
+            audit.runtime_records(self.root, archive, sources, check_sizes=True)
+
     def test_same_length_header_substitution_fails(self):
         (self.root / self.header).write_bytes(self.payload.replace(b"10.4", b"11.6"))
         with self.assertRaises(RuntimeError):
@@ -127,6 +141,51 @@ class WidlInputs(unittest.TestCase):
                  patch.object(audit, "RUNTIME_EXTRA_SHA256", audit.canonical_sha256(inventory)), \
                  self.assertRaises(RuntimeError):
                 audit.verify_runtime_inputs(self.root, "arm64", {self.source: [("extra.h", "1")]}, {})
+
+
+class RuntimeHeaderControl(unittest.TestCase):
+    def test_rejects_unexpected_dependencies_or_mismatched_source(self):
+        source = "libc/mingw/crt/crtexe.c"
+        other = "libcxx/src/algorithm.cpp"
+        original = {source: [("objidl.h", "4"), ("winnt.h", "7")], other: []}
+        reduced = {source: [("winnt.h", "7")], other: []}
+        used = {source: ["objidl.h"]}
+        pins = {"x64": audit.canonical_sha256(reduced)}
+        with patch.object(audit, "CONTROL_RECORDS", pins):
+            self.assertEqual(audit.check_runtime_delta("x64", original, reduced, used)[source]["removed"],
+                             ["objidl.h"])
+            for invalid in (original, {source: reduced[source]}, {**reduced, other: [("objidl.h", "4")]},
+                            {**reduced, source: [("winnt.h", "8")]}, {**reduced, source: reduced[source] * 2}):
+                with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                    audit.check_runtime_delta("x64", original, invalid, used)
+            with self.assertRaises(RuntimeError):
+                audit.check_runtime_delta("x64", original, reduced, {source: ["winnt.h"]})
+            with self.assertRaises(RuntimeError):
+                audit.check_runtime_delta("x64", original, reduced, {other: ["objidl.h"]})
+
+    def test_checks_repeated_objects_and_both_startup_copies(self):
+        a = ["libmingw32:misc.obj", 3, "aaa"]
+        b = ["libmingw32:misc.obj", 3, "bbb"]
+        expected = [a, b]
+        pins = {"x64": {"count": 2, "sha256": audit.canonical_sha256(expected)}}
+        with patch.object(audit, "ARCHIVE_PAYLOADS", pins):
+            audit.check_control_objects("x64", expected, [b, a], "crt", ["crt", "crt"])
+            for rows, startup in (([a], ["crt", "crt"]), ([a, a], ["crt", "crt"]),
+                                  ([a, b, b], ["crt", "crt"]), (expected, ["crt"]),
+                                  (expected, ["crt", "different"])):
+                with self.subTest(rows=rows, startup=startup), self.assertRaises(RuntimeError):
+                    audit.check_control_objects("x64", expected, rows, "crt", startup)
+            with self.assertRaises(RuntimeError):
+                audit.check_control_objects("x64", [a, a], [a, a], "crt", ["crt", "crt"])
+
+    def test_only_seh_needs_the_additional_definition_header(self):
+        source = b"first\n#include <ntstatus.h>\nlast\n"
+        changed = audit.control_source("libunwind/src/Unwind-seh.cpp", source)
+        self.assertIn(b"#include <ntdef.h>\n#line 3\nlast\n", changed)
+        self.assertTrue(audit.control_source("libunwind/src/libunwind.cpp", source).endswith(source))
+        for bad in (b"no status header", source * 2):
+            with self.assertRaises(RuntimeError):
+                audit.control_source("libunwind/src/Unwind-seh.cpp", bad)
 
 
 class DirectHeaderControl(unittest.TestCase):

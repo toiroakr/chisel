@@ -1027,14 +1027,26 @@ The sorted compact JSON digest is
 The [#755 audit](https://github.com/toiroakr/chisel/actions/runs/51924652248)
 provides both exact cache archives.
 
-In a local control, defining `WIN32_LEAN_AND_MEAN` for those 15 sources
-removed all 12 generated headers from their individual records.
-`Unwind-seh.cpp` needed an explicit `ntdef.h` after `ntstatus.h` for
-`NTSTATUS`. I rebuilt the static runtime with an iostream driver and
-fresh caches for both targets. All 108 x64 and 105 ARM64 selected
-archive payloads and both direct startup object hashes matched the
-hosted audit. This comparison does not cover the 904 direct Z3 C++
-objects or determine redistribution obligations.
+The original-candidate audit repeats a local control in a separate
+copy of the pinned Zig library. It defines `WIN32_LEAN_AND_MEAN` in
+just those 15 sources. `Unwind-seh.cpp` also needs `ntdef.h` after
+`ntstatus.h` for `NTSTATUS`. The control restores source line numbers,
+builds a static iostream probe with empty caches, and records the cache
+manifests in `runtime-control-manifests.tar.gz`. The probe is never run.
+
+`runtime-header-control.json` lists the original and modified source
+hashes and all added and removed dependency paths for each changed
+source. The audit pins the complete mapping of single-source library
+dependencies, including sizes and repetitions. All 12 generated headers
+must disappear from those records. Other headers disappear too, so
+this experiment cannot isolate the effect of any one header.
+
+The local probe reproduced the hosted audit's 108 x64 and 105 ARM64
+selected archive payloads as well as both cached copies of `crt2.obj`
+per architecture. The audit requires the same matches, preserving
+duplicate member names and comparing lengths and SHA-256 hashes.
+This control does not cover the 904 direct Z3 C++ objects or determine
+redistribution obligations.
 
 #### Dependencies outside the direct Z3 build
 
