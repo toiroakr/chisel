@@ -1018,15 +1018,17 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
             raise RuntimeError("Unexpected compiler runtime archive contents")
         obj = subprocess.check_output([*ar, "p", str(archive.resolve())])
         extra["x64HalfSites"] = x64_half_sites(binary, data, sections, obj)
+    mapped = pins["architectures"][arch]["mappedArchiveSources"]
+    additional_data = {
+        "libcxxRyuData": match_ryu_data(binary, data, root),
+        "mathErrors": match_math_errors(binary, data, root, pins["sources"], mapped),
+        "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"], mapped, arch),
+    }
     write_json(out / "observed-link.json", {
         **extra,
         "crtExit": crt_exit(binary, arch, sections, link_map),
         "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
-        "libcxxRyuData": match_ryu_data(binary, data, root),
-        "mathErrors": match_math_errors(binary, data, root, pins["sources"],
-                                        pins["architectures"][arch]["mappedArchiveSources"]),
-        "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"],
-                                          pins["architectures"][arch]["mappedArchiveSources"], arch),
+        **verify_runtime_matches(additional_data, pins["architectures"][arch]["runtimeDataMatches"]),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
         "runtimeRanges": summary,

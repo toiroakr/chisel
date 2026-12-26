@@ -240,6 +240,24 @@ class NativeSBOM(unittest.TestCase):
                 for key, size in zip(("contextSave", "stackProbe"), sizes):
                     self.assertEqual(matches[key]["bytes"], size)
                     records.append(matches[key])
+                self.assertEqual(evidence["runtimeDataMatchesObservedRun"], 51864415819)
+                data = evidence["runtimeDataMatches"]
+                self.assertEqual(set(data), {"libcxxRyuData", "gdtoaTables", "mathErrors"})
+                ryu = data["libcxxRyuData"]
+                self.assertEqual(ryu["sourceSha256"], sbom.NOTICES.SOURCES["lib/" + ryu["source"]])
+                self.assertEqual([r["bytes"] for r in ryu["tables"]], [128, 29376, 138, 69, 75192])
+                self.assertEqual([r["bytes"] for r in data["gdtoaTables"]],
+                                 [92, 16] if arch == "x64" else [92])
+                self.assertEqual(data["mathErrors"]["bytes"], 300)
+                prefix, = [r for r in matches["mingwData"] if r["source"] == data["mathErrors"]["source"]]
+                self.assertEqual(prefix["bytes"], 274)
+                self.assertEqual(prefix["offset"], data["mathErrors"]["offset"])
+                self.assertEqual(prefix["rva"], data["mathErrors"]["rva"])
+                records.remove(prefix)
+                records.extend(ryu["tables"])
+                for row in [data["mathErrors"], *data["gdtoaTables"]]:
+                    self.assertEqual(row["sourceSha256"], evidence["sourceSha256RelativeToZigLib"][row["source"]])
+                    records.append(row)
                 end = 0
                 for record in sorted(records, key=lambda row: row["offset"]):
                     self.assertGreaterEqual(record["offset"], end)
@@ -247,6 +265,12 @@ class NativeSBOM(unittest.TestCase):
                     self.assertRegex(record["sha256"], r"^[a-f0-9]{64}$")
                     end = record["offset"] + record["bytes"]
                     self.assertLessEqual(end, sbom.BUILD.PINNED[arch][0])
+
+    def test_ryu_header_digest_must_match_the_candidate_notice_inventory(self):
+        path = "lib/libcxx/src/include/ryu/d2fixed_full_table.h"
+        with patch.dict(sbom.NOTICES.SOURCES, {path: "0" * 64}):
+            with self.assertRaisesRegex(ValueError, "Ryu header digest"):
+                sbom.link_evidence("arm64", sbom.BUILD.PINNED["arm64"][1])
 
     def test_link_evidence_rejects_changed_or_ambiguous_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "73f0ec678efeefba6961f1cd61c0530acc5e85ca6421611a28ac077e283c0920"
+LINK_INVENTORY_SHA = "62c7d811063c77bb54e542f8809833103bb116f0f7989a989e785e91253c780a"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -75,6 +75,9 @@ def link_evidence(arch, digest):
     pins = reviewed_json(ROOT / "z3-link-audit-pins.json", LINK_INVENTORY_SHA)
     reviewed_json(ROOT.parent / "docs/audit/windows-z3-observed-header-comments.json", HEADER_INDEX_SHA)
     target = pins["architectures"][arch]
+    ryu = target["runtimeDataMatches"]["libcxxRyuData"]
+    if NOTICES.SOURCES.get("lib/" + ryu["source"]) != ryu["sourceSha256"]:
+        raise ValueError("Inconsistent Ryu header digest")
     mapped = target["mappedArchiveSources"]
     inputs = set(mapped.values()) | set(pins["runtimeSourceCandidates"])
     sources = {}
@@ -101,6 +104,7 @@ def link_evidence(arch, digest):
         "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
         "directCrtObservedRun": pins["directCrtObservedRun"],
         "runtimeMatchesObservedRun": pins["runtimeMatchesObservedRun"],
+        "runtimeDataMatchesObservedRun": pins["runtimeDataMatchesObservedRun"],
         "runtimeRangesObservedRun": pins["runtimeRangesObservedRun"],
         "runtimeDataSectionsObservedRun": pins["runtimeDataSectionsObservedRun"],
         "runtimeInputSectionsObservedRun": pins["runtimeInputSectionsObservedRun"],
