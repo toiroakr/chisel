@@ -548,3 +548,35 @@ This comparison identifies a matching source snapshot. It does not
 reconstruct conditional preprocessing, identify all transitive inputs or
 determine which generated expressions survived linking. The references
 include aggregate cache entries. They are not counts of linked objects.
+
+### Reducing the Windows headers used by the selected runtime
+
+I compared the single-source cache records above with the selected
+members in the [main build after #758](https://github.com/toiroakr/chisel/actions/runs/51931848290).
+Nine selected MinGW members and the startup source `crtexe.c` use the
+same 12 generated headers. The two startup records agree. The aggregate
+cache records also mention headers used only by other translation units.
+
+The Windows header audit runs a third build in the disposable Zig 0.17.1
+environment. It restores the original Windows `stdarg.h`, then defines
+`WIN32_LEAN_AND_MEAN` before the first line of the ten sources listed
+in `CONTROL_SOURCES`. A line directive keeps the original source line
+numbers. The script checks the full library inventory around the build
+and restores the original files even after a failed comparison.
+
+To check the archived records, read `original` and `lean-runtime` in
+the same observation artifact. Verify the complete compilation input
+digests with `input_digest` and compare the single-source records for
+the ten paths. In the local control all twelve WIDL paths disappeared
+from each of those records. Each x64 source lost 65 library inputs.
+On ARM64 six sources lost 65 inputs, two lost 69 and two lost 71.
+No source gained a dependency. The local and hosted caches use
+different paths for the same generated `builtin.zig`. The hosted check
+retains its exact path in the digest.
+
+The two `runtime-objects.json` files must agree. They contain the
+sorted list of member names and SHA-256 digests for all 440 x64 or
+388 ARM64 MinGW archive members, including both `misc.obj` entries,
+and hashes of both copies of `crt2.obj`. Both executables must still
+match the published pins. Only evidence is uploaded. The control
+leaves the production sources, notice set and release assets unchanged.

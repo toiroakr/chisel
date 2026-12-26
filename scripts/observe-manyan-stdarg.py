@@ -1,9 +1,10 @@
-"""Read-only two-build stdarg counterfactual in a disposable Zig 0.17.1 venv.
+"""Read-only stdarg and runtime header controls in a disposable Zig 0.17.1 venv.
 
 An identical executable is evidence for this pinned build, not legal clearance.
 No experimental candidate is supplied to a publisher or uploaded.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import io
@@ -15,6 +16,8 @@ import struct
 import subprocess
 import sys
 import tarfile
+
+from manyan_zig_text import archive_members
 
 HEADER = "libc/include/any-windows-any/stdarg.h"
 LLVM_HEADER = "include/stdarg.h"
@@ -258,10 +261,63 @@ def guid_observation(cache, manifests, arch, binary):
                        "formatIdsSha256": LIBSRC_FORMAT_IDS}}
 
 
-def run_build(work, evidence, arch, variant, root, original, replacement, initial):
-    selected = original if variant == "original" else replacement
+CONTROL_SOURCES = (
+    "libc/mingw/crt/crt_handler.c", "libc/mingw/crt/crtexe.c", "libc/mingw/crt/dllargv.c",
+    "libc/mingw/crt/gccmain.c", "libc/mingw/crt/natstart.c", "libc/mingw/crt/pesect.c",
+    "libc/mingw/crt/pseudo-reloc.c", "libc/mingw/misc/mingw-access.c",
+    "libc/mingw/misc/ucrt__getmainargs.c", "libc/mingw/misc/ucrt_amsg_exit.c",
+)
+SOURCE_PIN = "07bb77738163ffffb9e92fe65dea6b9ab43122c42a0b0558eec656b9bfc5009f"
+PREFIX = b"#ifndef WIN32_LEAN_AND_MEAN\n#define WIN32_LEAN_AND_MEAN 1\n#endif\n#line 1\n"
+RUNTIME_INPUT_PINS = {
+    "x64": "3bb6b47e7171de51b2fa9aa7e7dcfa05c3937ca8ec4c0682eea07f4812333ed9",
+    "arm64": "78473f6d7d2c175ccae40a321c5d368023ecf0b75030003f4b14dccf6e1d2a74",
+}
+
+
+@contextmanager
+def runtime_sources(root, initial):
+    originals = {name: (root / name).read_bytes() for name in CONTROL_SOURCES}
+    hashes = {name: sha(data) for name, data in originals.items()}
+    if sha(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()) != SOURCE_PIN:
+        raise RuntimeError("Unexpected MinGW runtime source")
+    expected = dict(initial)
+    try:
+        for name, data in originals.items():
+            (root / name).write_bytes(PREFIX + data)
+            expected[name] = sha(PREFIX + data)
+        if inventory(root) != expected:
+            raise RuntimeError("Unexpected runtime library mutation")
+        yield expected
+    finally:
+        for name, data in originals.items():
+            (root / name).write_bytes(data)
+        if inventory(root) != initial:
+            raise RuntimeError("Disposable library changed during runtime control")
+
+
+def runtime_payloads(cache, count):
+    archives = list(cache.rglob("libmingw32.lib"))
+    if len(archives) != 1:
+        raise RuntimeError("Expected one MinGW archive")
+    if archives[0].is_symlink() or not archives[0].is_file():
+        raise RuntimeError("Invalid MinGW archive")
+    members = sorted([name, sha(data)] for name, data in archive_members(archives[0].read_bytes()))
+    if len(members) != count:
+        raise RuntimeError("Unexpected MinGW archive member count")
+    paths = list(cache.rglob("crt2.obj"))
+    if any(p.is_symlink() or not p.is_file() for p in paths):
+        raise RuntimeError("Invalid startup object")
+    startup = [sha(p.read_bytes()) for p in paths]
+    if len(startup) != 2 or len(set(startup)) != 1:
+        raise RuntimeError("Expected two identical startup objects")
+    return {"members": members, "startup": startup}
+
+
+def run_build(work, evidence, arch, variant, root, selected, initial, *, baseline=None):
     header = root / HEADER
     header.write_bytes(selected)
+    payloads = None
     assert_inventory(initial, inventory(root), selected)
     folder = work / variant
     out = evidence / variant
@@ -280,9 +336,10 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
     assert_inventory(initial, inventory(root), selected)
     target = MANIFEST["targets"][arch]
     exe = destination / target["name"]
+    changed = len(CONTROL_SOURCES) if variant == "lean-runtime" else 1
     report = {"variant": variant, "arch": arch, "exitCode": result.returncode,
               "headerBytes": len(selected), "headerSha256": sha(selected),
-              "unchangedLibraryFiles": len(initial) - 1, "expectedSize": target["size"],
+              "unchangedLibraryFiles": len(initial) - changed, "expectedSize": target["size"],
               "expectedSha256": target["sha256"], "sourceCommit": os.environ.get("GITHUB_SHA"),
               "sourceRef": os.environ.get("GITHUB_REF"), "event": os.environ.get("GITHUB_EVENT_NAME"),
               "runId": os.environ.get("GITHUB_RUN_ID"), "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT")}
@@ -300,8 +357,21 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
                 (report.get("bytes"), report.get("sha256")) != (target["size"], target["sha256"])):
             raise RuntimeError("No exact executable result; see build log and raw manifests")
         check_observation(entries, len(selected))
-        report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
-        report["guidExclusion"] = guid_observation(caches["ZIG_GLOBAL_CACHE_DIR"], manifests, arch, data)
+        cache = caches["ZIG_GLOBAL_CACHE_DIR"]
+        if variant == "lean-runtime":
+            observed = input_digest(manifests, ORIGINAL[0])
+            if observed != RUNTIME_INPUT_PINS[arch]:
+                raise RuntimeError("Unexpected reduced runtime compilation inputs")
+            report["compilationInputsSha256"] = observed
+        else:
+            report["compilationInputsSha256"] = verify_inputs(manifests, arch, len(selected))
+            report["guidExclusion"] = guid_observation(cache, manifests, arch, data)
+        if variant in ("original", "lean-runtime"):
+            payloads = runtime_payloads(cache, {"x64": 440, "arm64": 388}[arch])
+            if variant == "lean-runtime" and payloads != baseline:
+                raise RuntimeError("Reduced runtime differs from original objects")
+            (out / "runtime-objects.json").write_text(json.dumps(payloads, indent=2) + "\n")
+            report["runtimeObjectsSha256"] = sha((out / "runtime-objects.json").read_bytes())
         report["outcome"] = "exact-byte-match"
     except (RuntimeError, OSError, ValueError, struct.error) as error:
         report["validationError"] = str(error)
@@ -309,6 +379,7 @@ def run_build(work, evidence, arch, variant, root, original, replacement, initia
     finally:
         (out / "observation.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report, indent=2), flush=True)
+    return payloads
 
 
 def require_separate_directories(work, out):
@@ -346,8 +417,11 @@ def main():
         raise RuntimeError("Unknown header or binary cache source")
     initial = inventory(root)
     try:
-        for variant in ("original", "llvm-header"):
-            run_build(work, out, args.arch, variant, root, original, replacement, initial)
+        baseline = run_build(work, out, args.arch, "original", root, original, initial)
+        run_build(work, out, args.arch, "llvm-header", root, replacement, initial)
+        (root / HEADER).write_bytes(original)
+        with runtime_sources(root, initial) as expected:
+            run_build(work, out, args.arch, "lean-runtime", root, original, expected, baseline=baseline)
     finally:
         (root / HEADER).write_bytes(original)
         if inventory(root) != initial:
