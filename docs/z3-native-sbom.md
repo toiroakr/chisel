@@ -1059,6 +1059,33 @@ The SHA-256 of its compact, key-sorted JSON is
 The records establish observed dependencies. Per-file attribution,
 retention in the PE and redistribution obligations require separate review.
 
+#### Checking the runtime header notices
+
+Both [audits after #788](https://github.com/toiroakr/chisel/actions/runs/51989381958)
+contain the same 227 runtime-only inputs. The following inventory counts
+each file once.
+
+| Files | Comparison |
+| ---: | --- |
+| 200 | LLVM exception SPDX identifier, including the Ryu headers and the DWARF constants header with additional credits |
+| 21 | MinGW header blocks in [the runtime supplement](../licenses/zig-windows-runtime.txt) |
+| 2 | Lucent notices for `gdtoa.h` and `gdtoaimp.h` already grouped with the corresponding sources |
+| 4 | No matching attribution block in `gd_arith.h`, `gd_qnan.h`, `libc/mingw/include/config.h` or `libcxx/src/iostream_init.h` |
+
+For the 21 MinGW headers, compare each `RUNTIME_HEADERS` path in
+[the verifier](../scripts/verify-z3-windows-notices.py) without its leading
+`lib/` to the size and digest in each architecture's
+`runtime-only-inputs.json`. Read the first block comment from the pinned
+file, even when an include guard precedes it. Strip spaces and tabs at
+line ends and group identical blocks in sorted path order. Eighteen files
+share one public domain notice. The other groups preserve the longer
+`getopt.h` disclaimer, the status value reference in `ntstatus.h` and the
+`pthread_unistd.h` copyright, grant and disclaimer.
+
+This inventory describes the observed build inputs. It cannot determine
+which declarations contributed to linked code or settle the applicability
+of exceptions. Windows Z3 publication remains blocked.
+
 #### Rebuilding the direct Z3 inputs without generated headers
 
 The [main audit after #755](https://github.com/toiroakr/chisel/actions/runs/51927924554)

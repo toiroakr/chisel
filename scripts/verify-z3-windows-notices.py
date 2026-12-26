@@ -6,7 +6,32 @@ import json
 import pathlib
 import re
 
+RUNTIME_HEADERS = {
+    "lib/libc/include/any-windows-any/assert.h": "25670472fff1c53409cfc9f0fed4539bbfa7ab892085712aac3992d880bd57d0",
+    "lib/libc/include/any-windows-any/corecrt_startup.h": "bff6b333c21121d2e39d71316c72fbce25f826549cda7fcf925ba0c282be09ef",
+    "lib/libc/include/any-windows-any/fcntl.h": "d5f509a50ca32e344a88a8dbab1d657ca0f035cb636e5f71a1ecb099d857fdaf",
+    "lib/libc/include/any-windows-any/fenv.h": "ceb34fb7260bd8f28c54be727e36fda6ed0a6f89a814cfcbc1eb6bfacf13b2c4",
+    "lib/libc/include/any-windows-any/getopt.h": "e1cbc6b45b7d387459689551adeca394aa65d17b6f7d386acaeb8b37ca0248e2",
+    "lib/libc/include/any-windows-any/mbstring.h": "b150314d7b9f28f04d8dbea7d74f03e2b6c5dbebf8e89eeacd8749e35e3be2cc",
+    "lib/libc/include/any-windows-any/new.h": "7aa75b06b5c654994bdbda683afe4a02f8a207420df89079ad029eacf9674d5a",
+    "lib/libc/include/any-windows-any/ntstatus.h": "d0e4906fa33a4f56ce3d90814d9177b9eff6f91515278038a4f46973eb86eff3",
+    "lib/libc/include/any-windows-any/ntverp.h": "af2cd369f0b774cd00e771292afc34de07527f39701ed28e3e11693a2a447fc3",
+    "lib/libc/include/any-windows-any/process.h": "d2861db5d6488cb5c5c3ff87655438a5850044513cfa8d9c19c745a6bed5c154",
+    "lib/libc/include/any-windows-any/pthread_unistd.h": "920925577b990df78791e757b557bf83c2c4f9a6b91e87b3178a97258b011da2",
+    "lib/libc/include/any-windows-any/sec_api/mbstring_s.h": "339ce92bd48166a0f0aee0d464f8b2af8880534deb6519ebb92040dfa5aab419",
+    "lib/libc/include/any-windows-any/sec_api/tchar_s.h": "8cd7f21388707e118e2e2036234a610a0b8883128ab41e22859d5dd817c5519a",
+    "lib/libc/include/any-windows-any/setjmp.h": "304ed8d99e0b53939883921d90fb5bac6dba74c6f3e0a1f47984fcaab8c56131",
+    "lib/libc/include/any-windows-any/sys/time.h": "e422934003a15b375953e182796d1b301972e52c4c917161b2e96f9ecff250bf",
+    "lib/libc/include/any-windows-any/tchar.h": "7a490b340d62d8f4c7fd14013d697ba806a7b23d0814be0ab9e1b21d56a450c8",
+    "lib/libc/include/any-windows-any/unistd.h": "c3647e5691e134b8966a3a5cac275a80c95cebd47a852313cb4fe42d3cbd28f0",
+    "lib/libc/mingw/include/internal.h": "10866e69edbe2bcb6f13f5cdcbb287d86afade177867f6b5f020b6ceb41b0b40",
+    "lib/libc/mingw/include/oscalls.h": "ae79a35e2455f08529d4b89e550b678f448d07b50f1bef50333f28b5672fb013",
+    "lib/libc/mingw/include/sect_attribs.h": "74d18dd03aa562de28c112a0bc92dc525750547a4152a7ca1ec657937243bdeb",
+    "lib/libc/mingw/misc/mb_wc_common.h": "a81de04b897fbe6ffc0017dda12aa06ec1896e611d67de85e5c3c91f4acd612e",
+}
+
 SOURCES = {
+    **RUNTIME_HEADERS,
     "lib/libcxx/src/charconv.cpp": "347b5c9eaa719e28554cb911be699afd2ff6dc40d5d0c12eaee9522e830a82d1",
     "lib/libcxx/src/include/to_chars_floating_point.h": "16b3b4882654a6f0ef6a450bd158eb32720b8586f1cbcaafa06e84765bbda601",
     "lib/libc/include/any-windows-any/pthread_compat.h": "7371f2fe2c4fba1a573e43d37ee22c633ae70fdd161996446e604aeb6da126ba",
@@ -233,8 +258,27 @@ NOTICES = {
     "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
     "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
     "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-    "licenses/zig-windows-runtime.txt": "6c05b5c1756ebab07cf2a0026e2a77ac2e3e5f8983eb02496b671526cc29b50a",
+    "licenses/zig-windows-runtime.txt": "0119dc20d161fdc1510023a59c9b14a8fdc262497ebcd01e175659b55edbbd98",
 }
+
+
+def verify_runtime_headers(zig_root, runtime):
+    groups = {}
+    for name, expected in sorted(RUNTIME_HEADERS.items()):
+        data = (zig_root / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise RuntimeError(f"Unexpected runtime header: {name}")
+        match = re.search(rb"/\*.*?\*/", data, re.S)
+        if not match:
+            raise RuntimeError(f"Missing runtime header notice: {name}")
+        block = b"\n".join(line.rstrip(b" \t") for line in match[0].split(b"\n"))
+        groups.setdefault(block, []).append(name)
+    if runtime.count(b"Runtime headers:\n") != len(groups):
+        raise RuntimeError("Unexpected runtime header notice groups")
+    for block, names in groups.items():
+        paths = "".join(f" - {name}\n" for name in names)
+        if runtime.count(b"Runtime headers:\n" + paths.encode() + b"\n" + block + b"\n") != 1:
+            raise RuntimeError(f"Incorrect runtime header attribution: {names[0]}")
 
 
 def verify_mingw_runtime(zig_root, runtime):
@@ -291,7 +335,9 @@ def main() -> None:
             raise RuntimeError(f"Unexpected Zig 0.15.2 source {relative}: {actual}")
     repository = pathlib.Path(__file__).resolve().parent.parent
     verify_notices(repository)
-    mingw = verify_mingw_runtime(zig_root, (repository / "licenses/zig-windows-runtime.txt").read_bytes())
+    runtime = (repository / "licenses/zig-windows-runtime.txt").read_bytes()
+    verify_runtime_headers(zig_root, runtime)
+    mingw = verify_mingw_runtime(zig_root, runtime)
     print(f"Verified {len(SOURCES.keys() | mingw)} Zig 0.15.2 source files and {len(NOTICES)} complete notices")
 
 

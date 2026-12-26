@@ -17,7 +17,7 @@ export interface NoticePin {
 // Recompute these only after reviewing a release's source and notice changes.
 const inventories = {
   "Manyan Windows": "de44ca024a98e04f46c09853e700dc1c73c127b6f0d550f40cd126cfb72e3fc4",
-  "Z3 Windows": "7f45144526856bb287163205bc6d757bd48174b78d5133e8e21dab5c75f21bb5",
+  "Z3 Windows": "7e95bc7d147b376861d3ef4b641272594d4856b9c6ae7895efa5d4a4478e3876",
   "Z3 macOS": "00a3678d4f19301f7a7f037f3975e7ed15708ad6208490a21d09abcdfa52c9bc",
   "Z3 Unix": "5dca28278a4292a2b7ca6f0327950801220e709fc7176bac33bbeba1a3952c91",
   "Z3 Linux x64": "7304bb8d2d9900f101e3f6586355a8f9b3723e4a5bc7b0a6fa6b69e89630c22f",

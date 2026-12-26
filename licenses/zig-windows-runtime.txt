@@ -2406,3 +2406,88 @@ lib/libcxx/src/include/to_chars_floating_point.h
 
 The Apache License 2.0 and LLVM exceptions are in zig-libcxx.txt.
 See zig-libcxx-ryu.txt for the separate Ryu source notices.
+
+MinGW runtime headers in the Windows Z3 build
+---------------------------------------------
+
+These headers appear in the Zig 0.15.2 runtime compilation records for
+both targets. The paths below identify the original comment blocks.
+Identical blocks are grouped. Trailing spaces and tabs are omitted.
+
+Runtime headers:
+ - lib/libc/include/any-windows-any/assert.h
+ - lib/libc/include/any-windows-any/corecrt_startup.h
+ - lib/libc/include/any-windows-any/fcntl.h
+ - lib/libc/include/any-windows-any/fenv.h
+ - lib/libc/include/any-windows-any/mbstring.h
+ - lib/libc/include/any-windows-any/new.h
+ - lib/libc/include/any-windows-any/ntverp.h
+ - lib/libc/include/any-windows-any/process.h
+ - lib/libc/include/any-windows-any/sec_api/mbstring_s.h
+ - lib/libc/include/any-windows-any/sec_api/tchar_s.h
+ - lib/libc/include/any-windows-any/setjmp.h
+ - lib/libc/include/any-windows-any/sys/time.h
+ - lib/libc/include/any-windows-any/tchar.h
+ - lib/libc/include/any-windows-any/unistd.h
+ - lib/libc/mingw/include/internal.h
+ - lib/libc/mingw/include/oscalls.h
+ - lib/libc/mingw/include/sect_attribs.h
+ - lib/libc/mingw/misc/mb_wc_common.h
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ */
+
+Runtime headers:
+ - lib/libc/include/any-windows-any/getopt.h
+
+/**
+ * DISCLAIMER
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ *
+ * The mingw-w64 runtime package and its code is distributed in the hope that it
+ * will be useful but WITHOUT ANY WARRANTY.  ALL WARRANTIES, EXPRESSED OR
+ * IMPLIED ARE HEREBY DISCLAIMED.  This includes but is not limited to
+ * warranties of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ */
+
+Runtime headers:
+ - lib/libc/include/any-windows-any/ntstatus.h
+
+/**
+ * This file has no copyright assigned and is placed in the Public Domain.
+ * This file is part of the mingw-w64 runtime package.
+ * No warranty is given; refer to the file DISCLAIMER.PD within this package.
+ *
+ * The status values have been taken from
+ * http://msdn.microsoft.com/en-us/library/cc704588.aspx
+ * except for the small group of values below.
+ */
+
+Runtime headers:
+ - lib/libc/include/any-windows-any/pthread_unistd.h
+
+/*
+   Copyright (c) 2011-2016  mingw-w64 project
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+*/

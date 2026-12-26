@@ -54,8 +54,39 @@ class NativeSBOM(unittest.TestCase):
             "licenses/zig-mingw-stdarg.txt": "2ada156707ddee3ab5bc5791f3843a3433cd1704b28b6d0bb9b596091fdbce39",
             "licenses/zig-libcxx-unicode.txt": "c9d56d2e6aad661aae3f9e9a15cc3f305e23343e4eb1fdd6b62f6ffa3cc25899",
             "licenses/zig-libcxx-ryu.txt": "416355e159741478a5cb090bbdf108b52d15c3f909a36644a196af520cdaba9e",
-            "licenses/zig-windows-runtime.txt": "6c05b5c1756ebab07cf2a0026e2a77ac2e3e5f8983eb02496b671526cc29b50a",
+            "licenses/zig-windows-runtime.txt": "0119dc20d161fdc1510023a59c9b14a8fdc262497ebcd01e175659b55edbbd98",
         }
+
+    def test_runtime_header_notice_groups_cover_the_reviewed_sources(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        notice = (root / "licenses/zig-windows-runtime.txt").read_bytes()
+        self.assertEqual(notice.count(b" * http://msdn.microsoft.com/en-us/library/cc704588.aspx"), 1)
+        self.assertEqual(len(sbom.NOTICES.RUNTIME_HEADERS), 21)
+        for name, digest in sbom.NOTICES.RUNTIME_HEADERS.items():
+            self.assertEqual(sbom.NOTICES.SOURCES[name], digest)
+            self.assertEqual(notice.count(f" - {name}\n".encode()), 1)
+
+    def test_runtime_header_attribution_rejects_omissions_and_swapped_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "a.h").write_bytes(b"#ifndef A\n/** first  \n */")
+            (root / "b.h").write_bytes(b"/** second */")
+            (root / "c.h").write_bytes(b"/** second */")
+            paths = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                     for name in ("a.h", "b.h", "c.h")}
+            first = b"Runtime headers:\n - a.h\n\n/** first\n */\n"
+            second = b"Runtime headers:\n - b.h\n - c.h\n\n/** second */\n"
+            with patch.object(sbom.NOTICES, "RUNTIME_HEADERS", paths):
+                check = sbom.NOTICES.verify_runtime_headers
+                check(root, first + second)
+                for candidate in (first, first + second + first,
+                                  first.replace(b"a.h", b"b.h") + second.replace(b"b.h", b"a.h"),
+                                  first + second.replace(b"second", b"incomplete")):
+                    with self.assertRaises(RuntimeError):
+                        check(root, candidate)
+                (root / "a.h").write_bytes(b"/** first\n */")
+                with self.assertRaises(RuntimeError):
+                    check(root, first + second)
 
     def test_floating_charconv_credit_is_separate_from_the_ryu_grant(self):
         root = pathlib.Path(__file__).resolve().parents[1]
