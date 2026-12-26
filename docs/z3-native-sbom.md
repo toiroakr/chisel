@@ -413,6 +413,36 @@ section map to `.xdata` inputs. The digest also covers inputs without
 labels. These boundaries identify linked objects. They leave source-level
 attribution, header use and redistribution review open.
 
+### Additional charconv data
+
+Both the exact and combined Windows link replays write `charconv-tables.json`.
+It reports six more file ranges per target from `c++:charconv.obj`.
+For each comparison, check the header hashes relative to Zig's `lib`
+directory and hash the indicated byte range at the file offset in the
+matching PE. Replays of [these maps](https://github.com/toiroakr/chisel/actions/runs/51975300318)
+give the same 5,924 bytes on both targets.
+
+| Input | Bytes |
+| --- | ---: |
+| Digit alphabet | 36 |
+| Special and ordinary precision thresholds for float | 252 + 176 |
+| Special and ordinary precision thresholds for double | 1,560 + 2,512 |
+| Powers of two and adjacent decimal strings | 19 + 1,369 |
+
+The alphabet occurs seven times per executable. Only the section with
+the matching member and label counts here. The first five records use
+`to_chars_floating_point.h`, which credits Microsoft under Apache-2.0
+with the LLVM exception. The last range starts at `POWERS_OF_TWO`,
+immediately after the 696 powers of ten. It compares the 19 exponents
+from `str_to_float.h` and the NUL-terminated sequence of an empty string
+and the decimal digits of 5¹ through 5⁶⁰ from `high_precision_decimal.h`.
+Only the exponents have a label here. The adjacent bytes alone do not
+identify a particular string reference.
+
+The ranges are part of the existing runtime data sections. They are
+separate audit evidence outside the signed candidate's table comparisons
+and do not resolve the redistribution review.
+
 ### MinGW standard I/O options
 
 Both replays check the two MinGW accessors against the addresses of their
@@ -1255,11 +1285,11 @@ the candidate through the verbose driver and replays the linker with two
 maps and a trace. Both results must match the pinned executable. The selected
 archive members and triggers, direct CRT object and entry point, mapped
 symbols and unwind ranges must match the original audit pins.
-`combinedHeaderAudit.linkReplaySha256` binds ten additional files.
+`combinedHeaderAudit.linkReplaySha256` binds eleven additional files.
 They are `driver.log`, `link.trace`, `link.map`, `link.lldmap`,
 `observed-link.json`, `runtime-archive-objects.json`,
-`runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`
-and `runtime-data-sections.json`.
+`runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`,
+`runtime-data-sections.json` and `charconv-tables.json`.
 The first build's cache and Ninja observations are
 captured before the two relinks. The separate static runtime package still
 describes the original replay. Agreement between replays does not establish

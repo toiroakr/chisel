@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.30
+
+### Patch Changes
+
+- 75c3057: Include Go 1.16 and Wuffs credits for the decimal conversion references in the Windows Z3 candidate notices. Windows Z3 distribution remains disabled.
+
 ## 0.9.29
 
 ### Patch Changes
