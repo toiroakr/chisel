@@ -54,6 +54,33 @@ class RelinkTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unexpected linker input"):
                 self.loads(self.inputs + [name])
 
+    def test_selected_members_match_the_trace_in_order_and_exist_in_each_archive(self):
+        names = sorted(relink.ARCHIVES)
+        rows = [f"sysroot/{name}(code.o)\n                              manyan.c.o (function)" for name in names]
+        table = "Archive member included to satisfy reference by file (symbol)\n\n" + "\n".join(rows) + "\n\n"
+        lines = [f"(sysroot/{name})code.o" for name in names]
+        trace = "\n".join(lines)
+        obj = b"\x7fELFcode"
+
+        def selected(mapping=table, output=trace, objects=(("code.o", obj),), inputs=None):
+            return relink.selected_members(mapping, output, inputs if inputs is not None else self.inputs,
+                                           self.work, lambda _: objects)
+
+        self.assertEqual(selected(), {f"sysroot/{name}": {"code.o": hashlib.sha256(obj).hexdigest()}
+                                      for name in names})
+        for invalid in ["", table.rstrip(), table + table, table.replace(rows[0], rows[1]),
+                        table.replace(rows[0], "unknown")]:
+            with self.subTest(mapping=invalid), self.assertRaises(ValueError):
+                selected(mapping=invalid)
+        for invalid in [lines[0], "\n".join(reversed(lines)), trace + "\n" + lines[-1], trace + "\n(other)"]:
+            with self.subTest(trace=invalid), self.assertRaises(ValueError):
+                selected(output=invalid)
+        for invalid in [[], [("code.o", obj)] * 2, [("code.o", b"invalid")]]:
+            with self.subTest(objects=invalid), self.assertRaises(ValueError):
+                selected(objects=invalid)
+        with self.assertRaisesRegex(ValueError, "Unknown archive"):
+            selected(inputs=[])
+
     def test_only_the_exact_executable_matches(self):
         executable = self.work / "manyan"
         pin = hashlib.sha256(b"manyan").hexdigest()
