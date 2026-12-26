@@ -21,6 +21,32 @@ elsewhere in the executable's symbol table.
 | x64 | 70 | 2 | 0 | 12 | 29 |
 | ARM64 | 209 | 15 | 3 | 9 | 117 |
 
+### Reassembling x64 string and memory functions
+
+The x64 audit checks another 22 functions with a combined symbol size
+of 13,358 bytes. The archive objects lack the source markers used in
+the first table, so these comparisons are separate from its 84 matches.
+
+The audit takes 22 assembly units and 14 included files from the glibc
+2.39 x86-64 multiarch directory. It also reads the register and vector
+return macros from the x86-64 `sysdep.h`. A small harness supplies
+function boundaries, branch labels and ISA selection. Clang assembles
+each unit in a temporary directory with system includes disabled.
+The audit only reads the resulting objects.
+
+For each unit the reassembled function, the corresponding member of
+Ubuntu's `libc.a` and the pinned Manyan executable must agree on the
+function type, symbol name, size and bytes. The two object ranges must
+be free of relocations. The comparison rejects ambiguous matches and
+records each length and SHA-256 in `x86Assembly` under the original
+glibc payload. The function bodies can be reproduced with these inputs.
+This leaves the original compiler settings and runtime dispatch choices
+unknown.
+
+The shared Linux notice file preserves 20 opening notices from those
+37 inputs, including the vector headers and the included implementation
+of `strrchr`. The other 17 inputs have no copyright line.
+
 ### Additional function source notices
 
 The audit checks a subset of the `libc.a` matches against an explicit list
@@ -302,18 +328,22 @@ by literal includes. Examples include `nss/nss_files/files-XXX.c` and
 `malloc/dynarray-skeleton.c` in `files-hosts.c`, the iconv loop and
 skeleton, and the x64 `__longjmp.S` implementation. The audit checks
 literal single-line includes of `.c` and `.S` files in the reviewed
-glibc inputs, including conditional references. It requires all 13
-distinct explicit paths in the inventory. Paths beginning with `../`
-or `./` count from the including file's directory. Other paths with
-a slash count from the source root. For example, the AArch64 wrapper
-`sysdeps/aarch64/libc-tls.c` cannot satisfy its own reference to
-`csu/libc-tls.c`.
+glibc inputs, including conditional references. Each referenced
+implementation must be present in the inventory. The audit first checks
+the explicit rules in `NONLOCAL_IMPLEMENTATIONS`, keyed by the including
+file, delimiter and filename. For example, `sysdeps/x86_64/varshift.c`
+quotes `multiarch/varshift.c` relative to its own directory.
 
-Of the 37 references without a directory, 32 quote a file in the
-including file's directory. The audit requires that sibling. The other
-five references have explicit inventory rules keyed by the including
-file, delimiter and filename.
+For the other paths, `../` and `./` are relative to the including file.
+Other names with a slash are relative to the source root. For example,
+the AArch64 wrapper `sysdeps/aarch64/libc-tls.c` cannot satisfy its own
+reference to `csu/libc-tls.c`. A quoted filename without a directory
+requires a sibling file unless an explicit rule applies.
 
+The explicit rules for filenames without a directory cover these cases.
+
+- `stdlib/strtod_nan.c`, `stdlib/strtof_nan.c` and `stdlib/strtold_nan.c`
+  include `<strtod_nan_main.c>` from `stdlib`.
 - `intl/dcigettext.c` quotes `tsearch.c`, covered by `misc/tsearch.c`.
 - `elf/dl-support.c` references `dl-procinfo.c` for which the inventory
   requires all three reviewed inputs under `sysdeps/unix/sysv/linux/aarch64`,
@@ -329,7 +359,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 645 original glibc files
+in a temporary directory containing only the 665 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -362,7 +392,8 @@ downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
 repository root requires Python with pyelftools 0.32, GNU Bison 3.8.2, Git with `apply --allow-empty`, `zstd` and `curl`.
-The ARM64 comparison and its tests also require Clang with an AArch64 assembler.
+Clang must support the Linux target and assembler for each architecture
+you check (x86-64 or AArch64). The ARM64 tests also require AArch64 support.
 
 ```sh
 python3 scripts/observe-manyan-linux-runtime.py amd64 ./audit-inputs --fetch
@@ -375,9 +406,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 691 sections cover the following sources.
+their originating payloads. The 711 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- 20 glibc x64 assembly and header notices from the reassembly check
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - 54 glibc notices for matched function members and associated files
