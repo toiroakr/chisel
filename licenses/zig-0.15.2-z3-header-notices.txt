@@ -236,14 +236,34 @@ contact us for adding you.
 
 --- END MinGW-w64 AUTHORS ---
 
-MSXML header generation inputs
+MSXML and Windows Imaging Component header generation inputs
 
-The following notices accompany the reproduction of msxml.h with WIDL
-10.4 from mingw-w64-headers at MinGW-w64 commit
+The following notices accompany the reproduction of msxml.h and wincodec.h
+with WIDL 10.4 from mingw-w64-headers at MinGW-w64 commit
 cd0300c4993c18c0eeaac17aeed7da1b870e51bf. The input paths are relative
 to that directory. The configured crt/_mingw.h uses the UCRT setting.
 These are generator inputs. Their inclusion here does not establish
 which portions of any input are retained in a linked executable.
+
+--- BEGIN WIDL input notice include/dxgiformat.idl ---
+/*
+ * Copyright 2016 Józef Kucia for CodeWeavers
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ */
+--- END WIDL input notice include/dxgiformat.idl ---
 
 --- BEGIN WIDL input notice include/msxml.idl ---
 /*
@@ -286,6 +306,26 @@ which portions of any input are retained in a linked executable.
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 --- END WIDL input notice include/msxml2did.h ---
+
+--- BEGIN WIDL input notice include/wincodec.idl ---
+/*
+ * Copyright 2009 Vincent Povirk for CodeWeavers
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ */
+--- END WIDL input notice include/wincodec.idl ---
 
 --- BEGIN WIDL input notice include/xmldom.idl ---
 /*
@@ -351,8 +391,13 @@ include/guiddef.h
 include/oaidl.idl
 include/objidl.idl
 include/objidlbase.idl
+include/ocidl.idl
+include/oleidl.idl
+include/propidl.idl
+include/servprov.idl
 include/unknwn.idl
 include/unknwnbase.idl
+include/urlmon.idl
 include/wtypes.idl
 include/wtypesbase.idl
 cpp_quote("/**")

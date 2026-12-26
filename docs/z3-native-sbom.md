@@ -848,6 +848,46 @@ See [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8008768533
 for source hashes, counts, candidate and map evidence. No release asset or
 manifest is changed and the publication blocker remains in force.
 
+### Tracing the Windows Imaging Component decoder identifier
+
+The MinGW archive build also compiles `libsrc/windowscodecs.c`. Its
+`wincodec.h` includes a declaration of `IWICWineDecoder`. The header
+was generated from [wincodec.idl](https://github.com/mingw-w64/mingw-w64/blob/cd0300c4993c18c0eeaac17aeed7da1b870e51bf/mingw-w64-headers/include/wincodec.idl).
+That IDL credits Vincent Povirk for CodeWeavers. The imported
+`dxgiformat.idl` credits Józef Kucia for CodeWeavers. The
+[header supplement](../licenses/zig-0.15.2-z3-header-notices.txt)
+preserves both LGPL-2.1-or-later notices and the shared disclaimer for
+the other five additional inputs.
+
+Repeat steps 1–3 of the MSXML reproduction above. Add the [seven extra
+inputs](audit/windows-z3-wincodec-extra-inputs.sha256) from the same source
+revision. Set `CHISEL` to the repository root and `WIDL` to the built
+executable. Run these commands from the directory containing the 28 inputs.
+
+```sh
+shasum -a 256 -c "$CHISEL/docs/audit/windows-z3-widl-inputs.sha256"
+shasum -a 256 -c "$CHISEL/docs/audit/windows-z3-wincodec-extra-inputs.sha256"
+"$WIDL" --nostdinc -DBOOL=WINBOOL -Iinclude -Icrt -h -o wincodec.h include/wincodec.idl
+shasum -a 256 wincodec.h
+```
+
+The result matched all 275,385 bytes of Zig 0.15.2's header (SHA-256
+`e4a0624291bb43389840840cfbdcc686227e626f7422b4252b67f58186d7fa36`).
+Deleting any one of the 28 files prevented regeneration.
+
+For a control, remove the `IWICWineDecoder` declaration including its
+attribute list in a scratch copy of the IDL. Regenerate the header and
+compile `windowscodecs.c` with the same Zig flags as
+[`verify-z3-windows-guid-exclusion.py`](../scripts/verify-z3-windows-guid-exclusion.py)
+plus `-I` pointing at the generated header directory. Compare the sets from
+`coff_constants` before and after. On x64 and ARM64 the count dropped from
+187 to 186. Only `IID_IWICWineDecoder` disappeared
+(`0d43bdb9a828d341a1f5f36ee02840bf` in Windows byte order). Changing just
+the UUID instead changed only that value. The regular 64-file scan covers
+this complete value. The control traces it to an archive input and cannot
+exclude inlined code, partial values or other contributions to the binary.
+The Windows Z3 publication gate stays in place.
+
 ### Whole-build omission counterfactual (candidate evidence only)
 
 The audit workflow also runs a separate matrix with a disposable, newly
