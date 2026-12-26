@@ -224,7 +224,9 @@ class CombinedAuditTests(unittest.TestCase):
             self.assertEqual(packages["SPDXRef-StaticRuntime"], baseline)
             zig = packages["SPDXRef-ZigToolchain"]
             self.assertEqual(zig["originalWheelSourceSha256"], sbom.NOTICES.SOURCES)
-            self.assertEqual(len(zig["noticeSha256"]), 13)
+            self.assertEqual(len(zig["noticeSha256"]), 14)
+            self.assertEqual(zig["noticeSha256"]["licenses/mingw-w64-widl.txt"],
+                             "53b329c6786982d99d7c5dee71491f3b45b7e1a0a5c9c137188c40ae85d8c27f")
             evidence = zig["combinedHeaderAudit"]
             self.assertEqual(evidence["linkReplaySha256"], {name: audit.digest(root / name) for name in files})
             for key, filename in (("ninjaDepsSha256", "variant-ninja-deps.txt"),

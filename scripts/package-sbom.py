@@ -189,7 +189,8 @@ V092_NOTICES = V091_NOTICES | {
 }
 V094_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
 V098_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
-REQUIRED_NOTICES = V098_NOTICES | {"licenses/zig-0.17.1-manyan-llvm.txt"}
+V099_NOTICES = V098_NOTICES | {"licenses/zig-0.17.1-manyan-llvm.txt"}
+REQUIRED_NOTICES = V099_NOTICES | {"licenses/mingw-w64-widl.txt"}
 
 
 def tagged_notices(commit):
@@ -224,6 +225,22 @@ def verify_notices(files, expected, commit):
         "f6a06e5115c82381c9648894b8fe6e6080097d91": V094_NOTICES,
         "f190808654a617fdad279f5d70293608cab8d810": V094_NOTICES,
         "b6502c06e77b8b57e1ecad6e2298e7fd3e67622b": V098_NOTICES,
+        "0169c6660cfe83ffcf3fe6498cb23b2af14e036f": V099_NOTICES,
+        "0b8c500486c64f84d3ed62b2581688e4384b9a00": V099_NOTICES,
+        "e7a599f7698aa7a0e469d47941d0a530973fd3fb": V099_NOTICES,
+        "9fd3dd5b86ebd16e5340c77fcc59c84ffe948e8d": V099_NOTICES,
+        "f9dac8c93d2b58300e483422518cba2f31efe31a": V099_NOTICES,
+        "6f8ef50b5e436fbdc8e3628a88d954f17bea049f": V099_NOTICES,
+        "4f91e9b62989925810057972de67a9e4390254ac": V099_NOTICES,
+        "5946de6bc26a9b64d5d7162fe81c1c68f8cb4b20": V099_NOTICES,
+        "d11583c6e056a7c5b9c26571c626596ba326209e": V099_NOTICES,
+        "013d5d44449e406764a3498de95639c31bdda127": V099_NOTICES,
+        "87b0a6491e1ce2741f45f3a9784be8f6a5f99e42": V099_NOTICES,
+        "77b6d13b57abfba94de626684c2ce062066318aa": V099_NOTICES,
+        "c5b8e3e414a4b87fa3d04734779c48754761b2aa": V099_NOTICES,
+        "3101c8bd463e0cb250aa6bf7f0c8a619d2a0633c": V099_NOTICES,
+        "6a34bfd476f2db6b014955432f77395c6ea27fd1": V099_NOTICES,
+        "865c1d9d073e4f970393ffe07fcb55b0a459aa77": V099_NOTICES,
     }
     required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)

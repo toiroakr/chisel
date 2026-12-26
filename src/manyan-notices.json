@@ -8,6 +8,12 @@
       "sha256": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"
     },
     {
+      "source": "licenses/mingw-w64-widl.txt",
+      "cacheName": "mingw-w64-widl.txt",
+      "size": 71501,
+      "sha256": "53b329c6786982d99d7c5dee71491f3b45b7e1a0a5c9c137188c40ae85d8c27f"
+    },
+    {
       "source": "licenses/mingw-w64.txt",
       "cacheName": "mingw-w64.txt",
       "size": 2326,

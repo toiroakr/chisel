@@ -37,6 +37,7 @@ on:
       - src/z3-notices.json
       - licenses/README.md
       - licenses/mingw-w64.txt
+      - licenses/mingw-w64-widl.txt
       - licenses/z3-windows-source.txt
       - licenses/z3.txt
       - licenses/zig-0.15.2-z3-header-notices.txt
@@ -126,7 +127,7 @@ jobs:
           cp replicas/z3-windows-a/*.exe release/
           cp licenses/README.md release/README-licenses.md
           cp licenses/z3.txt licenses/z3-windows-source.txt licenses/zig.txt licenses/mingw-w64.txt \
-            licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
+            licenses/mingw-w64-widl.txt licenses/zig-libcxx.txt licenses/zig-libcxxabi.txt licenses/zig-libunwind.txt \
             licenses/zig-mingw-pthread.txt licenses/zig-mingw-stdarg.txt \
             licenses/zig-libcxx-unicode.txt licenses/zig-libcxx-ryu.txt \
             licenses/zig-windows-runtime.txt licenses/zig-0.15.2-z3-header-notices.txt release/

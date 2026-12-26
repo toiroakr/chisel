@@ -542,6 +542,7 @@ class NoticeTests(unittest.TestCase):
         # Independent inventory: a removed pin must fail this test rather than
         # silently disappearing from the fixture and mutation loop.
         expected = {
+            "licenses/mingw-w64-widl.txt",
             "licenses/zig-0.15.2-z3-header-notices.txt",
             "licenses/z3-windows-source.txt", "licenses/z3.txt", "licenses/zig.txt",
             "licenses/mingw-w64.txt", "licenses/zig-libcxx.txt", "licenses/zig-libcxxabi.txt",

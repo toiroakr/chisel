@@ -218,6 +218,7 @@ SOURCES = {
 }
 
 NOTICES = {
+    "licenses/mingw-w64-widl.txt": "53b329c6786982d99d7c5dee71491f3b45b7e1a0a5c9c137188c40ae85d8c27f",
     "licenses/zig-0.15.2-z3-header-notices.txt": "0f1717ddaa307713af1d09792586a19d8cb87d2ce8a5c1df08106d48a2395ea1",
     "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
     "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",

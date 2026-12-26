@@ -20,17 +20,18 @@ pinned digests, and native Windows CI executes those exact artifacts.
 The immutable [manyan-v0.33.2-zig.2 release](https://github.com/toiroakr/chisel/releases/tag/manyan-v0.33.2-zig.2)
 contains two executables, its original README and three notices for
 [Manyan](manyan.txt), [MinGW-w64](mingw-w64.txt) and [Zig](zig.txt).
-Chisel takes the executable from that release and installs the ten notice
+Chisel takes the executable from that release and installs the eleven notice
 files from the Chisel package beside `manyan.exe`.
 
 In addition to the three notices above, this package includes the
-[libc++ license](zig-libcxx.txt) and six supplements from the Zig 0.17.1
+[libc++ license](zig-libcxx.txt) and seven supplements from the Zig 0.17.1
 audit of byte-identical rebuilds.
 
 - [Selected MinGW source notices](zig-0.17.1-manyan-mingw-selected.txt)
 - [MinGW disclaimers and authors](zig-0.17.1-manyan-mingw-references.txt)
 - [Observed header comments](zig-0.17.1-manyan-headers.txt)
 - [Direct CRT and GCC-derived header notices](zig-0.17.1-manyan-crt-stdarg.txt)
+- [WIDL source notices](mingw-w64-widl.txt)
 - [musl copyright](zig-0.17.1-manyan-musl.txt)
 - [LLVM compiler-rt notices](zig-0.17.1-manyan-llvm.txt)
 
@@ -137,7 +138,7 @@ Other targets do not use this supplement.
 The reproducibility experiment builds the Z3 5.5.0 CLI from the pinned
 source archive using Zig 0.15.2 targeting Windows GNU x64 and ARM64,
 with static C++ runtime and no separate Z3 or C++ runtime DLLs. In
-addition to the Z3 MIT notice, preserve the exact upstream source license and
+addition to the [Z3 MIT notice](z3.txt), preserve the exact upstream source license and
 consolidated native source copyright notices in [z3-windows-source.txt](z3-windows-source.txt),
 including non-Microsoft contributors. Retain the notices from the pinned Zig 0.15.2
 wheel. Its top-level `LICENSE` and `lib/libc/mingw/COPYING` were compared
@@ -163,6 +164,10 @@ conservatively for the Windows Z3 binary distribution:
 - [Unicode data used by libc++ formatting tables](zig-libcxx-unicode.txt);
 - [libc++ Ryu sources](zig-libcxx-ryu.txt), including the Boost Software
   License's machine-executable object-code exception;
+- [Windows Z3 header notices](zig-0.15.2-z3-header-notices.txt), including
+  the MinGW-w64 disclaimers and authors;
+- [MinGW WIDL source notices](mingw-w64-widl.txt) for generated headers and
+  their referenced inputs;
 - [Additional Windows runtime notices](zig-windows-runtime.txt), including
   the Lucent/David M. Gay gdtoa, BSD/ISC, Cephes, musl and LLVM attribution
   notices identified by scanning the union of both build-cache inventories.
