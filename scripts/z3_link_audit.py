@@ -549,11 +549,12 @@ WIDL_DEPENDENCIES_SHA256 = "ea13902f3d4bc46d65e34254680698931f2405f010c967941a9e
 def verify_widl_inputs(root, manifests, sources):
     headers = {}
     dependencies = {}
+    records = {}
     with tarfile.open(manifests, "r:gz") as archive:
         for entry in archive:
             if not entry.isfile():
                 continue
-            units, generated = [], []
+            units, generated, files = [], [], []
             with archive.extractfile(entry) as stream:
                 for line in stream:
                     fields = line.decode("utf-8", errors="replace").strip().split(maxsplit=5)
@@ -564,6 +565,7 @@ def verify_widl_inputs(root, manifests, sources):
                         units.append((prefix, name))
                     if prefix != "1":
                         continue
+                    files.append((name, fields[0]))
                     if not re.fullmatch(r"libc/include/any-windows-any/[\w.\-]+\.h", name):
                         continue
                     if name not in headers:
@@ -583,6 +585,9 @@ def verify_widl_inputs(root, manifests, sources):
             prefix, source = units[0]
             if prefix == "1" and source in sources:
                 inputs = sorted(generated)
+                record = sorted(pair for pair in files if pair[0] != source)
+                if records.setdefault(source, record) != record:
+                    raise RuntimeError(f"Inconsistent runtime inputs for {source}")
                 if dependencies.setdefault(source, inputs) != inputs:
                     raise RuntimeError(f"Inconsistent WIDL inputs for {source}")
     if set(dependencies) != sources:
@@ -593,6 +598,37 @@ def verify_widl_inputs(root, manifests, sources):
         raise RuntimeError("WIDL header inventory differs from the reviewed Zig inputs")
     if canonical_sha256(used) != WIDL_DEPENDENCIES_SHA256:
         raise RuntimeError("Runtime WIDL dependencies differ from the reviewed source mapping")
+    return records
+
+
+RUNTIME_DEPENDENCIES = {
+    "x64": "8f4a1121aae82ba31bde57831e5e5dc917dbbf0e7f6bae6db0f22bf05e5f8209",
+    "arm64": "afb160613d19e4ca1113c8bdaa7934e74e8e60c6c6782df92321bd6c33ffca24",
+}
+RUNTIME_EXTRA_SHA256 = "f206e7a3fc45193f131d39983e33126aeb59df672fda7ab005d626379450c3f2"
+
+
+def verify_runtime_inputs(root, arch, records, headers):
+    mapping = {unit: [name for name, _ in pairs] for unit, pairs in records.items()}
+    if canonical_sha256(mapping) != RUNTIME_DEPENDENCIES[arch]:
+        raise RuntimeError("Runtime dependencies differ from the reviewed per-source mapping")
+    extra = {}
+    for pairs in records.values():
+        for name, size in pairs:
+            if name in headers:
+                expected = headers[name]["bytes"]
+            else:
+                if name not in extra:
+                    path = root / name
+                    if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+                        raise RuntimeError(f"Invalid runtime dependency: {name}")
+                    extra[name] = [path.stat().st_size, digest(path)]
+                expected = extra[name][0]
+            if size != str(expected):
+                raise RuntimeError(f"Runtime dependency size differs: {name}")
+    if canonical_sha256(extra) != RUNTIME_EXTRA_SHA256:
+        raise RuntimeError("Runtime-only inputs differ from the reviewed Zig files")
+    return extra
 
 
 def verify_observed_inputs(arch, members, headers, root, manifests, pins):
@@ -1372,10 +1408,11 @@ def main():
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
     verify_reviewed_comment_index(args.arch, notices, pins, index)
     mapped = pins["architectures"][args.arch]["mappedArchiveSources"]
-    verify_widl_inputs(root, out / "zig-cache-manifests.tar.gz",
-                       set(mapped.values()) | {"libc/mingw/crt/crtexe.c"})
-    verified = verify_observed_inputs(args.arch, members, headers, root,
-                                      out / "zig-cache-manifests.tar.gz", pins)
+    manifests = out / "zig-cache-manifests.tar.gz"
+    records = verify_widl_inputs(root, manifests, set(mapped.values()) | {"libc/mingw/crt/crtexe.c"})
+    verified = verify_observed_inputs(args.arch, members, headers, root, manifests, pins)
+    extra = verify_runtime_inputs(root, args.arch, records, headers)
+    write_json(out / "runtime-only-inputs.json", extra)
     binary = original.read_bytes()
     _, rows = archive_rows(binary, args.arch, members, (out / "link.map").read_text())
     ranges = json.loads((out / "runtime-ranges.json").read_bytes())

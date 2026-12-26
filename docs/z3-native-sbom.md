@@ -2,7 +2,7 @@
 
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
-207 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
+208 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
 CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
@@ -667,8 +667,8 @@ The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
 check cover all 57 MinGW C files in the union of the two source inventories.
 The verifier checks a separate digest of the 57 paths, sizes and SHA-256
 values before reading their original bytes from the pinned Zig 0.15.2 wheel.
-Twelve of these appear among the 207 source pins in the build tool entry.
-The wheel check covers 252 distinct files across those two lists.
+Twelve of these appear among the 208 source pins in the build tool entry.
+The wheel check covers 253 distinct files across those two lists.
 
 - Twelve gdtoa files share six existing notice bodies. The verifier checks
   those bodies without their decorative opening and closing lines.
@@ -948,6 +948,29 @@ fresh caches for both targets. All 108 x64 and 105 ARM64 selected
 archive payloads and both direct startup object hashes matched the
 hosted audit. This comparison does not cover the 904 direct Z3 C++
 objects or determine redistribution obligations.
+
+#### Dependencies outside the direct Z3 build
+
+The same single-source records also identify inputs outside the WIDL
+set. For each source, sort all prefix 1 dependency paths except the
+source itself. Keep empty lists and repeated paths. The verifier checks
+a separate SHA-256 for each architecture over this compact, key-sorted
+JSON mapping. Repeated records must agree on paths and sizes.
+
+The [main replay](https://github.com/toiroakr/chisel/actions/runs/51961438832)
+and [PR replay](https://github.com/toiroakr/chisel/actions/runs/51957469005)
+had 1,411 distinct dependencies on x64 and 1,279 on ARM64. Removing the
+paths already covered by the direct Z3 `headers.json` leaves the same
+227 files on both targets (2,157,626 bytes). The top-level directories
+are `libcxx` (168), `libc` (26), `libunwind` (19), `libcxxabi` (13)
+and `include` (1).
+
+The link audit writes `runtime-only-inputs.json` with these library-relative
+paths and their [size in bytes, SHA-256] pairs from the pinned Zig wheel.
+The SHA-256 of its compact, key-sorted JSON is
+`f206e7a3fc45193f131d39983e33126aeb59df672fda7ab005d626379450c3f2`.
+The records establish observed dependencies. Per-file attribution,
+retention in the PE and redistribution obligations require separate review.
 
 #### Rebuilding the direct Z3 inputs without generated headers
 
