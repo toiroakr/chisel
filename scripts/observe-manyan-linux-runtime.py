@@ -334,6 +334,7 @@ GCC_RUNTIME_SOURCES = {
         "crtstuff.c", "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
         "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
         "config/aarch64/sfp-machine.h",
+        "config/aarch64/lse.S", "config/aarch64/lse-init.c", "config/i386/sfp-exceptions.c",
         "unwind-dw2.h", "unwind-dw2-fde.h", "unwind-dw2-execute_cfa.h", "unwind-compat.h",
         "gbl-ctors.h", "gthr.h", "gthr-posix.h",
         "config/aarch64/linux-unwind.h", "config/aarch64/aarch64-unwind.h",
@@ -1158,7 +1159,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 447 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 450 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

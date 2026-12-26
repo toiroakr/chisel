@@ -205,6 +205,19 @@ class DataTests(unittest.TestCase):
                 if path.startswith("libgcc/config/aarch64/"):
                     self.assertIn(b"Contributed by ARM Ltd.", notice)
 
+    def test_selected_atomic_and_x64_exception_members_have_separate_notices(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for path in ("aarch64/lse.S", "aarch64/lse-init.c", "i386/sfp-exceptions.c"):
+            with self.subTest(path=path):
+                key = "gcc-13.3.0/libgcc/config/" + path
+                marker = f"===== {key} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                self.assertIn(key, audit.GCC_RUNTIME_SOURCES)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.libgcc_notice(notice), notice)
+                if path.startswith("aarch64/"):
+                    self.assertIn(b"Contributed by Linaro Ltd.", notice)
+
     def test_arm64_soft_float_credits_and_distinct_linking_terms(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         machine = "gcc-13.3.0/libgcc/config/aarch64/sfp-machine.h"
