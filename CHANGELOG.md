@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.31
+
+### Patch Changes
+
+- b9f0896: Preserve glibc source credits for Linux Manyan locale data, standard streams, thread state and other data objects. Both Linux caches can refresh the notices offline.
+- 03e6d11: Include credits for the glibc error table generator and its headers with both Linux Manyan caches.
+- 91fac24: Identify the Microsoft credit and LLVM license terms for floating-point character conversion separately from the Ryu notices in the Windows Z3 supplement.
+
 ## 0.9.30
 
 ### Patch Changes
