@@ -274,6 +274,9 @@ def correlate(spec, inputs, fetch, calls=None):
     verify_startup(executable, startup)
     records, summary = observations(executable, objects_by_function, members, symbol_index, linked_sources)
     check_branch_members(records["records"], spec["machine"])
+    check_additional_members(records["records"], spec["machine"])
+    if spec["machine"] == "EM_AARCH64":
+        check_syscall_branches(records["records"], executable)
     if calls is not None:
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
@@ -285,7 +288,7 @@ def correlate(spec, inputs, fetch, calls=None):
         raise ValueError("Unexpected archive-member correlation count")
     check_numeric_members(matches, spec["machine"])
     check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
-    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches)
+    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches, records["records"])
     return {
         "archives": inventory,
         "branchComparison": summary,
@@ -321,6 +324,7 @@ def notice_files(data, names):
 
 GCC_RUNTIME_SOURCES = {
     "gcc-13.3.0/libgcc/" + name for name in (
+        "unwind-c.c", "unwind-pe.h", "unwind-generic.h",
         "crtstuff.c", "unwind-dw2.c", "unwind.inc", "unwind-dw2-fde-dip.c", "unwind-dw2-fde.c",
         "unwind-dw2-btree.h", "libgcc2.c", "libgcc2.h", "config/aarch64/sfp-exceptions.c",
         "config/aarch64/sfp-machine.h",
@@ -494,7 +498,28 @@ READ_ONLY_NOTICES = {
         "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
     )
 }
-GLIBC_SINGLE_NOTICES = BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+ADDITIONAL_SOURCES = {
+    "glibc-2.39/" + path for path in (
+        "debug/longjmp_chk.c", "debug/read_chk.c", "debug/vfprintf_chk.c", "debug/vsnprintf_chk.c",
+        "intl/dcgettext.c", "libio/memstream.c", "malloc/alloc_buffer_allocate.c",
+        "misc/allocate_once.c", "misc/mkdtemp.c", "nptl/unwind.c", "posix/spawn.c",
+        "posix/spawn_faction_addclose.c", "posix/spawn_faction_adddup2.c",
+        "posix/spawn_faction_destroy.c", "posix/spawn_valid_fd.c", "posix/waitpid.c",
+        "setjmp/longjmp.c", "setjmp/sigjmp.c", "stdio-common/_itoa.c", "stdio-common/getline.c",
+        "stdio-common/printf-parse.h", "stdio-common/reg-printf.c",
+        "stdio-common/vfprintf-process-arg.c", "stdlib/mul_n.c", "stdlib/strtod_l.c",
+        "stdlib/strtof_l.c", "stdlib/strtold_l.c", "stdlib/strtoul_l.c", "string/strndup.c",
+        "string/strpbrk.c", "string/strsep.c", "string/strtok_r.c", "sysdeps/aarch64/dl-trampoline.S",
+        "sysdeps/aarch64/tlsdesc.c", "sysdeps/nptl/jmp-unwind.c", "sysdeps/unix/bsd/tcsetpgrp.c",
+        "sysdeps/unix/sysv/linux/aarch64/clone.S", "sysdeps/unix/sysv/linux/aarch64/clone3.S",
+        "sysdeps/unix/sysv/linux/aarch64/ioctl.S", "sysdeps/unix/sysv/linux/aarch64/syscall.S",
+        "sysdeps/unix/sysv/linux/lstat64.c", "sysdeps/unix/sysv/linux/opendir.c",
+        "sysdeps/unix/sysv/linux/rewinddir.c", "sysdeps/unix/sysv/linux/stat64.c",
+        "time/lc-time-cleanup.c", "time/localtime.c", "wcsmbs/wcsnlen.c",
+    )
+}
+
+GLIBC_SINGLE_NOTICES = ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -732,7 +757,7 @@ def patch_names(series, count):
     return names
 
 
-def patched_glibc_files(originals, notices, patches):
+def patched_files(originals, notices, patches, *, prefix, directory=""):
     changed = {}
     with TemporaryDirectory() as folder:
         root = Path(folder).resolve()
@@ -740,9 +765,9 @@ def patched_glibc_files(originals, notices, patches):
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         targets = {}
         for name, contents in originals.items():
-            relative = name.removeprefix("glibc-2.39/")
-            if relative == name or not comparison_path(relative):
-                raise ValueError("Invalid glibc comparison path")
+            relative = directory + name.removeprefix(prefix)
+            if not name.startswith(prefix) or not comparison_path(relative):
+                raise ValueError("Invalid source comparison path")
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(contents)
@@ -754,13 +779,27 @@ def patched_glibc_files(originals, notices, patches):
         for relative, name in targets.items():
             target = root / relative
             if not target.is_file() or target.resolve() != target:
-                raise ValueError("Unexpected glibc patch output")
+                raise ValueError("Unexpected source patch output")
             data = target.read_bytes()
             if data != originals[name]:
                 if not data.startswith(notices[name]):
-                    raise ValueError("Ubuntu patch changed a glibc notice")
+                    raise ValueError("Ubuntu patch changed a source notice")
                 changed[relative] = digest(data)
     return changed
+
+
+GCC_UNWIND = "gcc-13.3.0/libgcc/unwind-generic.h"
+PATCHED_UNWIND_SHA256 = "108a84e58e7212d5e66cc9b4c5df894fa2c055d7b03f2a73f536792df9e803ae"
+
+
+def verify_gcc_patch(originals, notices, debian):
+    if debian is None or set(originals) != {GCC_UNWIND}:
+        raise ValueError("Incomplete Ubuntu GCC comparison inputs")
+    path = "debian/patches/cross-fixes.diff"
+    patch = notice_files(debian, {path})[path]
+    changed = patched_files(originals, notices, [patch], prefix="gcc-13.3.0/", directory="src/")
+    if changed != {"src/libgcc/unwind-generic.h": PATCHED_UNWIND_SHA256}:
+        raise ValueError("Review the Ubuntu GCC unwinding header patch")
 
 
 def verify_glibc_patches(originals, notices, debian, machine):
@@ -772,18 +811,85 @@ def verify_glibc_patches(originals, notices, debian, machine):
     names = patch_names(notice_files(debian, {series})[series], count)
     paths = ["debian/patches/" + name for name in names]
     files = notice_files(debian, paths)
-    changed = patched_glibc_files(originals, notices, (files[path] for path in paths))
+    changed = patched_files(originals, notices, (files[path] for path in paths), prefix="glibc-2.39/")
     if digest(json.dumps(changed, sort_keys=True).encode()) != expected:
         raise ValueError("Review the Ubuntu glibc patch results")
 
 
-def source_notices(package, name, data, objects, machine, originals):
+SYSCALL_BRANCHES = {
+    "chdir": 49, "dup": 23, "execve": 221, "fchdir": 50, "getpgid": 155, "kill": 129, "madvise": 233,
+    "mprotect": 226, "munmap": 215, "pipe2": 59, "sched_getp": 121, "sched_gets": 120,
+    "sched_primax": 125, "sched_primin": 126, "sched_setp": 118, "sched_sets": 119, "sched_yield": 124,
+    "setpgid": 154, "setsid": 157, "sysinfo": 179, "uname": 160,
+}
+SYSCALL_LISTS = ("glibc-2.39/sysdeps/unix/syscalls.list", "glibc-2.39/sysdeps/unix/sysv/linux/syscalls.list")
+
+
+def check_additional_members(records, machine):
+    libc = {Path(path).stem + ".o" for path in ADDITIONAL_SOURCES} - {"printf-parse.o", "vfprintf-process-arg.o"}
+    libc.update(name + ".o" for name in SYSCALL_BRANCHES)
+    expected = {
+        "EM_X86_64": {("libc.a", "unwind.o")},
+        "EM_AARCH64": {("libc.a", member) for member in libc} | {("libgcc_eh.a", "unwind-c.o")},
+    }[machine]
+    observed = {(r["lib"], r["member"]) for r in records if r["member"] in libc or r["member"] == "unwind-c.o"}
+    if observed != expected:
+        raise ValueError("Unexpected additional branch members")
+
+
+def check_syscall_branches(records, executable):
+    wrappers = defaultdict(list)
+    members = {name + ".o" for name in SYSCALL_BRANCHES}
+    for row in records:
+        if row["member"] in members:
+            wrappers[row["member"][:-2]].append(row)
+    for name, number in SYSCALL_BRANCHES.items():
+        rows = wrappers[name]
+        if (len(rows) != 2 or len({r["name"] for r in rows}) != 2
+                or len({(r["offset"], r["address"]) for r in rows}) != 1):
+            raise ValueError("Missing syscall wrapper alias")
+        prefix = struct.pack("<6I", 0xd503201f, 0xd2800008 | number << 5, 0xd4000001,
+                             0xb13ffc1f, 0x54000042, 0xd65f03c0)
+        for row in rows:
+            offset = row["offset"]
+            if (offset < 0 or offset + 28 > len(executable) or row["lib"] != "libc.a"
+                    or row["size"] != 28 or len(row["relocs"]) != 1
+                    or row["relocs"][0][:3] != [24, 282, "__syscall_error"]
+                    or executable[offset:offset + 24] != prefix):
+                raise ValueError("Unexpected ARM64 syscall wrapper")
+
+
+def check_syscall_names(files, records):
+    names = {}
+    for path in SYSCALL_LISTS:
+        seen = set()
+        for line in files[path].decode().splitlines():
+            fields = line.split()
+            if fields and fields[0] in SYSCALL_BRANCHES:
+                if fields[0] in seen or len(fields) != 6 or fields[4] == fields[5]:
+                    raise ValueError("Invalid syscall list entry")
+                seen.add(fields[0])
+                names[fields[0]] = set(fields[4:])
+    observed = defaultdict(set)
+    for row in records:
+        if row["lib"] == "libc.a" and row["member"][:-2] in SYSCALL_BRANCHES:
+            observed[row["member"][:-2]].add(row["name"])
+    if set(names) != SYSCALL_BRANCHES.keys() or names != observed:
+        raise ValueError("Unexpected ARM64 syscall names")
+
+
+def source_notices(package, name, data, objects, machine, originals, branches):
     if name.endswith(".debian.tar.xz"):
         text = notice_files(data, {"debian/copyright"})["debian/copyright"]
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
-        files = notice_files(data, GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR})
+        paths = GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | licenses | {PLURAL_GRAMMAR}
+        files = notice_files(data, paths | set(SYSCALL_LISTS))
+        if machine == "EM_AARCH64":
+            check_syscall_names(files, branches)
+        for path in SYSCALL_LISTS:
+            del files[path]
         originals.update(files)
         tables = locale_tables(files["glibc-2.39/iconv/gconv_builtin.h"], files["glibc-2.39/locale/categories.def"])
         tables["nss_database_name_array"] = ("nss_database.o", nss_names(
@@ -801,6 +907,7 @@ def source_notices(package, name, data, objects, machine, originals):
         nested = "gcc-13-13.3.0/gcc-13.3.0.tar.xz"
         gcc = notice_files(data, {nested})[nested]
         files = notice_files(gcc, GCC_RUNTIME_SOURCES | SOFT_FP_SOURCES | {"gcc-13.3.0/COPYING3", "gcc-13.3.0/COPYING.RUNTIME"})
+        originals[GCC_UNWIND] = files[GCC_UNWIND]
         for path in GCC_RUNTIME_SOURCES:
             files[path] = libgcc_notice(files[path])
         for path in SOFT_FP_SOURCES:
@@ -905,7 +1012,7 @@ def verify_string_assembly(payload, matches):
             check_string_code(stem, symbol, code, matches)
 
 
-def source_payloads(spec, inputs, snapshot, objects, matches):
+def source_payloads(spec, inputs, snapshot, objects, matches, branches):
     parser = None
     notices = {}
     records = {}
@@ -927,9 +1034,9 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
                 raise ValueError(f"Unexpected source payload size for {name}")
             if spec["machine"] == "EM_AARCH64" and name == "glibc_2.39.orig.tar.xz":
                 verify_string_assembly(payload, matches)
-            if package == "glibc" and name.endswith(".debian.tar.xz"):
+            if name.endswith(".debian.tar.xz"):
                 debian = payload
-            texts = source_notices(package, name, payload, objects, spec["machine"], originals)
+            texts = source_notices(package, name, payload, objects, spec["machine"], originals, branches)
             if PLURAL_GRAMMAR in texts:
                 grammar = texts[PLURAL_GRAMMAR]
                 header = plural_parser(grammar, objects)
@@ -945,12 +1052,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 269:
+            if debian is None or len(originals) != 316:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
+        elif package == "gcc-13":
+            verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 296 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 346 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

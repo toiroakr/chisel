@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("audit", Path(__file__).with_name("observe-manyan-linux-runtime.py"))
@@ -9,7 +10,6 @@ spec.loader.exec_module(audit)
 
 class DataTests(unittest.TestCase):
     def test_zstd_reads_the_complete_package_from_a_seekable_input(self):
-        from unittest.mock import patch
         payload = bytes(range(256)) * 2048
 
         def decompress(command, *, stdin, timeout):
@@ -35,11 +35,40 @@ class DataTests(unittest.TestCase):
         other = patch.replace(b"sample.c", b"other.c")
         second = patch.replace(b"int b;", b"int c;").replace(b"int a;", b"int b;")
         expected = {"net/sample.c": audit.digest(first + b"int c;\n")}
-        self.assertEqual(audit.patched_glibc_files(files, notices, [patch, other, second]), expected)
+
+        def replay(diffs):
+            return audit.patched_files(files, notices, diffs, prefix="glibc-2.39/")
+
+        self.assertEqual(replay([patch, other, second]), expected)
         with self.assertRaisesRegex(ValueError, "notice"):
-            audit.patched_glibc_files(files, notices, [patch.replace(b" /* B */", b"-/* B */\n+/* C */")])
+            replay([patch.replace(b" /* B */", b"-/* B */\n+/* C */")])
         with self.assertRaises(audit.subprocess.CalledProcessError):
-            audit.patched_glibc_files(files, notices, [second, patch])
+            replay([second, patch])
+
+    def test_gcc_patch_checks_the_exact_header_and_notice(self):
+        name = "gcc-13.3.0/libgcc/unwind-generic.h"
+        notice = b"/* Copyright and exception */"
+        original = notice + b"\nint a;\n"
+        expected = audit.digest(notice + b"\nint b;\n")
+        change = (b"--- a/src/libgcc/unwind-generic.h\n+++ b/src/libgcc/unwind-generic.h\n"
+                  b"@@ -1,2 +1,2 @@\n /* Copyright and exception */\n-int a;\n+int b;\n")
+
+        def replay(diff):
+            with patch.object(audit, "notice_files", return_value={"debian/patches/cross-fixes.diff": diff}):
+                audit.verify_gcc_patch({name: original}, {name: notice}, b"package")
+
+        with patch.object(audit, "PATCHED_UNWIND_SHA256", expected):
+            replay(change)
+            with self.assertRaisesRegex(ValueError, "notice"):
+                replay(change.replace(b" /* Copyright and exception */", b"-/* Copyright and exception */\n+/* Other */"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                replay(change.replace(b"int b;", b"int c;"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                replay(change.replace(b"unwind-generic.h", b"another-header.h"))
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                audit.verify_gcc_patch({}, {name: notice}, b"package")
+            with self.assertRaisesRegex(ValueError, "GCC"):
+                audit.verify_gcc_patch({name: original}, {name: notice}, None)
 
     def test_glibc_patch_series_is_complete_and_unique(self):
         self.assertEqual(audit.patch_names(b"# notes\n\nfoo.patch\nsub/ug_CN@latin.diff\n", 2),
@@ -47,6 +76,50 @@ class DataTests(unittest.TestCase):
         for series in (b"foo.patch", b"a\na", b"../a\nb", b"a -p0\nb", b"/a\nb"):
             with self.subTest(series=series), self.assertRaises(ValueError):
                 audit.patch_names(series, 2)
+
+    def test_thread_and_exception_unwind_members_are_distinct(self):
+        rows = [{"lib": "libc.a", "member": "unwind.o"}]
+        audit.check_additional_members(rows, "EM_X86_64")
+        self.assertEqual(len(audit.ADDITIONAL_SOURCES), 47)
+        for path in ("unwind-c.c", "unwind-generic.h", "unwind-pe.h"):
+            self.assertIn("gcc-13.3.0/libgcc/" + path, audit.GCC_RUNTIME_SOURCES)
+        names = {Path(p).stem for p in audit.ADDITIONAL_SOURCES} - {"printf-parse", "vfprintf-process-arg"}
+        self.assertEqual(len(names), 45)
+        arm = [{"lib": "libc.a", "member": n + ".o"} for n in names | audit.SYSCALL_BRANCHES.keys()]
+        unwind = {"lib": "libgcc_eh.a", "member": "unwind-c.o"}
+        audit.check_additional_members([*arm, unwind], "EM_AARCH64")
+        for bad in (arm, [*arm, dict(unwind, lib="libc.a")], [*arm[1:], unwind]):
+            with self.assertRaisesRegex(ValueError, "branch members"):
+                audit.check_additional_members(bad, "EM_AARCH64")
+        with self.assertRaisesRegex(ValueError, "branch members"):
+            audit.check_additional_members([*rows, unwind], "EM_X86_64")
+
+    def test_arm64_syscall_wrappers_check_both_aliases_and_error_branch(self):
+        self.assertEqual(len(audit.SYSCALL_BRANCHES), 21)
+        code = bytes.fromhex("1f2003d5 280680d2 010000d4 1ffc3fb1 42000054 c0035fd6 00000014")
+        entry = {"lib": "libc.a", "member": "chdir.o", "size": 28, "offset": 0, "address": 1024,
+                 "relocs": [[24, 282, "__syscall_error", 2048]]}
+        first = dict(entry, name="chdir")
+        second = dict(entry, name="__chdir")
+        with patch.object(audit, "SYSCALL_BRANCHES", {"chdir": 49}):
+            audit.check_syscall_branches([first, second], code)
+            for bad in ([], [first], [dict(second, offset=4)], [dict(second, address=1032)],
+                        [dict(second, size=24)], [dict(second, relocs=[[24, 282, "other", 2048]])]):
+                with self.assertRaises(ValueError):
+                    audit.check_syscall_branches([first, *bad], code)
+            for bad_code in (code[:24], code[:4] + b"X" + code[5:]):
+                with self.assertRaisesRegex(ValueError, "syscall wrapper"):
+                    audit.check_syscall_branches([first, second], bad_code)
+
+    def test_syscall_names_are_checked_against_the_linux_override(self):
+        unix, linux = audit.SYSCALL_LISTS
+        files = {unix: b"sample - sample i:i __old old", linux: b"sample - sample i:i __new new"}
+        rows = [{"lib": "libc.a", "member": "sample.o", "name": n} for n in ("__new", "new")]
+        with patch.object(audit, "SYSCALL_BRANCHES", {"sample": 1}):
+            audit.check_syscall_names(files, rows)
+            for data in (b"", files[linux] + b" extra", files[linux] + b"\n" + files[linux]):
+                with self.assertRaisesRegex(ValueError, "syscall"):
+                    audit.check_syscall_names({unix: files[unix], linux: data}, rows)
 
     def test_branch_notices_require_the_matching_libc_members_on_each_target(self):
         self.assertEqual(len(audit.BRANCH_NOTICES), 53)
@@ -306,7 +379,6 @@ class DataTests(unittest.TestCase):
                 audit.check_plural_tables(altered, rows)
 
     def test_unreviewed_grammar_never_reaches_bison(self):
-        from unittest.mock import patch
         with patch.object(audit.subprocess, "run") as generate:
             with self.assertRaisesRegex(ValueError, "grammar"):
                 audit.plural_parser(b"%{\n/* untrusted */", [])
