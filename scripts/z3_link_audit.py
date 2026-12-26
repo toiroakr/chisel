@@ -1130,40 +1130,122 @@ def verify_runtime_data(sections, expected):
 RYU_HEADER_SHA256 = "b68007164e979c0cca68b19f52057065b412395d819c9900810e1729f1991726"
 
 
-def match_ryu_data(binary, sections, root):
-    source = "libcxx/src/include/ryu/d2fixed_full_table.h"
+def decimal_source(root, source, expected):
     path = root / source
     if not path.resolve().is_relative_to(root.resolve()):
-        raise RuntimeError("Ryu table header outside Zig library")
+        raise RuntimeError("Decimal table source outside Zig library")
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != RYU_HEADER_SHA256:
-        raise RuntimeError("Unexpected Ryu table header")
-    header = raw.decode("ascii")
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise RuntimeError("Unexpected decimal table source: " + source)
+    return raw
+
+
+def ryu_table(binary, sections, header, member, name, bits, count, label):
+    pattern = rf"(?:inline|static) constexpr uint{bits}_t {name}\[[^\n]+? = \{{([\d\s,u{{}}]+)\}};"
+    bodies = re.findall(pattern, header)
+    if len(bodies) != 1:
+        raise RuntimeError("Missing or ambiguous Ryu table: " + name)
+    numbers = re.findall(r"\d+", bodies[0])
+    if len(numbers) != count:
+        raise RuntimeError("Unexpected Ryu table size: " + name)
+    data = b"".join(int(n).to_bytes(bits // 8, "little") for n in numbers)
+    matches = [row for row in sections if row["member"] == f"c++:{member}.obj"
+               and row["section"] == ".rdata$" + label]
+    if len(matches) != 1:
+        raise RuntimeError("Missing or ambiguous Ryu section: " + name)
+    row = matches[0]
+    offset = row["offset"]
+    if (row["labels"] != [[row["rva"], label]] or row["bytes"] != len(data) or
+            offset is None or offset < 0 or binary[offset:offset + len(data)] != data or
+            row["sha256"] != hashlib.sha256(data).hexdigest()):
+        raise RuntimeError("Ryu section differs from source: " + name)
+    return {"name": name, **{key: row[key] for key in ("rva", "offset", "bytes", "sha256")}}
+
+
+def match_ryu_data(binary, sections, root):
+    source = "libcxx/src/include/ryu/d2fixed_full_table.h"
+    header = decimal_source(root, source, RYU_HEADER_SHA256).decode("ascii")
     tables = []
     for name, bits, count in (("__POW10_OFFSET", 16, 64), ("__POW10_SPLIT", 64, 1224 * 3),
                               ("__POW10_OFFSET_2", 16, 69), ("__MIN_BLOCK_2", 8, 69),
                               ("__POW10_SPLIT_2", 64, 3133 * 3)):
-        pattern = rf"inline constexpr uint{bits}_t {name}\[[^\n]+ = \{{([\d\s,u{{}}]+)\}};"
-        bodies = re.findall(pattern, header)
-        if len(bodies) != 1:
-            raise RuntimeError("Missing or ambiguous Ryu table: " + name)
-        numbers = re.findall(r"\d+", bodies[0])
-        if len(numbers) != count:
-            raise RuntimeError("Unexpected Ryu table size: " + name)
-        data = b"".join(int(n).to_bytes(bits // 8, "little") for n in numbers)
-        label = f"_ZNSt3__1{len(name)}{name}E"
-        matches = [row for row in sections if row["member"] == "c++:d2fixed.obj"
-                   and row["section"] == ".rdata$" + label]
-        if len(matches) != 1:
-            raise RuntimeError("Missing or ambiguous Ryu section: " + name)
-        row = matches[0]
-        offset = row["offset"]
-        if (row["labels"] != [[row["rva"], label]] or row["bytes"] != len(data) or
-                offset is None or offset < 0 or binary[offset:offset + len(data)] != data or
-                row["sha256"] != hashlib.sha256(data).hexdigest()):
-            raise RuntimeError("Ryu section differs from header: " + name)
-        tables.append({"name": name, **{key: row[key] for key in ("rva", "offset", "bytes", "sha256")}})
+        tables.append(ryu_table(binary, sections, header, "d2fixed", name, bits, count,
+                                f"_ZNSt3__1{len(name)}{name}E"))
     return {"source": source, "sourceSha256": RYU_HEADER_SHA256, "tables": tables}
+
+
+DETAILED_LABEL = "_ZN24__llvm_libc_common_utils8internalL22DETAILED_POWERS_OF_TENE"
+NEXT_LABEL = "_ZN24__llvm_libc_common_utils8internalL13POWERS_OF_TWOE"
+
+
+def detailed_powers():
+    result = bytearray()
+    for exponent in range(-348, 348):
+        numerator = 10 ** max(exponent, 0)
+        denominator = 10 ** max(-exponent, 0)
+        shift = 128 - numerator.bit_length() + (denominator - 1).bit_length()
+        value = (numerator << max(shift, 0)) // (denominator << max(-shift, 0))
+        result.extend(value.to_bytes(16, "little"))
+    return bytes(result)
+
+
+def match_detailed_powers(binary, sections, raw):
+    pairs = re.findall(rb"\{(0x[0-9A-F]+), (0x[0-9A-F]+)\}, // 1e(-?\d+)", raw)
+    data = detailed_powers()
+    if ([int(exp) for _, _, exp in pairs] != list(range(-348, 348)) or
+            b"".join(struct.pack("<QQ", int(lo, 16), int(hi, 16)) for lo, hi, _ in pairs) != data):
+        raise RuntimeError("Detailed powers differ from normalized 128-bit mantissas")
+    matches = [row for row in sections if row["member"] == "c++:charconv.obj" and row["section"] == ".rdata"]
+    if len(matches) != 1:
+        raise RuntimeError("Missing or ambiguous charconv data")
+    row = matches[0]
+    start = row["offset"]
+    labels = row["labels"]
+    if (start is None or start < 0 or len(labels) < 2 or labels[0][1] != DETAILED_LABEL or
+            labels[1] != [labels[0][0] + len(data), NEXT_LABEL] or
+            hashlib.sha256(binary[start:start + row["bytes"]]).hexdigest() != row["sha256"]):
+        raise RuntimeError("Unexpected charconv data section")
+    rva = labels[0][0]
+    offset = start + rva - row["rva"]
+    if (offset < start or offset + len(data) > start + row["bytes"] or
+            binary[offset:offset + len(data)] != data):
+        raise RuntimeError("Detailed powers differ from charconv bytes")
+    return {"name": "DETAILED_POWERS_OF_TEN", "rva": rva, "offset": offset,
+            "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def match_decimal_tables(binary, sections, root, sources):
+    header = "libcxx/src/include/ryu/d2s_full_table.h"
+    detailed = "libcxx/libc/src/__support/detailed_powers_of_ten.h"
+    double, single = "libcxx/src/ryu/d2s.cpp", "libcxx/src/ryu/f2s.cpp"
+    pins = {
+        header: "50206d8a5d1d9f05f0041a79f450490e88251961dd8c0df93106cbf67f4fae96",
+        detailed: "56a424bbf240418011f27658f52503874e89b7853231e76435c5084227da1b75",
+        double: sources[double]["sha256"],
+        single: sources[single]["sha256"],
+    }
+    inputs = {source: decimal_source(root, source, pin) for source, pin in pins.items()}
+    results = []
+
+    def table(source, member, name, bits, count, prefix=None):
+        label = f"{prefix}{len(name)}{name}" if prefix else f"_ZNSt3__1{len(name)}{name}E"
+        row = ryu_table(binary, sections, inputs[source].decode(), member, name, bits, count, label)
+        results.append({"source": source, "sourceSha256": pins[source], **row})
+
+    table(header, "d2s", "__DOUBLE_POW5_INV_SPLIT", 64, 292 * 2)
+    table(header, "d2s", "__DOUBLE_POW5_SPLIT", 64, 326 * 2)
+    results.append({"source": detailed, "sourceSha256": pins[detailed],
+                    **match_detailed_powers(binary, sections, inputs[detailed])})
+    function = "_ZZNSt3__110__to_charsB8ne200100EPcS0_NS_21__floating_decimal_"
+    double_prefix = function + "64ENS_12chars_formatEdE"
+    single_prefix = function + "32ENS_12chars_formatEjjE"
+    table(double, "d2s", "_Adjustment", 8, 309, double_prefix)
+    table(double, "d2s", "_Max_shifted_mantissa", 64, 23, double_prefix)
+    table(single, "f2s", "_Adjustment", 8, 39, single_prefix)
+    table(single, "f2s", "_Max_shifted_mantissa", 32, 11, single_prefix)
+    table(single, "f2s", "__FLOAT_POW5_INV_SPLIT", 64, 31)
+    table(single, "f2s", "__FLOAT_POW5_SPLIT", 64, 47)
+    return results
 
 
 GRAPH_PINS = {
@@ -1331,6 +1413,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         references["x64HalfSites"] = x64_half_sites(binary, data, sections, obj)
     additional_data = {
         "libcxxRyuData": match_ryu_data(binary, data, root),
+        "libcxxDecimalTables": match_decimal_tables(binary, data, root, pins["sources"]),
         "mathErrors": match_math_errors(binary, data, root, pins["sources"], mapped),
         "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"], mapped, arch),
     }
