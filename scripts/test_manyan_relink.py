@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -146,6 +147,65 @@ class RelinkTests(unittest.TestCase):
             relink.checked_text(rows, {"extra": (14, 4)})
         with self.assertRaises(ValueError):
             relink.checked_text(rows + [{"address": 11, "bytes": 1}], {})
+
+    def prepare_replay(self):
+        names = ["manyan.c", "manyan-std.c", "manyan.h", "manyan-std.h", "LICENSE"]
+        for name in names + self.inputs[:2]:
+            (self.work / name).write_bytes(name.encode())
+
+        def hashes(files):
+            return {name: hashlib.sha256(name.encode()).hexdigest() for name in files}
+
+        return hashes(names), hashes(self.inputs[:2])
+
+    def replay(self, sources, objects, data=b"exe", save=True):
+        def link(command, cwd, env, check):
+            self.assertEqual(command, ["cc", "manyan.c.o", "manyan-std.c.o", "-lm", "-o", "manyan"])
+            self.assertTrue(check)
+            self.assertEqual({p.name: p.read_bytes() for p in cwd.iterdir()},
+                             {name: name.encode() for name in objects})
+            (cwd / "manyan").write_bytes(data)
+
+        output = self.work / "saved" if save else None
+        with patch.object(relink.subprocess, "run", side_effect=link):
+            return relink.replay_objects(self.work, sources, objects, ["cc"], {},
+                                         hashlib.sha256(b"exe").hexdigest(), output)
+
+    def test_replay_links_only_the_two_objects_and_can_save_seven_verified_files(self):
+        sources, objects = self.prepare_replay()
+        saved = self.work / "saved"
+        self.assertEqual(self.replay(sources, objects, save=False), hashlib.sha256(b"exe").hexdigest())
+        self.assertFalse(saved.exists())
+        self.replay(sources, objects)
+        self.assertEqual({p.name: p.read_bytes() for p in saved.iterdir()},
+                         {name: name.encode() for name in sources | objects})
+        with self.assertRaises(FileExistsError):
+            self.replay(sources, objects)
+
+    def test_replay_rejects_changed_or_unexpected_inputs_before_linking(self):
+        sources, objects = self.prepare_replay()
+        with patch.object(relink.subprocess, "run") as run:
+            for altered, compiled in [(sources | {"LICENSE": ""}, objects), (sources, {}),
+                                      (sources, objects | {"manyan.c.o": ""}),
+                                      (sources | {"../extra": ""}, objects)]:
+                with self.assertRaises(ValueError):
+                    relink.replay_objects(self.work, altered, compiled, [], {}, "", self.work / "saved")
+            src = self.work / "manyan.c"
+            src.rename(self.work / "alias")
+            src.symlink_to("alias")
+            with self.assertRaises(ValueError):
+                relink.replay_objects(self.work, sources, objects, [], {}, "", self.work / "saved")
+            run.assert_not_called()
+        self.assertFalse((self.work / "saved").exists())
+
+    def test_replay_rejects_a_mismatch_and_never_follows_an_output_symlink(self):
+        sources, objects = self.prepare_replay()
+        with self.assertRaisesRegex(ValueError, "Rebuilt"):
+            self.replay(sources, objects, b"modified")
+        (self.work / "saved").symlink_to(self.root)
+        with self.assertRaises(FileExistsError):
+            self.replay(sources, objects)
+        self.assertFalse((self.root / "manyan.c.o").exists())
 
     def test_only_the_exact_executable_matches(self):
         executable = self.work / "manyan"

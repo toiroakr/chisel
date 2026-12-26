@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 TRIPLETS = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
 C_FILES = ("manyan.c", "manyan-std.c")
+SOURCE_FILES = {*C_FILES, "manyan.h", "manyan-std.h", "LICENSE"}
 SOURCE = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
 ARCHIVES = {"libc.a", "libm-2.39.a", "libgcc.a", "libgcc_eh.a"}
 
@@ -35,7 +36,7 @@ def toolchain(arch, index, runtime):
 
 def verified_sources(work, builder):
     manifest = builder["MANIFEST"]
-    if manifest["sourceCommit"] != SOURCE or set(manifest["sources"]) != {*C_FILES, "manyan.h", "manyan-std.h", "LICENSE"}:
+    if manifest["sourceCommit"] != SOURCE or set(manifest["sources"]) != SOURCE_FILES:
         raise ValueError("Unexpected Manyan sources")
     for name, sha in manifest["sources"].items():
         (work / name).write_bytes(builder["fetch_source"](SOURCE, name, sha))
@@ -267,7 +268,34 @@ def compare(path, expected):
     return actual
 
 
-def relink(arch, inputs, snapshot, index):
+def replay_objects(work, sources, objects, driver, env, expected, save):
+    names = [src + ".o" for src in C_FILES]
+    if set(sources) != SOURCE_FILES or set(objects) != set(names):
+        raise ValueError("Unexpected relink inventory")
+    verified = {}
+    for name, sha in (sources | objects).items():
+        path = work / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular file: {name}")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError(f"Changed relink input: {name}")
+        verified[name] = data
+    with TemporaryDirectory() as tmp:
+        clean = Path(tmp)
+        for name in names:
+            (clean / name).write_bytes(verified[name])
+        subprocess.run([*driver, *names, "-lm", "-o", "manyan"], cwd=clean, env=env, check=True)
+        digest = compare(clean / "manyan", expected)
+    if save is not None:
+        save.mkdir(mode=0o700)
+        for name, data in verified.items():
+            with (save / name).open("xb") as stream:
+                stream.write(data)
+    return digest
+
+
+def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
     scripts = Path(__file__).resolve().parent
     observer = runpy.run_path(str(scripts / "observe-manyan-linux-runtime.py"))
     spec = observer["PINS"][arch]
@@ -310,10 +338,12 @@ def relink(arch, inputs, snapshot, index):
         loaded = link_inputs(table, work, root, arch)
         selected = selected_members(table, trace, loaded, work, observer["ar_members"])
         text = linked_text(table, work, selected, observer["ar_members"])
-        return {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
+        report = {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
                 "selectedMembers": selected,
                 "linkedText": text,
                 "matchingObjects": matching_objects(arch, work, selected, text, observer["ar_members"]),
                 "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
                                                      text=True).strip()}
+        report["objectOnlySha256"] = replay_objects(work, sources, objects, driver, env, digest, save_relink_inputs)
+        return report

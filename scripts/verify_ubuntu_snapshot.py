@@ -91,7 +91,9 @@ def compare(report, inputs, arch, binaries, sources):
     return {"packages": debs, "descriptors": descriptors}
 
 
-def verify(arch, inputs, report, relink_output=None):
+def verify(arch, inputs, report, relink_output=None, save_relink_inputs=None):
+    if save_relink_inputs is not None and relink_output is None:
+        raise ValueError("--save-relink-inputs requires --relink")
     snapshot, digest = RELEASES[arch]
     if report["snapshot"] != snapshot:
         raise ValueError("Wrong snapshot")
@@ -104,8 +106,9 @@ def verify(arch, inputs, report, relink_output=None):
     verified = compare(report, inputs, arch, *indexes)
     if relink_output is not None:
         from manyan_relink import relink
-        evidence = relink(arch, inputs, snapshot, indexes[0])
-        relink_output.write_text(json.dumps(evidence, indent=2) + "\n")
+        evidence = relink(arch, inputs, snapshot, indexes[0], save_relink_inputs)
+        with relink_output.open("x" if save_relink_inputs is not None else "w") as stream:
+            stream.write(json.dumps(evidence, indent=2) + "\n")
     return {"signer": SIGNER, "snapshot": snapshot, "inReleaseSha256": digest, "indexes": entries, **verified}
 
 
@@ -115,5 +118,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("observation", type=Path)
     parser.add_argument("--relink", type=Path)
+    parser.add_argument("--save-relink-inputs", type=Path)
     args = parser.parse_args()
-    print(json.dumps(verify(args.architecture, args.directory, json.loads(args.observation.read_bytes()), args.relink), indent=2))
+    print(json.dumps(verify(args.architecture, args.directory, json.loads(args.observation.read_bytes()),
+                            args.relink, args.save_relink_inputs), indent=2))

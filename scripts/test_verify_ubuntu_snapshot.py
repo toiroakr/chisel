@@ -9,6 +9,10 @@ import verify_ubuntu_snapshot as archive
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_saving_relink_inputs_requires_a_relink_report(self):
+        with self.assertRaisesRegex(ValueError, "requires --relink"):
+            archive.verify("amd64", self.root, {}, save_relink_inputs=self.root / "saved")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
