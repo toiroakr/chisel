@@ -1,5 +1,6 @@
 """Read-only, pinned Manyan 0.33.2 upstream WASM reproduction observation."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -12,6 +13,8 @@ import tempfile
 
 REVISION = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
 SDK_REVISION = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
+LLVM_REVISION = "84ba7b37f02df5a5567e31a1bcfa0f607e578f12"
+LLVM_HEADER_DIGEST = "98244dcbf54fd71dbd53472073bdb99793c530f2870756c1fe0862080cd5d203"
 UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563ae701176b9964d16")
 SDK = Path("/emsdk/upstream/emscripten")
 IMAGE = "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f"
@@ -179,6 +182,31 @@ def compiler_args(variant, map_path):
     return [*args, "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"]
 
 
+def verify_llvm_headers(work, rows):
+    prefix = "/emsdk/upstream/lib/clang/24/include/"
+    pins = {}
+    for row in rows:
+        if not row["path"].startswith(prefix):
+            continue
+        name = row["path"][len(prefix):]
+        if not re.fullmatch(r"[a-zA-Z0-9_]+\.h", name) or name in pins:
+            raise ValueError("Invalid Clang resource header name")
+        pins[name] = row["size"], row["sha256"]
+    encoded = json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()
+    if len(pins) != 19 or hashlib.sha256(encoded).hexdigest() != LLVM_HEADER_DIGEST:
+        raise ValueError("Unexpected Clang resource header inventory")
+
+    directory = work / "llvm-headers"
+    directory.mkdir()
+    base = f"https://raw.githubusercontent.com/llvm/llvm-project/{LLVM_REVISION}/clang/lib/Headers/"
+
+    def fetch(name):
+        download(base + name, directory / name, pins[name])
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(fetch, sorted(pins)))
+
+
 def verify_attribution(work, evidence):
     repo = Path(__file__).resolve().parents[1]
     archive = work / "emscripten.tar.gz"
@@ -196,6 +224,9 @@ def verify_attribution(work, evidence):
         download(f"https://codeload.github.com/emscripten-core/emscripten/tar.gz/{SDK_REVISION}",
                  archive, UPSTREAM_ARCHIVE, stderr=log)
         subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=300, check=True)
+        headers = json.loads((repo / "docs/audit/manyan-wasm-observed-headers.json").read_bytes())
+        verify_llvm_headers(work, headers)
+        log.write(f"Verified 19 Clang resource headers at {LLVM_REVISION} ({LLVM_HEADER_DIGEST})\n".encode())
 
 
 def observe(variant, evidence):

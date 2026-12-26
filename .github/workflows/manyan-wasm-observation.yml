@@ -32,8 +32,8 @@ concurrency:
 jobs:
   observe:
     runs-on: ubuntu-latest
-    # Up to twelve downloads at 130s, a 900s build and 300s audit leave ten minutes for setup and evidence.
-    timeout-minutes: 56
+    # Allow five additional batches of four concurrent LLVM downloads within the existing per-transfer limits.
+    timeout-minutes: 67
     permissions:
       contents: read
     strategy:
