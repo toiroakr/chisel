@@ -329,7 +329,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 423 original glibc files
+in a temporary directory containing only the 436 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -375,7 +375,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 469 sections cover the following sources.
+their originating payloads. The 482 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -383,6 +383,7 @@ their originating payloads. The 469 sections cover the following sources.
 - 54 glibc notices for matched function members and associated files
 - 21 glibc notices for numeric routines, headers and syscall wrappers
 - 19 glibc notices for double-precision math functions, wrappers and dispatch
+- 13 glibc notices for additional libc inputs selected in the relink
 - 53 glibc notices for the direct branch comparisons
 - 47 glibc notices for additional branch members and formatted output
 - 38 glibc notices associated with NSS and other read-only objects
@@ -772,6 +773,29 @@ objects by archive path. Each entry gives the SHA-256 of the unmodified
 ELF member extracted from the archive. Missing, duplicate and ambiguous
 entries fail the check. Selection alone does not show that a particular
 section survived or identify the source file that produced its bytes.
+
+### Additional libc inputs in the relink
+
+Both [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)
+selected the 13 `libc.a` members corresponding by basename to these
+glibc 2.39 sources. The audit preserves every leading comment through the
+last one before the first include directive.
+
+| Source | Leading comments per file |
+| --- | ---: |
+| `inet/inet_net.c` | 2 |
+| `resolv/ns_makecanon.c`, `resolv/ns_samename.c` | 1 |
+| `resolv/ns_name_compress.c`, `resolv/ns_name_pack.c`, `resolv/ns_name_uncompress.c`, `resolv/ns_name_unpack.c` | 1 |
+| `resolv/res_context_hostalias.c`, `resolv/res_nameinquery.c`, `resolv/res_queriesmatch.c`, `resolv/res_randomid.c` | 4 |
+| `libio/filedoalloc.c` | 3 |
+| `stdlib/atexit.c` | 1 |
+
+The six `ns_` files each credit both Internet Systems Consortium and
+Internet Software Consortium. The `filedoalloc.c` header includes a
+linking exception and a separate University of California notice.
+The `atexit.c` header includes its own linking exception. These source
+choices follow the member inventory. The selection records alone cannot
+identify every retained section or determine which exceptions apply.
 
 ### Double-precision math functions
 

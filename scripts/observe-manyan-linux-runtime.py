@@ -281,7 +281,7 @@ def correlate(spec, inputs, fetch, calls=None):
     check_additional_members(records["records"], spec["machine"])
     if spec["machine"] == "EM_AARCH64":
         check_syscall_branches(records["records"], executable)
-    check_tls_members(records["tlsRecords"], GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys())
+    check_tls_members(records["tlsRecords"], GLIBC_SINGLE_NOTICES | LEADING_COMMENTS.keys())
     if calls is not None:
         calls.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     observed = correlations(members, symbol_index, linked_sources)
@@ -625,38 +625,51 @@ GLIBC_SINGLE_NOTICES = LIBM_NOTICES | ADDITIONAL_SOURCES | BRANCH_NOTICES | NUME
 }
 
 
-NETWORK_COMMENTS = {
+LEADING_COMMENTS = {
     "glibc-2.39/inet/inet_mkadr.c": 1,
+    "glibc-2.39/inet/inet_net.c": 2,
+    "glibc-2.39/libio/filedoalloc.c": 3,
     "glibc-2.39/nss/getaddrinfo.c": 3,
     "glibc-2.39/resolv/dn_expand.c": 4,
     "glibc-2.39/resolv/dn_skipname.c": 4,
     "glibc-2.39/resolv/inet_addr.c": 4,
     "glibc-2.39/resolv/inet_pton.c": 2,
-    "glibc-2.39/resolv/nss_dns/dns-host.c": 3,
-    "glibc-2.39/resolv/res-close.c": 4,
-    "glibc-2.39/resolv/res-name-checking.c": 4,
-    "glibc-2.39/resolv/res_init.c": 4,
-    "glibc-2.39/resolv/res_mkquery.c": 4,
+    "glibc-2.39/resolv/ns_makecanon.c": 1,
+    "glibc-2.39/resolv/ns_name_compress.c": 1,
     "glibc-2.39/resolv/ns_name_ntop.c": 1,
+    "glibc-2.39/resolv/ns_name_pack.c": 1,
     "glibc-2.39/resolv/ns_name_pton.c": 1,
     "glibc-2.39/resolv/ns_name_skip.c": 1,
+    "glibc-2.39/resolv/ns_name_uncompress.c": 1,
+    "glibc-2.39/resolv/ns_name_unpack.c": 1,
+    "glibc-2.39/resolv/ns_samename.c": 1,
+    "glibc-2.39/resolv/nss_dns/dns-host.c": 3,
     "glibc-2.39/resolv/nss_dns/dns-network.c": 4,
+    "glibc-2.39/resolv/res-close.c": 4,
+    "glibc-2.39/resolv/res-name-checking.c": 4,
+    "glibc-2.39/resolv/res_context_hostalias.c": 4,
+    "glibc-2.39/resolv/res_init.c": 4,
     "glibc-2.39/resolv/res_libc.c": 2,
+    "glibc-2.39/resolv/res_mkquery.c": 4,
+    "glibc-2.39/resolv/res_nameinquery.c": 4,
+    "glibc-2.39/resolv/res_queriesmatch.c": 4,
     "glibc-2.39/resolv/res_query.c": 3,
+    "glibc-2.39/resolv/res_randomid.c": 4,
     "glibc-2.39/resolv/res_send.c": 5,
+    "glibc-2.39/stdlib/atexit.c": 1,
 }
 
 
-def network_notice(data, count):
+def leading_notice(data, count):
     offset = 0
     for _ in range(count):
         start = data.find(b"/*", offset)
         end = data.find(b"*/", start + 2)
         if start < 0 or end < 0 or data[offset:start].strip() or b"/*" in data[start + 2:end]:
-            raise ValueError("Missing glibc network notice block")
+            raise ValueError("Missing glibc notice block")
         offset = end + 2
     if not data[offset:].lstrip().startswith(b"#include ") or b"Copyright" not in data[:offset]:
-        raise ValueError("Unexpected glibc network notice boundary")
+        raise ValueError("Unexpected glibc notice boundary")
     return data[:offset]
 
 
@@ -1008,7 +1021,7 @@ def source_notices(package, name, data, objects, machine, originals, branches):
         return {package + "/debian/copyright": text}
     if name == "glibc_2.39.orig.tar.xz":
         licenses = {"glibc-2.39/COPYING", "glibc-2.39/COPYING.LIB", "glibc-2.39/LICENSES"}
-        paths = GLIBC_SINGLE_NOTICES | NETWORK_COMMENTS.keys() | FDLIBM_HEADERS.keys() | licenses | {PLURAL_GRAMMAR}
+        paths = GLIBC_SINGLE_NOTICES | LEADING_COMMENTS.keys() | FDLIBM_HEADERS.keys() | licenses | {PLURAL_GRAMMAR}
         files = notice_files(data, paths | set(SYSCALL_LISTS))
         if machine == "EM_AARCH64":
             check_syscall_names(files, branches)
@@ -1025,8 +1038,8 @@ def source_notices(package, name, data, objects, machine, originals, branches):
         check_glibc_tables(tables, objects)
         for path in FDLIBM_HEADERS:
             files[path] = fdlibm_notice(path, files[path])
-        for path, count in NETWORK_COMMENTS.items():
-            files[path] = network_notice(files[path], count)
+        for path, count in LEADING_COMMENTS.items():
+            files[path] = leading_notice(files[path], count)
         for path in GLIBC_SINGLE_NOTICES:
             files[path] = glibc_notice(files[path])
         return files
@@ -1179,14 +1192,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 423:
+            if debian is None or len(originals) != 436:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 469 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 482 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

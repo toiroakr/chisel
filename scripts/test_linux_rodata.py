@@ -314,7 +314,7 @@ class DataTests(unittest.TestCase):
                 marker = f"===== {path} =====\n".encode()
                 self.assertEqual(corpus.count(marker), 1)
                 notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
-                self.assertEqual(notice.count(b"/*"), audit.NETWORK_COMMENTS[path])
+                self.assertEqual(notice.count(b"/*"), audit.LEADING_COMMENTS[path])
                 self.assertIn(b"Internet Software Consortium", notice)
                 if name != "inet_pton":
                     self.assertIn(b"Regents of the University of California", notice)
@@ -378,7 +378,7 @@ class DataTests(unittest.TestCase):
                 audit.check_included_sources(files)
 
     def test_tls_members_need_implementation_notices_even_when_headers_have_the_same_stem(self):
-        paths = audit.GLIBC_SINGLE_NOTICES | audit.NETWORK_COMMENTS.keys()
+        paths = audit.GLIBC_SINGLE_NOTICES | audit.LEADING_COMMENTS.keys()
         rows = [{"lib": "libc.a", "member": "sysdep.o"},
                 {"lib": "libc.a", "member": "vfwprintf-internal.o"},
                 {"lib": "libm-2.39.a", "member": "w_sqrt.o"}]
@@ -396,7 +396,7 @@ class DataTests(unittest.TestCase):
                             ("res_libc", 2), ("res_query", 3), ("nss_dns/dns-network", 4)):
             with self.subTest(source=name):
                 path = f"glibc-2.39/resolv/{name}.c"
-                self.assertEqual(audit.NETWORK_COMMENTS[path], count)
+                self.assertEqual(audit.LEADING_COMMENTS[path], count)
                 marker = f"===== {path} =====\n".encode()
                 self.assertEqual(corpus.count(marker), 1)
                 notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
@@ -404,15 +404,38 @@ class DataTests(unittest.TestCase):
                 self.assertEqual(notice.count(b"*/"), count)
                 self.assertIn(b"Copyright", notice)
 
+    def test_relinked_libc_sources_preserve_second_credits_and_linking_exceptions(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        credits = {
+            "inet/inet_net.c": (2, b"Regents of the University of California"),
+            "libio/filedoalloc.c": (3, b"As a special exception", b"Regents of the University of California"),
+            "stdlib/atexit.c": (1, b"permission to link the compiled version"),
+        }
+        for stem in ("makecanon", "name_compress", "name_pack", "name_uncompress", "name_unpack", "samename"):
+            credits[f"resolv/ns_{stem}.c"] = (1, b"Internet Systems Consortium", b"Internet Software Consortium")
+        for stem in ("context_hostalias", "nameinquery", "queriesmatch", "randomid"):
+            credits[f"resolv/res_{stem}.c"] = (4, b"Regents of the University of California",
+                                               b"Digital Equipment Corporation", b"Internet Software Consortium")
+        for name, (count, *terms) in credits.items():
+            with self.subTest(name=name):
+                path = "glibc-2.39/" + name
+                marker = f"===== {path} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(notice.count(b"/*"), count)
+                self.assertEqual(audit.LEADING_COMMENTS[path], count)
+                for term in terms:
+                    self.assertIn(term, notice)
+
     def test_glibc_network_notices_retain_all_leading_comments_and_spacing(self):
         header = b"/* Copyright 1996 */\n\n/* Redistribution terms */\n/* Attribution */"
         body = b"\n\n#include <stdio.h>\n/* Not a leading comment */"
-        self.assertEqual(audit.network_notice(header + body, 3), header)
+        self.assertEqual(audit.leading_notice(header + body, 3), header)
         for invalid in (header, header + b" */" + body, header + b"\n/* extra */" + body,
                         header.replace(b"Copyright", b"Other") + body,
                         header.replace(b"*/\n/* Attribution */", b"") + body):
             with self.assertRaises(ValueError):
-                audit.network_notice(invalid, 3)
+                audit.leading_notice(invalid, 3)
 
     def test_decimal_tables_require_both_exact_copies_even_without_member_markers(self):
         members, linked = {}, {}
