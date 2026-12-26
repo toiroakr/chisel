@@ -192,18 +192,38 @@ comparison. Count all records for `symbolMatches`, distinct addresses for
 The observations use the executable's own symbol addresses. They cannot
 identify the historical build inputs or settle redistribution terms.
 
+### Additional sources for branch comparisons
+
+The supplement includes the leading comments of 53 glibc C files with
+the same stems as selected archive members. These include dynamic loader,
+NSS, threading and formatted I/O routines. The audit checks the expected
+members in `libc.a` for each architecture, including 20 shared members,
+seven specific to x64 and 26 specific to ARM64 in this comparison.
+
+| Architecture | Members | Symbol matches | Function starts | Distinct branch sites |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 27 | 51 | 45 | 107 |
+| ARM64 | 46 | 70 | 59 | 94 |
+
+To reproduce these counts, filter the records in `manyan-calls.json` by
+`lib` and `member` using the paths in `BRANCH_NOTICES` with the directory
+removed and the suffix changed to `.o`. Apply the counting rules above
+to this subset. The branch matches do not establish which source files
+or included headers the upstream build used. Both Ubuntu patch series
+change `stdio-common/vfscanf-internal.c` and preserve its leading notice.
+
 ## Ubuntu glibc patches
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 216 original glibc files
+in a temporary directory containing only the 269 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
 | Package | Target | Series entries | Files with changed bytes |
 | --- | --- | ---: | ---: |
-| 2.39-0ubuntu8.12 | x64 | 125 | 11 |
-| 2.39-0ubuntu8.13 | ARM64 | 134 | 13 |
+| 2.39-0ubuntu8.12 | x64 | 125 | 12 |
+| 2.39-0ubuntu8.13 | ARM64 | 134 | 14 |
 
 Every changed file must still begin with the complete notice extracted
 from the original file. This includes all three leading comments in
@@ -242,13 +262,14 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 243 sections cover the following sources.
+their originating payloads. The 296 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - 54 glibc notices for matched function members and associated files
 - 21 glibc notices for numeric routines, headers and syscall wrappers
+- 53 glibc notices for the direct branch comparisons
 - 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices

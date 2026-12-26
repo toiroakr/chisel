@@ -48,6 +48,22 @@ class DataTests(unittest.TestCase):
             with self.subTest(series=series), self.assertRaises(ValueError):
                 audit.patch_names(series, 2)
 
+    def test_branch_notices_require_the_matching_libc_members_on_each_target(self):
+        self.assertEqual(len(audit.BRANCH_NOTICES), 53)
+        self.assertEqual(len({Path(path).stem for path in audit.BRANCH_NOTICES}), 53)
+        for machine, paths, count, foreign in (
+            ("EM_X86_64", audit.X64_BRANCH_SOURCES, 27, "pthread_join.o"),
+            ("EM_AARCH64", audit.ARM64_BRANCH_SOURCES, 46, "dlopen.o"),
+        ):
+            rows = [{"lib": "libc.a", "member": Path(path).stem + ".o"}
+                    for path in sorted(audit.SHARED_BRANCH_SOURCES | paths)]
+            self.assertEqual(len(rows), count)
+            audit.check_branch_members(rows + rows + [{"lib": "libgcc.a", "member": "other.o"}], machine)
+            for bad in (rows[1:], rows + [{"lib": "libc.a", "member": foreign}],
+                        rows + [dict(rows[0], lib="libm-2.39.a")]):
+                with self.assertRaisesRegex(ValueError, "branch comparison"):
+                    audit.check_branch_members(bad, machine)
+
     def test_numeric_and_syscall_evidence_is_specific_to_each_platform_and_archive(self):
         self.assertEqual(len(audit.NUMERIC_NOTICES), 21)
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
