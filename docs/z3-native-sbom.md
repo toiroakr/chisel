@@ -152,8 +152,9 @@ The `runtimeReferences` field preserves the `stdioOptions` and `crtExit`
 records on both targets and `x64HalfSites` on x64. Its
 `runtimeReferencesObservedRun` identifies the
 [exact and combined observations](https://github.com/toiroakr/chisel/actions/runs/51874776849).
-Both replays compare the complete group with the reviewed records before
-writing the individual fields in `observed-link.json`. The candidate SBOM
+The current audit compares fresh results from the exact and combined
+replays with the complete reviewed group before writing the individual
+fields in `observed-link.json`. The candidate SBOM
 includes those historical records only for the matching PE digest.
 
 Use the PE section table to convert the accessor and exit RVAs to file
