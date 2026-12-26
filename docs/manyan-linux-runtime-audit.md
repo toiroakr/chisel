@@ -329,7 +329,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 436 original glibc files
+in a temporary directory containing only the 467 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -375,7 +375,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 482 sections cover the following sources.
+their originating payloads. The 513 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -383,6 +383,7 @@ their originating payloads. The 482 sections cover the following sources.
 - 54 glibc notices for matched function members and associated files
 - 21 glibc notices for numeric routines, headers and syscall wrappers
 - 19 glibc notices for double-precision math functions, wrappers and dispatch
+- 31 glibc notices for data objects and associated headers
 - 13 glibc notices for additional libc inputs selected in the relink
 - 53 glibc notices for the direct branch comparisons
 - 47 glibc notices for additional branch members and formatted output
@@ -838,6 +839,20 @@ supplement preserves the x64 comment from `libgcc/config/i386/` alongside
 the existing ARM64 comment. Selection identifies an input to this rebuild.
 It does not establish the complete source history or resolve the terms
 applicable to a particular compilation.
+
+### Data objects and standard streams
+
+The [Linux relink](https://github.com/toiroakr/chisel/actions/runs/51981099727)
+also selects archive members without executable bytes. The supplement
+includes ten C locale category definitions, locale state and accessors,
+error and thread state, IPv6 constants, loader data and the standard streams.
+The two leading comments in `libio/stdfiles.c` preserve the linking exception
+and identify the three stream definitions. The x64 `varshift.c` wrapper,
+the implementation it includes and the associated header each have a
+separate section. Both caches receive the same supplement.
+
+These source notices cover the selected inputs conservatively. Archive
+selection alone cannot tell which bytes survived in the distributed binary.
 
 ### Replaying the GCC exception handling sections
 
