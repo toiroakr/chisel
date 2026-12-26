@@ -9,7 +9,7 @@ import tempfile
 import subprocess
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import manyan_link_audit as audit
 
@@ -77,6 +77,42 @@ ARCH_MINGW_SOURCES = {
     "arm64": ["misc/mingw_longjmp.S"],
 }
 RUNTIME_MEMBERS = {"compiler_rt.lib(compiler_rt_zcu.obj)": None, "zigc.lib(zigc_zcu.obj)": None}
+
+
+class ArchiveCodeTests(unittest.TestCase):
+    def test_relocations_use_the_expected_architecture_and_disjoint_fields(self):
+        def read(rows, arch="x64", size=12):
+            data = bytes(12) + struct.pack("<I", 2) + b"".join(struct.pack("<IIH", *row) for row in rows)
+            return audit.manyan_zig_text.relocation_fields(data, arch, 16, len(rows), 16, len(data), size)
+
+        self.assertEqual(read([(8, 1, 4), (0, 0, 4)]), [(0, 4), (8, 4)])
+        self.assertEqual(read([(4, 0, 7)], "arm64"), [(4, 7)])
+        for rows in ([(0, 0, 7)], [(9, 0, 4)], [(0, 2, 4)], [(2, 0, 4), (5, 1, 4)]):
+            with self.assertRaises(ValueError):
+                read(rows)
+
+    def test_function_labels_disambiguate_sections_with_equal_nonrelocated_bytes(self):
+        table = (b"00001000 0000000c    4    /cache/a.obj:(.text)\n"
+                 b"00001000 00000000    0      label\n")
+        binary = b"abcd1234efgh"
+        first = (1, ".text", b"abcd....efgh", [(4, 4)])
+        other = (2, *first[1:])
+
+        def compare(data=binary, text=table, record=first):
+            with patch.object(audit.manyan_zig_text.pe_runtime, "interval_locator", return_value=lambda *a, **kw: 0):
+                return audit.manyan_zig_text.code_rows(
+                    data, text, {"a.obj": "/cache/a.obj"}, {"a.obj": {"label": record, "other": other}})
+
+        row, = compare()
+        self.assertEqual(row[:5], ["a.obj", 1, ".text", 4096, 12])
+        for bad in (table.replace(b"/cache", b"/else"), table.replace(b"label", b"unknown"),
+                    table + b"00001000 00000000    0      other\n", table + table,
+                    table.replace(b"0000000c", b"00000008")):
+            with self.assertRaises(ValueError):
+                compare(text=bad)
+        for wrong in (b"abcX1234efgh", b"abcd1234Xfgh"):
+            with self.assertRaises(ValueError):
+                compare(wrong)
 
 
 class SourceDataTests(unittest.TestCase):
@@ -706,6 +742,7 @@ class LinkAuditTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, trace)
 
                 wheel = SimpleNamespace(submodule_search_locations=[str(root)])
+                archive_code = Mock()
                 with (patch.object(builder, "MANIFEST", manifest),
                       patch.object(builder, "verify") as verify,
                       patch.object(subprocess, "run", side_effect=link),
@@ -713,7 +750,8 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(importlib.util, "find_spec", return_value=wheel),
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
-                      patch.object(audit.manyan_zig_text, "data_inputs", return_value={}),
+                      patch.multiple(audit.manyan_zig_text, data_inputs=Mock(return_value={}),
+                                     verify_archive_code=archive_code),
                       patch.object(audit.manyan_zig_text, "initialized_rows", return_value=[]) as rows,
                       patch.object(audit.manyan_zig_text, "summarize_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
                       patch.object(audit, "verify_source_data") as source_data,
@@ -737,6 +775,7 @@ class LinkAuditTests(unittest.TestCase):
                     halves.assert_called_once()
                     math.assert_called_once_with(root / "lib", "x64", b"original", link_map.decode())
                     initenv.assert_called_once_with(b"original", "x64", link_map.decode())
+                    archive_code.assert_called_once_with(b"original", "x64", b"table", {}, {})
                     rows.assert_called_once_with(b"original", b"table", {})
                     source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
