@@ -52,8 +52,8 @@
     {
       "source": "licenses/zig-0.17.1-manyan-musl-math.txt",
       "cacheName": "zig-0.17.1-manyan-musl-math.txt",
-      "size": 19670,
-      "sha256": "fc827f21adce144921b0cffc9d08fac4ccf64e9d317d67703e701e8627801b0a"
+      "size": 26158,
+      "sha256": "b807e01b3b40be47c9f4905ecbc54399bc6846c8bbc53b87e799ecde13a6f122"
     },
     {
       "source": "licenses/zig-0.17.1-manyan-musl.txt",

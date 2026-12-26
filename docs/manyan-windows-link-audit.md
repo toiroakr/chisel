@@ -375,7 +375,7 @@ which bytes came from it or covering all imports and inlined functions.
 ### Math source notices
 
 The [math supplement](../licenses/zig-0.17.1-manyan-musl-math.txt) preserves
-47 source notices, including the Sun permission text and David Schultz's
+56 source notices, including the Sun permission text and David Schultz's
 conversion credit in `atanl.c`. The 13 decimal `aT` literals under
 `LDBL_MANT_DIG == 64` in musl 1.2.5 match those in Zig 0.17.1
 `std/math/atan.zig` after removing the C suffix. The musl copyright file
@@ -387,7 +387,17 @@ SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`.
 The selection covers math sources cited by Zig's compiler runtime and
 `std/math/atan.zig`, plus related table definitions and headers. Zig's
 `trig.zig` cites `__tand.c`, which is absent in this archive. The supplement
-includes `__tan.c` as a comparison source. The final section preserves
+includes `__tan.c` as a comparison source.
+
+The next nine sections preserve earlier notices for exp, log and sqrt
+sources in [musl 1.1.19](https://musl.libc.org/releases/musl-1.1.19.tar.gz)
+with SHA-256 `db59a8578226b98373f5b27e61f0dd29ad2456f4aa9cec587ba8c24508e4c1d9`.
+For example, all 512 binary64 values of `exp2.c`'s table match
+`compiler_rt/exp2.zig` in Zig 0.17.1. The full array is absent from both
+Manyan executables. This comparison preserves credits for the source
+without assuming that the array survived linking.
+
+The final section preserves
 the earlier [logf.c](https://git.musl-libc.org/cgit/musl/tree/src/math/logf.c?id=2d7d05f031e014068a61d3076c6178513395d2ae)
 cited by Zig's `compiler_rt/log.zig`. Its file SHA-256 is
 `9d054cebcf07ad0aa0f63c397dd10d115cc6c76ac706c4425219dd796202db08`.

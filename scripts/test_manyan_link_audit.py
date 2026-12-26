@@ -408,7 +408,7 @@ class LinkAuditTests(unittest.TestCase):
         for filename, expected in {
             "zig-0.17.1-manyan-crt-stdarg.txt": "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104",
             "zig-0.17.1-manyan-mingw-selected.txt": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045",
-            "zig-0.17.1-manyan-musl-math.txt": "fc827f21adce144921b0cffc9d08fac4ccf64e9d317d67703e701e8627801b0a",
+            "zig-0.17.1-manyan-musl-math.txt": "b807e01b3b40be47c9f4905ecbc54399bc6846c8bbc53b87e799ecde13a6f122",
             "zig-0.17.1-manyan-llvm.txt": "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47",
             "zig-0.17.1-manyan-musl.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
         }.items():

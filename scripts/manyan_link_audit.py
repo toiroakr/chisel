@@ -188,7 +188,7 @@ def check_runtime_evidence(root, arch, map_text, notices):
     if (notices / "zig-0.17.1-manyan-crt-stdarg.txt").read_bytes() != runtime_header_notice(root).encode():
         raise RuntimeError("Pinned direct CRT/header notices changed")
     math_notice = notices / "zig-0.17.1-manyan-musl-math.txt"
-    if hashlib.sha256(math_notice.read_bytes()).hexdigest() != "fc827f21adce144921b0cffc9d08fac4ccf64e9d317d67703e701e8627801b0a":
+    if hashlib.sha256(math_notice.read_bytes()).hexdigest() != "b807e01b3b40be47c9f4905ecbc54399bc6846c8bbc53b87e799ecde13a6f122":
         raise RuntimeError("Pinned musl math notices changed")
     llvm = notices / "zig-0.17.1-manyan-llvm.txt"
     if hashlib.sha256(llvm.read_bytes()).hexdigest() != "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47":
