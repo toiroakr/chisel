@@ -655,6 +655,7 @@ three files must agree even if a changed archive member would be
 discarded during linking. They contain the
 sorted list of member names and SHA-256 digests for all 440 x64 or
 388 ARM64 MinGW archive members, including both `misc.obj` entries,
-and hashes of both copies of `crt2.obj`. Both executables must still
-match the published pins. Only evidence is uploaded. The control
-leaves the production sources, notice set and release assets unchanged.
+and hashes of both copies of `crt2.obj`. All three builds for each target
+must reproduce the published executable. Only evidence is uploaded.
+The control leaves the production sources, notice set and release
+assets unchanged.
