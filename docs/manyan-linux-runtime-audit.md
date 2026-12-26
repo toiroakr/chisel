@@ -5,7 +5,9 @@ with selected static archives from the x64 and ARM64 Ubuntu runner package
 versions investigated in [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8026101017).
 It checks the bytes of the executable, release archive, Ubuntu binary packages,
 source descriptors, and all source payloads named by those descriptors.
-The audit reads the packages without installing them or running their binaries.
+The observation stage reads the packages without installing them or running
+their binaries. The separate relink stage runs the extracted compiler and
+its helper programs. Neither stage runs the Manyan executables.
 
 For each function of at least 16 bytes, the audit requires a unique symbol name
 and size across the five inspected archives and in the executable. It also
@@ -715,6 +717,45 @@ The result has SHA-256
 The diff adds a guard for `inhibit_libc` within the IA-64 conditional
 and preserves the leading notice. This does not establish which patches
 or configuration the original GCC build used.
+
+### Relinking the two Linux executables
+
+Both upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389153)
+and [ARM64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389195)
+logs show a final static build with profile use enabled. GCC reported a
+missing profile for each of the two translation units. The
+[relink check](../scripts/manyan_relink.py) uses an empty profile location
+and requires that diagnostic on each compilation. It uses the unmodified
+Manyan 0.33.2 sources, before any Windows patch.
+
+On a matching Ubuntu 24.04 host, use the ELF audit environment described
+above with the system GNU assembler and linker, GCC runtime dependencies,
+`gpgv`, the Ubuntu archive keyring and `dpkg-deb`. Run from the repository
+root with fresh output files.
+
+```sh
+set -e
+arch=$(dpkg --print-architecture)
+python3 scripts/observe-manyan-linux-runtime.py "$arch" ./audit-inputs --fetch > observation.json
+python3 scripts/verify_ubuntu_snapshot.py "$arch" ./audit-inputs observation.json --relink manyan-relink.json > ubuntu-snapshot.json
+```
+
+The relink stage extracts the compiler, preprocessor, development packages
+for GCC and glibc, and Linux headers from the same signed index into
+temporary storage. It compiles two objects, links them against the
+extracted runtime, and checks the SHA-256 of the entire executable.
+It rejects linker map LOAD entries outside the extracted root and the
+two compiled objects. On ARM64 the linker also emits a synthetic
+`LOAD linker stubs` entry. The check accepts this exact entry only when
+there is no file or symlink at that name. The executable is never run or
+uploaded.
+
+The additional report identifies the sources, packages, host binutils
+version, object hashes, linker inputs and executable. A matching rebuild
+establishes one way to obtain those bytes. It cannot identify every
+original build input, establish which archive members survived, or
+determine the terms applicable to redistribution. The temporary
+objects are removed after the check.
 
 ### Replaying the GCC exception handling sections
 

@@ -1,0 +1,115 @@
+import hashlib
+import json
+import re
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+TRIPLETS = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
+C_FILES = ("manyan.c", "manyan-std.c")
+SOURCE = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
+ARCHIVES = {"libc.a", "libm-2.39.a", "libgcc.a", "libgcc_eh.a"}
+
+
+def toolchain(arch, index, runtime):
+    from verify_ubuntu_snapshot import package
+
+    triplet = TRIPLETS[arch].replace("_", "-")
+    names = ["libgcc-13-dev", "libc6-dev", f"gcc-13-{triplet}", f"cpp-13-{triplet}", "linux-libc-dev"]
+    debs = {}
+    for name in names:
+        item = package(index, name)
+        path = item["Filename"]
+        if (item["Architecture"] != arch or not re.fullmatch(r"pool/main/[a-z]/[a-z0-9-]+/[a-zA-Z0-9_.+~-]+\.deb", path)
+                or not Path(path).name.startswith(name + "_")):
+            raise ValueError(f"Unexpected Ubuntu package: {name}")
+        debs[path] = item["SHA256"]
+    if {Path(p).name: h for p, h in list(debs.items())[:2]} != runtime:
+        raise ValueError("Runtime packages differ from the pinned comparison")
+    return debs
+
+
+def verified_sources(work, builder):
+    manifest = builder["MANIFEST"]
+    if manifest["sourceCommit"] != SOURCE or set(manifest["sources"]) != {*C_FILES, "manyan.h", "manyan-std.h", "LICENSE"}:
+        raise ValueError("Unexpected Manyan sources")
+    for name, sha in manifest["sources"].items():
+        (work / name).write_bytes(builder["fetch_source"](SOURCE, name, sha))
+    return manifest["sources"]
+
+
+def link_inputs(text, work, root, arch):
+    paths = [line[5:] for line in text.splitlines() if line.startswith("LOAD ")]
+    objects = {work / (name + ".o") for name in C_FILES}
+    loaded = set()
+    for name in paths:
+        if arch == "arm64" and name == "linker stubs":
+            try:
+                (work / name).lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError(f"Unexpected linker input: {name}")
+        path = (work / name).resolve(strict=True)
+        if not path.is_relative_to(root) and path not in objects:
+            raise ValueError(f"Unexpected linker input: {name}")
+        loaded.add(path)
+    required = ARCHIVES | {"crt1.o", "crti.o", "crtbeginT.o", "crtend.o", "crtn.o"}
+    if not objects <= loaded or not required <= {path.name for path in loaded}:
+        raise ValueError("Incomplete static link")
+    return sorted(str(p.relative_to(work)) for p in loaded)
+
+
+def compare(path, expected):
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError(f"Rebuilt {path.name} has SHA-256 {actual}, expected {expected}")
+    return actual
+
+
+def relink(arch, inputs, snapshot, index):
+    scripts = Path(__file__).resolve().parent
+    observer = runpy.run_path(str(scripts / "observe-manyan-linux-runtime.py"))
+    spec = observer["PINS"][arch]
+    if snapshot != spec["snapshot"] or subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != arch:
+        raise ValueError("Wrong snapshot or machine")
+    debs = toolchain(arch, index, spec["packages"])
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        root = work / "sysroot"
+        for path, pin in debs.items():
+            deb = inputs / Path(path).name
+            origin = f"https://snapshot.ubuntu.com/ubuntu/{snapshot}/{Path(path).parent}/"
+            data = observer["pinned_file"](deb, pin, origin)
+            subprocess.run(["dpkg-deb", "--extract", "-", root], input=data, check=True)
+        sources = verified_sources(work, runpy.run_path(str(scripts / "build-manyan-windows.py")))
+        triplet = TRIPLETS[arch]
+        cc = root / f"usr/bin/{triplet}-gcc-13"
+        prefix = root / f"usr/libexec/gcc/{triplet}/13"
+        gcc = root / f"usr/lib/gcc/{triplet}/13"
+        libc = root / f"usr/lib/{triplet}"
+        driver = [str(cc), f"--sysroot={root}", f"-B{prefix}/", f"-B{gcc}/", f"-B{libc}/", "-static", "-pthread"]
+        env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+        flags = ["-O2", "-std=c11", "-Wall", "-Wextra", "-Wpedantic",
+                 "-fprofile-use=empty", "-fprofile-partial-training"]
+        objects = {}
+        for src in C_FILES:
+            name = src + ".o"
+            result = subprocess.run([*driver, *flags, "-c", src, "-o", name], cwd=work, env=env,
+                                    stderr=subprocess.PIPE, text=True)
+            if result.returncode:
+                sys.stderr.write(result.stderr)
+                result.check_returncode()
+            if "-Wmissing-profile" not in result.stderr:
+                raise ValueError(f"Expected missing profile diagnostic for {src}")
+            objects[name] = hashlib.sha256((work / name).read_bytes()).hexdigest()
+        subprocess.run([*driver, *objects, "-lm", "-Wl,-Map=link.map", "-o", "manyan"],
+                       check=True, cwd=work, env=env)
+        digest = compare(work / "manyan", spec["executable"])
+        loaded = link_inputs((work / "link.map").read_text(), work, root, arch)
+        return {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
+                "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
+                "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
+                                                     text=True).strip()}

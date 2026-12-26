@@ -11,6 +11,10 @@ on:
       - scripts/manyan_startup.py
       - scripts/manyan_unwind.py
       - scripts/test_manyan_unwind.py
+      - scripts/build-manyan-windows.py
+      - src/manyan-windows.json
+      - scripts/manyan_relink.py
+      - scripts/test_manyan_relink.py
       - scripts/verify_ubuntu_snapshot.py
       - scripts/test_verify_ubuntu_snapshot.py
       - scripts/test_linux_rodata.py
@@ -28,20 +32,26 @@ concurrency:
 jobs:
   observe:
     name: Observe Manyan static runtime (${{ matrix.arch }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Exercise archive verification
-        run: python3 -m unittest discover -s scripts -p test_verify_ubuntu_snapshot.py
+        run: |
+          python3 -m unittest discover -s scripts -p test_verify_ubuntu_snapshot.py
+          python3 -m unittest discover -s scripts -p test_manyan_relink.py
       - name: Ensure Bison is available for the glibc grammar
         run: |
           if ! command -v bison >/dev/null; then
@@ -78,8 +88,9 @@ jobs:
         env:
           AUDIT_ARCH: ${{ matrix.arch }}
         run: |
-          python3 scripts/verify_ubuntu_snapshot.py "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" \
-            "$RUNNER_TEMP/observation.json" > "$RUNNER_TEMP/ubuntu-archive.json"
+          "$RUNNER_TEMP/elf-audit/bin/python" scripts/verify_ubuntu_snapshot.py "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-audit-inputs" \
+            "$RUNNER_TEMP/observation.json" --relink "$RUNNER_TEMP/relink.json" > "$RUNNER_TEMP/ubuntu-archive.json"
+          jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/relink.json" > "$RUNNER_TEMP/manyan-relink.json"
           jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ubuntu-archive.json" > "$RUNNER_TEMP/ubuntu-snapshot.json"
           cat "$RUNNER_TEMP/ubuntu-snapshot.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -89,4 +100,5 @@ jobs:
             ${{ runner.temp }}/manyan-runtime.json
             ${{ runner.temp }}/manyan-calls.json
             ${{ runner.temp }}/ubuntu-snapshot.json
+            ${{ runner.temp }}/manyan-relink.json
           if-no-files-found: error
