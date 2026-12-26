@@ -1551,12 +1551,12 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     table = (out / "link.lldmap").read_text()
     contributors = {}
     sections = runtime_input_sections(binary, paths, rows, table, objects, contributors=contributors)
-    code = coff_code(binary, arch, sections, contributors, selected_objects)
-    if canonical_sha256(code) != COFF_CODE[arch]:
-        raise RuntimeError("Review the runtime COFF comparison")
-    write_json(out / "runtime-coff-code.json", code)
     inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
                                      sections_path=out / "runtime-input-sections.json")
+    code = coff_code(binary, arch, sections, contributors, selected_objects)
+    write_json(out / "runtime-coff-code.json", code)
+    if canonical_sha256(code) != COFF_CODE[arch]:
+        raise RuntimeError("Review the runtime COFF comparison")
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
     write_json(out / "runtime-data-sections.json", data)
     target = pins["architectures"][arch]
