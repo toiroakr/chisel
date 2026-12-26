@@ -128,7 +128,7 @@ class ObservationTest(unittest.TestCase):
             self.assertEqual(args[args.index("--retry-max-time") + 1], "10")
             self.assertNotIn("--retry-all-errors", args)
             self.assertEqual(kwargs["stderr"], subprocess.PIPE)
-            raise subprocess.CalledProcessError(22, args, stderr=diagnostic)
+            raise subprocess.CalledProcessError(22, args, output=b"503", stderr=diagnostic)
 
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp) / "evidence"
@@ -137,10 +137,35 @@ class ObservationTest(unittest.TestCase):
             ) as run:
                 with self.assertRaises(subprocess.CalledProcessError):
                     MODULE.observe("link-map", evidence)
-            run.assert_called_once()
+            self.assertEqual(run.call_count, 2)
             report = json.loads((evidence / "observation.json").read_bytes())
             self.assertEqual(report["result"], "failed")
             self.assertEqual(report["transferError"], diagnostic.decode().strip())
+
+    def test_http_503_recovers_the_exact_pinned_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "LICENSE"
+            for response in (b"abc", b"abd"):
+                def transfer(args, **kwargs):
+                    self.assertIn("%{http_code}", args)
+                    self.assertEqual(kwargs["stdout"], subprocess.PIPE)
+                    if any(arg.startswith("https://raw.githubusercontent.com/") for arg in args):
+                        path.write_bytes(b"abc")
+                        raise subprocess.CalledProcessError(22, args, output=b"503")
+                    self.assertIn("https://api.github.com/repos/soasme/manyan/contents/LICENSE?ref=" + MODULE.REVISION, args)
+                    self.assertIn("Accept: application/vnd.github.raw+json", args)
+                    self.assertFalse(path.exists())
+                    path.write_bytes(response)
+
+                with patch.object(MODULE.subprocess, "run", side_effect=transfer) as run:
+                    pin = MODULE.fingerprint(b"abc")
+                    if response == b"abc":
+                        self.assertEqual(MODULE.download_source(path, pin), response)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "SHA-256"):
+                            MODULE.download_source(path, pin)
+                    self.assertEqual(run.call_count, 2)
+                path.unlink()
 
     def test_size_limit_discards_partial_source_and_checks_an_independent_response(self):
         name = "manyan-std.h"
@@ -176,6 +201,9 @@ class ObservationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "LICENSE"
             for error, count in ((ValueError(), 1), (subprocess.CalledProcessError(22, []), 1),
+                                 (subprocess.CalledProcessError(22, [], output=b"404"), 1),
+                                 (subprocess.CalledProcessError(22, [], output=b"403"), 1),
+                                 (subprocess.CalledProcessError(22, [], output=b"503"), 2),
                                  (subprocess.CalledProcessError(63, []), 2)):
                 with self.subTest(error=error), patch.object(MODULE, "download", side_effect=error) as fetch:
                     with self.assertRaises(type(error)):

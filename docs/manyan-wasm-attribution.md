@@ -104,7 +104,11 @@ files total 57,742 bytes. The SHA-256 of the compact, sorted JSON map
 from basename to `[size, sha256]` is
 `98244dcbf54fd71dbd53472073bdb99793c530f2870756c1fe0862080cd5d203`.
 The job writes the revision and inventory digest to `attribution.log`
-only after every file matches. These comparisons establish byte equality
+only after every file matches. If a raw download hits curl's size limit
+or still returns HTTP 500, 502, 503 or 504 after retries, the observer
+discards the response and requests the same path and revision from the
+GitHub Contents API. Both the Manyan and LLVM source downloads use this
+rule. A size or digest mismatch in a completed download fails the check. These comparisons establish byte equality
 for the observed headers. They do not identify every preprocessor input
 or show which header code survived optimization.
 

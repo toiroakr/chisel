@@ -75,24 +75,30 @@ def download(url, path, expected, *, headers=(), stderr=subprocess.PIPE):
         ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
          "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "120",
          "--retry", "2", "--retry-max-time", "10",
-         "--max-filesize", str(expected[0]), *headers, url, "-o", str(path)],
-        check=True, timeout=130, stderr=stderr,
+         "--max-filesize", str(expected[0]), "--write-out", "%{http_code}", *headers, url, "-o", str(path)],
+        check=True, timeout=130, stdout=subprocess.PIPE, stderr=stderr,
     )
     return require_file(path, expected)
 
 
-def download_source(path, expected):
+def github_file(path, expected, repo, revision, relative):
     try:
-        return download(f"https://raw.githubusercontent.com/soasme/manyan/{REVISION}/{path.name}", path, expected)
+        return download(f"https://raw.githubusercontent.com/{repo}/{revision}/{relative}", path, expected)
     except subprocess.CalledProcessError as error:
-        if error.returncode != 63:
+        transient = error.returncode == 22 and error.output in (b"500", b"502", b"503", b"504")
+        if error.returncode != 63 and not transient:
             raise
         # A capped transfer can leave a matching prefix on disk.
         path.unlink(missing_ok=True)
-        print(f"Raw source hit curl's size limit for {path.name}. Checking GitHub Contents at the pinned commit.",
+        reason = f"HTTP {error.output.decode()}" if transient else "size limit"
+        print(f"Raw download failed for {relative} ({reason}). Checking GitHub Contents at the pinned commit.",
               file=sys.stderr)
-        return download(f"https://api.github.com/repos/soasme/manyan/contents/{path.name}?ref={REVISION}",
+        return download(f"https://api.github.com/repos/{repo}/contents/{relative}?ref={revision}",
                         path, expected, headers=("--header", "Accept: application/vnd.github.raw+json"))
+
+
+def download_source(path, expected):
+    return github_file(path, expected, "soasme/manyan", REVISION, path.name)
 
 
 def verify_tarball(path):
@@ -198,10 +204,9 @@ def verify_llvm_headers(work, rows):
 
     directory = work / "llvm-headers"
     directory.mkdir()
-    base = f"https://raw.githubusercontent.com/llvm/llvm-project/{LLVM_REVISION}/clang/lib/Headers/"
 
     def fetch(name):
-        download(base + name, directory / name, pins[name])
+        github_file(directory / name, pins[name], "llvm/llvm-project", LLVM_REVISION, "clang/lib/Headers/" + name)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(fetch, sorted(pins)))
