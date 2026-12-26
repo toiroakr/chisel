@@ -96,8 +96,14 @@ class GuidExclusionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "offset 0"):
                 guid.verify_reviewed_exclusions(b, keys)
 
+    def test_guid_inventory_covers_both_the_original_units_and_the_msxml_changes(self):
+        self.assertEqual(set(guid.Z3_GUID_SOURCES), {
+            "amstrmid.c", "uuid.c", "strmiids.c", "dxguid.c", "wia-uuid.c", "wmcodecdspuuid.c",
+            "dxva-uuid.c", "dmoguids.c", "msxml2.c", "msxml6.c", "wbemuuid.c", "ksuser.c",
+        })
+
     def test_z3_rejects_changed_inputs_with_the_same_count_and_format_ids(self):
-        guids = {n.to_bytes(16, "little") for n in range(1, 6015)}
+        guids = {n.to_bytes(16, "little") for n in range(1, 6548)}
         fmtid = b"f" * 16
         key = fmtid + b"1234"
         units = {"uuid.c": guids, "dxguid.c": {key}}

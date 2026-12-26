@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/z3-windows-link-audit.yml"
       - "scripts/pe_runtime.py"
+      - "scripts/manyan_zig_text.py"
       - "scripts/windows_spdx.py"
       - "scripts/z3_link_audit.py"
       - "scripts/z3-link-audit-pins.json"
@@ -28,6 +29,7 @@ on:
       - ".github/workflows/z3-windows-link-audit.yml"
       - ".github/workflows/publish-z3-windows.yml"
       - "scripts/pe_runtime.py"
+      - "scripts/manyan_zig_text.py"
       - "scripts/windows_spdx.py"
       - "scripts/z3_link_audit.py"
       - "scripts/z3-link-audit-pins.json"
