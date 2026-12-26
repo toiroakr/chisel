@@ -1285,11 +1285,11 @@ the candidate through the verbose driver and replays the linker with two
 maps and a trace. Both results must match the pinned executable. The selected
 archive members and triggers, direct CRT object and entry point, mapped
 symbols and unwind ranges must match the original audit pins.
-`combinedHeaderAudit.linkReplaySha256` binds ten additional files.
+`combinedHeaderAudit.linkReplaySha256` binds eleven additional files.
 They are `driver.log`, `link.trace`, `link.map`, `link.lldmap`,
 `observed-link.json`, `runtime-archive-objects.json`,
-`runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`
-and `runtime-data-sections.json`.
+`runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`,
+`runtime-data-sections.json` and `charconv-tables.json`.
 The first build's cache and Ninja observations are
 captured before the two relinks. The separate static runtime package still
 describes the original replay. Agreement between replays does not establish
