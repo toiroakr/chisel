@@ -184,28 +184,78 @@ def constant_digest(values):
     return sha(b"".join(bytes([len(value)]) + value for value in sorted(values)))
 
 
+LIBSRC_EXTRA = {
+    "activeds-uuid", "atsmedia-uuid", "bits", "bth-uuid", "cguid-uuid", "comcat-uuid", "ctxtcall-uuid",
+    "devguid", "dmoguids", "docobj-uuid", "dxva-uuid", "exdisp-uuid", "extras-uuid", "fwp-uuid",
+    "hlguids-uuid", "hlink-uuid", "ksuser", "locationapi", "mfuuid", "mlang-uuid", "msctf-uuid",
+    "mshtmhst-uuid", "mshtml-uuid", "msxml-uuid", "msxml2", "msxml6", "netcfg-uuid", "netcon-uuid",
+    "ntddkbd-uuid", "ntddmou-uuid", "ntddpar-uuid", "ntddscsi-uuid", "ntddser-uuid", "ntddstor-uuid",
+    "ntddvdeo-uuid", "oaidl-uuid", "objidl-uuid", "objsafe-uuid", "ocidl-uuid", "oleacc-uuid",
+    "olectlid-uuid", "oleidl-uuid", "portabledeviceguids", "power-uuid", "powrprof-uuid", "sapi",
+    "sensorsapi", "shell32", "taskschd", "uianimation-uuid", "usbcamdi-uuid", "usbiodef-uuid",
+    "vds-uuid", "virtdisk-uuid", "vss-uuid", "wbemuuid", "windowscodecs",
+}
+LIBSRC_DIGEST = "4890c2f6647c822e8a8a521bb295a0e41a9b6e3c97e03bb9bbef9bb10621ea13"
+LIBSRC_FORMAT_IDS = "ebdb39589e1ed1d121fae7e0a05975add9fd04c2204145432c8302ee53fcee3a"
+
+
+def check_libsrc_records(manifests, stems):
+    sources = []
+    for label, records in manifests:
+        if label != "ZIG_GLOBAL_CACHE_DIR" or not records:
+            continue
+        names = [name for name, _, _, flags in records if flags == 4 and name.endswith(".c")]
+        if names == [records[0][0]] and records[0][3] == 4:
+            sources.extend(names)
+    for stem in sorted(stems):
+        if sources.count(f"libc/mingw/libsrc/{stem}.c") != 1:
+            raise RuntimeError(f"Expected one direct libsrc record for {stem}")
+
+
+def libsrc_digest(values):
+    pins = {stem: constant_digest(data) for stem, data in values.items()}
+    return sha(json.dumps(pins, sort_keys=True, separators=(",", ":")).encode())
+
+
+def check_libsrc_values(values):
+    if libsrc_digest(values) != LIBSRC_DIGEST:
+        raise RuntimeError("Unexpected libsrc constant inventory")
+
+
 def guid_observation(cache, manifests, arch, binary):
     spec = importlib.util.spec_from_file_location("guid", Path(__file__).with_name("verify-z3-windows-guid-exclusion.py"))
     guid = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guid)
     refs = guid_references(manifests, arch)
     units = {}
-    constants = set()
-    for stem, pin in GUID_VALUES.items():
+    by_stem = {}
+    for stem in (*GUID_VALUES, *sorted(LIBSRC_EXTRA)):
         paths = list((cache / "o").glob(f"*/{stem}.obj"))
         if (len(paths) != 1 or not paths[0].is_file() or paths[0].is_symlink()
                 or paths[0].parent.is_symlink() or (cache / "o").is_symlink()):
             raise RuntimeError(f"Expected one regular cached GUID object for {stem}")
         obj = paths[0].read_bytes()
         values = guid.coff_constants(obj, guid.TARGETS[arch][1], manyan_debug=GUID_DEBUG[arch])
-        if constant_digest(values) != pin:
+        pin = constant_digest(values)
+        if stem in GUID_VALUES and pin != GUID_VALUES[stem]:
             raise RuntimeError(f"GUID constants changed for {stem}")
         units[stem] = {"objectSha256": sha(obj), "values": len(values), "valuesSha256": pin}
-        constants.update(values)
-    count = guid.verify_reviewed_exclusions(binary, constants)
-    return {"references": refs, "units": units, "nonzeroValues": len(constants),
+        by_stem[stem] = values
+    check_libsrc_records(manifests, by_stem)
+    check_libsrc_values(by_stem)
+    original = set().union(*(by_stem[stem] for stem in GUID_VALUES))
+    count = guid.verify_reviewed_exclusions(binary, original)
+    constants = set().union(*by_stem.values())
+    formats = guid.verify_excluded(binary, constants)
+    if sha(b"".join(sorted(formats))) != LIBSRC_FORMAT_IDS:
+        raise RuntimeError("Unexpected libsrc format IDs")
+    return {"references": refs, "units": {k: units[k] for k in GUID_VALUES}, "nonzeroValues": len(original),
             "formatIds": count, "formatIdsSha256": guid.FORMAT_IDS_SHA256,
-            "valuesSha256": constant_digest(constants), "executableSha256": sha(binary)}
+            "valuesSha256": constant_digest(original), "executableSha256": sha(binary),
+            "libsrc": {"additionalUnits": {k: units[k] for k in sorted(LIBSRC_EXTRA)},
+                       "unitsSha256": LIBSRC_DIGEST, "nonzeroValues": len(constants),
+                       "valuesSha256": constant_digest(constants), "formatIds": len(formats),
+                       "formatIdsSha256": LIBSRC_FORMAT_IDS}}
 
 
 def run_build(work, evidence, arch, variant, root, original, replacement, initial):

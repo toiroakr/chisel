@@ -482,3 +482,27 @@ and rejects a match even at an unaligned offset.
 This checks those full byte strings. It cannot rule out transformed or
 partial constants, other headers or inlined code. No cached object or
 experimental executable is uploaded.
+
+### Additional MinGW constant objects
+
+The six units above come from the Wine header inventory. A separate
+comparison covers those six plus 57 other constant-only objects from
+`libc/mingw/libsrc`. The audit requires one direct C compilation record
+in the global cache per reviewed stem and checks each object with the
+same COFF rules. It records the 57 other objects in
+`guidExclusion.libsrc.additionalUnits`. The original six remain under
+`guidExclusion.units`.
+
+To reproduce `guidExclusion.libsrc.unitsSha256`, map each of the 63
+stems to its `valuesSha256` from the two groups. Serialize the mapping
+as sorted compact JSON without a trailing newline and hash the ASCII
+bytes. This catches a value moved between objects even if the union
+stays the same.
+
+The local x64 and ARM64 builds both yielded 6,825 distinct 16-byte
+values and 1,456 distinct 20-byte values. The union adds 2,227 values
+to the six-unit check. The additional 14 nonzero format identifiers
+came from `sensorsapi.obj`. The audit scans the exact executable for
+all 8,281 values and 521 nonzero identifiers. These counts describe
+the reviewed inputs. They do not identify which objects were linked
+or whether code in other objects used these headers.
