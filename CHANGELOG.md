@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.33
+
+### Patch Changes
+
+- 7aaefaa: Preserve 174 additional glibc source notices in the Linux Manyan download cache and npm package, including individual libio linking exceptions.
+
 ## 0.9.32
 
 ### Patch Changes
