@@ -319,6 +319,78 @@ function chainedImports(data, libraries, symbols, weakDefinitions) {
   return result;
 }
 
+function pointerBindings(buf, dyld, segments, symtab, dysymtab, commandEnd, libraries, symbols) {
+  const word = at => buf.readUInt32LE(at);
+  const first = word(dysymtab + 24), indirect = word(dysymtab + 56), count = word(dysymtab + 60);
+  const bind = word(dyld + 16), lazy = word(dyld + 32), end = lazy + word(dyld + 36);
+  if (libraries.length !== 1 || libraries[0] !== "/usr/lib/libSystem.B.dylib" ||
+      word(dyld + 24) || word(dyld + 28) || bind < commandEnd || lazy !== bind + word(dyld + 20) ||
+      end > word(symtab + 8) || indirect < word(symtab + 8) + word(symtab + 12) * 16 ||
+      indirect + count * 4 > word(symtab + 16)) throw new Error("Unexpected Manyan binding tables");
+
+  const seen = new Set();
+  function section(index, segmentName, sectionName, type) {
+    const cmd = segments[index], at = cmd + 72;
+    if (!cmd || !word(cmd + 64) || cString(buf, cmd + 8, 16) !== segmentName ||
+        cString(buf, at, 16) !== sectionName || cString(buf, at + 16, 16) !== segmentName ||
+        word(at + 64) !== type) throw new Error("Unexpected Manyan pointer section");
+    const address = U64(buf, at + 32), size = U64(buf, at + 40), offset = word(at + 48);
+    const start = word(at + 68);
+    if (!size || size % 8 || address % 8 || address !== U64(buf, cmd + 24) ||
+        !Number.isSafeInteger(address + size) || size > U64(buf, cmd + 32) ||
+        offset !== U64(buf, cmd + 40) || size > U64(buf, cmd + 48) || offset < commandEnd ||
+        offset + size > bind || start + size / 8 > count) throw new Error("Invalid Manyan pointer range");
+    const rows = [];
+    for (let i = 0; i < size / 8; i++) {
+      const id = word(indirect + (start + i) * 4) - first;
+      if (!symbols[id] || seen.has(id)) throw new Error("Invalid Manyan indirect symbol");
+      seen.add(id);
+      rows.push(symbols[id].name);
+    }
+    return { address, offset, size, rows, start };
+  }
+  const got = section(2, "__DATA_CONST", "__got", 6);
+  const pointers = section(3, "__DATA", "__la_symbol_ptr", 7);
+  if (got.address + got.size > pointers.address || got.offset + got.size > pointers.offset ||
+      got.start !== pointers.rows.length || pointers.start !== got.start + got.rows.length ||
+      pointers.start + pointers.rows.length !== count || seen.size !== symbols.length) {
+    throw new Error("Inconsistent Manyan pointer coverage");
+  }
+
+  // Reconstruct the two pinned encodings to avoid interpreting arbitrary dyld programs.
+  function check({ address, rows }, bytes, deferred) {
+    const expected = [];
+    for (const [i, name] of rows.entries()) {
+      if (deferred) {
+        expected.push(0x73);
+        let delta = i * 8;
+        while (delta >= 128) {
+          expected.push(128 + delta % 128);
+          delta = Math.floor(delta / 128);
+        }
+        expected.push(delta);
+      }
+      if (deferred || !i) expected.push(0x11);
+      expected.push(0x40);
+      for (const char of name) expected.push(char.charCodeAt(0));
+      expected.push(0);
+      if (!deferred && !i) expected.push(0x51, 0x72, 0);
+      expected.push(0x90);
+      if (expected.length > bytes.length) throw new Error("Truncated Manyan dyld binding stream");
+      if (deferred) expected.push(0);
+    }
+    if (!deferred) expected.push(0);
+    while (expected.length % 8) expected.push(0);
+    if (!bytes.equals(Buffer.from(expected))) throw new Error("Unexpected Manyan dyld binding stream");
+    const records = rows.map((name, i) => "0x" + (address + i * 8).toString(16) + " " + name + "\n");
+    return { count: rows.length, sha256: hash(records.join("")) };
+  }
+  return {
+    nonLazy: check(got, buf.subarray(bind, lazy), false),
+    lazy: check(pointers, buf.subarray(lazy, end), true),
+  };
+}
+
 function machoImports(buf, arch) {
   bounded(buf, 0, 32);
   if (buf.readUInt32LE(0) !== 0xfeedfacf || buf.readUInt32LE(4) !== ({ x64: 0x01000007, arm64: 0x0100000c })[arch] ||
@@ -328,7 +400,8 @@ function machoImports(buf, arch) {
   if (!count || count > size / 8) throw new Error("Invalid Mach-O load command count");
   const libraries = [], loaders = [];
   const dylib = new Set([0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023]);
-  let symtab, dysymtab, fixups, segment, starts;
+  const segments = [];
+  let symtab, dysymtab, fixups, segment, starts, dyld;
   let at = 32;
   for (let i = 0; i < count; i++) {
     if (at + 8 > 32 + size) throw new Error("Truncated Mach-O load command");
@@ -336,6 +409,7 @@ function machoImports(buf, arch) {
     if (length < 8 || length % 8 !== 0 || length > 32 + size - at) throw new Error("Invalid Mach-O load command size");
     if (command === 0x19) {
       if (length < 72 || length !== 72 + 80 * buf.readUInt32LE(at + 64)) throw new Error("Invalid Mach-O LC_SEGMENT_64");
+      segments.push(at);
       if (!segment && length > 72) segment = at;
     } else if (command === 0x26) {
       if (starts || length !== 16) throw new Error("Invalid Mach-O LC_FUNCTION_STARTS");
@@ -346,6 +420,9 @@ function machoImports(buf, arch) {
     } else if (command === 0xb) {
       if (dysymtab || length !== 80) throw new Error("Invalid Mach-O LC_DYSYMTAB");
       dysymtab = at;
+    } else if (command === 0x80000022 || command === 0x22) {
+      if (dyld || command !== 0x80000022 || length !== 48) throw new Error("Invalid Mach-O LC_DYLD_INFO_ONLY");
+      dyld = at;
     } else if (command === 0x80000034) {
       if (fixups || length !== 16) throw new Error("Invalid Mach-O LC_DYLD_CHAINED_FIXUPS");
       fixups = [buf.readUInt32LE(at + 8), buf.readUInt32LE(at + 12)];
@@ -359,7 +436,11 @@ function machoImports(buf, arch) {
     at += length;
   }
   if (at !== 32 + size || loaders.length > 1) throw new Error("Invalid Mach-O command table");
+  if (dyld && fixups) throw new Error("Conflicting Mach-O binding formats");
   const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at, fixups, segment, starts);
+  if (dyld) {
+    symbols.pointerBindings = pointerBindings(buf, dyld, segments, symtab, dysymtab, at, libraries, symbols.undefinedSymbols);
+  }
   return { format: "Mach-O64", libraries: sortedUnique(libraries), loaders, ...symbols };
 }
 export function imports(binary, platform, arch) {
@@ -600,6 +681,9 @@ export function document(binary, info, commit, created) {
   if (platform === "darwin" && solver === "z3" && !observed.chainedImports) {
     throw new Error("Missing Z3 chained import evidence");
   }
+  if (platform === "darwin" && solver === "manyan" && !observed.pointerBindings) {
+    throw new Error("Missing Manyan pointer binding evidence");
+  }
   const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
     ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
   const comparison = solver === "manyan" && staticRuntime.length
@@ -740,6 +824,19 @@ async function main() {
           sha256: "0f0b0216f6be15b23d806a2e1d7497979596a56505d2dd8ca093b04a709fb644" },
       };
       if (!isDeepStrictEqual(observed.localStdSymbols, expected[arch])) throw new Error("Unexpected Z3 local std symbols");
+    }
+    if (platform === "darwin" && solver === "manyan") {
+      const expected = {
+        arm64: {
+          nonLazy: { count: 10, sha256: "2424c499237914c774bd16f6914c03cf272fec0e79b7a2ebfa2ce31b8a613273" },
+          lazy: { count: 149, sha256: "11d6a1458f7598e36842a3dbd42812435fecca3cdc5e1bfe264bfd44caa158d6" },
+        },
+        x64: {
+          nonLazy: { count: 9, sha256: "8ecd023b7c3755ecb3611b7e22f6b77b434ea9e86d0e5c5ad130804d354034c7" },
+          lazy: { count: 151, sha256: "abfce05ef85f3aec3ef748cdb009cd385728d54cd88e7e35a43594b551ccccc0" },
+        },
+      };
+      if (!isDeepStrictEqual(observed.pointerBindings, expected[arch])) throw new Error("Unexpected Manyan pointer bindings");
     }
     const sbom = expectedPath
       ? regenerateValidatedDocument(binary, metadata, commit, await readObservation(expectedPath))

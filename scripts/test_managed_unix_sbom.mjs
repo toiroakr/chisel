@@ -192,8 +192,82 @@ test("Mach-O uses load order for two-level imports and rejects ambiguous or inco
   duplicate.writeUInt32LE(1, dysymtab + 28);
   assert.throws(() => read(duplicate), /outside declared range/);
 });
+function manyanMachO(arch = "arm64") {
+  const base = macho(arch, [[0xc, "/usr/lib/libSystem.B.dylib"], [0xe, "/usr/lib/dyld"]]);
+  const commands = base.subarray(32, 32 + base.readUInt32LE(20) - 104);
+  const header = base.subarray(0, 32);
+  const placeholder = Buffer.alloc(72);
+  placeholder.writeUInt32LE(0x19);
+  placeholder.writeUInt32LE(72, 4);
+  const got = Buffer.alloc(152), lazy = Buffer.alloc(152), dyld = Buffer.alloc(48);
+  const symtab = Buffer.alloc(24), dysymtab = Buffer.alloc(80);
+  const end = 32 + commands.length + 2 * placeholder.length + got.length + lazy.length + 48 + 104;
+  header.writeUInt32LE(9, 16);
+  header.writeUInt32LE(end - 32, 20);
+  function segment(buf, name, section, type, offset, first) {
+    buf.writeUInt32LE(0x19); buf.writeUInt32LE(buf.length, 4);
+    buf.write(name, 8);
+    const address = 0x100000000 + offset;
+    buf.writeBigUInt64LE(BigInt(address), 24); buf.writeUInt32LE(8, 32);
+    buf.writeUInt32LE(offset, 40); buf.writeUInt32LE(8, 48);
+    buf.writeUInt32LE(1, 64);
+    buf.write(section, 72); buf.write(name, 88);
+    buf.writeBigUInt64LE(BigInt(address), 104); buf.writeUInt32LE(8, 112);
+    buf.writeUInt32LE(offset, 120); buf.writeUInt32LE(type, 136); buf.writeUInt32LE(first, 140);
+  }
+  segment(got, "__DATA_CONST", "__got", 6, end, 1);
+  segment(lazy, "__DATA", "__la_symbol_ptr", 7, end + 8, 2);
+  const bind = Buffer.from("\x11@_data\0\x51\x72\0\x90\0\0\0\0", "latin1");
+  const delayed = Buffer.from("\x73\0\x11@___divti3\0\x90\0", "latin1");
+  const data = end + 16, symbols = data + bind.length + delayed.length;
+  dyld.writeUInt32LE(0x80000022); dyld.writeUInt32LE(48, 4);
+  dyld.writeUInt32LE(data, 16); dyld.writeUInt32LE(bind.length, 20);
+  dyld.writeUInt32LE(data + bind.length, 32); dyld.writeUInt32LE(delayed.length, 36);
+  const strings = Buffer.from("\0___divti3\0_data\0");
+  [2, 24, symbols, 2, symbols + 44, strings.length].forEach((v, i) => symtab.writeUInt32LE(v, i * 4));
+  dysymtab.writeUInt32LE(0xb); dysymtab.writeUInt32LE(80, 4); dysymtab.writeUInt32LE(2, 28);
+  dysymtab.writeUInt32LE(symbols + 32, 56); dysymtab.writeUInt32LE(3, 60);
+  const entries = Buffer.alloc(44);
+  entries.writeUInt32LE(1); entries.writeUInt32LE(11, 16);
+  entries[4] = entries[7] = entries[20] = entries[23] = 1;
+  entries.writeUInt32LE(1, 36);
+  return Buffer.concat([header, commands, placeholder, placeholder, got, lazy, dyld, symtab, dysymtab,
+    Buffer.alloc(16), bind, delayed, entries, strings]);
+}
+
+test("Manyan Mach-O binds both pointer sections to distinct undefined symbols", () => {
+  for (const arch of ["arm64", "x64"]) {
+    const binary = manyanMachO(arch);
+    const end = binary.readUInt32LE(20) + 32;
+    const row = (offset, name) => sha(Buffer.from(`0x${(0x100000000 + end + offset).toString(16)} ${name}\n`));
+    assert.deepEqual(imports(binary, "darwin", arch).pointerBindings, {
+      nonLazy: { count: 1, sha256: row(0, "_data") },
+      lazy: { count: 1, sha256: row(8, "___divti3") },
+    });
+  }
+});
+
+test("Mach-O rejects disagreement between pointer slots, indirect symbols and dyld streams", () => {
+  const original = manyanMachO();
+  const data = 32 + original.readUInt32LE(20) + 16;
+  const dyld = data - 16 - 104 - 48;
+  const lazy = dyld - 152;
+  const changes = {
+    bindOffset: dyld + 16, weakBindings: dyld + 24, lazyLength: dyld + 36,
+    sectionType: lazy + 136, firstIndirect: lazy + 140, address: lazy + 104,
+    ordinal: data, symbol: data + 2, segment: data + 9, offset: data + 10, padding: data + 15,
+    lazySegment: data + 16, lazyOffset: data + 17, lazyOrdinal: data + 18, lazySymbol: data + 20,
+    lazyBind: data + 30, indirectIndex: data + 32 + 36,
+  };
+  for (const [field, at] of Object.entries(changes)) {
+    const binary = Buffer.from(original);
+    binary[at] ^= 1;
+    assert.throws(() => imports(binary, "darwin", "arm64"), /Manyan/, field);
+  }
+});
+
 test("SPDX links exact executable, archive identity and external OS dependencies without license claims", () => {
-  const binary = macho("arm64", [[0xc, "/usr/lib/libSystem.B.dylib"], [0xe, "/usr/lib/dyld"]]);
+  const binary = manyanMachO();
   const info = { solver: "manyan", platform: "darwin", arch: "arm64", version: "0.33.2", executable: "manyan",
     archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
     binarySha256: sha(binary), binarySize: binary.length, ...manyanNotices };
@@ -201,7 +275,14 @@ test("SPDX links exact executable, archive identity and external OS dependencies
   assert.equal(result.spdxVersion, "SPDX-2.3");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
   assert.equal(observation.noticeSha256, info.noticeSha256);
-  assert.deepEqual(observation.undefinedSymbols, [{ library: "/usr/lib/libSystem.B.dylib", name: "___divti3" }]);
+  assert.deepEqual(observation.undefinedSymbols, [
+    { library: "/usr/lib/libSystem.B.dylib", name: "___divti3" },
+    { library: "/usr/lib/libSystem.B.dylib", name: "_data" },
+  ]);
+  assert.equal(observation.pointerBindings.lazy.count, 1);
+  const bare = macho("arm64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
+  assert.throws(() => document(bare, { ...info, binarySize: bare.length, binarySha256: sha(bare) },
+    "c".repeat(40), "2026-12-24T00:00:00Z"), /Missing Manyan pointer/);
   const changed = { ...result, comment: result.comment.replace("___divti3", "___modti3") };
   assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), changed), /differs/);
   assert.throws(() => document(binary, { ...info, ...linuxManyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
