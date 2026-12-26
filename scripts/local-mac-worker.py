@@ -37,7 +37,7 @@ def digest(data):
 
 
 def canonical(ticket):
-    return (json.dumps(ticket, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    return (json.dumps(ticket, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
 
 def validate_ticket(ticket):
@@ -195,10 +195,14 @@ def inspect_result(ticket, directory, expected_tree):
 
     Hash consistency is not an attestation of the VM or its exit codes.
     """
-    validate_fresh(ticket)
+    inspection_time = time.time()
+    validate_fresh(ticket, inspection_time)
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("Evidence must be copied to a local directory")
-    report = json.loads(bounded_read(directory / "result.json", 65536))
+    raw = bounded_read(directory / "result.json", 65536)
+    report = json.loads(raw)
+    if raw != canonical(report):
+        raise ValueError("Expected canonical advisory result")
     if (not isinstance(report, dict) or canonical(report.get("ticket")) != canonical(ticket)
             or report.get("status") != "passed" or report.get("architecture") != "arm64"
             or report.get("node") != "v26.15.1" or report.get("node_arch") != "arm64"
@@ -241,6 +245,8 @@ def inspect_result(ticket, directory, expected_tree):
     start, end = timestamp(report.get("started")), timestamp(report.get("finished"))
     if not ticket["issued_at"] <= start <= end < ticket["expires_at"]:
         raise ValueError("Evidence outside signed window")
+    if end > inspection_time:
+        raise ValueError("Advisory result finished in the future")
     previous = start
     evidence = []
     known_logs = {
