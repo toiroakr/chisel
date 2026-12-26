@@ -2,7 +2,7 @@
 
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
-210 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
+231 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
 CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
@@ -754,8 +754,8 @@ The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
 check cover all 57 MinGW C files in the union of the two source inventories.
 The verifier checks a separate digest of the 57 paths, sizes and SHA-256
 values before reading their original bytes from the pinned Zig 0.15.2 wheel.
-Twelve of these appear among the 210 source pins in the build tool entry.
-The wheel check covers 255 distinct files across those two lists.
+Twelve of these appear among the 231 source pins in the build tool entry.
+The wheel check covers 276 distinct files across those two lists.
 
 - Twelve gdtoa files share six existing notice bodies. The verifier checks
   those bodies without their decorative opening and closing lines.
@@ -1058,6 +1058,33 @@ The SHA-256 of its compact, key-sorted JSON is
 `f206e7a3fc45193f131d39983e33126aeb59df672fda7ab005d626379450c3f2`.
 The records establish observed dependencies. Per-file attribution,
 retention in the PE and redistribution obligations require separate review.
+
+#### Checking the runtime header notices
+
+Both [audits after #788](https://github.com/toiroakr/chisel/actions/runs/51989381958)
+contain the same 227 runtime-only inputs. The following inventory counts
+each file once.
+
+| Files | Comparison |
+| ---: | --- |
+| 200 | LLVM exception SPDX identifier, including the Ryu headers and the DWARF constants header with additional credits |
+| 21 | MinGW header blocks in [the runtime supplement](../licenses/zig-windows-runtime.txt) |
+| 2 | Lucent notices for `gdtoa.h` and `gdtoaimp.h` already grouped with the corresponding sources |
+| 4 | No matching attribution block in `gd_arith.h`, `gd_qnan.h`, `libc/mingw/include/config.h` or `libcxx/src/iostream_init.h` |
+
+For the 21 MinGW headers, compare each `RUNTIME_HEADERS` path in
+[the verifier](../scripts/verify-z3-windows-notices.py) without its leading
+`lib/` to the size and digest in each architecture's
+`runtime-only-inputs.json`. Read the first block comment from the pinned
+file, even when an include guard precedes it. Strip spaces and tabs at
+line ends and group identical blocks in sorted path order. Eighteen files
+share one public domain notice. The other groups preserve the longer
+`getopt.h` disclaimer, the status value reference in `ntstatus.h` and the
+`pthread_unistd.h` copyright, grant and disclaimer.
+
+This inventory describes the observed build inputs. It cannot determine
+which declarations contributed to linked code or settle the applicability
+of exceptions. Windows Z3 publication remains blocked.
 
 #### Rebuilding the direct Z3 inputs without generated headers
 
