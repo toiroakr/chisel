@@ -201,6 +201,30 @@ class SourceDataTests(unittest.TestCase):
             file.write_text(text)
 
 
+class AtanTests(unittest.TestCase):
+    def test_extended_precision_without_binary64_intermediate(self):
+        self.assertEqual(audit.atan_coefficient("3.33333333333333333017e-01").hex(), "9faaaaaaaaaaaaaafd3f")
+        self.assertEqual(audit.atan_coefficient("-1.99999999999999632011e-01").hex(), "bc62ccccccccccccfcbf")
+
+    def test_source_pin_and_coefficient_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            source = root / "std/math/atan.zig"
+            source.parent.mkdir(parents=True)
+            values = [f"{i}.0" for i in range(1, 14)]
+            source.write_text("const aT: []const f80 = &.{" + ",".join(values) + ",};")
+            order = [12, 10, 8, 6, 4, 2, 0, 11, 9, 7, 5, 3, 1]
+            binary = b"".join(audit.atan_coefficient(values[i]) + bytes(6) for i in order)
+            with self.assertRaisesRegex(RuntimeError, "source"):
+                audit.verify_atan(root, binary)
+            with patch.object(audit, "ATAN_SHA256", hashlib.sha256(source.read_bytes()).hexdigest()), \
+                 patch.object(audit.pe_runtime, "interval_locator", return_value=lambda rva, size: rva - 0x18b090):
+                audit.verify_atan(root, binary)
+                for changed in (binary[16:] + binary[:16], binary[:201], binary + binary[:10]):
+                    with self.assertRaisesRegex(RuntimeError, "coefficient"):
+                        audit.verify_atan(root, changed)
+
+
 class MathTableTests(unittest.TestCase):
     def setUp(self):
         self.tables = {f"table{i}": bytes([i, i]) for i in range(7)}
@@ -408,6 +432,7 @@ class LinkAuditTests(unittest.TestCase):
         for filename, expected in {
             "zig-0.17.1-manyan-crt-stdarg.txt": "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104",
             "zig-0.17.1-manyan-mingw-selected.txt": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045",
+            "zig-0.17.1-manyan-musl-math.txt": "b807e01b3b40be47c9f4905ecbc54399bc6846c8bbc53b87e799ecde13a6f122",
             "zig-0.17.1-manyan-llvm.txt": "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47",
             "zig-0.17.1-manyan-musl.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
         }.items():
@@ -491,12 +516,19 @@ class LinkAuditTests(unittest.TestCase):
             )
             self.assertEqual(audit.runtime_header_notice(root), expected_notice)
             header.write_text(expected_notice)
-            llvm = notices / "zig-0.17.1-manyan-llvm.txt"
-            original = (pathlib.Path(__file__).parents[1] / "licenses" / llvm.name).read_bytes()
-            llvm.write_bytes(original[:-1])
-            with self.assertRaisesRegex(RuntimeError, "LLVM"):
-                audit.check_runtime_evidence(root, "x64", map_text, notices)
-            llvm.write_bytes(original)
+            supplements = {
+                "zig-0.17.1-manyan-musl-math.txt": "musl math",
+                "zig-0.17.1-manyan-llvm.txt": "LLVM",
+            }
+            for name in supplements:
+                (notices / name).write_bytes((pathlib.Path(__file__).parents[1] / "licenses" / name).read_bytes())
+            for name, message in supplements.items():
+                path = notices / name
+                original = path.read_bytes()
+                path.write_bytes(original[:-1])
+                with self.assertRaisesRegex(RuntimeError, message):
+                    audit.check_runtime_evidence(root, "x64", map_text, notices)
+                path.write_bytes(original)
             pins = inventory["runtime"]["sourceSha256"]
             for source in ("c/string.zig", "compiler_rt/sqrt.zig"):
                 with self.subTest(removed=source), patch.dict(pins):

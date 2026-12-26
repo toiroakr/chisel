@@ -545,7 +545,16 @@ class TestPackageSbom(unittest.TestCase):
         v094 = v092 | {"licenses/manyan-linux-runtime.txt"}
         v098 = v094 | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
         v099 = v098 | {"licenses/zig-0.17.1-manyan-llvm.txt"}
-        required = v099 | {"licenses/mingw-w64-widl.txt"}
+        v0925 = v099 | {"licenses/mingw-w64-widl.txt"}
+        required = v0925 | {"licenses/zig-0.17.1-manyan-musl-math.txt"}
+        widl = {name: "1" * 64 for name in v0925}
+        widl_files = {"package/" + name: ("", value) for name, value in widl.items()}
+        for commit in ("16a27cece7c051963224f965005d507ca6c0ee58",
+                       "963a26f51ec1d78db18cbc82636caeb41346d098",
+                       "25c97ec75f2247d28001e69419f63878e257544f"):
+            sbom.verify_notices(widl_files, widl, commit)
+        with self.assertRaisesRegex(ValueError, "musl-math"):
+            sbom.verify_notices(widl_files, widl, COMMIT)
         prior = {name: "1" * 64 for name in v099}
         prior_files = {"package/" + name: ("", value) for name, value in prior.items()}
         for commit in ("0169c6660cfe83ffcf3fe6498cb23b2af14e036f", "865c1d9d073e4f970393ffe07fcb55b0a459aa77"):

@@ -50,6 +50,12 @@
       "sha256": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045"
     },
     {
+      "source": "licenses/zig-0.17.1-manyan-musl-math.txt",
+      "cacheName": "zig-0.17.1-manyan-musl-math.txt",
+      "size": 26158,
+      "sha256": "b807e01b3b40be47c9f4905ecbc54399bc6846c8bbc53b87e799ecde13a6f122"
+    },
+    {
       "source": "licenses/zig-0.17.1-manyan-musl.txt",
       "cacheName": "zig-0.17.1-manyan-musl.txt",
       "size": 6204,

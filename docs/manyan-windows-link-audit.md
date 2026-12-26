@@ -372,6 +372,43 @@ The counts include Zig c and compiler_rt only. A shared address can reflect
 folded code. A qualified label identifies a source to review, without proving
 which bytes came from it or covering all imports and inlined functions.
 
+### Math source notices
+
+The [math supplement](../licenses/zig-0.17.1-manyan-musl-math.txt) preserves
+56 source notices, including the Sun permission text and David Schultz's
+conversion credit in `atanl.c`. The 13 decimal `aT` literals under
+`LDBL_MANT_DIG == 64` in musl 1.2.5 match those in Zig 0.17.1
+`std/math/atan.zig` after removing the C suffix. The musl copyright file
+lists contributors but does not include all the individual notices.
+
+For the first 46 sections, use the named files in
+[musl 1.2.5](https://musl.libc.org/releases/musl-1.2.5.tar.gz) with archive
+SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`.
+The selection covers math sources cited by Zig's compiler runtime and
+`std/math/atan.zig`, plus related table definitions and headers. Zig's
+`trig.zig` cites `__tand.c`, which is absent in this archive. The supplement
+includes `__tan.c` as a comparison source.
+
+The next nine sections preserve earlier notices for exp, log and sqrt
+sources in [musl 1.1.19](https://musl.libc.org/releases/musl-1.1.19.tar.gz)
+with SHA-256 `db59a8578226b98373f5b27e61f0dd29ad2456f4aa9cec587ba8c24508e4c1d9`.
+For example, all 512 binary64 values of `exp2.c`'s table match
+`compiler_rt/exp2.zig` in Zig 0.17.1. The full array is absent from both
+Manyan executables. This comparison preserves credits for the source
+without assuming that the array survived linking.
+
+The final section preserves
+the earlier [logf.c](https://git.musl-libc.org/cgit/musl/tree/src/math/logf.c?id=2d7d05f031e014068a61d3076c6178513395d2ae)
+cited by Zig's `compiler_rt/log.zig`. Its file SHA-256 is
+`9d054cebcf07ad0aa0f63c397dd10d115cc6c76ac706c4425219dd796202db08`.
+
+Compare each section with the original bytes from the start of its file
+through the closing delimiter of the copyright block. Include the following
+conversion credit in `atanl.c`. The section labels preserve the individual
+paths. Both architectures use the same supplement. Inclusion alone does
+not show that each implementation was linked or that the referenced
+archive was used to build Zig.
+
 ### Anonymous compiler runtime data
 
 For each exact relink, the audit reconstructs seven arrays from four
@@ -396,6 +433,22 @@ The same records were observed in both replicas of
 and two other builds. To reproduce them, pass the pinned wheel's `lib`
 directory, architecture, executable bytes and link map text to
 `verify_math_tables` in `scripts/manyan_link_audit.py`.
+
+### x64 extended precision coefficients
+
+The x64 audit also pins Zig 0.17.1 `std/math/atan.zig` and compares all 13
+`aT` coefficients in `atanExtended80`. It rounds the decimal literals
+directly to 64 significant bits and compares each ten-byte extended
+precision value at its observed RVA. Each occurs once in the executable.
+The slots from `0x18b090` through `0x18b150` are 16 bytes apart, with
+even source indices descending from 12 followed by odd indices descending
+from 11. The check excludes the six bytes after each value.
+
+In a [local control](https://github.com/toiroakr/chisel/issues/543#issuecomment-8066031836),
+replacing just this function body with a trap removed all 13 values.
+The source cites musl and Arm optimized routines. This observation does
+not determine which upstream work supplied the coefficients, whether
+the function is reachable or which terms apply.
 
 ### x64 comparison data
 
