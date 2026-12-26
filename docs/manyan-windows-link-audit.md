@@ -455,12 +455,15 @@ length and hash the concatenation with SHA-256. The six objects yield
 at any byte offset in the exact executable fails the audit.
 
 The Windows Z3 check uses the same encoding to verify each recompiled
-Zig 0.15.2 input against its own digest before combining the sets. Both
-architectures yield 6,015 distinct values. Compared with the Manyan
+Zig 0.15.2 input against its own digest before combining the sets. For the six
+shared units, both architectures yield 6,015 distinct Z3 values. Compared with the Manyan
 Zig 0.17.1 inputs, `uuid.c` has 32 fewer values and `dxguid.c` has seven
 fewer. The other four sets match. A changed property number can preserve
 both the total count and the format identifier, so neither check alone
 identifies the reviewed inputs.
+
+The [extended Z3 check](z3-native-sbom.md#comparing-the-runtime-archive-objects)
+adds six units specific to that audit. The comparison here uses the original six.
 
 The Windows Z3 candidate check and this Manyan audit also search for
 the nonzero 16-byte format identifier at the start of each 20-byte

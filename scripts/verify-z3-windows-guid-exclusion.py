@@ -1,11 +1,10 @@
 """Check Windows candidates for GUID, property-key and format-ID byte patterns.
 
-The exact 0.15.2 audit cache included LGPL-tagged Windows interface headers
-only in the MinGW GUID compilation units listed here. Recompile those units
-for each target and inspect their complete COFF sections. They must contain
-only relocation-free GUID/property-key constants, and none of the nonzero
-constants or nonzero property format IDs may occur in the pinned executable. This is an exclusion check,
-not a general license determination or proof about unrelated cache inputs.
+The combined header substitution changes additional MinGW objects beyond
+the original six GUID units. Recompile the union for both targets and
+check that the objects contain only relocation-free constants. Reject a
+complete nonzero value or format identifier in the pinned executable.
+This test cannot rule out transformed values or determine license terms.
 """
 import argparse
 import hashlib
@@ -23,6 +22,12 @@ Z3_GUID_SOURCES = {
     "dxguid.c": "30aba28d7a950221506375fb08d7d23afae314390dd201070288797d4d00e481",
     "wia-uuid.c": "e7f097c6a69153410c622e3c4176dfa88b8377c0e814e56579b7e015aefc2b7c",
     "wmcodecdspuuid.c": "cb730b92932ca04ec905f40fb88e448dc6d619e85db302e57bed2f0a490a13d0",
+    "dmoguids.c": "fccf40f86e9b8b47b9c98a4697a12fbd52b66272affbdac95406a4bbeeffd30d",
+    "dxva-uuid.c": "f811515c4b9fbd89dcc3b41a61f6b19a1a3ce1f0fb328e6bdb0cab93e2232372",
+    "ksuser.c": "46bb34b6a1606864fbd5873eb1471d1a4641de897a143006aa84f29a80c77e45",
+    "msxml2.c": "64028645fb6a19ab7f4fb821142a1167c11f246cdc00eb533ac47c1e632fa2be",
+    "msxml6.c": "b11257d9910ba0a5becad2531099cc8e50996241085697468397ceefdd8e3391",
+    "wbemuuid.c": "33a16be0513f32ba5fb4a5ab710f5fa34e97fc8b3e70ff7a340003e76391d5da",
 }
 TARGETS = {"x64": ("x86_64", 0x8664), "arm64": ("aarch64", 0xAA64)}
 
@@ -129,7 +134,7 @@ def z3_constants(units):
         if hashlib.sha256(encoded).hexdigest() != Z3_GUID_SOURCES[source]:
             raise RuntimeError(f"Z3 GUID constants changed for {source}")
     constants = set().union(*units.values())
-    if len(constants) != 6015:
+    if len(constants) != 6548:
         raise RuntimeError(f"Unexpected audited GUID/property-key set: {len(constants)}")
     return constants
 

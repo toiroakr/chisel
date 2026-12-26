@@ -159,6 +159,18 @@ same format. Only the matching subset above is pinned. These are pre-link
 input comparisons. They cannot establish which bytes reached the executable
 or resolve the notice review.
 
+The ten differences also inform the Windows candidate exclusion check.
+Four of these MinGW units (`uuid.c`, `strmiids.c`, `dxguid.c` and
+`wia-uuid.c`) already contributed to the six original GUID sets. The
+check also recompiles `dxva-uuid.c`, `dmoguids.c`, `msxml2.c`, `msxml6.c`,
+`wbemuuid.c` and `ksuser.c` with the original headers. On both targets
+these twelve units supplied 6,548 distinct nonzero GUIDs and property
+keys, including 533 beyond the original 6,015. Their 507 nonzero format
+identifiers were unchanged. Each recompiled set matched the corresponding
+local archive member. The check pins each set separately and scans the
+entire executable for complete values at every byte offset. Partial and
+transformed values are outside its scope.
+
 ### Checking the runtime comparisons in SPDX
 
 Read the JSON comment on `SPDXRef-StaticRuntime`. The
