@@ -2,7 +2,7 @@
 
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
-210 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
+231 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
 CMake/Ninja nor external Windows system libraries are shipped components.
 The documents do not prove the complete retained static-link or header
 inventory or clear redistribution obligations.
@@ -754,8 +754,8 @@ The [runtime supplement](../licenses/zig-windows-runtime.txt) and the wheel
 check cover all 57 MinGW C files in the union of the two source inventories.
 The verifier checks a separate digest of the 57 paths, sizes and SHA-256
 values before reading their original bytes from the pinned Zig 0.15.2 wheel.
-Twelve of these appear among the 210 source pins in the build tool entry.
-The wheel check covers 255 distinct files across those two lists.
+Twelve of these appear among the 231 source pins in the build tool entry.
+The wheel check covers 276 distinct files across those two lists.
 
 - Twelve gdtoa files share six existing notice bodies. The verifier checks
   those bodies without their decorative opening and closing lines.
