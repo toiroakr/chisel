@@ -5,6 +5,41 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import manyan_relink as relink
+import manyan_static_data as static
+
+
+class StaticDataTests(unittest.TestCase):
+    def test_complete_aligned_strings(self):
+        for width in (1, 4):
+            data = b"a" * width + bytes(width) + b"x"
+            self.assertEqual(static.literal(data, 0, width), data[:-1])
+            self.assertEqual(static.literal(data, width, width), bytes(width))
+            for offset in (-width, 2 * width, len(data)):
+                with self.assertRaises(ValueError):
+                    static.literal(data, offset, width)
+        with self.assertRaises(ValueError):
+            static.literal(bytes(16), 1, 4)
+
+    def test_changed_inventory_with_same_member_count(self):
+        with patch.object(static, "inventory", return_value={str(n): [] for n in range(22)}):
+            with self.assertRaisesRegex(ValueError, "Unexpected static data inventory"):
+                static.verify("amd64", None, {}, None)
+
+    def test_relocation_ranges(self):
+        for index in (-1, 1, 16):
+            with self.assertRaises(ValueError):
+                static.check_slot(index, 16, set())
+        with self.assertRaises(ValueError):
+            static.check_slot(8, 16, {8})
+        static.check_slot(8, 16, {0})
+
+    def test_storage_is_entirely_in_the_file_or_zero_fill(self):
+        segment = {"p_vaddr": 32, "p_filesz": 16, "p_memsz": 32}
+        static.check_storage(segment, 32, 16, False)
+        static.check_storage(segment, 48, 16, True)
+        for args in [(31, 1, False), (47, 2, False), (47, 2, True), (48, 17, True)]:
+            with self.assertRaises(ValueError):
+                static.check_storage(segment, *args)
 
 
 class RelinkTests(unittest.TestCase):

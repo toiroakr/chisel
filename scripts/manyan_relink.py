@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import manyan_static_data
+
 
 TRIPLETS = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
 C_FILES = ("manyan.c", "manyan-std.c")
@@ -426,6 +428,7 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
                 "packages": debs, "objects": objects, "load": loaded, "executableSha256": digest,
                 "binutils": subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", f"binutils-{triplet.replace('_', '-')}"],
                                                      text=True).strip()}
+        manyan_static_data.verify(arch, work, report, observer["ar_members"])
         report["runtimeProbe"] = runtime_probe(work, report, observer["ar_members"], driver, env)
         report["objectOnlySha256"], verified = replay_objects(work, sources, objects, driver, env, digest)
         pins = scripts / "manyan-linux-runtime-evidence.json"
