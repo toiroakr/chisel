@@ -125,9 +125,10 @@ used to generate the candidate SBOM.
 
 The additional `runtimeDataMatches` field records data from the
 [exact and combined replays](https://github.com/toiroakr/chisel/actions/runs/51864415819)
-identified by `runtimeDataMatchesObservedRun`. Both replays compare the
-three groups against the reviewed architecture-specific records. In
-`observed-link.json` look up each group at the top level.
+identified by `runtimeDataMatchesObservedRun`. Those replays recorded each
+group at the top level of `observed-link.json`. The current audit compares
+fresh results from each replay with the reviewed records for that
+architecture.
 
 | Group | x64 bytes | ARM64 bytes |
 | --- | ---: | ---: |
