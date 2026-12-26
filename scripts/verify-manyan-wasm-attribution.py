@@ -39,6 +39,7 @@ NOTICE_PATH = Path(__file__).resolve().parents[1] / "licenses/emscripten-7.0.0-m
 NOTICE_PIN = (151454, "166bc9646ff20bd20c957aa507eb4a06f4bae4e8cd8c936ae279dcc8d55b1788")
 DWARFDUMP = (10292728, "6a93c8928a7bcb1d476d8023344fc4c67e82a48859294dd7429cb4b031317934")
 CLANG = (168032464, "38002116f3c136454b3489b38594872d876ecb66eacc4e07b84039785f2887d6")
+WASM = (2191262, "029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae")
 GLUE = (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a")
 SOURCE_TUS = {
     "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
@@ -356,6 +357,8 @@ def direct_dependencies(clang, sdk, manyan, name):
     return paths
 
 def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PATH):
+    from manyan_wasm_data import verify_data
+
     emsdk, manyan = emsdk.resolve(strict=True), manyan.resolve(strict=True)
     sdk = emsdk / SDK_REL
     rows, headers, js, notices = checked_inventory(inventory, notice)
@@ -376,6 +379,7 @@ def verify(emsdk,manyan,inventory,trace,link_map,glue,upstream,notice=NOTICE_PAT
         if len(objects)!=pin[2]:
             raise ValueError("Unexpected full archive member count")
         inventories[name]=objects
+    verify_data(checked_file(glue.with_suffix(".wasm"), WASM), link_map, inventories)
     sources = {}
     actual_headers=set()
     actual_nonzero=set()
