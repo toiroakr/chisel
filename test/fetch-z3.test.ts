@@ -1,0 +1,69 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { fetchZ3 } from "../scripts/fetch-z3.js";
+
+const url = "https://files.pythonhosted.org/packages/example.whl";
+const dns = (code: string) => new TypeError("fetch failed", {
+  cause: Object.assign(new Error("lookup failed"), { code, syscall: "getaddrinfo" }),
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("keeps one deadline across DNS retries and returns the original response", async () => {
+  vi.useFakeTimers();
+  const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+  const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+  const response = new Response("wheel");
+  const request = vi.fn().mockRejectedValueOnce(dns("ENOTFOUND"))
+    .mockRejectedValueOnce(dns("EAI_AGAIN")).mockResolvedValue(response);
+  vi.stubGlobal("fetch", request);
+  const options = { signal: new AbortController().signal };
+  const result = fetchZ3(url, options);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(request).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(request).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toBe(response);
+  expect(stdout).not.toHaveBeenCalled();
+  expect(stderr).not.toHaveBeenCalled();
+  expect(request.mock.calls).toEqual(Array(3).fill([url, options]));
+});
+
+it("propagates a persistent DNS error after three requests", async () => {
+  vi.useFakeTimers();
+  const error = dns("ENOTFOUND");
+  const request = vi.fn().mockRejectedValue(error);
+  vi.stubGlobal("fetch", request);
+  const check = expect(fetchZ3(url)).rejects.toBe(error);
+  await vi.runAllTimersAsync();
+  await check;
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("does not retry other transport failures or HTTP responses", async () => {
+  const error = dns("ECONNRESET");
+  const response = new Response(null, { status: 503 });
+  const request = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(response);
+  vi.stubGlobal("fetch", request);
+  await expect(fetchZ3(url)).rejects.toBe(error);
+  await expect(fetchZ3(url)).resolves.toBe(response);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("does not start another request after the deadline", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const request = vi.fn().mockRejectedValue(dns("ENOTFOUND"));
+  vi.stubGlobal("fetch", request);
+  const result = fetchZ3(url, { signal: controller.signal });
+  await vi.advanceTimersByTimeAsync(1);
+  controller.abort();
+  const check = expect(result).rejects.toBe(controller.signal.reason);
+  await vi.runAllTimersAsync();
+  await check;
+  expect(request).toHaveBeenCalledTimes(1);
+});
