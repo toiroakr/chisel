@@ -212,11 +212,37 @@ to this subset. The branch matches do not establish which source files
 or included headers the upstream build used. Both Ubuntu patch series
 change `stdio-common/vfscanf-internal.c` and preserve its leading notice.
 
+### Thread cancellation, other branch members and system calls
+
+The additional glibc sources include 45 files whose stems match
+`libc.a` members in the ARM64 branch report. Of these, `nptl/unwind.c`
+also matches a member on x64. The audit checks the member names against
+the branch records independently of the notice comparison. Two further
+comments come from `stdio-common/printf-parse.h` and
+`stdio-common/vfprintf-process-arg.c`. The wide-character implementation
+`vfwprintf-internal.c` defines `COMPILE_WPRINTF` and includes
+`vfprintf-internal.c`, whose notice was already in the supplement.
+
+The audit also checks 21 ARM64 system call wrappers in `libc.a`.
+Each has two symbols sharing an address and a file offset. The script
+compares their names with the strong and weak names in the glibc
+`sysdeps/unix/syscalls.list` and `sysdeps/unix/sysv/linux/syscalls.list`
+files, giving Linux entries precedence. These lists are comparison inputs.
+The supplement already contains the syscall template and AArch64 Linux
+definitions.
+
+For each pair, the first 24 bytes encode a NOP, a load of the observed
+system call number into X8, SVC, the error test, a conditional branch
+and a return. The last four bytes contain the jump to `__syscall_error`
+checked by the branch comparison. The 42 records cover 21 distinct
+28-byte functions. These checks apply to the exact binary and do not
+reconstruct the historical assembler invocation.
+
 ## Ubuntu glibc patches
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 269 original glibc files
+in a temporary directory containing only the 316 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -262,7 +288,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 296 sections cover the following sources.
+their originating payloads. The 346 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -270,6 +296,7 @@ their originating payloads. The 296 sections cover the following sources.
 - 54 glibc notices for matched function members and associated files
 - 21 glibc notices for numeric routines, headers and syscall wrappers
 - 53 glibc notices for the direct branch comparisons
+- 47 glibc notices for additional branch members and formatted output
 - 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices
@@ -279,7 +306,7 @@ their originating payloads. The 296 sections cover the following sources.
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
-- Ten GCC runtime comments referencing the GCC Runtime Library Exception
+- Thirteen GCC runtime comments referencing the GCC Runtime Library Exception
 - Twelve GCC source and header comments with file-specific linking permissions
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -572,9 +599,17 @@ historical build configuration or rule out indirect changes.
 
 The audit takes each complete leading copyright comment, including author
 credits and the reference to the GCC Runtime Library Exception. The union
-is shipped on both architectures. The nine records supplement the full
+is shipped on both architectures. The comments supplement the full
 license texts. This mapping does not establish all retained sources or
 whether a particular compilation qualifies for an exception.
+
+The ARM64 branch comparison also identifies `libgcc_eh.a(unwind-c.o)`
+through `__gcc_personality_v0` and `base_of_encoded_value`. This object
+is separate from the glibc thread cancellation routines in `unwind.o`.
+The supplement includes the upstream comments in `libgcc/unwind-c.c`,
+`libgcc/unwind-pe.h` and `libgcc/unwind-generic.h`. The last is a candidate
+for the included `unwind.h`. The glibc patch replay does not cover GCC
+configuration or patches.
 
 ### ARM64 software floating-point comparisons
 
