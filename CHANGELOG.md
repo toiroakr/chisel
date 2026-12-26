@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.27
+
+### Patch Changes
+
+- 3c655ae: Preserve the source credits for Linux Manyan math, network, stream allocation and exit routines in both Linux caches. Existing verified installations can update these notices offline.
+
 ## 0.9.26
 
 ### Patch Changes
