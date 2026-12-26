@@ -922,20 +922,40 @@ def check_syscall_names(files, records):
         raise ValueError("Unexpected ARM64 syscall names")
 
 
+NONLOCAL_IMPLEMENTATIONS = {
+    ("intl/dcigettext.c", '"', "tsearch.c"): ("misc/tsearch.c",),
+    ("elf/dl-support.c", "<", "dl-procinfo.c"): (
+        "sysdeps/unix/sysv/linux/aarch64/dl-procinfo.c",
+        "sysdeps/x86_64/dl-procinfo.c",
+        "sysdeps/x86/dl-procinfo.c",
+    ),
+    ("elf/dl-support.c", "<", "dl-procruntime.c"): ("sysdeps/x86_64/dl-procruntime.c",),
+    ("elf/dl-support.c", "<", "dl-vdso-setup.c"): ("sysdeps/unix/sysv/linux/dl-vdso-setup.c",),
+    ("sysdeps/unix/sysv/linux/x86_64/____longjmp_chk.S", "<", "__longjmp.S"): ("sysdeps/x86_64/__longjmp.S",),
+}
+
+
+def included_paths(path, delimiter, name):
+    if "/" in name:
+        if name.startswith(("../", "./")):
+            return (posixpath.normpath(posixpath.join(posixpath.dirname(path), name)),)
+        return (name,)
+    key = (path, delimiter, name)
+    if key in NONLOCAL_IMPLEMENTATIONS:
+        return NONLOCAL_IMPLEMENTATIONS[key]
+    if delimiter == '"':
+        return (posixpath.join(posixpath.dirname(path), name),)
+    raise ValueError(f"Unreviewed included implementation {name} from {path}")
+
+
 def check_included_sources(files):
     files = {path.removeprefix("glibc-2.39/"): data for path, data in files.items()}
-    names = {Path(path).name for path in files}
+    pattern = rb'^[ \t]*#[ \t]*include[ \t]*([<"])([^">\r\n]+\.(?:c|S))[">]'
     for path, data in files.items():
-        for target in re.findall(rb'^[ \t]*#[ \t]*include[ \t]*[<"]([^">\r\n]+\.(?:c|S))[">]', data, re.M):
-            name = target.decode("ascii")
-            if "/" in name:
-                if name.startswith(("../", "./")):
-                    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), name))
-                if name in files:
-                    continue
-            elif name in names:
-                continue
-            raise ValueError(f"Missing included implementation {name} from {path}")
+        for delimiter, target in re.findall(pattern, data, re.M):
+            for name in included_paths(path, delimiter.decode("ascii"), target.decode("ascii")):
+                if name not in files:
+                    raise ValueError(f"Missing included implementation {name} from {path}")
 
 
 def check_tls_members(records, paths):

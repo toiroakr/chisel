@@ -307,9 +307,21 @@ a slash count from the source root. For example, the AArch64 wrapper
 `sysdeps/aarch64/libc-tls.c` cannot satisfy its own reference to
 `csu/libc-tls.c`.
 
-Bare filenames still use a basename check. These inventory rules do
-not expand macros, reconstruct the compiler search path or identify
-which branch the build selected.
+Of the 37 references without a directory, 32 quote a file in the
+including file's directory. The audit requires that sibling. The other
+five references have explicit inventory rules keyed by the including
+file, delimiter and filename.
+
+- `intl/dcigettext.c` quotes `tsearch.c`, covered by `misc/tsearch.c`.
+- `elf/dl-support.c` references `dl-procinfo.c` for which the inventory
+  requires all three reviewed inputs under `sysdeps/unix/sysv/linux/aarch64`,
+  `sysdeps/x86_64` and `sysdeps/x86`. It also requires the x86-64
+  `dl-procruntime.c` and Linux `dl-vdso-setup.c`.
+- The x86-64 Linux `____longjmp_chk.S` requires `sysdeps/x86_64/__longjmp.S`.
+
+New bare angle-bracket references require review. These inventory
+rules do not expand macros, reconstruct the compiler search path or
+identify which branch the build selected.
 
 ## Ubuntu glibc patches
 
