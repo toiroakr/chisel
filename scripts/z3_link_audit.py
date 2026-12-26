@@ -1571,11 +1571,13 @@ def verify_runtime_control(builder, root, work, out, arch, records, used):
     env = dict(os.environ, ZIG_LIB_DIR=str(lib), ZIG_GLOBAL_CACHE_DIR=str(scratch / "global"),
                ZIG_LOCAL_CACHE_DIR=str(scratch / "local"))
     target = builder.TARGETS[arch][0] + "-windows-gnu"
-    subprocess.run([sys.executable, "-m", "ziglang", "c++", "-target", target, "-O3", "-DNDEBUG",
-                    "-g0", "-static", "-s", "-Wl,--stack,8388608", "probe.cpp", "-o", "probe.exe"],
-                   check=True, cwd=scratch, env=env)
     manifests = out / "runtime-control-manifests.tar.gz"
-    write_cache_manifests(manifests, env)
+    try:
+        subprocess.run([sys.executable, "-m", "ziglang", "c++", "-target", target, "-O3", "-DNDEBUG",
+                        "-g0", "-static", "-s", "-Wl,--stack,8388608", "probe.cpp", "-o", "probe.exe"],
+                       check=True, cwd=scratch, env=env)
+    finally:
+        write_cache_manifests(manifests, env)
     reduced, _, remaining = runtime_records(lib, manifests, set(records), check_sizes=True)
     if remaining:
         raise RuntimeError("Generated headers remain in control runtime records")

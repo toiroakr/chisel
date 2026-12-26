@@ -8,6 +8,7 @@ import struct
 import tempfile
 import unittest
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pe_runtime
@@ -162,6 +163,28 @@ class RuntimeHeaderControl(unittest.TestCase):
                 audit.check_runtime_delta("x64", original, reduced, {source: ["winnt.h"]})
             with self.assertRaises(RuntimeError):
                 audit.check_runtime_delta("x64", original, reduced, {other: ["objidl.h"]})
+
+    def test_failed_probe_preserves_partial_records_without_reporting_success(self):
+        def fail(command, *, check, cwd, env):
+            self.assertTrue(check)
+            for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
+                folder = pathlib.Path(env[var]) / "h"
+                folder.mkdir(parents=True)
+                (folder / "partial.txt").write_text(var)
+            raise RuntimeError("probe failed")
+
+        empty = audit.canonical_sha256({})
+        builder = SimpleNamespace(TARGETS={"x64": ("x86_64", 0)})
+        with tempfile.TemporaryDirectory() as directory, patch.object(audit.subprocess, "run", fail), \
+             patch.object(audit, "CONTROL_BEFORE", empty), patch.object(audit, "CONTROL_AFTER", empty):
+            work = pathlib.Path(directory)
+            (work / "lib").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                audit.verify_runtime_control(builder, work / "lib", work, work, "x64", {}, {})
+            self.assertFalse((work / "runtime-header-control.json").exists())
+            with tarfile.open(work / "runtime-control-manifests.tar.gz") as archive:
+                for var in ("ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"):
+                    self.assertEqual(archive.extractfile(f"{var}/h/partial.txt").read(), var.encode())
 
     def test_checks_repeated_objects_and_both_startup_copies(self):
         a = ["libmingw32:misc.obj", 3, "aaa"]
