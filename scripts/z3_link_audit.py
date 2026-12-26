@@ -21,6 +21,7 @@ import sys
 import tarfile
 import uuid
 
+from manyan_zig_text import archive_members as coff_members
 from pe_runtime import canonical_sha256, interval_locator, map_rows, runtime_ranges
 
 MEMBER = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
@@ -161,6 +162,33 @@ def archive_map(binary, arch, members, link_map):
         "byArchive": dict(Counter(r[0].split(":")[0] for r in rows)),
         "mappedMembers": len(mapped), "unmappedMembers": sorted(selected - mapped),
     }
+
+
+ARCHIVE_PAYLOADS = {
+    "x64": {"count": 108, "sha256": "45b6e9bce6a1ee4d8919e4bf5ce90ac6d1dc513bb210c8080daef2fc64a80330"},
+    "arm64": {"count": 105, "sha256": "a42f6d3ad46af5a0728f4ba9d1a34d20356c8b12bb5f389eba8d86596f5aea2d"},
+}
+
+
+def verify_archive_payloads(paths, libs, expected):
+    pending = dict(paths)
+    selected = set(paths.values())
+    rows = []
+    for archive in libs:
+        prefix = archive.stem + ":"
+        if not any(key.startswith(prefix) for key in selected):
+            continue
+        for path, data in coff_members(archive.read_bytes(), full_paths=True):
+            key = prefix + Path(path).name
+            if key not in selected:
+                continue
+            if pending.pop(path, None) != key:
+                raise RuntimeError("Unexpected or repeated archive member path")
+            rows.append([key, len(data), hashlib.sha256(data).hexdigest()])
+    rows.sort()
+    if pending or {"count": len(rows), "sha256": canonical_sha256(rows)} != expected:
+        raise RuntimeError("Runtime archive objects differ from the reviewed payloads")
+    return rows
 
 
 def selected_paths(selected, libs):
@@ -1050,7 +1078,10 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         pins["architectures"][arch], ranges_path=out / "runtime-ranges.json")
     selected, rows = archive_rows(binary, arch, members, link_map)
     rows.extend(map_rows(binary, arch, link_map, re.compile(r"\bcrt2\.obj\b", re.I), {"crt2.obj"}))
-    paths = selected_paths(selected, [build / lib for lib in libs])
+    archives = [build / lib for lib in libs]
+    paths = selected_paths(selected, archives)
+    payloads = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch])
+    write_json(out / "runtime-archive-objects.json", payloads)
     table = (out / "link.lldmap").read_text()
     sections = runtime_input_sections(binary, paths, rows, table, objects)
     inputs = verify_runtime_sections(sections, ranges, pins["architectures"][arch]["runtimeInputSections"],
@@ -1088,6 +1119,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "arch": arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
         "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
         "directObjects": direct, "sourceObjects": source_objects, "directCrt": startup,
+        "archivePayloads": ARCHIVE_PAYLOADS[arch],
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": header_count,
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})

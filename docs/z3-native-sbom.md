@@ -122,6 +122,39 @@ This checks the files before the linker discards unused sections.
 It does not cover archive members or determine which headers contributed
 to the final executable.
 
+### Comparing the runtime archive objects
+
+The archive name tables contain build-specific cache paths. Comparing
+whole archives can also pick up changes to members the linker never
+loaded. For each selected implementation name in the pinned linker trace,
+the audit uses `zig ar t` to enumerate the matching paths in that archive.
+It then reads the COFF archive independently and requires a one-to-one
+match on those full paths. Both `libmingw32:misc.obj` entries count,
+including the one outside the gdtoa attribution. Import records are
+excluded.
+
+The original and combined replays must match the same per-architecture
+fingerprint. The reference comes from the Zig 0.15.2 macOS ARM64 wheel
+(SHA-256 `acae2a9ce67ed249ad68d42c21bc73b5f9d51a33ba5ea42f609f78683e8d9bb7`).
+A small C++ program writing an integer through `std::cout` generated the
+runtime archives with `zig c++ -target <cpu>-windows-gnu -O3 -DNDEBUG -g0
+-static -s -Wl,--stack,8388608` for `x86_64` and `aarch64`. I repeated
+each build with fresh caches after the combined header substitution.
+Ten MinGW objects changed per architecture. None matched a selected
+name from [the Z3 trace](https://github.com/toiroakr/chisel/actions/runs/51884038336).
+
+| Target | Selected names | Matching objects | Object bytes |
+| --- | ---: | ---: | ---: |
+| x64 | 107 | 108 | 2,994,385 |
+| ARM64 | 104 | 105 | 2,796,308 |
+
+`runtime-archive-objects.json` contains sorted triples of archive stem
+and member basename joined by a colon, byte count and SHA-256 of the
+entire member payload. The count and compact JSON digest appear in
+`observed-link.json` under `archivePayloads`. These are pre-link input
+comparisons. They cannot establish which bytes reached the executable
+or resolve the notice review.
+
 ### Checking the runtime comparisons in SPDX
 
 Read the JSON comment on `SPDXRef-StaticRuntime`. The

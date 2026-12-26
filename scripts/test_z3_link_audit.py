@@ -740,6 +740,25 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             collect(table, data=image[:526])
 
+    def test_selected_payloads_include_every_matching_archive_entry(self):
+        paths = {"/cache/foo.obj": "c++:foo.obj", "/other/foo.obj": "c++:foo.obj"}
+        entries = [("/cache/foo.obj", b"one"), ("/other/foo.obj", b"two"), ("/cache/bar.obj", b"other")]
+        expected = [["c++:foo.obj", 3, hashlib.sha256(data).hexdigest()] for data in (b"one", b"two")]
+        pin = {"count": 2, "sha256": audit.canonical_sha256(sorted(expected))}
+
+        def check(rows, archive="c++.lib"):
+            with patch.object(pathlib.Path, "read_bytes", return_value=b"archive"), \
+                    patch.object(audit, "coff_members", return_value=rows):
+                return audit.verify_archive_payloads(paths, [pathlib.Path(archive)], pin)
+
+        self.assertEqual(check(entries[::-1]), sorted(expected))
+        for rows in [entries[1:], entries + entries[:1], [("/cache/foo.obj", b"two"), *entries[1:]],
+                     [("/unexpected/foo.obj", b"one"), *entries[1:]]]:
+            with self.subTest(rows=rows), self.assertRaises(RuntimeError):
+                check(rows)
+        with self.assertRaises(RuntimeError):
+            check(entries, "unwind.lib")
+
     def test_match_selected_objects_to_exact_archive_paths(self):
         with patch.object(audit.subprocess, "check_output", return_value="/cache/foo.obj\n/other/foo.obj\nbar.obj\n"):
             self.assertEqual(audit.selected_paths({"c++:foo.obj"}, ["c++.lib"]), {
