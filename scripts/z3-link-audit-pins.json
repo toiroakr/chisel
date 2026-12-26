@@ -446,7 +446,11 @@
         ]
       },
       "selectedMemberCount": 107,
-      "selectedMembersSha256": "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d"
+      "selectedMembersSha256": "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d",
+      "sourceObjects": {
+        "count": 904,
+        "sha256": "6c7e586209db055dfb8c7565b20a7d2093908cd640b698eb4b5c4c55367fcf1c"
+      }
     },
     "x64": {
       "archiveMap": {
@@ -911,7 +915,11 @@
         }
       },
       "selectedMemberCount": 110,
-      "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0"
+      "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0",
+      "sourceObjects": {
+        "count": 904,
+        "sha256": "6ad8f8cae08b0c71c454d11b826a5ae4d5d0b8813179e64b9bde50f305bf8a47"
+      }
     }
   },
   "archiveMapObservedRun": 51636054363,
@@ -1168,6 +1176,7 @@
     "libc/mingw/crt/crtexewin.c",
     "std/math/ldexp.zig"
   ],
+  "sourceObjectsObservedRun": 51884038336,
   "sources": {
     "compiler_rt.zig": {
       "bytes": 11083,

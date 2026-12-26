@@ -105,6 +105,23 @@ paths, sizes and upstream bytes were independently checked. This is not a
 complete standard-library or retained-code dependency closure. The publication blocker remains
 in place pending the broader per-file/exception review and owner approval.
 
+### Direct C++ object files
+
+The [original and combined builds](https://github.com/toiroakr/chisel/actions/runs/51884038336)
+used the same 904 Z3 C++ object files in the same order on each architecture.
+The link audit checks both the original and combined replays against that
+architecture's `sourceObjects` entry. The candidate SPDX static runtime
+comment records the historical comparison and `sourceObjectsObservedRun`.
+
+To reproduce the fingerprint from `observed-link.json`, take the
+`directObjects` array in linker order and omit the separately checked
+`crt2.obj`. Each remaining entry contains the relative `path` and the
+SHA-256 of the object file in `sha256`. Hash the UTF-8 bytes of
+`json.dumps(rows, sort_keys=True, separators=(",", ":"))` with SHA-256.
+This checks the files before the linker discards unused sections.
+It does not cover archive members or determine which headers contributed
+to the final executable.
+
 ### Checking the runtime comparisons in SPDX
 
 Read the JSON comment on `SPDXRef-StaticRuntime`. The

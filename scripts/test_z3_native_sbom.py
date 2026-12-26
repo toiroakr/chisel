@@ -266,6 +266,16 @@ class NativeSBOM(unittest.TestCase):
                     end = record["offset"] + record["bytes"]
                     self.assertLessEqual(end, sbom.BUILD.PINNED[arch][0])
 
+    def test_source_object_inventory_matches_the_reviewed_replays(self):
+        for arch, digest in {
+            "x64": "6ad8f8cae08b0c71c454d11b826a5ae4d5d0b8813179e64b9bde50f305bf8a47",
+            "arm64": "6c7e586209db055dfb8c7565b20a7d2093908cd640b698eb4b5c4c55367fcf1c",
+        }.items():
+            with self.subTest(arch=arch):
+                evidence = sbom.link_evidence(arch, sbom.BUILD.PINNED[arch][1])
+                self.assertEqual(evidence["sourceObjectsObservedRun"], 51884038336)
+                self.assertEqual(evidence["sourceObjects"], {"count": 904, "sha256": digest})
+
     def test_runtime_references_bind_code_and_storage_to_the_exact_candidate(self):
         for arch, code_size, exit_size in (("x64", 13, 22), ("arm64", 12, 8)):
             with self.subTest(arch=arch):

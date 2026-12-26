@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "748cff231ebb8e866b5c2b31f78d82fe84e7c80190d70565c8347a4d4cec9299"
+LINK_INVENTORY_SHA = "99bc257be6ada901349217b07a5d5f670b6850e9a278d1e4a43a59e31ef241c0"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -98,12 +98,15 @@ def link_evidence(arch, digest):
                   "Runtime references record MinGW stdio accessors and their storage, CRT exit code "
                   "and, on x64, the exp reference and two half constant locations. "
                   "Outside counts refer to distinct label addresses beyond the reviewed ranges. "
+                  "Source objects record the count and SHA-256 of the ordered list of Z3 C++ "
+                  "object paths and file hashes. "
                   "The direct CRT startup address matches the PE entry point. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
                   "retention, complete attribution or redistribution clearance."),
         "architecture": arch,
         "observedRun": pins["observedRun"],
         "headerNoticeObservedRun": pins["headerNoticeObservedRun"],
+        "sourceObjectsObservedRun": pins["sourceObjectsObservedRun"],
         "directCrtObservedRun": pins["directCrtObservedRun"],
         "runtimeMatchesObservedRun": pins["runtimeMatchesObservedRun"],
         "runtimeDataMatchesObservedRun": pins["runtimeDataMatchesObservedRun"],
