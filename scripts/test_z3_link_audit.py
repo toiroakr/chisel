@@ -969,6 +969,23 @@ class AuditTests(unittest.TestCase):
         self.assertIn("compiler_rt/stack_probe.zig", pins["runtimeSourceCandidates"])
         self.assertIn("libc/mingw/crt/crtexe.c", pins["runtimeSourceCandidates"])
 
+    def test_reviewed_references_reject_missing_misdirected_and_foreign_records(self):
+        pins = json.loads(pathlib.Path(__file__).with_name("z3-link-audit-pins.json").read_text())
+        x64, arm = [pins["architectures"][a]["runtimeReferences"] for a in ("x64", "arm64")]
+        for expected in (x64, arm):
+            self.assertEqual(audit.verify_runtime_matches(copy.deepcopy(expected), expected), expected)
+            for key in expected:
+                changed = copy.deepcopy(expected)
+                del changed[key]
+                with self.assertRaisesRegex(RuntimeError, "reviewed candidate"):
+                    audit.verify_runtime_matches(changed, expected)
+            changed = copy.deepcopy(expected)
+            changed["stdioOptions"][0]["rva"] = changed["stdioOptions"][1]["rva"]
+            with self.assertRaisesRegex(RuntimeError, "reviewed candidate"):
+                audit.verify_runtime_matches(changed, expected)
+        with self.assertRaisesRegex(RuntimeError, "reviewed candidate"):
+            audit.verify_runtime_matches(x64, arm)
+
     def test_runtime_matches_require_the_reviewed_architecture_and_all_four_comparisons(self):
         pins = json.loads(pathlib.Path(__file__).with_name("z3-link-audit-pins.json").read_text())
         expected = pins["architectures"]["x64"]["runtimeMatches"]

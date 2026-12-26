@@ -266,6 +266,31 @@ class NativeSBOM(unittest.TestCase):
                     end = record["offset"] + record["bytes"]
                     self.assertLessEqual(end, sbom.BUILD.PINNED[arch][0])
 
+    def test_runtime_references_bind_code_and_storage_to_the_exact_candidate(self):
+        for arch, code_size, exit_size in (("x64", 13, 22), ("arm64", 12, 8)):
+            with self.subTest(arch=arch):
+                evidence = sbom.link_evidence(arch, sbom.BUILD.PINNED[arch][1])
+                self.assertEqual(evidence["runtimeReferencesObservedRun"], 51874776849)
+                refs = evidence["runtimeReferences"]
+                self.assertEqual(set(refs), {"stdioOptions", "crtExit"} | ({"x64HalfSites"} if arch == "x64" else set()))
+                rows = refs["stdioOptions"]
+                self.assertEqual(len({r["rva"] for r in rows}), 2)
+                self.assertEqual(len({r["accessorRva"] for r in rows}), 2)
+                self.assertEqual(len(rows), 2)
+                for row, name, value in zip(rows, ("printf", "scanf"), (0x24, 2)):
+                    path = f"libc/mingw/stdio/ucrt___local_stdio_{name}_options.c"
+                    self.assertEqual(row["source"], path)
+                    self.assertEqual(row["sourceSha256"], evidence["sourceSha256RelativeToZigLib"][path])
+                    self.assertEqual(row["accessorBytes"], code_size)
+                    self.assertEqual(row["bytes"], 8)
+                    self.assertEqual(row["sha256"], hashlib.sha256(value.to_bytes(8, "little")).hexdigest())
+                self.assertEqual(refs["crtExit"]["bytes"], exit_size)
+                if arch == "x64":
+                    sites = refs["x64HalfSites"]
+                    half, = [r for r in evidence["runtimeMatches"]["compilerRuntimeData"] if r["array"] == "half"]
+                    self.assertEqual(sites["expOffset"], half["offset"])
+                    self.assertNotEqual(sites["poolOffset"], sites["expOffset"])
+
     def test_ryu_header_digest_must_match_the_candidate_notice_inventory(self):
         path = "lib/libcxx/src/include/ryu/d2fixed_full_table.h"
         with patch.dict(sbom.NOTICES.SOURCES, {path: "0" * 64}):
