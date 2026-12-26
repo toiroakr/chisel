@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import sys
 from collections import defaultdict
 
 
@@ -164,4 +165,4 @@ def verify(arch, work, report, ar_members):
     digest = hashlib.sha256(data).hexdigest()
     if digest != DIGESTS[arch]:
         raise ValueError("Unexpected static data inventory")
-    print(f"Verified {len(rows)} static data members on {arch}: {digest}")
+    print(f"Verified {len(rows)} static data members on {arch}: {digest}", file=sys.stderr)

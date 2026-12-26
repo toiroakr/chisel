@@ -1,4 +1,6 @@
 import hashlib
+import io
+from contextlib import redirect_stderr, redirect_stdout
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -24,6 +26,15 @@ class StaticDataTests(unittest.TestCase):
         with patch.object(static, "inventory", return_value={str(n): [] for n in range(22)}):
             with self.assertRaisesRegex(ValueError, "Unexpected static data inventory"):
                 static.verify("amd64", None, {}, None)
+
+    def test_snapshot_stdout_stays_json_only(self):
+        digest = hashlib.sha256(b"{}").hexdigest()
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(static, "inventory", return_value={}), patch.dict(static.DIGESTS, amd64=digest):
+            with redirect_stdout(out), redirect_stderr(err):
+                static.verify("amd64", None, {}, None)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn(digest, err.getvalue())
 
     def test_relocation_ranges(self):
         for index in (-1, 1, 16):
