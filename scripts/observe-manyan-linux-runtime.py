@@ -282,6 +282,7 @@ def correlate(spec, inputs, fetch, calls=None):
     member_count = len({(match["archive"], match["member"]) for match in matches})
     if (len(matches), member_count) != spec["counts"]:
         raise ValueError("Unexpected archive-member correlation count")
+    check_numeric_members(matches, spec["machine"])
     check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
     sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches)
     return {
@@ -341,7 +342,13 @@ STRING_SYMBOLS = {
 
 ARM_STRING_FILES = {f"glibc-2.39/sysdeps/aarch64/{stem}.S": stem for stem in STRING_SYMBOLS}
 
+ARM_RUNTIME = {
+    "__mtag_tag_region": ("__libc_mtag_tag_region",),
+    "__mtag_tag_zero_region": ("__libc_mtag_tag_zero_region",),
+    "dl-tlsdesc": ("_dl_tlsdesc_undefweak",),
+}
 MEMORY_SYMBOLS = {
+    **ARM_RUNTIME,
     "stpcpy": ("__stpcpy",),
     **{stem: ("__" + stem,) for stem in (
         "memchr_generic", "memchr_nosimd", "memcpy_mops", "memmove_mops",
@@ -353,7 +360,7 @@ MEMORY_SYMBOLS = {
     "memcpy_thunderx2": ("__memmove_thunderx2",),
 }
 ARM_ROOT = "glibc-2.39/sysdeps/aarch64/"
-MEMORY_UNITS = {stem: ("stpcpy.S" if stem == "stpcpy" else f"multiarch/{stem}.S")
+MEMORY_UNITS = {stem: (f"{stem}.S" if stem == "stpcpy" or stem in ARM_RUNTIME else f"multiarch/{stem}.S")
                 for stem in MEMORY_SYMBOLS}
 MEMORY_FILES = {ARM_ROOT + name for name in (
     *MEMORY_UNITS.values(), "memchr.S", "memcpy.S", "memset.S", "memset-reg.h", "strlen.S",
@@ -365,23 +372,31 @@ LOCALE_TABLE_FILES = {
 }
 FUNCTION_NOTICES = {
     "glibc-2.39/" + path for path in (
-        "csu/check_fds.c", "elf/dl-addr-obj.c", "elf/dl-cache.c", "elf/dl-debug.c",
+        "csu/check_fds.c", "csu/libc-tls.c", "elf/dl-addr-obj.c", "elf/dl-cache.c", "elf/dl-debug.c",
         "elf/dl-lookup-direct.c", "elf/dl-sort-maps.c", "elf/dl-sym.c", "elf/dl-tls.c",
-        "elf/dl-tunables.c", "elf/dl-tunables.h", "intl/hash-string.c", "intl/hash-string.h",
-        "locale/coll-lookup.c", "locale/coll-lookup.h", "malloc/alloc_buffer_alloc_array.c",
-        "misc/tsearch.c", "nptl/alloca_cutoff.c", "nptl/cleanup_compat.c", "nptl/events.c",
-        "nptl/pthread_attr_getstack.c", "nptl/pthread_join_common.c", "nptl/pthread_kill.c",
-        "nptl/pthread_once.c", "nptl/pthread_self.c", "nss/nss_hash.c", "posix/execvpe.c",
-        "posix/sched_cpucount.c", "posix/spawn_faction_init.c", "stdio-common/grouping_iterator.c",
-        "stdio-common/printf_buffer_as_file.c", "stdio-common/printf_buffer_to_file.c",
-        "stdio-common/wprintf_buffer_as_file.c", "stdio-common/wprintf_buffer_to_file.c", "time/era.c",
-        "wctype/iswctype.c", "wctype/towctrans.c",
+        "elf/dl-tunables.c", "elf/dl-tunables.h", "include/file_change_detection.h",
+        "include/loop_unroll.h", "intl/hash-string.c", "intl/hash-string.h",
+        "io/file_change_detection.c", "locale/coll-lookup.c", "locale/coll-lookup.h",
+        "malloc/alloc_buffer_alloc_array.c", "misc/tsearch.c", "nptl/alloca_cutoff.c",
+        "nptl/cleanup_compat.c", "nptl/events.c", "nptl/lowlevellock.c", "nptl/pthread_attr_getstack.c",
+        "nptl/pthread_join_common.c", "nptl/pthread_kill.c", "nptl/pthread_once.c",
+        "nptl/pthread_self.c", "nscd/nscd_gethst_r.c", "nss/nss_hash.c", "posix/execvpe.c",
+        "posix/sched_cpucount.c", "posix/spawn_faction_init.c", "resolv/ns_samebinaryname.c",
+        "stdio-common/grouping_iterator.c", "stdio-common/printf_buffer_as_file.c",
+        "stdio-common/printf_buffer_to_file.c", "stdio-common/wprintf_buffer_as_file.c",
+        "stdio-common/wprintf_buffer_to_file.c", "string/strcasecmp.c", "string/strcasecmp_l.c",
+        "string/strncase.c", "string/strncase_l.c", "sysdeps/aarch64/libc-tls.c",
+        "sysdeps/nptl/lowlevellock.h", "time/era.c", "wcsmbs/wcschr.c", "wcsmbs/wcschrnul.c",
+        "wcsmbs/wcslen.c", "wcsmbs/wmemchr.c", "wcsmbs/wmemset.c", "wctype/iswctype.c",
+        "wctype/towctrans.c",
     )
 }
-FUNCTION_MEMBERS = {Path(path).stem + ".o" for path in FUNCTION_NOTICES if path.endswith(".c")}
+FUNCTION_MEMBERS = {Path(path).stem + ".o" for path in FUNCTION_NOTICES if path.endswith(".c")} - {
+    "strcasecmp.o", "strncase.o",
+}
 AMD64_MEMBERS = {
     "dl-cache.o", "dl-sort-maps.o", "dl-tunables.o", "era.o", "grouping_iterator.o",
-    "printf_buffer_to_file.o", "pthread_join_common.o", "pthread_once.o", "tsearch.o",
+    "nscd_gethst_r.o", "printf_buffer_to_file.o", "pthread_join_common.o", "pthread_once.o", "tsearch.o",
 }
 ARM64_MEMBERS = FUNCTION_MEMBERS - {"pthread_join_common.o"}
 
@@ -390,6 +405,39 @@ def check_function_members(matches, expected):
     observed = {row["member"] for row in matches if row["archive"] == "libc.a"}
     if observed & FUNCTION_MEMBERS != expected:
         raise ValueError("Unexpected glibc function member inventory")
+
+
+NUMERIC_NOTICES = {
+    "glibc-2.39/" + path for path in (
+        "stdlib/add_n.c", "stdlib/addmul_1.c", "stdlib/cmp.c", "stdlib/gmp-impl.h", "stdlib/gmp.h",
+        "stdlib/longlong.h", "stdlib/lshift.c", "stdlib/mul_1.c", "stdlib/sub_n.c", "stdlib/submul_1.c",
+        "sysdeps/aarch64/fpu/s_llround.c", "sysdeps/ieee754/dbl-64/dbl2mpn.c",
+        "sysdeps/ieee754/dbl-64/e_sqrt.c", "sysdeps/ieee754/dbl-64/lgamma_product.c",
+        "sysdeps/ieee754/dbl-64/math_err.c", "sysdeps/ieee754/dbl-64/mpn2dbl.c",
+        "sysdeps/ieee754/flt-32/mpn2flt.c", "sysdeps/ieee754/ldbl-128/ldbl2mpn.c",
+        "sysdeps/ieee754/ldbl-128/mpn2ldbl.c", "sysdeps/unix/syscall-template.S",
+        "sysdeps/unix/sysv/linux/aarch64/sysdep.h",
+    )
+}
+MATH_MEMBERS = {"math_err.o", "e_sqrt.o", "s_llround.o", "lgamma_product.o"}
+MP_MEMBERS = {Path(name).stem + ".o" for name in NUMERIC_NOTICES if name.endswith(".c")} - MATH_MEMBERS
+SYSCALL_MEMBERS = {"getpid.o", "getgid.o", "getuid.o"}
+
+
+def numeric_members(machine):
+    if machine == "EM_X86_64":
+        return {("libm-2.39.a", "math_err.o")}
+    if machine != "EM_AARCH64":
+        raise ValueError("Unknown numeric comparison target")
+    return ({("libc.a", member) for member in MP_MEMBERS | SYSCALL_MEMBERS}
+            | {("libm-2.39.a", member) for member in MATH_MEMBERS})
+
+
+def check_numeric_members(matches, machine):
+    names = MP_MEMBERS | SYSCALL_MEMBERS | MATH_MEMBERS
+    rows = {(m["archive"], m["member"]) for m in matches if m["member"] in names}
+    if rows != numeric_members(machine):
+        raise ValueError("Unexpected glibc numeric or syscall members")
 
 
 READ_ONLY_NOTICES = {
@@ -408,7 +456,7 @@ READ_ONLY_NOTICES = {
         "sysdeps/x86/dl-procinfo.c", "sysdeps/x86_64/dl-procinfo.c", "time/tzfile.c",
     )
 }
-GLIBC_SINGLE_NOTICES = FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
+GLIBC_SINGLE_NOTICES = NUMERIC_NOTICES | FUNCTION_NOTICES | READ_ONLY_NOTICES | LOCALE_TABLE_FILES | ARM_STRING_FILES.keys() | MEMORY_FILES | {
     f"glibc-2.39/sysdeps/{arch}/{name}"
     for arch in ("x86_64", "aarch64") for name in ("start.S", "crti.S", "crtn.S")
 } | {
@@ -481,7 +529,7 @@ def glibc_notice(data):
         if not all(line.startswith(b"#") for line in text.splitlines()):
             raise ValueError("Unexpected glibc preamble")
     if (not end or not re.search(rb"Copyright \([Cc]\)", text) or b"GNU Lesser General Public" not in text
-            or b"<https://www.gnu.org/licenses/>" not in text):
+            or not re.search(rb"<https?://www\.gnu\.org/licenses/>", text)):
         raise ValueError("Missing glibc copyright or license statement")
     return text
 
@@ -732,6 +780,12 @@ STRING_HEADER = b"""#pragma once
 #define BTI_C nop
 #define ENTRY(n) ENTRY_ALIGN(n,6)
 #define ENTRY_ALIGN(n,a) .text ; .p2align a ; .global n ; .type n, %function ; n: ; BTI_C
+#define PTR_REG(n) x##n
+#define PTR_SIZE 8
+#define RET ret
+#define cfi_startproc
+#define cfi_endproc
+#define cfi_adjust_cfa_offset(n)
 #define PTR_ARG(i)
 #define SIZE_ARG(i)
 #define L(n) .L##n
@@ -765,16 +819,19 @@ def check_string_code(stem, symbol, code, matches):
 
 def memory_functions(stem, rows):
     functions = {}
+    exclusions = {
+        "memcpy_thunderx2": ("STT_FUNC", "__memcpy_thunderx2", 1748, True),
+        "dl-tlsdesc": ("STT_FUNC", "_dl_tlsdesc_return", 12, False),
+    }
     excluded = False
     for (kind, name, size), _, code, relocated in rows:
-        if (stem == "memcpy_thunderx2" and (kind, name, size) == ("STT_FUNC", "__memcpy_thunderx2", 1748)
-                and relocated and not excluded):
+        if not excluded and (kind, name, size, relocated) == exclusions.get(stem):
             excluded = True
             continue
         if kind != "STT_FUNC" or relocated or name in functions:
             raise ValueError(f"Unexpected reassembled symbol {name}")
         functions[name] = code
-    if functions.keys() != set(MEMORY_SYMBOLS[stem]) or excluded != (stem == "memcpy_thunderx2"):
+    if functions.keys() != set(MEMORY_SYMBOLS[stem]) or excluded != (stem in exclusions):
         raise ValueError(f"Unexpected reassembled functions in {stem}")
     return functions
 
@@ -785,10 +842,12 @@ def verify_memory_assembly(directory, sources, matches):
     for name in MEMORY_FILES | {ARM_ROOT + "strcpy.S"}:
         (root / name.removeprefix(ARM_ROOT)).write_bytes(sources[name])
     (directory / "sysdep.h").write_bytes(STRING_HEADER)
+    for name in ("tls.h", "tlsdesc.h"):
+        (directory / name).write_bytes(b"")
     for stem, unit in MEMORY_UNITS.items():
         subprocess.run(
             ["clang", "--target=aarch64-linux-gnu", "-nostdinc", "-Isysdeps/aarch64/multiarch",
-             "-I.", "-Isysdeps/aarch64", "-DIS_IN(x)=1", "-DHAVE_AARCH64_SVE_ASM=1",
+             "-I.", "-Isysdeps/aarch64", "-DIS_IN(x)=1", "-DHAVE_AARCH64_SVE_ASM=1", "-DUSE_MTAG",
              "-c", root / unit, "-o", "memory.o"],
             cwd=directory, check=True, timeout=30,
         )
@@ -848,12 +907,12 @@ def source_payloads(spec, inputs, snapshot, objects, matches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 174:
+            if debian is None or len(originals) != 216:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 201 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 243 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

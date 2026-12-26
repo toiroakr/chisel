@@ -22,18 +22,42 @@ elsewhere in the executable's symbol table.
 ### Additional function source notices
 
 The audit checks a subset of the `libc.a` matches against an explicit list
-of 33 member names. The x64 report has 23 matching symbols in nine of
-these members. ARM64 has 54 in 32. Eight members occur in both reports.
+of 45 member names. The x64 report has 24 matching symbols in ten of
+these members. ARM64 has 75 in 44. Nine members occur in both reports.
 Aliases can share code, so these counts do not measure distinct byte ranges.
 
-The supplement includes the leading notices of 33 same-stem glibc C
-sources and three related headers (`elf/dl-tunables.h`,
-`intl/hash-string.h` and `locale/coll-lookup.h`). For example,
+The supplement includes the leading notices of 46 same-stem glibc C
+sources (two for `libc-tls.o`), six related headers and two included C
+files. The AArch64 `libc-tls.c` includes `csu/libc-tls.c`. The locale
+variants `strcasecmp_l.c` and `strncase_l.c` include `strcasecmp.c` and
+`strncase.c` respectively. Only the locale variants count as matched
+members here. The six headers cover tunables, hashing, collation, file
+change detection, locking and loop unrolling.
 `tsearch.o` contains matching tree traversal functions on both targets.
 The [audit script](../scripts/observe-manyan-linux-runtime.py) lists the
 comparison paths in `FUNCTION_NOTICES`. It checks the member sets separately
 from the source text. A matching name and object range cannot establish
 which source revision or header the original compiler used.
+
+### Numeric routines and syscall wrappers
+
+The audit checks a separate group of 19 archive members. On x64, only
+`libm-2.39.a(math_err.o)` matches in this group. On ARM64 all 19 match.
+
+| Archive | ARM64 members | Comparison inputs |
+| --- | ---: | --- |
+| `libc.a` | 12 | Seven GNU MP operations under `stdlib/` and five IEEE 754 conversion sources for binary32, binary64 and binary128 |
+| `libc.a` | 3 | The syscall template and AArch64 Linux definitions for the PID, UID and GID wrappers |
+| `libm-2.39.a` | 4 | `e_sqrt.c`, `lgamma_product.c`, `math_err.c` and the AArch64 `s_llround.c` |
+
+The supplement also includes the leading comments from `stdlib/gmp.h`,
+`stdlib/gmp-impl.h` and `stdlib/longlong.h`. The latter is distinct from
+the GCC header. The glibc syscall lists name `getpid`, `getuid` and
+`getgid` with the `Ei:` signature. Each 16-byte wrapper has two matching
+names in the ARM64 report. The AArch64 setting `USE_SQRT_BUILTIN`
+selects the builtin path in the comparison source. The matches do not
+establish use of the generic square root algorithm or identify the
+compiler's exact inputs.
 
 ## Read-only data
 
@@ -91,13 +115,13 @@ of other functions or the obligations for static redistribution.
 
 ### ARM64 memory and CPU-specific implementations
 
-The same audit checks 22 additional relocation-free functions in 18
+The same audit checks 25 additional relocation-free functions in 21
 archive members. It reassembles the sources under `sysdeps/aarch64` with
 the minimal header above. The CPU-specific sources use the libc and SVE
 assembler paths. The model aligns ordinary entries to 64 bytes, respects
 explicit entry alignment and lets the A64FX files suppress the entry NOP.
 Alignment matters for branches between two functions in the same file.
-The comparison covers the following 5,396 bytes, excluding gaps between
+The comparison covers the following 5,776 bytes, excluding gaps between
 functions.
 
 | Source stem under `multiarch/` unless indicated | Function bytes in the executable |
@@ -113,12 +137,20 @@ functions.
 | `memset_kunpeng`, `memset_mops`, `memset_zva64` | 256, 24, 292 |
 | `strlen_asimd`, `strlen_generic` | 304, 140 |
 | `../stpcpy` | 336 |
+| `../__mtag_tag_region`, `../__mtag_tag_zero_region` | 176, 176 |
+| `../dl-tlsdesc` | 28 for `_dl_tlsdesc_undefweak` |
+
+For memory tagging the audit enables `USE_MTAG`. Both notice blocks retain
+the original HTTP license URL. The static TLS descriptor comparison uses
+eight-byte pointers, suppresses unwinding directives and supplies empty
+`tls.h` and `tlsdesc.h` inputs. It excludes the 12-byte
+`_dl_tlsdesc_return` below the matching threshold.
 
 The 1,748-byte ThunderX2 copy function contains a relocation. The audit
 requires that observation and excludes the function from these matches.
-The 18 assembly units include five additional shared inputs (`memchr.S`,
+The 21 assembly units include five additional shared inputs (`memchr.S`,
 `memcpy.S`, `memset.S`, `memset-reg.h` and `strlen.S`) and reuse the
-already covered `strcpy.S`. The supplement preserves the 23 new leading
+already covered `strcpy.S`. The supplement preserves the 26 leading
 comments. The presence of several implementations in the executable cannot
 tell us which one a particular CPU runs.
 
@@ -164,7 +196,7 @@ identify the historical build inputs or settle redistribution terms.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 174 original glibc files
+in a temporary directory containing only the 216 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -210,12 +242,13 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 201 sections cover the following sources.
+their originating payloads. The 243 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
-- 31 glibc ARM64 string, memory and header notices shared by both Linux caches
+- 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
-- 36 glibc notices for matched function members and related headers
+- 54 glibc notices for matched function members and associated files
+- 21 glibc notices for numeric routines, headers and syscall wrappers
 - 38 glibc notices associated with NSS and other read-only objects
 - Four glibc conversion alias and locale category notices
 - Three glibc decimal conversion notices

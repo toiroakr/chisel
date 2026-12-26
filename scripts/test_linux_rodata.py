@@ -48,10 +48,26 @@ class DataTests(unittest.TestCase):
             with self.subTest(series=series), self.assertRaises(ValueError):
                 audit.patch_names(series, 2)
 
+    def test_numeric_and_syscall_evidence_is_specific_to_each_platform_and_archive(self):
+        self.assertEqual(len(audit.NUMERIC_NOTICES), 21)
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for name in audit.NUMERIC_NOTICES:
+            self.assertEqual(corpus.count(f"===== {name} =====\n".encode()), 1)
+        for machine, expected in (("EM_X86_64", 1), ("EM_AARCH64", 19)):
+            rows = [{"archive": a, "member": n} for a, n in audit.numeric_members(machine)]
+            self.assertEqual(len(rows), expected)
+            audit.check_numeric_members(rows + rows, machine)
+            for bad in (rows[1:], [{**rows[0], "archive": "libgcc.a"}, *rows[1:]]):
+                with self.assertRaisesRegex(ValueError, "numeric"):
+                    audit.check_numeric_members(bad, machine)
+        with self.assertRaisesRegex(ValueError, "numeric"):
+            audit.check_numeric_members([{"archive": "libm-2.39.a", "member": "math_err.o"},
+                                         {"archive": "libc.a", "member": "getuid.o"}], "EM_X86_64")
+
     def test_function_notice_inventory_covers_the_reviewed_libc_members(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
-        self.assertEqual(len(audit.FUNCTION_NOTICES), 36)
-        self.assertEqual(len(audit.FUNCTION_MEMBERS), 33)
+        self.assertEqual(len(audit.FUNCTION_NOTICES), 54)
+        self.assertEqual(len(audit.FUNCTION_MEMBERS), 45)
         for path in audit.FUNCTION_NOTICES:
             with self.subTest(path=path):
                 marker = f"===== {path} =====\n".encode()
@@ -384,14 +400,36 @@ class StringAssemblyTests(unittest.TestCase):
                 self.assertEqual(audit.glibc_notice(notice), notice)
 
     def test_all_memory_sources_and_shared_includes_have_one_notice(self):
-        self.assertEqual(len(audit.MEMORY_SYMBOLS), 18)
-        self.assertEqual(sum(map(len, audit.MEMORY_SYMBOLS.values())), 22)
-        self.assertEqual(len(audit.MEMORY_FILES), 23)
+        self.assertEqual(len(audit.MEMORY_SYMBOLS), 21)
+        self.assertEqual(sum(map(len, audit.MEMORY_SYMBOLS.values())), 25)
+        self.assertEqual(len(audit.MEMORY_FILES), 26)
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         for path in audit.MEMORY_FILES:
             with self.subTest(path=path):
                 self.assertIn(path, audit.GLIBC_SINGLE_NOTICES)
                 self.assertEqual(corpus.count(f"===== {path} =====\n".encode()), 1)
+
+    def test_arm_runtime_sources_preserve_the_original_license_urls(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        for stem in ("__mtag_tag_region", "__mtag_tag_zero_region", "dl-tlsdesc"):
+            name = audit.ARM_ROOT + stem + ".S"
+            marker = f"===== {name} =====\n".encode()
+            self.assertEqual(corpus.count(marker), 1)
+            text = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+            url = b"http://" if stem.startswith("__mtag") else b"https://"
+            self.assertIn(url + b"www.gnu.org/licenses/", text)
+            self.assertEqual(audit.glibc_notice(text), text)
+            with self.assertRaises(ValueError):
+                audit.glibc_notice(text.replace(url, b"ftp://"))
+
+    def test_tls_assembly_only_compares_the_full_undefined_weak_function(self):
+        short = ("STT_FUNC", "_dl_tlsdesc_return", 12), None, b"s" * 12, False
+        weak = ("STT_FUNC", "_dl_tlsdesc_undefweak", 28), None, b"w" * 28, False
+        self.assertEqual(audit.memory_functions("dl-tlsdesc", [short, weak]), {weak[0][1]: weak[2]})
+        for rows in ([short], [weak], [short, short, weak], [short, (*weak[:3], True)],
+                     [(*short[:3], True), weak]):
+            with self.assertRaises(ValueError):
+                audit.memory_functions("dl-tlsdesc", rows)
 
     def test_multiarch_comparison_requires_each_named_function_without_relocations(self):
         def row(name, relocated=False):
