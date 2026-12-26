@@ -408,6 +408,7 @@ class LinkAuditTests(unittest.TestCase):
         for filename, expected in {
             "zig-0.17.1-manyan-crt-stdarg.txt": "99b58d0d0e841641ee3bf18529d6f23dfa3137b834c9e82e6bfc04dbc2087104",
             "zig-0.17.1-manyan-mingw-selected.txt": "5f60a2867ae88bf57179e79350a0e611d0d1d9dfd240974b84d5e5d5d3661045",
+            "zig-0.17.1-manyan-musl-math.txt": "fc827f21adce144921b0cffc9d08fac4ccf64e9d317d67703e701e8627801b0a",
             "zig-0.17.1-manyan-llvm.txt": "603bdbcb07f347f9c3efca0e92239729531de30be5d7e1bf74cbf5596165df47",
             "zig-0.17.1-manyan-musl.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
         }.items():
@@ -491,12 +492,19 @@ class LinkAuditTests(unittest.TestCase):
             )
             self.assertEqual(audit.runtime_header_notice(root), expected_notice)
             header.write_text(expected_notice)
-            llvm = notices / "zig-0.17.1-manyan-llvm.txt"
-            original = (pathlib.Path(__file__).parents[1] / "licenses" / llvm.name).read_bytes()
-            llvm.write_bytes(original[:-1])
-            with self.assertRaisesRegex(RuntimeError, "LLVM"):
-                audit.check_runtime_evidence(root, "x64", map_text, notices)
-            llvm.write_bytes(original)
+            supplements = {
+                "zig-0.17.1-manyan-musl-math.txt": "musl math",
+                "zig-0.17.1-manyan-llvm.txt": "LLVM",
+            }
+            for name in supplements:
+                (notices / name).write_bytes((pathlib.Path(__file__).parents[1] / "licenses" / name).read_bytes())
+            for name, message in supplements.items():
+                path = notices / name
+                original = path.read_bytes()
+                path.write_bytes(original[:-1])
+                with self.assertRaisesRegex(RuntimeError, message):
+                    audit.check_runtime_evidence(root, "x64", map_text, notices)
+                path.write_bytes(original)
             pins = inventory["runtime"]["sourceSha256"]
             for source in ("c/string.zig", "compiler_rt/sqrt.zig"):
                 with self.subTest(removed=source), patch.dict(pins):

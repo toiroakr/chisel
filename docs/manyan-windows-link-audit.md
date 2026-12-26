@@ -372,6 +372,33 @@ The counts include Zig c and compiler_rt only. A shared address can reflect
 folded code. A qualified label identifies a source to review, without proving
 which bytes came from it or covering all imports and inlined functions.
 
+### Math source notices
+
+The [math supplement](../licenses/zig-0.17.1-manyan-musl-math.txt) preserves
+47 source notices, including the Sun permission text and David Schultz's
+conversion credit in `atanl.c`. The 13 decimal `aT` literals under
+`LDBL_MANT_DIG == 64` in musl 1.2.5 match those in Zig 0.17.1
+`std/math/atan.zig` after removing the C suffix. The musl copyright file
+lists contributors but does not include all the individual notices.
+
+For the first 46 sections, use the named files in
+[musl 1.2.5](https://musl.libc.org/releases/musl-1.2.5.tar.gz) with archive
+SHA-256 `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`.
+The selection covers math sources cited by Zig's compiler runtime and
+`std/math/atan.zig`, plus related table definitions and headers. Zig's
+`trig.zig` cites `__tand.c`, which is absent in this archive. The supplement
+includes `__tan.c` as a comparison source. The final section preserves
+the earlier [logf.c](https://git.musl-libc.org/cgit/musl/tree/src/math/logf.c?id=2d7d05f031e014068a61d3076c6178513395d2ae)
+cited by Zig's `compiler_rt/log.zig`. Its file SHA-256 is
+`9d054cebcf07ad0aa0f63c397dd10d115cc6c76ac706c4425219dd796202db08`.
+
+Compare each section with the original bytes from the start of its file
+through the closing delimiter of the copyright block. Include the following
+conversion credit in `atanl.c`. The section labels preserve the individual
+paths. Both architectures use the same supplement. Inclusion alone does
+not show that each implementation was linked or that the referenced
+archive was used to build Zig.
+
 ### Anonymous compiler runtime data
 
 For each exact relink, the audit reconstructs seven arrays from four
