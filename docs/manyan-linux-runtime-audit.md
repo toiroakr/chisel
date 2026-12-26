@@ -375,7 +375,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 447 sections cover the following sources.
+their originating payloads. The 450 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -394,7 +394,7 @@ their originating payloads. The 447 sections cover the following sources.
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
-- 26 GCC runtime comments referencing the GCC Runtime Library Exception
+- 29 GCC runtime comments referencing the GCC Runtime Library Exception
 - Twelve GCC source and header comments with file-specific linking permissions
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -771,6 +771,23 @@ objects by archive path. Each entry gives the SHA-256 of the unmodified
 ELF member extracted from the archive. Missing, duplicate and ambiguous
 entries fail the check. Selection alone does not show that a particular
 section survived or identify the source file that produced its bytes.
+
+### Atomic operations and floating-point exceptions
+
+The [relink reports](https://github.com/toiroakr/chisel/actions/runs/51942423319)
+identify seven members of `libgcc.a` on x64 and 28 on ARM64. The ARM64
+selection includes 20 atomic helpers and `lse-init.o` in addition to the
+seven filenames shared with x64. The GCC 13.3.0 rules in
+`libgcc/config/aarch64/t-lse` compile `lse.S` with the operation, size and
+memory model from each helper name and build `lse-init.o` from
+`lse-init.c`. Both source notices credit Linaro Ltd.
+
+The shared name `sfp-exceptions.o` has two target-specific source rules.
+Each architecture's `t-softfp` names its own `sfp-exceptions.c`. The
+supplement preserves the x64 comment from `libgcc/config/i386/` alongside
+the existing ARM64 comment. Selection identifies an input to this rebuild.
+It does not establish the complete source history or resolve the terms
+applicable to a particular compilation.
 
 ### Replaying the GCC exception handling sections
 
