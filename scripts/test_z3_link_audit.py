@@ -493,6 +493,61 @@ class DecimalTablesTest(unittest.TestCase):
             compare([row], text.replace("1u", "3u"))
 
 
+class CharconvTest(unittest.TestCase):
+    def setUp(self):
+        header = b"_Charconv_digits[] = {" + b",".join(b"'%c'" % c for c in b"0123456789abcdefghijklmnopqrstuvwxyz") + b"};"
+        for bits, special, ordinary in ((32, 63, 44), (64, 195, 314)):
+            for kind, count in (("Special", special), ("Ordinary", ordinary)):
+                header += f"constexpr uint{bits}_t _{kind}_X_table[{count}] = {{".encode()
+                header += b"0x12345678u," * count + b"};"
+        powers = b"POWERS_OF_TWO[19] = {0,3,6,9,13,16,19,23,26,29,33,36,39,43,46,49,53,56,59};"
+        decimal = b'LEFT_SHIFT_DIGIT_TABLE[] = {{0, ""},' + b"".join(
+            b'{%d, "%d"},' % (len(str(2 ** i)), 5 ** i) for i in range(1, 61)) + b"};"
+        self.sources = dict(zip(audit.CHARCONV_HEADERS, (header, powers, decimal), strict=True))
+        self.binary = bytearray(b"0123456789abcdefghijklmnopqrstuvwxyz")
+        self.sections = []
+        for label, data in audit.precision_tables(header):
+            self.append(".rdata$" + label, data, [[len(self.binary) + 4096, label]])
+        start = len(self.binary) + 4096
+        self.append(".rdata", bytes(11136) + audit.shift_digits(powers, decimal),
+                    [[start, audit.DETAILED_LABEL], [start + 11136, audit.NEXT_LABEL]])
+
+    def append(self, section, data, labels):
+        self.sections.append({"member": "c++:charconv.obj", "labels": labels, "section": section,
+                              "offset": len(self.binary), "rva": len(self.binary) + 4096,
+                              "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        self.binary.extend(data)
+
+    def match(self, rows):
+        with patch.object(audit, "decimal_source", side_effect=lambda root, path, pin: self.sources[path]):
+            return audit.match_charconv(self.binary, rows, None)["tables"]
+
+    def test_digit_label_selects_one_copy_and_preserves_word_widths(self):
+        tables = self.match(self.sections)
+        self.assertEqual(tables[0]["offset"], 36)
+        self.assertEqual([r["bytes"] for r in tables], [36, 252, 176, 1560, 2512, 1388])
+        self.assertEqual(self.binary[tables[1]["offset"]:][:4], b"\x78\x56\x34\x12")
+        self.assertEqual(self.binary[tables[3]["offset"]:][:8], b"\x78\x56\x34\x12" + bytes(4))
+
+    def test_missing_duplicate_and_misdirected_tables(self):
+        for i, row in enumerate(self.sections):
+            rest = self.sections[:i] + self.sections[i + 1:]
+            for rows in (rest, self.sections + [row], rest + [dict(row, offset=None)],
+                         rest + [dict(row, member="c++:other.obj")], rest + [dict(row, labels=[])]):
+                with self.assertRaises(RuntimeError):
+                    self.match(rows)
+
+    def test_matching_section_digest_cannot_hide_changed_bytes(self):
+        for row in self.sections:
+            start = row["offset"]
+            end = start + row["bytes"]
+            self.binary[end - 1] ^= 1
+            updated = dict(row, sha256=hashlib.sha256(self.binary[start:end]).hexdigest())
+            with self.assertRaises(RuntimeError):
+                self.match([updated if r is row else r for r in self.sections])
+            self.binary[end - 1] ^= 1
+
+
 class RyuDataTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

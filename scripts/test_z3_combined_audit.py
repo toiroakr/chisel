@@ -211,6 +211,13 @@ class CombinedAuditTests(unittest.TestCase):
                          "runtime-archive-objects.json", "runtime-archive-inventory.json")
                 for name in files:
                     (root / name).write_text(name)
+                with self.assertRaisesRegex(FileNotFoundError, "charconv-tables"):
+                    combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
+                self.assertFalse((root / "combined.spdx.json").exists())
+                replay.reset_mock()
+                verify_archive.reset_mock()
+                files += ("charconv-tables.json",)
+                (root / "charconv-tables.json").write_text("{}")
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
             replay.assert_called_once_with(sbom.BUILD, arch, root, root, candidate, len(headers),
                                            json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40,
