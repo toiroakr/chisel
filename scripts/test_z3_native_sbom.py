@@ -260,7 +260,7 @@ class NativeSBOM(unittest.TestCase):
                     records.append(matches[key])
                 self.assertEqual(evidence["runtimeDataMatchesObservedRun"], 51864415819)
                 data = evidence["runtimeDataMatches"]
-                self.assertEqual(set(data), {"libcxxRyuData", "gdtoaTables", "mathErrors"})
+                self.assertEqual(set(data), {"libcxxRyuData", "libcxxDecimalTables", "gdtoaTables", "mathErrors"})
                 ryu = data["libcxxRyuData"]
                 self.assertEqual(ryu["sourceSha256"], sbom.NOTICES.SOURCES["lib/" + ryu["source"]])
                 self.assertEqual([r["bytes"] for r in ryu["tables"]], [128, 29376, 138, 69, 75192])
@@ -273,6 +273,15 @@ class NativeSBOM(unittest.TestCase):
                 self.assertEqual(prefix["rva"], data["mathErrors"]["rva"])
                 records.remove(prefix)
                 records.extend(ryu["tables"])
+                decimal = data["libcxxDecimalTables"]
+                self.assertEqual([r["bytes"] for r in decimal], [4672, 5216, 11136, 309, 184, 39, 44, 248, 376])
+                for row in decimal:
+                    if row["name"] == "DETAILED_POWERS_OF_TEN":
+                        self.assertEqual(row["sourceSha256"],
+                                         "56a424bbf240418011f27658f52503874e89b7853231e76435c5084227da1b75")
+                    else:
+                        self.assertEqual(row["sourceSha256"], sbom.NOTICES.SOURCES["lib/" + row["source"]])
+                records.extend(decimal)
                 for row in [data["mathErrors"], *data["gdtoaTables"]]:
                     self.assertEqual(row["sourceSha256"], evidence["sourceSha256RelativeToZigLib"][row["source"]])
                     records.append(row)

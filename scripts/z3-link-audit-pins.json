@@ -163,6 +163,89 @@
             "sourceSha256": "8d2b5adcd5460558f2e1e8ab559322b7426beef13a39feb1c6527357a8f2f0e7"
           }
         ],
+        "libcxxDecimalTables": [
+          {
+            "bytes": 4672,
+            "name": "__DOUBLE_POW5_INV_SPLIT",
+            "offset": 29749016,
+            "rva": 29754136,
+            "sha256": "cd81ace44689e78a84d025c977ffb2112f922c54c4c763bf3df4fcb265176f76",
+            "source": "libcxx/src/include/ryu/d2s_full_table.h",
+            "sourceSha256": "50206d8a5d1d9f05f0041a79f450490e88251961dd8c0df93106cbf67f4fae96"
+          },
+          {
+            "bytes": 5216,
+            "name": "__DOUBLE_POW5_SPLIT",
+            "offset": 29753688,
+            "rva": 29758808,
+            "sha256": "b6056d9b552dd28b384c7277b1ed8b967069396ab3fd65b582d695dc02f4409e",
+            "source": "libcxx/src/include/ryu/d2s_full_table.h",
+            "sourceSha256": "50206d8a5d1d9f05f0041a79f450490e88251961dd8c0df93106cbf67f4fae96"
+          },
+          {
+            "bytes": 11136,
+            "name": "DETAILED_POWERS_OF_TEN",
+            "offset": 29718112,
+            "rva": 29723232,
+            "sha256": "3f7be0defb24b49fe3018d816f7ea9aa84b406be6b25788b19dd9c41660fed20",
+            "source": "libcxx/libc/src/__support/detailed_powers_of_ten.h",
+            "sourceSha256": "56a424bbf240418011f27658f52503874e89b7853231e76435c5084227da1b75"
+          },
+          {
+            "bytes": 309,
+            "name": "_Adjustment",
+            "offset": 29758904,
+            "rva": 29764024,
+            "sha256": "048a298711ca52513380c0080b98d0ee5a3f1f000b0419125a84641bd6ef31d4",
+            "source": "libcxx/src/ryu/d2s.cpp",
+            "sourceSha256": "9dd8a9344dbb140a43840e0494496ae116d4f6e69a8ad63f2e79fead689bc7a2"
+          },
+          {
+            "bytes": 184,
+            "name": "_Max_shifted_mantissa",
+            "offset": 29759216,
+            "rva": 29764336,
+            "sha256": "ed9a02352b39cbba4f84e1ac4fcb52eb5373129ffda709c3da46b96f2ed69e86",
+            "source": "libcxx/src/ryu/d2s.cpp",
+            "sourceSha256": "9dd8a9344dbb140a43840e0494496ae116d4f6e69a8ad63f2e79fead689bc7a2"
+          },
+          {
+            "bytes": 39,
+            "name": "_Adjustment",
+            "offset": 29748920,
+            "rva": 29754040,
+            "sha256": "ea0bd746774da6a3ecff4654e862dad860e9d65e0a8ffc658421939c58c98497",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 44,
+            "name": "_Max_shifted_mantissa",
+            "offset": 29748960,
+            "rva": 29754080,
+            "sha256": "101354fa0ae8c7b52a24372fb95c2d2a9f2562daa27782edbdeba9764392ac1a",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 248,
+            "name": "__FLOAT_POW5_INV_SPLIT",
+            "offset": 29748296,
+            "rva": 29753416,
+            "sha256": "3f8194a0f6077e6f352a90c39f872e030583fe4a03ecab427ed910cef6f24616",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 376,
+            "name": "__FLOAT_POW5_SPLIT",
+            "offset": 29748544,
+            "rva": 29753664,
+            "sha256": "5a52db10d8f0c6f13757ce63cf98b8c438d710be3e3caea5ec0db6efd2d73d2d",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          }
+        ],
         "libcxxRyuData": {
           "source": "libcxx/src/include/ryu/d2fixed_full_table.h",
           "sourceSha256": "b68007164e979c0cca68b19f52057065b412395d819c9900810e1729f1991726",
@@ -625,6 +708,89 @@
             "sha256": "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f",
             "source": "libc/mingw/gdtoa/g__fmt.c",
             "sourceSha256": "a88e1635fff22d637e51e9f3d79fa5224f312a49df5dabe282e895151a003934"
+          }
+        ],
+        "libcxxDecimalTables": [
+          {
+            "bytes": 4672,
+            "name": "__DOUBLE_POW5_INV_SPLIT",
+            "offset": 31302240,
+            "rva": 31308896,
+            "sha256": "cd81ace44689e78a84d025c977ffb2112f922c54c4c763bf3df4fcb265176f76",
+            "source": "libcxx/src/include/ryu/d2s_full_table.h",
+            "sourceSha256": "50206d8a5d1d9f05f0041a79f450490e88251961dd8c0df93106cbf67f4fae96"
+          },
+          {
+            "bytes": 5216,
+            "name": "__DOUBLE_POW5_SPLIT",
+            "offset": 31306912,
+            "rva": 31313568,
+            "sha256": "b6056d9b552dd28b384c7277b1ed8b967069396ab3fd65b582d695dc02f4409e",
+            "source": "libcxx/src/include/ryu/d2s_full_table.h",
+            "sourceSha256": "50206d8a5d1d9f05f0041a79f450490e88251961dd8c0df93106cbf67f4fae96"
+          },
+          {
+            "bytes": 11136,
+            "name": "DETAILED_POWERS_OF_TEN",
+            "offset": 31268320,
+            "rva": 31274976,
+            "sha256": "3f7be0defb24b49fe3018d816f7ea9aa84b406be6b25788b19dd9c41660fed20",
+            "source": "libcxx/libc/src/__support/detailed_powers_of_ten.h",
+            "sourceSha256": "56a424bbf240418011f27658f52503874e89b7853231e76435c5084227da1b75"
+          },
+          {
+            "bytes": 309,
+            "name": "_Adjustment",
+            "offset": 31312128,
+            "rva": 31318784,
+            "sha256": "048a298711ca52513380c0080b98d0ee5a3f1f000b0419125a84641bd6ef31d4",
+            "source": "libcxx/src/ryu/d2s.cpp",
+            "sourceSha256": "9dd8a9344dbb140a43840e0494496ae116d4f6e69a8ad63f2e79fead689bc7a2"
+          },
+          {
+            "bytes": 184,
+            "name": "_Max_shifted_mantissa",
+            "offset": 31312448,
+            "rva": 31319104,
+            "sha256": "ed9a02352b39cbba4f84e1ac4fcb52eb5373129ffda709c3da46b96f2ed69e86",
+            "source": "libcxx/src/ryu/d2s.cpp",
+            "sourceSha256": "9dd8a9344dbb140a43840e0494496ae116d4f6e69a8ad63f2e79fead689bc7a2"
+          },
+          {
+            "bytes": 39,
+            "name": "_Adjustment",
+            "offset": 31302128,
+            "rva": 31308784,
+            "sha256": "ea0bd746774da6a3ecff4654e862dad860e9d65e0a8ffc658421939c58c98497",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 44,
+            "name": "_Max_shifted_mantissa",
+            "offset": 31302176,
+            "rva": 31308832,
+            "sha256": "101354fa0ae8c7b52a24372fb95c2d2a9f2562daa27782edbdeba9764392ac1a",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 248,
+            "name": "__FLOAT_POW5_INV_SPLIT",
+            "offset": 31301488,
+            "rva": 31308144,
+            "sha256": "3f8194a0f6077e6f352a90c39f872e030583fe4a03ecab427ed910cef6f24616",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
+          },
+          {
+            "bytes": 376,
+            "name": "__FLOAT_POW5_SPLIT",
+            "offset": 31301744,
+            "rva": 31308400,
+            "sha256": "5a52db10d8f0c6f13757ce63cf98b8c438d710be3e3caea5ec0db6efd2d73d2d",
+            "source": "libcxx/src/ryu/f2s.cpp",
+            "sourceSha256": "427dc841a9bc603d1336d992d1275e33ad7b82c465f8bef2d69c96c6b944bca3"
           }
         ],
         "libcxxRyuData": {

@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "99bc257be6ada901349217b07a5d5f670b6850e9a278d1e4a43a59e31ef241c0"
+LINK_INVENTORY_SHA = "7f5aba506a7e0c270059594af5573d9ce48ebf91f49c942f1543d9f9e3161f7a"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -78,6 +78,11 @@ def link_evidence(arch, digest):
     ryu = target["runtimeDataMatches"]["libcxxRyuData"]
     if NOTICES.SOURCES.get("lib/" + ryu["source"]) != ryu["sourceSha256"]:
         raise ValueError("Inconsistent Ryu header digest")
+    for table in target["runtimeDataMatches"]["libcxxDecimalTables"]:
+        source = table["source"]
+        expected = NOTICES.SOURCES.get("lib/" + source)
+        if expected is not None and expected != table["sourceSha256"]:
+            raise ValueError(f"Inconsistent decimal table source digest for {source}")
     mapped = target["mappedArchiveSources"]
     inputs = set(mapped.values()) | set(pins["runtimeSourceCandidates"])
     sources = {}

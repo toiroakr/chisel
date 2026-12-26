@@ -443,6 +443,56 @@ class CompilerDataTest(unittest.TestCase):
                 compare()
 
 
+class DecimalTablesTest(unittest.TestCase):
+    def test_detailed_powers_use_full_width_normalized_integers(self):
+        data = audit.detailed_powers()
+        self.assertEqual(len(data), 696 * 16)
+        self.assertEqual(data[:16], struct.pack("<QQ", 0x1732C869CD60E453, 0xFA8FD5A0081C0288))
+        self.assertEqual(data[348 * 16:349 * 16], (1 << 127).to_bytes(16, "little"))
+        self.assertEqual(data[-16:], struct.pack("<QQ", 0x4B7195F2D2D1A9FB, 0xD13EB46469447567))
+
+    def test_detailed_powers_must_fill_the_exact_interval_between_labels(self):
+        data = audit.detailed_powers()
+        source = b"".join(
+            f"{{0x{lo:016X}, 0x{hi:016X}}}, // 1e{i}\n".encode()
+            for i, (lo, hi) in enumerate(struct.iter_unpack("<QQ", data), -348))
+        binary = bytearray(b"prefix" + data + b"suffix")
+        row = {"member": "c++:charconv.obj", "section": ".rdata", "offset": 2,
+               "rva": 100, "bytes": len(binary) - 2,
+               "labels": [[104, audit.DETAILED_LABEL], [104 + len(data), audit.NEXT_LABEL]],
+               "sha256": hashlib.sha256(binary[2:]).hexdigest()}
+        self.assertEqual(audit.match_detailed_powers(binary, [row], source)["offset"], 6)
+        for rows in ([], [row, row], [dict(row, offset=None)], [dict(row, member="other")],
+                     [dict(row, labels=row["labels"][:1])], [dict(row, bytes=len(data))],
+                     [dict(row, labels=[row["labels"][0], [105 + len(data), audit.NEXT_LABEL]])]):
+            with self.assertRaises(RuntimeError):
+                audit.match_detailed_powers(binary, rows, source)
+        with self.assertRaises(RuntimeError):
+            audit.match_detailed_powers(binary, [row], source.replace(b"1e-348", b"1e-347"))
+        binary[-7] ^= 1
+        row["sha256"] = hashlib.sha256(binary[2:]).hexdigest()
+        with self.assertRaises(RuntimeError):
+            audit.match_detailed_powers(binary, [row], source)
+
+    def test_ryu_static_tables_require_the_right_member_and_symbol(self):
+        label = "_ZNSt3__119__DOUBLE_POW5_SPLITE"
+        text = "inline constexpr uint64_t __DOUBLE_POW5_SPLIT[1][2] = {{1u,2u}};"
+        data = struct.pack("<QQ", 1, 2)
+        row = {"member": "c++:d2s.obj", "section": ".rdata$" + label, "labels": [[32, label]],
+               "rva": 32, "offset": 0, "bytes": 16, "sha256": hashlib.sha256(data).hexdigest()}
+
+        def compare(rows, header=text):
+            return audit.ryu_table(data, rows, header, "d2s", "__DOUBLE_POW5_SPLIT", 64, 2, label)
+
+        self.assertEqual(compare([row])["bytes"], 16)
+        for rows in ([row, row], [dict(row, member="c++:f2s.obj")], [dict(row, labels=[])],
+                     [dict(row, section=".rdata")], [dict(row, offset=-1)]):
+            with self.assertRaises(RuntimeError):
+                compare(rows)
+        with self.assertRaises(RuntimeError):
+            compare([row], text.replace("1u", "3u"))
+
+
 class RyuDataTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

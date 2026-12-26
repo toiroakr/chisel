@@ -236,20 +236,22 @@ used to generate the candidate SBOM.
 
 The additional `runtimeDataMatches` field records data from the
 [exact and combined replays](https://github.com/toiroakr/chisel/actions/runs/51864415819)
-identified by `runtimeDataMatchesObservedRun`. Those replays recorded each
-group at the top level of `observed-link.json`. The current audit compares
-fresh results from each replay with the reviewed records for that
-architecture.
+identified by `runtimeDataMatchesObservedRun`. The original observations
+contain the Ryu fixed-format tables, gdtoa tables and math errors.
+The decimal table records come from comparing those same section maps
+with the pinned executables and Zig wheel. The current audit repeats
+all four comparisons on both the exact and combined builds.
 
 | Group | x64 bytes | ARM64 bytes |
 | --- | ---: | ---: |
 | `libcxxRyuData.tables` | 104,903 | 104,903 |
+| `libcxxDecimalTables` | 22,224 | 22,224 |
 | `gdtoaTables` | 108 | 92 |
 | `mathErrors` | 300 | 300 |
 
 The math error record includes the 274-byte message prefix already
 present in `runtimeMatches.mingwData`. Count it once. Including both
-sets of comparisons gives 113,061 distinct bytes on x64 and 112,959
+sets of comparisons gives 135,285 distinct bytes on x64 and 135,183
 on ARM64. Older predicates only contain the original comparisons.
 
 After verifying the signed subject, hash `bytes` bytes at each file
@@ -470,6 +472,35 @@ input section and compares its bytes in the PE. The offsets and hashes
 can be checked against `runtime-data-sections.json`. These ranges are
 already included in the data totals above. This comparison covers
 the tables only and leaves the Ryu machine code unaudited.
+
+### Decimal conversion tables
+
+The replay also compares eight complete Ryu sections and a range
+within the read-only data of `charconv.obj`. The inputs are from the
+pinned Zig 0.15.2 wheel, relative to `lib/libcxx/`.
+
+| Input | Tables | Bytes |
+| --- | --- | ---: |
+| `src/include/ryu/d2s_full_table.h` | Double inverse and forward powers of five | 4,672 + 5,216 |
+| `src/ryu/d2s.cpp` | Adjustment and maximum shifted mantissa | 309 + 184 |
+| `src/ryu/f2s.cpp` | Adjustment and maximum shifted mantissa | 39 + 44 |
+| `src/ryu/f2s.cpp` | Float inverse and forward powers of five | 248 + 376 |
+| `libc/src/__support/detailed_powers_of_ten.h` | 696 normalized powers of ten | 11,136 |
+
+For the last row, the LLVM header cites a [Wuffs table generator](https://github.com/google/wuffs/blob/788479dd64f35cb6b4e998a851acb06ee962435b/script/print-mpb-powers-of-10.go).
+That script covers exponents −307 through 288. All 596 entries in the
+[Wuffs snapshot at that revision](https://github.com/google/wuffs/blob/788479dd64f35cb6b4e998a851acb06ee962435b/release/c/wuffs-unsupported-snapshot.c#L11594-L12192)
+match the middle 9,536 bytes of the LLVM table (little-endian SHA-256
+`a13e946cb24ade2c488308efc3f3c9c0dfa9369c67fcb2cdb64dfcbcde41169b`).
+The header extends the range by 41 entries below and 59 above.
+
+The check uses integer arithmetic to independently normalize each
+power from 10⁻³⁴⁸ through 10³⁴⁷ to the interval [2¹²⁷, 2¹²⁸), rounding
+down. It compares the resulting 128-bit integers with the low and high
+words in the header and the exact interval from `DETAILED_POWERS_OF_TEN`
+to `POWERS_OF_TWO` in each PE. This tests table values and placement.
+It cannot identify the generator used for a build or establish which
+implementation code survived the link.
 
 ### MinGW data compared with source
 
