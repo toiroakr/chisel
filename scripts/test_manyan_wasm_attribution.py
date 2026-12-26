@@ -367,6 +367,44 @@ class NoticeAttributionTests(unittest.TestCase):
                 audit.verify_attribution_blocks(blocks, changed)
 
 
+class ClangHeaderTests(unittest.TestCase):
+    def setUp(self):
+        repo = Path(__file__).resolve().parents[1]
+        self.headers = audit.checked_inventory(repo / "docs/audit")[1]
+
+    def test_resource_headers_are_fetched_from_one_pinned_revision(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(observe, "download") as fetch:
+            observe.verify_llvm_headers(Path(tmp), self.headers)
+            self.assertEqual(fetch.call_count, 19)
+            expected = {Path(row["path"]).name: (row["size"], row["sha256"])
+                        for row in self.headers if row["path"].startswith("/emsdk/upstream/lib/clang/24/include/")}
+            self.assertEqual(sum(size for size, _ in expected.values()), 57742)
+            self.assertEqual({call.args[1].name: call.args[2] for call in fetch.call_args_list}, expected)
+            for call in fetch.call_args_list:
+                url, path, pin = call.args
+                self.assertEqual(url, "https://raw.githubusercontent.com/llvm/llvm-project/"
+                                 "84ba7b37f02df5a5567e31a1bcfa0f607e578f12/clang/lib/Headers/" + path.name)
+                self.assertEqual(path.parent.parent, Path(tmp))
+
+    def test_changed_resource_inventory_fails_before_download(self):
+        first = next(row for row in self.headers if row["path"].endswith("/__stdarg___va_copy.h"))
+        for rows in ([row for row in self.headers if row != first], self.headers + [first],
+                     [{**row, "sha256": "0" * 64} if row == first else row for row in self.headers],
+                     [{**row, "path": row["path"] + "/../x.h"} if row == first else row for row in self.headers]):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(observe, "download") as fetch:
+                with self.assertRaisesRegex(ValueError, "Clang"):
+                    observe.verify_llvm_headers(Path(tmp), rows)
+                fetch.assert_not_called()
+
+    def test_one_bad_resource_header_fails_the_observation(self):
+        def mismatch(url, path, pin):
+            if path.name == "stdint.h":
+                raise ValueError("Unexpected SHA-256")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(observe, "download", side_effect=mismatch):
+            with self.assertRaisesRegex(ValueError, "Unexpected SHA-256"):
+                observe.verify_llvm_headers(Path(tmp), self.headers)
+
+
 class AuditTests(unittest.TestCase):
     def test_attribution_command_and_failure_diagnostics(self):
         repo = Path(__file__).resolve().parents[1]
@@ -391,14 +429,24 @@ class AuditTests(unittest.TestCase):
                 self.assertEqual(timeout, 300)
                 self.assertTrue(check)
                 stdout.write(b"diagnostic")
-            with patch.object(observe, "download") as fetch, patch.object(observe.subprocess, "run", side_effect=fake):
+            with (patch.object(observe, "download") as fetch,
+                  patch.object(observe.subprocess, "run", side_effect=fake),
+                  patch.object(observe, "verify_llvm_headers") as llvm):
                 observe.verify_attribution(work, evidence)
+            llvm.assert_called_once_with(work, audit.checked_inventory(repo / "docs/audit")[1])
             log = fetch.call_args.kwargs["stderr"]
             self.assertEqual(Path(log.name), evidence / "attribution.log")
             fetch.assert_called_once_with(
                 "https://codeload.github.com/emscripten-core/emscripten/tar.gz/" + observe.SDK_REVISION,
                 work / "emscripten.tar.gz", audit.UPSTREAM_ARCHIVE, stderr=log)
+            self.assertIn(b"19 Clang resource headers", (evidence / "attribution.log").read_bytes())
+            with (patch.object(observe, "download"),
+                  patch.object(observe.subprocess, "run", side_effect=fake),
+                  patch.object(observe, "verify_llvm_headers", side_effect=ValueError("LLVM mismatch"))):
+                with self.assertRaisesRegex(ValueError, "LLVM mismatch"):
+                    observe.verify_attribution(work, evidence)
             self.assertEqual((evidence / "attribution.log").read_bytes(), b"diagnostic")
+
             def failed(*args, **kwargs):
                 fake(*args, **kwargs)
                 raise subprocess.CalledProcessError(1, args[0])

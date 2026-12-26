@@ -32,8 +32,8 @@ concurrency:
 jobs:
   observe:
     runs-on: ubuntu-latest
-    # Up to twelve downloads at 130s, a 900s build and 300s audit leave ten minutes for setup and evidence.
-    timeout-minutes: 56
+    # Allow for the pinned Contents fallback in each of five batches of LLVM transfers.
+    timeout-minutes: 78
     permissions:
       contents: read
     strategy:

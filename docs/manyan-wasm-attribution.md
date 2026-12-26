@@ -95,8 +95,23 @@ Emscripten source archive, and 19 Clang resource headers compared with
 `84ba7b37f02df5a5567e31a1bcfa0f607e578f12`. The 231 + 65 count
 excludes the separate SDK metadata/notice files, sysroot alias candidates,
 LLVM headers and JS observations; it is not a total verifier path count.
-The current archive check is limited to Emscripten. It leaves the separate
-historical LLVM comparison outside the automated check.
+
+The link-map job now repeats the LLVM comparison after verifying the
+installed SDK headers. It downloads the 19 files under `clang/lib/Headers`
+at that revision and checks the same sizes and SHA-256 digests used for
+the installed files under `/emsdk/upstream/lib/clang/24/include/`. The
+files total 57,742 bytes. The SHA-256 of the compact, sorted JSON map
+from basename to `[size, sha256]` is
+`98244dcbf54fd71dbd53472073bdb99793c530f2870756c1fe0862080cd5d203`.
+The job writes the revision and inventory digest to `attribution.log`
+only after every file matches. If a raw download hits curl's size limit
+or still returns HTTP 500, 502, 503 or 504 after retries, the observer
+discards the response and requests the same path and revision from the
+GitHub Contents API. Both the Manyan and LLVM source downloads use this
+rule. A size or digest mismatch in a completed download fails the check. These comparisons establish byte equality
+for the observed headers. They do not identify every preprocessor input
+or show which header code survived optimization.
+
 The cached WASI header is a modified copy:
 the named wasi-libc revision `2c2fc9a2fddd0927a66f1c142e65c8dab6f5c5d7`
 upstream header SHA-256
