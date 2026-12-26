@@ -286,6 +286,71 @@ def initialized_rows(binary, table, paths=None):
     return rows
 
 
+ARCHIVE_DATA = {
+    "x64": "53470b372b5eb7f050c5583fcb8b7461831676a89c7d5a36f3ce397c60f89691",
+    "arm64": "eaf22c72f103ac42b5bd5b0448baf071b8847ffc4781cef35f213ea055cfdda6",
+}
+
+
+def data_match(name, section, linked, raw, fixups, arch):
+    wide, narrow = {"x64": (1, 4), "arm64": (14, 17)}[arch]
+    widths = {wide: 8, narrow: 4}
+    expected = bytearray(raw)
+    end = excluded = 0
+    for offset, kind in fixups:
+        width = widths.get(kind)
+        if not width or not end <= offset <= len(raw) - width:
+            raise ValueError("Invalid Manyan archive data relocation")
+        end = offset + width
+        expected[offset:end] = linked[offset:end]
+        excluded += width
+    if name == "tlssup.obj" and section == ".rdata$_tls_used":
+        if len(raw) != 40 or raw[38] != 0 or fixups != [[i, wide] for i in range(0, 32, 8)]:
+            raise ValueError("Unexpected Manyan TLS directory")
+        expected[38] = 0x40
+        excluded += 1
+    return len(raw) - excluded if expected == linked else None
+
+
+def archive_data_rows(binary, arch, rows, objects):
+    sections = {}
+    pending = {}
+    for name, section, rva, size, offset, digest in rows:
+        if name in ("crt2.obj", "manyan.obj", "manyan-std.obj"):
+            continue
+        linked = binary[offset:offset + size]
+        if offset < 0 or len(linked) != size or hashlib.sha256(linked).hexdigest() != digest or rva in pending:
+            raise ValueError("Invalid Manyan data contribution")
+        if name not in sections:
+            sections[name] = pe_runtime.coff_sections(objects[name], arch, initialized=True)
+        pending[rva] = {}
+        for index, raw, fixups in sections[name].get((section, size), []):
+            compared = data_match(name, section, linked, raw, fixups, arch)
+            if compared is not None:
+                pending[rva][name, index] = {
+                    "name": name, "section": section, "rva": rva, "index": index, "compared": compared,
+                    "inputSha256": hashlib.sha256(raw).hexdigest(), "linkedSha256": digest,
+                    "objectSha256": hashlib.sha256(objects[name]).hexdigest(), "relocations": fixups,
+                }
+
+    resolved = {}
+    while pending:
+        single = next((rva for rva, matches in pending.items() if len(matches) == 1), None)
+        if single is None:
+            raise ValueError("Missing, reused or ambiguous Manyan data section")
+        key, record = pending.pop(single).popitem()
+        resolved[single] = record
+        for matches in pending.values():
+            matches.pop(key, None)
+    return [resolved[rva] for rva in sorted(resolved)]
+
+
+def verify_archive_data(binary, arch, rows, objects):
+    records = archive_data_rows(binary, arch, rows, objects)
+    if pe_runtime.canonical_sha256(records) != ARCHIVE_DATA[arch]:
+        raise ValueError("Review the Windows Manyan archive data comparison")
+
+
 def summarize_data(rows):
     totals = {}
     for _, section, _, size, _, _ in rows:
