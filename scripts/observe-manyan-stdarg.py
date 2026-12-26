@@ -335,7 +335,9 @@ def run_build(work, evidence, arch, variant, root, selected, initial, *, baselin
     assert_inventory(initial, inventory(root), selected)
     target = MANIFEST["targets"][arch]
     exe = destination / target["name"]
-    changed = len(CONTROL_SOURCES) if variant == "lean-runtime" else 1
+    reduced = variant in ("lean-runtime", "combined")
+    replaced = variant in ("llvm-header", "combined")
+    changed = (len(CONTROL_SOURCES) if reduced else 0) + int(replaced)
     report = {"variant": variant, "arch": arch, "exitCode": result.returncode,
               "headerBytes": len(selected), "headerSha256": sha(selected),
               "unchangedLibraryFiles": len(initial) - changed, "expectedSize": target["size"],
@@ -355,10 +357,12 @@ def run_build(work, evidence, arch, variant, root, selected, initial, *, baselin
         if (result.returncode != 0 or
                 (report.get("bytes"), report.get("sha256")) != (target["size"], target["sha256"])):
             raise RuntimeError("No exact executable result; see build log and raw manifests")
+        if (len(selected), sha(selected)) != (REPLACEMENT if replaced else ORIGINAL):
+            raise RuntimeError(f"Wrong Windows stdarg header for {variant}")
         check_observation(entries, len(selected))
         cache = caches["ZIG_GLOBAL_CACHE_DIR"]
-        if variant == "lean-runtime":
-            observed = input_digest(manifests, ORIGINAL[0])
+        if reduced:
+            observed = input_digest(manifests, len(selected))
             if observed != RUNTIME_INPUT_PINS[arch]:
                 raise RuntimeError("Unexpected reduced runtime compilation inputs")
             report["compilationInputsSha256"] = observed
@@ -370,7 +374,7 @@ def run_build(work, evidence, arch, variant, root, selected, initial, *, baselin
             raise RuntimeError(f"{variant} runtime differs from original objects")
         (out / "runtime-objects.json").write_text(json.dumps(payloads, indent=2) + "\n")
         report["runtimeObjectsSha256"] = sha((out / "runtime-objects.json").read_bytes())
-        if variant != "lean-runtime":
+        if not reduced:
             report["guidExclusion"] = guid
         report["outcome"] = "exact-byte-match"
     except (RuntimeError, OSError, ValueError, struct.error) as error:
@@ -385,6 +389,24 @@ def run_build(work, evidence, arch, variant, root, selected, initial, *, baselin
 def require_separate_directories(work, out):
     if out.is_relative_to(work) or work.is_relative_to(out):
         raise RuntimeError("Evidence directory must be separate from build cache and candidates")
+
+
+def run_controls(work, out, arch, root, original, replacement):
+    initial = inventory(root)
+    try:
+        baseline = run_build(work, out, arch, "original", root, original, initial)
+        run_build(work, out, arch, "llvm-header", root, replacement, initial, baseline=baseline)
+        (root / HEADER).write_bytes(original)
+        with runtime_sources(root, initial) as expected:
+            run_build(work, out, arch, "lean-runtime", root, original, expected, baseline=baseline)
+            try:
+                run_build(work, out, arch, "combined", root, replacement, expected, baseline=baseline)
+            finally:
+                (root / HEADER).write_bytes(original)
+    finally:
+        (root / HEADER).write_bytes(original)
+        if inventory(root) != initial:
+            raise RuntimeError("Disposable library restoration mismatch")
 
 
 def main():
@@ -415,17 +437,7 @@ def main():
     if ((len(original), sha(original)) != ORIGINAL or (len(replacement), sha(replacement)) != REPLACEMENT
             or sha((root / "std/Build/Cache.zig").read_bytes()) != CACHE_SOURCE):
         raise RuntimeError("Unknown header or binary cache source")
-    initial = inventory(root)
-    try:
-        baseline = run_build(work, out, args.arch, "original", root, original, initial)
-        run_build(work, out, args.arch, "llvm-header", root, replacement, initial, baseline=baseline)
-        (root / HEADER).write_bytes(original)
-        with runtime_sources(root, initial) as expected:
-            run_build(work, out, args.arch, "lean-runtime", root, original, expected, baseline=baseline)
-    finally:
-        (root / HEADER).write_bytes(original)
-        if inventory(root) != initial:
-            raise RuntimeError("Disposable library restoration mismatch")
+    run_controls(work, out, args.arch, root, original, replacement)
 
 
 if __name__ == "__main__":

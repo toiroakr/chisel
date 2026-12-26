@@ -274,8 +274,8 @@ The PR/manual-only header audit also compares independent, clean, full
 baseline and single-header replacement builds on both Windows target
 architectures. The production pinned wheel and builder remain unchanged.
 A disposable Linux x64 Zig 0.17.1 venv replaces the exact reviewed Windows
-`stdarg.h` with the already bundled LLVM `stdarg.h` only between the
-two builds, validates the whole library file inventory and restores the
+`stdarg.h` with the already bundled LLVM `stdarg.h` for the
+header-only and combined builds, validates the whole library file inventory and restores the
 original bytes. The strict binary-cache parser binds evidence to the
 reviewed cache source and exact Windows header path, size, digest and
 observed manifest count.
@@ -295,7 +295,10 @@ A third build restores the original Windows header and
 [reduces the runtime header dependencies](manyan-windows-link-audit.md#reducing-the-windows-headers-used-by-the-selected-runtime).
 Its `lean-runtime` observation has a separate `compilationInputsSha256`
 per architecture because ten source files and their dependencies change.
-Compare the MinGW and startup object hashes with the original build.
+A fourth build applies the LLVM header replacement to those ten modified
+sources in the same toolchain. Its normalized digest must match
+`lean-runtime`. Compare the MinGW and startup object hashes in all
+three variants with the original build.
 
 Actions retains the raw manifests and logs as advisory artifacts and
 discards the variant executables. The experiment fails if

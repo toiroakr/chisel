@@ -648,14 +648,21 @@ No source gained a dependency. The local and hosted caches use
 different paths for the same generated `builtin.zig`. The hosted check
 retains its exact path in the digest.
 
+The fourth build, `combined`, keeps the ten modified sources and replaces
+the Windows header with the LLVM copy in a fresh cache. Verify the same
+189 Windows header records as in `llvm-header` and the same normalized
+compilation input digest as in `lean-runtime`. The digest normalizes the
+Windows header only after validating its cache fingerprint. The library
+inventory must differ from the original at exactly eleven paths.
+
 For each target, compare `runtime-objects.json` in `original`,
-`llvm-header` and `lean-runtime` and verify its SHA-256 against
+`llvm-header`, `lean-runtime` and `combined` and verify its SHA-256 against
 `runtimeObjectsSha256` in the corresponding `observation.json`. The
-three files must agree even if a changed archive member would be
+four files must agree even if a changed archive member would be
 discarded during linking. They contain the
 sorted list of member names and SHA-256 digests for all 440 x64 or
 388 ARM64 MinGW archive members, including both `misc.obj` entries,
-and hashes of both copies of `crt2.obj`. All three builds for each target
+and hashes of both copies of `crt2.obj`. All four builds for each target
 must reproduce the published executable. Only evidence is uploaded.
 The control leaves the production sources, notice set and release
 assets unchanged.

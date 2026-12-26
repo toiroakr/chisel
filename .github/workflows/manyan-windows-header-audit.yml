@@ -122,7 +122,7 @@ jobs:
           "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
       - name: Test manifest and mutation gates
         run: python -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
-      - name: Compare clean baseline, LLVM header and reduced runtime builds
+      - name: Compare the baseline, individual and combined header controls
         env:
           ARCH: ${{ matrix.arch }}
           CHISEL_MANYAN_STDARG_EXPERIMENT: disposable-candidate-only
