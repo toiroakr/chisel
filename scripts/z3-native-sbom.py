@@ -98,7 +98,8 @@ def link_evidence(arch, digest):
                   "Runtime references record MinGW stdio accessors and their storage, CRT exit code "
                   "and, on x64, the exp reference and two half constant locations. "
                   "Outside counts refer to distinct label addresses beyond the reviewed ranges. "
-                  "Source objects record the ordered Z3 C++ paths and their file hashes. "
+                  "Source objects record the count and SHA-256 of the ordered list of Z3 C++ "
+                  "object paths and file hashes. "
                   "The direct CRT startup address matches the PE entry point. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
                   "retention, complete attribution or redistribution clearance."),
