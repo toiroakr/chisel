@@ -147,7 +147,10 @@ older reports that lack the Manyan digest. The full suite uses only
 compares the preparation output with this fixed path and checks that it
 resolves directly to an executable. The runner checks the reviewed ARM64
 digest before execution and the broker checks the reported digest during
-evidence inspection. Update both trusted scripts together.
+evidence inspection. Both require the exact output of the pinned binary's
+version command, including its build hash and one trailing newline.
+When reviewing a new Z3 pin, capture the output on ARM64 macOS using
+the verified executable and update both trusted scripts together.
 Older reports without the macOS version step fail closed. The summary never
 relays arbitrary log prose or VM-provided instructions. A compromised VM could fabricate its report/logs:
 consistent evidence is **advisory**, not independent proof of execution or an

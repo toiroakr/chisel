@@ -96,6 +96,8 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
                     "log_bytes": written, "log_sha256": hash_log.hexdigest()})
     if status != 0 or timed_out or output_limited:
         raise RuntimeError(f"Step failed: {label}")
+    if label == "z3-version" and hash_log.hexdigest() != queue.digest(queue.Z3_ARM64_VERSION_LOG):
+        raise RuntimeError("Unexpected Z3 version output")
     if label in {"node", "node-arch", "npm", "macos", "git-head", "git-parents", "git-tree", "prepare-z3"}:
         if written > 4096:
             raise RuntimeError(f"Unexpected large metadata output: {label}")

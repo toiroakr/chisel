@@ -30,6 +30,7 @@ MAX_INPUT = 16384
 # Independent of the checkout inside the guest. Review with the signed suite.
 MANYAN_ARM64_SHA256 = "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55"
 Z3_ARM64_SHA256 = "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"
+Z3_ARM64_VERSION_LOG = b"Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c\n"
 
 
 def digest(data):
@@ -270,6 +271,8 @@ def inspect_result(ticket, directory, expected_tree):
         log = bounded_read(directory / (label + ".log"), 8*1024*1024)
         if len(log) != step["log_bytes"] or digest(log) != step["log_sha256"]:
             raise ValueError("Advisory log hash mismatch")
+        if label == "z3-version" and log != Z3_ARM64_VERSION_LOG:
+            raise ValueError("Unexpected Z3 version output")
         if label in known_logs and log.strip() != known_logs[label]:
             raise ValueError("Advisory metadata log differs from exact ticket")
         evidence.append({"step": label, "bytes": len(log), "sha256": digest(log), "exit": 0,
