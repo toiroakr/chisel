@@ -46,10 +46,12 @@ architecture. A local advisory result cannot turn a failing check green.
 Each PR check cancels its superseded runs. Main pushes and manual runs
 use their own groups and complete independently.
 
-Every 20 minutes, **Recover macOS ARM64** scans check runs created in the
-last four hours, newest first. It ignores earlier runs on the same event,
-branch and commit. If GitHub returns a truncated list, the scan fails
-before requesting any retries. A maintainer can dispatch the same scan on
+**Recover macOS ARM64** is scheduled every 20 minutes. Scheduled runs
+can arrive hours apart. Each scan reads the last 12 hours of check runs,
+then examines the newest run for each event, branch and commit. It reads
+all pages before making any requests to rerun jobs. A changed count,
+duplicate ID, incomplete page or more than 1,000 results stops the scan
+without a retry. A maintainer can dispatch the same scan on
 main. It uses the default branch's script with no PR checkout, build, artifact or comment input. It
 checks the workflow ID, current same-repository PR head or main, and exact
 attempt. An isolated ARM cancellation with no runner, no steps, at least
