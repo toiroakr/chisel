@@ -397,6 +397,22 @@ and two other builds. To reproduce them, pass the pinned wheel's `lib`
 directory, architecture, executable bytes and link map text to
 `verify_math_tables` in `scripts/manyan_link_audit.py`.
 
+### x64 extended precision coefficients
+
+The x64 audit also pins Zig 0.17.1 `std/math/atan.zig` and compares all 13
+`aT` coefficients in `atanExtended80`. It rounds the decimal literals
+directly to 64 significant bits and compares each ten-byte extended
+precision value at its observed RVA. Each occurs once in the executable.
+The slots from `0x18b090` through `0x18b150` are 16 bytes apart, with
+even source indices descending from 12 followed by odd indices descending
+from 11. The check excludes the six bytes after each value.
+
+In a [local control](https://github.com/toiroakr/chisel/issues/543#issuecomment-8066031836),
+replacing just this function body with a trap removed all 13 values.
+The source cites musl and Arm optimized routines. This observation does
+not determine which upstream work supplied the coefficients, whether
+the function is reachable or which terms apply.
+
 ### x64 comparison data
 
 The remaining four anonymous x64 labels are targets of RIP-relative

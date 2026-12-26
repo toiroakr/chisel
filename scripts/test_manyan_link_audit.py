@@ -201,6 +201,30 @@ class SourceDataTests(unittest.TestCase):
             file.write_text(text)
 
 
+class AtanTests(unittest.TestCase):
+    def test_extended_precision_without_binary64_intermediate(self):
+        self.assertEqual(audit.atan_coefficient("3.33333333333333333017e-01").hex(), "9faaaaaaaaaaaaaafd3f")
+        self.assertEqual(audit.atan_coefficient("-1.99999999999999632011e-01").hex(), "bc62ccccccccccccfcbf")
+
+    def test_source_pin_and_coefficient_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            source = root / "std/math/atan.zig"
+            source.parent.mkdir(parents=True)
+            values = [f"{i}.0" for i in range(1, 14)]
+            source.write_text("const aT: []const f80 = &.{" + ",".join(values) + ",};")
+            order = [12, 10, 8, 6, 4, 2, 0, 11, 9, 7, 5, 3, 1]
+            binary = b"".join(audit.atan_coefficient(values[i]) + bytes(6) for i in order)
+            with self.assertRaisesRegex(RuntimeError, "source"):
+                audit.verify_atan(root, binary)
+            with patch.object(audit, "ATAN_SHA256", hashlib.sha256(source.read_bytes()).hexdigest()), \
+                 patch.object(audit.pe_runtime, "interval_locator", return_value=lambda rva, size: rva - 0x18b090):
+                audit.verify_atan(root, binary)
+                for changed in (binary[16:] + binary[:16], binary[:201], binary + binary[:10]):
+                    with self.assertRaisesRegex(RuntimeError, "coefficient"):
+                        audit.verify_atan(root, changed)
+
+
 class MathTableTests(unittest.TestCase):
     def setUp(self):
         self.tables = {f"table{i}": bytes([i, i]) for i in range(7)}
