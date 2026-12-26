@@ -643,7 +643,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/zig-libcxx.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");
