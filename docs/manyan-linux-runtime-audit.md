@@ -373,7 +373,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 434 sections cover the following sources.
+their originating payloads. The 447 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -392,7 +392,7 @@ their originating payloads. The 434 sections cover the following sources.
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
 - Eight glibc startup comments, including six file-specific linking exceptions
-- Thirteen GCC runtime comments referencing the GCC Runtime Library Exception
+- 26 GCC runtime comments referencing the GCC Runtime Library Exception
 - Twelve GCC source and header comments with file-specific linking permissions
 - GCC 13.3.0 `COPYING3` and `COPYING.RUNTIME` inside the nested GCC source archive
 - `debian/copyright` in each source package, prefixed by the source package name
@@ -715,6 +715,30 @@ The result has SHA-256
 The diff adds a guard for `inhibit_libc` within the IA-64 conditional
 and preserves the leading notice. This does not establish which patches
 or configuration the original GCC build used.
+
+### Headers for exception handling and startup
+
+The supplement preserves 13 more GCC 13.3.0 source comments for both
+Linux caches. They cover shared definitions and target-specific alternatives.
+
+- `unwind-dw2.c` includes `unwind-dw2.h` and the frame description
+  definitions in `unwind-dw2-fde.h`. It includes `unwind-dw2-execute_cfa.h`
+  in both the generic and specialized frame instruction interpreters.
+  The frame lookup implementation in `unwind-dw2-fde-dip.c` also references
+  `unwind-compat.h`.
+- The DWARF declarations in `include/dwarf2.h` include `dwarf2.def`.
+  The startup sources reference `gbl-ctors.h`. The thread wrapper
+  `gthr.h` and its POSIX option `gthr-posix.h` have identical copyright
+  comments. Each has its own section.
+- For `md-unwind-support.h`, the Linux cases in `libgcc/config.host`
+  select `i386/linux-unwind.h` on x64 and `aarch64/linux-unwind.h` on
+  ARM64 under `libgcc/config/`. The supplement also covers their references
+  to `i386/shadow-stack-unwind.h` and `aarch64/aarch64-unwind.h`.
+
+The two Ubuntu packaging archives have no unified diff headers naming
+these 13 files under `debian/patches/`. These observations concern the
+source packages. They do not identify which conditional includes or
+inline code contributed to the historical binaries.
 
 ### ARM64 software floating-point comparisons
 
