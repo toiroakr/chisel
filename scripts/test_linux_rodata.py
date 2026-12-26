@@ -9,6 +9,39 @@ spec.loader.exec_module(audit)
 
 
 class DataTests(unittest.TestCase):
+    def test_x86_assembly_credits_include_direct_and_indirect_inputs(self):
+        self.assertEqual(len(audit.X86_UNITS), 22)
+        self.assertEqual(len(audit.X86_INPUTS), 37)
+        self.assertEqual(len(audit.X86_NOTICES), 20)
+        self.assertTrue(audit.X86_NOTICES <= audit.GLIBC_SINGLE_NOTICES)
+        self.assertIn(audit.X86_ROOT + "multiarch/strrchr-evex-base.S", audit.X86_NOTICES)
+        self.assertIn(audit.X86_ROOT + "sysdep.h", audit.X86_NOTICES)
+        self.assertNotIn(audit.X86_ROOT + "multiarch/wmemchr-evex.S", audit.X86_NOTICES)
+
+    def test_x86_assembly_requires_the_same_nonrelocated_function_three_times(self):
+        code = bytes(range(32))
+        other = code[::-1]
+        key = ("STT_FUNC", "__memchr_avx2", len(code))
+        row = (key, None, code, False)
+        obj = ("libc.a", "memchr-avx2.o", None, code, False)
+        linked = (None, code)
+
+        def check(rows, archive, executable):
+            return audit.check_x86_unit("memchr-avx2", rows, {key: archive}, {key: executable})
+
+        self.assertEqual(check([row], [obj], [linked]), code)
+        for invalid in ([], [row, row], [(key, None, code, True)], [(key, None, other, False)],
+                        [(("STT_FUNC", "__wmemchr_avx2", len(code)), None, code, False)]):
+            with self.assertRaises(ValueError):
+                check(invalid, [obj], [linked])
+        for invalid in ([], [obj, obj], [("libm.a", *obj[1:])], [("libc.a", "x.o", *obj[2:])],
+                        [(*obj[:3], other, False)], [(*obj[:4], True)]):
+            with self.assertRaises(ValueError):
+                check([row], invalid, [linked])
+        for invalid in ([], [linked, linked], [(None, other)]):
+            with self.assertRaises(ValueError):
+                check([row], [obj], invalid)
+
     def test_linked_libc_credits_require_code_in_the_correct_archive(self):
         paths = audit.LINKED_LIBC_NOTICES
         self.assertEqual(len(paths), 164)

@@ -293,7 +293,9 @@ def correlate(spec, inputs, fetch, calls=None):
         raise ValueError("Unexpected archive-member correlation count")
     check_numeric_members(matches, spec["machine"])
     check_function_members(matches, AMD64_MEMBERS if spec["machine"] == "EM_X86_64" else ARM64_MEMBERS)
-    sources, parser = source_payloads(spec, inputs, snapshot if fetch else None, objects, matches, records["records"])
+    sources, parser = source_payloads(
+        spec, inputs, snapshot if fetch else None, objects, matches, records["records"], members, symbol_index,
+    )
     return {
         "archives": inventory,
         "branchComparison": summary,
@@ -627,7 +629,28 @@ def fdlibm_notice(path, data):
     return header
 
 
-GLIBC_SINGLE_NOTICES = LINKED_LIBC_NOTICES | {
+X86_ROOT = "glibc-2.39/sysdeps/x86_64/"
+X86_UNITS = (
+    "memchr-avx2", "memchr-avx2-rtm", "memchr-evex", "memchr-evex-rtm", "memcmp-evex-movbe", "memcmp-sse2",
+    "stpcpy-avx2-rtm", "strcat-avx2", "strcat-avx2-rtm", "strchr-evex", "strchrnul-avx2",
+    "strchrnul-avx2-rtm", "strchrnul-evex", "strcmp-sse2-unaligned", "strcpy-avx2-rtm", "strnlen-evex",
+    "strrchr-evex", "wcschr-evex", "wcslen-sse4_1", "wcsnlen-evex", "wmemchr-evex", "wmemchr-evex-rtm",
+)
+X86_INPUTS = {X86_ROOT + "sysdep.h"} | {X86_ROOT + "multiarch/" + name for name in (
+    *(stem + ".S" for stem in X86_UNITS),
+    "reg-macros.h", "stpcpy-avx2.S", "strcat-strlen-avx2.h.S", "strchr-avx2-rtm.S", "strchr-avx2.S",
+    "strcmp-naming.h", "strcpy-avx2.S", "strlen-sse2.S", "strrchr-evex-base.S", "x86-avx-rtm-vecs.h",
+    "x86-avx-vecs.h", "x86-evex-vecs-common.h", "x86-evex256-vecs.h", "x86-vec-macros.h",
+)}
+X86_NOTICES = {path for path in X86_INPUTS if Path(path).name not in {
+    "memchr-avx2-rtm.S", "memchr-evex-rtm.S", "stpcpy-avx2-rtm.S", "stpcpy-avx2.S", "strcat-avx2-rtm.S",
+    "strchr-avx2-rtm.S", "strchrnul-avx2-rtm.S", "strchrnul-avx2.S", "strchrnul-evex.S", "strcmp-naming.h",
+    "strcpy-avx2-rtm.S", "strrchr-evex.S", "wcschr-evex.S", "wcslen-sse4_1.S", "wcsnlen-evex.S",
+    "wmemchr-evex-rtm.S", "wmemchr-evex.S",
+}}
+
+
+GLIBC_SINGLE_NOTICES = X86_NOTICES | LINKED_LIBC_NOTICES | {
     "glibc-2.39/nptl/pthread_rwlock_common.c",
     "glibc-2.39/nss/XXX-lookup.c",
     "glibc-2.39/nss/getXXbyYY_r.c",
@@ -1246,7 +1269,54 @@ def verify_string_assembly(payload, matches):
             check_string_code(stem, symbol, code, matches)
 
 
-def source_payloads(spec, inputs, snapshot, objects, matches, branches):
+def check_x86_unit(stem, rows, members, symbol_index):
+    [((kind, name, length), _, code, relocated)] = rows
+    if (kind != "STT_FUNC" or name != "__" + stem.replace("-", "_") or relocated
+            or len(code) != length or length < 16):
+        raise ValueError(f"Unexpected reassembled function in {stem}")
+    key = kind, name, length
+    [original] = members.get(key, [])
+    [linked] = symbol_index.get(key, [])
+    if (original[:2] != ("libc.a", stem + ".o") or original[3:] != (code, False)
+            or linked[1] != code):
+        raise ValueError(f"Reassembled {name} differs from the archive or executable")
+    return code
+
+
+def verify_x86_assembly(payload, members, symbol_index):
+    sources = notice_files(payload, X86_INPUTS)
+    header = sources.pop(X86_ROOT + "sysdep.h")
+    start = header.index(b"#define RAX_LP")
+    end = header.index(b"#else\t/* __ASSEMBLER__ */", start)
+    result = {}
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for path, data in sources.items():
+            (root / Path(path).name).write_bytes(data)
+        (root / "isa-level.h").write_bytes(b"#define ISA_SHOULD_BUILD(x) 1\n")
+        (root / "sysdep.h").write_bytes(b"""#define L(x) .L##x
+#define ENTRY_P2ALIGN(F,n) .globl F; .type F,@function; .p2align n; F:; endbr64
+#define ENTRY(F) ENTRY_P2ALIGN(F,4)
+#define END(F) .size F,.-F
+#define libc_hidden_builtin_def(x)
+#define libc_hidden_def(x)
+#define weak_alias(x,y)
+#define strong_alias(x,y)
+#define _CET_NOTRACK notrack
+""" + header[start:end])
+        for stem in X86_UNITS:
+            subprocess.run(
+                ["clang", "--target=x86_64-linux-gnu", "-nostdinc", "-DUSE_MULTIARCH", "-DIS_IN(x)=IS_IN_##x",
+                 "-DIS_IN_libc=1", "-I.", "-c", stem + ".S", "-o", stem + ".o"],
+                cwd=root, check=True, timeout=30,
+            )
+            rows = symbols((root / (stem + ".o")).read_bytes(), "EM_X86_64", True)
+            code = check_x86_unit(stem, rows, members, symbol_index)
+            result[stem] = {"length": len(code), "sha256": digest(code)}
+    return result
+
+
+def source_payloads(spec, inputs, snapshot, objects, matches, branches, members, symbol_index):
     parser = None
     notices = {}
     records = {}
@@ -1281,19 +1351,21 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
                 raise ValueError(f"Duplicate attribution source in {name}")
             notices.update(texts)
             files[name] = {"sha256": sha256, "size": size}
+            if spec["machine"] == "EM_X86_64" and name == "glibc_2.39.orig.tar.xz":
+                files[name]["x86Assembly"] = verify_x86_assembly(payload, members, symbol_index)
             if texts:
                 files[name]["notices"] = {path: digest(text) for path, text in texts.items()}
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 645:
+            if debian is None or len(originals) != 665:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 691 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 711 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

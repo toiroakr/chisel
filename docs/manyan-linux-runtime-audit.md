@@ -21,6 +21,32 @@ elsewhere in the executable's symbol table.
 | x64 | 70 | 2 | 0 | 12 | 29 |
 | ARM64 | 209 | 15 | 3 | 9 | 117 |
 
+### Reassembling x64 string and memory functions
+
+The x64 audit checks another 22 functions with a combined symbol size
+of 13,358 bytes. The archive objects lack the source markers used in
+the first table, so these comparisons are separate from its 84 matches.
+
+The audit takes 22 assembly units and 14 included files from the glibc
+2.39 x86-64 multiarch directory. It also reads the register and vector
+return macros from the x86-64 `sysdep.h`. A small harness supplies
+function boundaries, branch labels and ISA selection. Clang assembles
+each unit in a temporary directory with system includes disabled.
+The audit only reads the resulting objects.
+
+For each unit the reassembled function, the corresponding member of
+Ubuntu's `libc.a` and the pinned Manyan executable must agree on the
+function type, symbol name, size and bytes. The two object ranges must
+be free of relocations. The comparison rejects ambiguous matches and
+records each length and SHA-256 in `x86Assembly` under the original
+glibc payload. The function bodies can be reproduced with these inputs.
+This leaves the original compiler settings and runtime dispatch choices
+unknown.
+
+The shared Linux notice file preserves 20 opening notices from those
+37 inputs, including the vector headers and the included implementation
+of `strrchr`. The other 17 inputs have no copyright line.
+
 ### Additional function source notices
 
 The audit checks a subset of the `libc.a` matches against an explicit list
@@ -329,7 +355,7 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 645 original glibc files
+in a temporary directory containing only the 665 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -375,9 +401,10 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 691 sections cover the following sources.
+their originating payloads. The 711 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
+- 20 glibc x64 assembly and header notices from the reassembly check
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
 - Twelve glibc locale and math table notices listed below
 - 54 glibc notices for matched function members and associated files
