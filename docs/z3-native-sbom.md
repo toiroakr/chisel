@@ -548,7 +548,37 @@ The first two anonymous label numbers are reversed between architectures.
 The x64 PE contains two copies of the bytes for `half`. The comparison uses
 the range from the input map and records the matching label and address.
 All three files identify musl ports. The [runtime notice](../licenses/zig-windows-runtime.txt)
-preserves the wheel's musl copyright text.
+preserves the wheel's musl copyright text and 45 file-specific notices.
+
+#### Earlier exp2 table
+
+The table in [musl 1.1.19](https://musl.libc.org/releases/musl-1.1.19.tar.gz)
+has an individual BSD notice from David Schultz. In that archive, read the
+512 hexadecimal literals of `tbl` in `src/math/exp2.c` in source order.
+Packing each as a little-endian binary64 value reproduces the full
+`exp2dt` table from Zig 0.15.2 and the corresponding 4,096 bytes in
+[both candidates](https://github.com/toiroakr/chisel/actions/runs/51927924749).
+The [pinned ranges](../scripts/z3-link-audit-pins.json) have SHA-256
+`19876a7d5a51022bcc6f12a056ef2195f77efc54ac642443aabbf39e38165551`.
+The same check covers the other four arrays. In both musl archives,
+`__rem_pio2_large.c` provides the four signed 32-bit integers in
+`init_jk`, all 690 entries of `ipio2` including the conditional tail,
+and eight binary64 values in `PIo2`. These reproduce the three Zig
+arrays and all 2,840 corresponding bytes in each candidate. The earlier
+`exp.c` also contains the `half` pair. That pair alone cannot identify
+a source.
+
+The `exp2` table changed in newer musl. The general copyright alone does not
+reproduce the earlier terms.
+
+The supplement includes 37 blocks from [musl 1.2.5](https://musl.libc.org/releases/musl-1.2.5.tar.gz)
+and eight from 1.1.19. It records the archive digests and source paths.
+The selection includes math files cited by Zig's compiler runtime and
+related table definitions. For `ln.c`, `lnf.c` and `__tand.c`, which are
+absent from both archives, it includes `log.c`, `logf.c` and `__tan.c`
+as comparison sources. A byte match does not establish the exact upstream
+revision or show that all the comparison sources reached the executable.
+The Windows publication gate remains closed.
 
 #### Two copies of the half constants on x64
 
