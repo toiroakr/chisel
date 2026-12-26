@@ -204,8 +204,7 @@ do not add external dependencies. To reproduce the comparison, inspect
 `<weak-def-coalesce>` against `nm -nm "$binary"`. The check covers the
 uncompressed import table in format 1 for these exact wheels. It does
 not walk the fixup chains, identify the provider selected at runtime
-or establish source licensing. The Manyan builds use a different binding
-format and retain the symbol-table observation alone.
+or establish source licensing.
 
 On macOS, compare `nm -nm "$binary"` entries marked `(undefined)` with
 the observation and use `otool -L "$binary"` for library paths. Both
@@ -214,6 +213,34 @@ Z3 builds request `___udivti3`, `___umodti3` and `__Unwind_Resume` from
 libSystem. These entries describe external references. They do not
 identify the loaded implementation, prove runtime execution, or rule
 out other statically linked or inlined code.
+
+### Manyan pointer bindings on macOS
+
+For Manyan 0.33.2, the audit maps every slot in `__got` and
+`__la_symbol_ptr` through the indirect symbol table. Together they must
+cover each undefined symbol exactly once. The audit reconstructs the
+expected bind and lazy-bind byte streams for these two binaries and
+compares them with `LC_DYLD_INFO_ONLY`, including padding.
+
+| Architecture | Non-lazy slots | Lazy slots |
+| --- | ---: | ---: |
+| arm64 | 10 | 149 |
+| x64 | 9 | 151 |
+
+To reproduce the pinned `pointerBindings` digests with Apple's tools,
+hash the address and symbol name of each slot in section order.
+
+```sh
+for mode in bind lazy-bind; do
+  dyld_info -fixups "$binary" |
+    awk -v mode="$mode" '$4 == mode { sub(/^libSystem\//, "", $5); print tolower($3), $5 }' |
+    shasum -a 256
+done
+```
+
+These records describe declared references to libSystem. They do not
+show which lazy bindings are used at runtime or identify code linked
+statically into the executable.
 
 ## Linux Manyan
 
