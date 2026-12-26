@@ -283,7 +283,8 @@ observed manifest count.
 The audit compares all 467 x64 or 415 ARM64 cache manifests with
 [run 51514614137](https://github.com/toiroakr/chisel/actions/runs/51514614137)
 and [run 51521027733](https://github.com/toiroakr/chisel/actions/runs/51521027733).
-For each architecture, both variants must match one `compilationInputsSha256`.
+For each architecture, `original` and `llvm-header` must match the same
+`compilationInputsSha256`.
 The digest includes the cache label, first record, sorted remaining records
 and multiplicities. Each record contributes its path, size, Zig digest and
 prefix flags. The comparison strips the common temporary directory from

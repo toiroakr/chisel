@@ -521,8 +521,10 @@ relocation-free CodeView section. The Z3 check still rejects that section.
 The audit checks the logical section sizes and collects nonzero
 16-byte GUIDs and 20-byte property keys from read-only data.
 
-In each variant, see `guidExclusion` in `observation.json` for the header
-references and object digests. To reproduce a value digest, sort the
+The `original` and `llvm-header` builds record the header references and
+object digests under `guidExclusion` in `observation.json`. The two builds
+with reduced dependencies omit this field.
+To reproduce a value digest, sort the
 distinct byte strings lexicographically, prefix each with its one-byte
 length and hash the concatenation with SHA-256. The six objects yield
 4,755 distinct 16-byte values and 1,299 distinct 20-byte values. A match
