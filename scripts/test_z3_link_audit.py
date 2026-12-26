@@ -35,6 +35,32 @@ def driver():
             "-ALTERNATENAME:__image_base__=__ImageBase " + " ".join(objects + libs))
 
 
+class ArchiveInventory(unittest.TestCase):
+    def test_header_variants_share_every_other_object_including_duplicates(self):
+        shared = [["libmingw32:misc.obj", 2, "a" * 64], ["libmingw32:misc.obj", 3, "b" * 64]]
+        original = [["libmingw32:uuid.obj", 4, "c" * 64]]
+        combined = [["libmingw32:uuid.obj", 5, "d" * 64]]
+
+        def pin(rows):
+            return {"count": len(rows), "sha256": audit.canonical_sha256(rows)}
+
+        pins = {"shared": pin(shared), "original": pin(original), "combined": pin(combined)}
+        selected = {"libmingw32:misc.obj"}
+        with patch.object(audit, "HEADER_OBJECTS", {"libmingw32:uuid.obj"}):
+            for variant, rows, other in (("original", original, combined), ("combined", combined, original)):
+                self.assertEqual(audit.verify_archive_inventory(shared + rows, selected, variant, pins), {
+                    "variant": variant, "shared": pin(shared), "headerObjects": pin(rows),
+                })
+                for bad in (shared, shared + other, shared + rows + rows, shared[1:] + rows,
+                            [shared[0], shared[0], *rows], [*shared, ["libmingw32:other.obj", 4, "c" * 64]]):
+                    with self.subTest(variant=variant, bad=bad), self.assertRaises(RuntimeError):
+                        audit.verify_archive_inventory(bad, selected, variant, pins)
+                with self.assertRaisesRegex(RuntimeError, "selected"):
+                    audit.verify_archive_inventory(shared + rows, selected | audit.HEADER_OBJECTS, variant, pins)
+                with self.assertRaises(RuntimeError):
+                    audit.verify_archive_inventory(shared + rows, selected, "shared", pins)
+
+
 class SourceObjects(unittest.TestCase):
     def test_source_objects_bind_path_order_and_content_separately_from_startup(self):
         rows = [{"path": f"src/lib/{n}.cpp.obj", "sha256": f"{n:064x}"} for n in range(904)]

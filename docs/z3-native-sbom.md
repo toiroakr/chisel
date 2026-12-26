@@ -153,11 +153,26 @@ and member basename joined by a colon, byte count and SHA-256 of the
 entire member payload. The count and compact JSON digest appear in
 `observed-link.json` under `archivePayloads`.
 
-For comparison, `runtime-archive-inventory.json` lists all objects in
-`libmingw32`, `c++`, `c++abi`, `compiler_rt`, `unwind` and `zigc` in the
-same format. Only the matching subset above is pinned. These are pre-link
-input comparisons. They cannot establish which bytes reached the executable
-or resolve the notice review.
+`runtime-archive-inventory.json` lists all objects in `libmingw32`, `c++`,
+`c++abi`, `compiler_rt`, `unwind` and `zigc` in the same format. The
+[hosted replays](https://github.com/toiroakr/chisel/actions/runs/51898519953)
+matched the local inventories for both header configurations. Of 580 x64
+objects, 570 were identical across configurations. On ARM64, 520 of 530
+were identical.
+
+To reproduce `archiveInventory` in `observed-link.json`, partition the
+sorted rows without dropping duplicates. The `headerObjects` group covers
+ten `libmingw32` members, each with the extension `.obj`:
+
+- `dmoguids`, `dxguid`, `dxva-uuid`, `ksuser`, `msxml2`, `msxml6`
+- `strmiids`, `uuid`, `wbemuuid`, `wia-uuid`
+
+Each must occur once and be absent from the selected implementation names.
+Compare the count and compact JSON digest of these rows with the pin for
+the replay variant (`original` or `combined`). Compare the remaining rows
+with the same `shared` pin for both variants of that architecture. These
+checks concern the archive inputs. They cannot establish which bytes
+reached the executable or resolve the notice review.
 
 The ten differences also inform the Windows candidate exclusion check.
 Four of these MinGW units (`uuid.c`, `strmiids.c`, `dxguid.c` and
@@ -996,9 +1011,10 @@ the candidate through the verbose driver and replays the linker with two
 maps and a trace. Both results must match the pinned executable. The selected
 archive members and triggers, direct CRT object and entry point, mapped
 symbols and unwind ranges must match the original audit pins.
-`combinedHeaderAudit.linkReplaySha256` binds eight additional files.
+`combinedHeaderAudit.linkReplaySha256` binds ten additional files.
 They are `driver.log`, `link.trace`, `link.map`, `link.lldmap`,
-`observed-link.json`, `runtime-ranges.json`, `runtime-input-sections.json`
+`observed-link.json`, `runtime-archive-objects.json`,
+`runtime-archive-inventory.json`, `runtime-ranges.json`, `runtime-input-sections.json`
 and `runtime-data-sections.json`.
 The first build's cache and Ninja observations are
 captured before the two relinks. The separate static runtime package still
