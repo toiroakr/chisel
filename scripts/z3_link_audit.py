@@ -1048,7 +1048,12 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
                                      sections_path=out / "runtime-input-sections.json")
     data = runtime_input_sections(binary, paths, rows, table, objects, data=True)
     write_json(out / "runtime-data-sections.json", data)
-    extra = {}
+    target = pins["architectures"][arch]
+    mapped = target["mappedArchiveSources"]
+    references = {
+        "stdioOptions": stdio_options(binary, arch, sections, data, root, pins["sources"], mapped),
+        "crtExit": crt_exit(binary, arch, sections, link_map),
+    }
     if arch == "x64":
         archive, = [build / lib for lib in libs if Path(lib).name == "compiler_rt.lib"]
         ar = [sys.executable, "-m", "ziglang", "ar"]
@@ -1056,19 +1061,16 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         if len(names) != 1 or paths.get(names[0]) != "compiler_rt:compiler_rt_zcu.obj":
             raise RuntimeError("Unexpected compiler runtime archive contents")
         obj = subprocess.check_output([*ar, "p", str(archive.resolve())])
-        extra["x64HalfSites"] = x64_half_sites(binary, data, sections, obj)
-    mapped = pins["architectures"][arch]["mappedArchiveSources"]
+        references["x64HalfSites"] = x64_half_sites(binary, data, sections, obj)
     additional_data = {
         "libcxxRyuData": match_ryu_data(binary, data, root),
         "mathErrors": match_math_errors(binary, data, root, pins["sources"], mapped),
         "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"], mapped, arch),
     }
     write_json(out / "observed-link.json", {
-        **extra,
-        "stdioOptions": stdio_options(binary, arch, sections, data, root, pins["sources"], mapped),
-        "crtExit": crt_exit(binary, arch, sections, link_map),
-        "runtimeDataSections": verify_runtime_data(data, pins["architectures"][arch]["runtimeDataSections"]),
-        **verify_runtime_matches(additional_data, pins["architectures"][arch]["runtimeDataMatches"]),
+        **verify_runtime_matches(references, target["runtimeReferences"]),
+        "runtimeDataSections": verify_runtime_data(data, target["runtimeDataSections"]),
+        **verify_runtime_matches(additional_data, target["runtimeDataMatches"]),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
         "runtimeRanges": summary,

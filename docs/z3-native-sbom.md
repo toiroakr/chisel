@@ -148,6 +148,20 @@ body. For each data record, `sourceSha256` identifies the file at
 `source` relative to the Zig library directory. These comparisons
 overlap the runtime section totals and leave other bytes unattributed.
 
+The `runtimeReferences` field preserves the `stdioOptions` and `crtExit`
+records on both targets and `x64HalfSites` on x64. Its
+`runtimeReferencesObservedRun` identifies the
+[exact and combined observations](https://github.com/toiroakr/chisel/actions/runs/51874776849).
+Both replays compare the complete group with the reviewed records before
+writing the individual fields in `observed-link.json`. The candidate SBOM
+includes those historical records only for the matching PE digest.
+
+Use the PE section table to convert the accessor and exit RVAs to file
+offsets before hashing their instruction bytes. The stdio storage offsets
+and all three x64 half offsets are already file offsets. The half table
+referenced from `exp` also appears in `compilerRuntimeData`. These records
+overlap other ranges and do not provide additional coverage totals.
+
 ### Zig compiler runtime symbols
 
 The exact-link audit groups every `compiler_rt:compiler_rt_zcu.obj` text

@@ -410,6 +410,41 @@
         "sha256": "a33696c94e029a37732b9d1670e535edad5eeb8b302241cf40cf598f3cd3c551",
         "textStarts": 2026
       },
+      "runtimeReferences": {
+        "crtExit": {
+          "atexitRva": 21182596,
+          "bytes": 8,
+          "handlerRva": 21182600,
+          "sha256": "65c08aff5f676c6e2aae3da442887f84e79c8b7d9fc30da742eecfcbdb0f1525",
+          "targetRva": 21685192
+        },
+        "stdioOptions": [
+          {
+            "accessorBytes": 12,
+            "accessorRva": 21182968,
+            "accessorSha256": "b792a7a51966a8525d2932cf29dfa6946629b36d1873aad52162e8329d99fd08",
+            "bytes": 8,
+            "label": "options",
+            "offset": 32177776,
+            "rva": 32186480,
+            "sha256": "dd3168a635e962767dc4501dcef1d88bdfd9825d9c5a55d01dff715e7da9b5ec",
+            "source": "libc/mingw/stdio/ucrt___local_stdio_printf_options.c",
+            "sourceSha256": "25fce3c4c610aabbd363d3f01b4332645b8ded331ec4885e0af12a644ffdbb35"
+          },
+          {
+            "accessorBytes": 12,
+            "accessorRva": 21669648,
+            "accessorSha256": "d92e73e3fd82310adabb2282d8562108eb8a7afc734d433e709482bdc9f9c2b7",
+            "bytes": 8,
+            "label": "options",
+            "offset": 32178352,
+            "rva": 32187056,
+            "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4",
+            "source": "libc/mingw/stdio/ucrt___local_stdio_scanf_options.c",
+            "sourceSha256": "f58008458af30090a7a9728aa820564fac29873b3bb06d857b0f9d8a2cbf98d3"
+          }
+        ]
+      },
       "selectedMemberCount": 107,
       "selectedMembersSha256": "2d6cc4f46f68e6af4a1ef3c34a010078ca05a7eca33ca091695ad1948bde6d3d"
     },
@@ -834,6 +869,47 @@
         "sha256": "c387fb5020253335a6d18c8daf8ad200fa28de27207b15a360aac390ee96262f",
         "textStarts": 2035
       },
+      "runtimeReferences": {
+        "crtExit": {
+          "atexitRva": 22744784,
+          "bytes": 22,
+          "handlerRva": 22744800,
+          "sha256": "199f916d0a0a7a8f57828375d45938642ef60c6632f3b4783bf551b3a0490e1d",
+          "targetRva": 23268720
+        },
+        "stdioOptions": [
+          {
+            "accessorBytes": 13,
+            "accessorRva": 22745184,
+            "accessorSha256": "bface426a558596d38776744bdd03a5063856ba96ea921030cdfe58d670b6e9e",
+            "bytes": 8,
+            "label": "options",
+            "offset": 33879152,
+            "rva": 33890416,
+            "sha256": "dd3168a635e962767dc4501dcef1d88bdfd9825d9c5a55d01dff715e7da9b5ec",
+            "source": "libc/mingw/stdio/ucrt___local_stdio_printf_options.c",
+            "sourceSha256": "25fce3c4c610aabbd363d3f01b4332645b8ded331ec4885e0af12a644ffdbb35"
+          },
+          {
+            "accessorBytes": 13,
+            "accessorRva": 23258704,
+            "accessorSha256": "58350747f881743d8a22670a5f4725b6487efc81a44d0cfa063926d4d370e5c3",
+            "bytes": 8,
+            "label": "options",
+            "offset": 33879880,
+            "rva": 33891144,
+            "sha256": "d86e8112f3c4c4442126f8e9f44f16867da487f29052bf91b810457db34209a4",
+            "source": "libc/mingw/stdio/ucrt___local_stdio_scanf_options.c",
+            "sourceSha256": "f58008458af30090a7a9728aa820564fac29873b3bb06d857b0f9d8a2cbf98d3"
+          }
+        ],
+        "x64HalfSites": {
+          "expOffset": 31295544,
+          "expReferenceOffset": 23101132,
+          "objectSha256": "6d772ddeacdc88bbf20f63395b69d9ed68643cb2b839a88d9673aa26e350793f",
+          "poolOffset": 31291232
+        }
+      },
       "selectedMemberCount": 110,
       "selectedMembersSha256": "f2fe9dffa7c17eb398aa2297a6811beae74916511e9889885e7e7d58d2e85fc0"
     }
@@ -855,6 +931,7 @@
   "runtimeInputSectionsObservedRun": 51783163392,
   "runtimeMatchesObservedRun": 51806121365,
   "runtimeRangesObservedRun": 51670448794,
+  "runtimeReferencesObservedRun": 51874776849,
   "runtimeSourceCandidates": [
     "compiler_rt.zig",
     "compiler_rt/aarch64_outline_atomics.zig",

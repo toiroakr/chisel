@@ -56,7 +56,7 @@ LINK_SUBJECTS = {
     "x64": "fa86ed7f18bc4e89f40cf8a4a6f0d4dca6672edc183265b3f838a666d73536f0",
     "arm64": "c1598fdaf3cbf8f319745b55ae73a1e6ae913a23b3fdb1ad190030fe4e534aa0",
 }
-LINK_INVENTORY_SHA = "62c7d811063c77bb54e542f8809833103bb116f0f7989a989e785e91253c780a"
+LINK_INVENTORY_SHA = "748cff231ebb8e866b5c2b31f78d82fe84e7c80190d70565c8347a4d4cec9299"
 HEADER_INDEX_SHA = "baba118ede14485c8af5a26e7c6a42ed9d5a7c9dd7440afd97bc689a37b81e4a"
 
 
@@ -95,6 +95,8 @@ def link_evidence(arch, digest):
                   "Data sections separate file-backed contributions from virtual zero-fill storage. "
                   "Runtime matches compare selected data with source constants and code with separately "
                   "assembled context-save and stack-probe instructions. They overlap the section summaries. "
+                  "Runtime references record MinGW stdio accessors and their storage, CRT exit code "
+                  "and, on x64, the exp reference and two half constant locations. "
                   "Outside counts refer to distinct label addresses beyond the reviewed ranges. "
                   "The direct CRT startup address matches the PE entry point. Runtime candidates "
                   "and headers are conservative inputs. Selection does not establish final section "
@@ -105,6 +107,7 @@ def link_evidence(arch, digest):
         "directCrtObservedRun": pins["directCrtObservedRun"],
         "runtimeMatchesObservedRun": pins["runtimeMatchesObservedRun"],
         "runtimeDataMatchesObservedRun": pins["runtimeDataMatchesObservedRun"],
+        "runtimeReferencesObservedRun": pins["runtimeReferencesObservedRun"],
         "runtimeRangesObservedRun": pins["runtimeRangesObservedRun"],
         "runtimeDataSectionsObservedRun": pins["runtimeDataSectionsObservedRun"],
         "runtimeInputSectionsObservedRun": pins["runtimeInputSectionsObservedRun"],
