@@ -207,13 +207,14 @@ class CombinedAuditTests(unittest.TestCase):
                 replay.reset_mock(side_effect=True)
                 verify_archive.reset_mock()
                 files = ("driver.log", "link.trace", "link.map", "link.lldmap", "observed-link.json",
-                         "runtime-ranges.json", "runtime-input-sections.json", "runtime-data-sections.json")
+                         "runtime-ranges.json", "runtime-input-sections.json", "runtime-data-sections.json",
+                         "runtime-archive-objects.json", "runtime-archive-inventory.json")
                 for name in files:
                     (root / name).write_text(name)
                 combined.audit_candidate(arch, root, candidate, root, report, "c" * 40, root)
             replay.assert_called_once_with(sbom.BUILD, arch, root, root, candidate, len(headers),
                                            json.loads((combined.ROOT / "z3-link-audit-pins.json").read_text()), "c" * 40,
-                                           root=root)
+                                           root=root, variant="combined")
             verify_archive.assert_called_once_with(root / "variant-cache-manifests.tar.gz", summary, arch)
             doc = json.loads((root / "combined.spdx.json").read_bytes())
             self.assertIn("/z3-combined-audit/", doc["documentNamespace"])

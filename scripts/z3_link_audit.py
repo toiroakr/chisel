@@ -170,6 +170,41 @@ ARCHIVE_PAYLOADS = {
 }
 
 
+HEADER_OBJECTS = {
+    f"libmingw32:{stem}.obj" for stem in (
+        "dmoguids", "dxguid", "dxva-uuid", "ksuser", "msxml2", "msxml6", "strmiids", "uuid", "wbemuuid", "wia-uuid",
+    )
+}
+ARCHIVE_INVENTORY = {
+    "x64": {
+        "shared": {"count": 570, "sha256": "933f9248cc5651578130d5a479fb265088ceb374efec569a0ee3366f1d547570"},
+        "original": {"count": 10, "sha256": "dd8fd101474358804959bf12536910e7ad9a6402dcc9d6147d08500a33527256"},
+        "combined": {"count": 10, "sha256": "5e034395337ccfb4e112d0ce0c27f5f98a55151a3b2ea1b6a626ebaf31eafd0f"},
+    },
+    "arm64": {
+        "shared": {"count": 520, "sha256": "977d6fb9340f868b9de49f29b23abacbd29a0146b44de3d44d3e13b6cbb072c9"},
+        "original": {"count": 10, "sha256": "882471bfeba53510047dab91475b011dfbd718ec3c5357014fc1848f449e7f23"},
+        "combined": {"count": 10, "sha256": "601991bd0a58b56410595ca91ae799b9e64f2d841e5f2a088c8fc56edba73438"},
+    },
+}
+
+
+def verify_archive_inventory(inventory, selected, variant, pins):
+    if variant not in ("original", "combined"):
+        raise RuntimeError("Unexpected archive comparison variant")
+    if selected & HEADER_OBJECTS:
+        raise RuntimeError("A header-dependent archive object was selected")
+    shared, changed = [], []
+    for row in inventory:
+        (changed if row[0] in HEADER_OBJECTS else shared).append(row)
+    if Counter(row[0] for row in changed) != Counter(HEADER_OBJECTS):
+        raise RuntimeError("Missing or repeated header-dependent archive object")
+    for group, rows in (("shared", shared), (variant, changed)):
+        if {"count": len(rows), "sha256": canonical_sha256(rows)} != pins[group]:
+            raise RuntimeError(f"Unexpected {group} runtime archive inventory")
+    return {"variant": variant, "shared": pins["shared"], "headerObjects": pins[variant]}
+
+
 def verify_archive_payloads(paths, libs, expected):
     pending = dict(paths)
     selected = set(paths.values())
@@ -1050,7 +1085,7 @@ def verify_source_objects(direct, expected):
     return observed
 
 
-def replay_link(builder, arch, work, out, original, header_count, pins, commit, *, root):
+def replay_link(builder, arch, work, out, original, header_count, pins, commit, *, root, variant):
     build = work / arch / "build"
     cmake, _ = builder.build_tools()
     wrapper = work / arch / "cxx"
@@ -1083,6 +1118,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     archives = [build / lib for lib in libs]
     paths = selected_paths(selected, archives)
     payloads, inventory = verify_archive_payloads(paths, archives, ARCHIVE_PAYLOADS[arch])
+    comparison = verify_archive_inventory(inventory, selected, variant, ARCHIVE_INVENTORY[arch])
     write_json(out / "runtime-archive-objects.json", payloads)
     write_json(out / "runtime-archive-inventory.json", inventory)
     table = (out / "link.lldmap").read_text()
@@ -1122,7 +1158,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "arch": arch, "zigVersion": "0.15.2", "binarySha256": digest(original),
         "mapSha256": digest(out / "link.map"), "traceSha256": digest(out / "link.trace"),
         "directObjects": direct, "sourceObjects": source_objects, "directCrt": startup,
-        "archivePayloads": ARCHIVE_PAYLOADS[arch],
+        "archivePayloads": ARCHIVE_PAYLOADS[arch], "archiveInventory": comparison,
         "archiveInputs": [{"path": p, "sha256": digest(build / p)} for p in libs],
         "selectedMembers": members, "headerCount": header_count,
         "scope": "observed inputs and archive selection; not complete attribution or permission to publish"})
@@ -1178,7 +1214,7 @@ def main():
     pins = json.loads(Path(__file__).with_name("z3-link-audit-pins.json").read_text())
     with capture_replay_manifests(out):
         members, data = replay_link(builder, args.arch, work, out, original, len(headers),
-                                    pins, os.environ.get("GITHUB_SHA"), root=root)
+                                    pins, os.environ.get("GITHUB_SHA"), root=root, variant="original")
     verify_header_notices(args.arch, headers, notices, pins)
     index = json.loads((Path(__file__).resolve().parents[1] /
                         "docs/audit/windows-z3-observed-header-comments.json").read_text())
