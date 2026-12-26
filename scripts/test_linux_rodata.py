@@ -185,6 +185,26 @@ class DataTests(unittest.TestCase):
                     self.assertEqual(audit.glibc_notice(notice), notice)
                     self.assertIn(b"special exception", notice)
 
+    def test_gcc_unwinding_headers_have_individual_exception_notices(self):
+        corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
+        paths = {
+            "include/dwarf2.def", "include/dwarf2.h",
+            "libgcc/unwind-dw2-execute_cfa.h", "libgcc/unwind-dw2-fde.h", "libgcc/unwind-dw2.h",
+            "libgcc/unwind-compat.h", "libgcc/gbl-ctors.h", "libgcc/gthr.h", "libgcc/gthr-posix.h",
+            "libgcc/config/aarch64/linux-unwind.h", "libgcc/config/aarch64/aarch64-unwind.h",
+            "libgcc/config/i386/linux-unwind.h", "libgcc/config/i386/shadow-stack-unwind.h",
+        }
+        for path in paths:
+            with self.subTest(path=path):
+                key = "gcc-13.3.0/" + path
+                marker = f"===== {key} =====\n".encode()
+                self.assertEqual(corpus.count(marker), 1)
+                self.assertIn(key, audit.GCC_RUNTIME_SOURCES)
+                notice = corpus.split(marker)[1].split(b"\n=====", 1)[0]
+                self.assertEqual(audit.libgcc_notice(notice), notice)
+                if path.startswith("libgcc/config/aarch64/"):
+                    self.assertIn(b"Contributed by ARM Ltd.", notice)
+
     def test_arm64_soft_float_credits_and_distinct_linking_terms(self):
         corpus = (Path(__file__).parents[1] / "licenses/manyan-linux-runtime.txt").read_bytes()
         machine = "gcc-13.3.0/libgcc/config/aarch64/sfp-machine.h"
