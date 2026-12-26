@@ -555,6 +555,10 @@ GLIBC_SINGLE_NOTICES = ADDITIONAL_SOURCES | BRANCH_NOTICES | NUMERIC_NOTICES | F
     )
 } | {
     "glibc-2.39/" + name for name in (
+        "iconv/loop.c", "iconv/skeleton.c", "malloc/arena.c", "malloc/dynarray-skeleton.c",
+        "malloc/hooks.c", "malloc/morecore.c", "nptl/allocatestack.c", "nptl_db/db_info.c",
+        "nss/nss_files/files-XXX.c", "sysdeps/unix/sysv/linux/dl-vdso-setup.c",
+        "sysdeps/x86_64/__longjmp.S", "sysdeps/x86_64/dl-procruntime.c",
         "csu/errno-loc.c", "libio/fileno.c", "libio/iofgets_u.c", "locale/localename.c",
         "malloc/dynarray_emplace_enlarge.c", "malloc/dynarray_resize.c", "malloc/scratch_buffer_grow.c",
         "malloc/scratch_buffer_grow_preserve.c", "malloc/scratch_buffer_set_array_size.c",
@@ -917,6 +921,15 @@ def check_syscall_names(files, records):
         raise ValueError("Unexpected ARM64 syscall names")
 
 
+def check_included_sources(files):
+    names = {Path(path).name for path in files}
+    for path, data in files.items():
+        for target in re.findall(rb'^[ \t]*#[ \t]*include[ \t]*[<"]([^">\r\n]+\.(?:c|S))[">]', data, re.M):
+            name = Path(target.decode("ascii")).name
+            if name not in names:
+                raise ValueError(f"Missing included implementation {name} from {path}")
+
+
 def check_tls_members(records, paths):
     sources = {Path(p).stem + ".o" for p in paths if p.endswith((".c", ".S"))}
     if "vfprintf-internal.o" in sources:
@@ -940,6 +953,7 @@ def source_notices(package, name, data, objects, machine, originals, branches):
             check_syscall_names(files, branches)
         for path in SYSCALL_LISTS:
             del files[path]
+        check_included_sources(files)
         originals.update(files)
         tables = locale_tables(files["glibc-2.39/iconv/gconv_builtin.h"], files["glibc-2.39/locale/categories.def"])
         tables["nss_database_name_array"] = ("nss_database.o", nss_names(
@@ -1102,14 +1116,14 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches):
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 392:
+            if debian is None or len(originals) != 404:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 422 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 434 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 

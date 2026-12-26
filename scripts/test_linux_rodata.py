@@ -267,6 +267,15 @@ class DataTests(unittest.TestCase):
             self.assertEqual(corpus.count(marker), 1)
             self.assertIn(credit, corpus.split(marker)[1].split(b"\n=====", 1)[0])
 
+    def test_included_implementation_names_require_separate_notices(self):
+        files = {"nss/files-hosts.c": b'#include "files-XXX.c"\n# include <malloc/dynarray-skeleton.c>',
+                 "nss/files-XXX.c": b"", "malloc/dynarray-skeleton.c": b'#include "../copy.S"',
+                 "copy.S": b"", "copy.h": b""}
+        audit.check_included_sources(files)
+        for name in ("nss/files-XXX.c", "malloc/dynarray-skeleton.c", "copy.S"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "included implementation"):
+                audit.check_included_sources({k: v for k, v in files.items() if k != name})
+
     def test_tls_members_need_implementation_notices_even_when_headers_have_the_same_stem(self):
         paths = audit.GLIBC_SINGLE_NOTICES | audit.NETWORK_COMMENTS.keys()
         rows = [{"lib": "libc.a", "member": "sysdep.o"},

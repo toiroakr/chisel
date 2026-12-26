@@ -287,7 +287,7 @@ For `vfwprintf-internal.o` the check requires the included
 and `w_sqrt_compat.c`. A filename match is a cross-check of the inventory
 and does not establish source provenance.
 
-The 76 additional source notices include both the x64 and common Linux
+The 88 additional source notices include both the x64 and common Linux
 signal implementations, resolver and DNS code, and files included by
 wrappers. For example, the Linux `remove.c` includes the POSIX implementation,
 and `sgetspent_r.c` and `sgetsgent_r.c` include `nss/nss_files/files-parse.c`.
@@ -295,11 +295,20 @@ The square root notices cover both the template and compatibility wrapper
 as comparison inputs. Function bytes alone do not identify which source
 alternatives the historical build used.
 
+Twelve of the additional notices cover implementation files referenced
+by literal includes. Examples include `nss/nss_files/files-XXX.c` and
+`malloc/dynarray-skeleton.c` in `files-hosts.c`, the iconv loop and
+skeleton, and the x64 `__longjmp.S` implementation. The audit checks
+that every literal single-line include of a `.c` or `.S` file in the
+reviewed glibc inputs has a corresponding basename in the inventory.
+It includes conditional references and does not expand macros, resolve
+the compiler search path or show which branch the build selected.
+
 ## Ubuntu glibc patches
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 392 original glibc files
+in a temporary directory containing only the 404 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
@@ -345,7 +354,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 422 sections cover the following sources.
+their originating payloads. The 434 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 34 glibc ARM64 string, memory, TLS and header notices shared by both Linux caches
@@ -359,7 +368,7 @@ their originating payloads. The 422 sections cover the following sources.
 - Three glibc decimal conversion notices
 - Five glibc loader and allocator notices and twelve stream I/O notices
 - Six glibc regular expression notices and one time conversion notice
-- 70 glibc notices for thread-local storage comparisons and related files
+- 82 glibc notices for thread-local storage comparisons and related files
 - Eighteen glibc network source headers, including their additional terms
 - Two glibc comments for locale names and wide character conversion
 - The glibc plural grammar notice and the generated Bison parser notice
