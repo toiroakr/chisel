@@ -131,7 +131,12 @@ python3 scripts/local-mac-worker.py \
 
 The outside broker checks current refs, both persistent claims, exact ticket,
 fixed step/file set, timestamps, reported exit flags and all bounded log
-hashes. The structured summary includes the suite, exact refs and tree, numeric macOS
+hashes. Copy `result.json` byte for byte. The broker requires the runner's
+canonical JSON encoding and rejects duplicate keys and non-finite numbers.
+The report must finish by the time inspection begins on the broker clock.
+Check both clocks before running the suite.
+
+The structured summary includes the suite, exact refs and tree, numeric macOS
 and npm versions checked against their logs, the Node version, architecture,
 timestamps, exit codes, byte counts and hashes. Both suites require the
 reviewed Manyan 0.33.2 ARM64 digest. The runner checks the fixed managed

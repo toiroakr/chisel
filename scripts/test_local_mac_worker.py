@@ -471,6 +471,25 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(summary["npm"], "11.21.3")
                 self.assertEqual(summary["merge"], ticket["merge"])
                 self.assertEqual(summary["manyan_sha256"], report["manyan_sha256"])
+                canonical = worker.canonical(report)
+                with self.subTest(case="duplicate status"):
+                    path.write_bytes(b'{"status":"failed",' + canonical[1:])
+                    with self.assertRaisesRegex(ValueError, "canonical"):
+                        worker.inspect_result(ticket, root, "a"*40)
+                with self.subTest(case="nonfinite value"):
+                    path.write_bytes(worker.canonical({**report, "unused": "dummy"}).replace(b'"dummy"', b'NaN'))
+                    with self.assertRaises(ValueError):
+                        worker.inspect_result(ticket, root, "a"*40)
+                with self.subTest(case="future finish"):
+                    now = ticket["issued_at"] + 1
+                    future = datetime.datetime.fromtimestamp(now + 0.5, datetime.timezone.utc).isoformat()
+                    path.write_bytes(worker.canonical({**report, "finished": future}))
+                    with patch.object(worker.time, "time", return_value=now + 0.25):
+                        with self.assertRaisesRegex(ValueError, "future"):
+                            worker.inspect_result(ticket, root, "a"*40)
+                    with patch.object(worker.time, "time", return_value=now + 0.5):
+                        worker.inspect_result(ticket, root, "a"*40)
+                path.write_bytes(canonical)
                 for bad in ({k: v for k, v in report.items() if k != "manyan_sha256"},
                             {**report, "manyan_sha256": "0"*64}):
                     path.write_bytes(worker.canonical(bad))
