@@ -18,7 +18,6 @@ export async function withZ3Deadline<T>(prepare: (signal: AbortSignal) => Promis
     return await prepare(signal);
   } catch (error) {
     if (!signal.aborted || (error !== signal.reason && !(error instanceof Error && error.name === "AbortError"))) throw error;
-    console.error("Managed Z3 preparation timed out after 30s, retrying once with a 90s deadline");
     return prepare(AbortSignal.timeout(90_000));
   }
 }

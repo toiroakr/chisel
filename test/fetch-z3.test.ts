@@ -114,12 +114,11 @@ it("restarts the complete download with a fresh deadline after a stalled respons
   await expect(withZ3Deadline(async signal => (await fetchZ3(url, { signal })).text())).resolves.toBe("wheel");
   expect(request.mock.calls).toEqual([[url, { signal: first.signal }], [url, { signal: second.signal }]]);
   expect(deadline.mock.calls).toEqual([[30_000], [90_000]]);
-  expect(stderr).toHaveBeenCalledTimes(1);
+  expect(stderr).not.toHaveBeenCalled();
   expect(stdout).not.toHaveBeenCalled();
 });
 
 it("propagates the second deadline expiry", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
   const timeout = new DOMException("Timed out", "TimeoutError");
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(timeout));
   const prepare = vi.fn(async (signal: AbortSignal) => signal.throwIfAborted());
