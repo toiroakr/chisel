@@ -121,8 +121,31 @@ The comparison skips four bytes per code relocation, including the
 entire affected instruction on ARM64. It skips four or eight bytes per
 data relocation. All 18 mapped `crt2.obj` data fields are eight-byte
 pointers. Their input and output hashes are pinned, but no unrelocated
-bytes remain to compare. This does not verify relocation targets, identify
-inlined source or settle header attribution.
+bytes remain to compare. The separate check below covers these 144 bytes
+per target.
+
+### Resolving startup pointers
+
+For each `.rdata$.refptr.*` section of the pinned MinGW startup object,
+the audit requires a zero addend and a single 64-bit address relocation
+at offset zero (type 1 on x64, 14 on ARM64). It reads the referenced
+external symbol from the COFF symbol table and checks its name against
+the section suffix. The linker map must assign the pointer slot to
+`crt2.obj` at the exact address in the section map.
+
+One slot holds the PE image base. Its symbol must be linker-defined at
+section zero. The other 17 slots refer to definitions in ten MinGW
+archive members. The audit checks the member for each symbol and
+reconstructs the preferred address from the PE image base, section RVA
+and symbol offset. It compares each address with the eight bytes stored
+in the executable. A destination can be in zero-filled storage even
+though the pointer itself must be file-backed.
+
+The [Check maps](https://github.com/toiroakr/chisel/actions/runs/52033659710)
+and [Release maps](https://github.com/toiroakr/chisel/actions/runs/52033659684)
+agree for both replicas on both architectures. These checks cover the
+on-disk startup pointers only. They do not identify all inlined code,
+establish header attribution or resolve other relocation targets.
 
 ### Matching initialized data to pinned sources
 
