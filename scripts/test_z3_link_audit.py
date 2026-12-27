@@ -302,6 +302,69 @@ class AbsolutePointers(unittest.TestCase):
                 self.resolve(**args)
 
 
+class InitializedData(unittest.TestCase):
+    def resolve(self, arch="x64", *, raw=8, linked=0x1004, candidates=(1,), symbol=(".text", 0, 7, 3),
+                kind=4, copies=1, ptrs=(), member="a:file.obj", section=".rdata", size=4, offset=0):
+        obj = bytearray(200)
+        for i in candidates:
+            struct.pack_into("<I", obj, 20 + 40 * (i - 1) + 24, 150)
+        struct.pack_into("<IIH", obj, 150, offset, 1, kind)
+        inputs = [(i, raw.to_bytes(size, "little"), [[offset, kind]]) for i in candidates]
+        row = {"member": member, "rva": 0x1000, "offset": 0, "section": section, "bytes": size}
+        handler = {"member": "c++abi:cxa_personality.obj", "labels": [[8192, "__gxx_personality_seh0"]]}
+        code = [{"member": member, "index": 7, "section": ".text", "rva": 8192}]
+        with patch.object(audit, "primary_symbols", return_value={1: symbol}), \
+                patch.object(audit, "coff_sections", return_value={(section, size): inputs}):
+            return audit.resolve_data(linked.to_bytes(size, "little"), arch, [row], [row] * copies,
+                                      [handler], code, ptrs, {member: "file"}, {"file": bytes(obj)})
+
+    def test_relative_pointer_uses_the_target_section_and_end_of_the_field(self):
+        self.assertEqual(self.resolve(), [["a:file.obj", 4096, 1]])
+        for args in (dict(linked=0x1008), dict(symbol=(".text", 0, 8, 3)),
+                     dict(symbol=(".text$other", 0, 7, 3)), dict(arch="arm64"), dict(kind=9),
+                     dict(offset=1), dict(candidates=(1, 2)), dict(copies=2)):
+            with self.subTest(args=args), self.assertRaises(RuntimeError):
+                self.resolve(**args)
+
+    def test_tls_only_changes_the_alignment_byte_outside_relocations(self):
+        args = ("x64", {"member": "libmingw32:tlssup.obj", "section": ".rdata"})
+        def replay(raw):
+            return audit.relocated_bytes(*args, (1, raw, []), bytes(60), {}, {}, {}, 0)
+
+        expected = bytearray(48)
+        expected[38] = 0x40
+        self.assertEqual(replay(bytes(48)), expected)
+        with self.assertRaises(RuntimeError):
+            replay(expected)
+
+    def test_only_one_of_two_same_size_tables_resolves(self):
+        options = [(1, b"aaaa", []), (2, b"bbbb", [])]
+        row = {"member": "a:x.obj", "rva": 4096, "offset": 0, "bytes": 4, "section": ".rdata"}
+        handler = {"member": "c++abi:cxa_personality.obj", "labels": [[8192, "__gxx_personality_seh0"]]}
+        with patch.object(audit, "primary_symbols", return_value={}), \
+                patch.object(audit, "coff_sections", return_value={(".rdata", 4): options}):
+            result = audit.resolve_data(b"bbbb", "arm64", [row], [row], [handler], [], [],
+                                        {"a:x.obj": "file"}, {"file": bytes(100)})
+        self.assertEqual(result, [["a:x.obj", 4096, 2]])
+
+    def test_exception_records_use_the_handler_rva(self):
+        for arch, kind in (("x64", 3), ("arm64", 2)):
+            args = dict(arch=arch, kind=kind, section=".xdata", raw=0, linked=8192,
+                        symbol=("__gxx_personality_seh0", 0, 0, 2))
+            self.assertTrue(self.resolve(**args))
+            for change in (dict(raw=1), dict(linked=8191), dict(symbol=("other", 0, 0, 2))):
+                with self.subTest(change=change), self.assertRaises(RuntimeError):
+                    self.resolve(**{**args, **change})
+
+    def test_absolute_relocations_need_verified_slots_and_matching_addends(self):
+        args = dict(kind=1, size=8, linked=0x140002008, symbol=("target", 0, 0, 2))
+        ptr = ["a:file.obj", 4096, "target", "b:y.obj", 8192, 8]
+        self.assertTrue(self.resolve(**args, ptrs=[ptr]))
+        for change in (dict(ptrs=[]), dict(raw=9), dict(linked=0x140002007), dict(ptrs=[ptr, ptr])):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.resolve(**{**args, "ptrs": [ptr], **change})
+
+
 class ArchiveInventory(unittest.TestCase):
     def test_header_variants_share_every_other_object_including_duplicates(self):
         shared = [["libmingw32:misc.obj", 2, "a" * 64], ["libmingw32:misc.obj", 3, "b" * 64]]

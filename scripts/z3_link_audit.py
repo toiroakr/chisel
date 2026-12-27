@@ -484,6 +484,77 @@ def absolute_pointers(binary, arch, sections, compared, contributors, objects, l
     return sorted(pointers)
 
 
+RESOLVED_DATA = {
+    "x64": "40af8f30e3122eb971824c1c6feac02e20e286bfbe5a4a5efb9ef83e3ba23b72",
+    "arm64": "937dd244882ca57c853eeb058a0726ce3302c1e8c3621244a6b6deb2ad514173",
+}
+
+
+def relocated_bytes(arch, row, candidate, obj, symbols, targets, slots, handler):
+    member = row["member"]
+    index, raw, fixups = candidate
+    out = bytearray(raw)
+    reloc, = struct.unpack_from("<I", obj, 20 + 40 * (index - 1) + 24)
+    entries = sorted(struct.unpack_from("<IIH", obj, reloc + 10 * j) for j in range(len(fixups)))
+    cursor = 0
+    for (off, ref, kind), pair in zip(entries, fixups):
+        absolute = kind == (1 if arch == "x64" else 14)
+        width = 8 if absolute else 4
+        if [off, kind] != pair or not cursor <= off <= len(raw) - width or ref not in symbols:
+            raise RuntimeError("Invalid initialized data relocation")
+        cursor = off + width
+        name, value, number, storage = symbols[ref]
+        if absolute:
+            pointer = slots.get((member, row["rva"] + off))
+            if not pointer or pointer[2] != name or pointer[5] != int.from_bytes(raw[off:cursor], "little"):
+                return None
+            struct.pack_into("<Q", out, off, 0x140000000 + pointer[4] + pointer[5])
+        elif arch == "x64" and kind == 4:
+            target = targets.get((member, number))
+            if not target or target["section"] != name or storage != 3 or value:
+                return None
+            addend, = struct.unpack_from("<i", raw, off)
+            struct.pack_into("<i", out, off, target["rva"] + addend - row["rva"] - cursor)
+        elif kind == (3 if arch == "x64" else 2):
+            if (name != "__gxx_personality_seh0" or storage != 2 or any(raw[off:cursor])
+                    or not row["section"].startswith(".xdata")):
+                raise RuntimeError("Unexpected exception handler reference")
+            struct.pack_into("<I", out, off, handler)
+        else:
+            raise RuntimeError("Unexpected initialized data relocation")
+    if (member, row["section"], len(raw)) == ("libmingw32:tlssup.obj", ".rdata", 48):
+        if raw[38] or out[38]:
+            raise RuntimeError("Unexpected TLS characteristics")
+        out[38] = 0x40
+    return out
+
+
+def resolve_data(binary, arch, data, compared, sections, code, pointers, contributors, objects):
+    handlers = [rva for row in sections if row["member"] == "c++abi:cxa_personality.obj"
+                for rva, name in row["labels"] if name == "__gxx_personality_seh0"]
+    slots = {(p[0], p[1]): p for p in pointers}
+    targets = {(r["member"], r["index"]): r for r in code}
+    if len(handlers) != 1 or len(slots) != len(pointers) or len(targets) != len(code):
+        raise RuntimeError("Invalid initialized data targets")
+    mapped = {(r["member"], r["rva"]): r for r in data}
+    cache, seen, resolved = {}, set(), []
+    for item in compared:
+        member = item["member"]
+        row = mapped[member, item["rva"]]
+        obj = objects[contributors[member]]
+        if member not in cache:
+            cache[member] = primary_symbols(obj), coff_sections(obj, arch, initialized=True)
+        symbols, inputs = cache[member]
+        linked = binary[row["offset"]:row["offset"] + row["bytes"]]
+        matches = [c[0] for c in inputs[row["section"], row["bytes"]]
+                   if relocated_bytes(arch, row, c, obj, symbols, targets, slots, handlers[0]) == linked]
+        if len(matches) != 1 or (member, matches[0]) in seen:
+            raise RuntimeError(f"Missing, ambiguous or reused initialized data in {member}")
+        seen.add((member, matches[0]))
+        resolved.append([member, row["rva"], matches[0]])
+    return resolved
+
+
 def crt_exit(binary, arch, sections, link_map):
     inputs = [s for s in sections if s["member"] == "crt2.obj" and s["section"] == ".text"]
     if len(inputs) != 1:
@@ -1630,6 +1701,9 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     write_json(out / "runtime-absolute-pointers.json", pointers)
     if canonical_sha256(pointers) != ABSOLUTE_POINTERS[arch]:
         raise RuntimeError("Review the runtime absolute pointer comparison")
+    resolved = resolve_data(binary, arch, data, compared, sections, code, pointers, contributors, selected_objects)
+    if canonical_sha256(resolved) != RESOLVED_DATA[arch]:
+        raise RuntimeError("Review the resolved runtime data inputs")
     target = pins["architectures"][arch]
     mapped = target["mappedArchiveSources"]
     references = {
@@ -1657,6 +1731,7 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         **verify_runtime_matches(additional_data, target["runtimeDataMatches"]),
         "lldMapSha256": digest(out / "link.lldmap"),
         "runtimeInputSections": inputs,
+        "resolvedArchiveData": resolved,
         "runtimeRanges": summary,
         "archiveMap": locations,
         "sourceCommit": commit,
