@@ -84,12 +84,18 @@ section from the other candidates for the same object. For example, two
 32-byte `.rdata` sections of `strtodnrp.obj` contribute on x64. The
 second contribution fits only section 11, which contains eight relocation
 fields. This leaves section 4 for the first contribution. Reject missing
-matches, reuse and any unresolved ambiguity.
+matches, reuse and any unresolved ambiguity. An unsupported relocation
+in any candidate also stops the comparison. Discarding that candidate
+could make another section appear to be a unique match.
 
 `manyan_zig_text.ARCHIVE_DATA` pins the ordered records, including the
-object, input and output hashes, section index, RVA, relocation positions
-and types, and byte count compared. The hashes also cover bytes in
-relocation fields. This comparison does not reconstruct pointer targets
+input and output hashes, section index, RVA, relocation positions and
+types, and byte count compared. The hashes also cover bytes in relocation
+fields. Hash the complete MinGW objects. For `compiler_rt_zcu.obj` and
+`zigc_zcu.obj`, independent builds differed in the COFF symbol and string
+tables. Pin their bytes up to the start of the symbol table, including
+the section headers, contents and relocation entries. These pins do not
+cover symbol names or the trailing string table. This comparison does not reconstruct pointer targets
 or establish which source supplied a constant.
 
 ### Matching initialized data to pinned sources

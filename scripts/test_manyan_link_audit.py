@@ -142,6 +142,23 @@ class ArchiveDataTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.compare([(1, bytes(16), rel)], [bytes(16)], arch=arch)
 
+    def test_an_unverifiable_sibling_cannot_be_discarded_as_a_mismatch(self):
+        fixed = (1, b"abcd", [])
+        unknown = (2, bytes(4), [[0, 99]])
+        for parts in ([fixed, unknown], [unknown, fixed]):
+            with self.assertRaisesRegex(ValueError, "Invalid Manyan archive data relocation"):
+                self.compare(parts, [b"abcd"])
+
+    def test_only_zig_runtime_symbols_vary_between_builds(self):
+        fingerprint = audit.manyan_zig_text.archive_fingerprint
+        prefix = bytes(8) + struct.pack("<I", 24) + bytes(8)
+        first = prefix + b"data" + b"sym1"
+        other = prefix + b"data" + b"sym2"
+        for name in ("compiler_rt_zcu.obj", "zigc_zcu.obj"):
+            self.assertEqual(fingerprint(name, first), fingerprint(name, other))
+            self.assertNotEqual(fingerprint(name, first), fingerprint(name, prefix + b"xxxxsym1"))
+        self.assertNotEqual(fingerprint("merr.obj", first), fingerprint("merr.obj", other))
+
     def test_digest_rejects_relocation_only_changes(self):
         zig = audit.manyan_zig_text
         part = (1, bytes(4), [[0, 4]])

@@ -287,8 +287,8 @@ def initialized_rows(binary, table, paths=None):
 
 
 ARCHIVE_DATA = {
-    "x64": "53470b372b5eb7f050c5583fcb8b7461831676a89c7d5a36f3ce397c60f89691",
-    "arm64": "eaf22c72f103ac42b5bd5b0448baf071b8847ffc4781cef35f213ea055cfdda6",
+    "x64": "ab4712b69b3f672cd7ea25ae5a07fbe46cce75770b043dcbf19b9623351c03da",
+    "arm64": "f625ad4a6ba99f446b026545c0355f600bcc5b7cb502febf8d519363a227a4e8",
 }
 
 
@@ -312,8 +312,16 @@ def data_match(name, section, linked, raw, fixups, arch):
     return len(raw) - excluded if expected == linked else None
 
 
+def archive_fingerprint(name, body):
+    if name in ("compiler_rt_zcu.obj", "zigc_zcu.obj"):
+        symbols, = struct.unpack_from("<I", body, 8)
+        return {"beforeSymbolsSha256": hashlib.sha256(body[:symbols]).hexdigest()}
+    return {"objectSha256": hashlib.sha256(body).hexdigest()}
+
+
 def archive_data_rows(binary, arch, rows, objects):
     sections = {}
+    fingerprints = {}
     pending = {}
     for name, section, rva, size, offset, digest in rows:
         if name in ("crt2.obj", "manyan.obj", "manyan-std.obj"):
@@ -323,6 +331,7 @@ def archive_data_rows(binary, arch, rows, objects):
             raise ValueError("Invalid Manyan data contribution")
         if name not in sections:
             sections[name] = pe_runtime.coff_sections(objects[name], arch, initialized=True)
+            fingerprints[name] = archive_fingerprint(name, objects[name])
         pending[rva] = {}
         for index, raw, fixups in sections[name].get((section, size), []):
             compared = data_match(name, section, linked, raw, fixups, arch)
@@ -330,7 +339,7 @@ def archive_data_rows(binary, arch, rows, objects):
                 pending[rva][name, index] = {
                     "name": name, "section": section, "rva": rva, "index": index, "compared": compared,
                     "inputSha256": hashlib.sha256(raw).hexdigest(), "linkedSha256": digest,
-                    "objectSha256": hashlib.sha256(objects[name]).hexdigest(), "relocations": fixups,
+                    **fingerprints[name], "relocations": fixups,
                 }
 
     resolved = {}
