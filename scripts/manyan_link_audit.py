@@ -536,6 +536,74 @@ def verify_source_data(root, arch, rows, binary):
             raise RuntimeError("gdtoa table reference differs from the executable: " + label)
 
 
+DIRECT_INPUTS = {
+    "x64": {
+        "crt2.obj": "a02ff18fcb00f5c1f31371ffecc84ee750c9430e85880578e7ae6b954a8198cc",
+        "manyan-std.obj": "bdd9539c77589c5309c75b5ba3463837d7954d0353c7ceb0ff004e5d95f6cd93",
+        "manyan.obj": "5f6eee1f91477cde0bd9e8aa4b8ca2ae340468542a1c8ab50bc4004baea1ac55"
+    },
+    "arm64": {
+        "crt2.obj": "4239f02ff30a6ab87c0e73f3bb58b1fb2d0e682fb5725666006fd05a796b3960",
+        "manyan-std.obj": "0277e30ed281be82b70baf84840d2897076f1fc63caaf38ac84f72a498beee03",
+        "manyan.obj": "64ede7c9e9f9e579d7da9ada1595a7fa4e6b012fb5f8b2b38910fa3cde644a46"
+    }
+}
+
+
+def compare_direct_code(arch, raw, linked, fields):
+    allowed = {"x64": {4}, "arm64": {3, 4, 6, 7}}[arch]
+    cursor = 0
+    for offset, kind in fields:
+        if (kind not in allowed or not cursor <= offset <= len(raw) - 4
+                or (arch == "arm64" and offset % 4)):
+            raise ValueError("Invalid direct code relocation")
+        if raw[cursor:offset] != linked[cursor:offset]:
+            raise ValueError("Direct code mismatch")
+        cursor = offset + 4
+    if len(raw) != len(linked) or raw[cursor:] != linked[cursor:]:
+        raise ValueError("Direct code mismatch")
+
+
+def direct_digest(binary, arch, table, rows, path, body):
+    name = pathlib.Path(path).name
+    locate = pe_runtime.interval_locator(binary)
+    pattern = r"^([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +" + re.escape(path) + r":\((\.text[^)]*)\)$"
+    matches = [m.groups() for line in table.decode().splitlines() if (m := re.fullmatch(pattern, line))]
+    if len(matches) != 1 or matches[0][2] != ".text":
+        raise ValueError(f"Expected a single .text section for {name}")
+    address, length, _ = matches[0]
+    contributions = [(".text", int(address, 16), int(length, 16))]
+    contributions.extend((section, rva, size) for obj, section, rva, size, _, _ in rows if obj == name)
+    code = pe_runtime.coff_sections(body, arch, initialized=False)
+    data = pe_runtime.coff_sections(body, arch, initialized=True)
+    used = set()
+    records = []
+    for section, rva, size in contributions:
+        executable = section == ".text"
+        sections = code if executable else data
+        (index, raw, fields), = sections.get((section, size), ())
+        if index in used:
+            raise ValueError("Repeated direct input section")
+        used.add(index)
+        offset = locate(rva, size, code=executable)
+        linked = binary[offset:offset + size]
+        if executable:
+            compare_direct_code(arch, raw, linked, fields)
+        elif manyan_zig_text.data_match(name, section, linked, raw, fields, arch) is None:
+            raise ValueError("Direct data mismatch")
+        records.append([index, section, rva, size, fields, hashlib.sha256(raw).hexdigest(),
+                        hashlib.sha256(linked).hexdigest()])
+    return pe_runtime.canonical_sha256(records)
+
+
+def verify_direct_inputs(binary, arch, table, rows, paths, work):
+    for name, expected in DIRECT_INPUTS[arch].items():
+        path = paths[name]
+        body = (work / path).read_bytes()
+        if direct_digest(binary, arch, table, rows, path, body) != expected:
+            raise ValueError(f"Review the Windows Manyan direct input {name}")
+
+
 def evidence_directory(target, output_dir):
     arch = {"x86_64": "x64", "aarch64": "arm64"}[target["arch"]]
     return output_dir / arch
@@ -605,6 +673,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     manyan_zig_text.verify_archive_code(binary, arch, table, paths, objects)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
     manyan_zig_text.verify_archive_data(binary, arch, rows, objects)
+    verify_direct_inputs(binary, arch, table, rows, paths, work)
     verify_source_data(root, arch, rows, binary)
     if arch == "x64":
         verify_x64_runtime_data(args, binary, map_text, rows)

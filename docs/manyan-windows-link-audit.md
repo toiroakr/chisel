@@ -64,9 +64,7 @@ attribution or determine redistribution obligations.
 ### Comparing initialized data with the selected archive members
 
 For each archived input above, the relink compares the executable with
-the matching COFF section in the selected object. The three direct
-inputs (`manyan.obj`, `manyan-std.obj` and `crt2.obj`) remain covered by
-the map summary only for this step. The following counts come from
+the matching COFF section in the selected object. The direct inputs are checked separately below. The following counts come from
 [both replicas](https://github.com/toiroakr/chisel/actions/runs/52021348349).
 
 | Target | Sections | Linked bytes | Four-byte fields | Eight-byte fields | Bytes compared |
@@ -97,6 +95,34 @@ tables. Pin their bytes up to the start of the symbol table, including
 the section headers, contents and relocation entries. These pins do not
 cover symbol names or the trailing string table. This comparison does not reconstruct pointer targets
 or establish which source supplied a constant.
+
+### Comparing the three direct linker inputs
+
+The audit reads the objects named in the link command and matches their
+single `.text` section and each mapped initialized section with the PE.
+It pins the COFF section indices, names, addresses, sizes, relocation
+offsets and types, and hashes of the original and linked bytes. Each
+section must match uniquely and may be used only once.
+
+The counts below come from comparing local Zig 0.17.1 objects against the
+published executables using [both hosted maps](https://github.com/toiroakr/chisel/actions/runs/52031833569).
+Each pair shows bytes compared out of bytes mapped.
+
+| Target | Object | Code | Initialized data |
+| --- | --- | ---: | ---: |
+| x64 | `manyan.obj` | 1,119,868 / 1,292,944 | 119,836 / 152,416 |
+| x64 | `manyan-std.obj` | 31,800 / 37,876 | 16,750 / 19,210 |
+| x64 | `crt2.obj` | 796 / 1,092 | 0 / 144 |
+| ARM64 | `manyan.obj` | 954,352 / 1,198,112 | 124,536 / 141,544 |
+| ARM64 | `manyan-std.obj` | 28,760 / 36,048 | 16,490 / 18,506 |
+| ARM64 | `crt2.obj` | 716 / 1,160 | 0 / 144 |
+
+The comparison skips four bytes per code relocation, including the
+entire affected instruction on ARM64. It skips four or eight bytes per
+data relocation. All 18 mapped `crt2.obj` data fields are eight-byte
+pointers. Their input and output hashes are pinned, but no unrelocated
+bytes remain to compare. This does not verify relocation targets, identify
+inlined source or settle header attribution.
 
 ### Matching initialized data to pinned sources
 
