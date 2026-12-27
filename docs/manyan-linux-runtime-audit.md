@@ -386,14 +386,14 @@ identify which branch the build selected.
 
 The audit reads `debian/patches/series` from the verified Ubuntu glibc
 source package. It replays the listed patches in order with `git apply`
-in a temporary directory containing only the 665 original glibc files
+in a temporary directory containing only the 712 original glibc files
 used for the notice comparison. It filters each patch to those paths.
 No package build scripts run.
 
 | Package | Target | Series entries | Files with changed bytes |
 | --- | --- | ---: | ---: |
-| 2.39-0ubuntu8.12 | x64 | 125 | 14 |
-| 2.39-0ubuntu8.13 | ARM64 | 134 | 16 |
+| 2.39-0ubuntu8.12 | x64 | 125 | 16 |
+| 2.39-0ubuntu8.13 | ARM64 | 134 | 18 |
 
 Every changed file must still begin with the complete notice extracted
 from the original file. This includes all three leading comments in
@@ -433,7 +433,7 @@ Both architectures must reproduce [the packaged notice file](../licenses/manyan-
 byte for byte from the verified source payloads and the generated parser. Each section starts with
 `===== path =====` and a newline, followed by the original bytes and a newline.
 The sections are sorted by path. The report records source notice digests under
-their originating payloads. The 711 sections cover the following sources.
+their originating payloads. The 758 sections cover the following sources.
 
 - glibc 2.39 `LICENSES`, `COPYING` and `COPYING.LIB`
 - 20 glibc x64 assembly and header notices from the reassembly check
@@ -445,6 +445,7 @@ their originating payloads. The 711 sections cover the following sources.
 - Four glibc notices for the error table generator and its headers
 - 31 glibc notices for data objects and associated headers
 - 13 glibc notices for additional libc inputs selected in the relink
+- 40 Linux system interface candidates and seven POSIX and architecture variants
 - 164 additional glibc notices for source candidates with linked code on both targets and ten for included implementations
 - 53 glibc notices for the direct branch comparisons
 - 47 glibc notices for additional branch members and formatted output
@@ -1018,6 +1019,29 @@ point parsers use `strtod_nan_main.c`. The 174 sections preserve 99
 distinct first comment blocks, including the leading space in
 `pthread_key_create.c`, the author credits in `finddomain.c` and
 `plural-exp.c`, and 22 file-specific linking exceptions in `libio`.
+
+### Linux system interfaces with multiple candidate sources
+
+The [two relink reports](https://github.com/toiroakr/chisel/actions/runs/52054083286)
+map executable sections for 40 more `libc.a` members on both targets.
+Filter `linkedText` by archive and the stems in `LINUX_SYSTEM_NOTICES`.
+The x64 report has 42 ranges totaling 17,098 bytes. ARM64 has 40 ranges
+totaling 17,480 bytes. The relink check requires all 40 members on each target.
+
+Several glibc source trees contain files with these names. The supplement
+preserves the preambles from the 40 Linux candidates, the POSIX implementations
+included by `getcwd`, `getdtsz`, `libc_fatal` and `sysconf`, both x86 and
+AArch64 `sysconf` variants, and the x86 `time` variant. The AArch64 `send.c`
+wrapper includes the Linux implementation and has no separate notice.
+
+Both archives contain `__check_pf_freemem` in `check_pf.o` and
+`__spawni_child` and `__spawnix` in `spawni.o`. Both versions of
+`check_native.o` reference `__netlink_assert_response` from executable code.
+These details support the Linux candidates. The objects lack file symbols,
+so the audit cannot establish the exact historical source selection for
+each range. The two Ubuntu patch series change `sysdeps/posix/libc_fatal.c`
+and `sysdeps/unix/sysv/linux/clock_nanosleep.c` while preserving their
+original notices.
 
 ### Double-precision math functions
 

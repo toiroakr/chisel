@@ -539,6 +539,26 @@ ADDITIONAL_SOURCES = {
     )
 }
 
+LINUX_SYSTEM_NOTICES = {
+    f"glibc-2.39/sysdeps/unix/sysv/linux/{stem}.c" for stem in (
+        "accept", "brk", "check_native", "check_pf", "clock", "clock_gettime", "clock_nanosleep", "close",
+        "connect", "dl-early_allocate", "dl-origin", "fcntl64", "fcntl_nocancel", "fdopendir", "getclktck",
+        "getcwd", "getdtsz", "getpagesize", "getrandom", "ifreq", "libc_fatal", "mremap", "open64", "openat64",
+        "poll", "read", "readonly-area", "readv", "recvfrom", "recvmsg", "send", "sendmmsg", "sendto", "spawni",
+        "sysconf", "tcgetattr", "time", "wait4", "write", "writev",
+    )
+}
+LINUX_SYSTEM_VARIANTS = {
+    "glibc-2.39/sysdeps/posix/getcwd.c",
+    "glibc-2.39/sysdeps/posix/getdtsz.c",
+    "glibc-2.39/sysdeps/posix/libc_fatal.c",
+    "glibc-2.39/sysdeps/posix/sysconf.c",
+    "glibc-2.39/sysdeps/unix/sysv/linux/aarch64/sysconf.c",
+    "glibc-2.39/sysdeps/unix/sysv/linux/x86/sysconf.c",
+    "glibc-2.39/sysdeps/unix/sysv/linux/x86/time.c",
+}
+
+
 LINKED_LIBC_NOTICES = {
     "glibc-2.39/" + name for name in (
         "assert/__libc_assert_fail.c", "ctype/ctype-info.c", "debug/asprintf_chk.c", "debug/chk_fail.c",
@@ -657,7 +677,7 @@ X86_NOTICES = {path for path in X86_INPUTS if Path(path).name not in {
 }}
 
 
-GLIBC_SINGLE_NOTICES = X86_NOTICES | LINKED_LIBC_NOTICES | {
+GLIBC_SINGLE_NOTICES = X86_NOTICES | LINKED_LIBC_NOTICES | LINUX_SYSTEM_NOTICES | LINUX_SYSTEM_VARIANTS | {
     "glibc-2.39/nptl/pthread_rwlock_common.c",
     "glibc-2.39/nss/XXX-lookup.c",
     "glibc-2.39/nss/getXXbyYY_r.c",
@@ -1009,8 +1029,8 @@ def verify_gcc_patch(originals, notices, debian):
 
 def verify_glibc_patches(originals, notices, debian, machine):
     count, expected = {
-        "EM_X86_64": (125, "04be35e1c66b2551cf958b85181bda49942174e55d10a77a73702c8148218340"),
-        "EM_AARCH64": (134, "2c46a1e26e4dd0792679efe272832640a9f64527d96c53b43210bf54bf1fc03c"),
+        "EM_X86_64": (125, "e2e1c74e6f5b2dff15f2891a72a0e2e8bb414b83d85ac0522b714d37b0148aba"),
+        "EM_AARCH64": (134, "802785e09447cdd0426d7e1c7424c517d8e99ddd72ae8f620b408aad40e956c5"),
     }[machine]
     series = "debian/patches/series"
     names = patch_names(notice_files(debian, {series})[series], count)
@@ -1031,9 +1051,9 @@ SYSCALL_LISTS = ("glibc-2.39/sysdeps/unix/syscalls.list", "glibc-2.39/sysdeps/un
 
 
 def check_linked_libc(text):
-    expected = {Path(name).stem + ".o" for name in LINKED_LIBC_NOTICES}
+    expected = {Path(name).stem + ".o" for name in LINKED_LIBC_NOTICES | LINUX_SYSTEM_NOTICES}
     linked = {row["member"] for row in text if Path(row["archive"]).name == "libc.a"}
-    if len(expected) != 164 or not expected <= linked:
+    if len(expected) != 204 or not expected <= linked:
         raise ValueError("Missing linked libc members for the notice inventory")
 
 
@@ -1456,7 +1476,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches, members,
         if not files:
             raise ValueError(f"No source payloads listed in {descriptor}")
         if package == "glibc":
-            if debian is None or len(originals) != 665:
+            if debian is None or len(originals) != 712:
                 raise ValueError("Incomplete Ubuntu glibc comparison inputs")
             verify_glibc_patches(originals, notices, debian, spec["machine"])
         elif package == "gcc-13":
@@ -1465,7 +1485,7 @@ def source_payloads(spec, inputs, snapshot, objects, matches, branches, members,
             verify_gcc_patch(originals, notices, debian)
         records[descriptor] = {"sha256": expected, "payloads": files}
     notice = Path(__file__).resolve().parents[1] / "licenses/manyan-linux-runtime.txt"
-    if parser is None or len(notices) != 711 or notice.read_bytes() != notice_corpus(notices):
+    if parser is None or len(notices) != 758 or notice.read_bytes() != notice_corpus(notices):
         raise ValueError("Linux Manyan notice corpus differs from verified sources")
     return records, parser
 
