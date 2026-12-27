@@ -423,6 +423,31 @@ each final entry by its original position. The existing PE unwind checks
 remain separate. Matching data does not establish source attribution for
 relocated pointers or change the publication gate.
 
+### Checking absolute pointers in archive data
+
+Both replays also check the eight-byte fields in the table and the five
+pointers in each TLS contribution. The [original and combined maps](https://github.com/toiroakr/chisel/actions/runs/52029231973)
+give the same results on each target.
+
+| Target | Pointers | Named targets | Local section references | Nonzero addends |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 3,180 | 3,107 | 73 | 409 |
+| ARM64 | 3,170 | 3,106 | 64 | 401 |
+
+Read the primary COFF symbol for each absolute relocation. Resolve a
+named target to a single linker map entry. For a static symbol, check
+that the definition belongs to the referencing archive member. For a
+local `.rdata` section reference, require a single mapped contribution
+from that member with the referenced COFF index and an in-range addend.
+
+At the preferred image base of `0x140000000`, the on-disk pointer must
+equal the target address plus the original eight-byte addend. Each row of
+`runtime-absolute-pointers.json` records the referencing member, slot RVA,
+symbol, defining owner, target RVA and addend. Pin the sorted rows for each
+architecture and include the file digest in the combined SPDX. This check
+excludes ambiguous input sections, four-byte relocations and load-time
+rebasing. The Windows publication gate remains closed.
+
 ### Exit forwarding and the invalid parameter handler
 
 Both the exact and combined replays check the last two labels of the
