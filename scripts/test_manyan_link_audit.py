@@ -91,6 +91,61 @@ class ArchiveCodeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(rows)
 
+    def test_direct_code_limits_exclusions_to_disjoint_target_relocations(self):
+        raw = b"abcd....efgh"
+        linked = b"abcd1234efgh"
+        audit.compare_direct_code("x64", raw, linked, [[4, 4]])
+        audit.compare_direct_code("arm64", raw, linked, [[4, 7]])
+        for arch, fields in (("x64", [[4, 7]]), ("arm64", [[4, 14]]), ("arm64", [[3, 4]]),
+                             ("x64", [[4, 4], [7, 4]]), ("x64", [[4, 4], [9, 4]]), ("x64", [])):
+            with self.assertRaises(ValueError):
+                audit.compare_direct_code(arch, raw, linked, fields)
+        for bad in (b"X" + linked[1:], linked[:-1] + b"X", linked[:-1]):
+            with self.assertRaises(ValueError):
+                audit.compare_direct_code("x64", raw, bad, [[4, 4]])
+
+    def test_direct_input_binds_text_data_and_relocations(self):
+        name = "manyan.obj"
+        table = b"00001000 00000004    4    /build/manyan.obj:(.text)\n"
+        executable = b"head1234tail"
+        data = [name, ".rdata", 0x2000, 8, 4, hashlib.sha256(executable[4:]).hexdigest()]
+        text = (1, b"head", [])
+        value = (2, b"....tail", [[0, 4]])
+
+        def compare(link=table, code=(text,), values=(value,), binary=executable, rows=(data,)):
+            with (patch.object(audit.pe_runtime, "interval_locator",
+                               return_value=lambda rva, *args, **kwargs: {4096: 0, 8192: 4}[rva]),
+                  patch.object(audit.pe_runtime, "coff_sections",
+                               side_effect=[{(".text", 4): code}, {(".rdata", 8): values}])):
+                return audit.direct_digest(binary, "x64", link, rows, "/build/manyan.obj", b"object")
+
+        digest = compare()
+        self.assertNotEqual(digest, compare(values=((2, b"1234tail", []),)))
+        self.assertNotEqual(digest, compare(values=((2, b"zzzztail", [[0, 4]]),)))
+        for args in (dict(link=table + table), dict(link=table.replace(b"/build", b"/wrong")),
+                     dict(code=()), dict(values=(value, value)), dict(binary=b"Head1234tail"),
+                     dict(values=((1, *value[1:]),)), dict(rows=(data, data)),
+                     dict(values=((2, b"....fail", [[0, 4]]),))):
+            with self.assertRaises(ValueError):
+                compare(**args)
+
+    def test_direct_inputs_reject_a_changed_digest_before_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            paths = {name: "cache/" + name for name in audit.DIRECT_INPUTS["arm64"]}
+            (root / "cache").mkdir()
+            for name, path in paths.items():
+                (root / path).write_bytes(name.encode())
+
+            def digest(binary, arch, table, rows, path, body):
+                return audit.DIRECT_INPUTS[arch].get(body.decode())
+
+            with patch.object(audit, "direct_digest", side_effect=digest):
+                audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root)
+                (root / paths["manyan.obj"]).write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "manyan.obj"):
+                    audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root)
+
     def test_function_labels_disambiguate_sections_with_equal_nonrelocated_bytes(self):
         table = (b"00001000 0000000c    4    /cache/a.obj:(.text)\n"
                  b"00001000 00000000    0      label\n")
@@ -815,6 +870,8 @@ class LinkAuditTests(unittest.TestCase):
                 wheel = SimpleNamespace(submodule_search_locations=[str(root)])
                 archive_code = Mock()
                 archive_data = Mock()
+                direct = Mock()
+                source_data = Mock()
                 with (patch.object(builder, "MANIFEST", manifest),
                       patch.object(builder, "verify") as verify,
                       patch.object(subprocess, "run", side_effect=link),
@@ -826,7 +883,7 @@ class LinkAuditTests(unittest.TestCase):
                                      verify_archive_code=archive_code, verify_archive_data=archive_data),
                       patch.object(audit.manyan_zig_text, "initialized_rows", return_value=[]) as rows,
                       patch.object(audit.manyan_zig_text, "summarize_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
-                      patch.object(audit, "verify_source_data") as source_data,
+                      patch.multiple(audit, verify_direct_inputs=direct, verify_source_data=source_data),
                       patch.object(audit.manyan_zig_text, "observe_mingw", return_value=audit.INVENTORY["mingwText"]["x64"]),
                       patch.object(audit.manyan_zig_text, "observe", return_value=audit.INVENTORY["zigText"]["x64"]),
                       patch.object(audit, "verify_math_tables") as math,
@@ -850,6 +907,8 @@ class LinkAuditTests(unittest.TestCase):
                     archive_code.assert_called_once_with(b"original", "x64", b"table", {}, {})
                     rows.assert_called_once_with(b"original", b"table", {})
                     archive_data.assert_called_once_with(b"original", "x64", [], {})
+                    work = verify.call_args_list[0].args[0].parent
+                    direct.assert_called_once_with(b"original", "x64", b"table", [], {}, work)
                     source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")
