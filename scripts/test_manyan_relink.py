@@ -1,5 +1,7 @@
 import hashlib
+import importlib.util
 import io
+import struct
 from contextlib import redirect_stderr, redirect_stdout
 import unittest
 from unittest.mock import patch
@@ -279,6 +281,91 @@ class RelinkTests(unittest.TestCase):
                   "selectedMembers": {}, "linkedText": [], "matchingObjects": []}
         pins = {"executableSha256": digest, "snapshot": "snapshot", "relink": relink.relink_evidence(report)}
         return relink.finish_replay(report, pins, verified, output)["objectOnlySha256"]
+
+    def saved_inputs(self):
+        sources, objects = self.prepare_replay()
+        self.replay(sources, objects)
+        return self.work / "saved", sources, objects
+
+    @staticmethod
+    def executable(machine, segment=None, flags=5, entry=0x400078):
+        ident = b"\x7fELF\x02\x01\x01" + bytes(9)
+        extra = struct.pack("<IIQQQQQQ", segment, 4, 0, 0, 0, 0, 0, 1) if segment else b""
+        count = 2 if segment else 1
+        header = struct.pack("<16sHHIQQQIHHHHHH", ident, 2, machine, 1, entry, 64, 0, 0, 64, 56, count, 0, 0, 0)
+        load = struct.pack("<IIQQQQQQ", 1, flags, 120 + len(extra), 0x400078, 0, 1, 2, 1)
+        return header + load + extra + b"x"
+
+    @unittest.skipUnless(importlib.util.find_spec("elftools"), "requires pyelftools")
+    def test_offline_link_reads_the_export_and_only_passes_objects_to_system_cc(self):
+        saved, sources, objects = self.saved_inputs()
+        for arch, machine in (("amd64", 62), ("arm64", 183)):
+            data = self.executable(machine)
+            digest = hashlib.sha256(data).hexdigest()
+
+            def link(command, cwd, env, check):
+                self.assertEqual(command, ["/usr/bin/cc", "-static", "-pthread", *self.inputs[:2], "-lm", "-o", "manyan"])
+                self.assertEqual(env, {"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+                self.assertTrue(check)
+                self.assertNotEqual(cwd, saved)
+                self.assertEqual({p.name: p.read_bytes() for p in cwd.iterdir()},
+                                 {name: name.encode() for name in objects})
+                (cwd / "manyan").write_bytes(data)
+
+            with patch.object(relink.subprocess, "run", side_effect=link) as run:
+                for expected in (digest, "0" * 64):
+                    result = relink.check_saved(arch, saved, sources, objects, expected)
+                    self.assertEqual(result["hostSha256"], digest)
+                    self.assertIs(result["matchesUpstream"], digest == expected)
+                self.assertEqual(run.call_count, 2)
+            self.assertEqual({p.name for p in saved.iterdir()}, set(sources | objects))
+
+    def test_export_drift_rejected_before_linking(self):
+        saved, sources, objects = self.saved_inputs()
+        alias = self.work / "alias"
+        alias.symlink_to(saved)
+        with patch.object(relink.subprocess, "run") as run:
+            def reject(directory):
+                with self.assertRaises(ValueError):
+                    relink.check_saved("amd64", directory, sources, objects, "0" * 64)
+                run.assert_not_called()
+
+            reject(alias)
+            extra = saved / "libc.a"
+            extra.write_bytes(b"extra")
+            reject(saved)
+            extra.unlink()
+            for name in sources | objects:
+                path = saved / name
+                path.unlink()
+                reject(saved)
+                path.symlink_to(self.work / name)
+                reject(saved)
+                path.unlink()
+                path.write_bytes(b"changed")
+                reject(saved)
+                path.write_bytes(name.encode())
+
+    @unittest.skipUnless(importlib.util.find_spec("elftools"), "requires pyelftools")
+    def test_static_link_rejects_wrong_machine_dynamic_or_unmapped_entry(self):
+        for options in (dict(machine=183), dict(segment=2), dict(segment=3), dict(flags=4),
+                        dict(entry=0x400079), dict(entry=0x400077)):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                relink.check_static("amd64", self.executable(**{"machine": 62, **options}))
+
+    def test_export_uses_architecture_specific_pins_from_the_repository(self):
+        with patch.object(relink, "check_saved") as check:
+            for arch in ("amd64", "arm64"):
+                relink.check_export(arch, self.work)
+        first, second = [call.args for call in check.call_args_list]
+        self.assertEqual(first[:2], ("amd64", self.work))
+        self.assertEqual(second[:2], ("arm64", self.work))
+        self.assertEqual(set(first[2]), relink.SOURCE_FILES)
+        self.assertEqual(first[2], second[2])
+        self.assertEqual(set(first[3]), set(self.inputs[:2]))
+        self.assertEqual(set(first[3]), set(second[3]))
+        self.assertTrue(all(first[3][k] != second[3][k] for k in first[3]))
+        self.assertNotEqual(first[4], second[4])
 
     def test_replay_links_only_the_two_objects_and_can_save_seven_verified_files(self):
         sources, objects = self.prepare_replay()

@@ -54,7 +54,6 @@ jobs:
       - name: Exercise archive verification
         run: |
           python3 -m unittest discover -s scripts -p test_verify_ubuntu_snapshot.py
-          python3 -m unittest discover -s scripts -p test_manyan_relink.py
       - name: Ensure Bison is available for the glibc grammar
         run: |
           if ! command -v bison >/dev/null; then
@@ -68,6 +67,7 @@ jobs:
           "$RUNNER_TEMP/elf-audit/bin/python" -m pip install --only-binary=:all: --no-deps --require-hashes -r scripts/elf-audit-requirements.txt
       - name: Test read-only data and branch matching
         run: |
+          "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_relink.py
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_linux_rodata.py
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_calls.py
           "$RUNNER_TEMP/elf-audit/bin/python" -m unittest discover -s scripts -p test_manyan_lse.py
@@ -98,6 +98,11 @@ jobs:
           jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/relink.json" > "$RUNNER_TEMP/manyan-relink.json"
           jq --arg commit "$GITHUB_SHA" '. + {sourceCommit: $commit}' "$RUNNER_TEMP/ubuntu-archive.json" > "$RUNNER_TEMP/ubuntu-snapshot.json"
           cat "$RUNNER_TEMP/ubuntu-snapshot.json"
+      - name: Relink the seven saved inputs with the host static runtime
+        env:
+          AUDIT_ARCH: ${{ matrix.arch }}
+        run: |
+          "$RUNNER_TEMP/elf-audit/bin/python" scripts/manyan_relink.py "$AUDIT_ARCH" "$RUNNER_TEMP/manyan-relink-inputs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: manyan-linux-runtime-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
