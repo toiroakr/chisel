@@ -163,6 +163,36 @@ def system_imports(binary, machine):
     raise ValueError("Missing import terminator")
 
 
+CACHE_INVENTORY = "de44ca024a98e04f46c09853e700dc1c73c127b6f0d550f40cd126cfb72e3fc4"
+
+
+def cache_notices(root, tag):
+    path = root / "src/manyan-notices.json"
+    if path.parent.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Invalid Manyan notice manifest path")
+    manifest = load_unique_json(path.read_bytes(), "notice manifest")
+    if (not isinstance(manifest, dict) or set(manifest) != {"releaseTag", "windows"}
+            or not isinstance(tag, str) or not tag or manifest["releaseTag"] != tag
+            or not isinstance(manifest["windows"], list)):
+        raise ValueError("Mismatched Manyan notice manifest")
+    fields = ("source", "cacheName", "size", "sha256")
+    rows = manifest["windows"]
+    if any(not isinstance(row, dict) or set(row) != set(fields) for row in rows):
+        raise ValueError("Invalid Manyan notice row")
+    tuples = [[row[k] for k in fields] for row in rows]
+    if digest(json.dumps(tuples, separators=(",", ":")).encode()) != CACHE_INVENTORY:
+        raise ValueError("Unreviewed Manyan notice inventory")
+    for row in rows:
+        file = root / row["source"]
+        if file.parent.is_symlink() or not stat.S_ISREG(file.lstat().st_mode):
+            raise ValueError("Invalid Manyan notice path")
+        data = file.read_bytes()
+        if len(data) != row["size"] or digest(data) != row["sha256"]:
+            raise ValueError(f"Unexpected Manyan notice bytes in {file.name}")
+    return {**manifest, "inventorySha256": CACHE_INVENTORY,
+            "scope": "Windows cache notices supplied by the Chisel package, separate from release assets."}
+
+
 def document(arch, binary, manifest, inventory, evidence, source_commit, created):
     if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
         raise ValueError("Expected exact workflow commit")
@@ -208,11 +238,13 @@ def document(arch, binary, manifest, inventory, evidence, source_commit, created
                      for p in external)
     mingw_summary = inventory["mingwMap"][arch]
     ranges = inventory["runtimeRanges"][arch]
-    audit = {"gdtoa": evidence["gdtoa"], "mingwText": evidence["mingwText"], "headerSupplement": supplement,
+    notices = cache_notices(ROOT, manifest["releaseTag"])
+    audit = {"cacheNotices": notices, "headerSupplement": supplement,
+             "gdtoa": evidence["gdtoa"], "mingwText": evidence["mingwText"],
              "initializedData": evidence["initializedData"], "lldMapSha256": evidence["lldMapSha256"],
              "mingwMap": mingw_summary, "runtimeRanges": ranges,
              "traceSha256": evidence["traceSha256"], "mapSha256": evidence["mapSha256"]}
-    identity = digest(json.dumps({"created": created, "evidence": evidence, "mingwMap": mingw_summary, "runtimeRanges": ranges},
+    identity = digest(json.dumps({"created": created, "evidence": evidence, "audit": audit},
                                  sort_keys=True).encode())
     return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
             "name": target["name"] + " observed native inventory",

@@ -310,11 +310,64 @@ class NativeSBOMTests(unittest.TestCase):
                     "initializedData": inv["initializedData"][arch], "lldMapSha256": sbom.digest(DATA_MAP),
                     "mingwText": inv["mingwText"][arch],
                     "zigText": inv["zigText"][arch], "runtimeMapSymbols": runtime}
-        manifest = {"version": "0.33.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
+        manifest = {"version": "0.33.2", "releaseTag": "manyan-v0.33.2-zig.2", "zigVersion": "0.17.1", "sourceCommit": "4"*40,
                     "sources": {"manyan.c": "5"*64}, "patchedManyanSha256": "6"*64,
                     "targets": {arch: {"name": f"manyan-0.33.2-windows-{suffix}.exe", "size": len(data),
                                        "sha256": sha, "machine": machine}}}
         return data, sha, inv, evidence, manifest, trace, link_map
+
+    def test_cache_notices_bind_the_real_package_without_adding_release_assets(self):
+        doc = sbom.document("x64", self.data, self.manifest, self.inv, self.evidence, "a"*40, "2026-12-24T00:00:00Z")
+        notices = json.loads(doc["comment"].split(" Audit evidence: ")[1])["cacheNotices"]
+        source = json.loads((sbom.ROOT / "src/manyan-notices.json").read_bytes())
+        self.assertEqual(notices["releaseTag"], self.manifest["releaseTag"])
+        self.assertEqual(notices["windows"], source["windows"])
+        self.assertEqual(len(notices["windows"]), 12)
+        self.assertIn(f'"Manyan Windows": "{notices["inventorySha256"]}"',
+                      (sbom.ROOT / "src/native-notices.ts").read_text())
+        self.assertEqual([file["SPDXID"] for file in doc["files"]], ["SPDXRef-Executable"])
+
+    def test_invalid_cache_notice_inventory(self):
+        source = (sbom.ROOT / "src/manyan-notices.json").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "src").mkdir()
+            path = root / "src/manyan-notices.json"
+            for change in (lambda d: d["windows"].pop(), lambda d: d["windows"].reverse(),
+                           lambda d: d.update(releaseTag="wrong"),
+                           lambda d: d["windows"][0].update(cacheName="other.txt"),
+                           lambda d: d["windows"][0].update(source="../outside.txt"),
+                           lambda d: d["windows"][1].update(sha256="0"*64)):
+                doc = json.loads(source)
+                change(doc)
+                path.write_text(json.dumps(doc))
+                with self.assertRaises(ValueError):
+                    sbom.cache_notices(root, self.manifest["releaseTag"])
+            path.write_bytes(source.replace(b'"windows":', b'"windows": [], "windows":'))
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                sbom.cache_notices(root, self.manifest["releaseTag"])
+
+    def test_notice_content_must_match_the_pin_and_be_a_regular_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "src").mkdir()
+            (root / "licenses").mkdir()
+            path = root / "src/manyan-notices.json"
+            path.write_bytes((sbom.ROOT / "src/manyan-notices.json").read_bytes())
+            for row in json.loads(path.read_bytes())["windows"]:
+                (root / row["source"]).write_bytes((sbom.ROOT / row["source"]).read_bytes())
+            tag = self.manifest["releaseTag"]
+            sbom.cache_notices(root, tag)
+            last = root / json.loads(path.read_bytes())["windows"][-1]["source"]
+            last.write_bytes(b"!" + last.read_bytes()[1:])
+            with self.assertRaises(ValueError):
+                sbom.cache_notices(root, tag)
+            last.unlink()
+            with self.assertRaises((OSError, ValueError)):
+                sbom.cache_notices(root, tag)
+            last.symlink_to(sbom.ROOT / row["source"])
+            with self.assertRaises((OSError, ValueError)):
+                sbom.cache_notices(root, tag)
 
     def setUp(self):
         self.data, self.sha, self.inv, self.evidence, self.manifest, self.trace, self.map = self.fixture("x64")

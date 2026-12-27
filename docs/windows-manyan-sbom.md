@@ -249,6 +249,26 @@ so the local filename can differ. It checks the SPDX root package, executable
 file, checksums, verification code and containment. The command itself
 does not authenticate a saved report or establish redistribution rights.
 
+### Windows cache notice inventory
+
+The SPDX document comment carries `cacheNotices` in its audit evidence.
+It identifies the managed release tag and the twelve files Chisel installs
+beside the Windows executable. Each row includes the source path in the
+npm package, the cache filename, the size and the SHA-256 of the exact bytes.
+The executable remains the only file described as part of the binary package.
+
+To check a new predicate, verify the signature and subject first. Compare
+`cacheNotices.releaseTag` with `src/manyan-windows.json` and the ordered
+`windows` rows with `src/manyan-notices.json` at the signing revision.
+Encode the rows as compact JSON arrays of `[source, cacheName, size, sha256]`
+in that order. The SHA-256 of the UTF-8 outer array must equal
+`cacheNotices.inventorySha256` and the Windows Manyan inventory pin in
+`src/native-notices.ts`. Check each file in the matching npm package
+and cache against its size and digest.
+
+Older attestations omit this field. It does not add files to the historical
+immutable release or establish that all redistribution requirements are met.
+
 ### Supplemental header notices for review
 
 The standalone header audit produces `manyan-header-supplement` and the
