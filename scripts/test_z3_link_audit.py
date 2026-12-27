@@ -258,6 +258,50 @@ class DirectHeaderControl(unittest.TestCase):
                     audit.check_control(baseline, bad, roots, "abc", "abc")
 
 
+class AbsolutePointers(unittest.TestCase):
+    def resolve(self, arch="x64", *, name=b"target", storage=2, number=0, index=0,
+                pointer=0x140001007, addend=7, lines=None, extra=(), kind=None):
+        obj = bytearray(123)
+        struct.pack_into("<II", obj, 8, 78, 2)
+        struct.pack_into("<8s8xIII", obj, 20, b".rdata", 8, 60, 68)
+        struct.pack_into("<Q", obj, 60, addend)
+        tag = kind if kind is not None else (1 if arch == "x64" else 14)
+        struct.pack_into("<IIH", obj, 68, 0, index, tag)
+        struct.pack_into("<8sIhHBB", obj, 78, name, 0, number, 0, storage, 1)
+        obj[118:] = b"long\x00"
+        row = {"member": "a:x.obj", "section": ".rdata", "rva": 4096, "offset": 0, "bytes": 8}
+        record = {**row, "index": 1, "relocations": [[0, 1 if arch == "x64" else 14]]}
+        if lines is None:
+            lines = " 0001:00000000 target 0000000140001000 b:y.obj"
+        return audit.absolute_pointers(struct.pack("<Q", pointer), arch, [row, *extra], [record],
+                                       {"a:x.obj": "x"}, {"x": bytes(obj)}, lines)
+
+    def test_preferred_base_plus_symbol_and_addend(self):
+        for arch in ("x64", "arm64"):
+            self.assertEqual(self.resolve(arch), [["a:x.obj", 4096, "target", "b:y.obj", 4096, 7]])
+        self.assertEqual(self.resolve(name=struct.pack("<II", 0, 4),
+                                      lines=" 0001:00000000 long 0000000140001000 b:y.obj")[0][2], "long")
+
+    def test_static_section_uses_only_the_same_member(self):
+        other = {"member": "b:y.obj", "section": ".rdata", "rva": 2048, "bytes": 8}
+        args = dict(name=b".rdata", storage=3, number=1)
+        self.assertEqual(self.resolve(**args, extra=[other])[0][2:5], [".rdata", "a:x.obj", 4096])
+        with self.assertRaises(RuntimeError):
+            self.resolve(**dict(args, number=2))
+        with self.assertRaises(RuntimeError):
+            self.resolve(**args, extra=[dict(other, member="a:x.obj")])
+        with self.assertRaises(RuntimeError):
+            self.resolve(**args, addend=8, pointer=0x140001008)
+
+    def test_rejects_stale_pointers_and_wrong_symbol_owners(self):
+        line = " 0001:00000000 target 0000000140001000 b:y.obj"
+        for args in (dict(pointer=0x140001000), dict(addend=1), dict(lines=""),
+                     dict(lines=line + "\n" + line), dict(kind=4), dict(index=1), dict(index=2),
+                     dict(storage=3, number=1), dict(name=struct.pack("<II", 0, 9))):
+            with self.subTest(args=args), self.assertRaises(RuntimeError):
+                self.resolve(**args)
+
+
 class ArchiveInventory(unittest.TestCase):
     def test_header_variants_share_every_other_object_including_duplicates(self):
         shared = [["libmingw32:misc.obj", 2, "a" * 64], ["libmingw32:misc.obj", 3, "b" * 64]]

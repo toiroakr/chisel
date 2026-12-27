@@ -408,6 +408,82 @@ def compare_coff(binary, arch, sections, contributors, objects, widths, *, initi
     return records
 
 
+ABSOLUTE_POINTERS = {
+    "x64": "99181c1251350519ac4eb8ea018f2ceba7e8e478247055de13ba689eed6a57e8",
+    "arm64": "d0460a3cca4ec59218ccfb210a9f334c7fe8828894c303b82257870c9ee78971",
+}
+
+
+def primary_symbols(obj):
+    start, count = struct.unpack_from("<II", obj, 8)
+    strings = start + 18 * count
+    symbols = {}
+    i = 0
+    while i < count:
+        name, value, section, _, storage, aux = struct.unpack_from("<8sIhHBB", obj, start + 18 * i)
+        if not name[:4].strip(b"\0"):
+            offset = int.from_bytes(name[4:], "little")
+            end = obj.find(b"\0", strings + offset)
+            if offset < 4 or end <= strings + offset:
+                raise RuntimeError("Invalid COFF pointer symbol name")
+            name = obj[strings + offset:end]
+        symbols[i] = (name.rstrip(b"\0").decode("ascii"), value, section, storage)
+        i += 1 + aux
+    if i != count:
+        raise RuntimeError("Invalid COFF auxiliary symbol count")
+    return symbols
+
+
+def absolute_pointers(binary, arch, sections, compared, contributors, objects, link_map):
+    base = 0x140000000
+    tag = {"x64": 1, "arm64": 14}[arch]
+    labels = {}
+    for line in link_map.splitlines():
+        match = re.fullmatch(r"\s*[\da-fA-F]{4}:[\da-fA-F]{8}\s+(\S+)\s+([\da-fA-F]{16})\s+(\S+)\s*", line)
+        if match:
+            labels.setdefault(match[1], []).append((match[3], int(match[2], 16) - base))
+    mapped = {(row["member"], row["rva"]): row for row in sections}
+    indices = {(row["member"], row["rva"]): row.get("index") for row in compared}
+    cache = {}
+    pointers = []
+    for item in compared:
+        if not any(kind == tag for _, kind in item.get("relocations", [])):
+            continue
+        member = item["member"]
+        obj = objects[contributors[member]]
+        if member not in cache:
+            cache[member] = primary_symbols(obj)
+        row = mapped[member, item["rva"]]
+        raw, reloc = struct.unpack_from("<II", obj, 20 + 40 * (item["index"] - 1) + 20)
+        entries = [struct.unpack_from("<IIH", obj, reloc + 10 * i) for i in range(len(item["relocations"]))]
+        if sorted([off, kind] for off, _, kind in entries) != item["relocations"]:
+            raise RuntimeError("COFF pointer relocation table changed")
+        for off, index, kind in entries:
+            if kind != tag:
+                continue
+            if index not in cache[member] or off + 8 > row["bytes"]:
+                raise RuntimeError("Invalid COFF pointer relocation")
+            name, value, section, storage = cache[member][index]
+            addend, = struct.unpack_from("<Q", obj, raw + off)
+            if name == ".rdata" and storage == 3:
+                candidates = [s for s in sections if s["member"] == member and s["section"] == name]
+                if (len(candidates) != 1 or section <= 0 or value or addend >= candidates[0]["bytes"]
+                        or indices.get((member, candidates[0]["rva"])) != section):
+                    raise RuntimeError("Invalid COFF pointer section reference")
+                owner, target = member, candidates[0]["rva"]
+            else:
+                if storage not in (2, 3) or len(labels.get(name, [])) != 1:
+                    raise RuntimeError("Missing or ambiguous COFF pointer target")
+                owner, target = labels[name][0]
+                if storage == 3 and (section <= 0 or owner != member):
+                    raise RuntimeError("Unexpected static COFF pointer owner")
+            actual, = struct.unpack_from("<Q", binary, row["offset"] + off)
+            if actual != base + target + addend:
+                raise RuntimeError("Linked absolute pointer differs from COFF reference")
+            pointers.append([member, row["rva"] + off, name, owner, target, addend])
+    return sorted(pointers)
+
+
 def crt_exit(binary, arch, sections, link_map):
     inputs = [s for s in sections if s["member"] == "crt2.obj" and s["section"] == ".text"]
     if len(inputs) != 1:
@@ -1550,6 +1626,10 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     write_json(out / "runtime-coff-data.json", compared)
     if canonical_sha256(compared) != COFF_DATA[arch]:
         raise RuntimeError("Review the runtime COFF data comparison")
+    pointers = absolute_pointers(binary, arch, data, compared, contributors, selected_objects, link_map)
+    write_json(out / "runtime-absolute-pointers.json", pointers)
+    if canonical_sha256(pointers) != ABSOLUTE_POINTERS[arch]:
+        raise RuntimeError("Review the runtime absolute pointer comparison")
     target = pins["architectures"][arch]
     mapped = target["mappedArchiveSources"]
     references = {
