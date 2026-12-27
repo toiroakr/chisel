@@ -448,6 +448,35 @@ architecture and include the file digest in the combined SPDX. This check
 excludes ambiguous input sections, four-byte relocations and load-time
 rebasing. The Windows publication gate remains closed.
 
+### Resolving the remaining initialized archive data
+
+For the same mapped, file-backed archive inputs, replay each candidate
+section before choosing a COFF index. Check the absolute pointers above,
+then reconstruct each four-byte field from the original relocation.
+
+- For x64 REL32, use the referenced text section in the same archive
+  member. Add the signed input displacement to the section RVA and
+  subtract the RVA immediately after the field.
+- For image-relative references in `.xdata`, require a zero addend and
+  the RVA of `__gxx_personality_seh0` in `c++abi:cxa_personality.obj`.
+- In the 48-byte TLS contribution, require byte 38 to start at zero and
+  set it to `0x40` before comparing the entire contribution.
+
+Each mapped span must have one byte-identical reconstruction, with no
+reuse of an input section. This resolves the 18 x64 and four ARM64
+ambiguous contributions above, plus the TLS contribution on each target.
+
+| Target | Matched sections | Bytes | REL32 fields | Handler RVAs |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 1,308 | 253,788 | 1,410 | 530 |
+| ARM64 | 1,021 | 242,734 | 0 | 530 |
+
+The pinned `resolvedArchiveData` rows in `observed-link.json` list the
+member, mapped RVA and one-based COFF section index. The combined SPDX
+binds that file. This comparison excludes direct objects, zero-fill
+storage, `.pdata` and load-time changes. It leaves the publication gate
+in place.
+
 ### Exit forwarding and the invalid parameter handler
 
 Both the exact and combined replays check the last two labels of the
