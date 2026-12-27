@@ -44,8 +44,14 @@ class DataTests(unittest.TestCase):
                 check([row], [obj], invalid)
 
     def test_linked_libc_credits_require_code_in_the_correct_archive(self):
-        paths = audit.LINKED_LIBC_NOTICES
-        self.assertEqual(len(paths), 164)
+        self.assertEqual(len(audit.LINKED_LIBC_NOTICES), 164)
+        self.assertEqual(len(audit.LINUX_SYSTEM_NOTICES), 40)
+        self.assertEqual(len(audit.LINUX_SYSTEM_VARIANTS), 7)
+        self.assertTrue(audit.LINUX_SYSTEM_VARIANTS <= audit.GLIBC_SINGLE_NOTICES)
+        self.assertIn("glibc-2.39/sysdeps/unix/sysv/linux/x86/time.c", audit.LINUX_SYSTEM_VARIANTS)
+        self.assertIn("glibc-2.39/sysdeps/posix/getcwd.c", audit.LINUX_SYSTEM_VARIANTS)
+        paths = audit.LINKED_LIBC_NOTICES | audit.LINUX_SYSTEM_NOTICES
+        self.assertEqual(len({Path(path).stem for path in paths}), 204)
         self.assertFalse({Path(path).stem for path in paths} & audit.SYSCALL_BRANCHES.keys())
         self.assertIn("glibc-2.39/intl/finddomain.c", paths)
         self.assertIn("glibc-2.39/libio/iofclose.c", paths)
@@ -53,6 +59,9 @@ class DataTests(unittest.TestCase):
         self.assertTrue(paths <= audit.GLIBC_SINGLE_NOTICES)
         rows = [{"archive": "lib/libc.a", "member": Path(name).stem + ".o"} for name in sorted(paths)]
         audit.check_linked_libc(rows + [rows[0]])
+        for name in audit.LINUX_SYSTEM_NOTICES:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Missing linked libc"):
+                audit.check_linked_libc([r for r in rows if r["member"] != Path(name).stem + ".o"])
         for alternative in ([], [dict(rows[0], archive="lib/libm.a")], [dict(rows[0], member="other.o")]):
             with self.assertRaisesRegex(ValueError, "Missing linked libc"):
                 audit.check_linked_libc(rows[1:] + alternative)
