@@ -567,8 +567,11 @@ def compare_direct_code(arch, raw, linked, fields):
 def direct_digest(binary, arch, table, rows, path, body):
     name = pathlib.Path(path).name
     locate = pe_runtime.interval_locator(binary)
-    pattern = r"^([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +" + re.escape(path) + r":\(\.text\)$"
-    (address, length), = re.findall(pattern, table.decode(), re.MULTILINE)
+    pattern = r"^([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +" + re.escape(path) + r":\((\.text[^)]*)\)$"
+    matches = re.findall(pattern, table.decode(), re.MULTILINE)
+    if len(matches) != 1 or matches[0][2] != ".text":
+        raise ValueError(f"Expected a single .text section for {name}")
+    address, length, _ = matches[0]
     contributions = [(".text", int(address, 16), int(length, 16))]
     contributions.extend((section, rva, size) for obj, section, rva, size, _, _ in rows if obj == name)
     code = pe_runtime.coff_sections(body, arch, initialized=False)
