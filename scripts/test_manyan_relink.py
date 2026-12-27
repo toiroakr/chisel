@@ -303,7 +303,7 @@ class RelinkTests(unittest.TestCase):
             data = self.executable(machine)
             digest = hashlib.sha256(data).hexdigest()
 
-            def link(command, cwd, env, check):
+            def link(command, cwd, env, check, data=data):
                 self.assertEqual(command, ["/usr/bin/cc", "-static", "-pthread", *self.inputs[:2], "-lm", "-o", "manyan"])
                 self.assertEqual(env, {"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
                 self.assertTrue(check)
