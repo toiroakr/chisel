@@ -604,6 +604,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     paths = manyan_zig_text.data_inputs(args, actual, gdtoa, objects=objects)
     manyan_zig_text.verify_archive_code(binary, arch, table, paths, objects)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
+    manyan_zig_text.verify_archive_data(binary, arch, rows, objects)
     verify_source_data(root, arch, rows, binary)
     if arch == "x64":
         verify_x64_runtime_data(args, binary, map_text, rows)

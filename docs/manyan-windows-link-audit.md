@@ -61,6 +61,43 @@ from headers. They exclude zero-fill, unwind metadata and linker-generated
 content without a matching input. They cannot establish source-level
 attribution or determine redistribution obligations.
 
+### Comparing initialized data with the selected archive members
+
+For each archived input above, the relink compares the executable with
+the matching COFF section in the selected object. The three direct
+inputs (`manyan.obj`, `manyan-std.obj` and `crt2.obj`) remain covered by
+the map summary only for this step. The following counts come from
+[both replicas](https://github.com/toiroakr/chisel/actions/runs/52021348349).
+
+| Target | Sections | Linked bytes | Four-byte fields | Eight-byte fields | Bytes compared |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | 97 | 22,083 | 470 | 21 | 20,034 |
+| ARM64 | 81 | 11,719 | 6 | 20 | 11,534 |
+
+Match on name, length and bytes outside relocation fields. Byte 38
+of the 40-byte `.rdata$_tls_used` directory in `tlssup.obj` must change
+from zero to `0x40`. Exclude it from the comparison total. Check the
+four pointer relocations in the directory at offsets 0, 8, 16 and 24.
+
+Resolve contributions with a single candidate first and remove that
+section from the other candidates for the same object. For example, two
+32-byte `.rdata` sections of `strtodnrp.obj` contribute on x64. The
+second contribution fits only section 11, which contains eight relocation
+fields. This leaves section 4 for the first contribution. Reject missing
+matches, reuse and any unresolved ambiguity. An unsupported relocation
+in any candidate also stops the comparison. Discarding that candidate
+could make another section appear to be a unique match.
+
+`manyan_zig_text.ARCHIVE_DATA` pins the ordered records, including the
+input and output hashes, section index, RVA, relocation positions and
+types, and byte count compared. The hashes also cover bytes in relocation
+fields. Hash the complete MinGW objects. For `compiler_rt_zcu.obj` and
+`zigc_zcu.obj`, independent builds differed in the COFF symbol and string
+tables. Pin their bytes up to the start of the symbol table, including
+the section headers, contents and relocation entries. These pins do not
+cover symbol names or the trailing string table. This comparison does not reconstruct pointer targets
+or establish which source supplied a constant.
+
 ### Matching initialized data to pinned sources
 
 The build checks 806 initialized bytes in the following ranges against

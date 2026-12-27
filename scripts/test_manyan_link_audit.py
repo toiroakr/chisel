@@ -115,6 +115,77 @@ class ArchiveCodeTests(unittest.TestCase):
                 compare(wrong)
 
 
+class ArchiveDataTests(unittest.TestCase):
+    def compare(self, parts, values, section=".rdata", name="x.obj", arch="x64"):
+        size = len(values[0])
+        rows = [[name, section, i * size + 4096, size, i * size, hashlib.sha256(value).hexdigest()]
+                for i, value in enumerate(values)]
+        with patch.object(audit.manyan_zig_text.pe_runtime, "coff_sections", return_value={(section, size): parts}):
+            return audit.manyan_zig_text.archive_data_rows(b"".join(values), arch, rows, {name: b"object"})
+
+    def test_all_contributions_disambiguate_equal_sized_inputs(self):
+        fixed = (4, b"abcd", [])
+        relocated = (11, bytes(4), [[0, 4]])
+        records = self.compare([relocated, fixed], [b"abcd", b"efgh"])
+        self.assertEqual([(r["index"], r["compared"]) for r in records], [(4, 4), (11, 0)])
+        for parts, values in (([fixed], [b"abce"]), ([fixed], [b"abcd", b"abcd"]),
+                              ([fixed, relocated], [b"abcd"]), ([fixed, relocated], [b"abcd", b"abcd"])):
+            with self.assertRaises(ValueError):
+                self.compare(parts, values)
+
+    def test_compare_data_with_architecture_specific_fields(self):
+        for arch, wide, narrow in (("x64", 1, 4), ("arm64", 14, 17)):
+            part = (1, b"ab" + bytes(12) + b"cd", [[2, wide], [10, narrow]])
+            item, = self.compare([part], [b"ab" + bytes(12) + b"cd"], arch=arch)
+            self.assertEqual(item["compared"], 4)
+            for rel in ([[2, wide], [9, narrow]], [[9, wide]], [[0, 99]]):
+                with self.assertRaises(ValueError):
+                    self.compare([(1, bytes(16), rel)], [bytes(16)], arch=arch)
+
+    def test_an_unverifiable_sibling_cannot_be_discarded_as_a_mismatch(self):
+        fixed = (1, b"abcd", [])
+        unknown = (2, bytes(4), [[0, 99]])
+        for parts in ([fixed, unknown], [unknown, fixed]):
+            with self.assertRaisesRegex(ValueError, "Invalid Manyan archive data relocation"):
+                self.compare(parts, [b"abcd"])
+
+    def test_only_zig_runtime_symbols_vary_between_builds(self):
+        fingerprint = audit.manyan_zig_text.archive_fingerprint
+        prefix = bytes(8) + struct.pack("<I", 24) + bytes(8)
+        first = prefix + b"data" + b"sym1"
+        other = prefix + b"data" + b"sym2"
+        for name in ("compiler_rt_zcu.obj", "zigc_zcu.obj"):
+            self.assertEqual(fingerprint(name, first), fingerprint(name, other))
+            self.assertNotEqual(fingerprint(name, first), fingerprint(name, prefix + b"xxxxsym1"))
+        self.assertNotEqual(fingerprint("merr.obj", first), fingerprint("merr.obj", other))
+
+    def test_digest_rejects_relocation_only_changes(self):
+        zig = audit.manyan_zig_text
+        part = (1, bytes(4), [[0, 4]])
+        original = self.compare([part], [b"abcd"])
+        pin = zig.pe_runtime.canonical_sha256(original)
+        with patch.object(zig.pe_runtime, "coff_sections", return_value={(".rdata", 4): [part]}), \
+                patch.dict(zig.ARCHIVE_DATA, {"x64": pin}):
+            def verify(value):
+                row = ["x.obj", ".rdata", 4096, 4, 0, hashlib.sha256(value).hexdigest()]
+                zig.verify_archive_data(value, "x64", [row], {"x.obj": b"object"})
+
+            verify(b"abcd")
+            with self.assertRaisesRegex(ValueError, "archive data comparison"):
+                verify(b"abce")
+
+    def test_tls_difference_is_specific_to_the_directory_characteristics(self):
+        section = ".rdata$_tls_used"
+        part = (1, bytes(40), [[i, 1] for i in range(0, 32, 8)])
+        value = bytes(38) + b"@\0"
+        item, = self.compare([part], [value], section, "tlssup.obj")
+        self.assertEqual(item["compared"], 7)
+        for actual, name in ((bytes(40), "tlssup.obj"), (value, "other.obj"),
+                             (bytes(38) + b"@x", "tlssup.obj")):
+            with self.assertRaises(ValueError):
+                self.compare([part], [actual], section, name)
+
+
 class SourceDataTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -743,6 +814,7 @@ class LinkAuditTests(unittest.TestCase):
 
                 wheel = SimpleNamespace(submodule_search_locations=[str(root)])
                 archive_code = Mock()
+                archive_data = Mock()
                 with (patch.object(builder, "MANIFEST", manifest),
                       patch.object(builder, "verify") as verify,
                       patch.object(subprocess, "run", side_effect=link),
@@ -751,7 +823,7 @@ class LinkAuditTests(unittest.TestCase):
                       patch.object(audit, "check_inventory", return_value=members) as inventory,
                       patch.object(audit, "selected_source_notices", return_value=selected) as notice,
                       patch.multiple(audit.manyan_zig_text, data_inputs=Mock(return_value={}),
-                                     verify_archive_code=archive_code),
+                                     verify_archive_code=archive_code, verify_archive_data=archive_data),
                       patch.object(audit.manyan_zig_text, "initialized_rows", return_value=[]) as rows,
                       patch.object(audit.manyan_zig_text, "summarize_data", return_value=audit.INVENTORY["initializedData"]["x64"]),
                       patch.object(audit, "verify_source_data") as source_data,
@@ -777,6 +849,7 @@ class LinkAuditTests(unittest.TestCase):
                     initenv.assert_called_once_with(b"original", "x64", link_map.decode())
                     archive_code.assert_called_once_with(b"original", "x64", b"table", {}, {})
                     rows.assert_called_once_with(b"original", b"table", {})
+                    archive_data.assert_called_once_with(b"original", "x64", [], {})
                     source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")

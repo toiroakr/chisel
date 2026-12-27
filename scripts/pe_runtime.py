@@ -4,6 +4,56 @@ import re
 import struct
 
 
+def coff_sections(data, arch, *, initialized):
+    if len(data) < 20:
+        raise RuntimeError("Missing COFF header")
+    machine, count, _, symbols, entries, optional, _ = struct.unpack_from("<HHIIIHH", data)
+    end = 20 + 40 * count
+    strings = symbols + 18 * entries
+    if (machine != {"x64": 0x8664, "arm64": 0xaa64}[arch] or optional or symbols < end
+            or strings + 4 > len(data) or strings + struct.unpack_from("<I", data, strings)[0] != len(data)):
+        raise RuntimeError("Unexpected COFF object layout")
+    result = {}
+    for i in range(count):
+        name, _, _, size, raw, rel, _, n, _, flags = struct.unpack_from("<8s6I2HI", data, 20 + 40 * i)
+        name = name.rstrip(b"\0")
+        if name.startswith(b"/"):
+            if not name[1:].isdigit() or int(name[1:]) < 4:
+                raise RuntimeError("Invalid COFF string offset")
+            start = strings + int(name[1:])
+            stop = data.find(b"\0", start)
+            if stop <= start:
+                raise RuntimeError("Invalid COFF section name")
+            name = data[start:stop]
+        if not size:
+            continue
+        if initialized:
+            if name.startswith((b".rdata", b".xdata")):
+                expected = 0x40000040
+            elif name.startswith((b".data", b".CRT", b".tls", b".ctors")):
+                expected = 0xc0000040
+            else:
+                continue
+        elif name.startswith(b".text"):
+            expected = 0x60000020
+        else:
+            continue
+        key = (name.decode("ascii"), size)
+        if (flags & 0xe10000e0 != expected or raw < end or raw + size > symbols
+                or (n and (rel < raw + size or rel + 10 * n > symbols))):
+            raise RuntimeError("Invalid COFF section")
+        if not initialized and key in result:
+            raise RuntimeError("Ambiguous COFF text section")
+        fixups = []
+        for j in range(n):
+            offset, index, kind = struct.unpack_from("<IIH", data, rel + 10 * j)
+            if index >= entries:
+                raise RuntimeError("Invalid COFF symbol index")
+            fixups.append([offset, kind])
+        result.setdefault(key, []).append((i + 1, data[raw:raw + size], sorted(fixups)))
+    return result
+
+
 def map_rows(binary, arch, link_map, marker, selected):
     pe = struct.unpack_from("<I", binary, 60)[0]
     signature, machine, count, size = struct.unpack_from("<4sHH12xH", binary, pe)
