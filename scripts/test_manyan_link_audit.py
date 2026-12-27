@@ -231,11 +231,19 @@ class StartupPointerTests(unittest.TestCase):
         with patch.object(audit, "CRT_TARGETS", {"_fmode": "xtxtmode"}):
             with self.assertRaisesRegex(ValueError, "startup object"):
                 audit.verify_crt_pointers(binary, "x64", obj, rows, link)
-            for offset in (108, 126, 130, 134, 154, 170):
+            cases = {
+                108: "Unexpected startup pointer relocation",
+                126: "Unexpected startup pointer relocation",
+                130: "Redirected startup pointer",
+                134: "Unexpected startup pointer relocation",
+                154: "Redirected startup pointer",
+                170: "Expected an undefined external startup symbol",
+            }
+            for offset, error in cases.items():
                 changed = obj.copy()
                 changed[offset] ^= 1
                 with (patch.object(audit, "CRT_SHA256", {"x64": hashlib.sha256(changed).hexdigest()}),
-                      self.assertRaises(ValueError)):
+                      self.subTest(offset=offset), self.assertRaisesRegex(ValueError, error)):
                     audit.verify_crt_pointers(binary, "x64", changed, rows, link)
 
 
