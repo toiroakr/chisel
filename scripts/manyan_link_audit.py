@@ -568,7 +568,7 @@ def direct_digest(binary, arch, table, rows, path, body):
     name = pathlib.Path(path).name
     locate = pe_runtime.interval_locator(binary)
     pattern = r"^([0-9a-fA-F]{8}) ([0-9a-fA-F]{8}) +[0-9]+ +" + re.escape(path) + r":\((\.text[^)]*)\)$"
-    matches = re.findall(pattern, table.decode(), re.MULTILINE)
+    matches = [m.groups() for line in table.decode().splitlines() if (m := re.fullmatch(pattern, line))]
     if len(matches) != 1 or matches[0][2] != ".text":
         raise ValueError(f"Expected a single .text section for {name}")
     address, length, _ = matches[0]

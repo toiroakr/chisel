@@ -124,7 +124,7 @@ class ArchiveCodeTests(unittest.TestCase):
         self.assertNotEqual(digest, compare(values=((2, b"zzzztail", [[0, 4]]),)))
         extra = b"00001004 00000004    4    /build/manyan.obj:(.text$extra)\n"
         for args in (dict(link=table + table), dict(link=table + extra), dict(link=extra),
-                     dict(link=table.replace(b"/build", b"/wrong")),
+                     dict(link=table + extra.replace(b"\n", b"\r\n")), dict(link=table.replace(b"/build", b"/wrong")),
                      dict(code=()), dict(values=(value, value)), dict(binary=b"Head1234tail"),
                      dict(values=((1, *value[1:]),)), dict(rows=(data, data)),
                      dict(values=((2, b"....fail", [[0, 4]]),))):
