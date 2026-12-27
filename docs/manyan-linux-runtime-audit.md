@@ -846,16 +846,33 @@ After the observation above, run the following on the same architecture.
 ```sh
 python3 scripts/verify_ubuntu_snapshot.py "$arch" ./audit-inputs observation.json \
   --relink saved-relink.json --save-relink-inputs ./manyan-inputs > saved-snapshot.json
-cd manyan-inputs
-cc -static -pthread manyan.c.o manyan-std.c.o -lm -o manyan-local
+python3 scripts/manyan_relink.py "$arch" ./manyan-inputs
 ```
 
-The directory contains the two objects, both Manyan C sources, both
-headers and the Manyan license. Compare their SHA-256 values with
-`objects` and `sources` in the report. Supply your own compatible compiler
-driver, startup files and libraries for the final command. With a modified
-runtime the output hash may change. The hosted audit keeps these files
-in runner temporary storage and uploads only the JSON reports.
+The last command works offline with the audit Python environment
+(`pyelftools` from [the pinned requirements](../scripts/elf-audit-requirements.txt))
+and a compatible Linux host with `/usr/bin/cc` and static libraries.
+It checks the saved directory against the repository pins for both
+architecture-specific objects, both Manyan C sources, both headers and
+the license. Extra entries, missing files, symlinks and changed bytes
+fail before linking.
+
+The check copies only the two verified objects into an empty temporary
+directory and links them with the host runtime. It checks the ELF machine,
+a file-backed executable entry point and the absence of interpreter and
+dynamic segments. It prints the result's SHA-256 and `matchesUpstream`.
+Different host libraries can produce different bytes. The earlier snapshot
+reproduction still requires an exact match.
+
+The hosted audit runs this check on both Linux architectures. It never
+executes the temporary program and uploads only the audit JSON reports.
+To keep a local executable, choose a fresh output path outside the saved
+directory and run the link separately with your own compatible compiler
+driver, startup files and libraries.
+
+```sh
+cc -static -pthread manyan-inputs/manyan.c.o manyan-inputs/manyan-std.c.o -lm -o manyan-local
+```
 
 ### Archive members selected during the rebuild
 

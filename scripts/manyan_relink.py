@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import io
 import json
@@ -5,6 +6,7 @@ import re
 import runpy
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -326,7 +328,7 @@ def runtime_probe(work, report, ar_members, driver, env):
             "modifiedExecutableSha256": hashlib.sha256(linked).hexdigest()}
 
 
-def replay_objects(work, sources, objects, driver, env, expected):
+def verified_inputs(work, sources, objects):
     names = [src + ".o" for src in C_FILES]
     if set(sources) != SOURCE_FILES or set(objects) != set(names):
         raise ValueError("Unexpected relink inventory")
@@ -339,13 +341,69 @@ def replay_objects(work, sources, objects, driver, env, expected):
         if hashlib.sha256(data).hexdigest() != sha:
             raise ValueError(f"Changed relink input: {name}")
         verified[name] = data
+    return verified
+
+
+@contextmanager
+def link_objects(verified, driver, env):
     with TemporaryDirectory() as tmp:
         clean = Path(tmp)
+        names = [src + ".o" for src in C_FILES]
         for name in names:
             (clean / name).write_bytes(verified[name])
         subprocess.run([*driver, *names, "-lm", "-o", "manyan"], cwd=clean, env=env, check=True)
-        digest = compare(clean / "manyan", expected)
-    return digest, verified
+        yield clean / "manyan"
+
+
+def replay_objects(work, sources, objects, driver, env, expected):
+    verified = verified_inputs(work, sources, objects)
+    with link_objects(verified, driver, env) as output:
+        return compare(output, expected), verified
+
+
+def check_static(arch, data):
+    from elftools.elf.elffile import ELFFile
+
+    elf = ELFFile(io.BytesIO(data))
+    machine = {"amd64": "EM_X86_64", "arm64": "EM_AARCH64"}[arch]
+    if (elf.elfclass != 64 or not elf.little_endian or elf["e_type"] != "ET_EXEC"
+            or elf["e_machine"] != machine):
+        raise ValueError("Unexpected host executable format")
+    entry = elf["e_entry"]
+    mapped = False
+    for segment in elf.iter_segments():
+        if segment["p_type"] in ("PT_INTERP", "PT_DYNAMIC"):
+            raise ValueError("Unexpected dynamic link")
+        if segment["p_type"] == "PT_LOAD" and segment["p_flags"] & 1:
+            size = segment["p_filesz"]
+            if size > segment["p_memsz"] or segment["p_offset"] + size > len(data):
+                raise ValueError("Invalid executable segment")
+            if 0 <= entry - segment["p_vaddr"] < size:
+                mapped = True
+    if not mapped:
+        raise ValueError("Entry point outside executable file bytes")
+
+
+def check_saved(arch, saved, sources, objects, upstream):
+    if (saved.is_symlink() or not saved.is_dir()
+            or {p.name for p in saved.iterdir()} != set(sources | objects)):
+        raise ValueError("Unexpected saved relink directory")
+    verified = verified_inputs(saved, sources, objects)
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    with link_objects(verified, ["/usr/bin/cc", "-static", "-pthread"], env) as output:
+        data = output.read_bytes()
+    check_static(arch, data)
+    digest = hashlib.sha256(data).hexdigest()
+    return {"architecture": arch, "hostSha256": digest, "matchesUpstream": digest == upstream}
+
+
+def check_export(arch, saved):
+    scripts = Path(__file__).resolve().parent
+    manifest = json.loads((scripts.parent / "src/manyan-windows.json").read_bytes())
+    evidence = json.loads((scripts / "manyan-linux-runtime-evidence.json").read_bytes())[arch]
+    if manifest["sourceCommit"] != SOURCE:
+        raise ValueError("Unexpected Manyan source revision")
+    return check_saved(arch, saved, manifest["sources"], evidence["relink"]["objects"], evidence["executableSha256"])
 
 
 def relink_evidence(report):
@@ -434,3 +492,11 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
         report["objectOnlySha256"], verified = replay_objects(work, sources, objects, driver, env, digest)
         pins = scripts / "manyan-linux-runtime-evidence.json"
         return finish_replay(report, json.loads(pins.read_bytes())[arch], verified, save_relink_inputs)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Test saved Manyan inputs with the host static runtime.")
+    parser.add_argument("arch", choices=TRIPLETS)
+    parser.add_argument("saved", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(check_export(args.arch, args.saved), sort_keys=True))

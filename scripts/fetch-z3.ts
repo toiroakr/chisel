@@ -11,3 +11,13 @@ export const fetchZ3: typeof fetch = async (input, init) => {
     }
   }
 };
+
+export async function withZ3Deadline<T>(prepare: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(30_000);
+  try {
+    return await prepare(signal);
+  } catch (error) {
+    if (!signal.aborted || (error !== signal.reason && !(error instanceof Error && error.name === "AbortError"))) throw error;
+    return prepare(AbortSignal.timeout(90_000));
+  }
+}
