@@ -142,11 +142,13 @@ class ArchiveCodeTests(unittest.TestCase):
             def digest(binary, arch, table, rows, path, body):
                 return audit.DIRECT_INPUTS[arch].get(body.decode())
 
-            with patch.object(audit, "direct_digest", side_effect=digest):
-                audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root)
+            with (patch.object(audit, "direct_digest", side_effect=digest),
+                  patch.object(audit, "verify_crt_pointers") as crt):
+                audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root, "link")
+                crt.assert_called_once_with(b"pe", "arm64", b"crt2.obj", [], "link")
                 (root / paths["manyan.obj"]).write_bytes(b"changed")
                 with self.assertRaisesRegex(ValueError, "manyan.obj"):
-                    audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root)
+                    audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root, "link")
 
     def test_function_labels_disambiguate_sections_with_equal_nonrelocated_bytes(self):
         table = (b"00001000 0000000c    4    /cache/a.obj:(.text)\n"
@@ -170,6 +172,71 @@ class ArchiveCodeTests(unittest.TestCase):
         for wrong in (b"abcX1234efgh", b"abcd1234Xfgh"):
             with self.assertRaises(ValueError):
                 compare(wrong)
+
+
+class StartupPointerTests(unittest.TestCase):
+    def fixture(self, arch):
+        machine, relocation = {"x64": (0x8664, 1), "arm64": (0xaa64, 14)}[arch]
+        base = 0x140000000
+        binary = bytearray(1024)
+        binary[:2] = b"MZ"
+        struct.pack_into("<I", binary, 60, 64)
+        struct.pack_into("<4sHH12xH", binary, 64, b"PE\0\0", machine, 2, 240)
+        struct.pack_into("<H22xQ", binary, 88, 0x20b, base)
+        struct.pack_into("<8sIIII", binary, 328, b".rdata", 16, 4096, 16, 512)
+        struct.pack_into("<8sIIII", binary, 368, b".data", 16, 8192, 0, 0)
+        struct.pack_into("<QQ", binary, 512, base, base + 8192)
+        link = ("0000:00000000 __ImageBase 0000000140000000 <linker-defined>\n"
+                "0001:00000000 .refptr.__ImageBase 0000000140001000 crt2.obj\n"
+                "0001:00000008 .refptr._fmode 0000000140001008 crt2.obj\n"
+                "0002:00000000 _fmode 0000000140002000 libmingw32:xtxtmode.obj\n")
+        rows = []
+        strings = bytearray(4)
+        obj = bytearray(172)
+        struct.pack_into("<HH4xII", obj, 0, machine, 2, 136, 2)
+        for i, name in enumerate(("__ImageBase", "_fmode")):
+            section = ".rdata$.refptr." + name
+            rows.append(["crt2.obj", section, 4096 + 8*i, 8, 512 + 8*i, ""])
+            struct.pack_into("<8s8xIII4xH2xI", obj, 20 + 40*i, f"/{len(strings)}".encode(),
+                             8, 100 + i*8, 116 + i*10, 1, 0x40401040)
+            strings.extend(section.encode() + b"\0")
+            struct.pack_into("<IIH", obj, 116 + i*10, 0, i, relocation)
+            raw = name.encode()
+            if len(raw) > 8:
+                raw = struct.pack("<II", 0, len(strings))
+                strings.extend(name.encode() + b"\0")
+            struct.pack_into("<8s8xB", obj, 136 + i*18, raw, 2)
+        struct.pack_into("<I", strings, 0, len(strings))
+        return binary, obj + strings, rows, link
+
+    def test_image_base_and_zero_fill_targets_on_both_machines(self):
+        for arch in ("x64", "arm64"):
+            binary, obj, rows, link = self.fixture(arch)
+            with (patch.object(audit, "CRT_TARGETS", {"_fmode": "xtxtmode"}),
+                  patch.object(audit, "CRT_SHA256", {arch: hashlib.sha256(obj).hexdigest()})):
+                audit.verify_crt_pointers(binary, arch, obj, rows, link)
+                for wrong in (rows[:-1], rows + rows[:1], [rows[0], [*rows[1][:2], 4096, *rows[1][3:]]]):
+                    with self.assertRaises(ValueError):
+                        audit.verify_crt_pointers(binary, arch, obj, wrong, link)
+                for bad in (link + link, link.replace("xtxtmode", "other"), link.replace("140002000", "140002008"),
+                            link.replace(".refptr._fmode", ".refptr._other"), link.replace("<linker-defined>", "other")):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        audit.verify_crt_pointers(binary, arch, obj, rows, bad)
+                binary[520] ^= 1
+                with self.assertRaisesRegex(ValueError, "destination"):
+                    audit.verify_crt_pointers(binary, arch, obj, rows, link)
+
+    def test_changed_input_and_redirected_relocations_fail(self):
+        binary, obj, rows, link = self.fixture("x64")
+        with patch.object(audit, "CRT_TARGETS", {"_fmode": "xtxtmode"}):
+            with self.assertRaisesRegex(ValueError, "startup object"):
+                audit.verify_crt_pointers(binary, "x64", obj, rows, link)
+            for offset in (108, 126, 130, 134, 154, 170):
+                changed = obj.copy()
+                changed[offset] ^= 1
+                with (patch.object(audit, "CRT_SHA256", {"x64": hashlib.sha256(changed).hexdigest()}),
+                      self.assertRaises(ValueError)):
+                    audit.verify_crt_pointers(binary, "x64", changed, rows, link)
 
 
 class ArchiveDataTests(unittest.TestCase):
@@ -910,7 +977,7 @@ class LinkAuditTests(unittest.TestCase):
                     rows.assert_called_once_with(b"original", b"table", {})
                     archive_data.assert_called_once_with(b"original", "x64", [], {})
                     work = verify.call_args_list[0].args[0].parent
-                    direct.assert_called_once_with(b"original", "x64", b"table", [], {}, work)
+                    direct.assert_called_once_with(b"original", "x64", b"table", [], {}, work, link_map.decode())
                     source_data.assert_called_once_with(root / "lib", "x64", [], b"original")
                     checked.assert_called_once_with(root / "lib", "x64", link_map.decode(), notices)
                 self.assertEqual((root / "out.exe").read_bytes(), b"original")

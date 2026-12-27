@@ -596,12 +596,103 @@ def direct_digest(binary, arch, table, rows, path, body):
     return pe_runtime.canonical_sha256(records)
 
 
-def verify_direct_inputs(binary, arch, table, rows, paths, work):
+CRT_SHA256 = {
+    "x64": "eafe232fffe1ecde6dd51decf1be2f4e8a2af6050697ed2457abe790e0e9319f",
+    "arm64": "d998eb0e3662496302b1a427d1a651d04f11bb6e39f59e9d95d0cac94428ca42",
+}
+CRT_TARGETS = {
+    "_MINGW_INSTALL_DEBUG_MATHERR": "mingw_matherr",
+    "__dyn_tls_init_callback": "tlssup",
+    "__globallocalestatus": "xthdloc",
+    "__mingw_app_type": "mingw_helpers",
+    "__mingw_initltsdrot_force": "tlssup",
+    "__mingw_initltsdyn_force": "tlssup",
+    "__mingw_initltssuo_force": "tlssup",
+    "__native_startup_lock": "natstart",
+    "__native_startup_state": "natstart",
+    "__xc_a": "cinitexe",
+    "__xc_z": "cinitexe",
+    "__xi_a": "cinitexe",
+    "__xi_z": "cinitexe",
+    "_commode": "xncommod",
+    "_dowildcard": "wildcard",
+    "_fmode": "xtxtmode",
+    "_newmode": "_newmode",
+}
+
+
+def crt_relocations(body, arch):
+    if hashlib.sha256(body).hexdigest() != CRT_SHA256[arch]:
+        raise ValueError("Review the MinGW startup object")
+    sections = pe_runtime.coff_sections(body, arch, initialized=True)
+    symbols, count = struct.unpack_from("<II", body, 8)
+    strings = symbols + count * 18
+    targets = {}
+    for (section, size), entries in sections.items():
+        if not section.startswith(".rdata$.refptr."):
+            continue
+        (index, raw, fields), = entries
+        if size != 8 or raw != bytes(8) or fields != [[0, {"x64": 1, "arm64": 14}[arch]]]:
+            raise ValueError("Unexpected startup pointer relocation")
+        reloc = struct.unpack_from("<I", body, 20 + (index - 1) * 40 + 24)[0]
+        symbol = struct.unpack_from("<I", body, reloc + 4)[0]
+        name, value, number, kind, storage, aux = struct.unpack_from("<8sIhHBB", body, symbols + symbol * 18)
+        if (value, number, kind, storage, aux) != (0, 0, 0, 2, 0):
+            raise ValueError("Expected an undefined external startup symbol")
+        if name[:4] == bytes(4):
+            offset = int.from_bytes(name[4:], "little")
+            if offset < 4:
+                raise ValueError("Invalid startup symbol name")
+            start = strings + offset
+            name = body[start:body.index(b"\0", start)]
+        label = name.rstrip(b"\0").decode("ascii")
+        if section != ".rdata$.refptr." + label:
+            raise ValueError("Redirected startup pointer")
+        targets[section] = label
+    if set(targets.values()) != CRT_TARGETS.keys() | {"__ImageBase"}:
+        raise ValueError("Review the startup pointer inventory")
+    return targets
+
+
+def verify_crt_pointers(binary, arch, body, rows, link_map):
+    targets = crt_relocations(body, arch)
+    owners = {label: f"libmingw32:{member}.obj" for label, member in CRT_TARGETS.items()}
+    owners.update({".refptr." + label: "crt2.obj" for label in targets.values()})
+    marker = re.compile(r"^\s*\S+\s+(?:" + "|".join(map(re.escape, owners)) + r")(?:\s|$)")
+    labels = {}
+    for member, label, _, section, _, rva, _ in pe_runtime.map_rows(binary, arch, link_map, marker, set(owners.values())):
+        if member != owners[label] or label in labels or section not in (".data", ".rdata"):
+            raise ValueError("Unexpected startup pointer label: " + label)
+        labels[label] = rva
+    if labels.keys() != owners.keys():
+        raise ValueError("Missing startup pointer label")
+    pe = struct.unpack_from("<I", binary, 60)[0]
+    base = struct.unpack_from("<Q", binary, pe + 48)[0]
+    image = [line.split() for line in link_map.splitlines() if line.split()[1:2] == ["__ImageBase"]]
+    if image != [["0000:00000000", "__ImageBase", f"{base:016x}", "<linker-defined>"]]:
+        raise ValueError("Unexpected image base label")
+    labels["__ImageBase"] = 0
+    locate = pe_runtime.interval_locator(binary)
+    for name, section, rva, size, _, _ in rows:
+        if name != "crt2.obj":
+            continue
+        label = targets.pop(section, None)
+        if not label or size != 8 or rva != labels[".refptr." + label]:
+            raise ValueError("Unexpected startup pointer slot")
+        if struct.unpack_from("<Q", binary, locate(rva, 8))[0] != base + labels[label]:
+            raise ValueError("Incorrect startup pointer destination: " + label)
+    if targets:
+        raise ValueError("Missing startup pointer slot")
+
+
+def verify_direct_inputs(binary, arch, table, rows, paths, work, link_map):
     for name, expected in DIRECT_INPUTS[arch].items():
         path = paths[name]
         body = (work / path).read_bytes()
         if direct_digest(binary, arch, table, rows, path, body) != expected:
             raise ValueError(f"Review the Windows Manyan direct input {name}")
+        if name == "crt2.obj":
+            verify_crt_pointers(binary, arch, body, rows, link_map)
 
 
 def evidence_directory(target, output_dir):
@@ -673,7 +764,7 @@ def audit_link(driver_log, work, original, target, output_dir, verify, *, build_
     manyan_zig_text.verify_archive_code(binary, arch, table, paths, objects)
     rows = manyan_zig_text.initialized_rows(binary, table, paths)
     manyan_zig_text.verify_archive_data(binary, arch, rows, objects)
-    verify_direct_inputs(binary, arch, table, rows, paths, work)
+    verify_direct_inputs(binary, arch, table, rows, paths, work, map_text)
     verify_source_data(root, arch, rows, binary)
     if arch == "x64":
         verify_x64_runtime_data(args, binary, map_text, rows)
